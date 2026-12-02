@@ -28,6 +28,7 @@ import type { AppSessionId, ToolUseId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SessionPhase } from '@shared/ipc/schema/session';
 import { useSessionControls } from '../session/controls/controls-for';
+import { turnAtRest } from '../session/controls/types';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { ticks, useTranscriptStore } from '../stores/transcript';
@@ -204,7 +205,7 @@ const serverGoneOf = (status: EngineSessionStatus | undefined): boolean =>
 export function useComputerUse(appSessionId: AppSessionId): { state: StripState; dismiss(): void } {
   const transcript = useTranscriptStore((s) => s.entries[appSessionId]?.state ?? null); // a session's main transcript is keyed by its id on every route
   const ticking = useTranscriptStore((s) => ticks(s, appSessionId));
-  const atRest = useSessionControls(appSessionId)?.turn()?.running === false; // a terminal session's port says no turn runs
+  const atRest = turnAtRest(useSessionControls(appSessionId)?.turn()); // a terminal session's port says no turn runs, and knows it
   const pending = useAttention((s) => selectPendingOf(s, appSessionId));
   const waiting = useMemo(() => waitingOf(pending), [pending]);
   const serverGone = useSessions((s) => serverGoneOf(s.engine.get(appSessionId)));

@@ -284,3 +284,259 @@ describe('the delivery lane', () => {
     expect(await lane.send('tenth')).toMatchObject({ key: { seq: 9 } }); // the stuck ones no longer hold the capacity
   });
 });
+
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §5 "Lane A across the move"): the old
+// session's lane hands its unsettled sends to the successor's as places, which keep their order and are sent again only
+// where MAWS knows they did not enter.
+describe('the lane across the move', () => {
+  const WORDS = 'the session moved to the background (← in the terminal)';
+  const moved: PostResult = { kind: 'answer', status: 200, body: { ok: false, error: WORDS, code: 'moved' } };
+  const key = (seq: number) => ({ writer: 'maws/ref', seq });
+  const seqOf = (body: Record<string, unknown>) => (body.key as { seq: number }).seq;
+
+  // Two lanes over one counter, as the driver makes them: the old session's, and at `repoint` the successor's, gated.
+  function lanes(oldPost: (body: Record<string, unknown>) => Promise<PostResult>, over: Partial<typeof timing> = {}, windowMs = 300) {
+    const data = userData();
+    const seqs = fileSeqStore(join(data, 'lane-a', 'deliveries.json'));
+    const t = { ...timing, answerMs: 2000, ...over };
+    const old = new DeliveryLane({ writer: 'maws/ref', session: 'x', seqs, launch: () => 'launch-x', post: (body) => oldPost(body), changed: () => {}, timing: t, moveWindowMs: windowMs });
+    const posted: { seq: number; text: unknown; launch: string | null }[] = [];
+    let next: DeliveryLane | null = null;
+    const repoint = (answer: (body: Record<string, unknown>) => PostResult = () => submitted) => {
+      next = new DeliveryLane({
+        writer: 'maws/ref', session: 'y', seqs, launch: () => 'launch-y', changed: () => {}, timing: t, moveWindowMs: windowMs, gated: true,
+        post: async (body, launch) => {
+          posted.push({ seq: seqOf(body), text: body.text, launch });
+          return answer(body);
+        },
+      });
+      next.adopt(old);
+      return next;
+    };
+    return { old, seqs, posted, repoint, file: join(data, 'lane-a', 'deliveries.json') };
+  }
+
+  it('seeds a session’s counter past a number, written before it returns, and never lowers one', () => {
+    const { seqs, file } = lanes(async () => submitted);
+    for (let i = 0; i < 3; i += 1) seqs.allocate('x');
+    expect(seqs.last('x')).toBe(3);
+    expect(seqs.last('y')).toBe(0);
+    seqs.seed('y', 3);
+    expect((JSON.parse(readFileSync(file, 'utf8')) as { seq: Record<string, number> }).seq.y).toBe(3);
+    seqs.seed('y', 1);
+    expect(seqs.last('y')).toBe(3);
+    expect(seqs.allocate('y')).toBe(4);
+  });
+
+  it('holds a send its first post found moved, posts nothing more, and refuses it moved only when no re-point comes in the window', async () => {
+    const posts: number[] = [];
+    const { old } = lanes(async (body) => {
+      posts.push(seqOf(body));
+      return moved;
+    }, { answerMs: 100 }, 400);
+    const a = old.send('one');
+    const b = old.send('two');
+    expect(await a).toEqual({ key: key(1), state: 'queued' }); // answered at its bound, and not refused: the draft is not restored
+    expect(posts).toEqual([1]);
+    expect(old.entries().map((d) => d.state)).toEqual(['queued', 'queued']);
+    await expect.poll(() => old.entries().map((d) => [d.state, d.code, d.reason]), { timeout: 2000 }).toEqual([['refused', 'moved', WORDS], ['refused', 'moved', WORDS]]);
+    expect(await b).toEqual({ key: key(2), state: 'queued' });
+    expect(posts).toEqual([1]);
+  });
+
+  it('settles at the window’s end a send whose post was lost unconfirmed, and one the stream named refused moved refused', async () => {
+    let posts = 0;
+    const { old } = lanes(async () => {
+      posts += 1;
+      return posts === 1 ? { kind: 'lost' } : moved; // the first copy may have entered; the retry's `moved` says only that it did not
+    });
+    const a = old.send('one');
+    await expect.poll(() => posts).toBe(2);
+    expect(await a).toMatchObject({ key: key(1), state: 'unconfirmed' });
+    expect(posts).toBe(2); // no third post: the lane posts nothing more to a bridge that said moved
+
+    const { old: other } = lanes(async () => submitted);
+    const b = other.send('two');
+    await expect.poll(() => other.entries()[0]?.state).toBe('submitted');
+    other.fate(key(1), 'refused', undefined, WORDS, 'moved'); // the race: taken, then refused as the move
+    expect(other.entries()[0]).toMatchObject({ state: 'submitted' });
+    expect(await b).toMatchObject({ key: key(1), state: 'refused', code: 'moved', reason: WORDS });
+  });
+
+  it('carries a send the drain names refused moved to the successor ahead of the one queued behind it and one typed during the move, under rising keys', async () => {
+    const { old, posted, repoint } = lanes(async (body) => (seqOf(body) === 1 ? submitted : moved));
+    const a = old.send('A'); // taken by the old bridge, its fate not yet named
+    const b = old.send('B'); // its first post found the bridge moved
+    await expect.poll(() => old.entries().map((d) => d.state)).toEqual(['submitted', 'queued']);
+    const next = repoint((body) => {
+      queueMicrotask(() => next.fate(body.key as { seq: number }, 'entered', `row-${seqOf(body)}`));
+      return submitted;
+    });
+    const c = next.send('C');
+    expect(next.entries().map((d) => [d.key.seq, d.state])).toEqual([[5, 'queued']]); // A and B hold 3 and 4
+    next.openGate();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(posted).toEqual([]); // nothing passes A's place while its fate is unknown
+    old.fate(key(1), 'refused', undefined, WORDS, 'moved');
+    await expect.poll(() => posted.map((p) => [p.seq, p.text])).toEqual([[3, 'A'], [4, 'B'], [5, 'C']]);
+    expect(posted.every((p) => p.launch === 'launch-y')).toBe(true);
+    expect(await a).toEqual({ key: key(3), state: 'entered', uuid: 'row-3' }); // the same waiter, following the new key
+    expect(await b).toEqual({ key: key(4), state: 'entered', uuid: 'row-4' });
+    expect(await c).toEqual({ key: key(5), state: 'entered', uuid: 'row-5' });
+    const [oldA, oldB] = old.entries();
+    expect(oldA).toEqual({ key: key(1), at: expect.any(String), state: 'refused', reason: WORDS, code: 'moved', resentAs: key(3) });
+    expect(oldB).toMatchObject({ key: key(2), state: 'refused', code: 'moved', resentAs: key(4) });
+    expect(next.entries().map((d) => [d.key.seq, d.state])).toEqual([[3, 'entered'], [4, 'entered'], [5, 'entered']]);
+    expect(next.entries()[0]?.at).toBe(oldA?.at); // a carried send keeps when it was taken
+  });
+
+  // M5's Mac run (e2e:lane-a): the successor's bridge not live yet, A's place was decided only when the gate opened, so
+  // its old entry read `sending` through the move. A place's condition is settled when it is known, gated or not: the old
+  // entry reads refused, moved, `resentAs` its new key at once, and nothing is posted until the gate opens.
+  it('settles a carried place’s old entry as soon as its fate is known, while the successor is still gated, and posts nothing until it opens', async () => {
+    const { old, posted, repoint } = lanes(async (body) => (seqOf(body) === 1 ? submitted : moved));
+    void old.send('A'); // taken by the old bridge, its fate not yet named
+    void old.send('B'); // its first post found the bridge moved
+    await expect.poll(() => old.entries().map((d) => d.state)).toEqual(['submitted', 'queued']);
+    const next = repoint();
+    expect(old.entries().map((d) => [d.key.seq, d.state, d.resentAs?.seq ?? null]), 'at the re-point: A held, B carried behind it').toEqual([[1, 'submitted', null], [2, 'queued', null]]);
+    old.fate(key(1), 'refused', undefined, WORDS, 'moved');
+    expect(old.entries().map((d) => [d.key.seq, d.state, d.code, d.resentAs?.seq ?? null]), 'A named moved: both carried, gated').toEqual([[1, 'refused', 'moved', 3], [2, 'refused', 'moved', 4]]);
+    expect(next.entries().map((d) => [d.key.seq, d.state])).toEqual([[3, 'queued'], [4, 'queued']]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(posted, 'nothing posted while gated').toEqual([]);
+    next.openGate();
+    await expect.poll(() => posted.map((p) => [p.seq, p.text])).toEqual([[3, 'A'], [4, 'B']]);
+  });
+
+  it('posts what follows a place whose send entered on the old bridge, never its reserved key', async () => {
+    const { old, posted, repoint } = lanes(async (body) => (seqOf(body) === 1 ? submitted : moved));
+    void old.send('A');
+    void old.send('B');
+    await expect.poll(() => old.entries().map((d) => d.state)).toEqual(['submitted', 'queued']);
+    const next = repoint();
+    void next.send('C');
+    next.openGate();
+    old.fate(key(1), 'entered', 'row-1');
+    await expect.poll(() => posted.map((p) => [p.seq, p.text])).toEqual([[4, 'B'], [5, 'C']]);
+    expect(old.entries()[0]).toMatchObject({ state: 'entered', uuid: 'row-1' });
+    expect(old.entries()[0]).not.toHaveProperty('resentAs');
+  });
+
+  it('releases a place the window ends on unconfirmed, and posts what follows it', async () => {
+    const { old, posted, repoint } = lanes(async (body) => (seqOf(body) === 1 ? submitted : moved));
+    void old.send('A');
+    void old.send('B');
+    await expect.poll(() => old.entries().map((d) => d.state)).toEqual(['submitted', 'queued']);
+    const next = repoint();
+    void next.send('C');
+    next.openGate();
+    old.releaseHeld('the session moved before its old bridge said whether this entered');
+    await expect.poll(() => posted.map((p) => p.seq)).toEqual([4, 5]);
+    expect(old.entries()[0]).toMatchObject({ state: 'unconfirmed', reason: 'the session moved before its old bridge said whether this entered' });
+  });
+
+  it('holds a send whose first post was lost though its retry found the bridge moved: only its key on the stream carries it, once', async () => {
+    for (const named of ['moved', 'entered', null] as const) {
+      let posts = 0;
+      const { old, posted, repoint } = lanes(async () => {
+        posts += 1;
+        return posts === 1 ? { kind: 'lost' } : moved;
+      });
+      void old.send('A');
+      await expect.poll(() => posts).toBe(2);
+      const next = repoint();
+      next.openGate();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(posted).toEqual([]);
+      if (named === 'moved') old.fate(key(1), 'refused', undefined, WORDS, 'moved');
+      else if (named === 'entered') old.fate(key(1), 'entered', 'row-1');
+      else old.releaseHeld('the window ended');
+      await new Promise((r) => setTimeout(r, 50));
+      expect(posted.map((p) => p.text)).toEqual(named === 'moved' ? ['A'] : []);
+      expect(posts).toBe(2); // the old bridge heard nothing after the re-point
+      if (named === 'moved') {
+        expect(old.entries()[0]).toMatchObject({ state: 'refused', code: 'moved', resentAs: key(2) });
+        expect(next.entries().map((d) => [d.key.seq, d.state])).toEqual([[2, 'submitted']]);
+      } else {
+        expect(old.entries()[0]).toMatchObject({ state: named === 'entered' ? 'entered' : 'unconfirmed' });
+        expect(old.entries()[0]).not.toHaveProperty('resentAs');
+        expect(next.entries()).toEqual([]);
+      }
+    }
+  });
+
+  it('takes sends while gated and posts none until the successor’s bridge is live; at the window’s end refuses what still waits', async () => {
+    const { old, posted, repoint } = lanes(async () => moved);
+    const a = old.send('A');
+    await expect.poll(() => old.entries()[0]?.state).toBe('queued');
+    const next = repoint();
+    const c = next.send('C');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(posted).toEqual([]);
+    next.refuseWaiting('the session’s bridge is starting');
+    expect(await a).toMatchObject({ key: key(2), state: 'refused', code: 'no-bridge', reason: 'the session’s bridge is starting' });
+    expect(await c).toMatchObject({ key: key(3), state: 'refused', code: 'no-bridge' });
+    expect(old.entries()[0]).toMatchObject({ state: 'refused', code: 'moved', resentAs: key(2) });
+    expect(posted).toEqual([]);
+  });
+
+  // M4 review, item 1: the stream's keyed `moved` is conclusive; a resync before the re-point does not undo it.
+  it('keeps a key named refused as the move across a resync, and carries it at the re-point', async () => {
+    const { old, posted, repoint } = lanes(async () => submitted);
+    void old.send('A');
+    await expect.poll(() => old.entries()[0]?.state).toBe('submitted');
+    old.fate(key(1), 'refused', undefined, WORDS, 'moved');
+    old.streamLost(); // the old stream reconnects before the index re-points
+    old.snapshotArrived();
+    expect(old.entries()[0]).toMatchObject({ state: 'submitted' });
+    const next = repoint();
+    next.openGate();
+    await expect.poll(() => posted.map((p) => [p.seq, p.text])).toEqual([[2, 'A']]);
+    expect(old.entries()[0]).toMatchObject({ state: 'refused', code: 'moved', resentAs: key(2) });
+  });
+
+  // M4 review round 2, item 1: the keyed `moved` arrives while the post is still out, the stream is lost and resnapped,
+  // and the post's answer comes last: the proof still stands.
+  it('keeps a key named refused as the move before its post answered, across a resync, against the late answer', async () => {
+    const first = deferred<PostResult>();
+    const { old, posted, repoint } = lanes(() => first.promise);
+    void old.send('A');
+    await expect.poll(() => old.entries()[0]?.state).toBe('queued');
+    old.fate(key(1), 'refused', undefined, WORDS, 'moved');
+    old.streamLost();
+    old.snapshotArrived();
+    first.resolve(submitted); // the original answer, last
+    await new Promise((r) => setTimeout(r, 30));
+    expect(old.entries()[0]?.state).not.toBe('unconfirmed');
+    const next = repoint();
+    next.openGate();
+    await expect.poll(() => posted.map((p) => [p.seq, p.text])).toEqual([[2, 'A']]);
+    expect(old.entries()[0]).toMatchObject({ state: 'refused', code: 'moved', resentAs: key(2) });
+  });
+
+  // M4 review, item 2: a retry still out at the re-point, whatever it is answered, settles nothing: an earlier copy may
+  // have entered. Only the key's fate, or the drain's or the window's end, does.
+  it('lets no answer to a retry out at the re-point release its place', async () => {
+    for (const last of ['lost', 'refused'] as const) {
+      const third = deferred<PostResult>();
+      let posts = 0;
+      const { old, posted, repoint } = lanes(async () => {
+        posts += 1;
+        return posts < 3 ? { kind: 'lost' } : third.promise; // two lost copies, the final retry out
+      });
+      void old.send('A');
+      void old.send('B');
+      await expect.poll(() => posts).toBe(3);
+      const next = repoint();
+      next.openGate();
+      third.resolve(last === 'lost' ? { kind: 'lost' } : { kind: 'answer', status: 200, body: { ok: false, error: 'the session is busy', code: 'busy' } });
+      await new Promise((r) => setTimeout(r, 80));
+      expect(old.entries()[0]?.state).toBe('queued'); // held: neither unconfirmed nor refused
+      expect(posted).toEqual([]); // B does not pass it
+      old.fate(key(1), 'refused', undefined, WORDS, 'moved');
+      await expect.poll(() => posted.map((p) => p.text)).toEqual(['A', 'B']);
+      expect(posts).toBe(3);
+    }
+  });
+});

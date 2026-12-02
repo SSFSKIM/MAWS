@@ -5,6 +5,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useStore } from 'zustand';
 import { useSessionControls } from '../../session/controls/controls-for';
+import { turnAtRest } from '../../session/controls/types';
 import { useTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
 import { ipcRewind } from '../../transcript/source/ipc';
@@ -40,7 +41,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
   const storeKey = transcript.key;
   useAgentLookup(storeKey, appSessionId);
   const controls = useSessionControls(appSessionId);
-  const atRest = controls?.turn()?.running === false;
+  const atRest = turnAtRest(controls?.turn());
   const filesGap = controls?.capability('rewind-files') ?? null;
   const filesReason = filesGap !== null && !filesGap.available ? filesGap.reason : null;
   const rewind = useMemo(() => ({ ...ipcRewind(appSessionId), unavailable: filesReason }), [appSessionId, filesReason]);

@@ -220,11 +220,11 @@ describe('the card column’s card, Waiting for you', () => {
 
 // The question sheet's C3 M4 (§H; frame 4): a sheet question's line in the card, and its way, which is the sheet.
 describe('a sheet question in Waiting for you', () => {
-  let opened: [AppSessionId, string | null][];
+  let opened: [AppSessionId, string | null, string | undefined][];
   beforeEach(() => {
     resetSheetStore();
     opened = [];
-    offs.push(registerTranscriptActions({ openSheet: (appSessionId, questionId) => void opened.push([appSessionId, questionId]) }));
+    offs.push(registerTranscriptActions({ openSheet: (appSessionId, questionId, session) => void opened.push([appSessionId, questionId, session]) }));
   });
 
   it('is a line of its own: the calm mark, the question’s sentence, from <agent> named by the sheet where the rows do not know the subagent, its age', async () => {
@@ -264,7 +264,7 @@ describe('a sheet question in Waiting for you', () => {
     expect(end()!.querySelectorAll('[data-request-card]')).toHaveLength(1); // and the end no card: the prompt's alone
     const before = document.activeElement;
     fireEvent.click(cardLine(sheetItem('q4', 0).id));
-    expect(opened).toEqual([[APP, 'q4']]);
+    expect(opened).toEqual([[APP, 'q4', SHEET.session]]); // board 940: the sheet its item names
     expect(toasts()).toEqual([]);
     expect(document.activeElement).toBe(before);
   });
@@ -274,8 +274,24 @@ describe('a sheet question in Waiting for you', () => {
     act(() => useAttention.getState().applySnapshot([sheetItem('q4', 0)], TEST_MACHINE));
     act(() => showWaiting(APP, sheetItem('q4', 0).id));
     act(() => showWaiting(APP, null)); // the session's oldest waiting
-    expect(opened).toEqual([[APP, 'q4'], [APP, 'q4']]);
+    expect(opened).toEqual([[APP, 'q4', SHEET.session], [APP, 'q4', SHEET.session]]);
     expect(toasts()).toEqual([]);
+  });
+
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a session continued in the engine's
+  // background host can hold two sheet records, the old session's and its successor's, each with a question open; each
+  // line opens the sheet its own item names, in the card and from outside it
+  it('opens, for a session with two sheet records, the sheet each line’s item names', async () => {
+    const WaitingCard = await waitingCard();
+    const SUCCESSOR = '5eed0000-0000-4000-8000-0000000000e5';
+    const later = { ...sheetItem('q1', 2), id: at(`sheet:${SUCCESSOR}:q1` as AttentionId), sessionId: SUCCESSOR as AttentionItem['sessionId'] };
+    act(() => useAttention.getState().applySnapshot([sheetItem('q4', 0), later], TEST_MACHINE));
+    render(<WaitingCard appSessionId={APP} />);
+    fireEvent.click(cardLine(later.id));
+    fireEvent.click(cardLine(sheetItem('q4', 0).id));
+    const showWaiting = await showWaitingOf();
+    act(() => showWaiting(APP, later.id));
+    expect(opened).toEqual([[APP, 'q1', SUCCESSOR], [APP, 'q4', SHEET.session], [APP, 'q1', SUCCESSOR]]);
   });
 
   // The question sheet's C6.2 (fix round 1): another machine's session, a subagent's question the transcript cannot name,

@@ -46,6 +46,7 @@ export class FakeSpineHost implements SpineHosts {
     'fs.bind': () => undefined,
     'fs.unbind': () => undefined,
     'fs.holders': () => ({ refreshedAt: NOW, holders: [] }),
+    'fs.continuation': () => null, // board 940: the delete's backstop read (no transcript names a successor)
     'engine.sessions': () => [],
     'engine.configure': () => undefined,
     'engine.policy.set': () => undefined,

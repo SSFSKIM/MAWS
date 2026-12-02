@@ -731,8 +731,12 @@ export class SessionService {
       return await this.serial(appSessionId, async () => {
         const record = this.deps.index.sessions.get(appSessionId);
         if (record === null) return { status: 'refused', reason: 'unknown_session', message: `no session record for ${appSessionId}` };
+        // board 940 (§3, "Guards"): a stopped job's end undoes a continuation whose successor it was (the index's source
+        // names the old session again), and the resume that follows `released` must read the record after that
+        const index = this.deps.index.sessions;
+        const settled = () => index.describedSessionOf(appSessionId) === (index.get(appSessionId)?.engineSessionId ?? null);
         const deps: TakeOverDeps = {
-          dispatch: this.s.dispatch, sessions: this.s.sessions, env: this.s.env, ...this.deps.takeOver, paneId,
+          dispatch: this.s.dispatch, sessions: this.s.sessions, env: this.s.env, settled, ...this.deps.takeOver, paneId,
           resumePane: async (target) => pauseTakeOver({
             processes: this.deps.takeOver?.processes ?? readProcesses,
             write: (data) => paneCall(this.s.dispatch, 'pty.write', { ptyId: target.pane.ptyId, data }),

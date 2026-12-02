@@ -16,7 +16,7 @@ import { boundedBudget, CRON_HISTORY_BYTES, cronHistoryOf, eventBytes, eventUtf8
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, SessionId } from '@shared/graph/ids';
 import { HostCommandError, type HostEmit } from '@shared/host/runtime';
 import type { SubagentLookup } from './backfill';
-import { ChainFollower, type ChainFollowerOptions, type FileReader, type FollowState } from './chain-follower';
+import { ChainFollower, type ChainFollowerOptions, type FileReader, type FollowState, type LastWord } from './chain-follower';
 import { isMissing } from './sidecars';
 
 // How long a read waits for a fresh follower's backfill before answering: long enough that a transcript of up to a few
@@ -93,6 +93,7 @@ export interface FollowOptions {
   subagents?: SubagentLookup;
   holders?: () => number; // the session's live holders now, for the terminal-rewind rule
   pinned?: () => boolean; // W7: a foreign process holds the session now (MAWS's branch stays in view)
+  runs?: ChainFollowerOptions['runs']; // board 940 (§4): the conversation is run now, in this session or its successor
   emit: HostEmit;
   quiet?: boolean; // emits neither batches nor states: a live session's history, read for its older pages
   window?: WindowBudget; // tests' smaller pages; absent, HISTORY_WINDOW_BUDGET
@@ -219,7 +220,7 @@ export class Follow {
             return; // the watcher's re-summary carries head and tail facts to main
         }
       },
-      { subagents: options.subagents, holders: options.holders, pinned: options.pinned, isOwnRecord: options.isOwnRecord, ...(options.startAt !== undefined && { startAt: options.startAt }) },
+      { subagents: options.subagents, holders: options.holders, pinned: options.pinned, runs: options.runs, isOwnRecord: options.isOwnRecord, ...(options.startAt !== undefined && { startAt: options.startAt }) },
     );
     this.started = this.follower.start();
   }
@@ -231,6 +232,15 @@ export class Follow {
   // W7: the contest ended; a branch held back while it lasted is folded in (ChainFollower.refold).
   refold(): Promise<void> {
     return this.follower.refold();
+  }
+
+  // Board 940 (§4): the session the transcript's last word says its conversation continues in, or null.
+  successor(): SessionId | null {
+    return this.follower.successor();
+  }
+
+  lastWord(): LastWord {
+    return this.follower.lastWord();
   }
 
   // Events the follow carries beside the transcript's own (a workflow run's progress snapshot), delivered and logged

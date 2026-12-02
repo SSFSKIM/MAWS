@@ -1,9 +1,10 @@
-import { appendFile, chmod, mkdir, open, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, copyFile, mkdir, open, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionId } from '@shared/graph/ids';
 import type { TranscriptSummary } from '@shared/wire/store';
+import { FIXTURE_DIR } from '../../../test/support/fixtures';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { Discovery } from './discovery';
 import { resolveStorePaths } from './paths';
@@ -14,6 +15,8 @@ const S2 = '22222222-2222-4222-8222-222222222222';
 const S3 = '33333333-3333-4333-8333-333333333333';
 const S4 = '44444444-4444-4444-8444-444444444444';
 const S5 = '55555555-5555-4555-8555-555555555555';
+// The head's read (64 KiB) and the tail's (64 KiB and the byte before it, which says whether it begins a line)
+const WINDOW_READS = new Set([HEAD_TAIL_BYTES, HEAD_TAIL_BYTES + 1]);
 
 const user = (uuid: string, parentUuid: string | null, cwd: string, content: string) => ({
   type: 'user',
@@ -177,6 +180,33 @@ describe('discovery lists and summarises the store', () => {
       expect((await discovery.summarizeOne(path))?.directory).toBe('/work/c');
     });
 
+    // Board 940 (M1): the root, which the predecessor check, the family and the root check lean on, is found in the same
+    // pass as the folder, so a fork whose head is the copied snapshot rows still has one (M0's answer 7).
+    it('finds the root past a head of bookkeeping, a nested parentUuid never standing for one, and remembers it', async () => {
+      const nestedRoot = { type: 'progress', toolInput: { uuid: 'not-it', parentUuid: null } };
+      const path = await fixture.addTranscript('/work/rooted', S5, [...snapshots(2), nestedRoot, user('r1', null, '/work/rooted', 'hi'), user('u2', 'r1', '/work/rooted', 'next'), filler('/work/rooted')]);
+      const discovery = new Discovery(fixture.paths);
+      expect(await discovery.summarizeOne(path)).toMatchObject({ rootUuid: 'r1', directory: '/work/rooted' });
+      const spy = await spyReads(path);
+      expect((await discovery.summarizeOne(path))?.rootUuid).toBe('r1');
+      expect(spy.reads.length).toBe(2); // the head and the tail: the root is remembered
+    });
+
+    it('finds the root of a head that names a folder but holds no root row', async () => {
+      const lead = { type: 'attachment', uuid: 'a0', parentUuid: 'elsewhere', cwd: '/work/lead', attachment: { type: 'x', text: 'y'.repeat(HEAD_TAIL_BYTES) } };
+      const path = await fixture.addTranscript('/work/lead', S4, [lead, user('r1', null, '/work/lead', 'hi'), filler('/work/lead')]);
+      expect(await new Discovery(fixture.paths).summarizeOne(path)).toMatchObject({ rootUuid: 'r1', directory: '/work/lead' });
+    });
+
+    it('M0’s long fork: the successor’s root row lies past its first 64 KiB, and is read', async () => {
+      const set = join(FIXTURE_DIR, 'uxwave/bg-move/long/config/projects/-scratch-work');
+      const y = 'ba597318-b07e-489b-ac01-a6f58fc37739';
+      const path = join(fixture.paths.projects, '-scratch-work', `${y}.jsonl`);
+      await mkdir(join(fixture.paths.projects, '-scratch-work'), { recursive: true });
+      await copyFile(join(set, `${y}.jsonl`), path);
+      expect(await new Discovery(fixture.paths).summarizeOne(path)).toMatchObject({ rootUuid: 'ddb6f2ba-b5a3-4fe9-b065-5a0b893b6e8e', directory: '/scratch/work' });
+    });
+
     it('a file that shrinks under the scan is read again from its new stat, and leaves no handle open', async () => {
       const handles = () => readdirSync('/dev/fd').length;
       const path = await fixture.addTranscript('/work/t', S4, [...snapshots(2), user('u1', null, '/work/t', 'hi'), filler('/work/t')]);
@@ -186,21 +216,37 @@ describe('discovery lists and summarises the store', () => {
       spy.read.mockImplementation(function (this: unknown, ...args: unknown[]) {
         const [buffer] = args as [Buffer];
         spy.reads.push({ position: args[3] as number, length: args[2] as number });
-        if (buffer.length !== HEAD_TAIL_BYTES && truncations > 0) { // the scan's chunk (the head's and the tail's are 64 KiB)
+        if (!WINDOW_READS.has(buffer.length) && truncations > 0) { // the scan's chunk (the head's is 64 KiB, the tail's one byte more)
           truncations -= 1;
           return Promise.resolve({ bytesRead: 0, buffer });
         }
         return spy.original.apply(this, args);
       });
       expect((await new Discovery(fixture.paths).summarizeOne(path))?.directory).toBe('/work/t');
-      expect(spy.reads.filter((r) => r.length !== HEAD_TAIL_BYTES)).toHaveLength(2); // the scan's chunk, read again
+      expect(spy.reads.filter((r) => !WINDOW_READS.has(r.length))).toHaveLength(2); // the scan's chunk, read again
       // a file that keeps shrinking: no summary of a stale stat, an error after the retries, never a loop
       truncations = Infinity;
       spy.reads.length = 0;
       await expect(new Discovery(fixture.paths).summarizeOne(path)).rejects.toThrow(/shrank/);
-      expect(spy.reads.filter((r) => r.length !== HEAD_TAIL_BYTES)).toHaveLength(3); // one per attempt
+      expect(spy.reads.filter((r) => !WINDOW_READS.has(r.length))).toHaveLength(3); // one per attempt
       expect(handles()).toBe(open0);
     });
+  });
+
+  // The review of M1: a tail window that begins exactly at a row's start reads that row (the byte before it is a newline).
+  it('reads the row a tail window begins with, when the window begins exactly at it', async () => {
+    const X = '4bdcf0aa-38c7-44c1-b663-ae13640302dd';
+    const Y = '37b56526-de2c-47fe-8a32-250a2a2166a2';
+    const json = (record: object) => JSON.stringify(record);
+    const lead = json({ ...user('u1', null, '/work/a', 'hi'), sessionId: X, pad: 'y'.repeat(HEAD_TAIL_BYTES) });
+    const moved = json({ type: 'continued-in', timestamp: '2026-12-01T18:00:00.000Z', sessionId: X, continuedInSessionId: Y });
+    const base = json({ type: 'cost-state', sessionId: X, pad: '' });
+    // the row and one bookkeeping row, padded so the two are exactly the tail window, newlines included
+    const pad = json({ type: 'cost-state', sessionId: X, pad: 'p'.repeat(HEAD_TAIL_BYTES - (moved.length + 1) - (base.length + 1)) });
+    expect(moved.length + 1 + pad.length + 1).toBe(HEAD_TAIL_BYTES);
+    const path = await fixture.addTranscript('/work/a', X, [lead, moved, pad]);
+    const summary = await new Discovery(fixture.paths).summarizeOne(path);
+    expect(summary).toMatchObject({ continuedIn: Y, continuedAt: lead.length + 1 + moved.length + 1, continuedThenWrote: false });
   });
 
   it('answers null for a transcript that no longer exists', async () => {

@@ -14,4 +14,6 @@ export const grades = {
   'fs.workflows': 'view',
   'fs.tasks': 'view',
   'fs.readSpill': 'view',
+  'fs.continuation': 'internal', // board 940: the index source's exact reads, main-only as scan and bind are
+  'fs.conversationPast': 'internal',
 } as const satisfies CommandGrades<'fs'>;

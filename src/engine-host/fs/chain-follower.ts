@@ -15,6 +15,7 @@ import { isRingDropRecord } from '@shared/maws/sheet-ring'; // the question shee
 import { branchName } from '@shared/sessions/branch';
 import type { TranscriptSummary } from '@shared/wire/store';
 import { TranscriptRecordSchema, type TranscriptRecord } from '@shared/wire/transcript';
+import { continuedSuccessor } from './summarize';
 import { createBackfillContext, endedByExit, eventBase, recordToEvents, isTaskNotification, isHumanPrompt, isNoResponseMarker, localCommandKind, opensTurn, singleText, startsTurn, type BackfillContext, type SubagentLookup } from './backfill';
 
 export interface Skeleton {
@@ -63,6 +64,15 @@ export interface FollowerState {
   gap: { parentUuid: string; childUuid: string } | null;
 }
 
+// Board 940 (§4): what a transcript read so far says of where its conversation went. `successor`: the session its last
+// word names (a counting `continued-in` row with no conversation row after it), or null. `diverged`: each successor a
+// counting row named that a conversation row then followed: the session ran again on its own past that edge, so that
+// successor's running is no longer its conversation's (a later move's successor still may be).
+export interface LastWord {
+  successor: SessionId | null;
+  diverged: ReadonlySet<SessionId>;
+}
+
 export type FollowState = 'backfilling' | 'following' | 'reloading' | 'stopped' | 'error';
 export type FollowerFacts = Partial<Pick<TranscriptSummary, 'customTitle' | 'aiTitle' | 'relocatedCwd' | 'gitBranch' | 'engineVersion' | 'leafUuid' | 'lastRecordAt'>>;
 
@@ -85,6 +95,9 @@ export interface ChainFollowerOptions {
   // W7: whether a foreign process holds the session now (charter §4.3 as amended 2026-10-01). While it does, a sibling
   // branch another writer starts does not displace records MAWS wrote; absent, never.
   pinned?: () => boolean;
+  // Board 940 (§4): whether the conversation is run now, so no exit is supplied: asked with what this transcript says of
+  // where it went (`LastWord`). Absent, `holders` decides (a live holder runs it).
+  runs?: (word: LastWord) => boolean;
   isOwnRecord?: (record: TranscriptRecord) => boolean; // holder-backed writer attribution; absent, no ownership evidence
   // Where reading starts: a line's first byte (absent, the file's). A tail-first read (tail-first.ts) maps the transcript
   // from there, every offset and every id derived from one still the file's own, so its events carry the ids the read
@@ -138,6 +151,10 @@ class FollowerCore {
   unrootedAt = -1;
   interrupted = false; // a by-offset re-read met another file: this core's picture of the file is incomplete
   held = false; // W7: a sibling branch is being held back while the session is contested (its notice went out once)
+  // Board 940 (§4): the successor of the last counting `continued-in` row read while no conversation row has followed
+  // it, and each successor whose row one did follow (`LastWord`)
+  continued: SessionId | null = null;
+  readonly diverged = new Set<SessionId>();
 
   constructor(
     private readonly reader: FileReader,
@@ -192,6 +209,11 @@ class FollowerCore {
     if (typeof record.uuid !== 'string') {
       this.handleAnonymous(record, offset);
       return;
+    }
+    if (this.continued !== null) {
+      // board 940: a conversation row past the row
+      this.diverged.add(this.continued);
+      this.continued = null;
     }
     const uuid = record.uuid as MessageUuid;
     if (this.skeletons.has(uuid)) return; // the engine's dedup-transcript rule: a uuid is written once
@@ -251,6 +273,15 @@ class FollowerCore {
       case 'relocated':
         if (typeof record.relocatedCwd === 'string') this.facts.relocatedCwd = record.relocatedCwd;
         return;
+      case 'continued-in': {
+        // board 940 (§4): it draws nothing; kept as the transcript's word on where its conversation went
+        const successor = continuedSuccessor(record, this.ctx.sessionId);
+        if (successor !== null) {
+          this.continued = successor;
+          this.diverged.delete(successor); // the latest word on an edge stands
+        }
+        return;
+      }
       default:
         if (KNOWN_SILENT_TYPES.has(record.type)) return;
         this.produce(null, { ...eventBase(this.ctx, `line:${offset}`), kind: 'frame.unknown', frameType: `transcript:${record.type}`, subtype: null });
@@ -600,7 +631,7 @@ export const REFOLD_NOTICE = 'The other process exited; this transcript now show
 // other silent type, `api-request-blob` and `queue-operation` the largest, another 20% of a 636 MB one's parse time).
 // None carries a uuid. The engine writes `type` first in each; a line that opens otherwise, or holds these words anywhere
 // later, is parsed as any other. The four whose facts the follower reads (`handleAnonymous`) are always parsed.
-const PARSED_SILENT = new Set(['last-prompt', 'custom-title', 'ai-title', 'relocated']);
+const PARSED_SILENT = new Set(['last-prompt', 'custom-title', 'ai-title', 'relocated', 'continued-in']);
 const SKIPPED: ReadonlyMap<string, TranscriptRecord> = new Map([...KNOWN_SILENT_TYPES].filter((type) => !PARSED_SILENT.has(type)).map((type) => [type, { type }]));
 const TYPE_FIRST = Buffer.from('{"type":"');
 const QUOTE = 0x22;
@@ -761,11 +792,22 @@ export class ChainFollower {
     this.exitArmed = false;
   }
 
-  // Whether a live process holds the session now; one that does arms the next exit (`supplyExit`).
+  // Whether a live process holds the session now; one that does arms the next exit (`supplyExit`). Board 940 (§4): or
+  // runs its conversation on, in its successor (`runs`).
   private noteHolders(): boolean {
-    const live = (this.options.holders?.() ?? 0) > 0;
+    const live = this.options.runs ? this.options.runs(this.lastWord()) : (this.options.holders?.() ?? 0) > 0;
     if (live) this.exitArmed = true;
     return live;
+  }
+
+  // Board 940 (§4): the session this transcript's last word says its conversation continues in: a counting
+  // `continued-in` row with no conversation row after it; else null.
+  successor(): SessionId | null {
+    return this.lastWord().successor;
+  }
+
+  lastWord(): LastWord {
+    return { successor: this.core.continued, diverged: new Set(this.core.diverged) };
   }
 
   snapshot(): FollowerState {

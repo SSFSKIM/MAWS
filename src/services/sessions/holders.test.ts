@@ -83,6 +83,17 @@ describe('holder authority', () => {
     await expect(holderAuthority(deps, { engineSessionId: sid('eng-1'), appSessionId: id('app-1') })).rejects.toThrow('holder registry unreadable: EACCES');
   });
 
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §2): custody is a row of the fresh read, so a
+  // session moving to the background is held for every guard that asks
+  it('answers foreign for a session in custody (a background job with no pid)', async () => {
+    host.hold('eng-app-1', { kind: 'background_job', pid: null, jobId: '1a2b3c4d' }, '/work/a');
+    await expect(holderAuthority(deps, { engineSessionId: sid('eng-app-1'), appSessionId: id('app-1') })).resolves.toEqual({
+      holder: { kind: 'background_job', pid: null, jobId: '1a2b3c4d' },
+      live: 'foreign',
+      source: 'registry',
+    });
+  });
+
   it('refuses when the process table cannot be read', async () => {
     deps.dispatch = async () => ({ ok: false, error: { code: 'host_unavailable', message: 'engine-host is not running' } });
     await expect(holderAuthority(deps, { engineSessionId: sid('eng-1'), appSessionId: id('app-1') })).rejects.toThrow('engine-host is not running');

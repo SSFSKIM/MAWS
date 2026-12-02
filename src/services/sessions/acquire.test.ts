@@ -325,6 +325,24 @@ describe('session.acquire: joins and races', () => {
   const recordAt = (sessionId: SessionId = sessionIdFor(0xad000 + ++n)): SessionRecord => h.index.sessions.upsertFromSummary(summary({ sessionId, directory: h.work })).record;
   const launchesOf = (id: AppSessionId) => h.host.launches.filter((spec) => spec.appSessionId === id);
 
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3, "Guards"): a take-over of a session
+  // whose successor's worker is stopped before it wrote a transcript; the index's source names the old session again
+  // when the holder's end reaches it, and the resume reads the record only after that
+  it('a take-over of a phase-1 record answers released only once the record names its old session again', async () => {
+    const OLD = sessionIdFor(0x940c1);
+    const NEXT = sessionIdFor(0x940c2);
+    const WORKER = { kind: 'background_job' as const, pid: 77, jobId: NEXT.slice(0, 8) };
+    const record = recordAt(OLD);
+    h.index.sessions.continueSession(OLD, NEXT, 'registry', { holder: WORKER });
+    h.host.hold(NEXT, WORKER, h.work);
+    stop = async () => {
+      h.host.disk.registry.length = 0;
+      setTimeout(() => h.index.sessions.withdrawContinuation(record.appId), 30); // the source, a few ticks later
+    };
+    const outcome = await h.service.takeOver(record.appId, WORKER);
+    expect({ outcome, now: h.index.sessions.get(record.appId)?.engineSessionId }).toEqual({ outcome: { status: 'released' }, now: OLD });
+  });
+
   it('two acquisitions and a record’s start in one tick launch once; every caller is answered from that one launch', async () => {
     const record = recordAt();
     const answers: Promise<unknown>[] = [h.service.acquire(record.appId, 'read'), h.service.acquire(record.appId, 'read'), h.service.startSession(record.appId, { message: null, options: {} })];

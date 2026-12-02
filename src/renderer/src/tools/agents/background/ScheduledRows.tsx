@@ -29,6 +29,7 @@ import { useScheduledFile } from './scheduled-file';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NO_TURNS: readonly TurnId[] = [];
 const NO_EVENTS: readonly SessionEvent[] = [];
+const NO_EARLIER: readonly string[] = [];
 
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 
@@ -67,9 +68,10 @@ export function ScheduledSection({ appSessionId, session, live, visible, expande
   // next runs and expiries move with the clock: the slow tick, while there is a job to time and the tool is shown
   const now = useTicker(visible && (created.length > 0 || (durable?.length ?? 0) > 0), SLOW_TICK_MS);
   const engineSessionId = session?.engineSessionId ?? null;
+  const earlier = session?.continuedFrom ?? NO_EARLIER; // board 940: a durable job made before the move is still this session's
   const rows = useMemo(
-    () => scheduledRows({ created, session: sessionCrons(activity, now), durable, engineSessionId, live, now }),
-    [created, activity, durable, engineSessionId, live, now],
+    () => scheduledRows({ created, session: sessionCrons(activity, now), durable, engineSessionId, earlier, live, now }),
+    [created, activity, durable, engineSessionId, earlier, live, now],
   );
   const error = file?.status === 'error' ? file.message : null;
   if (rows.length === 0 && error === null) return null;
