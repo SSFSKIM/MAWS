@@ -35,11 +35,16 @@ const A = '5eed0000-0000-4000-8000-0000000000a1';
 const B = '5eed0000-0000-4000-8000-0000000000b2';
 
 describe('listRecords', () => {
+  // A side holds its case's record; a moved conversation's case may hold the stepping session's own beside it (`as`: the
+  // set at version 3's `fallback-asked`, whose successor asked on a record of its own, which is why it falls back).
   it('lists the session of every record under each side of every fixture of the pin', async () => {
     for (const name of CASES) {
+      const as = (readJson(join(FIXTURES, name, 'case.json')) as { as?: string }).as;
       for (const side of ['before', 'after'] as const) {
         const home = join(FIXTURES, name, side);
-        expect(await listRecords(home), `${name} ${side}`).toEqual(existsSync(home) ? [sessionOf(name)] : []);
+        const held = [sessionOf(name), ...(as === undefined ? [] : [as])].filter((session) => existsSync(join(home, 'sheet', session))).sort();
+        expect(await listRecords(home), `${name} ${side}`).toEqual(existsSync(home) ? held : []);
+        if (existsSync(home)) expect(held, `${name} ${side}: its case's record`).toContain(sessionOf(name));
       }
     }
   });
