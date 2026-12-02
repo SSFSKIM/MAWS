@@ -100,6 +100,8 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
     };
     // the hop's sshd and its session children, read just before the teardown ends anything: its proof that none outlived it
     const hopTree = new Map<number, string>();
+    // the hop's listener as it started (pid and identity): its tree is read only while that same process holds the pid
+    let hopListener: { pid: number; identity: string } | null = null;
     let failure: unknown = null;
     let cfg: LiveConfig | null = null;
     let s: Scratch | null = null;
@@ -237,6 +239,9 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         // a hop that does not start, or does not log in, or gives no terminal: each names R14's fallback
         try {
           const hop = (rt.hop = await SshHop.start(join(scratch.root, 'hop'), port, userInfo().username, scratch.home));
+          const listenerIdentity = hop.pid === null ? null : processIdentity(hop.pid);
+          if (hop.pid === null || listenerIdentity === null) throw new Error('the hop’s sshd has no process to name');
+          hopListener = { pid: hop.pid, identity: listenerIdentity };
           const seen = await terminals.openInert('hop', join(scratch.root, 'hop-inert.txt'), { hop: hop.pane });
           const sshConnection = new RegExp(`^127\\.0\\.0\\.1 [0-9]+ 127\\.0\\.0\\.1 ${port}$`);
           expect(seen.ssh_connection, 'SSH_CONNECTION as the hop’s sshd set it').toMatch(sshConnection);
@@ -537,8 +542,10 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
       await attempt('the browser', () => rt.browser?.close());
       await attempt('the fake sminos', () => rt.fake?.close());
       await attempt('the hop’s tree, read', () => {
-        const pid = rt.hop?.pid;
-        if (typeof pid !== 'number') return;
+        // the listener recorded at its start, and only while the same process holds its pid: a pid freed and reused is
+        // no one's to read a tree from
+        if (hopListener === null || processIdentity(hopListener.pid) !== hopListener.identity) return;
+        const pid = hopListener.pid;
         for (const member of treeOf(processTable(), [pid], selfOf())) {
           const identity = processIdentity(member);
           if (identity !== null) hopTree.set(member, identity);
@@ -588,7 +595,9 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         const scratch = s;
         await attempt('the scratch', () => removeScratch(scratch));
       }
-      if (cfg) appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step: 'teardown', ok: failed.length === 0, failed })}\n`);
+      // evidence only where the run made its directory (SHEET_LIVE_OUT names one that did not exist): a refusal at the
+      // admission is thrown as it is, not hidden behind a write that cannot be made
+      if (cfg && existsSync(cfg.out)) appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step: 'teardown', ok: failed.length === 0, failed })}\n`);
       if (failure === null && failed.length > 0) failure = new Error(`the teardown failed: ${failed.join('; ')}`);
     }
     if (failure !== null) throw failure;
