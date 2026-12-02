@@ -26,7 +26,7 @@ export const RENDER_CASES = ['A', 'B', 'C', 'A, covered', 'A, hidden'] as const;
 export type RenderCase = (typeof RENDER_CASES)[number];
 /** The frames a case sends; its commits are counted over them and over a second of the clock after, the state held. */
 export const BATCHES = 100;
-/** The cases whose surfaces are shown again after the window: what they commit catching up is read apart. */
+/** The cases whose surfaces are shown again after the window: their catch-up is read apart (`RETURN_ALLOWANCE`). */
 export const RETURN_CASES = ['A, covered', 'A, hidden'] as const;
 export type ReturnCase = (typeof RETURN_CASES)[number];
 
@@ -46,8 +46,6 @@ const at = (max: number, target: number | string): Ceiling => ({ target, max, si
 // tell those apart from the rest of it, so the target is stated, not counted, until a milestone counts the parts.
 const STREAMING_ROW = 'the streaming row and the follow control only';
 const OWN_ROW = "the appended session's own row only";
-// A surface shown again draws the latest state in one step (Design §6, M7; V5); the rest have nothing to catch up.
-const CATCH_UP = 'the latest state, drawn in one step';
 
 export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>> = {
   A: { sidebar: at(10, 0), tabs: at(10, 0), transcript: at(133, STREAMING_ROW), composer: at(100, 0), channel: at(0, 0), cards: at(100, 0), panel: at(100, 0) },
@@ -63,8 +61,10 @@ export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>
   'A, hidden': { sidebar: at(10, 0), tabs: at(10, 0), transcript: at(127, 0), composer: at(100, 0), channel: at(0, 0), cards: at(100, 0), panel: at(100, 0) },
 };
 
-/** What each surface commits in the second after it is shown again. */
-export const RETURN_BUDGET: Record<ReturnCase, Record<Surface, Ceiling>> = {
-  'A, covered': { sidebar: at(1, 0), tabs: at(2, 0), transcript: at(1, CATCH_UP), composer: at(0, CATCH_UP), channel: at(0, 0), cards: at(1, 0), panel: at(1, 0) },
-  'A, hidden': { sidebar: at(0, 0), tabs: at(0, 0), transcript: at(1, CATCH_UP), composer: at(0, CATCH_UP), channel: at(0, 0), cards: at(0, 0), panel: at(0, 0) },
-};
+/**
+ * What a surface may commit in the second after it is shown again: one draw of the latest state for each of its
+ * instances on screen (two tab strips, one of every other surface). M7 lets a surface that held still while covered or
+ * hidden draw its current state once on return (M7, Design §6), so a ceiling read today, while nothing holds still, would
+ * refuse the milestone that makes it right. This bounds the catch-up instead; that it caught up is the case's own check.
+ */
+export const RETURN_ALLOWANCE: Record<Surface, number> = { sidebar: 1, tabs: 2, transcript: 1, composer: 1, channel: 1, cards: 1, panel: 1 };

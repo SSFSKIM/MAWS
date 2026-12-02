@@ -21,7 +21,7 @@ import type { PreloadBridge } from '@shared/ipc/schema';
 import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
 import { collectCounts } from '@shared/perf/counters';
 import { at } from '../../../../test/support/machine';
-import { BATCHES, CLIENT_READINGS, RENDER_BUDGET, RENDER_CASES, RETURN_BUDGET, RETURN_CASES, SURFACES, type Ceiling, type Reading, type RenderCase, type Surface } from '../../../../test/support/render-budget';
+import { BATCHES, CLIENT_READINGS, RENDER_BUDGET, RENDER_CASES, RETURN_ALLOWANCE, RETURN_CASES, SURFACES, type Ceiling, type Reading, type RenderCase, type Surface } from '../../../../test/support/render-budget';
 import { CHANNEL_PROJECT, nextAppend, nextBatches, PROJECT, sceneMain, SESSIONS, streamedText, takeCommits, type SceneMain, type Sent } from '../../../../test/support/render-count';
 import { panelHost } from '../panel/host';
 import { useSessions } from '../stores/sessions';
@@ -78,12 +78,12 @@ const READINGS_OUT = process.env.MAWS_RENDER_COUNTS;
 // A real turn of the event loop, for what no fake clock drives (module loading, the highlighter's grammars).
 const realTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 async function pass(ms: number): Promise<void> {
-  await act(async () => {
-    for (let t = 0; t < ms; t += FRAME_MS) {
+  // a frame per act, so React commits each frame's work as a browser would rather than batching a second of it
+  for (let t = 0; t < ms; t += FRAME_MS)
+    await act(async () => {
       await vi.advanceTimersByTimeAsync(FRAME_MS);
       await realTurn();
-    }
-  });
+    });
 }
 
 // Every grammar the synthetic answers fence (synth-transcript.ts's LANGUAGES), loaded into the transcript's one
@@ -117,6 +117,7 @@ type Readings = Partial<Record<Reading, number>>;
 interface CaseRun {
   readings: Readings;
   returned: Partial<Record<Surface, number>> | null; // the commits of the return from covered or hidden
+  caughtUp: string[]; // what the return left behind, for covered or hidden
   invalid: string[];
 }
 const TAIL_MS = 1_000; // what the last frames set off, drained while the case's state holds
@@ -128,6 +129,12 @@ const storeAt = () => useTranscriptStore.getState().entries[A_KEY()]?.clock?.at 
 // and as the pane draws it: the end of the streamed text in A's transcript, letters and digits alone (markdown's marks
 // are drawn as structure, not as text)
 const paneShows = () => alnum(document.querySelector('[data-region="main"] [data-transcript-scroller]')?.textContent ?? '').includes(alnum(streamedText(SESSIONS.a)).slice(-16));
+
+// The last seq main's journal answers for a session (its id as the bridge carries it), as a re-reading source asks it.
+async function journalSeq(main: SceneMain, id: string): Promise<number> {
+  const answer = (await main.bridge.invoke('session.events', { appSessionId: id } as never)) as unknown as { value: { lastSeq: number } };
+  return answer.value.lastSeq;
+}
 
 const stateHolds = (name: RenderCase): boolean =>
   name === 'A, covered' ? useLayout.getState().destination?.kind === 'projects' : name === 'A, hidden' ? document.hidden : true;
@@ -143,6 +150,11 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
     : main.frames(name === 'B' ? SESSIONS.b : SESSIONS.a, BATCHES, { shell: name !== 'B' }); // B stays deltas alone, M3's case
   const last = name === 'C' ? (frames.at(-1)![0].payload as { record: { updatedAt: string } }).record.updatedAt : null;
   const lastAt = name === 'C' ? null : Date.parse((frames.at(-1)![0].payload as { events: { at: string }[] }).events.at(-1)!.at);
+  // main's journal holds what it has delivered, never a frame still to come: a re-read mid-window must not catch up
+  if (name !== 'C') {
+    const first = (frames[0][0].payload as { events: { seq: number }[] }).events[0].seq;
+    if ((await journalSeq(main, name === 'B' ? SESSIONS.b : SESSIONS.a)) >= first) invalid.push("main's journal holds the window's frames before they are sent");
+  }
   takeCommits();
   const stop = collectCounts();
   let heard = 0; // the batches main sent that reached a listener, before any filtering the page does
@@ -177,13 +189,15 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
   let returned: CaseRun['returned'] = null;
   if (name === 'A, covered') act(() => useLayout.getState().closeDestination());
   if (name === 'A, hidden') act(() => setHidden(false));
+  const caughtUp: string[] = [];
   if (name === 'A, covered' || name === 'A, hidden') {
     await pass(TAIL_MS);
     returned = takeCommits();
-    if (!paneShows()) invalid.push(`A's pane does not draw the end of its answer on return from ${name}`);
+    if (storeAt() !== lastAt) caughtUp.push(`A's store holds events to ${storeAt()}, not its last delta's ${lastAt}`);
+    if (!paneShows()) caughtUp.push("A's pane does not draw the end of its answer");
   }
   await pass(1_000);
-  return { readings: { ...commits, ...client }, returned, invalid };
+  return { readings: { ...commits, ...client }, returned, caughtUp, invalid };
 }
 
 // What each pass has on screen, so a pass that counted an unmounted surface cannot read as quiet.
@@ -260,6 +274,7 @@ beforeAll(async () => {
     runs.set(name, {
       readings: { ...first.readings, cards: run.readings.cards },
       returned: first.returned && { ...first.returned, cards: run.returned!.cards },
+      caughtUp: [...first.caughtUp, ...run.caughtUp.map((why) => `(cards pass) ${why}`)],
       invalid: [...first.invalid, ...run.invalid.map((why) => `(cards pass) ${why}`)],
     });
   }
@@ -292,7 +307,7 @@ describe('the render budget (perf-under-load M2)', () => {
   it('names every surface in every case, and the client readings where Interfaces §D asks for them', () => {
     for (const name of RENDER_CASES) expect(Object.keys(RENDER_BUDGET[name]).filter((reading) => SURFACES.includes(reading as Surface)).sort(), name).toEqual([...SURFACES].sort());
     expect(Object.keys(RENDER_BUDGET.B).filter((reading) => !SURFACES.includes(reading as Surface)).sort()).toEqual([...CLIENT_READINGS].sort());
-    for (const name of RETURN_CASES) expect(Object.keys(RETURN_BUDGET[name]).sort(), `return from ${name}`).toEqual([...SURFACES].sort());
+    expect(Object.keys(RETURN_ALLOWANCE).sort()).toEqual([...SURFACES].sort());
   });
 
   // A reading the case did not produce fails as surely as one over its ceiling.
@@ -312,7 +327,10 @@ describe('the render budget (perf-under-load M2)', () => {
     });
 
   for (const name of RETURN_CASES)
-    it(`return from ${name}: no surface commits more than its ceiling while it catches up`, () => {
-      expect(over(runs.get(name)!.returned!, RETURN_BUDGET[name])).toEqual([]);
+    it(`return from ${name}: A caught up, and each surface drew its latest state at most once`, () => {
+      const run = runs.get(name)!;
+      expect(run.caughtUp, 'A did not catch up on return').toEqual([]);
+      const returned = run.returned!;
+      expect(SURFACES.flatMap((surface) => ((returned[surface] ?? 0) > RETURN_ALLOWANCE[surface] ? [`${surface}: ${returned[surface]} commits, more than ${RETURN_ALLOWANCE[surface]} on return`] : []))).toEqual([]);
     });
 });

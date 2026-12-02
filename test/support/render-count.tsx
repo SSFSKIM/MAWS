@@ -94,21 +94,22 @@ const own = (id: string, event: SessionEvent): SessionEvent => ({ ...event, sess
 
 /**
  * The `session.eventBatch` payloads a streaming session sends: `count` batches of one text delta each, the next ones
- * of its tail (a session streams on from where its last batch ended).
+ * of its tail (a session streams on from where its last batch ended). Planning a batch is not sending it: main's
+ * journal (`session.events`) holds a batch only once `send` delivers it.
  */
-const sent = new Map<string, number>();
+const planned = new Map<string, number>();
 export function nextBatches(id: string, count: number): { appSessionId: AppSessionId; events: SessionEvent[] }[] {
   const { tail } = streamOf(id);
-  const from = sent.get(id) ?? 0;
+  const from = planned.get(id) ?? 0;
   if (from + count > tail.length) throw new Error(`render-count: session ${id} has ${tail.length - from} deltas left, asked for ${count}`);
-  sent.set(id, from + count);
+  planned.set(id, from + count);
   return tail.slice(from, from + count).map((event) => ({ appSessionId: id as AppSessionId, events: [own(id, event)] }));
 }
 
-/** The text a session's streamed answer holds so far: every delta sent, joined. */
+/** The text a session's streamed answer holds once every batch planned so far is delivered: their deltas, joined. */
 export function streamedText(id: string): string {
   return streamOf(id)
-    .tail.slice(0, sent.get(id) ?? 0)
+    .tail.slice(0, planned.get(id) ?? 0)
     .map((event) => (event.kind === 'assistant.block.delta' ? (event.textDelta ?? '') : ''))
     .join('');
 }
@@ -223,9 +224,9 @@ export function sceneMain(root: string): SceneMain {
     'engine.sessions': () => [engine.status(SESSIONS.a as AppSessionId), engine.status(SESSIONS.b as AppSessionId)],
     'session.events': ({ appSessionId }: { appSessionId: string }) => {
       const id = appSessionId as string;
-      // what main's journal holds: the history and every delta streamed since
-      const { history: before, tail } = id === SESSIONS.a || id === SESSIONS.b ? streamOf(id) : { history: [], tail: [] };
-      const history = [...before, ...tail.slice(0, sent.get(id) ?? 0)].map((event) => own(id, event));
+      // what main's journal holds: the history and every batch delivered since
+      const before = id === SESSIONS.a || id === SESSIONS.b ? streamOf(id).history.map((event) => own(id, event)) : [];
+      const history = [...before, ...(journal.get(id) ?? [])];
       return { events: history, lastSeq: history.at(-1)?.seq ?? -1, complete: true };
     },
     'session.appEvents': () => ({ events: [] }),
@@ -251,6 +252,7 @@ export function sceneMain(root: string): SceneMain {
   const engineAnswers = new Set<string>(WIDGET_BACKEND_COMMANDS);
   const engineSide = engine.bridge();
   const listeners = new Map<string, Set<Listener>>();
+  const journal = new Map<string, SessionEvent[]>(); // each session's events delivered, in order
   const unanswered = new Map<string, number>();
   const bridge = {
     localMachine: TEST_MACHINE,
@@ -281,6 +283,11 @@ export function sceneMain(root: string): SceneMain {
       return frame;
     });
   const send = (name: string, payload: unknown): number => {
+    // main journals a batch as it publishes it
+    if (name === 'session.eventBatch') {
+      const { appSessionId, events } = payload as { appSessionId: string; events: SessionEvent[] };
+      journal.set(appSessionId, [...(journal.get(appSessionId) ?? []), ...events]);
+    }
     const heard = [...(listeners.get(name) ?? [])];
     for (const listener of heard) listener(payload);
     return heard.length;
