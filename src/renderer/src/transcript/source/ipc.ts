@@ -5,7 +5,7 @@
 import type { SessionEvent } from '@shared/graph/events';
 import { FOLLOW_RELEASED } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, SessionId } from '@shared/graph/ids';
-import type { CommandName, CommandOutput, CommandResult, MawsBridge } from '@shared/ipc/schema';
+import type { CommandName, CommandOutput, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { isAppSynthesised } from '@shared/sessions/app-events';
@@ -83,10 +83,10 @@ const backfilling = (page: CommandOutput<'session.events'>) => !page.complete &&
 // comes first, one read per step. Any other answer stands at once (the machine's refusal, which a read again would not
 // change), as the last failure does once the steps are spent. A lane B session's read again goes once its machine's
 // generation has settled, as the first read does, and nothing is asked once the subscription ends.
-// The backoff is only for a link that still reports up: a failure while the roster says the machine is not up polls
-// nothing (each read would wait for the next channel and go before the live streams' resumes). It stands at once, in the
-// link's own words for the machine's phase beside the pane's line that says them, and the key is read once at the
-// machine's next settled return (`readAgainAtReturn`).
+// The backoff is only for a link that still reports up. While the roster says the machine is not up nothing is asked,
+// a first read included (the link would hold it for its next channel and send it before the live streams' resumes), and
+// nothing polls: the read fails at once, in the link's own words for the machine's phase beside the pane's line that
+// says them, and the key is read once at the machine's next settled return (`readAgainAtReturn`).
 export const UNREACHABLE_REASK_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const;
 const unreachable = <N extends CommandName>(result: CommandResult<N>) => !result.ok && (result.error.code === 'host_unavailable' || result.error.code === 'timeout');
 
@@ -114,15 +114,17 @@ async function reaskedWhileUnreachable<N extends CommandName>(client: MawsBridge
   }
   const ended = watch?.ended.signal ?? null;
   const down = () => selectOffline(useMachines.getState(), machine);
+  // the roster says the machine is not up: its phase's words (a phase that is not `up` always has them)
+  const parked = (code: IpcError['code']): CommandResult<N> => {
+    readAgainAtReturn(appSessionId, machine);
+    return { ok: false, error: { code, message: phaseWords(linkPhaseNow(machine), remoteMachineName(appSessionId))! } };
+  };
   try {
+    if (down()) return parked('host_unavailable'); // what the manager would answer, with no read the link holds
     let result = await read();
     for (let step = 0; ; step += 1) {
       if (result.ok || !unreachable(result) || ended?.aborted) return result;
-      if (down()) {
-        readAgainAtReturn(appSessionId, machine);
-        const words = phaseWords(linkPhaseNow(machine), remoteMachineName(appSessionId));
-        return words === null ? result : { ok: false, error: { ...result.error, message: words } };
-      }
+      if (down()) return parked(result.error.code);
       if (step === UNREACHABLE_REASK_MS.length) return result;
       if (!signalled) {
         // the step's time, a sign, the subscription's end, or the roster's word that the machine is not up

@@ -3043,53 +3043,69 @@ describe('another machine’s history read that failed for a transport reason (b
     expect(fake.listeners.get('remote.settled')?.size ?? 0, 'nothing left listening').toBe(0);
   });
 
-  it('polls nothing while the roster says the machine is down: fails at once in the link’s words, and reads once at its next settled return', async () => {
+  it('asks nothing for a pane mounted while the roster says the machine is down: fails at once in the link’s words, and reads once at its next settled return', async () => {
     const { fake, hydrated } = await opened('down');
-    reads(fake)[0]!.answer(unreachable as never);
     await hydrated;
-    expect(entry(), 'no endless loading: the phase the pane’s line says').toMatchObject({ phase: 'failed', error: 'mini is offline' });
+    expect(reads(fake), 'no first read for the link to hold').toHaveLength(0);
+    expect(entry(), 'no loading: the phase the pane’s line says').toMatchObject({ phase: 'failed', error: 'mini is offline' });
     await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
-    expect(reads(fake), 'no read on a timer while it is down').toHaveLength(1);
+    expect(reads(fake), 'no read on a timer while it is down').toHaveLength(0);
     await roster('up', 2);
     await advance(0);
-    expect(reads(fake), 'up, but not settled: no read beside the resumes').toHaveLength(1);
+    expect(reads(fake), 'up, but not settled: no read beside the resumes').toHaveLength(0);
     act(() => applyRemoteSettled({ machine: OTHER_MACHINE, generation: 2 }));
     await advance(0);
-    expect(reads(fake), 'one read at the settled return').toHaveLength(2);
+    expect(reads(fake), 'one read at the settled return').toHaveLength(1);
     expect(entry().phase).toBe('hydrating');
-    reads(fake)[1]!.answer(conversation());
+    reads(fake)[0]!.answer(conversation());
     await advance(0);
     expect(entry().phase).toBe('live');
     await roster('down', 3);
     await roster('up', 4);
     act(() => applyRemoteSettled({ machine: OTHER_MACHINE, generation: 4 }));
     await advance(0);
-    expect(reads(fake), 'nothing more once whole').toHaveLength(2);
+    expect(reads(fake), 'nothing more once whole').toHaveLength(1);
+  });
+
+  it('polls nothing after a read that fails once the roster says the machine is down, and reads once at its next settled return', async () => {
+    const { fake, hydrated } = await opened();
+    await roster('down', 1); // the read is out as the link goes down
+    reads(fake)[0]!.answer(unreachable as never);
+    await hydrated;
+    expect(entry()).toMatchObject({ phase: 'failed', error: 'Reconnecting to mini…' });
+    await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
+    expect(reads(fake)).toHaveLength(1);
+    await roster('up', 2);
+    act(() => applyRemoteSettled({ machine: OTHER_MACHINE, generation: 2 }));
+    await advance(0);
+    expect(reads(fake)).toHaveLength(2);
+    reads(fake)[1]!.answer(conversation());
+    await advance(0);
+    expect(entry().phase).toBe('live');
   });
 
   it('waits for the next return when the machine is lost again before it settles, and for nothing once the pane lets the key go', async () => {
     const { fake, hydrated } = await opened('down');
-    reads(fake)[0]!.answer(unreachable as never);
     await hydrated;
     await roster('up', 2);
     await roster('down', 2);
     await advance(10_000);
-    expect(reads(fake), 'lost before it settled').toHaveLength(1);
+    expect(reads(fake), 'lost before it settled').toHaveLength(0);
     await roster('up', 3);
     await advance(2_000); // the backstop, with no settled word
-    expect(reads(fake)).toHaveLength(2);
-    reads(fake)[1]!.answer(unreachable as never);
+    expect(reads(fake)).toHaveLength(1);
+    reads(fake)[0]!.answer(unreachable as never);
     await advance(0);
     expect(entry().phase, 'up: the link’s signs and the backoff').toBe('hydrating');
     await roster('down', 3); // gone again while its backoff waits: no re-ask, the failure in the link's words
     await advance(0);
     expect(entry()).toMatchObject({ phase: 'failed', error: 'Reconnecting to mini…' });
     await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
-    expect(reads(fake)).toHaveLength(2);
+    expect(reads(fake)).toHaveLength(1);
     act(() => useTranscriptStore.getState().detach(REMOTE));
     await roster('up', 4);
     await advance(10_000);
-    expect(reads(fake)).toHaveLength(2);
+    expect(reads(fake)).toHaveLength(1);
   });
 
   it('asks nothing when the pane lets the key go while the read again waits for the machine’s settled word, and leaves nothing listening', async () => {
