@@ -105,6 +105,8 @@ test('a launch: a resume when its spawn names --resume, initialized at its first
   assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--resume', SID[0]])]])), { resume: true, sessionId: SID[0], cwd: CWD1, initializeMs: null, ended: false, failed: false });
   // the handshake answered, then the start failed before ready: never counted as a start
   assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--resume', SID[0]])], [700, initialize], [800, { event: 'init_failed', message: 'x' }], [850, { event: 'exit' }]])), { resume: true, sessionId: SID[0], cwd: CWD1, initializeMs: null, ended: false, failed: true });
+  // a handover's reconnect after the start is another attempt: its init_failed is not the original spawn's
+  assert.deepEqual(launchOf(rows([[0, spawn(CWD1, ['--resume', SID[0]])], [700, initialize], [60_000, { event: 'reconnect', phase: 'attempting' }], [61_000, { event: 'init_failed', message: 'x' }]])), { resume: true, sessionId: SID[0], cwd: CWD1, initializeMs: 700, ended: false, failed: false });
   assert.equal(launchOf(rows([[0, { event: 'host_attach' }], [10, initialize]])), null);
 });
 

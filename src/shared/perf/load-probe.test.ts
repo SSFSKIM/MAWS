@@ -203,7 +203,10 @@ describe('a started probe', () => {
     startLoadProbe('engine-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }) });
     await vi.waitFor(() => expect(lines().length).toBeGreaterThan(first), { timeout: 3_000 });
     const runs = lines().map((line) => line.run);
-    expect(runs.every((run) => typeof run === 'number')).toBe(true);
+    const procs = lines().map((line) => line.proc);
+    // the process's start beside the arming: unique across process lifetimes, so a replacement that reuses the pid splits too
+    expect(new Set(procs)).toEqual(new Set([Math.round(performance.timeOrigin)]));
+    expect(runs.every((run) => typeof run === 'string' && run.startsWith(`${procs[0]}:`))).toBe(true);
     expect(new Set(runs.slice(0, first)).size).toBe(1);
     expect(runs.at(-1)).not.toBe(runs[0]);
   });
@@ -432,6 +435,15 @@ describe('mawsd\'s machine reading', () => {
     startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }), machineMs: 0, platform: 'linux' });
     await vi.waitFor(() => expect(lines().some((l) => (l.machine as { unavailable?: string } | undefined)?.unavailable === 'no footprint reader on linux')).toBe(true), { timeout: 3_000 });
     expect(children.execFile).toEqual([]);
+  });
+
+  it('a start-time read that fails still publishes the reading: the footprints unavailable for that attempt, the pressure kept', async () => {
+    startLoadProbe('mawsd', { env: env({ MAWS_LOAD_PROBE_DIR: out }), machineMs: 0, platform: 'darwin', footprintTool: process.execPath, psTool: join(root, 'no-ps') });
+    await vi.waitFor(() => expect(lines().some((l) => l.machine !== undefined)).toBe(true), { timeout: 3_000 });
+    const { machine } = lines().find((l) => l.machine !== undefined)! as { machine: { pressure: unknown; processes: unknown } };
+    expect(machine.processes).toEqual({ unavailable: 'the processes\' start times could not be read' });
+    expect(machine).toHaveProperty('pressure');
+    expect(children.execFile).not.toContain(process.execPath); // no footprint read without verified processes
   });
 
   it.runIf(process.platform === 'darwin')('reads the memory pressure and the physical footprint of each, by role, with macOS\'s own tools', async () => {

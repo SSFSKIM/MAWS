@@ -14,8 +14,9 @@
 // even one that read it just before the removal. A probe past its expiry stops and writes nothing more.
 //
 // While on, every period it appends one line to `<dir>/<role>-<pid>.jsonl` (synchronously: a line is small, and an
-// asynchronous write would be I/O in flight for the idle collector), its `run` numbering this arming within the process
-// (a probe stopped and started again appends to the same file with counters from zero), and serves a request file found
+// asynchronous write would be I/O in flight for the idle collector), its `proc` the process's start and its `run` this
+// arming, `<proc>:<n>` (a probe stopped and started again, or a successor that reused the pid, appends to the same file
+// with counters from zero), and serves a request file found
 // then: `<dir>/snapshot-request-<role>` a heap snapshot, `<dir>/profile-request-<role>` 30 s of CPU profile (files, not
 // a signal: the hosts run with --disable-sigusr1). A CPU profile belongs to the probe that started it: a stop or an
 // expiry ends it, and nothing is written once the probe is gone or past its expiry. The directory is the owner's alone:
@@ -53,6 +54,7 @@ export interface LoadProbeOptions {
   machineMs?: number; // mawsd's machine reading's period; default MACHINE_MS
   platform?: NodeJS.Platform; // default process.platform (tests)
   footprintTool?: string; // default FOOTPRINT_TOOL (tests)
+  psTool?: string; // the machine reading's start-time reader; default footprint.ts's PS_TOOL (tests)
 }
 
 interface Config {
@@ -64,6 +66,7 @@ interface Config {
   machineMs: number;
   platform: NodeJS.Platform;
   footprintTool: string;
+  psTool?: string;
 }
 
 interface Capture {
@@ -79,7 +82,7 @@ interface Running {
   timer: ReturnType<typeof setInterval>;
   loop: LoopHistogram | null;
   release: () => void;
-  run: number; // this arming's number in the process, on each line: its counters start from zero with it
+  run: string; // `<process start>:<arming>`, on each line: its counters start from zero with it
   served: number; // snapshots and profiles written, numbering the next
   capture: Capture | null; // the CPU profile under way
   machineAt: number; // when mawsd's machine reading last started
@@ -91,7 +94,10 @@ type LoopHistogram = ReturnType<typeof monitorEventLoopDelay>;
 let config: Config | null = null;
 let running: Running | null = null;
 let listening = false;
-let armings = 0; // numbers each arming in this process: a line's `run`
+let armings = 0; // numbers each arming in this process
+// The process's start (ms since the epoch): a line's `proc`, and the head of its `run`, so a replacement that reuses
+// the pid and appends to the same file is told apart from the process before it
+const PROCESS_START = Math.round(performance.timeOrigin);
 
 gauge('timers', () => process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length);
 lineField('machine', () => {
@@ -115,6 +121,7 @@ export function startLoadProbe(role: LoadProbeRole, options: LoadProbeOptions = 
     machineMs: options.machineMs ?? MACHINE_MS,
     platform: options.platform ?? process.platform,
     footprintTool: options.footprintTool ?? FOOTPRINT_TOOL,
+    ...(options.psTool !== undefined && { psTool: options.psTool }),
   };
   if (!listening) {
     process.on('SIGUSR2', reread);
@@ -280,7 +287,7 @@ function start(dir: string, until: number | null, source: Running['source']): vo
   }
   const timer = setInterval(tick, periodMs);
   timer.unref();
-  running = { source, dir, until, fd, timer, loop, release: holdProbe(source === 'file' ? 'ordinal' : 'id'), run: ++armings, served: 0, capture: null, machineAt: -Infinity, machine: undefined };
+  running = { source, dir, until, fd, timer, loop, release: holdProbe(source === 'file' ? 'ordinal' : 'id'), run: `${PROCESS_START}:${++armings}`, served: 0, capture: null, machineAt: -Infinity, machine: undefined };
 }
 
 function stopRunning(): void {
@@ -314,6 +321,7 @@ function tick(): void {
     at: now,
     role: config.role,
     pid: process.pid,
+    proc: PROCESS_START,
     run: probe.run,
     mem: { rss, heapTotal, heapUsed, external, arrayBuffers },
     loop: delay,

@@ -183,33 +183,39 @@ export function machineReading(processes: readonly MachineProcess[], footprintTe
 export interface MachineSampler {
   platform: NodeJS.Platform;
   footprintTool: string;
+  psTool?: string; // default PS_TOOL (tests)
 }
 
 /**
- * Reads the machine for the processes `dir` names and hands the reading to `done` once both tools answered; nothing is
- * spawned where the reader is not (another platform, `footprint` missing), and `done` is told so at once.
+ * Reads the machine for the processes `dir` names and hands the reading to `done` once its tools answered; nothing is
+ * spawned where the reader is not (another platform, `footprint` missing), and `done` is told so at once. The pressure
+ * is read beside the start times; a start-time read that yields none still publishes, the footprints unavailable.
  */
-export function sampleMachine(dir: string, { platform, footprintTool }: MachineSampler, done: (reading: MachineReading) => void): void {
+export function sampleMachine(dir: string, { platform, footprintTool, psTool = PS_TOOL }: MachineSampler, done: (reading: MachineReading) => void): void {
   if (platform !== 'darwin') return done({ unavailable: `no footprint reader on ${platform}` });
   if (!existsSync(footprintTool)) return done({ unavailable: `${footprintTool} is missing` });
   const candidates = machineCandidates(dir);
   if (candidates.length === 0) return;
-  // the start times first (`ps` prints those it found, whatever its exit), then the footprint of the processes they confirm
-  execFile(PS_TOOL, startArgs([...new Set(candidates.map(({ pid }) => pid))]), { encoding: 'utf8', timeout: 10_000, env: { LC_ALL: 'C', TZ: 'UTC' } }, (_startError, startText) => {
-    const processes = verifiedProcesses(candidates, parseStarts(startText ?? ''));
-    if (processes.length === 0) return;
-    let footprintText: string | null = null;
-    let pressureText: string | null = null;
-    const settle = () => {
-      if (footprintText !== null && pressureText !== null) done(machineReading(processes, footprintText, pressureText));
-    };
+  let processes: MachineProcess[] | null = null; // verified, once the start times are in; [] when none could be
+  let footprintText: string | null = null;
+  let pressureText: string | null = null;
+  const settle = () => {
+    if (processes === null || pressureText === null) return;
+    if (processes.length === 0) return done({ pressure: parsePressure(pressureText), processes: { unavailable: 'the processes\' start times could not be read' } });
+    if (footprintText !== null) done(machineReading(processes, footprintText, pressureText));
+  };
+  execFile(SYSCTL_TOOL, PRESSURE_ARGS, { encoding: 'utf8', timeout: 5_000 }, (_error, text) => {
+    pressureText = text ?? '';
+    settle();
+  });
+  // the start times first (`ps` prints those it found, whatever its exit; mawsd's own pid is always among them, so none
+  // means the read failed), then the footprint of the processes they confirm
+  execFile(psTool, startArgs([...new Set(candidates.map(({ pid }) => pid))]), { encoding: 'utf8', timeout: 10_000, env: { LC_ALL: 'C', TZ: 'UTC' } }, (_startError, startText) => {
+    processes = verifiedProcesses(candidates, parseStarts(startText ?? ''));
+    if (processes.length === 0) return settle();
     // what `footprint` printed is read whatever its exit: a non-zero one only says it found none of the pids
     execFile(footprintTool, footprintArgs(processes.map(({ pid }) => pid)), { encoding: 'utf8', timeout: 20_000 }, (_error, text) => {
       footprintText = text ?? '';
-      settle();
-    });
-    execFile(SYSCTL_TOOL, PRESSURE_ARGS, { encoding: 'utf8', timeout: 5_000 }, (_error, text) => {
-      pressureText = text ?? '';
       settle();
     });
   });

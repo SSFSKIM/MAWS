@@ -790,11 +790,17 @@ export async function reduceDay(dir, heapByRole = {}) {
   for (const { role, path } of files) {
     processes[role] += 1;
     const seen = new Map(); // a cumulative value's last reading in this process's current arming, by key
-    let run; // that arming's number (the line's `run`, load-probe.ts)
+    let run; // that arming (the line's `run`, load-probe.ts)
+    let proc; // that process (the line's `proc`, its start)
     for await (const line of lines(path)) {
+      // a successor that reused the pid is another process: nothing seen of the one before carries over, its CPU included
+      if (Number.isFinite(line.proc)) {
+        if (proc !== undefined && line.proc !== proc) seen.clear();
+        proc = line.proc;
+      }
       // a probe armed again in the process counts from zero: what was seen of the earlier arming goes, but not the CPU,
       // which is the process's own since it started
-      if (Number.isInteger(line.run)) {
+      if (typeof line.run === 'string' || Number.isInteger(line.run)) {
         if (run !== undefined && line.run !== run) for (const key of [...seen.keys()]) if (key !== 'cpu' && key !== 'cpuAt') seen.delete(key);
         run = line.run;
       }
@@ -933,9 +939,7 @@ export async function reduceDay(dir, heapByRole = {}) {
 
   summary.footprint = !machineSeen
     ? { unavailable: 'no machine reading from mawsd' }
-    : footprintRead.size === 0
-      ? { unavailable: 'the probe read no footprint' }
-      : { unit: 'KiB', note: 'each hour: the latest reading in it, unavailable when that reading read no process; failedReadings: the hour\'s readings that read no process; engines are under engines', byHour: hourList.map((hour) => {
+    : { ...(footprintRead.size === 0 && { unavailable: 'the probe read no footprint' }), unit: 'KiB', note: 'each hour: the latest reading in it, unavailable when that reading read no process; failedReadings: the hour\'s readings that read no process; engines are under engines', byHour: hourList.map((hour) => {
         const reading = footprint.at(hour);
         const failed = footprintFailed.get(hour) ?? 0;
         const more = failed > 0 ? { failedReadings: failed } : {};

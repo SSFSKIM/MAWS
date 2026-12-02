@@ -537,6 +537,25 @@ test('a probe armed again in the same process is split on its run, not only on a
   assert.equal(day.streamRows.buckets['1'], 9);
 });
 
+test('a same-role replacement that reused the pid starts again in one file: its counters split on the run, and no CPU delta crosses the two processes', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  // process A (started at 100) ends with 4 pings and 10 s of CPU; process B (started at 900), the same pid, starts at 2 pings and 50 s
+  write('engine-host-201.jsonl', [[0, 100, 1, 2], [1, 100, 4, 10], [2, 900, 2, 50], [3, 900, 3, 53]].map(([m, proc, n, cpuS]) => line('engine-host', 201, m, { proc, run: `${proc}:1`, cpu: { user: cpuS * 1e6, system: 0 }, counters: { 'frames.ping': { n, bytes: null } } })));
+  const day = await reduceDay(dir);
+  assert.equal(day.mix.ping.n, 4 + 3);
+  assert.equal(day.cpu.byRole['engine-host'].byHour[0], 8 + 3); // A's own 8 s and B's own 3 s, never B's 50 less A's 10
+});
+
+test('a day whose every footprint attempt read nothing keeps its hours and their failure counts', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  write('mawsd-200.jsonl', Array.from({ length: 3 }, (_, m) => line('mawsd', 200, m, { machine: { pressure: 1, processes: { unavailable: 'footprint read none of the processes' } } })));
+  const day = await reduceDay(dir);
+  assert.equal(day.footprint.unavailable, 'the probe read no footprint');
+  assert.deepEqual(day.footprint.byHour, [{ hour: 0, unavailable: 'footprint read no process at the hour\u2019s latest reading', failedReadings: 3 }]);
+});
+
 test('CPU with no measured interval is unavailable, not zero; footprint attempts that read nothing stay in the hour; an unread engine is left out of the mean, with its coverage', async () => {
   mkdirSync(dir, { mode: 0o700 });
   const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);

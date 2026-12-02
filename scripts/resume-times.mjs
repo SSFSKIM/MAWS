@@ -55,7 +55,8 @@ const metaRow = (row, ...events) => row?.direction === 'meta' && events.includes
 /**
  * A launch from its first rows: whether it resumes, what (the resumed id and the folder), and its milliseconds from the
  * spawn row to the first initialize row after it (a lower bound on launch to ready); null, with `ended`, when an exit
- * row came first, null with `failed` when an init_failed row follows the initialize row, and null with no stamp when
+ * row came first, null with `failed` when an init_failed row follows the initialize row before any reconnect row (a
+ * handover's own attempt), and null with no stamp when
  * neither came. Null when the rows hold no spawn row.
  */
 export function launchOf(rows) {
@@ -67,7 +68,10 @@ export function launchOf(rows) {
   const after = rows.slice(rows.indexOf(spawn) + 1);
   const end = after.find((row) => metaRow(row, 'initialize', 'exit'));
   const initialized = end?.frame.event === 'initialize';
-  const failed = initialized && after.slice(after.indexOf(end) + 1).some((row) => metaRow(row, 'init_failed'));
+  // an init_failed is this spawn's only before a handover's reconnect, which starts an attempt of its own
+  const rest = after.slice(after.indexOf(end) + 1);
+  const attempt = rest.findIndex((row) => metaRow(row, 'reconnect'));
+  const failed = initialized && (attempt === -1 ? rest : rest.slice(0, attempt)).some((row) => metaRow(row, 'init_failed'));
   const initializeMs = initialized && !failed ? Date.parse(end.at) - Date.parse(spawn.at) : null;
   return { resume, sessionId: resume ? args[at + 1] : null, cwd: typeof spawn.frame.cwd === 'string' ? spawn.frame.cwd : null, initializeMs: Number.isFinite(initializeMs) ? initializeMs : null, ended: end?.frame.event === 'exit', failed };
 }
@@ -109,7 +113,7 @@ async function headRows(file) {
       if (metaRow(row, 'initialize')) initializedAt = rows.length;
       return true;
     }
-    return !(metaRow(row, 'init_failed', 'exit') || rows.length - initializedAt >= AFTER_INITIALIZE_ROWS);
+    return !(metaRow(row, 'init_failed', 'exit', 'reconnect') || rows.length - initializedAt >= AFTER_INITIALIZE_ROWS);
   });
   return rows;
 }

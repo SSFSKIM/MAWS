@@ -18,7 +18,8 @@
 //     follow-up placed them, each at its place relative to the request (a message block by its distance from the newest
 //     message, so a transcript one turn longer compares at the same places) with its lifetime. Equal content does not
 //     show an equal cache read: a request that drops a boundary the live one keeps reads less of a longer-lived cache.
-//     A run is said to have lost nothing of the still-live prefix only when its markers are also the live follow-up's.
+//     A run is said to have lost nothing of the still-live prefix, or to add no cache write once its cache lapsed, only
+//     when its markers are also the live follow-up's.
 // The verdict says plainly when the largest transcript's median passes 5 s, then what each size's runs showed, counted
 // run by run.
 
@@ -312,7 +313,8 @@ export function releaseCostVerdict(sizes: readonly SizeSummary[], opts: { idleMs
     const of = (n: number) => `in ${n} of ${s.compared} runs`;
     if (s.compared === 0) said.push('no resume reached a comparison of its requests, so what a release re-sends is not known from this run.');
     else {
-      const lapsed = s.readings.filter((r) => r.liveMarkers === 0);
+      // a run whose own markers are not the live follow-up's is claimed nothing of its cache: the marker sentence names it
+      const lapsed = s.readings.filter((r) => r.liveMarkers === 0 && r.markersAsLive !== false);
       const kept = s.readings.filter((r) => r.liveMarkers > 0 && r.notSharedBytes === 0 && r.markersAsLive !== false);
       const lost = s.readings.filter((r) => r.notSharedBytes > 0);
       if (lapsed.length > 0) {
@@ -333,7 +335,7 @@ export function releaseCostVerdict(sizes: readonly SizeSummary[], opts: { idleMs
       if (s.control !== null && moved.length === 0) said.push(`Every resumed request placed its cache markers as the live follow-up did (${list(s.control.markers)}).`);
       if (s.control !== null && moved.length > 0) {
         const one = moved.length === 1;
-        said.push(`${runs(moved.map((r) => r.k)).replace(/^r/, 'R')} placed ${one ? 'its' : 'their'} cache markers otherwise than the live follow-up (${moved.map((r) => `${one ? '' : `run ${r.k} `}resumed ${list(r.markers)}`).join('; ')}; live ${list(s.control.markers)}), so ${one ? 'its' : 'their'} cache reads are not shown equal to a live turn's.`);
+        said.push(`${runs(moved.map((r) => r.k)).replace(/^r/, 'R')} placed ${one ? 'its' : 'their'} cache markers otherwise than the live follow-up (${moved.map((r) => `${one ? '' : `run ${r.k} `}resumed ${list(r.markers)}`).join('; ')}; live ${list(s.control.markers)}), so ${one ? 'its' : 'their'} cache reads are not shown equal to a live turn's and nothing is claimed of ${one ? 'its' : 'their'} cache.`);
       }
     }
     const c = s.control;

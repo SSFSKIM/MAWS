@@ -190,7 +190,7 @@ describe('the follow-up’s cache markers, resumed against live', () => {
     const s = summarizeSize('1 MB', 1 << 20, [run(1, 2_000, SAME), run(2, 2_000, MARKER_DROPPED)], { control: SAME, idleMs: IDLE });
     expect(s.readings.map((r) => [r.k, r.identical, r.notSharedBytes, r.markersAsLive])).toEqual([[1, true, 0, true], [2, true, 0, false]]);
     expect(releaseCostVerdict([s], { idleMs: IDLE })).toEqual([
-      'At 1 MB, in 1 of 2 runs the resume shared the whole still-live prefix (run 1 through tools[3], kept 1 h): no prefix the release lost was observed. Run 2 placed its cache markers otherwise than the live follow-up (resumed system[1] 5m; live tools[3] 1h, system[1] 5m), so its cache reads are not shown equal to a live turn\'s. Its live control shared the whole prefix.',
+      'At 1 MB, in 1 of 2 runs the resume shared the whole still-live prefix (run 1 through tools[3], kept 1 h): no prefix the release lost was observed. Run 2 placed its cache markers otherwise than the live follow-up (resumed system[1] 5m; live tools[3] 1h, system[1] 5m), so its cache reads are not shown equal to a live turn\'s and nothing is claimed of its cache. Its live control shared the whole prefix.',
     ]);
   });
 });
@@ -206,10 +206,10 @@ describe('the verdict the owner is shown', () => {
     ]);
   });
 
-  it('counts run by run: a run with only 5 min markers and a run losing a prefix kept an hour are each said once, of the runs', () => {
+  it('counts run by run: a run losing a prefix kept an hour is said once, and a run whose markers are not the live follow-up\'s is said to differ, with no lapsed-cache claim for it', () => {
     const mixed = summarizeSize('1 MB', 1 << 20, [run(1, 2_000, SAME_5M), run(2, 2_000, TOOLS_MOVED)], { control: SAME, idleMs: IDLE });
     expect(releaseCostVerdict([mixed], { idleMs: IDLE })).toEqual([
-      `At 1 MB, in 1 of 2 runs no marker of the request before the release outlives 15 min (the markers name 5 min): its cache would have lapsed before the release, which adds no cache write. In 1 of 2 runs the resume no longer shared part of the still-live prefix (run 2: ${n(movedLoss)} bytes of still-live prefix no longer shared from tools[2], 1 live and 2 lapsed markers). Run 2 stopped sharing earlier in the prefix than the live control did. Run 1 placed its cache markers otherwise than the live follow-up (resumed tools[3] 5m, system[1] 5m; live tools[3] 1h, system[1] 5m), so its cache reads are not shown equal to a live turn's. Its live control shared the whole prefix.`,
+      `At 1 MB, in 1 of 2 runs the resume no longer shared part of the still-live prefix (run 2: ${n(movedLoss)} bytes of still-live prefix no longer shared from tools[2], 1 live and 2 lapsed markers). Run 2 stopped sharing earlier in the prefix than the live control did. Run 1 placed its cache markers otherwise than the live follow-up (resumed tools[3] 5m, system[1] 5m; live tools[3] 1h, system[1] 5m), so its cache reads are not shown equal to a live turn's and nothing is claimed of its cache. Its live control shared the whole prefix.`,
     ]);
   });
 
