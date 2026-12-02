@@ -20,6 +20,8 @@ import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { DAEMON_FILES, daemonPaths } from '@shared/daemon/files';
 import type { AppSessionId } from '@shared/graph/ids';
 import { slugOf } from '../../src/engine-host/fs/paths';
+import { createGitRunner } from '../../src/services/git/runner';
+import { trustKeyOf } from '../../src/services/sessions/trust';
 import { writeLatencyEngine } from '../../test/support/latency-engine';
 import { PROFILE_FIXTURE, toolFileOf } from '../../test/support/load-profile.mjs';
 import { writeLoadTranscript } from '../../test/support/load-transcript';
@@ -151,6 +153,9 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
   // the profile at the owner's history scale, the long transcripts the resumed sessions read, the board and the channel
   await writeSpineFixture({ profile: userData, folders: join(dir, 'projects'), transcripts: configHome });
   const checkoutReal = realpathSync(o.checkout);
+  // the key the product's start guard reads trust under (src/services/sessions/trust.ts): a linked worktree's is its
+  // repository's root, not the worktree's own path, so trusting the checkout's path alone answers every start `needs_trust`
+  const { trustKey } = await trustKeyOf(checkoutReal, createGitRunner({ env: process.env }));
   const projectDir = join(configHome, 'projects', slugOf(checkoutReal));
   mkdirSync(projectDir, { recursive: true });
   for (const t of LONG_TRANSCRIPTS) writeLoadTranscript(join(projectDir, `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd: checkoutReal });
@@ -186,9 +191,10 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
       MAWS_E2E_CHANNEL: channel,
       MAWS_CLAUDE_USAGE_DIR: usage,
     },
-    // the checkout trusted and the default mode `default`, so a launch runs no trust bootstrap and no auto-mode fallback
+    // the checkout trusted under its key and the default mode `default`, so a start asks no trust question and a launch
+    // runs no trust bootstrap and no auto-mode fallback
     prepare: ({ claudeConfigDir }) => {
-      writeFileSync(join(claudeConfigDir, '.claude.json'), `${JSON.stringify({ projects: { [checkoutReal]: { hasTrustDialogAccepted: true } } }, null, 2)}\n`);
+      writeFileSync(join(claudeConfigDir, '.claude.json'), `${JSON.stringify({ projects: { [trustKey]: { hasTrustDialogAccepted: true } } }, null, 2)}\n`);
       writeFileSync(join(claudeConfigDir, 'settings.json'), `${JSON.stringify({ permissions: { defaultMode: 'default' } })}\n`);
     },
   });
@@ -268,9 +274,18 @@ const until = (page: Page, id: AppSessionId) =>
   expect
     .poll(async () => {
       const status = await invoke(page, 'session.status', { appSessionId: id });
-      return status.ok ? `${status.value.process}/${status.value.turn === null ? 'idle' : 'turn'}` : status.error.code;
+      return status.ok ? `${status.value.process}/${status.value.turn === null ? 'idle' : 'turn'}` : `${status.error.code}: ${status.error.message}`;
     }, { timeout: 120 * SEC, message: `session ${id} ready and idle` })
     .toBe('ready/idle');
+
+/**
+ * A session started on the stub engine. A start the guard refuses (`needs_trust`, `missing_directory`, …) still answers
+ * ok, with no engine launched, so anything but `starting` is thrown with the whole outcome.
+ */
+async function start(page: Page, appSessionId: AppSessionId, message: { content: string; display: string } | null): Promise<void> {
+  const outcome = value(await invoke(page, 'session.start', { appSessionId, message, options: { gateway: 'direct' } }));
+  if (outcome.status !== 'starting') throw new Error(`session ${appSessionId} did not start: ${JSON.stringify(outcome)}`);
+}
 
 /** The session's row ⌘-clicked: a new tab, made the active one. */
 async function openTab(page: Page, s: SceneSession): Promise<void> {
@@ -321,7 +336,7 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
     resumed.push(await make(found.id!, 'resumed'));
   }
   for (const s of resumed) await openTab(page, s);
-  for (const s of resumed) value(await invoke(page, 'session.start', { appSessionId: s.id, message: null, options: { gateway: 'direct' } }));
+  for (const s of resumed) await start(page, s.id, null);
 
   // the new sessions: the untabbed ones first, then the tabbed ones (so they are the newest rows), the shown one last
   const roles: SceneSession['role'][] = [
@@ -335,7 +350,7 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   for (const role of roles) {
     const { appSessionId } = value(await invoke(page, 'session.create', { projectId: project.id, location: { kind: 'directory', path: checkout } }));
     const s = await make(appSessionId, role);
-    value(await invoke(page, 'session.start', { appSessionId, message: { content: 'load:realistic:2', display: 'load:realistic:2' }, options: { gateway: 'direct' } }));
+    await start(page, appSessionId, { content: 'load:realistic:2', display: 'load:realistic:2' });
     s.directives = 1;
     fresh.push(s);
   }
