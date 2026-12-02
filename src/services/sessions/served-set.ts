@@ -41,17 +41,17 @@ export async function servedSet(s: Pick<Setup, 'hostLists'>, wanted: WantedSet):
 // (N14's session whose transcript holds a row naming another, whose record no successor may have adopted yet, so the
 // record alone still names it its keeper), then the record's role once one has.
 export type SheetLaunch = { set: MawsToolSet; proof: boolean };
-type SheetLaunchSetup = Pick<Setup, 'hostLists' | 'sheet' | 'log'> & { sessions: Pick<SessionStore, 'summaryOfTranscript' | 'continuationFrom'> };
+type SheetLaunchSetup = Pick<Setup, 'hostLists' | 'sheet' | 'log'> & { sessions: Pick<SessionStore, 'summaryOfTranscript' | 'anyContinuationFrom'> };
 
 /**
  * C8 (N2, N3, N14): the session a session's conversation went on in, as the index holds it. Under N2 the sheet has no
  * turn bound: a counting `continued-in` row naming another session makes the session a predecessor whatever it wrote
  * after (its own turns included, which 940's split rule reads otherwise). The summary's `continuedIn` names the row while
- * the summary's tail window still holds it; the index's continuation edge from the session (`continuationFrom`), which
+ * the summary's tail window still holds it; the index's continuation edge from the session, joined or set apart (`anyContinuationFrom`), which
  * outlives that window, names it after. Null for a session neither names.
  */
 export function movedOn(sessions: SheetLaunchSetup['sessions'], engineSessionId: SessionId): SessionId | null {
-  return sessions.summaryOfTranscript(engineSessionId)?.continuedIn ?? sessions.continuationFrom(engineSessionId)?.to ?? null;
+  return sessions.summaryOfTranscript(engineSessionId)?.continuedIn ?? sessions.anyContinuationFrom(engineSessionId)?.to ?? null;
 }
 
 export async function sheetOverride(s: SheetLaunchSetup, set: MawsToolSet, engineSessionId: SessionId | null): Promise<SheetLaunch> {

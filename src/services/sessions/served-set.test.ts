@@ -18,16 +18,16 @@ const PARTIAL: MawsToolSet = { artifacts: false, documents: false, dashboards: f
 // answers it, or a read that fails) and the log; each read is counted
 const EMPTY: SheetModel = { v: 1, session: ENGINE_ID, seq: 3, open: [], hidden: [], sent: [], pending: [], closed: {} };
 const HOLDING = { ...EMPTY, pending: [{ id: 'q1', key: 'k-answer-1' }] } as unknown as SheetModel;
-// C8: what the index holds of the session's transcript (`summary`, its continuation fields alone) and the joined edge
-// from it (`edge`), for the predecessor the record cannot name yet
+// C8: what the index holds of the session's transcript (`summary`, its continuation fields alone) and an edge from it,
+// joined or set apart, as `anyContinuationFrom` answers it (`edge`), for the predecessor the record cannot name yet
 type Moved = { summary?: Pick<TranscriptSummary, 'continuedIn' | 'continuedAt' | 'continuedThenWrote'> | null; edge?: Pick<Continuation, 'to' | 'state'> | null };
 function setup(opts: { holds?: boolean | SheetRecordRead | Error; lists?: readonly string[]; sheet?: false; moved?: Moved } = {}) {
   const asked: SessionId[] = [];
   const logs: string[] = [];
-  const s: Pick<Setup, 'hostLists' | 'sheet' | 'log'> & { sessions: Pick<Setup['sessions'], 'summaryOfTranscript' | 'continuationFrom'> } = {
+  const s: Pick<Setup, 'hostLists' | 'sheet' | 'log'> & { sessions: Pick<Setup['sessions'], 'summaryOfTranscript' | 'anyContinuationFrom'> } = {
     sessions: {
       summaryOfTranscript: (id) => (opts.moved?.summary ? ({ sessionId: id, ...opts.moved.summary } as TranscriptSummary) : null),
-      continuationFrom: (from) => (opts.moved?.edge ? ({ from, ...opts.moved.edge } as Continuation) : null),
+      anyContinuationFrom: (from) => (opts.moved?.edge ? ({ from, ...opts.moved.edge } as Continuation) : null),
     },
     hostLists: async (capability) => (opts.lists ?? PEER_CAPABILITIES.engineHost).includes(capability),
     sheet: opts.sheet === false ? null : {
@@ -155,6 +155,7 @@ describe('a resume of a session whose conversation went on in another (C8)', () 
       { summary: { continuedIn: SUCCESSOR, continuedAt: 1_000, continuedThenWrote: true } },
       { summary: {}, edge: { to: SUCCESSOR, state: 'joined' } },
       { edge: { to: SUCCESSOR, state: 'apart' } },
+      { summary: {}, edge: { to: SUCCESSOR, state: 'apart' } }, // X wrote enough to be set apart and to push its row out of the window
     ];
     for (const moved of after) {
       for (const [stored, tool] of [[FULL_MAWS_TOOL_SET, 'maws'], [DEFAULT, 'engine']] as const) {
