@@ -30,9 +30,13 @@ How to see it working: on a Mac signed in as an admin whose Mac can sign, open a
 - [x] (2026-12-01) M3: the SSH connection (`01414a3c6`, review fixes to `2a2ad79ec`, merged at `b74bcc7db`; class 1a green; `unit:darwin` GREEN on the Mac lane at `2a2ad79ec` (CI-opt manual gate, host): 25 files, 778 passed, 10 skipped, the 16 real-sshd cases all run).
 - [x] (2026-12-01) M4: checking a machine and installing `mawsd` on it. The code reviewed clean (`c8e03595b` to `eeb11de6a`, six review rounds); the live test passed 9/9 on a devcloud VM (Ubuntu, systemd 255, OpenSSH 9.6) at `2f84ec2bd`: Acceptance 6's observations with no sudo in the journal (control counted), the account turning lingering on for itself through polkit, a second install copying nothing, the lineage's five cases, A20's refusals including a first drop-in systemd 255's reload check misses, and OpenSSH 9.6's prompt texts, now fixtures, classified as on the Mac. The VM was deleted (`devcloud vm down`). The `linger` end itself is proven by the unit tests only, since this host let the account linger. Class 1a green.
 - [x] (2026-12-01) M5: the run, the enrollment and the `ssh.*` commands. Built at `ed541d944` and reviewed clean after three rounds (`5a4592a45`, `6d81b4160`, `89abc1d62`; class 1a green on each); `e2e:machines` 2 passed, `e2e:remote` 35 passed, `e2e:settings` 28 passed and 1 skipped on the Mac lane at `ed541d944` (CI-opt manual gate); rerun green at `6d81b4160`, the last head to touch the enrollment, the machine list and the Org page (CI-opt run `6d81b4160204-20261201T235049Z`: `e2e:machines` 2 passed, `e2e:remote` 35 passed, `e2e:settings` 27 passed and 2 skipped, the second the Nerd Font terminal test's own environmental skip on that guest).
-- [ ] M6: the window.
-- [ ] M7: acceptance.
-- [ ] The branch review (Decision Log 1), then the retrospective.
+- [x] (2026-12-02) M6: the window. Built `aeca3a106` to `4eb84cf90`, reviewed clean after three rounds (`fd2b31694`, `d62e67148`, `c98405448`; class 1a and `e2e:desk-web` green on each). On the Mac lane at `c98405448`: `e2e:ssh-add` 9 passed, `e2e:remote` 35, `e2e:machines` 2, `e2e:settings` 28 and 1 skipped. The rig took 32 of its then 33 scenes. `add-machine-menu-greyed` closed its own submenu and was fixed in the branch review's wave; the full set is retaken at the final head (M7).
+- [ ] M7: acceptance. Done on the merged head `9484b119e` (master `7a2040eef` merged in):
+  - Acceptance 15: packs run 46834645174 verified (glibc 2.28), and its rerun kept every asset's id and digest.
+  - Acceptance 6 and this Mac's half of 12: M4's live test passed 9/9 on a fresh devcloud VM against those packs. `current` named the merged commit's release, the unit was active, Linger was yes, and sudo was started 0 times after the run began (the control counted). The VM was then taken down.
+  - The accepted limits are rows in `docs/tech-debt-tracker.md`.
+  - Waiting on the final head: the four Mac groups, `unit:darwin`, and the rig's 36 scenes. The coordinator queues these.
+- [x] (2026-12-02) The branch review (Decision Log 1): the xhigh panel at `ed0b7a8a8..25c305d6d`, a confirming high round on its fixes, and a last medium round on theirs. Each finding was fixed, shipped with a tracker row, or dismissed with its reason (Decision Log 43 to 45). Then the retrospective, below.
 
 ## Terms
 
@@ -1031,4 +1035,34 @@ M2 commits this entry at the end of `docs/charter.md` §19, and a dated line und
 
 ## Outcomes & Retrospective
 
-Pending: written when the branch review has closed.
+**What landed.** Add machine… over SSH, end to end, in seven milestones:
+- `mawsd`'s side: a build identity, `install --json --unprivileged --if-newer` under a lock, and the `linger` rollback;
+- per-commit packs, built in CI and published to a day's release, never replaced once whole;
+- an SSH module over the system client with a forced host-check floor and an askpass helper;
+- the check and the install over one master;
+- the run with its own enrollment generation, its key comparison and A34's honest ends;
+- the window: the picker, the sheet, the questions and every failure card.
+
+Acceptance 1 to 15 are proven:
+- items 6 and 12 on a real Ubuntu host with no sudo started, twice: M4, then M7 on the merged head;
+- item 15 by publication and a rerun at three heads;
+- the rest by the unit suite, the real-`sshd` cases on a Mac, and the `ssh-add` e2e group over a fake `ssh`.
+
+Item 16 is the owner's.
+
+**What the reviews taught.** Most findings were in the seams between parts that each looked right alone:
+- the host-check floor against configured exemptions;
+- an answer scrubbed at one boundary and reflected at another;
+- a profile rule checked in the probe but not under the machine's lock;
+- a restart decided by a change label rather than by whether a process was started.
+
+Twice a fix moved a defect rather than removing it:
+- the scrub at the source corrupted the bytes the parser reads (Decision Log 45);
+- a fallback to the alias guessed the very key-removal command the card should not guess.
+
+So a confirming round on the fixes themselves earned its cost. The rule that held best was "refuse unless established" (A20): it turned an open-ended emulation of systemd into a short list a test can cover.
+
+**What was left.**
+- The rows in `docs/tech-debt-tracker.md` dated 2026-12-02 under board 934.
+- §14's backlog items: Ask an admin to add a machine; Abort and reconcile an enrollment at the hub; verified provenance of packs and pruning old days' releases. The dispatching session registers them as tickets.
+- The owner's sitting (Acceptance 16), on the rig's pictures and one host of their own.
