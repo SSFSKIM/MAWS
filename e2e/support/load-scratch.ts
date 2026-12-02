@@ -2,7 +2,7 @@
 // reads from its switches, the project folder (a linked git worktree of this repository, `node_modules` present and a
 // few uncommitted edits, so the git watch, the common `.git` watch and Review have real work), the probe's line files,
 // and the stub engines' counts files. Nothing here drives the app.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LOAD_HEAD_PRODUCT, windowPlan, type PlannedWindow, type ProbeLine, type StubCounts } from '../../test/support/load';
@@ -120,27 +120,10 @@ export const gitIn =
     return { status: run.status, stderr: run.stderr };
   };
 
-/** The stub engines' counts files in `dir`, by process. */
-export function stubCountsByPid(dir: string): Map<number, StubCounts> {
-  return new Map([...stubCounts(dir).values()].flat().map((c) => [c.pid, c]));
-}
-
-/** The stub processes the starts file lists (one line per start but a `--version` probe): pid and start time, in ms. */
-export function stubStarts(file: string): { pid: number; at: number; sessionId: string | null }[] {
+/** The stub processes the starts file lists (one line per start but a `--version` probe): pid, launch id and start time, in ms. */
+export function stubStarts(file: string): { pid: number; launch: string; at: number; sessionId: string | null }[] {
   if (!existsSync(file)) return [];
-  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { pid: number; at: number; sessionId: string | null });
-}
-
-/** ps's reading of each pid still running: its elapsed time and command. */
-export function psOf(pids: readonly number[]): Map<number, { etime: string; command: string }> {
-  const out = new Map<number, { etime: string; command: string }>();
-  if (pids.length === 0) return out;
-  const { stdout } = spawnSync('ps', ['-ww', '-o', 'pid=,etime=,command=', '-p', pids.join(',')], { encoding: 'utf8' });
-  for (const line of stdout.split('\n')) {
-    const m = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line);
-    if (m) out.set(Number(m[1]), { etime: m[2]!, command: m[3]! });
-  }
-  return out;
+  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { pid: number; launch: string; at: number; sessionId: string | null });
 }
 
 /**
@@ -148,8 +131,24 @@ export function psOf(pids: readonly number[]): Map<number, { etime: string; comm
  * exactly, apart from the driver whose scene drives it. Built as the gate builds a peer (.github/scripts/gate-peer.sh
  * prepare, the harness variant), in a worktree at `dir`; answers why it is refused when the build is not that commit.
  */
-export function prepareProduct(commit: string, dir: string): string | null {
-  execFileSync('bash', [join(REPO_ROOT, '.github', 'scripts', 'gate-peer.sh'), 'prepare', commit, dir, 'harness'], { cwd: REPO_ROOT, stdio: 'inherit' });
+export const PRODUCT_BUILD_MS = 18 * 60_000;
+export async function prepareProduct(commit: string, dir: string): Promise<string | null> {
+  // its own deadline (the spec's timeout allows 20 minutes for it), the build in a process group of its own, killed
+  // whole at the deadline, so a hung fetch or install fails the run and its teardown runs rather than holding the lane
+  const child = spawn('bash', [join(REPO_ROOT, '.github', 'scripts', 'gate-peer.sh'), 'prepare', commit, dir, 'harness'], { cwd: REPO_ROOT, stdio: 'inherit', detached: true });
+  const code = await new Promise<number | null>((resolve, reject) => {
+    const deadline = setTimeout(() => {
+      try {
+        process.kill(-child.pid!, 'SIGKILL');
+      } catch {
+        // the group is gone
+      }
+      reject(new Error(`the pinned product's build did not finish in ${PRODUCT_BUILD_MS / 60_000} minutes`));
+    }, PRODUCT_BUILD_MS);
+    child.once('exit', (exit) => (clearTimeout(deadline), resolve(exit)));
+    child.once('error', (error) => (clearTimeout(deadline), reject(error)));
+  });
+  if (code !== 0) return `the pinned product's build failed: gate-peer.sh prepare exited ${code}`;
   const head = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   return head === commit ? null : `the product build at ${dir} is ${head}, not the pinned product ${commit}`;
 }

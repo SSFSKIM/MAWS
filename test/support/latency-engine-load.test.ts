@@ -160,16 +160,15 @@ describe('the latency stub in load mode', () => {
     send(child, detach);
     expect((await out.next(answerOf(detach.request_id))).response.response).toEqual({ detached: true, surfaces: [] });
     const file = countsFile(s, sessionId, child.pid!);
-    const before = readFileSync(file, 'utf8');
-    child.kill('SIGUSR2');
-    await expect.poll(() => readFileSync(file, 'utf8'), { timeout: 5_000 }).not.toBe(before);
+    writeFileSync(join(s.counts, 'request'), 'r-detached');
+    await expect.poll(() => readCounts(file).ack, { timeout: 5_000 }).toBe('r-detached');
     const counts = readCounts(file);
     expect(counts.prompts.answered).toBe(3);
     expect(counts.prompts.asked - counts.prompts.answered).toBeLessThanOrEqual(1); // one may have gone out meanwhile
     const asked = counts.prompts.asked;
     await new Promise((resolve) => setTimeout(resolve, PROMPT_MS * 3));
     expect(out.frames.filter((f) => f.type === 'control_request' && f.request.subtype === 'ui_prompt_read')).toHaveLength(asked); // none after the detach
-    expect(child.exitCode).toBeNull(); // SIGUSR2 did nothing else
+    expect(child.exitCode).toBeNull(); // the request did nothing else
     child.stdin!.end();
     expect(await exited(child)).toBe(0);
     expect(existsSync(s.samples)).toBe(false); // noSamples
@@ -277,7 +276,7 @@ describe('the latency stub in load mode', () => {
     expect(await exited(child)).toBe(0);
   });
 
-  it('rewrites its counts on SIGUSR2 mid-directive, acknowledging the request, to what the plan says it has written by the time played, and SIGUSR2 changes nothing else', { timeout: 20_000 }, async () => {
+  it('rewrites its counts when the driver writes a request token, mid-directive, acknowledging it under its launch id, to what the plan says it has written by the time played; no signal is needed', { timeout: 20_000 }, async () => {
     const s = scratch();
     const sessionId = randomUUID();
     const { child, out } = start(s, ['--session-id', sessionId]);
@@ -285,11 +284,12 @@ describe('the latency stub in load mode', () => {
     send(child, user);
     await out.next((f) => f.type === 'user' && Array.isArray(f.message.content)); // a tool round in
     const file = countsFile(s, sessionId, child.pid!);
-    expect(readCounts(file)).toMatchObject({ ack: null, exited: false });
+    expect(readCounts(file)).toMatchObject({ ack: null, exited: false, launch: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    const { launch } = readCounts(file);
     writeFileSync(join(s.counts, 'request'), 'r-1');
-    child.kill('SIGUSR2');
-    await expect.poll(() => readCounts(file).ack, { timeout: 5_000 }).toBe('r-1'); // the request it answered
+    await expect.poll(() => readCounts(file).ack, { timeout: 5_000 }).toBe('r-1'); // the request it answered, with no signal
     const mid = readCounts(file);
+    expect(mid.launch).toBe(launch);
     const [directive] = mid.directives;
     expect(directive).toMatchObject({ profile: 'realistic', seconds: 3, endedAt: null });
     expect(directive!.playedSeconds).toBeGreaterThan(0);
@@ -304,7 +304,7 @@ describe('the latency stub in load mode', () => {
     child.stdin!.end();
     expect(await exited(child)).toBe(0);
     expect(readCounts(file).frames).toEqual(expectedFrames(s.profiles, 'realistic', 3)); // and at exit
-    expect(readCounts(file)).toMatchObject({ ack: 'r-1', exited: true, transcriptBytes: statSync(transcriptOf(s, sessionId)).size });
+    expect(readCounts(file)).toMatchObject({ ack: 'r-1', exited: true, launch, transcriptBytes: statSync(transcriptOf(s, sessionId)).size });
   });
 
   it('appends a resumed launch’s records to the same transcript, continuing its chain, with a counts file per process', { timeout: 20_000 }, async () => {

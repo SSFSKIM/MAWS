@@ -59,7 +59,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
   const counts: Record<string, Record<string, number | null>>[] = [];
   try {
     if (pinned !== null) {
-      const refusal = prepareProduct(pinned, productRoot!) ?? productRefusal(pinned, gitIn(productRoot!));
+      const refusal = (await prepareProduct(pinned, productRoot!)) ?? productRefusal(pinned, gitIn(productRoot!));
       if (refusal !== null) throw new Error(refusal);
     }
     const base = () => ({ build: 'base' as const, root: config.peerRoot!, product: headCommit(config.peerRoot!) });

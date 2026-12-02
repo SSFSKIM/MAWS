@@ -14,16 +14,16 @@ import {
   budgetCheck,
   burstCheck,
   countReadings,
-  etimeSeconds,
   h0Unmatched,
   loadVoid,
   probeDelta,
   probeCheck,
   probeGaps,
+  probeRolesOf,
   productRefusal,
   promptAskCheck,
   shownCheck,
-  stubRequestPlan,
+  unanswered,
   surfacesCheck,
   transcriptCheck,
   verdict,
@@ -120,10 +120,20 @@ describe('the probe’s counters in a window', () => {
     expect(delta.counters['mawsd:socket.out.session.eventBatch#s1']).toBe(60);
     expect(delta.bytes['mawsd:socket.out.session.eventBatch#s1']).toBe(8_000);
   });
-  test('a role a window needs but whose probe wrote no line inside it is a gap, never a count of zero', () => {
-    const lines = [line('main', 1, 'm:1', 0, {}), line('main', 1, 'm:1', 30_000, {}), line('mawsd', 2, 'd:1', 0, {}), line('engine-host', 3, 'e:1', 90_000, {})];
-    expect(probeGaps(lines, 10_000, 60_000)).toEqual(['mawsd', 'engine-host']);
-    expect(probeGaps(lines, 10_000, 60_000, ['main'])).toEqual([]);
+  test('a role a window needs is covered only by lines near both its edges; one that reported once and stopped is a gap, never a low count', () => {
+    const every = (role: ProbeLine['role'], pid: number, from: number, to: number) => Array.from({ length: (to - from) / 5_000 + 1 }, (_, i) => line(role, pid, `${role}:1`, from + i * 5_000, {}));
+    const lines = [
+      ...every('main', 1, 0, 70_000), // throughout
+      ...every('mawsd', 2, 0, 20_000), // stopped early
+      ...every('engine-host', 3, 40_000, 70_000), // started late
+    ];
+    expect(probeGaps(lines, 12_000, 62_000, ['main', 'mawsd', 'engine-host'], 5_000)).toEqual(['mawsd', 'engine-host']);
+    expect(probeGaps(lines, 12_000, 62_000, ['main'], 5_000)).toEqual([]);
+    expect(probeGaps([line('main', 1, 'm:1', 30_000, {})], 12_000, 62_000, ['main'], 5_000)).toEqual(['main']); // one line inside
+  });
+  test('the roles a window needs: the floor runs before any session, so only main', () => {
+    expect(probeRolesOf('floor')).toEqual(['main']);
+    expect(probeRolesOf('stream')).toEqual(['main', 'mawsd', 'engine-host']);
   });
   test('a build that has the probe proves it in every window: each role’s lines, and the page’s counters', () => {
     expect(probeCheck([{ name: 'idle', gaps: [] }], true).ok).toBe(true);
@@ -170,9 +180,12 @@ describe('the counted readings and their budget', () => {
     const idle = countReadings({ counters: { 'engine-host:status.out#s1': 3, 'engine-host:status.out#s4': 2 }, bytes: {}, renderer: {}, seconds: 60, sessions, idle: sessions.live, gaps: [], roots: 1 });
     expect(idle.readings['status.out.unchanged']).toBe(5);
   });
-  test('a window whose probe sources are missing reads nothing; a build without the page probe has no H4', () => {
+  test('a window whose probe sources are missing reads nothing: every reading and counter metric unavailable; a build without the page probe has no H4', () => {
     const r = countReadings({ counters, bytes: {}, renderer: null, seconds: 60, sessions, idle: ['s4'], gaps: ['mawsd'], roots: 1 });
     expect(Object.values(r.readings).every((v) => v === null)).toBe(true);
+    expect(r.metrics['h0.frames#s1']).toEqual({ value: null, unit: '/s' });
+    expect(r.metrics['h2.bytes#s1']).toEqual({ value: null, unit: 'B/s' });
+    expect(r.metrics['spawn.git.status']).toEqual({ value: null, unit: '/min' });
     expect(r.metrics['h4.payloads']).toEqual({ value: null, unit: '/s' });
   });
   test('H0 over the run, the host drained: a streaming session whose rows reached the host other than exactly as its stub wrote them', () => {
@@ -206,22 +219,32 @@ describe('the validity checks', () => {
     const seconds = d.endedAt === null ? d.playedSeconds : d.seconds;
     return d.profile === 'realistic' ? { ping: 66 * seconds, delta: 34 * seconds } : { delta: 49 * seconds };
   };
-  const counts = (over: Partial<StubCounts> = {}): StubCounts => ({ sessionId: 's1', pid: 1, at: 0, frames: { ping: 660, delta: 340 }, directives: [{ profile: 'realistic', seconds: 10, startedAt: 0, endedAt: 10_000, playedSeconds: 10 }], prompts: { asked: 4, answered: 4 }, transcriptBytes: 1_000, toolWrites: 3, images: 0, ack: null, exited: false, ...over });
-  test('a window’s streams: each session played what it was sent in the window, for as long, to its end, with the frames the profile gives', () => {
+  const counts = (over: Partial<StubCounts> = {}): StubCounts => ({ sessionId: 's1', pid: 1, at: 0, frames: { ping: 660, delta: 340 }, directives: [{ profile: 'realistic', seconds: 10, startedAt: 0, endedAt: 10_000, playedSeconds: 10 }], prompts: { asked: 4, answered: 4 }, transcriptBytes: 1_000, toolWrites: 3, images: 0, launch: 'L1', ack: null, exited: false, ...over });
+  test('a window’s streams: each session played what it was sent, from the window’s start to its end, the frames between the two edges the profile’s for what it had played, and each closed after', () => {
     const before = counts({ frames: { ping: 132, delta: 68 }, directives: [{ profile: 'realistic', seconds: 2, startedAt: 0, endedAt: 2_000, playedSeconds: 2 }] });
-    const played = (directive: StubDirective, frames: Record<string, number>) => counts({ frames, directives: [...before.directives, directive] });
-    const realistic10 = { profile: 'realistic', seconds: 10, startedAt: 5_000, endedAt: 15_500, playedSeconds: 10 };
+    const w = { name: 'stream', from: 5_500, to: 15_500 };
     const sent = [{ profile: 'realistic', seconds: 10 }];
-    const ok = played(realistic10, { ping: 792, delta: 408 });
-    expect(windowStreamCheck('stream', [{ id: 's1', sent, before: [before], after: [ok] }], expected).ok).toBe(true);
-    expect(windowStreamCheck('stream', [{ id: 's1', sent, before: [before], after: [played(realistic10, { ping: 792, delta: 368 })] }], expected)).toMatchObject({ ok: false, detail: 's1 in stream: delta 300 of 340' });
-    expect(windowStreamCheck('stream', [{ id: 's1', sent, before: [before], after: [played({ ...realistic10, endedAt: null, playedSeconds: 6 }, { ping: 528, delta: 272 })] }], expected)).toMatchObject({ ok: false, detail: expect.stringMatching(/^s1 in stream: load:realistic:10 did not end/) });
-    expect(windowStreamCheck('stream.burst', [{ id: 's1', sent: [{ profile: 'burst', seconds: 10 }], before: [before], after: [ok] }], expected)).toMatchObject({ ok: false, detail: expect.stringMatching(/s1 in stream.burst: played load:realistic:10 for load:burst:10/) });
-    expect(windowStreamCheck('stream', [{ id: 's1', sent, before: [before], after: [before] }], expected)).toMatchObject({ ok: false, detail: expect.stringMatching(/s1 in stream: played 0 directives of 1 sent/) });
-    expect(windowStreamCheck('stream', [{ id: 's1', sent, before: [], after: [] }], expected)).toMatchObject({ ok: false, detail: 's1 in stream: no counts' });
-    // a resume mid-window: a second process's counts start from zero and are summed
-    const second = counts({ pid: 2, frames: { ping: 660, delta: 340 }, directives: [realistic10] });
-    expect(windowStreamCheck('stream', [{ id: 's1', sent, before: [before], after: [before, second] }], expected).ok).toBe(true);
+    const d = (over: Partial<StubDirective> = {}): StubDirective => ({ profile: 'realistic', seconds: 10, startedAt: 5_000, endedAt: null, playedSeconds: 10, ...over });
+    const snap = (directive: StubDirective, frames: Record<string, number>) => counts({ frames, directives: [...before.directives, directive] });
+    const atEnd = snap(d(), { ping: 792, delta: 408 });
+    const closed = snap(d({ endedAt: 16_500 }), { ping: 792, delta: 410 });
+    const one = (over: Partial<{ sent: typeof sent; before: StubCounts[]; atEnd: StubCounts[]; closed: StubCounts[] }>) => windowStreamCheck(w, [{ id: 's1', sent, before: [before], atEnd: [atEnd], closed: [closed], ...over }], expected);
+    expect(one({}).ok).toBe(true);
+    // the frames between the edges, against the profile's for what had played by the end edge
+    expect(one({ atEnd: [snap(d(), { ping: 792, delta: 368 })] })).toMatchObject({ ok: false, detail: 's1 in stream: delta 300 of 340 between the edges' });
+    // a directive that had not played through the window by its end
+    expect(one({ atEnd: [snap(d({ playedSeconds: 4 }), { ping: 396, delta: 204 })] })).toMatchObject({ ok: false, detail: 's1 in stream: load:realistic:10 had played 4 s of 10 at the window’s end' });
+    // started well before the window's clock, or ended before its end
+    expect(one({ atEnd: [snap(d({ startedAt: 1_000 }), { ping: 792, delta: 408 })], closed: [snap(d({ startedAt: 1_000, endedAt: 16_500 }), { ping: 792, delta: 408 })] })).toMatchObject({ ok: false, detail: 's1 in stream: load:realistic:10 started 4.5 s before the window' });
+    expect(one({ closed: [snap(d({ endedAt: 11_000 }), { ping: 792, delta: 408 })] })).toMatchObject({ ok: false, detail: 's1 in stream: load:realistic:10 ended 4.5 s before the window’s end' });
+    // not closed, the wrong directive, none, no counts
+    expect(one({ closed: [atEnd] })).toMatchObject({ ok: false, detail: 's1 in stream: load:realistic:10 did not close' });
+    expect(one({ sent: [{ profile: 'burst', seconds: 10 }] })).toMatchObject({ ok: false, detail: expect.stringMatching(/s1 in stream: played load:realistic:10 for load:burst:10/) });
+    expect(one({ atEnd: [before], closed: [before] })).toMatchObject({ ok: false, detail: expect.stringMatching(/s1 in stream: played 0 directives of 1 sent/) });
+    expect(one({ before: [], atEnd: [], closed: [] })).toMatchObject({ ok: false, detail: 's1 in stream: no counts' });
+    // a resume mid-window: a second launch's counts start from zero and are summed
+    const second = counts({ pid: 2, launch: 'L2', frames: { ping: 660, delta: 340 }, directives: [d()] });
+    expect(one({ atEnd: [before, second], closed: [before, { ...second, directives: [d({ endedAt: 16_500 })] }] }).ok).toBe(true);
   });
   test('the prompt asks: one each 30 s of life, every ask answered once drained; a session with no counts or no start is said', () => {
     expect(promptAskCheck([{ id: 's1', counts: [counts()], liveSeconds: 125 }]).ok).toBe(true);
@@ -262,29 +285,18 @@ describe('the validity checks', () => {
   });
 });
 
+const base: StubCounts = { sessionId: 's1', pid: 0, launch: '', at: 0, frames: {}, directives: [], prompts: { asked: 0, answered: 0 }, transcriptBytes: 0, toolWrites: 0, images: 0, ack: null, exited: false };
+
 describe('asking the stubs for their counts', () => {
-  test('ps’s elapsed time, in seconds', () => {
-    expect(etimeSeconds('05:07')).toBe(307);
-    expect(etimeSeconds('  01:00:05')).toBe(3_605);
-    expect(etimeSeconds('2-01:00:00')).toBe(176_400);
-    expect(etimeSeconds('soon')).toBeNull();
-  });
-  test('a stub is signalled only when ps shows that process, started when it said; an exited one is read; one neither is missing', () => {
-    const now = 1_000_000;
-    const starts = [
-      { pid: 10, at: now - 300_400 }, // alive: ps agrees
-      { pid: 11, at: now - 60_000 }, // exited, its exit counts written
-      { pid: 12, at: now - 120_000 }, // gone without its exit counts
-      { pid: 13, at: now - 400_000 }, // its pid now another process's
+  test('a launch has answered when its own counts acknowledge the request or say it exited; a reused pid or an earlier write is not an answer', () => {
+    const starts = [{ launch: 'L1' }, { launch: 'L2' }, { launch: 'L3' }, { launch: 'L4' }];
+    const counts: StubCounts[] = [
+      { ...base, pid: 10, launch: 'L1', ack: 'r-7' }, // answered
+      { ...base, pid: 11, launch: 'L2', ack: 'r-6', exited: true }, // released before the request: its exit write is final
+      { ...base, pid: 12, launch: 'L3', ack: 'r-6' }, // an earlier answer
+      { ...base, pid: 10, launch: 'L9', ack: 'r-7' }, // pid 10 again, another launch: not L4's
     ];
-    const ps = new Map([
-      [10, { etime: '05:00', command: 'node --experimental-strip-types /repo/test/support/latency-engine-stub.mjs --session-id a' }],
-      [13, { etime: '00:03', command: 'node --experimental-strip-types /repo/test/support/latency-engine-stub.mjs --session-id b' }],
-    ]);
-    const exited = new Set([11]);
-    expect(stubRequestPlan(starts, (pid) => ps.get(pid) ?? null, (pid) => exited.has(pid), now)).toEqual({ ask: [10], read: [11], missing: [12, 13] });
-    const other = new Map([[10, { etime: '05:00', command: '/usr/bin/some-other-tool' }]]);
-    expect(stubRequestPlan([starts[0]!], (pid) => other.get(pid) ?? null, () => false, now)).toEqual({ ask: [], read: [], missing: [10] });
+    expect(unanswered(starts, counts, 'r-7')).toEqual(['L3', 'L4']);
   });
 });
 

@@ -237,9 +237,17 @@ export function probeDelta(lines: readonly ProbeLine[], from: number, to: number
 // The roles whose probe every counted reading depends on: the hops H1 to H3, the statuses, the spawns and listings.
 export const PROBE_ROLES = ['main', 'mawsd', 'engine-host'] as const;
 
-/** The roles of `required` whose probe wrote no line inside (from, to]: what they counted there is unknown, not zero. */
-export function probeGaps(lines: readonly ProbeLine[], from: number, to: number, required: readonly string[] = PROBE_ROLES): string[] {
-  return required.filter((role) => !lines.some((l) => l.role === role && l.at > from && l.at <= to));
+/** The roles a window's counts need: the floor runs before any session is made, so only main is sure to be up. */
+export const probeRolesOf = (window: string): readonly string[] => (window === 'floor' ? ['main'] : PROBE_ROLES);
+
+/**
+ * The roles of `required` whose probe did not report near both of the window's edges (a line within two periods of its
+ * start, and one within two periods before its end): a role that reported once and stopped, or began late, would read as
+ * a low count or none, so what it counted there is unknown, not zero.
+ */
+export function probeGaps(lines: readonly ProbeLine[], from: number, to: number, required: readonly string[] = PROBE_ROLES, periodMs = 5_000): string[] {
+  const near = (role: string, lo: number, hi: number) => lines.some((l) => l.role === role && l.at >= lo && l.at <= hi);
+  return required.filter((role) => !(near(role, from - 2 * periodMs, from + 2 * periodMs) && near(role, to - 2 * periodMs, to)));
 }
 
 // ---- the counted readings ------------------------------------------------------------------------------------------
@@ -315,7 +323,11 @@ export function countReadings(input: {
     'spawn.git.status': perMinute(gitForms.filter(([name]) => name === 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
     'spawn.git.other': perMinute(gitForms.filter(([name]) => name !== 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
   };
-  if (gaps.length > 0) for (const key of Object.keys(readings)) readings[key] = null; // unknown, never zero
+  if (gaps.length > 0) {
+    // unknown, never zero: every reading, and every metric the processes' counters gave (the page's own stay)
+    for (const key of Object.keys(readings)) readings[key] = null;
+    for (const [key, metric] of Object.entries(metrics)) if (!key.startsWith('h4.') && !key.startsWith('renderer:')) metric.value = null;
+  }
   return { metrics, readings };
 }
 
@@ -402,39 +414,21 @@ export interface StubCounts {
   transcriptBytes: number;
   toolWrites: number;
   images: number; // the base64 images its tool results carried
-  ack: string | null; // the request token the last SIGUSR2 answered
+  launch: string; // the process's own id, as its starts-file line has it
+  ack: string | null; // the last request token it answered
   exited: boolean; // written at the process's exit
 }
 
 // ---- asking the stubs for their counts -----------------------------------------------------------------------------
 
-/** `ps -o etime=`'s elapsed time ([[dd-]hh:]mm:ss) in seconds, or null when it is not one. */
-export function etimeSeconds(etime: string): number | null {
-  const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(etime);
-  if (!m) return null;
-  const [, d = '0', h = '0', min, sec] = m;
-  return ((Number(d) * 24 + Number(h)) * 60 + Number(min)) * 60 + Number(sec);
-}
-
 /**
- * Which stub processes a counts request goes to. A process the starts file lists is asked (signalled) only when ps shows
- * a stub's command at that pid with an elapsed time that agrees with its recorded start (within 2 s), so a pid since
- * reused by another process is never signalled; one whose counts say it exited is read as written at its exit; any other
- * is missing, its last counts no reading of it.
+ * The launches (each stub process's own id, from the starts file) that have not answered a counts request: answered is a
+ * counts file of that launch whose `ack` is the request's token, or whose `exited` says its exit wrote its last counts.
+ * Keyed by launch, not pid, so a pid reused by another process answers for nothing; no process is signalled (the stub
+ * polls for the token), so none can be wrongly named.
  */
-export function stubRequestPlan(starts: readonly { pid: number; at: number }[], ps: (pid: number) => { etime: string; command: string } | null, exited: (pid: number) => boolean, now: number): { ask: number[]; read: number[]; missing: number[] } {
-  const plan = { ask: [] as number[], read: [] as number[], missing: [] as number[] };
-  for (const { pid, at } of starts) {
-    if (exited(pid)) {
-      plan.read.push(pid);
-      continue;
-    }
-    const seen = ps(pid);
-    const elapsed = seen === null ? null : etimeSeconds(seen.etime);
-    const same = seen !== null && seen.command.includes('latency-engine-stub') && elapsed !== null && Math.abs(now - elapsed * 1_000 - at) <= 2_000;
-    (same ? plan.ask : plan.missing).push(pid);
-  }
-  return plan;
+export function unanswered(starts: readonly { launch: string }[], counts: readonly StubCounts[], token: string): string[] {
+  return starts.map((x) => x.launch).filter((launch) => !counts.some((c) => c.launch === launch && (c.ack === token || c.exited)));
 }
 
 const check = (name: string, problems: string[]): Validity => ({ check: name, ok: problems.length === 0, detail: problems.join('; ') });
@@ -461,36 +455,59 @@ export interface SentDirective {
   seconds: number;
 }
 
+// How far a stream's directive may sit from its window's clock: the clock starts at the last of the window's directives
+// to start, so each started at most this long before it, and each must still have been playing at its end.
+const STREAM_SKEW_MS = 3_000;
+
 /**
- * A window's streams (Design §1's frame mix, window by window): each streaming session's stub played exactly the
- * directives the scene sent it in the window, each the profile and length sent and played to its end, and the frames it
- * emitted between the window's two edges are, kind by kind, within 5% of what the profile gives for them. `before` and
- * `after` are the session's counts files at the window's edges; a process that starts inside (a resume) counts from zero.
+ * A window's streams (Design §1's frame mix, window by window), from three readings of each streaming session's counts:
+ * `before` at the window's start edge (before its directives were sent), `atEnd` at its end edge, and `closed` once each
+ * directive has closed. The directives played are exactly those sent, each the profile and length sent; each started
+ * within STREAM_SKEW_MS before the window's clock and was still playing at its end (`closed`'s end at most the skew before
+ * it); at the end edge each had played its length but the skew; the frames between the two edges are, kind by kind, within
+ * 5% of the profile's for what had played by then; and each closed after. A launch that starts inside (a resume) counts
+ * from zero.
  */
-export function windowStreamCheck(window: string, sessions: readonly { id: string; sent: readonly SentDirective[]; before: readonly StubCounts[]; after: readonly StubCounts[] }[], expected: (directive: StubDirective) => Record<string, number>): Validity {
+export function windowStreamCheck(window: { name: string; from: number; to: number }, sessions: readonly { id: string; sent: readonly SentDirective[]; before: readonly StubCounts[]; atEnd: readonly StubCounts[]; closed: readonly StubCounts[] }[], expected: (directive: StubDirective) => Record<string, number>): Validity {
   const problems: string[] = [];
-  for (const { id, sent, before, after } of sessions) {
-    const at = `${id} in ${window}`;
-    if (after.length === 0) {
+  const key = (c: StubCounts, d: StubDirective) => `${c.launch}:${d.startedAt}`;
+  const newOf = (before: readonly StubCounts[], list: readonly StubCounts[]) => {
+    const seen = new Set(before.flatMap((c) => c.directives.map((d) => key(c, d))));
+    return list.flatMap((c) => c.directives.filter((d) => !seen.has(key(c, d))).map((d) => ({ key: key(c, d), d }))).sort((x, y) => x.d.startedAt - y.d.startedAt);
+  };
+  const s = (ms: number) => `${Math.round(ms / 100) / 10} s`;
+  for (const { id, sent, before, atEnd, closed } of sessions) {
+    const at = `${id} in ${window.name}`;
+    if (closed.length === 0 || atEnd.length === 0) {
       problems.push(`${at}: no counts`);
       continue;
     }
-    const seen = new Set(before.flatMap((c) => c.directives.map((d) => `${c.pid}:${d.startedAt}`)));
-    const played = after.flatMap((c) => c.directives.filter((d) => !seen.has(`${c.pid}:${d.startedAt}`))).sort((x, y) => x.startedAt - y.startedAt);
+    const played = newOf(before, closed);
+    const edge = new Map(newOf(before, atEnd).map((x) => [x.key, x.d]));
     if (played.length !== sent.length) problems.push(`${at}: played ${played.length} directives of ${sent.length} sent`);
-    played.forEach((d, i) => {
+    played.forEach(({ key: k, d }, i) => {
+      const name = `load:${d.profile}:${d.seconds}`;
       const want = sent[i];
-      if (want && (d.profile !== want.profile || d.seconds !== want.seconds)) problems.push(`${at}: played load:${d.profile}:${d.seconds} for load:${want.profile}:${want.seconds}`);
-      else if (d.endedAt === null) problems.push(`${at}: load:${d.profile}:${d.seconds} did not end (${d.playedSeconds} s played)`);
+      if (want && (d.profile !== want.profile || d.seconds !== want.seconds)) {
+        problems.push(`${at}: played ${name} for load:${want.profile}:${want.seconds}`);
+        return;
+      }
+      if (window.from - d.startedAt > STREAM_SKEW_MS || d.startedAt - window.from > STREAM_SKEW_MS) problems.push(`${at}: ${name} started ${s(window.from - d.startedAt)} before the window`);
+      const atEdge = edge.get(k);
+      if (!atEdge) problems.push(`${at}: ${name} had not started at the window’s end`);
+      else if (atEdge.endedAt === null && atEdge.playedSeconds < d.seconds - STREAM_SKEW_MS / 1_000) problems.push(`${at}: ${name} had played ${atEdge.playedSeconds} s of ${d.seconds} at the window’s end`);
+      if (d.endedAt === null) problems.push(`${at}: ${name} did not close`);
+      else if (window.to - d.endedAt > STREAM_SKEW_MS) problems.push(`${at}: ${name} ended ${s(window.to - d.endedAt)} before the window’s end`);
     });
+    // the frames between the two edges, against the profile's for what had played by the end edge
     const want: Record<string, number> = {};
-    for (const d of played) for (const [kind, n] of Object.entries(expected(d))) want[kind] = (want[kind] ?? 0) + n;
-    const was = sumFrames(before.filter((c) => after.some((a) => a.pid === c.pid)));
-    const now = sumFrames(after);
+    for (const d of edge.values()) for (const [kind, n] of Object.entries(expected(d))) want[kind] = (want[kind] ?? 0) + n;
+    const was = sumFrames(before.filter((c) => atEnd.some((a) => a.launch === c.launch)));
+    const now = sumFrames(atEnd);
     for (const kind of new Set([...Object.keys(want), ...Object.keys(now)])) {
       const w = want[kind] ?? 0;
       const g = (now[kind] ?? 0) - (was[kind] ?? 0);
-      if (Math.abs(g - w) > Math.max(1, w * 0.05)) problems.push(`${at}: ${kind} ${g} of ${w}`);
+      if (Math.abs(g - w) > Math.max(1, w * 0.05)) problems.push(`${at}: ${kind} ${g} of ${w} between the edges`);
     }
   }
   return check('streams', problems);

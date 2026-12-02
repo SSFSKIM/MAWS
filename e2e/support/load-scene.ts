@@ -23,7 +23,7 @@ import { slugOf } from '../../src/engine-host/fs/paths';
 import { writeLatencyEngine } from '../../test/support/latency-engine';
 import { PROFILE_FIXTURE, toolFileOf } from '../../test/support/load-profile.mjs';
 import { writeLoadTranscript } from '../../test/support/load-transcript';
-import { stubRequestPlan, type StubCounts, type SurfaceFacts } from '../../test/support/load';
+import { unanswered, type StubCounts, type SurfaceFacts } from '../../test/support/load';
 import { writeSpineFixture } from '../../test/support/spine-fixture';
 import { FAKE_SMINOS_BOARD, TASK_BOARD_FIXTURES } from '../../test/support/task-board-records';
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
@@ -35,7 +35,7 @@ import type { LoadPages } from './load-pages';
 import { LOAD_PAGES, PLACED_PAGE } from './load-pages';
 import { pageReader, type PageReader } from './load-page';
 import { startSampler } from './load-sampler';
-import { psOf, stubCounts, stubCountsByPid, stubStarts, type LoadConfig } from './load-scratch';
+import { stubCounts, stubStarts, type LoadConfig } from './load-scratch';
 import { killScratchProcesses } from './processes';
 import { backToTabs, mainTabById, openSurface, sideColumn, surface } from './shell';
 import { sidebarRow } from './sidebar';
@@ -76,9 +76,10 @@ export interface Scene {
   /** A `load:` directive to a session. */
   direct(session: SceneSession, text: string): Promise<void>;
   /**
-   * Every stub's counts, by engine session id, each answering this request: a live stub (ps shows it, started when it
-   * said) is signalled and its acknowledgment awaited; one that exited is read as written at its exit. Throws when a stub
-   * is gone without its exit counts or does not answer: its last counts would be no reading of it.
+   * Every stub's counts, by engine session id, each answering this request: the driver writes a new token to
+   * `<counts>/request`, which each live stub polls for and acknowledges under its launch id; one that exited answers with
+   * its exit write. Throws when a launch the starts file lists has not answered in 10 s (gone without its exit counts, or
+   * silent): its last counts would be no reading of it.
    */
   stubs(): Promise<Map<string, StubCounts[]>>;
   /** The scene's processes ended and its profile's daemons' sockets removed; a survivor is answered, not thrown. */
@@ -246,24 +247,13 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
       const token = `r-${(requests += 1)}`;
       writeFileSync(join(countsDir, 'request.next'), token);
       renameSync(join(countsDir, 'request.next'), join(countsDir, 'request'));
-      const starts = stubStarts(startsFile);
-      const written = stubCountsByPid(countsDir);
-      const ps = psOf(starts.map((x) => x.pid));
-      const plan = stubRequestPlan(starts, (pid) => ps.get(pid) ?? null, (pid) => written.get(pid)?.exited === true, Date.now());
-      if (plan.missing.length > 0) throw new Error(`stub processes ${plan.missing.join(', ')} are gone without their exit counts, or their pids are another process's`);
-      for (const pid of plan.ask) {
-        try {
-          process.kill(pid, 'SIGUSR2');
-        } catch {
-          // exited since ps read it: its exit writes its counts, which the wait below accepts
-        }
-      }
+      const starts = stubStarts(startsFile); // read after the token: a stub started later answers it too
       const deadline = Date.now() + 10 * SEC;
       for (;;) {
-        const now = stubCountsByPid(countsDir);
-        const waiting = plan.ask.filter((pid) => !(now.get(pid)?.ack === token || now.get(pid)?.exited === true));
-        if (waiting.length === 0) return stubCounts(countsDir);
-        if (Date.now() > deadline) throw new Error(`stub processes ${waiting.join(', ')} did not answer counts request ${token}`);
+        const now = stubCounts(countsDir);
+        const waiting = unanswered(starts, [...now.values()].flat(), token);
+        if (waiting.length === 0) return now;
+        if (Date.now() > deadline) throw new Error(`stub launches ${waiting.join(', ')} did not answer counts request ${token}`);
         await sleep(100);
       }
     },

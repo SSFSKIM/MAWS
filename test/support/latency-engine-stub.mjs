@@ -59,8 +59,9 @@
 // toolFileOf) into its folder; a `:noappend` directive appends no record and writes its tool files as ever. A tool result
 // carries the image where load-profile's carriesImage places it in the directive. Its counts file is one per process,
 // `<MAWS_LATENCY_STUB_COUNTS_FILE>/<session id>-<pid>.json` (one wrapper serves every session), written atomically at
-// start, on SIGUSR2 (which does nothing else; `ack` echoes the token in `<counts>/request`), at each directive's result
-// and at exit (`exited`); its fields are load-profile.d.mts's LoadCounts. MAWS_LATENCY_STUB_NO_SAMPLES=1 writes no samples file.
+// start, on each new token the driver writes to `<counts>/request` (polled every 200 ms; echoed as `ack`), at each
+// directive's result and at exit (`exited`), under the process's `launch` id, which its starts-file line also carries;
+// its fields are load-profile.d.mts's LoadCounts. MAWS_LATENCY_STUB_NO_SAMPLES=1 writes no samples file.
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -152,8 +153,9 @@ const argOf = (flag) => {
   return at >= 0 ? args[at + 1] : undefined;
 };
 const sessionId = argOf('--session-id') ?? argOf('--resume') ?? recordedSession;
+const LAUNCH = randomUUID(); // this process's identity in the starts file and its counts, which a reused pid cannot share
 if (process.env.MAWS_LATENCY_STUB_STARTS_FILE) {
-  appendFileSync(process.env.MAWS_LATENCY_STUB_STARTS_FILE, `${JSON.stringify({ pid: process.pid, at: performance.timeOrigin + performance.now(), sessionId: argOf('--session-id') ?? argOf('--resume') ?? null, cwd: process.cwd(), args })}\n`);
+  appendFileSync(process.env.MAWS_LATENCY_STUB_STARTS_FILE, `${JSON.stringify({ pid: process.pid, launch: LAUNCH, at: performance.timeOrigin + performance.now(), sessionId: argOf('--session-id') ?? argOf('--resume') ?? null, cwd: process.cwd(), args })}\n`);
 }
 const NO_SAMPLES = process.env.MAWS_LATENCY_STUB_NO_SAMPLES === '1';
 const load = process.env.MAWS_LATENCY_STUB_LOAD ? await startLoad(process.env.MAWS_LATENCY_STUB_LOAD) : null;
@@ -313,7 +315,7 @@ async function startLoad(profilePath) {
     toolWrites: 0,
     images: 0,
     plainTurns: 0,
-    ack: null, // the last request token SIGUSR2 answered
+    ack: null, // the last request token answered
     exited: false,
   };
   let lastUuid = lastUuidOf(transcript); // a resume continues the chain
@@ -323,7 +325,7 @@ async function startLoad(profilePath) {
 
   const writeCounts = () => {
     const { frames, directives, prompts, baseBytes, appended, toolWrites, images, plainTurns, ack, exited } = state;
-    const body = { sessionId, pid: process.pid, at: Date.now(), frames, directives, prompts, transcript, transcriptBytes: baseBytes + appended, transcriptAppended: appended, toolWrites, images, plainTurns, ack, exited };
+    const body = { sessionId, pid: process.pid, launch: LAUNCH, at: Date.now(), frames, directives, prompts, transcript, transcriptBytes: baseBytes + appended, transcriptAppended: appended, toolWrites, images, plainTurns, ack, exited };
     const temp = `${countsFile}.tmp`;
     writeFileSync(temp, JSON.stringify(body));
     renameSync(temp, countsFile);
@@ -445,16 +447,20 @@ async function startLoad(profilePath) {
     return frame;
   }
 
-  // A reader's request: the token it wrote to `<counts>/request` before the signal, echoed as `ack`, so it knows the
-  // file it reads is this answer and not an earlier write
-  process.on('SIGUSR2', () => {
+  // A reader's request: a new token in `<counts>/request`, polled every 200 ms (no signal, so no pid is ever named),
+  // answered by rewriting the counts with the token as `ack`, so the reader knows the file is this answer
+  const request = join(countsDir, 'request');
+  setInterval(() => {
+    let token;
     try {
-      state.ack = readFileSync(join(countsDir, 'request'), 'utf8').trim();
+      token = readFileSync(request, 'utf8').trim();
     } catch {
-      state.ack = null;
+      return; // no request yet
     }
+    if (token === '' || token === state.ack) return;
+    state.ack = token;
     writeCounts();
-  });
+  }, 200).unref();
   process.on('exit', () => {
     state.exited = true;
     writeCounts();

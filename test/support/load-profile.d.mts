@@ -58,7 +58,7 @@ export interface LoadDirective {
   playedSeconds: number; // the plan time of the last step written
   append: boolean; // false for `:noappend`: nothing written to disk
 }
-// The stub's counts file, `<counts dir>/<sessionId>-<pid>.json`, rewritten on SIGUSR2, at each result and at exit
+// The stub's counts file, `<counts dir>/<sessionId>-<pid>.json`, rewritten on each new request token, at each result and at exit
 export interface LoadCounts {
   sessionId: string;
   pid: number;
@@ -72,7 +72,8 @@ export interface LoadCounts {
   toolWrites: number;
   images: number;
   plainTurns: number; // other prompts, answered as outside load mode
-  ack: string | null; // the request token (`<counts>/request`) the last SIGUSR2 answered
+  launch: string; // the process's own id, as its starts-file line has it
+  ack: string | null; // the last request token (`<counts>/request`) it answered
   exited: boolean; // written at the process's exit
 }
 

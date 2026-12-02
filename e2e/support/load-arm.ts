@@ -16,6 +16,7 @@ import {
   probeCheck,
   probeDelta,
   probeGaps,
+  probeRolesOf,
   promptAskCheck,
   shownCheck,
   surfacesCheck,
@@ -53,7 +54,7 @@ interface WindowRun {
   switches: number[];
   renderer: Record<string, number> | null; // the page probe's counts over the window
   idle: string[]; // the sessions idle throughout it
-  streams: { id: string; sent: SentDirective[]; before: StubCounts[]; after: StubCounts[] }[]; // each streamer's counts at the edges
+  streams: { id: string; sent: SentDirective[]; before: StubCounts[]; atEnd: StubCounts[]; closed: StubCounts[] }[]; // each streamer's counts at the two edges, and once its directives closed
 }
 
 interface WindowHooks {
@@ -69,11 +70,12 @@ const STREAM_WINDOWS = new Set(['stream', 'stream.burst', 'stream.board', 'strea
 const directivesOf = (counts: Map<string, StubCounts[]>, s: SceneSession) => (counts.get(engineIds.get(s.id)!) ?? []).flatMap((c) => c.directives);
 
 /**
- * Plays `windows` on a built scene. Each window's own state is set before its clock starts; in a stream window each of
- * the three streamers is sent a directive the window's length (the shown session the window's profile, the two unshown
- * `realistic`), and the clock starts once the stubs say all three have started, so no window inherits a turn queued
- * behind another. At the clock's end the edge is read, then each directive's close is awaited (a round under way
- * finishes, then the result) and the stubs' counts read again, so the window's frames are checked against what was sent.
+ * Plays `windows` on a built scene. Each window's own state is set before its clock starts. A stream window's streamers
+ * (Design §1: the shown, background and untabbed sessions `realistic`; in `stream.burst` the shown session's burst alone)
+ * are each sent a directive the window's length, and the clock starts once the stubs say all have started, so no window
+ * inherits a turn queued behind another. The stubs' counts are read at the start edge (before the directives are sent),
+ * first thing at the end edge, and again once each directive has closed (a round under way finishes, then the result);
+ * windowStreamCheck holds the three apart.
  */
 export async function playWindows(scene: Scene, windows: readonly PlannedWindow[], hooks: WindowHooks): Promise<WindowRun[]> {
   const { page, app } = scene;
@@ -119,11 +121,11 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
       await expect.poll(() => win.evaluate((bw) => bw.isVisible())).toBe(false);
     }
 
-    const streamers = STREAM_WINDOWS.has(w.name) ? [{ x: s('shown'), profile: w.name === 'stream.burst' ? 'burst' : 'realistic' }, { x: s('background'), profile: 'realistic' }, { x: s('untabbed'), profile: 'realistic' }] : [];
+    const streamers = !STREAM_WINDOWS.has(w.name) ? [] : w.name === 'stream.burst' ? [{ x: s('shown'), profile: 'burst' }] : [{ x: s('shown'), profile: 'realistic' }, { x: s('background'), profile: 'realistic' }, { x: s('untabbed'), profile: 'realistic' }];
     const before = await scene.stubs();
     let from = Date.now();
     if (streamers.length > 0) {
-      if (hooks.transcriptBefore.size === 0) for (const { x } of streamers) hooks.transcriptBefore.set(x.id, transcriptBytes(scene, x));
+      for (const { x } of streamers) if (!hooks.transcriptBefore.has(x.id)) hooks.transcriptBefore.set(x.id, transcriptBytes(scene, x));
       for (const { x, profile } of streamers) await scene.direct(x, `load:${profile}:${w.seconds}`);
       const startedBy = Date.now() + 30 * SEC;
       const started = (now: Map<string, StubCounts[]>) => streamers.map(({ x }) => directivesOf(now, x).filter((d) => !directivesOf(before, x).some((b) => b.startedAt === d.startedAt)).at(0)?.startedAt ?? null);
@@ -163,9 +165,11 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
     }
     if (w.name === 'stream.burst' && scene.measured) frames.push(...(await scene.reader.frames(Math.max(1, w.seconds - 3) * SEC)));
     await sleep(end - Date.now());
-    await watching;
     const to = Date.now();
-    // the edge: the window's last sample and the page's counts; measured, its long tasks and the heap after a forced GC
+    // the end edge: the stubs' counts first, then the window's last sample and the page's counts; measured, its long
+    // tasks and the heap after a forced GC
+    const atEnd = await scene.stubs();
+    await watching;
     await scene.sampler?.now();
     const now = await scene.reader.counters();
     const renderer = now === null ? null : Object.fromEntries(Object.entries(now).map(([k, n]) => [k, n - (counters?.[k] ?? 0)]));
@@ -173,14 +177,14 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
     const longTasks = scene.measured ? await scene.reader.longTasks() : null;
     const heapMiB = scene.measured ? await scene.reader.heapAfterGc() : null;
 
-    // each directive's close, then the stubs' counts at this edge
-    let after = await scene.stubs();
+    // each directive's close: a reading apart from the edge's
+    let closed = atEnd;
     if (streamers.length > 0) {
       const closedBy = Date.now() + 60 * SEC;
       const open = (counts: Map<string, StubCounts[]>) => streamers.some(({ x }) => directivesOf(counts, x).some((d) => d.endedAt === null));
-      while (open(after) && Date.now() < closedBy) {
+      while (open(closed) && Date.now() < closedBy) {
         await sleep(500);
-        after = await scene.stubs();
+        closed = await scene.stubs();
       }
     }
     if (w.name === 'stream.burst') hooks.burst = await burstSeen(scene, s('shown'));
@@ -198,7 +202,7 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
       idle: scene.sessions.map((x) => x.id as string).filter((id) => !streaming.has(id)),
       streams: streamers.map(({ x, profile }) => {
         const engine = engineIds.get(x.id)!;
-        return { id: x.id, sent: [{ profile, seconds: w.seconds }], before: before.get(engine) ?? [], after: after.get(engine) ?? [] };
+        return { id: x.id, sent: [{ profile, seconds: w.seconds }], before: before.get(engine) ?? [], atEnd: atEnd.get(engine) ?? [], closed: closed.get(engine) ?? [] };
       }),
     });
     // undo what the window did
@@ -325,6 +329,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     await sleep(probeMs * 2 + 2 * SEC);
     const counts = await scene.stubs();
     const lines = probeLines(scene.probeDir);
+    const linesAt = Date.now();
     const probe = o.build === 'head' || lines.length > 0; // the tested build has the probe; a base before it has none
     const streaming = ['shown', 'background', 'untabbed'].map((role) => scene.sessions.find((x) => x.role === role)!);
     const sessions: SceneSessions = { shown: streaming[0]!.id, unshown: [streaming[1]!.id, streaming[2]!.id], streaming: streaming.map((x) => x.id), live: scene.sessions.map((x) => x.id) };
@@ -332,10 +337,10 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     // validity: what the outside can see on any build, and on a build with the probe, the probe's own sources
     const profiles = readProfiles(join(TEST_FIXTURE_DIR, PROFILE_FIXTURE));
     const expected = (d: StubCounts['directives'][number]) => expectedFrames(profiles, d.profile, d.endedAt === null ? d.playedSeconds : d.seconds, { complete: d.endedAt !== null });
-    const starts = new Map(stubStarts(scene.startsFile).map((x) => [x.pid, x.at]));
-    const liveSeconds = (list: readonly StubCounts[]): number | null => (list.some((c) => !starts.has(c.pid)) ? null : Math.round(list.reduce((sum, c) => sum + Math.max(0, c.at - starts.get(c.pid)!) / SEC, 0)));
+    const starts = new Map(stubStarts(scene.startsFile).map((x) => [x.launch, x.at]));
+    const liveSeconds = (list: readonly StubCounts[]): number | null => (list.some((c) => !starts.has(c.launch)) ? null : Math.round(list.reduce((sum, c) => sum + Math.max(0, c.at - starts.get(c.launch)!) / SEC, 0)));
     const validity: Validity[] = [surfacesCheck(scene.facts)];
-    for (const run of runs.filter((r) => r.streams.length > 0)) validity.push({ ...windowStreamCheck(run.name, run.streams, expected), check: `streams in ${run.name}` });
+    for (const run of runs.filter((r) => r.streams.length > 0)) validity.push({ ...windowStreamCheck(run, run.streams, expected), check: `streams in ${run.name}` });
     if (hooks.streamFrom.at !== null) {
       const indexedAt = Date.now() + 15 * SEC;
       const facts = () => streaming.map((x) => ({ id: x.id, before: hooks.transcriptBefore.get(x.id) ?? 0, after: transcriptBytes(scene, x), indexed: indexedBytes(scene, x) }));
@@ -347,7 +352,8 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     }
     validity.push(promptAskCheck(scene.sessions.map((x) => ({ id: x.id, counts: countsOf(counts, x), liveSeconds: liveSeconds(countsOf(counts, x)) }))));
     const recorded = runs.filter((r) => r.record);
-    if (probe) validity.push(probeCheck(recorded.map((r) => ({ name: r.name, gaps: probeGaps(lines, r.from, r.to) })), recorded.every((r) => r.renderer !== null)));
+    const gapsOf = (r: WindowRun) => probeGaps(lines, r.from, r.to, probeRolesOf(r.name), probeMs);
+    if (probe) validity.push(probeCheck(recorded.map((r) => ({ name: r.name, gaps: gapsOf(r) })), recorded.every((r) => r.renderer !== null)));
 
     // the numbers, window by window
     const readings: Record<string, Record<string, number | null>> = {};
@@ -363,10 +369,11 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
       if (run.switches.length > 0) metrics['switch.median'] = { value: median(run.switches), unit: 'ms' };
       if (probe) {
         const delta = probeDelta(lines, run.from, run.to);
-        const counted = countReadings({ counters: delta.counters, bytes: delta.bytes, renderer: run.renderer, seconds: delta.seconds || (run.to - run.from) / SEC, sessions, idle: run.idle, gaps: probeGaps(lines, run.from, run.to), roots: 1 });
+        const counted = countReadings({ counters: delta.counters, bytes: delta.bytes, renderer: run.renderer, seconds: delta.seconds || (run.to - run.from) / SEC, sessions, idle: run.idle, gaps: gapsOf(run), roots: 1 });
         Object.assign(metrics, counted.metrics);
         readings[run.name] = counted.readings;
-        for (const role of new Set(lines.map((l) => l.role))) {
+        // the daemons' heap and loop delay are sampled readings: the measured scene's only
+        for (const role of scene.measured ? new Set(lines.map((l) => l.role)) : []) {
           const own = lines.filter((l) => l.role === role && l.at >= run.from && l.at <= run.to);
           if (own.length === 0) continue;
           metrics[`heap.${role}`] = { value: Math.round((own.at(-1)!.mem.heapUsed / 1_048_576) * 100) / 100, unit: 'MiB' };
@@ -378,11 +385,12 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     if (probe && hooks.streamFrom.at !== null && readings.stream) {
       // H0 over the run, the host drained: its stream rows by session at its last line, against what each stub wrote
       const received: Record<string, number> = {};
-      const end = probeDelta(lines, started - 1, Date.now());
+      const end = probeDelta(lines, started - 1, linesAt);
       for (const x of streaming) received[x.id] = end.counters[`engine-host:frames.in.stream_event#${x.id}`] ?? 0;
       const written: Record<string, number> = {};
       for (const x of streaming) written[x.id] = countsOf(counts, x).reduce((sum, c) => sum + Object.entries(c.frames).filter(([kind]) => kind.startsWith('stream_event:')).reduce((t, [, n]) => t + n, 0), 0);
-      readings.stream = { ...readings.stream, 'h0.unmatched': probeGaps(lines, started - 1, Date.now(), ['engine-host']).length > 0 ? null : h0Unmatched(received, written, sessions.streaming) };
+      const drained = probeGaps(lines, hooks.streamFrom.at, linesAt - probeMs, ['engine-host'], probeMs).length === 0; // its lines from the first stream to past the last
+      readings.stream = { ...readings.stream, 'h0.unmatched': drained ? h0Unmatched(received, written, sessions.streaming) : null };
     }
     const arm: Arm = { build: o.build, product: o.product, driver: o.driver, order: o.order, probe, validity, windows: armWindows(windows, validity) };
     result = { arm, host: scene.sampler?.host ?? [], readings };
