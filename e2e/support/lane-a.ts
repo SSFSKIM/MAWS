@@ -87,11 +87,12 @@ export interface BackgroundWorker {
   pid: number;
   close(): Promise<void>;
 }
-export async function backgroundWorker(opts: { store: StoreFixture; sminosHome: string; move: StagedMove; held?: boolean }): Promise<BackgroundWorker> {
+export async function backgroundWorker(opts: { store: StoreFixture; sminosHome: string; move: StagedMove; held?: boolean; turn?: string }): Promise<BackgroundWorker> {
   const { child, pid, procStart } = liveProcess();
   const bridge = await startFakeBridge({ home: opts.sminosHome, session: opts.move.y, pid, sessionInfo: { session: opts.move.y, cwd: opts.move.cwd, model: 'claude-opus-4-5', version: '2.1.333' } });
   if (opts.held === true) bridge.holdStreams(true);
   bridge.emit({ type: 'catalog', ...CATALOG });
+  if (opts.turn !== undefined) bridge.emit({ type: 'turn', phase: 'start', turnId: opts.turn, agentId: null }); // a main turn running at the move, in its snapshot
   await registerWorker(opts.store, opts.move, { pid, procStart });
   return {
     bridge,
