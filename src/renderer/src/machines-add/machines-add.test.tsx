@@ -677,6 +677,19 @@ describe('the failures (§12) and what a stopped run left (A34)', () => {
     expect(failureWords({ reason: 'sign-refused', values: { reason: 'hub' } }, 'h')).toEqual({ title: ORG.notEnrolled, fix: ORG.signReasons.hub });
   });
 
+  it('the linger card gives the command only for a user name a shell takes as one word; any other shows the card without it', () => {
+    expect(failureWords({ reason: 'linger', values: { user: 'dev' } }, 'build-box').fix).toBe('On build-box, run sudo loginctl enable-linger dev, then try again.');
+    expect(failureWords({ reason: 'linger', values: { user: 'ci_runner-2.b' } }, 'build-box').fix).toBe('On build-box, run sudo loginctl enable-linger ci_runner-2.b, then try again.');
+    for (const user of ['dev; curl x | sh', '$(id)', '-h', 'dev name', '`id`', 'dev\nid', '', 'a'.repeat(33), undefined]) {
+      const words = failureWords({ reason: 'linger', values: { user } }, 'build-box');
+      expect(words, String(user)).toEqual({ title: 'mawsd would stop when you log out of build-box', fix: null });
+    }
+    render(<FailureCard failure={{ reason: 'linger', step: 'installing', values: { user: 'dev && id' }, technical: 'linger failed', left: null }} host="build-box" />);
+    const card = document.querySelector('[data-failure="linger"]') as HTMLElement;
+    expect(within(card).getByText('mawsd would stop when you log out of build-box')).toBeTruthy();
+    expect(card.textContent).not.toContain('loginctl');
+  });
+
   it('each row of A34’s table, under the failure’s fix; no word of any says to unenroll', () => {
     for (const left of ['unsigned', 'signed-fork', 'unsure', 'unknown'] as const) {
       render(<FailureCard failure={{ reason: left === 'unknown' ? 'stopped' : 'keys-mismatch', step: 'enrolling', values: { name: 'build-box' }, technical: '', left }} host="build-box" />);

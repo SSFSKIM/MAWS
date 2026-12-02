@@ -88,7 +88,11 @@ export type Values = Readonly<Record<string, string | undefined>> & { host: stri
 const name = (v: Values) => v.name ?? v.host;
 
 /** One reason of §12: its title and its one fix (null: the title says it all). */
-type Words = { title(v: Values): string; fix: ((v: Values) => string) | null };
+type Words = { title(v: Values): string; fix: ((v: Values) => string | null) | null };
+
+// A user name the linger card may put in a command the person runs: one shell word, as useradd's own default rule (and
+// systemd's) allows, up to 32. The name comes from the machine's own answer, so anything else gets the card without it.
+const USER_NAME = /^[A-Za-z_][A-Za-z0-9._-]{0,31}$/;
 
 /** §12's table, keyed by reason, and the run's three reasons that carry the org's own (Interfaces 6). */
 export const FAILURES: Record<string, Words> = {
@@ -132,7 +136,7 @@ export const FAILURES: Record<string, Words> = {
   download: { title: () => 'Couldn’t download mawsd', fix: () => 'Check this Mac’s internet connection, then try again.' },
   damaged: { title: () => 'The mawsd download was damaged', fix: () => 'Try again.' },
   copy: { title: (v) => `Copying mawsd to ${v.host} didn’t finish`, fix: () => 'Check the connection, then try again.' },
-  linger: { title: (v) => `mawsd would stop when you log out of ${v.host}`, fix: (v) => `On ${v.host}, run sudo loginctl enable-linger ${v.user ?? ''}, then try again.` },
+  linger: { title: (v) => `mawsd would stop when you log out of ${v.host}`, fix: (v) => (USER_NAME.test(v.user ?? '') ? `On ${v.host}, run sudo loginctl enable-linger ${v.user}, then try again.` : null) },
   install: { title: (v) => `mawsd couldn’t be installed on ${v.host}`, fix: () => 'Try again.' },
   'not-started': { title: (v) => `mawsd didn’t start on ${v.host}`, fix: () => 'Try again.' },
   'hub-unreachable': { title: (v) => `${v.host} can’t reach the hub`, fix: (v) => `It needs outbound HTTPS to ${v.hub ?? ''}.` },
