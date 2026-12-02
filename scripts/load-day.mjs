@@ -19,7 +19,12 @@
 // holds open an app.asar that is the very file at that path now (the same inode, so not one replaced since it started),
 // and that file holds the probe's switch file name, which no build before M0 carries. Its identity is its pid, its start
 // time and its command line; right before each signal the table and the bundle are read again, and a process whose
-// identity moved (it exited, or its pid is another process now) is reported as having left and is not signalled.
+// identity moved (it exited, or its pid is another process now) is reported as having left and is not signalled. A
+// process is signalled only once its listener is surely installed, which nothing outside it can see: each entry adds
+// it while its modules evaluate (the hosts at top level after their static imports, main early in its entry, the
+// render host at its root chunk's first call), seconds even on a loaded machine, so a process started less than
+// READY_AFTER_MS ago is not signalled; and one started after the switch file was written read it at its start and is
+// never signalled, only waited for.
 //
 // What leaves. The summary carries no session id, title, path, text or timestamp: hours and minutes count from the
 // reading's first line, engine trees are numbered in order of appearance, and every name in it is from a fixed list
@@ -61,8 +66,25 @@ export const RESTART = {
   'render-host': 'it ends when its render work ends, and reads the switch file when it next starts',
 };
 
+export const READY_AFTER_MS = 60_000; // a process this old has run its entry, its SIGUSR2 listener with it (see above)
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The process table
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** `ps -o lstart` under LC_ALL=C TZ=UTC (`Mon Jan  5 08:00:00 2026`) as ms since the epoch, to the second. */
+export function startedMs(lstart) {
+  const [, month, day, hour, minute, second, year] = /^\w{3} (\w{3}) +(\d+) (\d\d):(\d\d):(\d\d) (\d{4})$/.exec(lstart) ?? [];
+  return month === undefined ? NaN : Date.UTC(Number(year), MONTHS.indexOf(month), Number(day), Number(hour), Number(minute), Number(second));
+}
+
+/** `ms` as `ps -o lstart` prints it under LC_ALL=C TZ=UTC (tests). */
+export function lstartOf(ms) {
+  const at = new Date(ms);
+  const two = (n) => String(n).padStart(2, '0');
+  return `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][at.getUTCDay()]} ${MONTHS[at.getUTCMonth()]} ${String(at.getUTCDate()).padStart(2)} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())}:${two(at.getUTCSeconds())} ${at.getUTCFullYear()}`;
+}
 
 const PS_LINE = /^\s*(\d+)\s+(\d+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d \d{4})\s(.*)$/;
 
@@ -220,30 +242,34 @@ const sameProcess = (a, b) => a.pid === b.pid && a.start === b.start && a.args =
 
 /**
  * Sends SIGUSR2 to each of `targets` that is still the same process (pid, start time, command line, role for this
- * profile) and still runs a build with the probe, read again now; the rest, and any the signal finds gone, have left.
+ * profile), still runs a build with the probe, read again now, and is ready (READY_AFTER_MS old). One started at or
+ * after `switchAt` (to ps's second) read the switch file at its start: it is `fresh`, never signalled. One younger than
+ * READY_AFTER_MS is `young`, not signalled yet. The rest, and any the signal finds gone, have `left`.
  */
-export function signalRoles(deps, profile, targets) {
-  const signalled = [];
-  const left = [];
-  if (targets.length === 0) return { signalled, left };
+export function signalRoles(deps, profile, targets, { switchAt }) {
+  const result = { signalled: [], left: [], fresh: [], young: [] };
+  if (targets.length === 0) return result;
   const now = discover(parsePs(deps.ps()), profile, singletonPid(profile));
   const still = targets.filter((target) => now.some((one) => sameProcess(one, target)));
-  for (const target of targets) if (!still.includes(target)) left.push({ ...target, why: 'it exited, or its pid is another process now' });
+  for (const target of targets) if (!still.includes(target)) result.left.push({ ...target, why: 'it exited, or its pid is another process now' });
   const checked = still.length === 0 ? [] : probeCheck(still, deps.lsof(still.map(({ pid }) => pid)));
+  const at = deps.now();
   for (const target of checked) {
-    if (target.problem !== null) {
-      left.push({ ...target, why: target.problem });
-      continue;
-    }
-    try {
-      deps.kill(target.pid, 'SIGUSR2');
-      signalled.push(target);
-    } catch (error) {
-      if (error?.code !== 'ESRCH') throw error;
-      left.push({ ...target, why: 'it exited before the signal' });
+    const started = startedMs(target.start);
+    if (target.problem !== null) result.left.push({ ...target, why: target.problem });
+    else if (!(started < switchAt - 1_000)) result.fresh.push(target); // ps's start is to the second: the same second counts as after
+    else if (at - started < READY_AFTER_MS) result.young.push(target);
+    else {
+      try {
+        deps.kill(target.pid, 'SIGUSR2');
+        result.signalled.push(target);
+      } catch (error) {
+        if (error?.code !== 'ESRCH') throw error;
+        result.left.push({ ...target, why: 'it exited before the signal' });
+      }
     }
   }
-  return { signalled, left };
+  return result;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -387,12 +413,12 @@ export async function start(options, deps) {
   }
   writeNew(staged, JSON.stringify({ dir, until }));
   renameSync(staged, join(profile, SWITCH_FILE));
-  const signalledAt = deps.now();
-  const { signalled, left } = signalRoles(deps, profile, identities);
-  // Fresh lines from every role signalled, within two periods
-  const deadline = signalledAt + 2 * PERIOD_MS + 2_000;
-  const fresh = ({ role, pid }) => (lastAt(join(dir, `${role}-${pid}.jsonl`)) ?? -Infinity) >= signalledAt;
-  let silent = signalled;
+  const switchAt = deps.now();
+  const { signalled, left, fresh: started, young } = signalRoles(deps, profile, identities, { switchAt });
+  // Fresh lines from every role signalled, and from each that started after the switch file, within two periods
+  const deadline = switchAt + 2 * PERIOD_MS + 2_000;
+  const fresh = ({ role, pid }) => (lastAt(join(dir, `${role}-${pid}.jsonl`)) ?? -Infinity) >= switchAt;
+  let silent = [...signalled, ...started];
   for (;;) {
     silent = silent.filter((one) => !fresh(one));
     if (silent.length === 0 || deps.now() >= deadline) break;
@@ -404,13 +430,19 @@ export async function start(options, deps) {
     if (mine.length === 0) say(`  ${pad(role, 12)} not running; it reads the switch file when it starts\n`);
     for (const { pid } of mine) {
       const gone = left.find((one) => one.pid === pid);
-      const state = gone !== undefined ? `left before it was signalled (${gone.why})` : silent.some((one) => one.pid === pid) ? `silent; ${RESTART[role]}, then run start again` : 'reporting';
+      const state = gone !== undefined
+        ? `left before it was signalled (${gone.why})`
+        : young.some((one) => one.pid === pid)
+          ? `started under ${READY_AFTER_MS / 1_000} s ago, so not signalled: its listener may not be installed yet; run start again in a minute`
+          : silent.some((one) => one.pid === pid)
+            ? `silent; ${RESTART[role]}, then run start again`
+            : 'reporting';
       say(`  ${pad(role, 12)} pid ${pid}: ${state}\n`);
     }
   }
-  const mawsdReports = signalled.some(({ role, pid }) => role === 'mawsd' && !silent.some((one) => one.pid === pid));
-  if (silent.length > 0 || !mawsdReports) {
-    say(`The day has not started: ${silent.length > 0 ? 'a running process does not report' : 'mawsd does not report'}.\n`);
+  const mawsdReports = [...signalled, ...started].some(({ role, pid }) => role === 'mawsd' && !silent.some((one) => one.pid === pid));
+  if (silent.length > 0 || young.length > 0 || !mawsdReports) {
+    say(`The day has not started: ${silent.length > 0 ? 'a running process does not report' : young.length > 0 ? 'a running process was too new to signal' : 'mawsd does not report'}.\n`);
     return 1;
   }
   say(`The day has started. Raw files: ${dir}. The probe stops by itself at ${new Date(until).toLocaleString()}, or at summarize.\n`);
@@ -835,7 +867,9 @@ export async function reduceDay(dir, heapByRole = {}) {
 
   summary.pressure = !machineSeen
     ? { unavailable: 'no machine reading from mawsd' }
-    : { note: 'the memory-pressure level by minute from the first line (1 normal, 2 warning, 4 critical), as runs [from, to, level]; minutes with no reading are left out', minutesByLevel: countBy([...pressure.values()]), runs: levelRuns(pressure) };
+    : pressure.size === 0
+      ? { unavailable: 'the machine readings carry no pressure level' }
+      : { note: 'the memory-pressure level by minute from the first line (1 normal, 2 warning, 4 critical), as runs [from, to, level]; minutes with no reading are left out', minutesByLevel: countBy([...pressure.values()]), runs: levelRuns(pressure) };
 
   summary.counters = { unit: 'per minute, the day\'s total over its minutes', byRole: Object.fromEntries(ROLES.filter((role) => counters[role].size > 0).map((role) => [role, Object.fromEntries([...counters[role]].sort(([a], [b]) => a.localeCompare(b)).map(([name, value]) => [name, { perMinute: round(value.n / minutes, 3), ...(value.bytes !== null && { kibPerMinute: round(kib(value.bytes) / minutes, 1) }) }]))])) };
 
@@ -874,9 +908,9 @@ function extensionReading(spans, views, readings) {
     }
     return found;
   };
-  const stats = () => ({ readings: 0, totals: [], samplesRead: 0, samplesUnread: 0 });
-  const all = stats();
-  const noTab = stats();
+  const group = () => ({ readings: 0, measured: [], partial: [], samplesRead: 0, samplesUnread: 0 });
+  const all = group();
+  const noTab = group();
   for (const { at, entries } of readings) {
     let total = 0;
     let read = 0;
@@ -895,14 +929,25 @@ function extensionReading(spans, views, readings) {
     if (read + unread === 0) continue;
     for (const into of viewsAt(at) === 0 ? [all, noTab] : [all]) {
       into.readings += 1;
-      into.totals.push(total);
       into.samplesRead += read;
       into.samplesUnread += unread;
+      if (unread === 0) into.measured.push(total);
+      else if (read > 0) into.partial.push(total);
     }
   }
-  const summarized = ({ readings: count, totals, samplesRead, samplesUnread }) => (count === 0
-    ? { readings: 0, unavailable: 'no reading' }
-    : { readings: count, meanKiB: Math.round(totals.reduce((sum, n) => sum + n, 0) / count), maxKiB: Math.max(...totals), samplesRead, samplesUnread, partial: samplesUnread > 0 });
+  const stats = (totals) => ({ readings: totals.length, meanKiB: Math.round(totals.reduce((sum, n) => sum + n, 0) / totals.length), maxKiB: Math.max(...totals) });
+  // a reading with every marked process read is measured; one with some unread sums only what was read, and is kept apart
+  const summarized = ({ readings: count, measured, partial, samplesRead, samplesUnread }) => {
+    if (count === 0) return { readings: 0, unavailable: 'no reading named a marked process' };
+    if (samplesRead === 0) return { readings: count, samplesRead, samplesUnread, unavailable: 'no marked process was read' };
+    return {
+      readings: count,
+      samplesRead,
+      samplesUnread,
+      measured: measured.length === 0 ? { readings: 0, unavailable: 'no reading had every marked process read' } : stats(measured),
+      ...(partial.length > 0 && { partial: { ...stats(partial), note: 'readings with a marked process unread: the sum of those read, a lower bound' } }),
+    };
+  };
   return { unit: 'KiB', note, processes: spans.size, ...summarized(all), noTabLoaded: summarized(noTab) };
 }
 
@@ -954,6 +999,28 @@ function snapshotOf(dir, { role, pid, before: existing, requestedAt }) {
   return null;
 }
 
+// Signals every role running for the profile now (not only those found at the start: one that restarted during the wait
+// started its probe from the switch file), once each is ready; one too young is waited for until it is, and one that
+// started after the switch file was removed read none and needs nothing
+async function stopProbes(deps, profile) {
+  const removedAt = deps.now();
+  const done = new Set();
+  const key = ({ pid, start }) => `${pid} ${start}`;
+  for (;;) {
+    const targets = identitiesOf(deps, profile).filter((one) => !done.has(key(one)));
+    const { signalled, left, young } = signalRoles(deps, profile, targets, { switchAt: removedAt });
+    for (const one of signalled) done.add(key(one));
+    for (const one of left) {
+      done.add(key(one));
+      deps.log(`load-day summarize: ${one.role} (pid ${one.pid}) was not signalled: ${one.why}; its probe stops at its expiry`);
+    }
+    if (young.length === 0) return;
+    const wait = Math.max(...young.map(({ start }) => startedMs(start) + READY_AFTER_MS - deps.now()));
+    deps.log(`load-day summarize: waiting ${Math.ceil(wait / 1_000)} s for ${young.map(({ role }) => role).join(', ')} to be ready for the stop signal`);
+    await deps.sleep(Math.max(wait, 1_000));
+  }
+}
+
 /** Asks each daemon for a heap snapshot, stops the probe, reduces the day, deletes the raw files and prints the summary. */
 export async function summarize(options, deps) {
   const { profile } = options;
@@ -997,11 +1064,10 @@ export async function summarize(options, deps) {
     if (waiting.length === 0 || deps.now() >= deadline) break;
     await deps.sleep(1_000);
   }
-  // the probe stopped: the switch file gone, and each running probe told to read it again (each one revalidated first)
+  // the probe stopped: the switch file gone, and every process running the probe told to read it again
   if (current !== null && current.dir === dir) {
     unlinkSync(join(profile, SWITCH_FILE));
-    const { left } = signalRoles(deps, profile, verified);
-    for (const { role, pid, why } of left) deps.log(`load-day summarize: ${role} (pid ${pid}) was not signalled: ${why}; its probe stops at its expiry`);
+    await stopProbes(deps, profile);
   }
   const declared = new Set();
   for (const asar of new Set(verified.map((one) => one.asar).filter((path) => path !== null))) for (const name of declaredNames(asar)) declared.add(name);

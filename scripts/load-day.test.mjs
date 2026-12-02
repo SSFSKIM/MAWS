@@ -12,7 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import { afterEach, beforeEach, test } from 'node:test';
 import { getHeapSnapshot } from 'node:v8';
 import { heapOwners } from './heap-owners.mjs';
-import { classify, discover, metricName, outside, parsePs, reduceDay, start, summarize } from './load-day.mjs';
+import { classify, discover, lstartOf, metricName, outside, parsePs, reduceDay, start, startedMs, summarize } from './load-day.mjs';
 
 const SESSION = '5eed0000-dead-4bee-8000-00000000f00d';
 const SECRET_PATH = '/Users/somebody/Projects/secret-launch';
@@ -84,10 +84,12 @@ function fakeDeps({ silent = [], lsof, gone = [] } = {}) {
   const kills = [];
   const out = [];
   const log = [];
-  const roleOf = { 100: 'main', 200: 'mawsd', 201: 'engine-host' };
+  const roleOf = { 100: 'main', 200: 'mawsd', 201: 'engine-host', 220: 'mawsd' };
+  const killedAt = [];
   return {
     state,
     kills,
+    killedAt,
     out,
     log,
     deps: {
@@ -97,6 +99,7 @@ function fakeDeps({ silent = [], lsof, gone = [] } = {}) {
       kill(pid, signal) {
         if (gone.includes(pid)) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
         kills.push([pid, signal]);
+        killedAt.push([pid, now]);
         if (!silent.includes(pid) && existsSync(dir)) writeFileSync(join(dir, `${roleOf[pid]}-${pid}.jsonl`), `${JSON.stringify({ at: now + 1_000, role: roleOf[pid], pid })}\n`, { flag: 'a' });
       },
       now: () => now,
@@ -177,6 +180,27 @@ test('start revalidates each role right before its signal: a pid that turned ove
   const text = out.join('');
   assert.match(text, /main\s+pid 100: left before it was signalled \(it exited, or its pid is another process now\)/);
   assert.match(text, /engine-host\s+pid 201: left before it was signalled \(it exited before the signal\)/);
+});
+
+test('start never signals a role too new to have its listener, nor one started after the switch file, which it waits for', async () => {
+  assert.equal(startedMs(lstartOf(ORIGIN - 10_000)), ORIGIN - 10_000);
+  const { deps, kills, out, state } = fakeDeps();
+  state.rows = [
+    ...state.rows,
+    { pid: 210, ppid: 200, start: lstartOf(ORIGIN), args: `maws-pty-host --disable-sigusr1 ${asar()}/out/main/pty.js --detached ${profile}/mawsd/pty-host` }, // started as the switch file was written
+    { pid: 230, ppid: 200, start: lstartOf(ORIGIN - 10_000), args: `maws-render-host --render-host ${profile}` }, // a verified bundle, its entry perhaps still loading
+  ];
+  const sleep = deps.sleep;
+  deps.sleep = async (ms) => {
+    await sleep(ms);
+    if (existsSync(dir)) writeFileSync(join(dir, 'pty-host-210.jsonl'), `${JSON.stringify({ at: deps.now(), role: 'pty-host', pid: 210 })}\n`); // it read the switch at its start
+  };
+  assert.equal(await start({ profile, hours: 24, dir: null }, deps), 1);
+  assert.deepEqual(kills, [[100, 'SIGUSR2'], [200, 'SIGUSR2'], [201, 'SIGUSR2']]); // never 210 nor 230
+  const text = out.join('');
+  assert.match(text, /pty-host\s+pid 210: reporting/);
+  assert.match(text, /render-host\s+pid 230: started under 60 s ago, so not signalled: its listener may not be installed yet/);
+  assert.match(text, /The day has not started: a running process was too new to signal/);
 });
 
 test('start refuses with mawsd not running, and over an earlier reading\'s files', async () => {
@@ -367,8 +391,11 @@ test('the day\'s reduction: the parts of Interfaces §C from the probe\'s files'
   // the extension processes, joined to mawsd's footprint by pid: 106 unread at minutes 100 to 104 (partial, never 0)
   assert.equal(day.extensions.processes, 2);
   assert.match(day.extensions.note, /a floor: an extension whose background is a Manifest V3 service worker alone/);
-  assert.deepEqual({ ...day.extensions, note: undefined, unit: undefined, processes: undefined, noTabLoaded: undefined }, { note: undefined, unit: undefined, processes: undefined, noTabLoaded: undefined, readings: 121, meanKiB: Math.round((61 * 40_000 + 55 * 60_000 + 5 * 40_000) / 121), maxKiB: 60_000, samplesRead: 121 + 55, samplesUnread: 5, partial: true });
-  assert.deepEqual(day.extensions.noTabLoaded, { readings: 29, meanKiB: 60_000, maxKiB: 60_000, samplesRead: 58, samplesUnread: 0, partial: false });
+  assert.equal(day.extensions.readings, 121);
+  assert.deepEqual([day.extensions.samplesRead, day.extensions.samplesUnread], [121 + 55, 5]);
+  assert.deepEqual(day.extensions.measured, { readings: 116, meanKiB: Math.round((61 * 40_000 + 55 * 60_000) / 116), maxKiB: 60_000 }); // every marked process read
+  assert.deepEqual({ ...day.extensions.partial, note: undefined }, { readings: 5, meanKiB: 40_000, maxKiB: 40_000, note: undefined }); // 106 unread: apart, a lower bound
+  assert.deepEqual(day.extensions.noTabLoaded, { readings: 29, samplesRead: 58, samplesUnread: 0, measured: { readings: 29, meanKiB: 60_000, maxKiB: 60_000 } });
   assert.deepEqual(day.pressure.runs, [[0, 9, 1], [10, 14, 2], [15, 120, 1]]);
   assert.deepEqual(day.gauges.main[0], { 'views.loaded': 3, other: 3, 'git.holds.other': 1 });
   assert.equal(day.gauges.main[1]['views.loaded'], 1);
@@ -378,6 +405,17 @@ test('the day\'s reduction: the parts of Interfaces §C from the probe\'s files'
 });
 
 const round3 = (value) => Math.round(value * 1_000) / 1_000;
+
+test('unavailable is not zero: an extension never read, and machine readings with no pressure level', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+  const minutes = Array.from({ length: 10 }, (_, m) => m);
+  write('main-100.jsonl', minutes.map((m) => ({ at: ORIGIN + m * MINUTE, app: [{ type: 'Tab', pid: 105, workingSetKiB: 1, ext: true }], gauges: { 'views.loaded': 0 } })));
+  write('mawsd-200.jsonl', minutes.map((m) => ({ at: ORIGIN + m * MINUTE, machine: { processes: [{ role: 'main', pid: 100, footprintKiB: 1_000 }, { role: 'app.Tab', pid: 105, footprintKiB: null }] } })));
+  const day = await reduceDay(dir);
+  assert.deepEqual({ ...day.extensions, note: undefined, unit: undefined }, { note: undefined, unit: undefined, processes: 1, readings: 10, samplesRead: 0, samplesUnread: 10, unavailable: 'no marked process was read', noTabLoaded: { readings: 10, samplesRead: 0, samplesUnread: 10, unavailable: 'no marked process was read' } });
+  assert.deepEqual(day.pressure, { unavailable: 'the machine readings carry no pressure level' });
+});
 
 test('the hourly values follow time, not file order: a daemon restarted within the hour', async () => {
   mkdirSync(dir, { mode: 0o700 });
@@ -448,6 +486,26 @@ test('summarize revalidates before every signal: a daemon whose pid turned over 
   const summary = JSON.parse(out.join(''));
   assert.deepEqual(summary.heapByOwner['engine-host'], { unavailable: 'it left before its snapshot arrived' });
   assert.deepEqual(summary.heapByOwner.mawsd, { unavailable: 'its snapshot did not arrive in time' });
+});
+
+test('summarize stops a replacement that started its probe from the switch during the wait, once it is ready', async () => {
+  mkdirSync(dir, { mode: 0o700 });
+  writeDay(dir);
+  writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
+  const { deps, kills, killedAt, state } = fakeDeps();
+  const replacedAt = ORIGIN + 5_000;
+  const sleep = deps.sleep;
+  deps.sleep = async (ms) => {
+    await sleep(ms);
+    if (deps.now() < replacedAt || state.rows.some((row) => row.pid === 220)) return;
+    // mawsd restarts as pid 220, reads the switch file at its start and reports
+    state.rows = [...state.rows.filter((row) => row.pid !== 200), { pid: 220, ppid: 1, start: lstartOf(replacedAt), args: `${exe()} --disable-sigusr1 ${asar()}/out/main/mawsd.js run --unit --dir ${profile}/mawsd` }];
+    writeFileSync(join(dir, 'mawsd-220.jsonl'), `${JSON.stringify({ at: deps.now(), role: 'mawsd', pid: 220 })}\n`);
+  };
+  assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 30_000 }, deps), 0);
+  assert.deepEqual(kills.map(([pid]) => pid).sort(), [100, 201, 220]); // the replacement, not the pid that left
+  const [, at] = killedAt.find(([pid]) => pid === 220);
+  assert.ok(at - startedMs(lstartOf(replacedAt)) >= 60_000, 'signalled only once it had been up for the readiness bound');
 });
 
 test('summarize keeps a directory that holds anything but the probe\'s files', async () => {
