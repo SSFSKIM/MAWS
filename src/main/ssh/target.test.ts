@@ -65,20 +65,43 @@ describe('the argument lists (A11)', () => {
     '-o', 'BatchMode=no', '-o', 'ForkAfterAuthentication=no',
   ];
   const NEW = { forkAfterAuthentication: true };
+  // A11's floor under the destination's host check, after StrictHostKeyChecking: nothing the configuration says lets the
+  // destination's key past known_hosts (probed against a scratch sshd, Decision Log of the fix wave)
+  const CHECK = ['-o', 'NoHostAuthenticationForLocalhost=no', '-o', 'VerifyHostKeyDNS=no'];
+  const ASK = { floor: 'ask', proxyCommandExemption: false } as const;
 
   it('the master: one process holding the connection, nothing forwarded, the floor passed explicitly, `--` before the destination', () => {
-    expect(masterArgs(alias, { socket: '/t/m', configFile: null, ...NEW }, 'ask')).toEqual(['-M', '-S', '/t/m', '-N', '-T', ...MASTER_OPTIONS, '-o', 'StrictHostKeyChecking=ask', '--', 'build-box']);
-    expect(masterArgs(typed, { socket: '/t/m', configFile: '/scratch/config', ...NEW }, 'yes')).toEqual([
-      '-F', '/scratch/config', '-M', '-S', '/t/m', '-N', '-T', '-p', '2222', ...MASTER_OPTIONS, '-o', 'StrictHostKeyChecking=yes', '--', 'dev@build-box.example.com',
+    expect(masterArgs(alias, { socket: '/t/m', configFile: null, ...NEW }, ASK)).toEqual(['-M', '-S', '/t/m', '-N', '-T', ...MASTER_OPTIONS, '-o', 'StrictHostKeyChecking=ask', ...CHECK, '--', 'build-box']);
+    expect(masterArgs(typed, { socket: '/t/m', configFile: '/scratch/config', ...NEW }, { floor: 'yes', proxyCommandExemption: false })).toEqual([
+      '-F', '/scratch/config', '-M', '-S', '/t/m', '-N', '-T', '-p', '2222', ...MASTER_OPTIONS, '-o', 'StrictHostKeyChecking=yes', ...CHECK, '--', 'dev@build-box.example.com',
     ]);
+  });
+
+  // ssh accepts a key with no look at known_hosts when the configuration says so for a loopback address (a local tunnel,
+  // a ProxyUseFdpass socket) or for an SSHFP record DNSSEC validated; the master refuses both, whatever the floor
+  it('the master never accepts a loopback destination’s key unchecked: NoHostAuthenticationForLocalhost=no', () => {
+    for (const floor of ['yes', 'ask'] as const) expect(masterArgs(alias, { socket: '/t/m', configFile: null, ...NEW }, { floor, proxyCommandExemption: false }).join(' ')).toContain('-o NoHostAuthenticationForLocalhost=no');
+  });
+
+  it('the master never takes the destination’s key from DNS in place of known_hosts: VerifyHostKeyDNS=no', () => {
+    for (const floor of ['yes', 'ask'] as const) expect(masterArgs(alias, { socket: '/t/m', configFile: null, ...NEW }, { floor, proxyCommandExemption: false }).join(' ')).toContain('-o VerifyHostKeyDNS=no');
+  });
+
+  // Apple's ssh alone has NoHostAuthenticationForProxyCommand, which also covers ProxyJump (an implicit ProxyCommand);
+  // another ssh refuses an option it does not know, so it is passed where the evaluation lists it
+  it('where ssh knows it, the master never accepts a proxied destination’s key unchecked: NoHostAuthenticationForProxyCommand=no', () => {
+    for (const floor of ['yes', 'ask'] as const) {
+      expect(masterArgs(alias, { socket: '/t/m', configFile: null, ...NEW }, { floor, proxyCommandExemption: true }).join(' ')).toContain('-o NoHostAuthenticationForProxyCommand=no');
+      expect(masterArgs(alias, { socket: '/t/m', configFile: null, ...NEW }, { floor, proxyCommandExemption: false }).some((arg) => arg.startsWith('NoHostAuthenticationForProxyCommand'))).toBe(false);
+    }
   });
 
   it('forces the master’s lifecycle whatever the configuration says: it may ask, and, where ssh knows the option, stays in the foreground', () => {
     const place = (forkAfterAuthentication: boolean) => ({ socket: '/t/m', configFile: null, forkAfterAuthentication });
-    for (const list of [masterArgs(alias, place(true), 'ask'), evaluationArgs(alias, place(true))]) {
+    for (const list of [masterArgs(alias, place(true), ASK), evaluationArgs(alias, place(true))]) {
       expect(list.join(' ')).toContain('-o BatchMode=no -o ForkAfterAuthentication=no');
     }
-    for (const list of [masterArgs(alias, place(false), 'ask'), evaluationArgs(alias, place(false))]) {
+    for (const list of [masterArgs(alias, place(false), ASK), evaluationArgs(alias, place(false))]) {
       expect(list).toContain('BatchMode=no');
       expect(list.some((arg) => arg.startsWith('ForkAfterAuthentication'))).toBe(false);
     }
@@ -99,12 +122,13 @@ describe('the argument lists (A11)', () => {
   it('the evaluation is the master’s own list, -N, -T and a typed -p among them, with -G and without the host check', () => {
     for (const target of [alias, typed]) {
       for (const configFile of [null, '/scratch/config']) {
-        const master = masterArgs(target, { socket: '/t/m', configFile, ...NEW }, 'ask');
+        const master = masterArgs(target, { socket: '/t/m', configFile, ...NEW }, { floor: 'ask', proxyCommandExemption: true });
         const evaluation = evaluationArgs(target, { socket: '/t/m', configFile, ...NEW });
         expect(evaluation[0]).toBe('-G');
-        const floor = master.indexOf('StrictHostKeyChecking=ask');
-        expect(evaluation.slice(1)).toEqual([...master.slice(0, floor - 1), ...master.slice(floor + 1)]);
-        expect(evaluation.some((arg) => arg.startsWith('StrictHostKeyChecking'))).toBe(false);
+        // the host check is the master's block, from StrictHostKeyChecking to the destination's `--`
+        const check = master.indexOf('StrictHostKeyChecking=ask') - 1;
+        expect(evaluation.slice(1)).toEqual([...master.slice(0, check), ...master.slice(master.indexOf('--'))]);
+        expect(evaluation.some((arg) => /^(StrictHostKeyChecking|NoHostAuthentication|VerifyHostKeyDNS)/.test(arg))).toBe(false);
       }
     }
     expect(evaluationArgs(typed, { socket: '/t/m', configFile: null, ...NEW })).toEqual(expect.arrayContaining(['-N', '-T', '-p', '2222']));

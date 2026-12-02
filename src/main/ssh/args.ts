@@ -3,8 +3,10 @@
 //
 // - The master holds the connection and is the only process that may ask a question. Nothing is forwarded, whatever the
 //   person's configuration says for their own terminals; a configured RemoteCommand would make ssh refuse any command.
-//   The host check's floor is always on its command line, never left to the configuration.
-// - The evaluation is the master's own list with `-G` added and the host check left out: ssh evaluates `Match` against
+//   The host check's floor is always on its command line, never left to the configuration, and so is everything that
+//   would let the destination's key past known_hosts unchecked: a loopback exemption, an SSHFP record taken from DNS,
+//   and Apple's proxy exemption (which covers ProxyJump, an implicit ProxyCommand there).
+// - The evaluation is the master's own list with `-G` added and the host check's block left out: ssh evaluates `Match` against
 //   the command it is given (`Match sessiontype none` applies to `-N`, a typed port changes what a `Match` sees), so
 //   there is one list and no second, hand-written one to drift from it.
 // - A channel fails closed: `-F /dev/null` keeps the person's configuration out of it and `ProxyCommand=false` kills
@@ -31,20 +33,35 @@ const MASTER_OPTIONS = [
 ];
 const NO_FORK = 'ForkAfterAuthentication=no'; // a configured fork (-f) would leave no master of ours to wait on or end
 
-function masterList(target: SshTarget, place: MasterPlace, floor: 'yes' | 'ask' | null): string[] {
+/**
+ * The destination's host check: the floor (A11), and `proxyCommandExemption`, whether this ssh knows Apple's
+ * NoHostAuthenticationForProxyCommand (its evaluation lists it), which any other ssh refuses as fatal.
+ */
+export type HostCheck = { floor: 'yes' | 'ask'; proxyCommandExemption: boolean };
+
+// Each returns before ssh looks at known_hosts when the configuration turns it on (probed against a scratch sshd, Apple's
+// OpenSSH 10.5: "Forcing accepting of host key for loopback/localhost", "… for ProxyCommand", a ProxyJump included).
+const CHECK_OPTIONS = ['NoHostAuthenticationForLocalhost=no', 'VerifyHostKeyDNS=no'];
+const PROXY_EXEMPTION = 'NoHostAuthenticationForProxyCommand=no';
+
+function masterList(target: SshTarget, place: MasterPlace, check: HostCheck | null): string[] {
   const args: string[] = [];
   if (place.configFile !== null) args.push('-F', place.configFile);
   args.push('-M', '-S', place.socket, '-N', '-T');
   if (target.kind === 'typed' && target.port !== null) args.push('-p', String(target.port));
   for (const option of MASTER_OPTIONS) args.push('-o', option);
   if (place.forkAfterAuthentication) args.push('-o', NO_FORK);
-  if (floor !== null) args.push('-o', `StrictHostKeyChecking=${floor}`);
+  if (check !== null) {
+    args.push('-o', `StrictHostKeyChecking=${check.floor}`);
+    for (const option of CHECK_OPTIONS) args.push('-o', option);
+    if (check.proxyCommandExemption) args.push('-o', PROXY_EXEMPTION);
+  }
   args.push('--', destinationOf(target));
   return args;
 }
 
-export function masterArgs(target: SshTarget, place: MasterPlace, floor: 'yes' | 'ask'): string[] {
-  return masterList(target, place, floor);
+export function masterArgs(target: SshTarget, place: MasterPlace, check: HostCheck): string[] {
+  return masterList(target, place, check);
 }
 
 export function evaluationArgs(target: SshTarget, place: MasterPlace): string[] {

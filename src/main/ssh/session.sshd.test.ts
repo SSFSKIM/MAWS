@@ -240,6 +240,22 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     }
   });
 
+  it('checks the destination’s key against known_hosts though the config exempts a loopback address or a proxied connection', async () => {
+    // every destination here is loopback: NoHostAuthenticationForLocalhost yes would accept its key with no look
+    const loopback = config({ destination: ['  NoHostAuthenticationForLocalhost yes', '  StrictHostKeyChecking yes'] });
+    const notAsked = recording('yes');
+    await expect(open(alias('build-box'), loopback.file, notAsked)).rejects.toMatchObject({ reason: 'host-key-strict' });
+    expect(notAsked.asked).toEqual([]);
+    const asked = recording(null);
+    await expect(open(alias('build-box'), config({ destination: ['  NoHostAuthenticationForLocalhost yes'] }).file, asked)).rejects.toMatchObject({ reason: 'host-key-refused' });
+    expect(asked.asked).toEqual([expect.objectContaining({ kind: 'host-key', origin: expect.objectContaining({ destination: true }) })]);
+    // Apple's NoHostAuthenticationForProxyCommand yes would accept it through a ProxyJump, an implicit ProxyCommand
+    const proxied = config({ before: ['Host via-jump', '  NoHostAuthenticationForProxyCommand yes', '  StrictHostKeyChecking yes'] });
+    const jumpOnly = recording('yes'); // the jump's own first contact, as its configuration checks it
+    await expect(open(alias('via-jump'), proxied.file, jumpOnly)).rejects.toMatchObject({ reason: 'host-key-strict' });
+    expect(jumpOnly.asked.every((prompt) => prompt.kind === 'host-key' && prompt.origin.kind === 'host' && !prompt.origin.destination)).toBe(true);
+  });
+
   it('ends a replaced host key `host-key-changed` with no question, under the default, no and accept-new', async () => {
     for (const destination of [[], ['  StrictHostKeyChecking no'], ['  StrictHostKeyChecking accept-new']]) {
       const changed = config({ destination });

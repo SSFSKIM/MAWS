@@ -107,10 +107,22 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
       const master = lists.find(isMaster)!;
       const evaluated = lists.find((argv) => argv.includes('-G'))!;
       expect(master.filter((arg) => arg.startsWith('StrictHostKeyChecking='))).toEqual([`StrictHostKeyChecking=${floor}`]);
-      expect(evaluated).toEqual(['-G', ...master.filter((arg, i) => arg !== `StrictHostKeyChecking=${floor}` && !(arg === '-o' && master[i + 1] === `StrictHostKeyChecking=${floor}`))]);
+      const check = master.indexOf(`StrictHostKeyChecking=${floor}`) - 1; // the host check's block, up to `--`
+      expect(evaluated).toEqual(['-G', ...master.slice(0, check), ...master.slice(master.indexOf('--'))]);
+      expect(master.slice(check, master.indexOf('--'))).toEqual(['-o', `StrictHostKeyChecking=${floor}`, '-o', 'NoHostAuthenticationForLocalhost=no', '-o', 'VerifyHostKeyDNS=no']);
       expect(evaluated).toEqual(expect.arrayContaining(['-N', '-T', '-p', '2222', '-M', '-S']));
       expect(master.slice(-2)).toEqual(['--', 'dev@build-box.example.com']);
       expect(session.resolved).toEqual({ hostname: 'build-box.example.com', user: 'dev', port: 2222, proxyJump: null, floor, keepsHostKeys: true });
+      await session.close();
+    }
+  });
+
+  it('passes NoHostAuthenticationForProxyCommand=no only to an ssh whose evaluation lists the option (Apple’s)', async () => {
+    for (const [listed, passed] of [[true, true], [false, false]] as const) {
+      const { deps, entries } = rig({ evaluation: evaluation(listed ? { nohostauthenticationforproxycommand: 'yes' } : {}) });
+      const session = await openSshSession(TYPED, deps, answering(), never);
+      const master = entries().flatMap((entry) => (entry.argv ? [entry.argv] : [])).find(isMaster)!;
+      expect(master.includes('NoHostAuthenticationForProxyCommand=no')).toBe(passed);
       await session.close();
     }
   });

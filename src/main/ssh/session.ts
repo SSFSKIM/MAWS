@@ -172,7 +172,7 @@ export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshA
     const place = { socket, configFile: deps.configFile ?? null, forkAfterAuthentication }; // one place for both lists
     evaluation = await evaluate(target, deps, place, masterEnv, stopper.signal);
     checkpoint();
-    const child = start(masterArgs(target, place, evaluation.resolved.floor), masterEnv, ['ignore', 'ignore', 'pipe'], true);
+    const child = start(masterArgs(target, place, evaluation.check), masterEnv, ['ignore', 'ignore', 'pipe'], true);
     master = child;
     masterErr = gather(child.stderr, 'tail');
     await new Promise<void>((resolve, reject) => {
