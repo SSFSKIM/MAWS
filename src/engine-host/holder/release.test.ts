@@ -13,6 +13,7 @@ import { handshakeResponder, scriptedSession } from '../conformance/session-harn
 import { ProcessTable } from '../process-table';
 import { LADDER_MS } from '../session-ladder';
 import { MemorySessionStateStore } from '../store/memory-session-state-store';
+import { endableClientRef } from '@shared/ipc/client'; // perf-under-load M14
 import { FakeObserver } from './fake-observer';
 import { Gate } from './gate';
 
@@ -54,9 +55,9 @@ const until = async (check: () => boolean, what: string, ms = 3_000) => {
 };
 const proc = (pid: number, ppid: number, command: string, stat = 'S') => `${pid} ${ppid} 1024 ${stat} ${command}`;
 
-async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean } = {}) {
+async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean; attentionGraceMs?: number } = {}) {
   const logs: string[] = [];
-  const table = new ProcessTable({ ps: opts.ps ?? (async () => tree.join('\n')), psSync: opts.psSync, sampleMs: 60_000, gate, log: (line) => void logs.push(line) });
+  const table = new ProcessTable({ ps: opts.ps ?? (async () => tree.join('\n')), psSync: opts.psSync, sampleMs: 60_000, gate, log: (line) => void logs.push(line), ...(opts.attentionGraceMs !== undefined && { attentionGraceMs: opts.attentionGraceMs }) });
   tables.push(table);
   const servers = opts.servers ?? (opts.mcp ?? []).map(([command, ...args], i) => ({ name: `s${i}`, status: 'connected', config: { type: 'stdio', command, args } }));
   const s = Object.fromEntries(names.map((name, i) => {
@@ -136,6 +137,55 @@ describe('the idle release through the gate', () => {
     expect(releasing(s.a!)).toBe(false);
     expect(await o.next('arm', IDLE_MS + 1_000)).toEqual({ t: 'arm', fence: 2, leaseMs: 10_000 }); // a whole period later
     expect(Date.now() - turnAt).toBeGreaterThanOrEqual(IDLE_MS - 20);
+  });
+
+  // perf-under-load M14 (the review's first item): attention against a reap under way. A laptop's release
+  // (`byAttention`) holds an attended row and defers it by the grace once attention ends, and its veto at the reap's
+  // step keeps the row's clock: the row is due again at the grace's end, never a whole idle time later.
+  describe('attention against an armed reap (perf-under-load M14)', () => {
+    const GRACE = 100; // shorter than the idle time, so a restarted clock (IDLE_MS) and a kept one (the grace) differ
+    const LAPTOP = { idleMs: IDLE_MS, active: true, byAttention: true };
+
+    it('a row looked at while its arm is pending, then away, is not stopped inside the grace; it is armed again at the grace’s end', async () => {
+      const { table, s } = await rows(['a'], { attentionGraceMs: GRACE });
+      const o = await observe(s.a!);
+      const app = endableClientRef('app');
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: [] });
+      table.setIdleRelease(LAPTOP);
+      expect(await o.next('arm', IDLE_MS + 1_000)).toEqual({ t: 'arm', fence: 1, leaseMs: 10_000 });
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: ['a'] as AppSessionId[] }); // looked at
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: [] }); // and away
+      const away = Date.now();
+      o.send({ t: 'armed', fence: 1 });
+      expect(await o.next('disarm')).toEqual({ t: 'disarm', fence: 1 }); // the step read the grace
+      expect(releasing(s.a!)).toBe(false);
+      expect(await o.next('arm', IDLE_MS + 1_000)).toEqual({ t: 'arm', fence: 2, leaseMs: 10_000 });
+      const after = Date.now() - away;
+      expect(after).toBeGreaterThanOrEqual(GRACE - 20);
+      expect(after).toBeLessThan(IDLE_MS); // its clock kept: not a whole idle time from the veto
+    });
+
+    it('a row still looked at when the observer answers is held, and once attention ends it is due at the grace’s end, not a fresh idle time', async () => {
+      const { table, s } = await rows(['a'], { attentionGraceMs: GRACE });
+      const o = await observe(s.a!);
+      const app = endableClientRef('app');
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: [] });
+      table.setIdleRelease(LAPTOP);
+      await o.next('arm', IDLE_MS + 1_000);
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: ['a'] as AppSessionId[] }); // looking when it answers
+      o.send({ t: 'armed', fence: 1 });
+      expect(await o.next('disarm')).toEqual({ t: 'disarm', fence: 1 });
+      await sleep(50); // still looking
+      expect(o.pending().filter((f) => f.t === 'arm')).toEqual([]);
+      table.setInterest(app, ['a'] as AppSessionId[], { attended: [] }); // looked away
+      const away = Date.now();
+      expect(await o.next('arm', IDLE_MS + 1_000)).toEqual({ t: 'arm', fence: 2, leaseMs: 10_000 });
+      const after = Date.now() - away;
+      expect(after).toBeGreaterThanOrEqual(GRACE - 20);
+      expect(after).toBeLessThan(IDLE_MS - 100); // a clock restarted at the veto would arm about 250 ms after this
+      o.send({ t: 'armed', fence: 2 });
+      await until(() => releasing(s.a!), 'the reap’s end_session');
+    });
   });
 
   it('an observer that went silent holds the row, unhealthy, until it says hello again', async () => {

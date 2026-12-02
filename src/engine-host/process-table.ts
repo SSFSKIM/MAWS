@@ -211,7 +211,7 @@ export class ProcessTable {
 
   // O16 M5: `gate`, the engine host's (absent: no observer, ever); `psSync`, the reap's step's tree read (by default `ps`
   // itself, or, when a test injects the sampler's `ps`, that sampler's last output: the test's process world)
-  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */ } = {}) {
+  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */; attentionGraceMs?: number /* perf-under-load M14: a test's grace */ } = {}) {
     this.ps = opts.ps ?? census;
     // perf-under-load M10: a test's injected `ps` is its whole process world, census and detail alike
     this.psDetail = opts.psDetail ?? (opts.ps ? null : readDetail);
@@ -229,6 +229,7 @@ export class ProcessTable {
     // C12 end
     this.idle = new IdleRelease({
       current: (session) => this.currentStatus(session), stateful: () => this.stateful, log: (line) => this.log(line), interestChanged: () => this.holdChanged(),
+      ...(opts.attentionGraceMs !== undefined && { graceMs: opts.attentionGraceMs }), // perf-under-load M14
       release: (session) => (this.isHiddenRow(session) ? this.hiddenDue(session, 'idle') : this.reapOf(session)?.due('idle')) /* O16 M5; ticket 851: a hidden row is ended, not released */,
       browserIdleDue: (appSessionId) => {
         if (this.hiddenIds.has(appSessionId)) return; // M2's review, finding 10: never a hidden id
@@ -645,7 +646,7 @@ export class ProcessTable {
       },
       now: () => Date.now(),
       log: (line) => this.log(line),
-      cancelled: (reason) => (reason === 'idle' ? this.idle.restart(session) : this.budgetReapEnded(session)),
+      cancelled: (reason) => (reason === 'idle' ? this.idle.restart(session, 'cancelled') /* M14: attention's veto keeps the clock */ : this.budgetReapEnded(session)),
       ignored: (reason) => {
         if (reason === 'budget') this.budgetReapEnded(session);
         this.idle.restart(session);

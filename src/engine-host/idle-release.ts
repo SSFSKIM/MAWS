@@ -86,6 +86,7 @@ export class IdleRelease {
   private readonly holders = new Map<string, Holding>(); // each holder's last report
   private readonly interestEnded = new Map<AppSessionId, number>(); // when each session last left the held set
   private readonly attentionEnded = new Map<AppSessionId, number>(); // M14: when each session last left the attended set
+  private readonly handed = new WeakMap<EngineSession, RowClock>(); // M14: each row's clock as it was handed to its reap
   private timer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   // P5 O17 M7: the rows due and held by their headless tab alone, each with whether its `browserIdleDue` was told for
@@ -172,17 +173,30 @@ export class IdleRelease {
     if (this.closed) return true; // P5 O16 M3b fix wave 1: closed (a handover, the exit order): nothing is released
     const { idleMs, activeSince, ignoreInterest } = this.policy;
     if (idleMs === null || activeSince === null || ignoreInterest) return idleMs === null || activeSince === null;
+    return this.holds().whole.has(appSessionId) || this.heldByAttention(appSessionId);
+  }
+
+  // M14: whether attention alone holds the session now: attended, or inside the grace since its attention ended (so the
+  // reap's step, reading `held`, never stops a session inside its grace), and held by no whole set.
+  private heldByAttention(appSessionId: AppSessionId): boolean {
+    if (!this.policy.byAttention || this.policy.ignoreInterest) return false;
     const { whole, attended } = this.holds();
-    return whole.has(appSessionId) || attended.has(appSessionId);
+    if (whole.has(appSessionId)) return false;
+    const ended = this.attentionEnded.get(appSessionId);
+    return attended.has(appSessionId) || (ended !== undefined && Date.now() < ended + this.graceMs);
   }
 
   // O16 M5: the row's reap ended without a release: its clock starts again now, if its state still makes it eligible.
-  restart(session: EngineSession): void {
+  // M14: a reap `cancelled` while attention alone held its row (a veto at its step) keeps the clock: attention defers a
+  // row and never restarts it, so it is due again at the grace's end once attention ends (dueOf), not an idle time later.
+  restart(session: EngineSession, cause: 'cancelled' | 'ignored' = 'ignored'): void {
     const status = this.deps.current(session);
     if (status === null || status.process === 'exited' || this.closed) return;
     const eligible = isIdleRowIgnoringBrowser(status, this.deps.stateful()); // P5 O17 M7: the clock's own read
+    const kept = cause === 'cancelled' && eligible && this.heldByAttention(status.appSessionId) ? this.handed.get(session) : undefined;
+    this.handed.delete(session);
     this.endWait(session);
-    this.rows.set(session, { appSessionId: status.appSessionId, since: eligible ? Date.now() : null, kept: status.kept === true, keptClearedAt: null });
+    this.rows.set(session, kept ?? { appSessionId: status.appSessionId, since: eligible ? Date.now() : null, kept: status.kept === true, keptClearedAt: null });
     this.schedule();
   }
 
@@ -307,6 +321,7 @@ export class IdleRelease {
         continue;
       }
       this.rows.delete(session);
+      this.handed.set(session, clock); // M14: kept for a veto by attention alone (restart)
       const { idleMs, ignoreInterest } = this.policy;
       this.deps.log(`idle release of ${status.appSessionId}: idle for ${idleMs} ms with no interest held${this.policy.byAttention ? ' and not attended' : ''}${ignoreInterest ? ' (exit-when-idle armed: interest ignored)' : ''}`);
       this.deps.release(session); // O16 M5
