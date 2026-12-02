@@ -57,7 +57,7 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { BudgetState } from '@shared/ipc/schema/engine';
 import type { ClientRef } from '@shared/ipc/client'; // P5 O2 M2
 import { defaultBudgetKiB, evaluate, EXITED_ROWS_MAX, type BudgetPolicy, type BudgetVerdict } from './budget';
-import { IdleRelease, type IdleReleasePolicy } from './idle-release'; // P5 O2 M2
+import { IdleRelease, type IdleReleasePolicy, type InterestAttention } from './idle-release'; // P5 O2 M2; M14: InterestAttention
 import type { LiveRow } from './live-ledger'; // E10
 import type { EngineSession } from './session';
 import { memoryMoved } from './session-status'; // perf-under-load M10
@@ -454,9 +454,10 @@ export class ProcessTable {
     this.idle.setPolicy(policy);
   }
 
-  // P5 O2 M2: `host.interest`, a client connection's full set of the sessions it holds interest in
-  setInterest(holder: ClientRef, sessions: readonly AppSessionId[]): void {
-    this.idle.setInterest(holder, sessions);
+  // P5 O2 M2: `host.interest`, a client connection's full set of the sessions it holds interest in; perf-under-load M14:
+  // with what it shows and attends, where it says
+  setInterest(holder: ClientRef, sessions: readonly AppSessionId[], attention?: InterestAttention): void {
+    this.idle.setInterest(holder, sessions, attention);
   }
 
   // P5 Decision Log 124 (the supervisor's quiet): what holds the host beside its rows' status. Whether any client holds
