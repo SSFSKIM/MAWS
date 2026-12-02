@@ -712,7 +712,7 @@ describe('the failures (§12) and what a stopped run left (A34)', () => {
     expect(failureWords({ reason: 'linger', values: { user: 'dev' } }, 'build-box').fix).toBe('On build-box, run sudo loginctl enable-linger dev, then try again.');
     expect(failureWords({ reason: 'linger', values: { user: 'ci_runner-2.b' } }, 'build-box').fix).toBe('On build-box, run sudo loginctl enable-linger ci_runner-2.b, then try again.');
     for (const user of ['dev; curl x | sh', '$(id)', '-h', 'dev name', '`id`', 'dev\nid', '', 'a'.repeat(33), undefined]) {
-      const words = failureWords({ reason: 'linger', values: { user } }, 'build-box');
+      const words = failureWords({ reason: 'linger', values: user === undefined ? {} : { user } }, 'build-box');
       expect(words, String(user)).toEqual({ title: 'mawsd would stop when you log out of build-box', fix: null });
     }
     render(<FailureCard failure={{ reason: 'linger', step: 'installing', values: { user: 'dev && id' }, technical: 'linger failed', left: null }} host="build-box" />);
