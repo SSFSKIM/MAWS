@@ -58,10 +58,14 @@ export interface SheetsState {
   local: MachineRef | null; // C6.2: this Mac, once connected: which addresses name another machine
 }
 
-/** What a caller knows of an app session beside the store, for Z13: whether it is a terminal session, and the engine session its record names. */
+/**
+ * What a caller knows of an app session beside the store, for Z13: whether it is a terminal session, and the engine
+ * session its record names; board 940, the engine sessions it had before that one, oldest first (`continuedFrom`).
+ */
 export interface SheetSessionKnown {
   terminal: boolean;
   engineSession: string | null;
+  chain?: readonly string[];
 }
 
 const NONE_TOO_LARGE: SheetTooLarge = { questions: new Set(), outcomes: new Set() };
@@ -526,11 +530,21 @@ export const selectSheetSummary = (state: Pick<SheetsState, 'summaries' | 'remot
   return (machine === null ? state.summaries.get(key) : state.remote.get(machine)?.get(bareOf(key))) ?? null;
 };
 
-// This Mac's record of an app session, by its summary.
-function localSheet(state: Pick<SheetsState, 'summaries'>, appSessionId: AppSessionId): string | null {
-  for (const summary of state.summaries.values()) if (summary.appSessionId === appSessionId) return summary.session;
-  return null;
+// This Mac's records of an app session, by their summaries. Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md,
+// §6): a session the engine continued in its background host can join two, the old session's and its successor's; the
+// record's current engine session's comes first, then each earlier one's, newest first, then any other.
+function localSheets(state: Pick<SheetsState, 'summaries'>, appSessionId: AppSessionId, known?: SheetSessionKnown): string[] {
+  const joined: string[] = [];
+  for (const summary of state.summaries.values()) if (summary.appSessionId === appSessionId) joined.push(summary.session);
+  if (joined.length < 2 || known === undefined) return joined;
+  const order = [known.engineSession, ...[...(known.chain ?? [])].reverse()];
+  const rank = (session: string) => {
+    const at = order.indexOf(session);
+    return at === -1 ? order.length : at;
+  };
+  return joined.map((session, at) => ({ session, at })).sort((a, b) => rank(a.session) - rank(b.session) || a.at - b.at).map(({ session }) => session);
 }
+const localSheet = (state: Pick<SheetsState, 'summaries'>, appSessionId: AppSessionId, known?: SheetSessionKnown): string | null => localSheets(state, appSessionId, known)[0] ?? null;
 
 /**
  * The sheet key of an app session, null when it has none here. This Mac's: by its summary, as C3 built it. Another
@@ -539,7 +553,7 @@ function localSheet(state: Pick<SheetsState, 'summaries'>, appSessionId: AppSess
  * The last two need no summary, and must not: a machine lists only sheets with something on them.
  */
 export const selectSheetSession = (state: Pick<SheetsState, 'summaries' | 'remote' | 'local'>, appSessionId: AppSessionId, known?: SheetSessionKnown): string | null => {
-  const here = localSheet(state, appSessionId);
+  const here = localSheet(state, appSessionId, known);
   if (here !== null) return here;
   if (state.local === null || !isAddress(appSessionId)) return null;
   const machine = machineOf(appSessionId);
@@ -548,6 +562,14 @@ export const selectSheetSession = (state: Pick<SheetsState, 'summaries' | 'remot
   if (known?.terminal) return addressOf(machine, bareOf(appSessionId));
   if (known?.engineSession) return addressOf(machine, known.engineSession);
   return null;
+};
+
+/** Board 940: every sheet key of an app session, `selectSheetSession`'s first; this Mac's can be more than one (a continued session's). */
+export const selectSheetSessions = (state: Pick<SheetsState, 'summaries' | 'remote' | 'local'>, appSessionId: AppSessionId, known?: SheetSessionKnown): string[] => {
+  const here = localSheets(state, appSessionId, known);
+  if (here.length > 0) return here;
+  const there = selectSheetSession(state, appSessionId, known);
+  return there === null ? [] : [there];
 };
 
 export const selectSheetModel = (state: Pick<SheetsState, 'models'>, session: string | null): SheetModel | null => (session === null ? null : (state.models.get(session) ?? null));
@@ -566,8 +588,8 @@ export const selectSheetMemory = (state: Pick<SheetsState, 'memories'>, session:
  * a queued answer, a queued dismissal and an accepted outcome leave with the question, as an answered permission does.
  */
 export function selectSheetHeld(state: Pick<SheetsState, 'summaries' | 'memories'>, appSessionId: AppSessionId, holds: 'acted' | 'unsettled' = 'acted'): boolean {
-  const session = localSheet(state, appSessionId); // Z21: this Mac's held sets alone
-  return session !== null && summaryHeld(state, state.summaries.get(session)!, holds);
+  // Z21: this Mac's held sets alone; board 940, any of a continued session's records
+  return localSheets(state, appSessionId).some((session) => summaryHeld(state, state.summaries.get(session)!, holds));
 }
 
 /** The app sessions whose sheet `selectSheetHeld` holds, read in one pass over the summaries (a board of every session's cards). */

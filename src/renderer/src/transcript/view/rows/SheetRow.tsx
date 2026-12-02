@@ -12,10 +12,11 @@
 // by lookup. A line whose closing the lookup answered too large reads the composite's sentence in its word's place, as
 // "Revised below" stands, and says no kind of closing: the lookup gave its id alone.
 import { useEffect } from 'react';
+import { bareOf, isAddress } from '@shared/machine/address';
 import type { SheetModel } from '@shared/sheet/model';
 import { drawnReceipt, outcomeReceiptCut, receiptCut, receiptOf } from '@shared/sheet/words';
 import { SHEET_WORDS } from '../../../sheet/copy';
-import { selectSheetModel, selectSheetSession, useSheets, watchSheet } from '../../../stores/sheet';
+import { selectSheetModel, selectSheetSessions, useSheets, watchSheet, type SheetsState } from '../../../stores/sheet';
 import { DisclosureBody } from '../../../ui/disclosure';
 import { SHEET_ROW, sheetHead } from '../../model/copy';
 import type { Row, SheetRowLine } from '../../model/rows';
@@ -52,6 +53,21 @@ const namesCall = (entry: object, call: string): boolean => {
 };
 
 const NONE_LARGE: ReadonlySet<string> = new Set();
+
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): whether a record's entries name this
+// call, which tells a continued session's two records apart (the old session's and its successor's).
+const namedBy = (model: SheetModel | null | undefined, call: string): boolean => {
+  if (model == null) return false;
+  const names = (entry: object) => (entry as { callId?: unknown }).callId === call;
+  return model.open.some(names) || model.hidden.some(names) || model.pending.some(names) || Object.values(model.closed).some(names);
+};
+// The sheet a call's row reads: of the session's sheet keys (`keys`, newline-joined, the session's own first), the one
+// whose record names the call, else the session's own.
+function sheetOfCall(state: Pick<SheetsState, 'models'>, keys: string, call: string): string | null {
+  if (keys === '') return null;
+  const all = keys.split('\n');
+  return all.length === 1 ? all[0]! : (all.find((key) => namedBy(state.models.get(key), call)) ?? all[0]!);
+}
 
 /** §I's table: a line as the record reads it, where the transcript holds no outcome for it yet; `large`, the ids whose closing a lookup answered too large (C6.2). */
 function overlaid(line: SheetRowLine, model: SheetModel | null, call: string, large: ReadonlySet<string> = NONE_LARGE): DrawnLine {
@@ -139,10 +155,16 @@ export function SheetRow({ row }: { row: SheetRowData }) {
   const { idPrefix, sheetSession } = useTranscriptContext();
   const actions = useActions();
   const appSessionId = useRowSession();
-  const session = useSheets((state) => (appSessionId === null ? null : selectSheetSession(state, appSessionId, sheetSession)));
+  // board 940: every sheet of the session is read, a continued session's two, and the row reads the one naming its call
+  const keys = useSheets((state) => (appSessionId === null ? '' : selectSheetSessions(state, appSessionId, sheetSession).join('\n')));
+  const session = useSheets((state) => sheetOfCall(state, keys, row.toolUseId));
   const model = useSheets((state) => selectSheetModel(state, session));
   const large = useSheets((state) => (session === null ? NONE_LARGE : (state.views.get(session)?.closedTooLarge ?? NONE_LARGE)));
-  useEffect(() => (session === null ? undefined : watchSheet(session)), [session]);
+  useEffect(() => {
+    if (keys === '') return undefined;
+    const offs = keys.split('\n').map((key) => watchSheet(key));
+    return () => offs.forEach((off) => off());
+  }, [keys]);
   // C6.2 (Z14): the ids whose closing the row reads, named by a second watch of the same sheet, so that a change of them
   // asks their lookup alone and never lets the sheet go (only another machine's watchers ask; this Mac's model holds every closing)
   const asked = row.state === 'done' ? row.lines.flatMap((line) => (line.place === 'here' && line.outcome === null && line.id !== null ? [line.id] : [])).join('\n') : '';
@@ -161,7 +183,7 @@ export function SheetRow({ row }: { row: SheetRowData }) {
       </div>
     );
   }
-  const onOpen = appSessionId !== null && actions.openSheet !== NO_ACTIONS.openSheet ? (id: string) => actions.openSheet(appSessionId, id) : null;
+  const onOpen = appSessionId !== null && actions.openSheet !== NO_ACTIONS.openSheet ? (id: string) => actions.openSheet(appSessionId, id, session === null ? undefined : isAddress(session) ? bareOf(session) : session) : null;
   // the ids are the call's own while its outcome is known: a call that is not known to have asked draws no Open
   const drawn = row.lines.map((line) => overlaid(line, row.state === 'done' ? model : null, row.toolUseId, large));
   const shown = more ? drawn : drawn.slice(0, SHEET_ROW_SHOWN);

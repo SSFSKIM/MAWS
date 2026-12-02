@@ -10,7 +10,9 @@
 // engine reports no panel), it says what most likely holds it (sminos 1.70.2's `delivered held`; an older bridge's row
 // says Queued alone). An entry leaves once its words entered; a refused one shows the bridge's reason, and one whose stream went before
 // it said shows "may not have arrived", each with Send again (a new key) and Dismiss. The lane A store keeps the entries
-// (`pendingSends`), following the session's deliveries.
+// (`pendingSends`), following the session's deliveries. Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md,
+// §6): a send carried to the session's successor, once the engine moved the conversation to its background host, reads
+// as moved while its new delivery is on its way, sending or held by the session, and leaves when its words enter.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
@@ -26,6 +28,7 @@ export const PENDING_SEND = {
   stalled: 'Waiting for the terminal. A panel open there holds it; Esc closes it.', // waited past the time a prompt takes
   refused: (reason: string | null) => (reason ? `Not sent: ${reason}` : 'Not sent'), // the word cut (C79)
   unconfirmed: 'May not have arrived',
+  moved: 'Moved to the background · sending again', // board 940: the owner's words
   again: 'Send again',
   dismiss: 'Dismiss',
 };
@@ -52,13 +55,21 @@ export function PendingSends({ appSessionId, client = ipc }: { appSessionId: App
   return (
     <ul aria-label={PENDING_SEND.label} className="m-0 flex list-none flex-col gap-1 p-0">
       {sends.map((send) => (
-        <li key={`${send.key.writer}:${send.key.seq}`} data-pending-send={send.state} className="flex min-w-0 flex-col gap-0.5 rounded-md border border-border bg-bg-raised px-2.5 py-1.5 text-ui-sm">
+        <li key={`${send.key.writer}:${send.key.seq}`} data-pending-send={send.state} data-pending-moved={send.moved === true ? '' : undefined} className="flex min-w-0 flex-col gap-0.5 rounded-md border border-border bg-bg-raised px-2.5 py-1.5 text-ui-sm">
           <div className="flex min-w-0 items-baseline gap-2">
             <span className="min-w-0 flex-1 truncate text-fg" title={send.text}>
               {send.text}
             </span>
             <span className={`shrink-0 ${send.state === 'refused' ? 'text-danger' : 'text-fg-muted'}`}>
-              {send.state === 'sending' ? PENDING_SEND.sending : send.state === 'queued' ? PENDING_SEND.queued : send.state === 'refused' ? PENDING_SEND.refused(send.reason) : PENDING_SEND.unconfirmed}
+              {send.moved === true && (send.state === 'sending' || send.state === 'queued')
+                ? PENDING_SEND.moved
+                : send.state === 'sending'
+                  ? PENDING_SEND.sending
+                  : send.state === 'queued'
+                    ? PENDING_SEND.queued
+                    : send.state === 'refused'
+                      ? PENDING_SEND.refused(send.reason)
+                      : PENDING_SEND.unconfirmed}
             </span>
             {(send.state === 'refused' || send.state === 'unconfirmed') && (
               <button type="button" className={BUTTON} onClick={() => void sendAgain(appSessionId, send, client)}>

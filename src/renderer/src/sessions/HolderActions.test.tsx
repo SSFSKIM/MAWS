@@ -372,6 +372,20 @@ describe('held outcomes and the attach command', () => {
     expect(screen.getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
   });
 
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a holder in custody (a background job
+  // with no process yet, while the engine moves the session to its background host) names no process to attach to or
+  // stop, so it offers neither, in the notice or in the row's menu
+  it('a job in custody, with no pid, gets neither Attach nor Take over, in the notice or the menu', () => {
+    const custody = { kind: 'background_job', pid: null, jobId: 'e6dcd828' } as const;
+    renderNotice(held(custody));
+    expect(screen.queryByRole('button', { name: 'Attach in a terminal tab' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Take over here' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
+    expect(sessionActionsFor(held(custody))).toEqual(['open', 'openInNewTab']);
+    expect(sessionActionsFor(held(custody), { bridged: true })).toEqual(['open', 'openInNewTab', 'fork']);
+    expect(sessionActionsFor(held(JOB), { bridged: true }), 'the worker’s holder, once it registers').toEqual(['open', 'openInNewTab', 'attach', 'takeOver', 'fork']);
+  });
+
   // The word cut (W101): the version line leaves the notice for Attach's tooltip and description, which focus reaches
   it('names the version the job runs, when it is not the installed one, on Attach rather than beside it', async () => {
     const { unmount } = renderNotice(held(JOB, { engineVersion: '2.1.284' }));

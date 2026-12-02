@@ -7,7 +7,11 @@ import { toast, type Notice } from '../stores/notices';
 // takes. A job MAWS cannot name is left to "Fork a copy". Here rather than beside the take-over in `record-ops.ts`, whose
 // imports reach the terminal registry and the settings store: the lane A port imports this, and desk-web imports the port
 // through the agents store, so a page with no Electron bridge would otherwise load MAWS's terminal stack.
-export const canTakeOver = (holder: ForeignHolder): boolean => holder.kind === 'terminal' || holder.jobId !== null;
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §2 and §6): a job holder with no pid is
+// custody, the engine moving the session to its background host before the worker registers; it names no process, so
+// nothing attaches to it or takes it over.
+export const canTakeOver = (holder: ForeignHolder): boolean => holder.kind === 'terminal' || (holder.jobId !== null && holder.pid !== null);
+export const canAttach = (holder: SessionRecord['holder']): boolean => holder.kind === 'background_job' && holder.jobId !== null && holder.pid !== null;
 
 export function holderWords(holder: SessionRecord['holder']): string {
   switch (holder.kind) {

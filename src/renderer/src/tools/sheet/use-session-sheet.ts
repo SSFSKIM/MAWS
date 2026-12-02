@@ -36,9 +36,14 @@ export type SessionSheetState =
 
 const NO_MEMORY_UPDATE = () => {};
 
-/** `watch`: keep the model read (a drawing on screen); false reads nothing new and draws what the store holds. */
-export function useSessionSheet(appSessionId: AppSessionId, watch = true): SessionSheetState {
-  const session = useSheetKey(appSessionId); // a sheet key: this Mac's engine session id, another machine's address of it
+/**
+ * `watch`: keep the model read (a drawing on screen); false reads nothing new and draws what the store holds. `chosen`:
+ * the sheet key to draw where a caller named one (board 940: the record an item came from, of a continued session's
+ * two), else the session's own.
+ */
+export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen: string | null = null): SessionSheetState {
+  const found = useSheetKey(appSessionId); // a sheet key: this Mac's engine session id, another machine's address of it
+  const session = chosen ?? found;
   const machine = session !== null && isAddress(session) ? machineOf(session) : null; // another machine's, or null for this Mac's
   const unreadable = useSheets((s) => selectSheetSummary(s, session)?.unreadable ?? false);
   const live = useSheets((s) => selectSheetSummary(s, session)?.live ?? null); // the summary's: the model does not carry it

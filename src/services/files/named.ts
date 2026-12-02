@@ -53,10 +53,19 @@ const conversationOf = (transcript: string) => basename(transcript).slice(0, -TR
 // this conversation are its own (every record of a subagent's file carries `sessionId`, the conversation, and `agentId`:
 // test/fixtures/transcripts/…/subagents/). The open proves the way to the file; this proves the file is the one asked
 // for, whatever took the found file's place between the walk and the open.
-const agentReading = (conversation: string, agentId: string): Reading => ({
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): the conversation is the session's chain,
+// every engine session id it had (`chain`): an agent running when the engine moved the conversation to its background
+// host goes on writing its file in the old session's folder, its later records under the new id.
+const agentReading = (conversations: readonly string[], agentId: string): Reading => ({
   rule: agentRowClaimSteps,
-  own: (row) => (typeof row === 'object' && row !== null && (row as { sessionId?: unknown }).sessionId === conversation && (row as { agentId?: unknown }).agentId === agentId ? row : undefined),
+  own: (row) => {
+    if (typeof row !== 'object' || row === null) return undefined;
+    const sessionId = (row as { sessionId?: unknown }).sessionId;
+    return typeof sessionId === 'string' && conversations.includes(sessionId) && (row as { agentId?: unknown }).agentId === agentId ? row : undefined;
+  },
 });
+// An engine session id as a folder's name: no separator, no dot-dot (board 940: a chain's ids name folders beside the transcript)
+const FOLDER_ID = /^[\w-]+$/;
 
 // How a transcript is opened: read-only and without blocking (`O_RDONLY | O_NONBLOCK`), so a FIFO with no writer, or any
 // other special file, opens at once and is refused on its descriptor's type before anything is read (the branch
@@ -66,6 +75,9 @@ const TRANSCRIPT_FLAGS = constants.O_RDONLY | constants.O_NONBLOCK;
 
 export interface NamedPathsOptions {
   transcript: (appSessionId: AppSessionId) => Promise<string | null>; // decision 13; null: the session has no transcript
+  // Board 940: every engine session id the session's conversation has had, oldest first (its record's `continuedFrom`,
+  // then its engine session); absent: its transcript's alone
+  chain?: (appSessionId: AppSessionId) => Promise<readonly string[]>;
   open?: OpenTranscript; // tests: the suite counts the bytes read
   bounds?: { scan?: number; chunk?: number; row?: number; entries?: number; waiting?: number; waitMs?: number; pending?: number; dirs?: number }; // tests
   // tests: after a job has opened the file and read its size; after a search, before its answer is proven and remembered;
@@ -129,6 +141,7 @@ interface Job {
   appSessionId: AppSessionId;
   transcript: string;
   agentId: string | null; // U6b-4c: the subagent whose transcript, under the session's transcript folder, is searched; null: the session's own
+  conversations: readonly string[]; // board 940: a subagent's: the chain's ids whose folders beside the transcript hold its file, the transcript's first
   path: string;
   waiters: Set<Waiter>;
 }
@@ -178,7 +191,7 @@ async function fingerprint(read: Read, offset: number, span: number): Promise<st
   return hash.digest('hex');
 }
 
-export function createNamedPaths({ transcript, open = openFile, bounds = {}, hooks }: NamedPathsOptions): NamedPaths {
+export function createNamedPaths({ transcript, chain, open = openFile, bounds = {}, hooks }: NamedPathsOptions): NamedPaths {
   const dirsMax = bounds.dirs ?? NAMED_AGENT_DIRS_MAX;
   const scanBytes = bounds.scan ?? NAMED_SCAN_BYTES;
   const chunkBytes = bounds.chunk ?? NAMED_CHUNK_BYTES;
@@ -329,7 +342,7 @@ export function createNamedPaths({ transcript, open = openFile, bounds = {}, hoo
   }
 
   async function decide(job: Job, handle: FileHandle): Promise<Naming> {
-    const reading = job.agentId === null ? EVERY_ROW : agentReading(conversationOf(job.transcript), job.agentId);
+    const reading = job.agentId === null ? EVERY_ROW : agentReading(job.conversations, job.agentId);
     const stat = await handle.stat({ bigint: true });
     if (!stat.isFile()) return false; // judged on the descriptor, before any read
     await hooks?.at?.('opened', job.appSessionId);
@@ -435,15 +448,16 @@ export function createNamedPaths({ transcript, open = openFile, bounds = {}, hoo
   // its reads. The open does: by its path under `P`, with no link anywhere on its way (../fs/no-link.ts; on Linux its
   // folders walked first and the descriptor's own path confirmed), so `S` and everything below it is inside the check.
   // A job whose last waiter has left starts no further stage on the disk (the branch's M3 review; W2 a, W3): a call that
-  // stalls would hold the one slot for nobody.
+  // stalls would hold the one slot for nobody. Board 940: `S` is each of the job's conversations' folders under `P` in
+  // turn, the transcript's own first; one with no such folder, or none of the file, gives way to the next.
   async function openAgent(job: Job, agentId: string): Promise<FileHandle | null> {
-    const folder = join(await realpath(dirname(job.transcript)), basename(job.transcript).slice(0, -TRANSCRIPT_EXTENSION.length));
-    stay(job);
-    const subagents = join(folder, 'subagents');
-    if (!(await lstat(folder)).isDirectory()) return null;
-    stay(job);
-    if (!(await lstat(subagents)).isDirectory()) return null;
-    const found = await agentFileIn(subagents, agentFileName(agentId), job);
+    const parent = await realpath(dirname(job.transcript));
+    let found: string | null = null;
+    for (const conversation of job.conversations) {
+      stay(job);
+      found = await agentFileUnder(join(parent, conversation), agentId, job);
+      if (found !== null) break;
+    }
     if (found === null) return null;
     await hooks?.at?.('found', job.appSessionId);
     stay(job);
@@ -461,6 +475,17 @@ export function createNamedPaths({ transcript, open = openFile, bounds = {}, hoo
       return null;
     }
     return handle; // a regular file is judged on its descriptor, as the session's own transcript is (`decide`)
+  }
+
+  // The agent's file under a session's folder `S`, which with `S/subagents` must each be a directory itself; null where
+  // either is not, or is missing, or holds no one file of the agent's.
+  async function agentFileUnder(folder: string, agentId: string, job: Job): Promise<string | null> {
+    const subagents = join(folder, 'subagents');
+    const directory = async (path: string) => (await lstat(path).catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? null : Promise.reject(error))))?.isDirectory() === true;
+    if (!(await directory(folder))) return null;
+    stay(job);
+    if (!(await directory(subagents))) return null;
+    return agentFileIn(subagents, agentFileName(agentId), job);
   }
 
   // The one regular file `name` in `top` or at most AGENT_DEPTH_MAX directories below it, by `readdir` with file types:
@@ -508,13 +533,13 @@ export function createNamedPaths({ transcript, open = openFile, bounds = {}, hoo
   // The job a request joins once its session's transcript is known: the job of the same session, transcript, agent and
   // path, running or waiting, or a new waiting one; null when the queue is full. A subagent's job is keyed apart, by a
   // JSON array, which holds no raw NUL as every key of the session's own does, so the two never meet (decision 8).
-  function jobFor(appSessionId: AppSessionId, located: string, path: string, agentId: string | null): Job | null {
-    const key = agentId === null ? `${appSessionId}\u0000${located}\u0000${path}` : JSON.stringify(['agent', appSessionId, located, agentId, path]);
+  function jobFor(appSessionId: AppSessionId, located: string, path: string, agentId: string | null, conversations: readonly string[] = []): Job | null {
+    const key = agentId === null ? `${appSessionId}\u0000${located}\u0000${path}` : JSON.stringify(['agent', appSessionId, located, agentId, path, conversations]);
     const job = running !== null && running.key === key && running.waiters.size > 0 ? running : waiting.get(key);
     if (job !== undefined) return job;
     if (waiting.size >= waitingMax) return null; // the queue is full: the refusal at once
     const entry = agentId === null ? `${appSessionId}\u0000${path}` : JSON.stringify(['agent', appSessionId, agentId, path]);
-    const created: Job = { key, entry, appSessionId, transcript: located, agentId, path, waiters: new Set() };
+    const created: Job = { key, entry, appSessionId, transcript: located, agentId, conversations, path, waiters: new Set() };
     waiting.set(key, created);
     return created;
   }
@@ -561,20 +586,21 @@ export function createNamedPaths({ transcript, open = openFile, bounds = {}, hoo
       };
       const timer = setTimeout(leave, waitMs);
       signal?.addEventListener('abort', leave, { once: true });
-      let locating: Promise<string | null>;
-      try {
-        locating = transcript(appSessionId);
-      } catch (error) {
-        locating = Promise.reject(error);
-      }
-      locating.then(
-        (found) => {
+      // board 940: and, for a subagent's follow, the session's chain, every id its conversation has had
+      const locate = async (): Promise<{ found: string | null; earlier: readonly string[] }> => {
+        const found = await transcript(appSessionId);
+        return { found, earlier: agent === null || found === null || chain === undefined ? [] : await chain(appSessionId) };
+      };
+      locate().then(
+        ({ found, earlier }) => {
           locatorSettled();
           if (answered) return; // it ended while the locator was asked
           // U6b-4c: a subagent's folder is named as the session's transcript without `.jsonl`, which it must end in; and
           // (the branch panel) that transcript must be the conversation that drew the link, else the follow is of one left
           // behind (`/clear`, Q11)
-          const job = found === null || (agent !== null && !(isTranscriptName(found) && conversationOf(found) === agent.engineSessionId)) ? null : jobFor(appSessionId, found, path, agent?.id ?? null);
+          // (board 940: the conversation is any id of the session's chain, its folders searched the transcript's first)
+          const conversations = found === null || !isTranscriptName(found) ? [] : [...new Set([conversationOf(found), ...[...earlier].reverse().filter((id) => FOLDER_ID.test(id))])];
+          const job = found === null || (agent !== null && !conversations.includes(agent.engineSessionId)) ? null : jobFor(appSessionId, found, path, agent?.id ?? null, agent === null ? [] : conversations);
           if (job === null) return waiter.answer(false);
           joined = job;
           job.waiters.add(waiter);

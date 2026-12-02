@@ -16,6 +16,11 @@
 // session), or no record has arrived yet; a holder of any other origin (this app, another terminal) discards them,
 // whenever their last body arrived (the branch panel's fix wave, and the fence review's ruling).
 //
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a send main's driver carried to the
+// session's successor when the engine moved the conversation to its background host. Its old delivery settles refused,
+// code `moved`, naming the key it was sent again under (`resentAs`); the strip's entry takes that key and follows the new
+// delivery, marked `moved`, so it reads as moved while the words are on their way and leaves when they enter.
+//
 // M5 lists the local machine: main's driver serves its own sessions. M9: another machine's lane A states come from main's
 // remote adapter, for the sessions some page watches there; each machine O8's rows list (`listedMachines`) is listed by
 // that machine as the roster gains it, into its own partition, and a machine the roster loses is emptied. A
@@ -49,6 +54,8 @@ export interface PendingSend {
   // Dismissed while still open: the strip draws it no more, but it is kept, still waiting for the grant gate
   // (`waitingGrants`), until its delivery settles
   hidden?: true;
+  // Board 940: carried to the session's successor, under the key it now has
+  moved?: true;
 }
 
 // P5 O9 M7: one upload the composer sent, each file with its state as the bridge says it (`queued` until it says one;
@@ -127,10 +134,29 @@ const isOpen = (send: PendingSend): boolean => send.state === 'sending' || send.
 // became of it. A hidden one leaves once refused: the person dismissed it, and it waits no more. One that turns
 // unconfirmed shows again, since its words may still enter: it keeps a grant it holds waiting (U1c Design 5) and puts
 // the choice to send again or dismiss back in front of the person.
+// Board 940: the entry under the key its send was last sent again under, if the driver carried it (a second move within
+// the first's window can carry it again), and marked moved when its key is one a send was carried to (`laneA.send`
+// answers a carried send with its new key); the entry itself otherwise.
+const CARRIES_MAX = 8;
+function carriedOf(send: PendingSend, state: LaneAState): PendingSend {
+  let at = send;
+  for (let hop = 0; hop < CARRIES_MAX; hop += 1) {
+    const resentAs = state.deliveries.find((d) => sameKey(d.key, at.key))?.resentAs;
+    if (resentAs === undefined) break;
+    at = { ...at, key: resentAs, state: 'sending', reason: null, moved: true };
+    delete at.hold;
+  }
+  if (at.moved !== true && state.deliveries.some((d) => d.resentAs !== undefined && sameKey(d.resentAs, at.key))) at = { ...at, moved: true };
+  return at;
+}
+
 function follow(sends: readonly PendingSend[], state: LaneAState | null): readonly PendingSend[] {
   let changed = false;
   const next: PendingSend[] = [];
-  for (const send of sends) {
+  for (const held of sends) {
+    const send = state === null ? held : carriedOf(held, state);
+    if (send !== held) changed = true;
+    if (next.some((p) => sameKey(p.key, send.key))) continue; // held again under its new key: one entry
     const fate = state === null ? (isOpen(send) ? { state: 'unconfirmed' as const, reason: null } : undefined) : fateOf(state.deliveries.find((d) => sameKey(d.key, send.key)));
     if (fate === 'entered' || (send.hidden === true && fate !== undefined && fate.state === 'refused')) {
       changed = true;

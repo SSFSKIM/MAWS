@@ -39,8 +39,11 @@ function isForeign(record: SessionRecord): boolean {
   return record.holder.kind === 'terminal' || record.holder.kind === 'background_job';
 }
 
-// Today's rule for "Take over here" (`sessions/record-ops.ts` `canTakeOver`): an interactive terminal, or a job with an id.
-const canTakeOver = (record: SessionRecord): boolean => record.holder.kind === 'terminal' || (record.holder.kind === 'background_job' && record.holder.jobId !== null);
+// Today's rules for "Take over here" and Attach (`sessions/holder-words.ts` `canTakeOver` and `canAttach`, restated here
+// because e2e:remote imports this module and holder-words reaches the notices store): an interactive terminal, or a job
+// with an id and a process; board 940: a job with no pid is custody, the engine moving the session, and offers neither.
+const canAttach = (record: SessionRecord): boolean => record.holder.kind === 'background_job' && record.holder.jobId !== null && record.holder.pid !== null;
+const canTakeOver = (record: SessionRecord): boolean => record.holder.kind === 'terminal' || canAttach(record);
 
 // The actions a session's menus offer, whoever renders them (the sidebar's context menu and hover actions, the
 // toolbar's session menu): a foreign-live session only the two opens, and "Remove worktree…" only with a worktree.
@@ -52,7 +55,7 @@ export function sessionActionsFor(record: SessionRecord, { bridged = false, remo
   if (remote) return remoteSessionActions({ lane: 'B', record: true, mine, remoteReading });
   const notice: SessionActionId[] = bridged && isForeign(record) ? [...(canTakeOver(record) ? (['takeOver'] as const) : []), 'fork'] : [];
   // C10 start: a background job with a known id is attached beside the opens; nothing else holds a job to attach to
-  if (record.holder.kind === 'background_job' && record.holder.jobId !== null) return ['open', 'openInNewTab', 'attach', ...notice];
+  if (canAttach(record)) return ['open', 'openInNewTab', 'attach', ...notice];
   // C10 end
   if (isForeign(record)) return ['open', 'openInNewTab', ...notice];
   const offered = SESSION_ACTION_IDS.filter((id) => id !== 'removeWorktree' || record.worktree !== null);

@@ -820,6 +820,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       if (!index.sessions.get(appId)?.engineSessionId) return null;
       return transcriptOfRecord(index.sessions, appId, await engineEnv);
     },
+    // board 940: a subagent's follow drawn before the engine moved the conversation names the id it had then
+    chain: async (appId) => {
+      const record = spineView.view.unavailable() !== null ? null : index.sessions.get(appId);
+      return record ? [...(record.continuedFrom ?? []), ...(record.engineSessionId ? [record.engineSessionId] : [])] : [];
+    },
     grants,
     links, // U6b-4c
     // U6e (decision 20): a File artifact of the Library whose maker is a session of the asking session's line, compared

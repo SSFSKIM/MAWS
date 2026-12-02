@@ -1142,6 +1142,29 @@ describe('namesInAgent: what one subagent’s transcript names', () => {
     expect(await paths().namesInAgent(S, agent(), P), 'the control: the conversation it is bound to').toBe('counted');
   });
 
+  // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): the engine moved the conversation to
+  // its background host under a new id; its fork copies none of the old session's subagent files, and an agent running at
+  // the move keeps writing its file in the old session's folder, its later records under the new id. A drill-in drawn
+  // before the move names the old id; one drawn after, the new. Either is of the session's conversation, its file found
+  // in whichever of the chain's folders holds it, and its records under any id of the chain are its own
+  it('admits a follow from any id of the session’s chain, finds the agent in the chain’s folders, and reads its records under either id (board 940)', async () => {
+    const oldOne = await fixture.addTranscript('/work/repo', 'engine-session-old', filler(2).map(lineOf));
+    await writeTranscript(filler(2)); // the current transcript, the successor's
+    const chain = async () => ['engine-session-old', 'engine-session-1'];
+    const OLD = { id: AGENT, engineSessionId: 'engine-session-old' };
+    // the agent's file is in the old session's folder alone; the successor's holds a link to it, as the worker writes one
+    const real = await writeAgent(AGENT, [prompt('Look into the report.'), { ...sidechain(linkTo(P)), sessionId: 'engine-session-1' }], [], oldOne);
+    await mkdir(join(folderOf(file!), 'subagents'), { recursive: true });
+    await symlink(real, agentFile(AGENT));
+    expect(await paths({ chain }).namesInAgent(S, OLD, P), 'drawn before the move').toBe('counted');
+    expect(await paths({ chain }).namesInAgent(S, agent(), P), 'drawn after it').toBe('counted');
+    expect(await paths().namesInAgent(S, OLD, P), 'the control: no chain, a conversation left behind').toBe(false);
+    expect(await paths({ chain }).namesInAgent(S, { id: AGENT, engineSessionId: 'engine-session-0' }, P), 'an id not of the chain').toBe(false);
+    // a record under an id of no conversation of the chain is not its own
+    await writeAgent(AGENT, [prompt('Look into the report.'), { ...sidechain(linkTo(P)), sessionId: 'engine-session-9' }], [], oldOne);
+    expect(await paths({ chain }).namesInAgent(S, OLD, P), 'a record of another conversation').toBe(false);
+  });
+
   // Where the open helper walks the folders first (Linux), a folder swapped between its walk and its open is followed by
   // the open, and refused by the descriptor's own path (`confirmOpened`)
   it.runIf(WALKED && OPENS_CONFIRMED)('refuses a folder swapped for a link between the open’s own walk and the open, by the descriptor’s own path (X2.9, Linux)', async () => {

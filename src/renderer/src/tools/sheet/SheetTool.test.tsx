@@ -12,7 +12,7 @@ import { NEUTRAL_DOOR, type SheetViewItem, type SheetViewPage } from '@shared/sh
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { record } from '../../../../../test/support/builders';
 import { OTHER_MACHINE } from '../../../../../test/support/machine';
-import { registerPanelTool, usePanelHost } from '../../panel/host';
+import { panelHost, registerPanelTool, usePanelHost } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
 import { surfaceTabs } from '../../panel/surface-model';
 import { CLASH, FIXTURE, NOTICES, sheetOf } from '../../sheet/test-support/questions';
@@ -111,6 +111,51 @@ describe('opening the side sheet', () => {
     useMachines.getState().applyRoster([studio(['rl2.project-acts'])]);
     act(() => openSheet(elsewhere, 'q1'));
     expect(useLayout.getState().panelBySession.size).toBe(0);
+  });
+});
+
+// Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a session the engine continued in its
+// background host can hold two sheet records, the old session's and its successor's. A line opens the sheet its item
+// names; opened with no item, the panel shows the record's current engine session's.
+describe('the side sheet of a continued session', () => {
+  const OLD = SESSION;
+  const NEXT = '5eed0000-0000-4000-8000-0000000000e5';
+  const NEXT_MODEL = sheetOf([{ ...CLASH, id: 'q1', handle: 'q1' }], { session: NEXT });
+  beforeEach(() => useSessions.setState({ records: new Map([[SHOWN, record(SHOWN, { engineSessionId: NEXT as never, continuedFrom: [OLD as never] })]]) }));
+  afterEach(() => useSessions.setState({ records: new Map() }));
+
+  it('opens at the sheet the item names, and at the current engine session’s when opened with no item', async () => {
+    await listed(summary(), summary({ session: NEXT, open: 1 }));
+    const { state } = mount({ at: 'q5', session: OLD });
+    expect(fake.invoked('sheet.read')).toEqual([{ session: OLD }]);
+    await act(() => fake.reply('sheet.read', { model: MODEL, door: { known: false } }));
+    expect(document.activeElement?.getAttribute('data-sheet-question')).toBe('q5');
+    act(() => sheetTool.open!(state, {})); // "+" or a notice: no item
+    expect(fake.invoked('sheet.read').at(-1)).toEqual({ session: NEXT });
+    await act(() => fake.reply('sheet.read', { model: NEXT_MODEL, door: { known: false } }));
+    expect([...document.querySelectorAll('[data-sheet-question]')].map((card) => card.getAttribute('data-sheet-question'))).toEqual(['q1']);
+    act(() => sheetTool.open!(state, { at: 'q4', session: OLD }));
+    expect(fake.invoked('sheet.read').at(-1)).toEqual({ session: OLD });
+  });
+
+  it('counts on its tab the open questions of the sheet it shows', async () => {
+    registerPanelTool(sheetTool);
+    await listed(summary(), summary({ session: NEXT, open: 1 }));
+    const { state } = mount(undefined, 'sheet:count');
+    await act(() => Promise.resolve());
+    expect(usePanelHost.getState().titles['sheet:count']).toBe('1');
+    act(() => sheetTool.open!(state, { at: 'q5', session: OLD }));
+    expect(usePanelHost.getState().titles['sheet:count']).toBe('3');
+    sheetTool.dispose(state);
+  });
+
+  it('hands the panel the sheet a line’s item names', () => {
+    registerPanelTool(sheetTool);
+    const add = vi.spyOn(panelHost, 'addTool');
+    act(() => openSheet(SHOWN, 'q5', OLD));
+    act(() => openSheet(SHOWN, null));
+    expect(add.mock.calls.map((call) => call[1].params)).toEqual([{ at: 'q5', session: OLD }, {}]);
+    add.mockRestore();
   });
 });
 
