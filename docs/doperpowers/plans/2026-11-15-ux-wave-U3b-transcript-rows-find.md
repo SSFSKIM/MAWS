@@ -42,7 +42,7 @@ How to see it working: the acceptance section's checks, each a unit run on the b
   - [x] (2026-12-02 UTC) The re-check pass before M7, on master `d42610686` (which holds landing 1 and U1b, U2b, U1c, U4b, U5b, U8d and U10b-3): what moved is the Decision Log's entries of 2026-12-02; ticket 698's addition (Edit above a compaction) is decision 35 and milestone M7a.
   - [ ] M7 — The five keys, and moving between prompts and messages. Its spike `027b55784` was promoted on 2026-12-02 (UTC) by the architect's key check on a Mac; the rest is built after M8 and before M9.
   - [x] (2026-12-02 13:54 UTC) M7a — Edit above a compaction, only while it works. Reviewed clean at `aa194ebf4` after one fix wave (a rewound branch's loose boundary; the recorded cases mounted with the production adapter). Green on static and unit (ci-gate run 46894438641). The scene of acceptance 28 is M11's.
-  - [ ] M8 — Find: one reading of what a row draws.
+  - [x] (2026-12-02 UTC) M8 — Find: one reading of what a row draws. Reviewed at `6f59c9381` after one fix wave: attached surfaces, unmatchable breaks, case folding, one cursor, the inert detached drawing. The re-review's one remaining point (normalise before case mapping) is carried into M9's first commit. Green on static and unit (ci-gate run 46916421356).
   - [ ] M9 — Find: what is counted, opened and kept current.
   - [ ] M10 — Find: the bar, the marks and where the view lands.
   - [ ] M11 — The scenes, the measurements, the record, the last run of landing 2.
@@ -962,7 +962,7 @@ export function messageWhole(row: Extract<Row, { kind: 'agent_message' }>): stri
 export const FIND_PART = 'data-find-part';   // a searched part's scope
 export const FIND_SKIP = 'data-find-skip';   // chrome inside a scope
 export const FIND_CLIP = 'data-find-clip';   // a fold that cuts what is inside it; its value is the disclosure that opens it
-/** The words a scope draws: its text nodes in order, with the skipped subtrees left out and a line break between blocks. */
+/** The words a scope draws: its text nodes in order, with the skipped subtrees left out and an unmatchable break (U+FFFF) between blocks, which no query matches in the count or the ranges; a line end inside the text (a pasted block, preformatted text) is kept and matches (as built, M8's fix wave). */
 export function wordsOfScope(scope: Element): string;
 /** The ranges of a folded query in a scope, by the same walk: one per match of `matchesIn(wordsOfScope(scope), query)`. */
 export function rangesIn(scope: Element, foldedQuery: string): Range[];
@@ -992,7 +992,7 @@ export function drawnWordsOf(row: Row, mounted: Element | null): Map<string, str
 
 **The contract** (`view/find/contract.test.tsx`), for every kind in the table and for each drawing of it: the row is mounted; `findPartsOf` and `drawnWordsOf` give its words; for a set of queries, `matchesIn` over each part's words and `rangesIn` over that part's scope give the same number of matches, each range's text folding to the query. And `drawnWordsOf(row, null)` equals `drawnWordsOf(row, mounted)`. A kind that cannot meet it is taken out of the table, and this document is told.
 
-The detached drawing: `drawnWordsOf(row, null)` renders `body(row)` (exported from `view/rows/Row.tsx`, the function `RowView` draws) with `react-dom`'s root and `flushSync` into an element that is never attached, under a `TranscriptProvider` whose store key is empty, whose `presentation` is `'local'`, whose actions are the no-op set and whose disclosures are all open; reads each scope with `wordsOfScope`; and unmounts. An image is not loaded by a detached element.
+The detached drawing: `drawnWordsOf(row, null)` renders `ownDrawing(row)` (`view/find/words.ts`: the row's own native components, with no surface wrapper, since the surface's portal host is created in the live document; as built in M8's fix wave, `body(row)` of `view/rows/Row.tsx` keeps its text from before M8) with `react-dom`'s root and `flushSync` into an element that is never attached, under a `TranscriptProvider` whose store key is empty, whose `presentation` is `'local'`, whose actions are the no-op set and whose disclosures are all open; reads each scope with `wordsOfScope`; and unmounts. An image is not loaded by a detached element.
 
 ### §K. Find's controller, pass, marks, reveal and bar (M9, M10)
 
@@ -1220,6 +1220,14 @@ Each milestone's own review, at its boundary, reads that milestone's diff agains
 
 ## Decision Log
 
+- Decision (2026-12-02 (UTC), M8 as built, reviewed clean but for one point carried into M9).
+  - **Scopes.** A scope is drawn only inside MAWS's own drawing, while it is shown and unchanged. One context decides that (`view/searched.tsx`), not a filter in each reader of the DOM. "Unchanged" is judged by the words each wrapper draws, because the surface flags `rewritten` even on an unchanged echo. Where a mod's drawing holds MAWS's own line in its engine slot, that line keeps its scopes. So scopes appear and disappear as a mod's answer arrives, and M10's marks observe a scope's appearance under the row as well as mutations inside a scope.
+  - **The model reads no store.** It is `findPartsOf(row, lineOf)`; find supplies `callLineOf(...)`, built from `CellLine`'s exported selectors (blocked, waiting, a run of one's words). A call's scope is `line:<cell id>`.
+  - **The detached drawing** opens only the searched folds (`line:`, `bubble:`, `pasted:`, `label:`) and renders into a document with no window.
+  - **Words and matching.** Drawn chrome breaks the words. An undrawn node (a link's hidden target, `output.sr-only`) is left out with no break. The skip list gains `.owner-message-label`, and the table's controls are skipped as its controls row. Matching is by graphemes, and the fold is lower, then upper, then lower, with the dotless ı kept.
+  - **The `label:<cell id>` disclosure** is read and exposed as `data-whole`. Its CSS and `data-find-clip` are M10's.
+  - **For M9.** `drawnWordsOf` uses `flushSync`, so the pass calls it outside any React render. Each detached drawing of an answer takes and releases `useAssistantDrawings`, two updates of a global store, and the budgets count them. The re-review's one point is the first item of M9's first commit, with its test: normalise each grapheme before the case mapping, then normalise the result (`ᾴ` in its two canonically equal spellings folds to two strings today).
+  - **Recorded, not fixed:** `User.tsx` and `findPartsOf` number a bubble's segments each on its own.
 - Decision (2026-12-02 (UTC), the controller, on M7's review): five findings are fixed in a wave.
   - Main's gate sends a `transcript.*` row only to the app page that holds the keyboard, through the existing `emitTo` path. It sends nothing when no app page holds it (a guest view, or no focus), whether a key or a click on the menu fired the row. Before, every app window received the broadcast.
   - The palette runs the five rows through `closeThen` (§M).
