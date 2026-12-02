@@ -2067,7 +2067,7 @@ describe('typing in a released session (board 951)', () => {
     releasedAt(RELEASED_AT);
     mount([{ index: 0, id: A }]);
     await type('c');
-    await waitFor(() => expect(invoked('session.acquire')).toEqual([{ appSessionId: A_ID, reason: 'send', options: { requireEmptyMessage: true } }])); // never a retained prompt
+    await waitFor(() => expect(invoked('session.acquire')).toEqual([{ appSessionId: A_ID, reason: 'send', options: { requireEmptyMessage: true, speculative: true } }])); // never a retained prompt; nothing of it shown before Send
     await type('arry on');
     expect(invoked('session.acquire')).toHaveLength(1);
     await act(() => fake.reply('session.acquire', READY));

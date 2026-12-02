@@ -577,6 +577,11 @@ export const StartOptionsSchema = z.strictObject({
   // P5 O7 M9 (M9 "The relay check and the features"): the relay sheet's "Start anyway" on the machine route, whose relay
   // check is advisory: a start past it, the machine's own settings left to decide; read by nothing else
   startAnyway: z.literal(true).optional(),
+  // Board 951 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, DL-18): `session.acquire`'s from a
+  // keystroke in a released session, ahead of Send and invisible until it: the attempt records nothing in the acquisition
+  // memory (nor clears what an earlier attempt recorded, unless it reaches ready), an acquisition without it never joins
+  // it, and the renderer counts it as no launch; read by nothing else
+  speculative: z.literal(true).optional(),
 });
 export type StartOptions = z.infer<typeof StartOptionsSchema>;
 

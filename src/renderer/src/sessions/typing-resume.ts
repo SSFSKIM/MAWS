@@ -4,7 +4,10 @@
 // `at` (the digest's, main's), so typing on acquires nothing more, and the next release's first edit acquires again.
 // Nothing is shown at the keystroke: no card docks and a refusal or a failure is dropped, since Send, acquiring again,
 // says why as it always has. `requireEmptyMessage`: a prompt retained behind an earlier card or refusal is never sent by
-// a keystroke (the guard refuses instead, the prompt left where it is); Send, which asks without it, still sends it. A session with no released mark (live, starting, stopped by hand, an unstarted tab) is
+// a keystroke (the guard refuses instead, the prompt left where it is); Send, which asks without it, still sends it.
+// `speculative`: the attempt is invisible until Send (the Landing 1 panel's sweep#2, scalpel-4#1 and #3): main records
+// nothing of it in the acquisition memory, Send never joins it (so its guard never answers Send) and the supervisor
+// banner counts it as no launch. A session with no released mark (live, starting, stopped by hand, an unstarted tab) is
 // never acquired by typing.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -18,7 +21,7 @@ export function noteReleasedEdit(appSessionId: AppSessionId, client: MawsBridge 
   const released = useSessions.getState().digests.get(appSessionId)?.released;
   if (released === undefined || acquiredFor.get(appSessionId) === released.at) return;
   acquiredFor.set(appSessionId, released.at);
-  acquireSession(appSessionId, 'send', { requireEmptyMessage: true, current: () => false }, client).catch(() => {});
+  acquireSession(appSessionId, 'send', { requireEmptyMessage: true, speculative: true, current: () => false }, client).catch(() => {});
 }
 
 export function resetTypingResume(): void {

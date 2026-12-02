@@ -25,6 +25,9 @@ export const SUPERVISOR_NOTICE_IDS = { updated: 'supervisor.updated', incompatib
 // its new one, a take-over resumes the session here; `session.launch` is the dev-only Resume live launcher's): refused
 // while waiting, they bring the banner back.
 const LAUNCHES: ReadonlySet<CommandName> = new Set<CommandName>(['session.start', 'session.send', 'session.fork', 'session.takeOver', 'session.launch', 'session.acquire' /* P2-A */]);
+// Board 951: a keystroke's acquisition in a released session is speculative, invisible until Send, and no launch here
+const isLaunch = (name: CommandName, input: unknown): boolean =>
+  LAUNCHES.has(name) && !(name === 'session.acquire' && (input as { options?: { speculative?: unknown } } | undefined)?.options?.speculative === true);
 
 type Banner = 'updated' | 'incompatible';
 
@@ -32,7 +35,7 @@ export interface SupervisorNoticesDeps {
   client?: MawsBridge;
   hosts?: ReturnType<typeof createHostsStore>;
   notices?: ReturnType<typeof createNoticesStore>;
-  refusals?: (listener: (name: CommandName, error: IpcError) => void) => () => void;
+  refusals?: (listener: (name: CommandName, error: IpcError, machine: unknown, input: unknown) => void) => () => void;
 }
 
 const waiting = (status: HostStatus | null) => status?.state === 'crashed' && status.reason === 'incompatible';
@@ -126,9 +129,9 @@ export function connectSupervisorNotices({ client = ipc, hosts = useHosts, notic
   const offStore = hosts.subscribe((state, previous) => {
     if (state.supervisor && state.supervisor !== previous.supervisor) sync(state.supervisor);
   });
-  const offRefusals = refusals((name, error) => {
+  const offRefusals = refusals((name, error, _machine, input) => {
     const status = hosts.getState().supervisor;
-    if (!LAUNCHES.has(name) || error.code !== 'host_unavailable' || !waiting(status)) return;
+    if (!isLaunch(name, input) || error.code !== 'host_unavailable' || !waiting(status)) return;
     posted.incompatible = acknowledged.incompatible = false;
     syncBanners(status!);
   });

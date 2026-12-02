@@ -800,7 +800,7 @@ export class SessionService {
     const joinable = early === null ? this.inflight.get(appSessionId) : undefined;
     if (joinable !== undefined && joinable.kind !== 'take-over' && args.message === null && this.deps.intents.get(appSessionId) === null) {
       const own = canonicalOptions(args.options);
-      if (own === '{}' || own === joinable.options) return joinable.guarded;
+      if (own === joinable.options || (own === '{}' && !joinable.speculative)) return joinable.guarded; // board 951: never a keystroke's
       const settled = () => this.startSession(appSessionId, args);
       return joinable.done.then(settled, settled);
     }
@@ -1080,7 +1080,9 @@ export class SessionService {
     const entry = this.inflight.get(appSessionId);
     if (entry === undefined) return this.acquirable(appSessionId) ? this.acquireOnce(appSessionId, options, elsewhere) : this.refuseUnknown(appSessionId);
     const own = canonicalOptions(options);
-    if (entry.kind !== 'take-over' && (own === '{}' || own === entry.options)) {
+    // board 951: an attempt never joins a speculative one unless it is one: a Send waits for the keystroke's, then runs its
+    // own under its own guards (the keystroke's typing-only `requireEmptyMessage` must never answer it)
+    if (entry.kind !== 'take-over' && (own === entry.options || (own === '{}' && !entry.speculative))) {
       entry.joinedByAcquisition(); // W2-A: the rest of a record start's phases stream tagged; this reply tells its end
       return entry.done.then((outcome) => (outcome.status === 'ready' ? { ...outcome, joined: true } : outcome));
     }
@@ -1107,20 +1109,25 @@ export class SessionService {
   }
 
   // One acquisition: registered in the caller's tick, its memory published (in flight, the last answer cleared), the
-  // steps run, and the answer remembered when it is a card, a missing directory or a failure.
+  // steps run, and the answer remembered when it is a card, a missing directory or a failure. Board 951: a speculative
+  // one (a keystroke's, ahead of Send) shows only that it is in flight: it clears the last answer only by reaching ready
+  // and remembers none, so nothing it meets reaches the digest before Send asks for itself.
   private async acquireOnce(appSessionId: AppSessionId, options: StartOptions, elsewhere: boolean): Promise<AcquireOutcome> {
-    this.lastAttempt.delete(appSessionId);
+    const speculative = options.speculative === true;
+    if (!speculative) this.lastAttempt.delete(appSessionId);
     const registration = this.inflight.open(appSessionId, 'acquire', options);
     let outcome: AcquireOutcome;
     try {
       outcome = await this.acquisition(appSessionId, options, registration, elsewhere);
     } catch (error) {
-      this.remember(appSessionId, 'failed', error instanceof Error ? error.message : String(error));
+      if (!speculative) this.remember(appSessionId, 'failed', error instanceof Error ? error.message : String(error));
       registration.end({ error });
       throw error;
     }
-    if (outcome.status === 'needs_trust' || outcome.status === 'missing_directory') this.remember(appSessionId, outcome.status, null);
-    if (outcome.status === 'failed') this.remember(appSessionId, 'failed', outcome.message);
+    if (speculative) {
+      if (outcome.status === 'ready') this.lastAttempt.delete(appSessionId);
+    } else if (outcome.status === 'needs_trust' || outcome.status === 'missing_directory') this.remember(appSessionId, outcome.status, null);
+    else if (outcome.status === 'failed') this.remember(appSessionId, 'failed', outcome.message);
     registration.end({ outcome });
     return outcome;
   }

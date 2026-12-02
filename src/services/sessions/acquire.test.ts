@@ -183,6 +183,55 @@ describe('session.acquire: the lifecycle table', () => {
     expect(launchesOf(record.appId)).toEqual([]);
   });
 
+  // Board 951 (perf-under-load Design §3, DL-18; the Landing 1 panel's sweep#2 and scalpel-4#1): the keystroke's
+  // acquisition in a released session is speculative, invisible until Send: it records no answer in the acquisition
+  // memory (a refusal would reach the digest and every surface reading it), clears none an earlier attempt recorded, and
+  // an explicit Send never joins it (its typing-only guard would answer Send)
+  const SPECULATIVE = { requireEmptyMessage: true, speculative: true } as const;
+  it('a speculative acquisition records no refusal and clears none; one that reaches ready clears the last', async () => {
+    const gone = h.dir('gone');
+    const record = recordAt(gone);
+    rmSync(gone, { recursive: true });
+    expect(await h.service.acquire(record.appId, 'send', SPECULATIVE)).toEqual({ status: 'missing_directory', appSessionId: record.appId, directory: gone });
+    expect(h.memory.get(record.appId)).toEqual({ inFlight: false, last: null });
+    expect(availability(record.appId)).toBe('resumable');
+    expect(await h.service.acquire(record.appId, 'send')).toMatchObject({ status: 'missing_directory' }); // Send's own
+    expect(await h.service.acquire(record.appId, 'send', SPECULATIVE)).toMatchObject({ status: 'missing_directory' });
+    expect(availability(record.appId), 'Send’s refusal stands').toBe('missing_directory');
+    const live = recordAt();
+    h.host.script = () => ({ exit: { error: 'the model is not available' } });
+    expect(await h.service.acquire(live.appId, 'send')).toMatchObject({ status: 'failed' });
+    h.host.script = () => ({});
+    expect(await h.service.acquire(live.appId, 'send', SPECULATIVE)).toMatchObject(ready(true));
+    expect(h.memory.get(live.appId)).toEqual({ inFlight: false, last: null });
+  });
+
+  it('a Send never joins a speculative acquisition in flight: it waits for it, then runs its own and sends the retained prompt', async () => {
+    const untrusted = h.dir('untrusted');
+    const record = recordAt(untrusted);
+    expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' }); // the prompt is retained
+    h.trustDirectory(untrusted); // trusted elsewhere meanwhile
+    const typing = h.service.acquire(record.appId, 'send', SPECULATIVE);
+    const send = h.service.acquire(record.appId, 'send');
+    expect(await typing).toMatchObject({ status: 'refused', reason: 'busy' }); // the keystroke never sends a retained prompt
+    expect(await send).toMatchObject({ status: 'ready', launched: true, joined: false });
+    expect(await h.settled(record.appId)).toMatchObject({ phase: 'ready' });
+    expect(h.host.calledWith('session.send')).toHaveLength(1);
+  });
+
+  it('an explicit Resume (a record’s start) never joins a speculative acquisition in flight either', async () => {
+    const untrusted = h.dir('untrusted');
+    const record = recordAt(untrusted);
+    expect(await h.service.startSession(record.appId, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
+    h.trustDirectory(untrusted);
+    const typing = h.service.acquire(record.appId, 'send', SPECULATIVE);
+    const resume = h.service.startSession(record.appId, { message: null, options: {} });
+    expect(await typing).toMatchObject({ status: 'refused', reason: 'busy' });
+    expect(await resume).toEqual({ status: 'starting', appSessionId: record.appId });
+    expect(await h.settled(record.appId)).toMatchObject({ phase: 'ready' });
+    expect(h.host.calledWith('session.send')).toHaveLength(1);
+  });
+
   it('an untrusted directory answers needs_trust and retains nothing; the continuation with trust accepted bootstraps, then launches', async () => {
     const untrusted = h.dir('untrusted');
     const record = recordAt(untrusted);
