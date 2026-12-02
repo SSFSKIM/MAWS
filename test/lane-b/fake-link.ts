@@ -197,6 +197,17 @@ export class FakeLink implements RemoteLink {
     return () => void this.#channelListeners.delete(listener);
   }
 
+  readonly #probedListeners = new Set<() => void>();
+  onProbed(listener: () => void): () => void {
+    this.#probedListeners.add(listener);
+    return () => void this.#probedListeners.delete(listener);
+  }
+
+  /** board 952: a probe answered on the channel it pinged, as the real link's `onProbed` says it. */
+  probed(): void {
+    for (const listener of [...this.#probedListeners]) listener();
+  }
+
   readonly #oneChannel = new Set<() => void>();
 
   onClient(listener: (request: ClientRequest, answer: (answer: unknown) => void) => void): () => void {

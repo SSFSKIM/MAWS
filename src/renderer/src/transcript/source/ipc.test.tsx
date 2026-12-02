@@ -19,7 +19,7 @@ import { builder, tool, uuid } from '../model/test-events';
 import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../view/context';
 import { RowView } from '../view/rows/Row';
 import { Transcript } from '../view/Transcript';
-import { HOST_RETURN_WAIT_MS, ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS } from './ipc';
+import { HOST_RETURN_WAIT_MS, ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNREACHABLE_REASK_MS } from './ipc';
 import type { TranscriptSource } from './types';
 import { HISTORY_GAP, HISTORY_OMITTED, HISTORY_TOO_LARGE } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED
 import { useMachines } from '../../stores/machines'; // P5 O7 M2
@@ -27,7 +27,7 @@ import { useHosts } from '../../stores/hosts'; // the UX wave, U9 (O-11b)
 import { useSessions } from '../../stores/sessions'; // board 913
 import { humanTurn, record, status } from '../../../../../test/support/builders'; // P5 O7 M8
 import { remoteSessionState } from '../../lane-b/test-support/remote-session'; // P5 O15 M2b
-import { applyRemoteSession, resetRemoteLaneBStore } from '../../lane-b/remote-session'; // P5 O15 M2b
+import { applyRemoteSession, applyRemoteSettled, resetRemoteLaneBStore } from '../../lane-b/remote-session'; // P5 O15 M2b; board 952: applyRemoteSettled
 import type { RemoteAnswer, RemoteSession } from '@shared/ipc/schema/remote'; // P5 O15 M2b
 import { loadUxwaveJournal } from '../../../../../test/support/fixtures'; // UX wave U4a
 import { journalToEvents } from '../dev/journal'; // UX wave U4a
@@ -2891,7 +2891,7 @@ describe('a first read the engine host’s absence failed (O-11b)', () => {
     expect(reads(fake)).toHaveLength(4);
   });
 
-  it('fails at once for any other failure, and for a session on another machine (its link’s return heals it)', async () => {
+  it('fails at once for any other failure; a session on another machine waits on its own link, not this host’s ready', async () => {
     vi.useFakeTimers();
     host('ready', 3);
     const local = attached();
@@ -2902,11 +2902,12 @@ describe('a first read the engine host’s absence failed (O-11b)', () => {
     const remote = attached(REMOTE);
     reads(remote)[0]!.answer({ ok: false, error: { code: 'host_unavailable', message: 'Studio is offline' } } as never);
     await settle();
-    expect(phase(REMOTE)).toBe('failed');
+    expect(phase(REMOTE), 'board 952: asked again on its link’s signs').toBe('hydrating');
     host('ready', 5);
     await settle();
     expect(reads(local), 'no ready retries a failure the host did not cause').toHaveLength(1);
     expect(reads(remote)).toHaveLength(1);
+    act(() => useTranscriptStore.getState().detach(REMOTE));
   });
 
   it('stops waiting when the pane lets the key go', async () => {
@@ -2919,5 +2920,222 @@ describe('a first read the engine host’s absence failed (O-11b)', () => {
     host('ready', 5);
     await settle();
     expect(reads(fake)).toHaveLength(1);
+  });
+});
+
+// board 952: a read of another machine's session that failed for a transport reason (a brief network change while the
+// link stayed up) is asked again at the link's next sign of health or on a bounded backoff, the pane loading meanwhile;
+// the machine's refusal is not asked again. With the roster saying the machine is not up nothing is polled: the read
+// fails in the link's words and is made once at the machine's next settled return.
+describe('another machine’s history read that failed for a transport reason (board 952)', () => {
+  const REMOTE = addressOf(OTHER_MACHINE, 'app-t' as AppSessionId);
+  const unreachable = { ok: false, error: { code: 'host_unavailable', message: 'session.events: machine mini is not reachable' } } as const;
+  const timedOut = { ok: false, error: { code: 'timeout', message: 'session.events: machine mini did not answer within 10 s' } } as const;
+  const refused = { ok: false, error: { code: 'internal', message: 'session.events: refused grade by machine mini', issues: { refusal: 'grade' } } } as const;
+  const reads = (fake: ReturnType<typeof fakeClient>) => fake.calls.filter((call) => call.name === 'session.events');
+  const entry = () => useTranscriptStore.getState().entries[REMOTE];
+  const conversation = () => {
+    const b = builder();
+    b.turn('u1');
+    b.text('m1', 0, 'Answer 1');
+    b.end(['u1']);
+    return { ok: true, value: { events: b.events, lastSeq: b.events.length - 1, complete: true } } as never;
+  };
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  // the roster's word on the machine, as `connectShell` keeps it: `since` an instant ago, its backstop to come
+  const roster = (state: 'up' | 'down', generation: number, since = new Date().toISOString()) =>
+    act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state, since, generation, ...(state === 'up' && { carrier: 'relay' as const }) }]));
+  const opened = async (link: 'up' | 'down' = 'up') => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    resetRemoteLaneBStore();
+    onTestFinished(resetRemoteLaneBStore);
+    onTestFinished(() => void useMachines.getState().applyRoster([]));
+    await roster(link, 1, new Date(Date.now() - 120_000).toISOString()); // a link that reports up, or one down past its minute
+    const fake = fakeClient();
+    const hydrated = useTranscriptStore.getState().attach(REMOTE, ipcSourceOver(fake.client, REMOTE));
+    await advance(0);
+    return { fake, hydrated };
+  };
+
+  it.each([
+    ['main says the link is up', (fake: ReturnType<typeof fakeClient>) => fake.emit('remote.session', remoteSessionState(REMOTE), OTHER_MACHINE)],
+    [
+      'main says the settled word again, its generation unchanged (a probe the link answered)',
+      (fake: ReturnType<typeof fakeClient>) => {
+        applyRemoteSettled({ machine: OTHER_MACHINE, generation: 1 }); // the word this page already holds
+        fake.emit('remote.settled', { machine: OTHER_MACHINE, generation: 1 }, OTHER_MACHINE);
+      },
+    ],
+    ['a frame of the session arrives', (fake: ReturnType<typeof fakeClient>) => fake.emit('session.eventBatch', batch([], REMOTE), OTHER_MACHINE)],
+  ])('stays loading through the failure, reads again when %s, and shows the conversation', async (_, sign) => {
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(unreachable as never);
+    await advance(0);
+    expect(entry()).toMatchObject({ phase: 'hydrating', error: null });
+    fake.emit('remote.session', remoteSessionState(at('another' as AppSessionId)), OTHER_MACHINE);
+    fake.emit('remote.settled', { machine: TEST_MACHINE, generation: 1 }, TEST_MACHINE);
+    await advance(0);
+    expect(reads(fake), 'another session’s or machine’s word wakes nothing').toHaveLength(1);
+    sign(fake);
+    await advance(0);
+    expect(reads(fake)).toHaveLength(2);
+    reads(fake)[1]!.answer(conversation());
+    await hydrated;
+    expect(entry().phase).toBe('live');
+    expect(entry().rows.some((row) => row.kind === 'user')).toBe(true);
+    for (const name of ['remote.session', 'remote.settled', 'session.status'] as const) expect(fake.listeners.get(name)?.size ?? 0, `${name}: only the subscription’s own`).toBe(name === 'remote.session' ? 1 : 0);
+  });
+
+  it('with no sign, reads again on the backoff’s steps (a timeout too), and loads once one answers', async () => {
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(timedOut as never);
+    await advance(UNREACHABLE_REASK_MS[0] - 1);
+    expect(reads(fake)).toHaveLength(1);
+    await advance(1);
+    expect(reads(fake)).toHaveLength(2);
+    reads(fake)[1]!.answer(unreachable as never);
+    await advance(UNREACHABLE_REASK_MS[1] - 1);
+    expect(reads(fake)).toHaveLength(2);
+    expect(entry().phase).toBe('hydrating');
+    await advance(1);
+    expect(reads(fake)).toHaveLength(3);
+    reads(fake)[2]!.answer(conversation());
+    await hydrated;
+    expect(entry().phase).toBe('live');
+  });
+
+  it('fails at once on the machine’s refusal, and asks nothing more', async () => {
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(refused as never);
+    await hydrated;
+    expect(entry()).toMatchObject({ phase: 'failed', error: refused.error.message });
+    fake.emit('remote.settled', { machine: OTHER_MACHINE, generation: 1 }, OTHER_MACHINE);
+    await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
+    expect(reads(fake)).toHaveLength(1);
+  });
+
+  it('fails with the last read’s reason once the steps are spent, and asks nothing more', async () => {
+    const { fake, hydrated } = await opened();
+    for (const step of UNREACHABLE_REASK_MS) {
+      reads(fake).at(-1)!.answer(unreachable as never);
+      await advance(step);
+    }
+    expect(reads(fake)).toHaveLength(UNREACHABLE_REASK_MS.length + 1);
+    expect(entry().phase).toBe('hydrating');
+    reads(fake).at(-1)!.answer(timedOut as never);
+    await hydrated;
+    expect(entry()).toMatchObject({ phase: 'failed', error: timedOut.error.message });
+    fake.emit('remote.settled', { machine: OTHER_MACHINE, generation: 2 }, OTHER_MACHINE);
+    await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
+    expect(reads(fake)).toHaveLength(UNREACHABLE_REASK_MS.length + 1);
+  });
+
+  it('asks nothing more once the pane lets the key go', async () => {
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(unreachable as never);
+    await advance(0);
+    act(() => useTranscriptStore.getState().detach(REMOTE));
+    await hydrated;
+    fake.emit('remote.settled', { machine: OTHER_MACHINE, generation: 1 }, OTHER_MACHINE);
+    await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
+    expect(reads(fake)).toHaveLength(1);
+    expect(fake.listeners.get('remote.settled')?.size ?? 0, 'nothing left listening').toBe(0);
+  });
+
+  it('asks nothing for a pane mounted while the roster says the machine is down: fails at once in the link’s words, and reads once at its next settled return', async () => {
+    const { fake, hydrated } = await opened('down');
+    await hydrated;
+    expect(reads(fake), 'no first read for the link to hold').toHaveLength(0);
+    expect(entry(), 'no loading: the phase the pane’s line says').toMatchObject({ phase: 'failed', error: 'mini is offline' });
+    await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
+    expect(reads(fake), 'no read on a timer while it is down').toHaveLength(0);
+    await roster('up', 2);
+    await advance(0);
+    expect(reads(fake), 'up, but not settled: no read beside the resumes').toHaveLength(0);
+    act(() => applyRemoteSettled({ machine: OTHER_MACHINE, generation: 2 }));
+    await advance(0);
+    expect(reads(fake), 'one read at the settled return').toHaveLength(1);
+    expect(entry().phase).toBe('hydrating');
+    reads(fake)[0]!.answer(conversation());
+    await advance(0);
+    expect(entry().phase).toBe('live');
+    await roster('down', 3);
+    await roster('up', 4);
+    act(() => applyRemoteSettled({ machine: OTHER_MACHINE, generation: 4 }));
+    await advance(0);
+    expect(reads(fake), 'nothing more once whole').toHaveLength(1);
+  });
+
+  it('polls nothing after a read that fails once the roster says the machine is down, and reads once at its next settled return', async () => {
+    const { fake, hydrated } = await opened();
+    await roster('down', 1); // the read is out as the link goes down
+    reads(fake)[0]!.answer(unreachable as never);
+    await hydrated;
+    expect(entry()).toMatchObject({ phase: 'failed', error: 'Reconnecting to mini…' });
+    await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
+    expect(reads(fake)).toHaveLength(1);
+    await roster('up', 2);
+    act(() => applyRemoteSettled({ machine: OTHER_MACHINE, generation: 2 }));
+    await advance(0);
+    expect(reads(fake)).toHaveLength(2);
+    reads(fake)[1]!.answer(conversation());
+    await advance(0);
+    expect(entry().phase).toBe('live');
+  });
+
+  it('waits for the next return when the machine is lost again before it settles, and for nothing once the pane lets the key go', async () => {
+    const { fake, hydrated } = await opened('down');
+    await hydrated;
+    await roster('up', 2);
+    await roster('down', 2);
+    await advance(10_000);
+    expect(reads(fake), 'lost before it settled').toHaveLength(0);
+    await roster('up', 3);
+    await advance(2_000); // the backstop, with no settled word
+    expect(reads(fake)).toHaveLength(1);
+    reads(fake)[0]!.answer(unreachable as never);
+    await advance(0);
+    expect(entry().phase, 'up: the link’s signs and the backoff').toBe('hydrating');
+    await roster('down', 3); // gone again while its backoff waits: no re-ask, the failure in the link's words
+    await advance(0);
+    expect(entry()).toMatchObject({ phase: 'failed', error: 'Reconnecting to mini…' });
+    await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
+    expect(reads(fake)).toHaveLength(1);
+    act(() => useTranscriptStore.getState().detach(REMOTE));
+    await roster('up', 4);
+    await advance(10_000);
+    expect(reads(fake)).toHaveLength(1);
+  });
+
+  it('asks nothing when the pane lets the key go while the read again waits for the machine’s settled word, and leaves nothing listening', async () => {
+    const { fake, hydrated } = await opened();
+    applyRemoteSession(remoteSessionState(REMOTE)); // a lane B session: a read again waits for the settled word
+    reads(fake)[0]!.answer(unreachable as never);
+    await advance(0);
+    await roster('up', 2); // a new generation, not yet settled
+    await advance(UNREACHABLE_REASK_MS[0]);
+    expect(reads(fake), 'the step came: waiting for the settled word').toHaveLength(1);
+    act(() => useTranscriptStore.getState().detach(REMOTE));
+    await hydrated;
+    await advance(10_000); // past the backstop
+    act(() => applyRemoteSettled({ machine: OTHER_MACHINE, generation: 2 }));
+    await advance(0);
+    expect(reads(fake)).toHaveLength(1);
+    for (const name of ['remote.session', 'remote.settled', 'session.status', 'session.eventBatch'] as const) expect(fake.listeners.get(name)?.size ?? 0, name).toBe(0);
+  });
+
+  it('asks the app events again too when their read fails the same way', async () => {
+    const { fake, hydrated } = await opened();
+    const invoke = vi.spyOn(fake.client, 'invoke').mockImplementationOnce((() => Promise.resolve(unreachable)) as never); // the next invoke: the app events' read
+    const appReads = () => invoke.mock.calls.filter(([name]) => name === 'session.appEvents').length;
+    reads(fake)[0]!.answer(conversation());
+    await advance(0);
+    expect(appReads()).toBe(1);
+    expect(entry().phase).toBe('hydrating');
+    await advance(UNREACHABLE_REASK_MS[0]);
+    await hydrated;
+    expect(appReads()).toBe(2);
+    expect(entry().phase).toBe('live');
   });
 });
