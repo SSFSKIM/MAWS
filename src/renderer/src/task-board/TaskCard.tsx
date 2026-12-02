@@ -6,9 +6,9 @@
 // web link's host beside it; the history, each of the person's acts with one faint line on what was sent (K13); then,
 // on an open task, the one field, what the card says of the asker with the wake's box where there is a choice, and the
 // three acts. A closed task's card: what became of it, by whom and when, and how long it is kept (K14), and an act of
-// the person's that was not sent, which may be the act that closed it, offered again under its key; and once no such act
-// waits, where the surface's host says the door takes a reopen (`canReopen`; B6's K26, W19), the one-line field for a
-// reason and Reopen. A closed card's Reopen is not held to P21: it shows no choice the asker's state could move, and the
+// the person's that was not sent, which may be the act that closed it or a Reopen, offered again under its key, alone;
+// and once no act waits, where the surface's host says the door takes a reopen (`canReopen`; B6's K26, W19), the
+// one-line field for a reason and Reopen. A closed card's Reopen is not held to P21: it shows no choice the asker's state could move, and the
 // door's revision check is its guard.
 //
 // The card draws what the door answered and never a verdict of its own. Its three acts cannot be pressed while the
@@ -204,10 +204,9 @@ function refusalOf(memory: TaskMemory): string | null {
 }
 
 // A closed card's Reopen (B6's K26): the one-line field for the reason, which is the memory's note, and Reopen drawn as
-// Comment is. A Reopen pressed and not answered stands in the button's place as any act's does, offered again as it was,
-// its reason held in the field (P11)
-function Reopen({ task, memory, cannot, trouble, unanswered = true, onNote, onAct, onAgain }: Pick<TaskCardProps, 'task' | 'memory' | 'cannot' | 'trouble' | 'unanswered' | 'onNote' | 'onAct' | 'onAgain'>) {
-  const pending = memory.pending;
+// Comment is. Drawn only for a new act: a Reopen pressed and not answered is offered again as it was by its own Send
+// again, the reason kept in the memory (P11)
+function Reopen({ task, memory, cannot, trouble, onNote, onAct }: Pick<TaskCardProps, 'task' | 'memory' | 'cannot' | 'trouble' | 'onNote' | 'onAct'>) {
   return (
     <div className="flex flex-col gap-2.5 border-t border-border pt-3" data-task-reopen="">
       <input
@@ -215,13 +214,10 @@ function Reopen({ task, memory, cannot, trouble, unanswered = true, onNote, onAc
         aria-label={W.reopenFieldName(task.id)}
         placeholder={W.reopenField}
         value={memory.note}
-        disabled={pending !== null}
         onChange={(event) => onNote(event.target.value)}
         className="w-full rounded-sm border border-border-strong bg-bg px-2 py-1.5 text-fg outline-accent placeholder:text-fg-faint focus-visible:outline-2"
       />
-      {pending?.state === 'not-sent' ? (
-        <NotSent lead={unanswered && cannot === null ? W.answerLost : W.notSent} why={cannot ?? trouble} onAgain={onAgain} />
-      ) : cannot !== null ? (
+      {cannot !== null ? (
         <p data-task-cannot="" className="m-0 text-ui-sm text-fg-muted">
           {cannot}
         </p>
@@ -229,7 +225,7 @@ function Reopen({ task, memory, cannot, trouble, unanswered = true, onNote, onAc
         <>
           {trouble !== null && <p className="m-0 text-ui-sm text-fg-muted">{W.refused(trouble)}</p>}
           <div className="flex items-center justify-end gap-2">
-            <button type="button" disabled={pending !== null} onClick={() => onAct('reopen')} className={SECONDARY}>
+            <button type="button" onClick={() => onAct('reopen')} className={SECONDARY}>
               {W.reopen}
             </button>
           </div>
@@ -321,10 +317,12 @@ export function TaskCard(props: TaskCardProps) {
   const refusal = refusalOf(memory);
   // a Reopen's refusal is said on the closed card it was pressed on, any other act's on an open one
   const refused = refusal !== null && (memory.verdict?.act === 'reopen') === (task.state !== 'open');
-  // an unanswered act of the person's comes first (W19): while one other than a Reopen waits, its Send again stands alone
+  // an unanswered act of the person's comes first (W19): while one waits, a Reopen's among them, its Send again stands
+  // alone, whatever the door is known to take; the field and Reopen are a new act's, where the door takes one
   const pending = memory.pending;
-  const reopening = pending?.line.act === 'reopen';
-  const reopenable = reopening || (pending === null && canReopen);
+  const reopenable = pending === null && canReopen;
+  // the same sentence for the three closings wherever the card offers a Reopen, or holds one pressed (K26)
+  const reopens = reopenable || pending?.line.act === 'reopen';
   return (
     <article data-task-card={task.id} className="@container flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg">
       <div className="flex min-w-0 flex-col gap-1">
@@ -344,8 +342,17 @@ export function TaskCard(props: TaskCardProps) {
         <Acts {...props} />
       ) : (
         <>
-          <Closing task={task} now={now} reopenable={reopenable} />
-          {reopenable ? <Reopen {...props} /> : pending?.state === 'not-sent' && <NotSent lead={W.answerLost} why={props.cannot ?? props.trouble} onAgain={props.onAgain} />}
+          <Closing task={task} now={now} reopenable={reopens} />
+          {reopenable && <Reopen {...props} />}
+          {pending?.state === 'not-sent' && (
+            <NotSent
+              // a Reopen's says whether the door answered at all, as an open card's act does; any other act on a card
+              // that reads closed may be the act that closed it, its answer lost
+              lead={pending.line.act !== 'reopen' || (props.unanswered !== false && props.cannot === null) ? W.answerLost : W.notSent}
+              why={props.cannot ?? props.trouble}
+              onAgain={props.onAgain}
+            />
+          )}
         </>
       )}
     </article>

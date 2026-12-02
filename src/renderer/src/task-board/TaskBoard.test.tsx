@@ -611,22 +611,48 @@ describe('Reopen on a closed card (B6: K26 to K28; W19)', () => {
     expect(host.lines.map((line) => line.key)).toEqual(['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002']);
   });
 
-  it('a reopen the door did not answer is offered again as the same bytes under its key (P11), its reason held in the field', async () => {
+  it('a reopen the door did not answer is offered again alone, as the same bytes under its key (P11), whatever the host now says of the door', async () => {
     const host = recordingHost({ takesReopen: true });
     host.answer(() => ({ ok: false, why: 'failed', message: 'MAWS did not answer.' }));
-    await open(host);
+    host.answer(() => ({ ok: false, why: 'busy', message: 'The board was busy; send again.' }));
+    const { rerender } = await open(host);
     fireEvent.change(reason(), { target: { value: 'wrong month' } });
     fireEvent.click(reopen());
     await settle();
     expect(cardOf('t8').querySelector('[data-task-not-sent]')!.textContent).toContain('The answer to what you sent was not received. MAWS did not answer.');
     expect(within(cardOf('t8')).queryByRole('button', { name: 'Reopen' })).toBeNull();
-    expect(reason().disabled).toBe(true);
-    expect(reason().value).toBe('wrong month');
+    expect(within(cardOf('t8')).queryByLabelText('Your reason to reopen t8'), 'the retry stands alone').toBeNull();
+    // the host no longer knows the door takes one (a reconnect, an older door): the retry still stands, and goes as it was
+    (host as { takesReopen: boolean }).takesReopen = false;
+    rerender(<Surface host={host} board={snapshot([T8, ...TASKS], 3, 6)} chosen="t8" />);
+    expect(within(cardOf('t8')).queryByLabelText('Your reason to reopen t8')).toBeNull();
+    expect(cardOf('t8').textContent).toContain('It is kept for 30 days.');
+    expect(cardOf('t8').textContent).not.toContain('The asker can reopen it.');
     fireEvent.click(within(cardOf('t8')).getByRole('button', { name: 'Send again' }));
     await settle();
-    expect(host.lines).toHaveLength(2);
+    // a retry answered busy keeps the first send's answer lost, as for any act (it may have been applied)
+    expect(cardOf('t8').querySelector('[data-task-not-sent]')!.textContent).toContain('The answer to what you sent was not received. The board was busy; send again.');
+    fireEvent.click(within(cardOf('t8')).getByRole('button', { name: 'Send again' }));
+    await settle();
+    expect(host.lines).toHaveLength(3);
+    expect(host.lines[0]).toMatchObject({ act: 'reopen', text: 'wrong month' });
     expect(JSON.stringify(host.lines[1])).toBe(JSON.stringify(host.lines[0]));
+    expect(JSON.stringify(host.lines[2])).toBe(JSON.stringify(host.lines[0]));
     expect(within(cardOf('t8')).queryByRole('button', { name: 'Send again' })).toBeNull();
+  });
+
+  it('while a reopen is being sent the card draws no field and no Reopen, and the reason comes back with a refusal', async () => {
+    const host = recordingHost({ takesReopen: true });
+    let answer: (result: BoardActResult) => void = () => {};
+    host.act = (line) => (host.lines.push(line), new Promise((done) => (answer = done)));
+    await open(host);
+    fireEvent.change(reason(), { target: { value: 'wrong month' } });
+    fireEvent.click(reopen());
+    await settle();
+    expect(within(cardOf('t8')).queryByLabelText('Your reason to reopen t8')).toBeNull();
+    expect(within(cardOf('t8')).queryByRole('button', { name: 'Reopen' })).toBeNull();
+    await act(async () => answer({ ok: true, verdicts: [], reopened: [{ v: 1, key: host.lines[0]!.key, act: 'reopen', verdict: 'refused', reason: 'too-many-open' }] }));
+    expect(reason().value).toBe('wrong month');
   });
 
   it('is offered on a closed card whose own read is not current while the host takes a reopen, and a Done on an open card in that state cannot be pressed (P21 stands for the three acts)', async () => {

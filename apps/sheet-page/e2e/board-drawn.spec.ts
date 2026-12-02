@@ -853,7 +853,9 @@ test.describe('Reopen on the closed card (B6: F.g; K26 to K28)', () => {
       expect(Object.keys(lineOf(call)), 'the door’s order, and no wake').toEqual(['v', 'key', 'act', 'task', 'revision', 'text']);
       expect(storeTask(board, 't1').state).toBe('open');
 
-      await expect(press(page, 't1', 'Done')).toBeVisible({ timeout: Math.max(1, by - Date.now()) });
+      // under Open within two seconds: the Open tab counts it with t2, which is what its list draws
+      await expect(page.getByRole('tab', { name: /Open/ })).toHaveText('Open2', { timeout: Math.max(1, by - Date.now()) });
+      await expect(press(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
       await expect(page.getByRole('tab', { name: 'Closed' }), 'the tab it was chosen under stays').toHaveAttribute('aria-selected', 'true');
       await expect(row(page, 't1'), 'gone from the closed tasks').toHaveCount(0, { timeout: 5_000 });
       const reopened = card(page, 't1').locator('[data-task-event]').last();
@@ -878,7 +880,8 @@ test.describe('Reopen on the closed card (B6: F.g; K26 to K28)', () => {
       const by = Date.now() + 2_000;
       await expect.poll(() => board.board.acts().length).toBe(1);
       expect(lineOf(board.board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'reopen', task: 't2', revision: 1, text: '' });
-      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: Math.max(1, by - Date.now()) });
+      await expect(page.getByRole('tab', { name: /Open/ })).toHaveText('Open2', { timeout: Math.max(1, by - Date.now()) });
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
       const events = card(page, 't2').locator('[data-task-event]');
       await expect(events).toHaveCount(2);
       await expect(events.nth(0)).toContainText('declined it');
@@ -895,6 +898,7 @@ test.describe('Reopen on the closed card (B6: F.g; K26 to K28)', () => {
       await press(page, 't2', 'Reopen').click();
       await expect(card(page, 't2').locator('[data-task-not-sent]')).toContainText('The answer to what you sent was not received.', { timeout: 10_000 });
       await expect(press(page, 't2', 'Reopen')).toHaveCount(0);
+      await expect(reasonField(page, 't2')).toHaveCount(0);
       await press(page, 't2', 'Send again').click();
       await expect.poll(() => board.board.acts().length).toBe(2);
       const [first, second] = board.board.acts();
@@ -948,6 +952,9 @@ test.describe('Reopen on the closed card (B6: F.g; K26 to K28)', () => {
       heldBefore = reads.held();
       await board.restart();
       await expect.poll(() => reads.held(), { timeout: 20_000 }).toBeGreaterThan(heldBefore);
+      await expect(press(page, 't2', 'Send again')).toBeVisible();
+      await expect(reasonField(page, 't2'), 'the retry stands alone, the door not known on this connection').toHaveCount(0);
+      await expect(press(page, 't2', 'Reopen')).toHaveCount(0);
       await press(page, 't2', 'Send again').click();
       await expect.poll(() => board.board.acts().length).toBe(2);
       const [first, second] = board.board.acts();
@@ -972,7 +979,8 @@ test.describe('Reopen on the closed card (B6: F.g; K26 to K28)', () => {
       const by = Date.now() + 2_000;
       await expect.poll(() => board.board.acts().length).toBe(1);
       expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'reopen', task: 't2', revision: 1, text: 'it is needed after all' });
-      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: Math.max(1, by - Date.now()) });
+      await expect(page.getByRole('tab', { name: /Open/ })).toHaveText('Open2', { timeout: Math.max(1, by - Date.now()) });
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
       const events = card(page, 't2').locator('[data-task-event]');
       await expect(events).toHaveCount(2);
       await expect(events.nth(0)).toHaveAttribute('data-task-event', 'withdrawn');

@@ -2195,9 +2195,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(cardButton(page, 't1', 'Comment')).toBeDisabled();
     await noteField(page, 't1').fill('which account?');
     await cardButton(page, 't1', 'Comment').click();
-    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(1);
-    expect(board.acts()[0]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
-    expect(lineOf(board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'comment', task: 't1', text: 'which account?', wake: null });
+    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(2);
+    expect(board.acts()[1]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
+    expect(lineOf(board.acts()[1]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'comment', task: 't1', text: 'which account?', wake: null });
     await expect(noteField(page, 't1')).toHaveValue('', { timeout: 10_000 });
 
     board.stageOn('done-current', 't1');
@@ -2557,7 +2557,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(1);
     expect(board.acts()[0]!.stdin.split('\n').filter((line) => line !== '')).toHaveLength(1);
     expect(lineOf(board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'reopen', task: 't1', revision: 2, text: 'the console still asks for a login' });
-    await expect(cardButton(page, 't1', 'Done')).toBeVisible({ timeout: Math.max(1, by - Date.now()) });
+    await expect(boardPage(page).getByRole('tab', { name: /Open/ })).toHaveText('Open2', { timeout: Math.max(1, by - Date.now()) }); // under Open, with t2
+    await expect(cardButton(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
     expect(board.task('t1').state).toBe('open');
     const reopened = taskCard(page, 't1').locator('[data-task-event]').last();
     await expect(reopened).toContainText('reopened it');
