@@ -21,6 +21,7 @@ import { readOrMintMachineRef } from '../src/shared/machine/identity-file';
 import { ADD } from '../src/renderer/src/machines-add/copy';
 import { ORG, SECTIONS } from '../src/renderer/src/settings-tab/copy';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
+import { seamReady } from './support/documents';
 import { menu } from './support/menu';
 import { settingsDialog } from './support/shell';
 import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, GPU_1_REF, freshLinuxHost, makeSshAddScene, OLD_BUILD, sceneOrg, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene';
@@ -248,6 +249,8 @@ test('an update: Update mawsd on the picker’s row and on the Org row; the upda
   }
 });
 
+// The picker opens in the first window before the second exists, since a menu item runs in the first window when none is
+// focused (src/main/menu.ts); the second window reaches Settings by its sidebar's gear.
 test('two windows over one seeded enrollment: one window’s sheet takes it up, the other’s run is refused busy, and the sheet still shows its candidate', async () => {
   test.setTimeout(180_000);
   const candidate = { name: 'gpu-box-02', ref: 'gpuBox02Ref0000000000x', keyId: 'gpuBox02Key00000000001', digest: 'seeded-digest' };
@@ -255,19 +258,19 @@ test('two windows over one seeded enrollment: one window’s sheet takes it up, 
   const o = await opened({ host: freshLinuxHost(), enrolling });
   try {
     const { app, page } = o.maws;
-    await menu(app, 'settings.open');
-    const settings = settingsDialog(page);
+    await openPicker(app, page);
+    const [second] = await Promise.all([app.waitForEvent('window'), app.evaluate(() => (globalThis as unknown as { __maws_documents: { openWindow(): number } }).__maws_documents.openWindow())]);
+    await seamReady(second);
+    await second.locator('[data-region="sidebar"]').getByRole('button', { name: 'Workspace settings', exact: true }).click();
+    const settings = settingsDialog(second);
     await settings.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: SECTIONS.org, exact: true }).click();
     await settings.locator('[data-org-enroll]').getByRole('button', { name: ORG.enrollShow, exact: true }).click();
-    const enrollSheet = page.getByRole('dialog', { name: ORG.enrollTitle, exact: true });
+    const enrollSheet = second.getByRole('dialog', { name: ORG.enrollTitle, exact: true });
     await expect(enrollSheet.getByText(candidate.keyId, { exact: true })).toBeVisible();
-    const [second] = await Promise.all([app.waitForEvent('window'), app.evaluate(() => (globalThis as unknown as { __maws_documents: { openWindow(): number } }).__maws_documents.openWindow())]);
-    await second.waitForLoadState('domcontentloaded');
-    await openPicker(app, second);
-    await hostRow(second, 'build-box').getByRole('option').first().click();
-    await expect(picker(second).getByText(ORG.enrollRefusals.busy, { exact: true })).toBeVisible();
+    await hostRow(page, 'build-box').getByRole('option').first().click();
+    await expect(picker(page).getByText(ORG.enrollRefusals.busy, { exact: true })).toBeVisible();
     expect(o.scene.log(), 'no ssh process started').toEqual([]);
-    await expect(enrollSheet.getByText(candidate.keyId, { exact: true }), 'the first window’s sheet still shows its candidate').toBeVisible();
+    await expect(enrollSheet.getByText(candidate.keyId, { exact: true }), 'the second window’s sheet still shows its candidate').toBeVisible();
   } finally {
     await closed(o);
   }
