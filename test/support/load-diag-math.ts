@@ -9,6 +9,7 @@ export interface DiagCounts {
   frames: Record<string, number>;
   images: number;
   toolWrites: number;
+  directives?: { profile: string; seconds: number; startedAt: number; endedAt: number | null }[];
 }
 export interface Moved {
   frames: Record<string, number>;
@@ -53,4 +54,71 @@ export function slope(points: readonly { x: number; y: number }[]): number | nul
   const my = points.reduce((s, p) => s + p.y, 0) / points.length;
   const den = points.reduce((s, p) => s + (p.x - mx) ** 2, 0);
   return den === 0 ? null : points.reduce((s, p) => s + (p.x - mx) * (p.y - my), 0) / den;
+}
+
+// ---- a replay's completion -----------------------------------------------------------------------------------------
+
+/**
+ * Where a replay stands: for each engine, the directives that started since `before` (by process and start, so an
+ * earlier replay's closed directives never stand in) against the ones this phase `sent` it, in order. Not `done` while
+ * one sent has not started or one started has not closed. Once done, its `problems`: a directive not the one sent, more
+ * played than sent, and every frame kind the engine moved other than its plan (`expected`, a whole directive's frames)
+ * summed over what was sent. An engine sent nothing is held to playing nothing.
+ */
+export function replayState(
+  before: ReadonlyMap<string, readonly DiagCounts[]>,
+  after: ReadonlyMap<string, readonly DiagCounts[]>,
+  sent: Readonly<Record<string, readonly { profile: string; seconds: number }[]>>,
+  expected: (profile: string, seconds: number) => Record<string, number>,
+): { done: boolean; problems: string[] } {
+  const waiting: string[] = [];
+  const problems: string[] = [];
+  for (const [engine, wanted] of Object.entries(sent)) {
+    const known = new Set((before.get(engine) ?? []).flatMap((c) => (c.directives ?? []).map((d) => `${c.pid}:${d.startedAt}`)));
+    const fresh = (after.get(engine) ?? []).flatMap((c) => (c.directives ?? []).filter((d) => !known.has(`${c.pid}:${d.startedAt}`))).sort((x, y) => x.startedAt - y.startedAt);
+    if (fresh.length < wanted.length) waiting.push(`${engine} started ${fresh.length} of ${wanted.length} directives`);
+    fresh.forEach((d, i) => d.endedAt === null && waiting.push(`${engine} directive ${i + 1} not closed`));
+    if (fresh.length > wanted.length) problems.push(`${engine} played ${fresh.length} directives, ${wanted.length} sent`);
+    wanted.forEach((w, i) => {
+      const d = fresh[i];
+      if (d && (d.profile !== w.profile || d.seconds !== w.seconds)) problems.push(`${engine} directive ${i + 1} is ${d.profile}:${d.seconds}, not ${w.profile}:${w.seconds}`);
+    });
+    const plan: Record<string, number> = {};
+    for (const w of wanted) for (const [kind, n] of Object.entries(expected(w.profile, w.seconds))) plan[kind] = (plan[kind] ?? 0) + n;
+    const moved = countsMoved(before, after, [engine]).frames;
+    for (const kind of [...new Set([...Object.keys(plan), ...Object.keys(moved)])].sort()) {
+      if ((moved[kind] ?? 0) !== (plan[kind] ?? 0)) problems.push(`${engine} frames ${kind} ${moved[kind] ?? 0} of ${plan[kind] ?? 0}`);
+    }
+  }
+  return waiting.length > 0 ? { done: false, problems: waiting } : { done: true, problems };
+}
+
+// ---- a contrast's arithmetic ---------------------------------------------------------------------------------------
+
+const round3 = (v: number) => Math.round(v * 1_000) / 1_000;
+type Reading = Record<string, number | null>;
+
+/**
+ * Three repeats of a contrast, by process: each repeat's difference b - a, and over the repeats its mean and spread. A
+ * process whose reading is missing or null on either side of any repeat is unavailable (null), and listed, never read as
+ * zero.
+ */
+export function contrastOf(repeats: readonly { a: Reading; b: Reading }[]): { repeats: { a: Reading; b: Reading; diff: Reading }[]; mean: Reading; spread: Reading; unavailable: string[] } {
+  const out = repeats.map(({ a, b }) => ({ a, b, diff: Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k, a[k] == null || b[k] == null ? null : round3(b[k]! - a[k]!)])) }));
+  const keys = [...new Set(out.flatMap((r) => Object.keys(r.diff)))];
+  const each = (k: string) => out.map((r) => r.diff[k] ?? null);
+  const whole = (k: string) => (each(k).every((v) => v !== null) ? (each(k) as number[]) : null);
+  const mean = Object.fromEntries(keys.map((k) => [k, whole(k) === null ? null : round3(whole(k)!.reduce((s, v) => s + v, 0) / out.length)]));
+  const spread = Object.fromEntries(keys.map((k) => [k, whole(k) === null ? null : round3(Math.max(...whole(k)!) - Math.min(...whole(k)!))]));
+  return { repeats: out, mean, spread, unavailable: keys.filter((k) => mean[k] === null).sort() };
+}
+
+// ---- the switch's round trip ---------------------------------------------------------------------------------------
+
+/** The round-trip probe's readings: only an answered request is a time; a refused or failed one is counted apart. */
+export function roundTripSummary(readings: readonly { ok: boolean; ms: number }[]): { medianMs: number | null; answered: number; failed: number } {
+  const times = readings.filter((r) => r.ok).map((r) => r.ms).sort((a, b) => a - b);
+  const mid = Math.floor(times.length / 2);
+  const medianMs = times.length === 0 ? null : times.length % 2 ? times[mid]! : (times[mid - 1]! + times[mid]!) / 2;
+  return { medianMs, answered: times.length, failed: readings.length - times.length };
 }
