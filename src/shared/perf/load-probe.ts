@@ -19,7 +19,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector';
 import { isAbsolute, join } from 'node:path';
-import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { writeHeapSnapshot } from 'node:v8';
 import { gauge, holdProbe, lineField, readProbe, type LoadProbeRole } from './counters';
 import { FOOTPRINT_READER, footprints, readerMachine } from './footprint';
@@ -54,12 +54,14 @@ interface Running {
   until: number | null; // the switch file's expiry; null under the environment
   file: string;
   timer: ReturnType<typeof setInterval>;
-  loop: IntervalHistogram | null;
+  loop: LoopHistogram | null;
   release: () => void;
   served: number; // snapshots and profiles written, numbering the next
   profiling: boolean;
   machineAt: number; // when mawsd's machine reading last started
 }
+
+type LoopHistogram = ReturnType<typeof monitorEventLoopDelay>;
 
 let config: Config | null = null;
 let running: Running | null = null;
@@ -131,7 +133,7 @@ function start(dir: string, until: number | null, source: Running['source']): vo
   } catch {
     return; // nowhere to write
   }
-  let loop: IntervalHistogram | null;
+  let loop: LoopHistogram | null;
   try {
     loop = monitorEventLoopDelay({ resolution: 10 });
     loop.enable();
