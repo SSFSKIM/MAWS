@@ -35,7 +35,7 @@ import { parseTypedTarget, SshTimeout, type SshAsk, type SshPrompt, type SshSess
 import { remoteCommand } from './commands';
 import { enrollTechnical, readEnroll, readKeysReduced, readSync, type EnrollReading, type KeysReading } from './enroll-output';
 import { installMawsd, type Installed as InstallOutcome } from './install';
-import { buildCommit, hostText, type LinkHost, type LinkRecord, type Links } from './links';
+import { buildCommit, hostText, listedLinks, type LinkHost, type LinkRecord, type Links } from './links';
 import type { FetchedPack, PackSource } from './packs';
 import { orderBuilds, probeMachine, refuseMachine, targetOf } from './probe';
 import { decideA19, stepMarks, type Decision } from './table';
@@ -828,7 +828,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (input.purpose === 'update') {
       const head = await port.head();
       if (closed) return no('busy', 'the app is closing');
-      link = deps.links.read(head === null ? null : (ref) => head.lists(ref) !== null).find((l) => l.ref === input.machine) ?? null;
+      link = listedLinks(deps.links, head).find((l) => l.ref === input.machine) ?? null;
       if (link === null || link.platform !== 'linux') return no('no-link', 'this Mac added no Linux machine by that ref over SSH');
     } else {
       // §11: whether this Mac may enroll, asked before anything connects, apart from the name

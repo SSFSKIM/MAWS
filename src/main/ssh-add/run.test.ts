@@ -1128,6 +1128,21 @@ describe('updates (§10)', () => {
     expect(g.links.read(null)[0]!.mawsd).toEqual({ sha: 'c'.repeat(40), stands: 'older', against: APP.sha });
   });
 
+  it('admission drops no link against a head an adoption replaced while it was read', async () => {
+    const h = await world();
+    const stale = await h.port.head(); // read before the machine was listed
+    await linked(h, { sha: 'c'.repeat(40), order: 100 });
+    expect(stale!.held()).toBe(false);
+    const head = h.port.head.bind(h.port);
+    h.port.head = async () => {
+      h.port.head = head;
+      return stale;
+    };
+    expect(await update(h)).toMatchObject({ ok: false, reason: 'no-link' });
+    expect(h.links.read(null).map((l) => l.ref)).toEqual([h.machine.ref]);
+    expect(await update(h)).toMatchObject({ ok: true });
+  });
+
   it('an address that now leads to another machine fails `other-machine`; a ref with no link is `no-link`', async () => {
     const h = await world();
     await linked(h, { sha: 'c'.repeat(40), order: 100 });

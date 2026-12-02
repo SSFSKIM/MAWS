@@ -26,6 +26,8 @@ export type EnrollHead = {
   lists(ref: string): { name: string; keyId: string } | null;
   certified(ref: string): boolean;
   boundName(ref: string): string | null;
+  /** Still the head held: false once an adoption has replaced it (its key ids are hashed after it is read). */
+  held(): boolean;
 };
 
 /** What a pending slot waits on (A34, Decision Log 42). */
@@ -114,7 +116,8 @@ export function createEnrollPort(deps: EnrollPortDeps): EnrollPort {
       const view = deps.view();
       const hub = deps.hub();
       if (view === null || hub === null) return null;
-      const { state } = view.head();
+      const signed = view.head();
+      const { state } = signed;
       const certs = view.certificates();
       const listed = new Map(await Promise.all(state.machines.map(async (m) => [m.ref, { name: m.name, keyId: await keyId(m.pub) }] as const)));
       return {
@@ -124,6 +127,7 @@ export function createEnrollPort(deps: EnrollPortDeps): EnrollPort {
         lists: (ref) => listed.get(ref) ?? null,
         certified: (ref) => certs.certs.some((c) => c.body.machine === ref),
         boundName: (ref) => state.machineNames.find((n) => n.ref === ref)?.name ?? null,
+        held: () => deps.view()?.head() === signed,
       };
     },
   };

@@ -33,6 +33,7 @@ function world(options: { run?: SshAddRun | null; listed?: string[] } = {}) {
   const handlers = new Map<CommandName, Handler>();
   const emit = vi.fn();
   let listed = new Set(options.listed ?? [REF]);
+  let held = true;
   let head: EnrollHead | null = {
     version: 3,
     org: 'org-a',
@@ -40,6 +41,7 @@ function world(options: { run?: SshAddRun | null; listed?: string[] } = {}) {
     lists: (ref) => (listed.has(ref) ? { name: ref === REF ? 'build-box' : 'gpu-1', keyId: 'k' } : null),
     certified: () => false,
     boundName: () => null,
+    held: () => held,
   };
   const headListeners = new Set<() => void>();
   let machines: MachineState[] = [];
@@ -84,6 +86,8 @@ function world(options: { run?: SshAddRun | null; listed?: string[] } = {}) {
     invoke,
     client,
     setListed: (refs: string[]) => void (listed = new Set(refs)),
+    /** The head read is one an adoption has replaced since (its key ids hashed meanwhile). */
+    setHeld: (still: boolean) => void (held = still),
     signOut: () => void (head = null),
     headMoved: () => headListeners.forEach((l) => l()),
     setMachines: (next: MachineState[]) => {
@@ -124,6 +128,17 @@ describe('ssh.hosts and ssh.links (§10)', () => {
     v.links.record(LINK);
     expect(await v.invoke('ssh.links')).toEqual({ links: [] });
     expect(v.links.read(null)).toEqual([]);
+  });
+
+  it('drops nothing against a head an adoption replaced while it was read: a link recorded meanwhile stays', async () => {
+    const w = world({ listed: [OTHER] });
+    w.links.record(LINK);
+    w.setHeld(false); // the head read does not list REF; the head held now does, and REF's link was recorded under it
+    expect(await w.invoke('ssh.links')).toEqual({ links: [] });
+    expect(w.links.read(null)).toEqual([LINK]);
+    w.setHeld(true);
+    w.setListed([REF]);
+    expect(await w.invoke('ssh.links')).toEqual({ links: [{ ref: REF, host: 'build-box', update: false }] });
   });
 
   it('emits ssh.links.changed when a link, the head or a machine moves what it says, and only then', async () => {

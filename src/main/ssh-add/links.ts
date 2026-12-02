@@ -17,6 +17,7 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import * as z from 'zod';
+import type { EnrollHead } from '../org/enroll-port';
 
 export const LINKS_FILE = 'ssh-machines.json';
 
@@ -98,6 +99,16 @@ export function openLinks(deps: { file: string; log(line: string): void }): Link
       return () => void listeners.delete(listener);
     },
   };
+}
+
+/**
+ * The links `head` lists (all of them with no head held). They are dropped from the file only against the head held now:
+ * one an adoption replaced while it was read is the org of a moment ago, and a link recorded since would be lost to it.
+ */
+export function listedLinks(links: Links, head: EnrollHead | null): LinkRecord[] {
+  if (head === null) return links.read(null);
+  const listed = (ref: string) => head.lists(ref) !== null;
+  return head.held() ? links.read(listed) : links.read(null).filter((link) => listed(link.ref));
 }
 
 /** The commit a handshake's build text names (`<version>+<commit>`), or null. */

@@ -17,7 +17,7 @@ import type { SshAddStatus, SshHosts, SshLinks } from '@shared/ipc/schema/ssh';
 import { CommandFailure, type MainHandler } from '../ipc/router';
 import type { EnrollHead } from '../org/enroll-port';
 import type { ConfigHost } from '../ssh';
-import { hostText, updateOffered, type LinkRecord, type Links } from './links';
+import { hostText, listedLinks, updateOffered, type LinkRecord, type Links } from './links';
 import { TargetRefused, type SshAddRun } from './run';
 
 type Machine = Pick<MachineState, 'ref' | 'state' | 'build'>;
@@ -52,7 +52,7 @@ export function registerSshAddHandlers(deps: SshAddHandlersDeps): { dispose(): v
   async function described(): Promise<{ head: EnrollHead | null; links: Array<LinkRecord & { ref: MachineRef; update: boolean }> }> {
     const head = await deps.head();
     const machines = deps.machines();
-    const kept = links.read(head === null ? null : (ref) => head.lists(ref) !== null);
+    const kept = listedLinks(links, head);
     return {
       head,
       links: kept.map((link) => ({

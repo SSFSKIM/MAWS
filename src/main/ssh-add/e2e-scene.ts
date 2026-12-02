@@ -194,6 +194,7 @@ export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enr
         },
         certified: (ref) => listed.get(ref)?.certified === true,
         boundName: (ref) => listed.get(ref)?.name ?? null,
+        held: () => true, // the scene's listing is read live
       };
     },
   };
