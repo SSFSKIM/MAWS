@@ -21,6 +21,7 @@ import { REGISTRY } from '@shared/ipc/registry';
 import { routeOf } from '@shared/ipc/routes';
 import type { CommandName, CommandResult, IpcError, MawsBridge, PreloadBridge } from '@shared/ipc/schema';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
+import { count, probing } from '@shared/perf/counters'; // perf-under-load M0
 import { addressingOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import * as z from 'zod';
@@ -110,6 +111,11 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
     },
     on(name, listener) {
       return bridge().on(name, (payload, machine) => {
+        if (probing()) {
+          // perf-under-load M0 (board 951): H4, each payload this listener's bridge copy received, and its validation
+          count(`ipc.in.${name}`);
+          count(`ipc.validate.${name}`);
+        }
         const checked = validateEventPayload(name, payload);
         if (!checked.ok) {
           console.error(`[ipc] dropped invalid ${name} event`, checked.issues);
@@ -123,6 +129,7 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
           console.error(`[ipc] dropped ${name} event from ${from}`, error);
           return;
         }
+        if (probing()) count(`ipc.listener.${name}`);
         listener(lifted, { machine: from });
       });
     },

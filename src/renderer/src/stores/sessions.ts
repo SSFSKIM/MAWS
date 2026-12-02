@@ -25,6 +25,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { NeedsYouRow } from '../attention/derive';
 import { orderProjects, seenAt, sortSessions, type SidebarSort } from '../overview/derive';
 import { EMPTY_REGISTRY, registryRecords } from './registry';
+import { timed } from '@shared/perf/counters'; // perf-under-load M0
 
 export interface SessionsState {
   loaded: boolean;
@@ -254,7 +255,7 @@ export function createSessionsStore() {
       if (digests !== null) set({ digests, digestsVersion: get().digestsVersion + 1 });
     };
 
-    return {
+    return timedWrites({
       loaded: false,
       reconnecting: false,
       revision: 0,
@@ -437,8 +438,18 @@ export function createSessionsStore() {
         unstarted.delete(appSessionId);
         set({ unstarted });
       },
-    };
+    });
   });
+}
+
+// perf-under-load M0 (board 951; Interfaces §A): every action of the store is a write, timed as `time.sessions.write`
+// whole, its copies and its subscribers' runs together (an action another calls counts once); a call while the probe is
+// off costs the wrapper alone
+function timedWrites<T extends object>(state: T): T {
+  for (const [key, value] of Object.entries(state)) {
+    if (typeof value === 'function') (state as Record<string, unknown>)[key] = (...args: unknown[]) => timed('sessions.write', () => (value as (...a: unknown[]) => unknown)(...args));
+  }
+  return state;
 }
 
 export const useSessions = createSessionsStore();

@@ -14,6 +14,7 @@
 import { watch, type FSWatcher } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { count } from '@shared/perf/load-probe'; // perf-under-load M0
 import type { AccountUsage, UsageActivity, UsageCodex, UsageGateway, UsageSnapshot, UsageWindow } from '@shared/usage/types';
 import { routedAccountName } from '@shared/artifacts/export-author';
 import { jsonLines, readTail } from '@shared/fs/read-tail';
@@ -181,6 +182,7 @@ export class ClaudeUsageReader {
       dirs.map(async ({ dir, wanted }) => {
         let names: string[];
         try {
+          count('usage.readdir'); // perf-under-load M0: directories read, priced by the usage contrast
           names = (await readdir(dir)).filter(wanted).sort();
         } catch (error) {
           return [`${dir}:${codeOf(error)}`];
@@ -299,6 +301,7 @@ export class ClaudeUsageReader {
   // `currentAccount`): every model routes on its own pins file, and the target is the one account they all name.
   private async codexOf(): Promise<UsageCodex> {
     const accounts = parseCodexAccounts(JSON.parse(await readFile(join(this.opts.dir, 'codex-accounts.json'), 'utf8')));
+    count('usage.readdir'); // perf-under-load M0
     const names = (await readdir(this.opts.dir)).filter((name) => /^codex-pins(\..+)?\.json$/.test(name)).sort();
     const files = (
       await Promise.all(

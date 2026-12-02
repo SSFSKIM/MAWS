@@ -50,26 +50,30 @@ export interface BrowserScene extends Scene {
 }
 
 // The product app over the scratch profile with downloads saved into `<scratch>/downloads` (main reads the variable at
-// start; launchMaws passes the runner's environment on).
-export async function launchBrowserScene(scratch: Scratch, server: BrowserServer, known?: AppSessionId[]): Promise<BrowserScene> {
+// start; launchMaws passes the runner's environment on), and `env` for this launch alone (perf-under-load M8: the
+// unseen tabs' period).
+export async function launchBrowserScene(scratch: Scratch, server: BrowserServer, known?: AppSessionId[], env: Record<string, string> = {}): Promise<BrowserScene> {
   const saveDir = join(scratch.root, 'downloads');
   mkdirSync(saveDir, { recursive: true });
-  const before = process.env.MAWS_E2E_SAVE_PATH;
-  process.env.MAWS_E2E_SAVE_PATH = saveDir;
+  const set = { ...env, MAWS_E2E_SAVE_PATH: saveDir };
+  const before = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, set);
   try {
     return Object.assign(await launchScene(scratch, known), { server, saveDir });
   } finally {
-    if (before === undefined) delete process.env.MAWS_E2E_SAVE_PATH;
-    else process.env.MAWS_E2E_SAVE_PATH = before;
+    for (const [key, was] of Object.entries(before)) {
+      if (was === undefined) delete process.env[key];
+      else process.env[key] = was;
+    }
   }
 }
 
 // One launch over a fresh scratch project and a fresh server, closed (console clean) and removed after the body.
-export async function browserScene(titles: string[], body: (s: BrowserScene) => Promise<void>): Promise<void> {
+export async function browserScene(titles: string[], body: (s: BrowserScene) => Promise<void>, options: { env?: Record<string, string> } = {}): Promise<void> {
   const scratch = scratchProject({ titles });
   const server = await startBrowserServer();
   try {
-    const s = await launchBrowserScene(scratch, server);
+    const s = await launchBrowserScene(scratch, server, undefined, options.env);
     try {
       await body(s);
     } catch (error) {

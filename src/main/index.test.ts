@@ -10,6 +10,7 @@ const order: string[] = [];
 vi.mock('electron', () => ({
   app: {
     setPath: (name: string, path: string) => order.push(`setPath ${name} ${path}`),
+    getPath: (name: string) => (name === 'userData' ? '/scratch/profile' : `/${name}`),
     exit: (code: number) => order.push(`exit ${code}`),
     commandLine: { appendSwitch: (name: string, value?: string) => order.push(value === undefined ? `switch ${name}` : `switch ${name} ${value}`), getSwitchValue: () => '' },
     requestSingleInstanceLock: () => (order.push('requestSingleInstanceLock'), true),
@@ -34,6 +35,8 @@ vi.mock('./chromium-features', async (importOriginal) => ({
   disableChromiumFeatures: () => order.push('disableChromiumFeatures'),
 }));
 vi.mock('../render/scheme', () => ({ registerStoreSchemes: () => order.push('registerStoreSchemes') }));
+// perf-under-load M0: main's probe, started by the entry for the app alone (the render host's root starts its own)
+vi.mock('@shared/perf/load-probe', () => ({ startLoadProbe: (role: string, options: { profileDir: string }) => order.push(`startLoadProbe ${role} ${options.profileDir}`), lineField: () => {}, appProcesses: () => [] }));
 // Each root as the test's stand-in, registered afresh before each import (a case may stand in one that fails to load)
 function standInRoots(): void {
   vi.doMock('./app', () => {
@@ -70,7 +73,7 @@ describe("main's entry", () => {
   it('runs the shared bootstrap, then loads the app root', async () => {
     await import('./index');
     await vi.waitFor(() => expect(order).toContain('app'));
-    expect(order).toEqual(['guardStdio', 'setPath userData /scratch/profile', 'switch use-mock-keychain', 'disableChromiumFeatures', BLINK_SETTINGS, 'registerStoreSchemes', 'app']);
+    expect(order).toEqual(['guardStdio', 'setPath userData /scratch/profile', 'switch use-mock-keychain', 'disableChromiumFeatures', BLINK_SETTINGS, 'registerStoreSchemes', 'startLoadProbe main /scratch/profile', 'app']);
     expect(process.listenerCount('SIGUSR1')).toBe(listeners.length + 1); // the inspector refusal
     expect(order).not.toContain('render-host root');
   });

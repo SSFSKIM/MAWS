@@ -3,6 +3,7 @@
 // that open with `|` (outside a code fence) is left out of the rendered text while it is a header alone, or a header and
 // a delimiter row still arriving; once a line follows the delimiter row it renders as the table. A run whose second line
 // is no delimiter row is text, and renders as it arrives.
+import { timed } from '@shared/perf/counters'; // perf-under-load M0
 
 const PIPE_LINE = /^ {0,3}\|/;
 const DELIMITER_ROW = /^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
@@ -10,7 +11,12 @@ const DELIMITER_ROW = /^ {0,3}\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 const DELIMITER_SO_FAR = /^ {0,3}\|?[\s:|-]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
+// perf-under-load M0 (board 951): one of the whole-text passes a live row makes per batch, timed as `time.markdown.pass`
 export function holdBackTable(markdown: string): string {
+  return timed('markdown.pass', () => heldBack(markdown));
+}
+
+function heldBack(markdown: string): string {
   const lines = markdown.split('\n');
   const endsWithNewline = lines.at(-1) === '';
   if (endsWithNewline) lines.pop();

@@ -170,4 +170,31 @@ describe('attachKeys: before-input-event', () => {
     h.store.update(h.tabId, { loading: false });
     expect(h.press(key('Escape', { code: 'Escape' }))).toBe(false);
   });
+
+  // perf-under-load M8 (Design §4, DL-20): the typed mark follows what the chrome did with the key, not whether it counts
+  // as an activation
+  it('marks the page typed into on a native key the chrome did not take, Esc it leaves to the page included; never on one it took', () => {
+    const h = harness();
+    expect(h.store.entry(h.tabId)!.tab.loading).toBe(true);
+    expect(h.press(key('Escape', { code: 'Escape' }))).toBe(true); // stops the load: the chrome's
+    h.store.update(h.tabId, { loading: false });
+    expect(h.press(cmd('B', { shift: true, code: 'KeyB' }))).toBe(true); // the bookmarks bar's chord, in a tab that shows one
+    expect(h.press(cmd('r', { code: 'KeyR' }))).toBe(true);
+    expect(h.press(cmd('r', { type: 'keyUp', code: 'KeyR' }))).toBe(true);
+    expect(h.press(key('a', { type: 'keyUp', code: 'KeyA' }))).toBe(false); // a keyUp is no key of its own
+    h.press(cmd('f', { code: 'KeyF' }));
+    expect(h.press(key('Escape', { code: 'Escape' }))).toBe(true); // closes the find bar: the chrome's
+    expect(h.entry.typed).toBe(false);
+    expect(h.press(key('Escape', { code: 'Escape' }))).toBe(false); // nothing for the chrome to do: the page's
+    expect(h.entry.typed).toBe(true);
+  });
+
+  it('marks the page typed into on a letter, and on ⇧⌘B in a tab that can show no bar (the menu\'s, through the page)', () => {
+    const letter = harness();
+    expect(letter.press(key('a', { code: 'KeyA' }))).toBe(false);
+    expect(letter.entry.typed).toBe(true);
+    const noBar = harness([]);
+    expect(noBar.press(cmd('B', { shift: true, code: 'KeyB' }))).toBe(false);
+    expect(noBar.entry.typed).toBe(true);
+  });
 });

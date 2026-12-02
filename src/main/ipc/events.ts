@@ -10,6 +10,7 @@ import { validateEventPayload } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
 import { boundLocalMachine } from '../machine/local';
 import { appWindows } from '../windows'; // E2: a capture window is not the app's page
+import { count, probing, sessionTag } from '@shared/perf/load-probe'; // perf-under-load M0
 
 // Sends to every live app window; returns whether the payload was valid and sent.
 export function emit<N extends EventName>(name: N, payload: EventPayload<N>): boolean {
@@ -38,9 +39,23 @@ function toWindows(name: EventName, payload: unknown, machine: MachineRef | null
   }
   if (!isBridgedEventName(name)) return checked;
   for (const win of appWindows()) {
-    if (!win.webContents.isDestroyed()) send(win.webContents, eventChannel(name), checked.value, machine);
+    if (win.webContents.isDestroyed()) continue;
+    send(win.webContents, eventChannel(name), checked.value, machine);
+    if (probing()) countToWindow(name, checked.value); // perf-under-load M0: H3
   }
   return checked;
+}
+
+// perf-under-load M0 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §A): each message sent to a
+// window by event name, and for `session.eventBatch` its events, both by session too; bytes are not counted here
+function countToWindow(name: EventName, payload: unknown): void {
+  count(`windows.out.${name}`);
+  if (name !== 'session.eventBatch') return;
+  const { appSessionId, events } = payload as EventPayload<'session.eventBatch'>;
+  const tag = sessionTag(appSessionId);
+  count(`windows.out.${name}#${tag}`);
+  count('windows.out.events', events.length);
+  count(`windows.out.events#${tag}`, events.length);
 }
 
 // P4-B2 K6: to one app page only, validated as `emit` validates (the Edit menu's Undo and Redo go to the page holding the

@@ -440,6 +440,31 @@ describe('the budget release through the gate', () => {
     expect(table.budgetState().lastRelease).toBeNull(); // nothing was released
   });
 
+  // perf-under-load M10: the reap's event, once armed, carries its release's total in lastRelease alone; the snapshot's
+  // total stays the one the latest verdict published, never the older one the release was decided on
+  it('a total published while the arm is pending is not overwritten by the release’s older one', async () => {
+    const { table, s } = await rows(['a', 'b']);
+    const o = await observe(s.a!);
+    s.a!.session.markUsed();
+    await sleep(5);
+    s.b!.session.markUsed();
+    const budgets: { totalKiB: number; over: boolean; released: number | null }[] = [];
+    table.onBudget((b) => budgets.push({ totalKiB: b.totalKiB, over: b.over, released: b.lastRelease?.totalKiB ?? null }));
+    tree = [proc(ENGINE, 1, 'claude'), proc(ENGINE + 1, 1, 'claude')]; // 1024 KiB each
+    table.configure({ enabled: true, limitKiB: 1, statefulMcpServers: [] });
+    await table.sampleMemory();
+    await table.sampleMemory(); // a is picked: its arm goes out and waits
+    expect(await o.next('arm')).toMatchObject({ t: 'arm', fence: 1 });
+    expect(table.budgetState()).toMatchObject({ releasing: 'a', totalKiB: 2048 });
+    tree = [proc(ENGINE, 1, 'claude'), `${ENGINE + 1} 1 4096 S claude`]; // b grew: a new total, published with its verdict
+    await table.sampleMemory();
+    expect(table.budgetState()).toMatchObject({ releasing: 'a', totalKiB: 5120 });
+    o.send({ t: 'armed', fence: 1 });
+    await until(() => table.budgetState().lastRelease !== null, 'the release');
+    expect(table.budgetState()).toMatchObject({ totalKiB: 5120, lastRelease: { appSessionId: 'a', totalKiB: 2048 } });
+    expect(budgets.at(-1)).toEqual({ totalKiB: 5120, over: true, released: 2048 });
+  });
+
   it('a row whose idle reap is under way is not marked releasing; once that reap ends, the budget may pick it', async () => {
     const { table, s } = await rows(['a']);
     const o = await observe(s.a!);

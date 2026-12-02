@@ -41,11 +41,13 @@ const TYPE_UNTIL_MS = 2_600; // then the run waits for the 3 s mark in the page 
 const PAINT_MS = 60_000;
 const TURN_MS = 60_000;
 
-type Stamps = { firstKeyAt: number | null; sendAt: number | null; paintAt: number | null; leftFront: boolean };
+export type Stamps = { firstKeyAt: number | null; sendAt: number | null; paintAt: number | null; leftFront: boolean };
 type PaintWindow = Window & { __prestartStamps: Stamps };
 
-// The page's stamps, installed once the New chat's composer is in front, before the first key press.
-async function installStamps(page: Page): Promise<void> {
+// The page's stamps, installed once the New chat's composer is in front, before the first key press. `source` is the
+// pattern of the reply's marker (perf-under-load M16: e2e/release-cost.spec.ts names one turn's, since its transcript
+// already holds the earlier turns' rows).
+export async function installStamps(page: Page, source = MARKER_SOURCE): Promise<void> {
   await page.evaluate((source) => {
     const main = document.querySelector('[data-region="main"]');
     if (!main) throw new Error('no main region');
@@ -113,20 +115,21 @@ async function installStamps(page: Page): Promise<void> {
     new MutationObserver(() => {
       if (stamps.sendAt !== null) schedule();
     }).observe(main, { childList: true, characterData: true, subtree: true });
-  }, MARKER_SOURCE);
+  }, source);
 }
-const stampsOf = (page: Page): Promise<Stamps> => page.evaluate(() => (window as unknown as PaintWindow).__prestartStamps);
+export const stampsOf = (page: Page): Promise<Stamps> => page.evaluate(() => (window as unknown as PaintWindow).__prestartStamps);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
 const FRONT_MS = 5_000; // how long a run waits for its window to be in front before it fails its premise
 // The run's premise: the app's window is key and the page visible and focused, or the run fails, measuring nothing.
-async function inFront(maws: MawsLaunch, arm: PrestartArm): Promise<void> {
+// `label` names the run in the failure (`flag-on`).
+export async function inFront(maws: MawsLaunch, label: string): Promise<void> {
   const front = async () =>
     (await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((win) => win.isVisible() && win.isFocused())).catch(() => false)) &&
     (await maws.page.evaluate(() => document.visibilityState === 'visible' && document.hasFocus()));
   const until = Date.now() + FRONT_MS;
   while (!(await front())) {
-    if (Date.now() > until) throw new Error(`flag-${arm}: the premise failed: the app's window is not in front (covered, or another app holds the focus), so no frame of its would be drawn`);
+    if (Date.now() > until) throw new Error(`${label}: the premise failed: the app's window is not in front (covered, or another app holds the focus), so no frame of its would be drawn`);
     await sleep(100);
   }
 }
@@ -172,7 +175,7 @@ async function oneRun(arm: PrestartArm, pair: number, launched: ArmLaunch): Prom
   const { page } = maws;
   const { id } = await newChatTab(page, directory);
   await page.mouse.move(700, 20); // no hover card over the transcript
-  await inFront(maws, arm);
+  await inFront(maws, `flag-${arm}`);
   await installStamps(page);
   const sendWallAt = await typeThenSend(page);
   const leftFront = new Error(`flag-${arm}: the premise failed: the window left the front during the run, so its frames are not the reply's`);
