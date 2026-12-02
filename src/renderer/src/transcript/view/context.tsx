@@ -222,8 +222,12 @@ export class Disclosures {
     if (!this.opened.delete(id)) this.opened.add(id);
     for (const listener of this.listeners) listener();
   };
-  open = (id: string) => void id; // tests first: not built yet
-  close = (id: string) => void id;
+  open = (id: string) => {
+    if (!this.opened.has(id)) this.toggle(id);
+  };
+  close = (id: string) => {
+    if (this.opened.has(id)) this.toggle(id);
+  };
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

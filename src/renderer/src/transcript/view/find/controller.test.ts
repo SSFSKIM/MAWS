@@ -34,7 +34,7 @@ const turn = (id: string) => turnId.ofMessage(uuid(id));
 
 // Every drawing of a part is read in a document of its own (`drawnWordsOf`): counted, a row that did not change is
 // never drawn again
-let reads: MockInstance;
+let reads: MockInstance<DOMImplementation['createHTMLDocument']>;
 beforeEach(() => {
   useAttention.getState().applySnapshot([], TEST_MACHINE);
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

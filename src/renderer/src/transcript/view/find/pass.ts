@@ -15,6 +15,19 @@ export interface PassClock {
 /** Does `units()` until `clock.now()` is 8 ms past the task's start, then awaits `clock.yield()` and takes `units()`
  *  again; 'done' when a task finds none left, 'stale' as soon as `stale()` says the generation moved. */
 export async function runPass(units: () => Iterable<() => void>, clock: PassClock, stale: () => boolean): Promise<'done' | 'stale'> {
-  void [units, clock, stale]; // tests first: the pass is not built yet
-  return 'done';
+  for (;;) {
+    if (stale()) return 'stale';
+    const start = clock.now();
+    let late = false;
+    for (const unit of units()) {
+      unit();
+      if (stale()) return 'stale';
+      if (clock.now() - start >= SLICE_MS) {
+        late = true;
+        break;
+      }
+    }
+    if (!late) return 'done';
+    await clock.yield();
+  }
 }

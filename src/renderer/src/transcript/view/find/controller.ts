@@ -10,12 +10,19 @@
 // it runs while the bar is closed. A search's states: idle (no bar, or a query under the minimum) → indexing (the pass
 // for a query that has no count yet) → ready ⇄ walking (older pages being asked). A new query moves the generation, and
 // a pass of an older one stops and drops its count.
-import type { Disclosures } from '../context';
-import type { PassClock } from './pass';
-import type { Row, RowId } from '../../model/rows';
-import type { useTranscriptStore } from '../../../stores/transcript';
+import { blockedCallsOf } from '../../model/blocked-list';
+import { expandedTurnRows } from '../../model/derive';
+import { findPartsOf, fold, matchesIn, searchable, type CallLineOf, type FindPart } from '../../model/find';
+import type { TranscriptState } from '../../model/reduce';
+import type { CellId, Row, RowId, TurnId } from '../../model/rows';
+import { selectWaitingByCall, useAttention } from '../../../stores/attention';
+import type { TranscriptEntry, useTranscriptStore } from '../../../stores/transcript';
 import type { OlderPagesController } from '../../../lane-a/view/older-pages';
+import { sessionOfStoreKey, type Disclosures } from '../context';
 import type { TranscriptListHandle } from '../Transcript';
+import { runPass, type PassClock } from './pass';
+import { FIND_PART, rangesIn } from './scope';
+import { callLineOf, drawnWordsOf } from './words';
 
 /** A keystroke's quiet before its query is searched, and the least time between two counts while rows arrive. */
 export const QUERY_QUIET_MS = 250;
@@ -23,6 +30,7 @@ export const RECOUNT_MS = 250;
 /** How often a walk of older pages looks at its pager, which says a failure to no listener. */
 export const PAGE_CHECK_MS = 250;
 /** Frames a match's row is given to be drawn before the reveal gives up on it. */
+const REVEAL_FRAMES = 3;
 
 export interface FindState {
   open: boolean;
@@ -63,20 +71,601 @@ export interface FindDeps {
   reveal(range: Range, open: (disclosure: string) => void): Promise<void>;
 }
 
-const IDLE: FindState = { open: false, query: '', phase: 'idle', total: 0, current: 0, earlier: false };
+// One match, where it is in the session: its row, which part and which of that part's matches, its words' offsets, what
+// jumpTo is given and the disclosure it is wholly under, and its row's place in the session's order
+interface Match {
+  row: RowId;
+  turnId: TurnId | null;
+  target: RowId | CellId;
+  scope: string;
+  opens: string | null;
+  part: number;
+  nth: number;
+  start: number;
+  end: number;
+  position: number;
+}
+interface Counted { query: number; folded: string | null; matches: Match[]; positions: Map<RowId, number>; order: RowId[] }
+interface Indexed { row: Row; parts: { part: FindPart; words: string }[]; calls: boolean; epoch: number; scan?: { folded: string; found: { part: number; nth: number; start: number; end: number }[] } }
+
+// What find opened for the current match, each closed again when the next match does not need it
+type Held =
+  | { kind: 'turn'; turn: TurnId }
+  | { kind: 'group'; key: string; row: RowId }
+  | { kind: 'stretch'; key: string; turns: ReadonlySet<TurnId> }
+  | { kind: 'disclosure'; id: string };
+
 const NO_MATCHES: readonly FindMatch[] = [];
 
+// Whether two rows draw alike: their content is equal, field by field (a turn derived again makes new rows of the same
+// words, and a part's drawing is read again only when its row's content changed)
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && same(left[key], right[key]));
+}
+
+// Whether a turn's work is open, as the store reads it
+const turnOpen = (state: TranscriptState, turn: TurnId) =>
+  state.ui.noTurnFold === true || state.ui.expandedTurns.has(turn) || (state.turns.get(turn)?.state === 'open' && !state.ui.collapsedTurns.has(turn));
+
+const scopeIn = (element: Element, scope: string) => [...element.querySelectorAll(`[${FIND_PART}]`)].find((part) => part.getAttribute(FIND_PART) === scope) ?? null;
+
 export function createFindController(deps: FindDeps): FindController {
-  void deps; // tests first: the controller is not built yet
+  const { storeKey, store, disclosures } = deps;
+  const listeners = new Set<() => void>();
+  let snapshot: FindState = { open: false, query: '', phase: 'idle', total: 0, current: 0, earlier: false };
+
+  // What is kept, across queries and bars
+  const turns = new Map<TurnId, { memo: object; version: number; rows: Row[] }>();
+  const indexed = new Map<RowId, Indexed>();
+  const drawings = new Map<RowId, { row: Row; words: Map<string, string> }>();
+  let epoch = 0; // moves when what a call's line resolves beside its cell changed (blocked, waiting)
+  let blocked: unknown = null;
+  let waiting: readonly unknown[] | null = null;
+
+  // The search of the moment
+  let opened = false;
+  let query = '';
+  let lastQuery = '';
+  let generation = 0;
+  let querySeq = 0; // a query applied: its first count picks the current match by the view
+  let active: { folded: string; seq: number } | null = null; // the query the pass counts
+  let counted: Counted | null = null; // the count shown
+  let assembled: Counted | null = null; // the pass's count, until it is shown
+  let assembledFrom: { entry: TranscriptEntry | undefined; search: typeof active; epoch: number } | null = null; // what it was counted over
+  let current = -1;
+  let pendingStep: -1 | 1 | null = null;
+  let views = new Map<RowId, readonly FindMatch[]>();
+  let hold: Held[] = [];
+  let going = 0;
+  let walk: { known: Set<RowId>; total: number; asked: { source: unknown; installed: boolean } | null; counting: boolean; timer: ReturnType<typeof setTimeout> | null } | null = null;
+
+  // Timers and the pump
+  let quiet: ReturnType<typeof setTimeout> | null = null;
+  let recount: ReturnType<typeof setTimeout> | null = null;
+  let started: ReturnType<typeof setTimeout> | null = null;
+  let pumping = false;
+  let again = false;
+  let unsubscribe: (() => void)[] = [];
+
+  const entry = (): TranscriptEntry | undefined => store.getState().entries[storeKey];
+  const pager = () => deps.pages();
+  const earlier = () => pager()?.state.getState().more ?? false;
+
+  function emit(): void {
+    const total = counted?.matches.length ?? 0;
+    const phase: FindState['phase'] = !opened || active === null ? 'idle' : walk !== null ? 'walking' : counted === null ? 'indexing' : 'ready';
+    const next: FindState = { open: opened, query, phase, total: phase === 'idle' || phase === 'indexing' ? 0 : total, current: phase === 'idle' || phase === 'indexing' || current < 0 ? 0 : current + 1, earlier: opened && earlier() };
+    const was = snapshot;
+    if (was.open === next.open && was.query === next.query && was.phase === next.phase && was.total === next.total && was.current === next.current && was.earlier === next.earlier) return;
+    snapshot = next;
+    for (const listener of listeners) listener();
+  }
+
+  // The per-row matches the marks read, each the same array until its value changes
+  function publishViews(): void {
+    const next = new Map<RowId, FindMatch[]>();
+    (counted?.matches ?? []).forEach((match, i) => {
+      const list = next.get(match.row) ?? [];
+      list.push({ scope: match.scope, start: match.start, end: match.end, current: i === current });
+      next.set(match.row, list);
+    });
+    const kept = new Map<RowId, readonly FindMatch[]>();
+    for (const [row, list] of next) {
+      const before = views.get(row);
+      kept.set(row, before !== undefined && before.length === list.length && before.every((m, i) => m.scope === list[i].scope && m.start === list[i].start && m.end === list[i].end && m.current === list[i].current) ? before : list);
+    }
+    const changed = kept.size !== views.size || [...kept].some(([row, list]) => views.get(row) !== list);
+    views = kept;
+    if (changed) for (const listener of listeners) listener();
+  }
+
+  // ---- The pass's units: derive the turns it does not hold, index the rows it does not hold, scan, then count
+
+  // The session's rows in order, each turn with its work open (the turns as `entry.rows` orders them, loose rows where
+  // they stand, a rewound branch while its boundary is revealed); a row id once, where it is first drawn
+  function orderOf(current: TranscriptEntry): { order: Row[]; seenTurns: Set<TurnId> } {
+    const out: Row[] = [];
+    const seenTurns = new Set<TurnId>();
+    const ids = new Set<RowId>();
+    const add = (row: Row) => {
+      if (ids.has(row.id)) return;
+      ids.add(row.id);
+      out.push(row);
+    };
+    for (const row of current.rows) {
+      if (row.turnId === null) add(row);
+      else if (!seenTurns.has(row.turnId)) {
+        seenTurns.add(row.turnId);
+        for (const turnRow of turns.get(row.turnId)?.rows ?? []) add(turnRow);
+      }
+    }
+    return { order: out, seenTurns };
+  }
+  const derived = (state: TranscriptState, turn: TurnId) => {
+    const kept = turns.get(turn);
+    const now = state.turns.get(turn);
+    return now === undefined || (kept !== undefined && kept.memo === state.memo && kept.version === now.version);
+  };
+  // What a call's line reads of the attention list: the session's waiting calls and, while one waits, the deliveries
+  const waitingOf = (attention: ReturnType<typeof useAttention.getState>): readonly unknown[] | null => {
+    const session = sessionOfStoreKey(storeKey);
+    const calls = session === null ? null : selectWaitingByCall(attention, session);
+    return calls === null || calls.size === 0 ? null : [calls, attention.deliveries];
+  };
+  const changed = (now: readonly unknown[] | null, was: readonly unknown[] | null) => now === null || was === null ? now !== was : now.some((value, i) => value !== was[i]);
+  function lineInputs(current: TranscriptEntry): void {
+    const nowBlocked = blockedCallsOf(current);
+    const nowWaiting = waitingOf(useAttention.getState());
+    if (nowBlocked !== blocked || changed(nowWaiting, waiting)) epoch += 1;
+    blocked = nowBlocked;
+    waiting = nowWaiting;
+  }
+  function index(row: Row, lineOf: CallLineOf): void {
+    const parts = findPartsOf(row, lineOf);
+    let drawn: Map<string, string> | null = null;
+    if (parts.some((part) => part.words === null)) {
+      const kept = drawings.get(row.id);
+      if (kept !== undefined && same(kept.row, row)) drawn = kept.words;
+      else drawings.set(row.id, { row, words: (drawn = drawnWordsOf(row, null)) });
+    }
+    const words = parts.map((part) => ({ part, words: part.words ?? drawn?.get(part.scope) ?? '' }));
+    const before = indexed.get(row.id);
+    const unchanged = before !== undefined && before.parts.length === words.length && before.parts.every((p, i) => p.words === words[i].words && p.part.scope === words[i].part.scope && p.part.target === words[i].part.target && p.part.opens === words[i].part.opens);
+    indexed.set(row.id, { row, parts: words, calls: row.kind === 'cell' || row.kind === 'group', epoch, ...(unchanged && before.scan !== undefined && { scan: before.scan }) });
+  }
+  function scan(entryOf: Indexed, folded: string): void {
+    entryOf.scan = { folded, found: entryOf.parts.flatMap(({ words }, part) => matchesIn(words, folded).map(({ start, end }, nth) => ({ part, nth, start, end }))) };
+  }
+  function assemble(order: readonly Row[], present: ReadonlySet<TurnId>, search: { folded: string; seq: number } | null): void {
+    const positions = new Map<RowId, number>();
+    const matches: Match[] = [];
+    order.forEach((row, position) => {
+      positions.set(row.id, position);
+      const kept = indexed.get(row.id);
+      if (search === null || kept?.scan === undefined) return;
+      for (const found of kept.scan.found) {
+        const { part } = kept.parts[found.part];
+        matches.push({ row: row.id, turnId: row.turnId, target: part.target, scope: part.scope, opens: part.opens, part: found.part, nth: found.nth, start: found.start, end: found.end, position });
+      }
+    });
+    // what no longer stands in the session is let go
+    for (const turn of turns.keys()) if (!present.has(turn)) turns.delete(turn);
+    for (const id of indexed.keys()) if (!positions.has(id)) indexed.delete(id);
+    for (const id of drawings.keys()) if (!positions.has(id)) drawings.delete(id);
+    assembled = { query: search?.seq ?? -1, folded: search?.folded ?? null, matches, positions, order: order.map((row) => row.id) };
+  }
+  function* units(): Generator<() => void> {
+    const current = entry();
+    const search = active;
+    if (current !== undefined) lineInputs(current);
+    // counted already over this very state, for this query: nothing left (a pass resumed past its last unit)
+    if (assembledFrom !== null && assembledFrom.entry === current && assembledFrom.search === search && assembledFrom.epoch === epoch) return;
+    const counting = () => void (assembledFrom = { entry: current, search, epoch });
+    if (current === undefined) {
+      yield () => {
+        assemble([], new Set(), search);
+        counting();
+      };
+      return;
+    }
+    const { state } = current;
+    for (const row of current.rows) {
+      const turn = row.turnId;
+      if (turn !== null && !derived(state, turn)) yield () => void turns.set(turn, { memo: state.memo, version: state.turns.get(turn)!.version, rows: expandedTurnRows(state, turn) });
+    }
+    const { order, seenTurns } = orderOf(current);
+    const lineOf = callLineOf({ entry: current, attention: useAttention.getState(), session: sessionOfStoreKey(storeKey), variant: 'session' });
+    for (const row of order) {
+      const kept = indexed.get(row.id);
+      if (kept === undefined || kept.row !== row || (kept.calls && kept.epoch !== epoch)) yield () => index(row, lineOf);
+    }
+    if (search !== null) {
+      for (const row of order) {
+        const kept = indexed.get(row.id)!;
+        if (kept.parts.length > 0 && kept.scan?.folded !== search.folded) yield () => scan(kept, search.folded);
+      }
+    }
+    yield () => {
+      assemble(order, seenTurns, search);
+      counting();
+    };
+  }
+
+  // ---- The pump: one pass at a time; a change while it runs asks for one more
+
+  // A part's drawing is flushed synchronously, so a pass never runs inside a render or an effect: it runs from a timer, a
+  // yield, or a handler of the reader's (a key, a press), and `open`, which a mount may call from anywhere, starts it
+  // from a timer of its own.
+  function pumpSoon(): void {
+    if (started !== null) return;
+    started = setTimeout(() => {
+      started = null;
+      pump();
+    }, 0);
+  }
+  function pump(): void {
+    void run();
+  }
+  async function run(): Promise<void> {
+    if (pumping) {
+      again = true;
+      return;
+    }
+    pumping = true;
+    try {
+      do {
+        again = false;
+        const pass = generation;
+        const result = await runPass(units, deps.clock, () => pass !== generation || !opened);
+        if (result !== 'done' || !opened || pass !== generation) continue;
+        if (assembled !== null) show(assembled);
+        else if (walk?.counting) settleWalk(); // a recount already showed the page's rows
+      } while (again && opened);
+    } finally {
+      pumping = false;
+    }
+  }
+  function askRecount(): void {
+    if (recount !== null || !opened) return;
+    recount = setTimeout(() => {
+      recount = null;
+      pump();
+    }, RECOUNT_MS);
+  }
+
+  // ---- The count shown, and the current match
+
+  // The first match at or below the view's top edge, else the last above it (decision 30)
+  function byView(result: Counted): number {
+    if (result.matches.length === 0) return -1;
+    const drawn = deps.drawn();
+    const first = deps.list()?.firstVisibleIndex() ?? 0;
+    let top = Number.POSITIVE_INFINITY;
+    for (let i = Math.max(0, first); i < drawn.length; i += 1) {
+      const position = result.positions.get(drawn[i].id);
+      if (position !== undefined) {
+        top = position;
+        break;
+      }
+    }
+    const below = result.matches.findIndex((match) => match.position >= top);
+    return below >= 0 ? below : result.matches.length - 1;
+  }
+  // The same words as before, by row, part and place among the part's matches; when they went, the next match after them
+  function keepCurrent(before: Counted, at: number, result: Counted): number {
+    if (result.matches.length === 0) return -1;
+    const old = before.matches[at];
+    if (old === undefined) return byView(result);
+    const same = result.matches.findIndex((match) => match.row === old.row && match.scope === old.scope && match.nth === old.nth);
+    if (same >= 0) return same;
+    for (let i = before.positions.get(old.row) ?? 0; i < before.order.length; i += 1) {
+      const id = before.order[i];
+      const position = result.positions.get(id);
+      if (position === undefined) continue;
+      const next = result.matches.findIndex((match) => match.position > position || (match.position === position && (id !== old.row || match.part > old.part || (match.part === old.part && match.nth >= old.nth))));
+      return next >= 0 ? next : 0;
+    }
+    return 0;
+  }
+  function show(result: Counted): void {
+    const before = counted;
+    const fresh = before === null || before.query !== result.query;
+    counted = result;
+    assembled = null;
+    if (fresh) {
+      current = byView(result);
+      if (pendingStep === -1 && current >= 0) current = (current - 1 + result.matches.length) % result.matches.length;
+      pendingStep = null;
+    } else current = keepCurrent(before, current, result);
+    if (walk?.counting) return settleWalk();
+    finish(fresh);
+  }
+  // The count that holds a page: the walk stops once the count grew, the newest of the new matches then the current
+  // one; else it asks the next page
+  function settleWalk(): void {
+    if (walk === null || counted === null) return;
+    walk.counting = false;
+    const grown = counted.matches.length > walk.total;
+    const known = walk.known;
+    if (grown || !earlier()) endWalk();
+    if (grown) {
+      const newest = counted.matches.findLastIndex((match) => !known.has(match.row));
+      if (newest >= 0) current = newest;
+      return finish(true);
+    }
+    finish(false);
+    if (walk !== null) askPage();
+  }
+  function finish(go: boolean): void {
+    publishViews();
+    emit();
+    const match = counted?.matches[current];
+    if (go && match !== undefined) void goTo(match);
+  }
+
+  // ---- Going to a match: what it opens is held, and what the last one held is closed unless this one needs it
+
+  const needs = (held: Held, next: Match): boolean => {
+    switch (held.kind) {
+      case 'turn': return held.turn === next.turnId;
+      case 'group': return held.row === next.row;
+      case 'stretch': return next.turnId !== null && held.turns.has(next.turnId);
+      case 'disclosure': return held.id === next.opens || [next.row, next.target].some((id) => held.id.endsWith(`:${id}`) || held.id.includes(`:${id}:`));
+    }
+  };
+  const ORDER: Held['kind'][] = ['disclosure', 'group', 'stretch', 'turn']; // innermost first
+  function shut(held: Held): void {
+    if (held.kind === 'disclosure') return disclosures.close(held.id);
+    const now = entry(); // read again for each: closing one fold changes the store
+    if (now === undefined) return;
+    const { ui } = now.state;
+    const actions = store.getState();
+    // a run's line presses by its row's id, found among the rows while its turn is open; by its key otherwise
+    if (held.kind === 'group' && ui.expandedGroups.has(held.key)) actions.toggleGroup(storeKey, now.rows.some((row) => row.id === held.row) ? held.row : held.key);
+    if (held.kind === 'stretch' && ui.openStretches?.has(held.key)) actions.toggleStretch(storeKey, held.key);
+    if (held.kind === 'turn' && turnOpen(now.state, held.turn)) actions.toggleTurn(storeKey, held.turn);
+  }
+  function release(next: Match): void {
+    const dropped = hold.filter((held) => !needs(held, next));
+    hold = hold.filter((held) => needs(held, next));
+    for (const kind of ORDER) for (const held of dropped) if (held.kind === kind) shut(held);
+  }
+  // A fold the reader closed is no longer find's to close; one they open again is theirs
+  function dropClosed(): void {
+    const state = entry()?.state;
+    hold = hold.filter((held) => {
+      switch (held.kind) {
+        case 'disclosure': return disclosures.isOpen(held.id);
+        case 'turn': return state !== undefined && turnOpen(state, held.turn);
+        case 'group': return state?.ui.expandedGroups.has(held.key) ?? false;
+        case 'stretch': return state?.ui.openStretches?.has(held.key) ?? false;
+      }
+    });
+  }
+  const openHeld = (id: string) => {
+    if (disclosures.isOpen(id)) return;
+    hold.push({ kind: 'disclosure', id });
+    disclosures.open(id);
+  };
+  const foldsOf = (state: TranscriptState | undefined) => ({ groups: new Set(state?.ui.expandedGroups), stretches: new Set(state?.ui.openStretches) });
+  // The stretch a closed head text heads, when the words of the match are among those it shows only open (its words
+  // outside its messages): `jumpTo` opens the stretches that hold a row out of sight, never a head's
+  function openHeadStretch(match: Match, folded: string): void {
+    const drawn = deps.drawn();
+    const at = drawn.findIndex((row) => row.id === match.row);
+    const head = drawn[at];
+    if (head?.kind !== 'assistant_text' || head.reportOnly !== true) return;
+    const line = drawn.slice(at + 1).find((row) => row.kind === 'record_fold');
+    if (line?.kind !== 'record_fold' || line.open) return;
+    const inPart = counted?.matches.filter((other) => other.row === match.row && other.scope === match.scope).length ?? 0;
+    if (matchesIn(drawnWordsOf(head, null).get(match.scope) ?? '', folded).length >= inPart) return; // every one is in sight
+    const before = foldsOf(entry()?.state).stretches;
+    store.getState().toggleStretch(storeKey, line.stretch);
+    for (const key of entry()?.state.ui.openStretches ?? []) if (!before.has(key)) hold.push({ kind: 'stretch', key, turns: new Set(match.turnId === null ? [] : [match.turnId]) });
+  }
+  async function goTo(match: Match): Promise<void> {
+    const seq = (going += 1);
+    const folded = counted?.folded;
+    if (folded === null || folded === undefined) return;
+    release(match);
+    if (match.opens !== null) openHeld(match.opens);
+    openHeadStretch(match, folded);
+    const before = entry()?.state;
+    const wasOpen = match.turnId !== null && before !== undefined && turnOpen(before, match.turnId);
+    const folds = foldsOf(before);
+    store.getState().jumpTo(storeKey, match.target, { align: 'center', ...(match.turnId !== null && { turnId: match.turnId }), focus: false });
+    const after = entry()?.state;
+    if (after !== undefined) {
+      if (match.turnId !== null && !wasOpen && turnOpen(after, match.turnId)) hold.push({ kind: 'turn', turn: match.turnId });
+      for (const key of after.ui.expandedGroups) if (!folds.groups.has(key)) hold.push({ kind: 'group', key, row: match.row });
+      for (const key of after.ui.openStretches ?? []) if (!folds.stretches.has(key)) hold.push({ kind: 'stretch', key, turns: new Set(match.turnId === null ? [] : [match.turnId]) });
+    }
+    for (let tries = 0; tries < REVEAL_FRAMES; tries += 1) {
+      await deps.frame();
+      if (seq !== going || !opened) return;
+      const element = deps.mounted(match.row);
+      const scope = element === null ? null : scopeIn(element, match.scope);
+      const range = scope === null ? undefined : rangesIn(scope, folded)[match.nth];
+      if (range !== undefined) {
+        await deps.reveal(range, (id) => {
+          if (seq === going && opened) openHeld(id);
+        });
+        return;
+      }
+    }
+  }
+
+  // ---- Earlier messages (decision 33): one page after another until the count grows or none remains
+
+  function askPage(): void {
+    const pages = pager();
+    const view = pages?.state.getState();
+    if (walk === null || pages === null || view === undefined || !view.more || counted === null) {
+      endWalk();
+      emit();
+      return;
+    }
+    walk.known = new Set(counted.positions.keys());
+    walk.total = counted.matches.length;
+    walk.asked = { source: view.source, installed: false }; // the pager clears its last failure as it starts a page
+    pages.loadOlder();
+    const asked = pages.state.getState();
+    if (!asked.loadingOlder && asked.source === view.source) {
+      endWalk(); // the pager would not ask (a page on its way already, or a seek): nothing to wait for
+      emit();
+      return;
+    }
+    watchPage();
+  }
+  function watchPage(): void {
+    if (walk === null) return;
+    if (walk.timer !== null) clearTimeout(walk.timer);
+    walk.timer = setTimeout(() => {
+      if (walk !== null) walk.timer = null;
+      checkPage();
+    }, PAGE_CHECK_MS);
+  }
+  function checkPage(): void {
+    const asked = walk?.asked;
+    if (walk === null || asked === undefined || asked === null) return;
+    const view = pager()?.state.getState();
+    if (view?.loadingOlder === true) return watchPage();
+    if (view === undefined || (view.olderFailed !== null && view.source === asked.source)) {
+      endWalk(); // a page that fails stops the walk; the pager's own line says why
+      emit();
+      return;
+    }
+    if (view.source !== asked.source && !(asked.installed && entry()?.phase === 'live')) return watchPage(); // its rows are not in the store yet
+    walk.asked = null;
+    walk.counting = true;
+    if (walk.timer !== null) clearTimeout(walk.timer);
+    walk.timer = null;
+    pump();
+  }
+  function endWalk(): void {
+    if (walk !== null && walk.timer !== null) clearTimeout(walk.timer);
+    walk = null;
+  }
+
+  // ---- What the controller listens to while the bar is open
+
+  function listen(): void {
+    unsubscribe = [
+      store.subscribe((next, previous) => {
+        const now = next.entries[storeKey];
+        const was = previous.entries[storeKey];
+        if (now === was) return;
+        dropClosed();
+        if (walk?.asked && now?.phase !== 'live') walk.asked.installed = true;
+        if (walk?.asked) checkPage();
+        if (now?.rows !== was?.rows) askRecount();
+      }),
+      disclosures.subscribe(dropClosed),
+      useAttention.subscribe((attention) => {
+        if (changed(waitingOf(attention), waiting)) askRecount(); // a call's waiting state is part of its line's words
+      }),
+    ];
+  }
+
+  function apply(): void {
+    if (quiet !== null) clearTimeout(quiet);
+    quiet = null;
+    generation += 1;
+    counted = null;
+    assembled = null;
+    current = -1;
+    if (searchable(query)) {
+      querySeq += 1;
+      active = { folded: fold(query).folded, seq: querySeq };
+      pump();
+    } else {
+      active = null;
+      pendingStep = null;
+    }
+    publishViews();
+    emit();
+  }
+
+  function openBar(): void {
+    if (opened) return;
+    opened = true;
+    query = '';
+    active = null;
+    counted = null;
+    current = -1;
+    listen();
+    pumpSoon(); // the pass starts before a query is typed: only a session's first open pays it whole
+    emit();
+  }
+
   return {
-    subscribe: () => () => {},
-    state: () => IDLE,
-    open: () => {},
-    close: () => {},
-    setQuery: () => {},
-    step: () => {},
-    searchEarlier: () => {},
-    stopEarlier: () => {},
-    matchesOf: () => NO_MATCHES,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    state: () => snapshot,
+    open: openBar,
+    close() {
+      if (!opened) return;
+      lastQuery = query;
+      opened = false;
+      generation += 1;
+      for (const stop of unsubscribe) stop();
+      unsubscribe = [];
+      for (const timer of [quiet, recount, started]) if (timer !== null) clearTimeout(timer);
+      quiet = recount = started = null;
+      endWalk();
+      hold = []; // closing the bar closes nothing
+      going += 1;
+      active = null;
+      counted = null;
+      assembled = null;
+      current = -1;
+      pendingStep = null;
+      publishViews();
+      emit();
+    },
+    setQuery(next) {
+      if (!opened) return;
+      endWalk(); // a keystroke stops a walk of earlier messages
+      query = next;
+      if (quiet !== null) clearTimeout(quiet);
+      quiet = setTimeout(apply, QUERY_QUIET_MS);
+      emit();
+    },
+    step(direction) {
+      if (!opened) {
+        openBar();
+        query = lastQuery;
+        pendingStep = direction;
+        apply();
+        return;
+      }
+      if (quiet !== null) {
+        pendingStep = direction; // Enter before the quiet ends: the query is searched now, and its first match is the step
+        apply();
+        return;
+      }
+      if (counted === null || counted.matches.length === 0) return;
+      current = (current + direction + counted.matches.length) % counted.matches.length;
+      finish(true);
+    },
+    searchEarlier() {
+      if (!opened || counted === null || active === null || walk !== null || !earlier()) return;
+      walk = { known: new Set(), total: 0, asked: null, counting: false, timer: null };
+      emit();
+      askPage();
+    },
+    stopEarlier() {
+      if (walk === null) return;
+      endWalk(); // a page in flight still lands, as any older page does
+      emit();
+    },
+    matchesOf: (row) => views.get(row) ?? NO_MATCHES,
   };
 }
