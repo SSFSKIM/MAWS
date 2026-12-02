@@ -685,6 +685,18 @@ describe('the source continues a session', () => {
       expect(rows().map((r) => [r.appId, r.engineSessionId, r.holder])).toEqual([[own, Y, WORKER]]);
       expect(s().continuation(X, Y)).toMatchObject({ state: 'joined', appId: own });
     });
+
+    // the medium review of the panel fixes: the status passes before the queued summary that continues the record lands
+    it('and one that arrives while the summary that continues the record is still queued binds nothing either', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin([{ sessionId: Y, holder: WORKER }]);
+      fake.fire('fs.sessionChanged', { summary: moved(X, Y), appSessionId: null }); // queued: the drain runs next turn
+      fake.fire('session.status', { appSessionId: own, status: status(own, { engineSessionId: X, process: 'exited' }) });
+      await until(() => expect(source!.discoveryApplied()).toBe(true));
+      await settle();
+      expect(rows().map((r) => [r.appId, r.engineSessionId, r.holder])).toEqual([[own, Y, WORKER]]);
+      expect(s().continuation(X, Y)).toMatchObject({ state: 'joined', appId: own });
+    });
   });
 
   describe('the ignored summary', () => {

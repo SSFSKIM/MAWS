@@ -199,10 +199,6 @@ export class IndexSessionSource implements SessionSource {
         // the status binds or leaves go first, in the write
         const record = this.index.sessions.get(appSessionId);
         if (record === null) return; // not a record the index holds (yet)
-        // board 940: a status of an engine session the record has continued past (an exited process's, which the host
-        // replays at a reconnect) says nothing of the record now: bound, it would make the continued session a `/clear`'s
-        // history row (the panel's scalpel-1#2)
-        if (status.engineSessionId !== null && status.engineSessionId !== record.engineSessionId && this.index.sessions.continuationFrom(status.engineSessionId) !== null) return;
         // C3's patch leaves the holder out once the process has exited, the index's call. W7: the registry's foreign
         // holder of the session, remembered from fs.holderChanged, holds it then (the registry tells only changes, and
         // MAWS's own record is never one); none otherwise. While the process runs it is self, contested when a foreign
@@ -212,8 +208,17 @@ export class IndexSessionSource implements SessionSource {
         const foreign = (engineId === null ? undefined : this.holders.get(engineId)) ?? { kind: 'none' as const };
         if (status.process === 'exited') patch.holder = foreign;
         else patch.holder = contested(foreign);
-        this.write('session.status', () => this.index.sessions.applyEngineStatus(appSessionId, patch), [status.engineSessionId, record.engineSessionId]);
-        this.liveStatus(appSessionId, status.process === 'exited', record.engineSessionId !== null);
+        // board 940: a status of an engine session the record has continued past (an exited process's, which the host
+        // replays at a reconnect) says nothing of the record now: bound, it would make the continued session a `/clear`'s
+        // history row (the panel's scalpel-1#2). Read after the write's drain, which may be what continues it.
+        let applied = true;
+        this.write('session.status', () => {
+          const now = this.index.sessions.get(appSessionId);
+          const superseded = status.engineSessionId !== null && now !== null && status.engineSessionId !== now.engineSessionId && this.index.sessions.continuationFrom(status.engineSessionId) !== null;
+          if (superseded) applied = false;
+          else this.index.sessions.applyEngineStatus(appSessionId, patch);
+        }, [status.engineSessionId, record.engineSessionId]);
+        if (applied) this.liveStatus(appSessionId, status.process === 'exited', record.engineSessionId !== null);
       }),
       // E10: the reset at every transition, `ready` included; a kept session's burst status re-marks it self after it
       this.host.onState('engine-host', () => {
