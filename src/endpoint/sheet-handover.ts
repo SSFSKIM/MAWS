@@ -45,15 +45,31 @@ export function firstAsked(items: readonly unknown[]): string {
 export const inAskedOrder = (a: { key: string; id: string }, b: { key: string; id: string }): number => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /**
- * The question sheet's C8 (M4, the dispatcher's ruling): a summary of a record that fell back as a caller is told it: the
- * session the conversation moved to only where the caller views that session's sheet now, judged by the step as any
- * read is; otherwise `moved`, naming nobody. `sheet.list` and the `sheet` feed tell a summary so.
+ * The question sheet's C8 (M4, the dispatcher's ruling; its fix round): anything of a sheet as a caller is told it, each
+ * successor it names (a summary's `movedTo`, an outcome's `notDelivered.successor`) only where the caller views that
+ * session's sheet now, judged by the step as any read is. Elsewhere a summary says `moved`, naming nobody, and an
+ * outcome keeps its disposition without the id. `sheet.list`, the `sheet` feed, the sheet's reads and a put's outcome
+ * are told so.
  */
-export function movedAsSeen<T extends Record<string, unknown>>(step: SheetStanding, summary: T): T {
-  if (typeof summary.movedTo !== 'string' || step(summary.movedTo, 'view').is === 'holds') return summary;
-  const { movedTo: _movedTo, ...rest } = summary;
-  void _movedTo;
-  return { ...rest, moved: true } as unknown as T;
+export function successorsAsSeen<T>(step: SheetStanding, value: T): T {
+  const seen = new Map<string, boolean>();
+  const admitted = (session: string): boolean => {
+    let held = seen.get(session);
+    if (held === undefined) seen.set(session, (held = step(session, 'view').is === 'holds'));
+    return held;
+  };
+  const walk = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(walk);
+    if (typeof node !== 'object' || node === null) return node;
+    const out: Record<string, unknown> = {};
+    for (const [key, field] of Object.entries(node)) {
+      if (key === 'movedTo' && typeof field === 'string' && !admitted(field)) out.moved = true;
+      else if (key === 'successor' && typeof field === 'string' && 'at' in node && !admitted(field)) continue; // a `notDelivered`'s
+      else out[key] = walk(field);
+    }
+    return out;
+  };
+  return walk(value) as T;
 }
 
 /** Whether a verdict lets a message of the sheet go: `view` held, and (a path that admits one kind) the kind it admits. */

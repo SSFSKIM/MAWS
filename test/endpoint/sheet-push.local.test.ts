@@ -7,6 +7,10 @@
 // also where another was answered in the same observation and the number did not move; a member who does not own the
 // session is sent one `presence` frame per `notify`, in today's shape, and no push; a restart whose first observation
 // holds only counted ids pushes nothing, and a new id after it pushes once.
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4, H14; its fix
+// round): a moved conversation's sheet, counted by a real `SheetCount` over a seam whose bindings name the record's
+// keeper, moves from the storage session's listing to the keeper's at the hub, its number the same, with no second push.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { base64urlEncode, generateSigningKey, keyId, type OrgState, type SignedOrgState, type SigningKey } from 'org-protocol';
@@ -14,7 +18,7 @@ import { encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey, type
 import WebSocket from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { decrypt, userAgent, type UserAgent } from '../../apps/desk-hub/test/support/push';
-import { createEndpoint, type Endpoint, type EndpointOptions, type SheetWaiting, type SheetWaitingSource } from '../../src/endpoint';
+import { createEndpoint, type Endpoint, type EndpointOptions, type SheetBindingSource, type SheetWaiting, type SheetWaitingSource } from '../../src/endpoint';
 import type { RecordSource } from '../../src/endpoint/sources';
 import { fakeServices, type FakeServices } from './fake-services';
 import { ADMIN, credentials, ORG, startMiniflareHub, type LocalHub } from './miniflare-hub';
@@ -341,3 +345,81 @@ function sheetSeam(session: string) {
     set: (waiting: SheetWaiting) => void records?.set(session, waiting),
   };
 }
+
+/**
+ * The question sheet's C8 (M4, H14): the spine's sheet service as the seam sees it for one record stored under `X`, which
+ * `Y` comes to keep (`keptBy`: the inventory's `resolve` naming Y at generation 1, as the sheet service holds it once
+ * the file says so); sminos's lane A records of both terminal sessions, owned by the machine's owner.
+ */
+function movedSeam(X: string, Y: string) {
+  let records: Map<string, SheetWaiting> | null = null;
+  const inventories = new Set<() => void>();
+  let kept: { keeper: string; keeperGen: number } | null = null;
+  const sheets: SheetWaitingSource = {
+    all: () => (records === null ? null : { complete: true, records: new Map(records) }),
+    of: (id) => (records === null ? null : records.get(id)),
+    onInventory: (listener) => (inventories.add(listener), () => void inventories.delete(listener)),
+    watch: () => () => {},
+    load: () => {},
+  };
+  const sheetBindings: SheetBindingSource = {
+    ready: () => true,
+    of: () => null,
+    record: (session) => (kept !== null && (session === X || session === kept.keeper) ? { storage: X, ...kept } : null),
+  };
+  const sessionRecords: RecordSource = { record: (target) => (target.lane === 'A' && (target.session === X || target.session === Y) ? { session: target.session, lane: 'A', owners: ['@machine'] } : null), onChange: () => () => {} };
+  return {
+    options: { sheets, sheetBindings, authorization: { records: sessionRecords } } satisfies EndpointOptions,
+    scan(waiting: SheetWaiting) {
+      records = new Map([[X, waiting]]);
+      for (const listener of [...inventories]) listener();
+    },
+    set: (waiting: SheetWaiting) => void records?.set(X, waiting),
+    keptBy: (keeper: string) => void (kept = { keeper, keeperGen: 1 }),
+  };
+}
+
+describe('a moved conversation’s count at the hub (the question sheet’s C8, M4: H14)', () => {
+  it('moves the number from the storage session’s listing to the keeper’s, the same number, and pushes no question a second time', async () => {
+    const [X, Y] = [uuid(), uuid()];
+    const spine = movedSeam(X, Y);
+    const s = await scene('sheet-push-moved', spine.options, X);
+    // Y, the session the conversation continued in, listed in the same project as sminos lists it
+    await s.endpoint.listings.report({ session: Y, project: s.project, lane: 'A', state: 'waiting', title: 'Asks on its sheet', owners: ['@machine'] });
+    await until(() => s.endpoint.listings.listed(Y) !== null, 'Y’s listing current for notify');
+    const owner = await appSocket(s.ref, ADMIN);
+    const from = hub.pushes.length;
+
+    // X's record: q1 at the baseline, then q2 asked, pushed once and confirmed, under X's listing
+    spine.scan({ ids: ['q1'], live: ['q1'], stamp: 'stamp-0' });
+    await until(() => counted(s.services, X)?.told === 1, 'the baseline confirmed');
+    spine.set({ ids: ['q1', 'q2'], live: ['q1', 'q2'], stamp: 'stamp-1' });
+    s.endpoint.sheetCount!.event('machine', { name: 'sheet.changed', payload: { session: X, summary: { open: 2 } } });
+    await until(() => counted(s.services, X)?.ids.includes('q2') === true, 'q2 counted at the hub’s confirmation');
+    await until(() => owner.at(-1)?.pending[X]?.pending === 2, 'the number under X');
+    await sleep(QUIET_MS);
+    expect(await pushedFor(X, from)).toEqual([{ to: 'A', kind: 'waiting' }]);
+    const before = owner.length;
+
+    // Y keeps the record: the same two questions wait, read again under a new stamp, the summary naming the keeper
+    spine.keptBy(Y);
+    spine.set({ ids: ['q1', 'q2'], live: ['q1', 'q2'], stamp: 'stamp-2' });
+    s.endpoint.sheetCount!.event('machine', { name: 'sheet.changed', payload: { session: X, summary: { open: 2, keeper: Y } } });
+    await until(() => counted(s.services, X)?.listing === Y, 'the count told under Y’s listing, confirmed');
+    await until(() => owner.at(-1)?.pending[Y] !== undefined && owner.at(-1)?.pending[X] === undefined, 'the number moved to Y at the hub');
+    await sleep(QUIET_MS);
+    // the tally's stored entry: still the storage session's, its ids and sum as before, told under Y
+    expect(counted(s.services, X)).toMatchObject({ listing: Y, told: 2, sum: 2, ids: ['q1', 'q2'], stamp: 'stamp-2' });
+    expect(counted(s.services, Y)).toBeNull();
+    // at the hub: the same number, under Y, settled; no frame after the move counts the record twice or as waiting
+    expect(owner.at(-1)!.pending[Y]).toEqual({ project: s.project, kind: 'settled', pending: 2 });
+    for (const frame of owner.slice(before)) {
+      const total = Object.entries(frame.pending).filter(([session]) => session === X || session === Y).reduce((sum, [, entry]) => sum + entry.pending, 0);
+      expect(total, JSON.stringify(frame.pending)).toBeLessThanOrEqual(2);
+      expect(frame.pending[Y]?.kind ?? 'settled').toBe('settled');
+    }
+    // no push for the move, under either session
+    expect(await pushedFor(X, from)).toEqual([{ to: 'A', kind: 'waiting' }]);
+    expect(await pushedFor(Y, from)).toEqual([]);
+  }, 90_000);
+});

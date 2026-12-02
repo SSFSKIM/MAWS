@@ -36,7 +36,7 @@ const NONE = '5eed0000-0000-4000-8000-0000000000fe'; // no record
 const AT = '2026-11-23T10:00:00.000Z';
 
 // A service over a scratch home with the stand-in door, as the spine composes it; `io` is the reader's seam.
-function start(io?: RecordIo) {
+function start(io?: RecordIo, timing?: { pollMs: number; debounceMs: number }) {
   const home = tempDir();
   const ran = join(tempDir(), 'ran');
   const service = createSheetService({
@@ -47,7 +47,7 @@ function start(io?: RecordIo) {
     sessionOf: () => null,
     onSessionsChanged: () => () => {},
     emit: () => {},
-    timing: { pollMs: 40, debounceMs: 10, putMs: 10_000 },
+    timing: { pollMs: 40, debounceMs: 10, putMs: 10_000, ...timing },
     ...(io === undefined ? {} : { io }),
   });
   services.push(service);
@@ -490,6 +490,23 @@ describe('a page of the phone’s cut', () => {
     expect(await cardsPage(t.service, NONE, 0)).toMatchObject({ unreadable: false, page: { exists: false } });
   });
 
+  // M4's fix round: no record keeps itself; a record that cannot be read names no keeper, so no answer of it names one
+  it('names no keeper for a record it cannot read, and the session itself for none', async () => {
+    const t = start();
+    const BAD = '5eed0000-0000-4000-8000-0000000c63bb';
+    seedRecord(t.home, 'two-surfaces', 'before', BAD);
+    writeFileSync(join(t.home, 'sheet', BAD, 'state.json'), '{ not json');
+    await t.service.read(BAD);
+    expect(t.service.resolve(BAD)).toMatchObject({ storage: BAD, unreadable: true });
+    for (const answer of [await viewPage(t.service, BAD, 0), await lookup(t.service, BAD, [], []), await cardsPage(t.service, BAD, 0)]) {
+      expect(answer).not.toHaveProperty('keeper');
+      expect(answer).not.toHaveProperty('keeperGen');
+    }
+    expect(await t.service.current(BAD)).toBeNull();
+    expect(await viewPage(t.service, NONE, 0)).toMatchObject({ keeper: NONE, keeperGen: 0 });
+    expect(await t.service.current(NONE)).toEqual({ keeper: NONE, keeperGen: 0 });
+  });
+
   it('says the door only for a sheet that can be answered, as the view does (N23)', async () => {
     const t = start();
     seedRecord(t.home, 'two-surfaces');
@@ -520,7 +537,9 @@ describe('a body for the phone', () => {
   // The service with every body it is asked for recorded: a body's file is opened only through `body`
   const recording = (service: SheetService) => {
     const asked: SheetBodyRequest[] = [];
-    return { asked, service: { readVerified: (session: string) => service.readVerified(session), body: (session: string, of: SheetBodyRequest) => (asked.push(of), service.body(session, of)), resolve: (session: string) => service.resolve(session) } };
+    // M4's fix round: the hash admitted and the bytes read in one verified read; what is asked is what was admitted
+    const verifiedBody: SheetService['verifiedBody'] = (session, of, admits) => service.verifiedBody(session, of, (model) => (admits === undefined || admits(model)) && (asked.push(of), true));
+    return { asked, service: { verifiedBody, resolve: (session: string) => service.resolve(session) } };
   };
 
   it('serves a reference of an open question, and refuses a closed question’s, an answer’s text file, an unknown hash and no sheet, opening nothing', async () => {
@@ -555,6 +574,26 @@ describe('a body for the phone', () => {
   });
 });
 
+// The question sheet's C8 (M4's fix round): a remote body and the provenance it names come of one verified read, never
+// of the model an earlier read left, nor of a model read after the bytes
+describe('a remote body’s provenance', () => {
+  const REFS = '5eed0000-0000-4000-8000-000000000019'; // references: q1 with three captured files
+  it('names the keeper the disk holds now, the record moved since the last read and no watch having seen it', async () => {
+    const t = start(undefined, { pollMs: 60_000, debounceMs: 60_000 }); // nothing reads the record but the calls below
+    seedRecord(t.home, 'references');
+    const readme = (await t.service.read(REFS))!.open.find((q) => q.id === 'q1')!.references.find((r) => r.path === 'README.md')!;
+    const KEEPER = '5eed0000-0000-4000-8000-0000000c8b01';
+    rewriteState(t.home, REFS, (state) => ({ ...state, keeper: KEEPER, keeperGen: 1 }));
+    const handlers = wire(t.service);
+    expect(await handlers.remote('sheet.body', { session: REFS, of: { ref: readme.sha256 } })).toMatchObject({ kind: 'text', keeper: KEEPER, keeperGen: 1 });
+    expect(await cardsBody(t.service, REFS, readme.sha256)).toMatchObject({ allowed: true, body: { kind: 'text' }, keeper: KEEPER, keeperGen: 1 });
+    // and the record that fell back says so, its pair unmoved
+    rewriteState(t.home, REFS, (state) => ({ ...state, fallback: { successor: KEEPER, at: AT, why: 'asked' } }));
+    expect(await handlers.remote('sheet.body', { session: REFS, of: { ref: readme.sha256 } })).toMatchObject({ keeper: KEEPER, keeperGen: 1, fellBack: true });
+    expect(await t.service.current(REFS)).toEqual({ keeper: KEEPER, keeperGen: 1, fellBack: true });
+  });
+});
+
 // The question sheet's C6.3 (§Q2): what admits a write or a body is a read that verified the record now, never the
 // model an earlier read verified
 describe('a read that cannot verify the record now', () => {
@@ -582,7 +621,7 @@ describe('a read that cannot verify the record now', () => {
     expect(await cardsPage(t.service, REFS, 0)).toMatchObject({ fresh: false, unreadable: false, page: { exists: true, seq: model!.seq } });
     expect(await handlers.remote('sheet.cards', { session: REFS })).toMatchObject({ fresh: false, page: { exists: true } });
     const r = { asked: 0 };
-    await expect(cardsBody({ readVerified: (s) => t.service.readVerified(s), body: async () => ((r.asked += 1), { kind: 'gone' as const }), resolve: () => null }, REFS, model!.open[0]!.references[0]!.sha256)).rejects.toThrow(/being written/);
+    await expect(cardsBody({ verifiedBody: (s, of, admits) => t.service.verifiedBody(s, of, (m) => ((r.asked += 1), admits?.(m) ?? true)), resolve: () => null }, REFS, model!.open[0]!.references[0]!.sha256)).rejects.toThrow(/being written/);
     expect(r.asked).toBe(0);
     expect(t.inbox(REFS), 'the door was not run').toEqual([]);
     moving = false;

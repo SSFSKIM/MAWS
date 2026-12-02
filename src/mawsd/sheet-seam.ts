@@ -24,7 +24,7 @@ export function sheetSeam(root: () => SpineRoot | null): SheetBindingSource {
     },
     record: (session) => {
       const resolved = root()?.sheet?.resolve(session) ?? null;
-      return resolved === null ? null : { storage: resolved.storage, keeper: resolved.keeper, keeperGen: resolved.keeperGen };
+      return resolved === null ? null : { storage: resolved.storage, keeper: resolved.keeper, keeperGen: resolved.keeperGen, ...(resolved.fellBack === true ? { fellBack: true as const } : {}), ...(resolved.unreadable === true ? { unreadable: true as const } : {}) };
     },
   };
 }

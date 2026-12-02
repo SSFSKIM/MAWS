@@ -34,17 +34,22 @@
 // is kept for a later announcement that names it alone (a removal). Each page names the keeper and generation of the
 // record it was read from; a cut is read under one pair (a page under another starts it over), judged on the newer of it
 // and the record's now, and a page that names none is a failed read. What is queued carries that pair to its take.
+//
+// M4's fix round: a cut rests on its own provenance (the pair, and whether the record fell back). Read whole, it is
+// checked against the record as the disk holds it (`verifiedSheet`): one the record moved past since is not queued, and
+// is worked out again; at its take it goes only where the step judges that same provenance. A cut names no successor
+// (an outcome's `notDelivered` keeps its disposition without the id): the phone draws none.
 import { randomBytes } from 'node:crypto';
 import type { SheetCardsBody } from '@shared/sheet/cards';
 import type { SheetViewPage } from '@shared/sheet/view';
 import type { SessionRanks } from './authorize';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
-import { Deferral } from './sheet-handover';
-import { keptOfAnswer, NO_SESSION, prepareSheetStanding, type SheetKept, type SheetStanding, type SheetVerdict } from './sheet-standing';
+import { Deferral, successorsAsSeen } from './sheet-handover';
+import { keptOfAnswer, NO_SESSION, prepareSheetStanding, sameKept, type SheetKept, type SheetStanding, type SheetVerdict } from './sheet-standing';
 import type { RecordSource } from './sources';
 import type { CardsParts, SessionSubscription } from './subscriptions';
-import { SheetUnavailable, type SheetBindingSource } from './targets';
+import { SheetUnavailable, verifiedSheet, type SheetBindingSource } from './targets';
 
 export type SheetCardsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -100,6 +105,8 @@ type Part = {
   closed: boolean;
 };
 
+/** M4's fix round: a page as the phone is given it: no successor named (the step that admits none). */
+const withoutSuccessors = <T>(value: T): T => successorsAsSeen(() => ({ is: 'lost' }), value);
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isCount = (value: unknown, min: number): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
 /** A `sheet.cards` answer as the part reads it; C8: one that names no keeper is none. */
@@ -196,7 +203,8 @@ export class SheetCards implements CardsParts {
   #stands(part: Part): () => boolean {
     return () => {
       const standing = part.standing;
-      const stands = standing !== null && this.#admits(part, standing(part.session, 'own', part.kept));
+      const verdict = standing?.(part.session, 'own', part.kept);
+      const stands = verdict !== undefined && this.#admits(part, verdict) && verdict.is === 'holds' && part.kept !== undefined && sameKept(verdict, part.kept);
       if (stands) part.given = true;
       return stands;
     };
@@ -403,7 +411,8 @@ export class SheetCards implements CardsParts {
       // C8: a page read under a keeper the step does not admit (the record's moved past what the inventory held) is not
       // kept, and worked out again later, by when the subscription's own re-check has judged the keeper change; a page of
       // the record under another keeper than the cut's is another cut
-      if (!this.#admits(part, standing(part.session, 'own', answer.kept))) return 'deferred';
+      const judged = standing(part.session, 'own', answer.kept);
+      if (!this.#admits(part, judged) || judged.is !== 'holds' || !sameKept(judged, answer.kept)) return 'deferred';
       const read = answer.page;
       if (read.cut !== cut || kept === null || kept.keeper !== answer.kept.keeper || kept.keeperGen !== answer.kept.keeperGen) {
         kept = answer.kept;
@@ -423,7 +432,18 @@ export class SheetCards implements CardsParts {
         got.set(read.page, { page: read, unreadable: answer.unreadable });
         fresh &&= answer.fresh;
       } else restarts += 1; // a page that adds nothing
-      if (got.size === read.pages) return { bodies: [...got.keys()].sort((a, b) => a - b).map((n) => ({ sheet: { state: 'page' as const, ...got.get(n)!, fresh } })), kept: kept! };
+      if (got.size === read.pages) {
+        // M4's fix round: the cut, as the record still is on the disk; else worked out again
+        try {
+          if (!sameKept(await verifiedSheet(part.session, dispatch), kept!)) return 'deferred';
+        } catch (error) {
+          if (!(error instanceof SheetUnavailable)) throw error;
+          this.#ctx.log(`endpoint: a cards subscription's sheet was not verified: ${error.message}`);
+          return 'failed';
+        }
+        if (part.closed) return 'judge';
+        return { bodies: [...got.keys()].sort((a, b) => a - b).map((n) => ({ sheet: { state: 'page' as const, ...withoutSuccessors(got.get(n)!), fresh } })), kept: kept! };
+      }
       page = 0;
       while (got.has(page)) page += 1;
     }

@@ -131,7 +131,8 @@ const outcome = <Q extends z.ZodType, A extends z.core.$ZodLooseShape>(snapshot:
     // The question sheet's C8 (§T1): held at a keeper change until its delivery before it is settled (the generation of
     // that change), and marked not delivered by the fallback, with `sent` where a subagent had been its recipient
     seam: Int1.optional(),
-    notDelivered: z.looseObject({ at: Time, successor: z.string().min(1), sent: z.literal(true).optional() }).optional(),
+    // M4's fix round: `successor` is left out where a remote caller's standing does not admit the successor's sheet
+    notDelivered: z.looseObject({ at: Time, successor: z.string().min(1).optional(), sent: z.literal(true).optional() }).optional(),
   };
   return z.discriminatedUnion('kind', [
     z.looseObject({ ...base, kind: z.literal('answer'), images: z.array(Upload), textFile: z.string().regex(TEXT_FILE).optional(), ...answer }),
@@ -357,7 +358,9 @@ export type SheetJudged = z.infer<typeof SheetJudgedSchema>;
  * C8 (N21, §T7): what an answer the endpoint hands a remote caller (a view, a lookup, a body, a card's page) says of the
  * record it read: its keeper and generation, both or neither; the endpoint hands over none that names neither.
  */
-export const SheetKeptShape = { keeper: SheetSessionIdSchema.optional(), keeperGen: Int0.optional() };
+export const SheetKeptShape = { keeper: SheetSessionIdSchema.optional(), keeperGen: Int0.optional(), fellBack: z.literal(true).optional() /* M4's fix round: the record fell back */ };
+/** C8 (M4's fix round): a record's provenance as `sheet.session` verified it on the disk at an answer's hand-over. */
+export const SheetProvenanceSchema = z.strictObject({ keeper: SheetSessionIdSchema, keeperGen: Int0, fellBack: z.literal(true).optional() });
 
 export const SheetImageTypeSchema = z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 export type SheetImageType = z.infer<typeof SheetImageTypeSchema>;

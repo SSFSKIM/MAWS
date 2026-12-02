@@ -293,12 +293,19 @@ export class SheetTally {
   /**
    * `listing` was withdrawn: what the sheets held of it is zero at the hub, and nothing of them is in flight there. Their
    * counted ids stay (listed again, it restates its number without a push); a stamp goes where the hub held a part, since
-   * the hub holds that observation nowhere now.
+   * the hub holds that observation nowhere now. The question sheet's C8 (M4, the fix round's finding 6): the ids a frame
+   * in flight there carried were pushed, so they are counted with the frames dropped: a sheet that moves to another
+   * listing (a keeper change) does not push the same question there again.
    */
   withdrawn(listing: string): void {
     let moved = false;
     for (const hold of this.#sheets.values()) {
+      const pushed = hold.flights.filter((flight) => flight.on === listing).flatMap((flight) => flight.ids);
       hold.flights = hold.flights.filter((flight) => flight.on !== listing);
+      if (pushed.some((id) => !(hold.kept?.ids.includes(id) ?? false))) {
+        hold.kept = { ...(hold.kept ?? { listing: null, told: 0, sum: 0, stamp: null }), ids: union(hold.kept?.ids ?? [], pushed) };
+        moved = true;
+      }
       if (hold.kept?.listing !== listing || (hold.kept.told === 0 && hold.kept.sum === 0)) continue;
       hold.kept = { ...hold.kept, told: 0, sum: 0, stamp: hold.kept.told > 0 ? null : hold.kept.stamp };
       moved = true;

@@ -87,6 +87,8 @@
 // and the record's now, and sent once more with that pair, as an operation of its own (`movedOpId`: the ledger answers a
 // known id with what it kept), never again with the old one and never a third time; a caller who does not stand on the
 // keeper then hears what a caller who lost its standing hears. No caller is told `moved`: its outcome says `busy`.
+// M4's fix round: the outcome told is judged on the latest keeper the door named (a second `moved` included), and names
+// a successor only as `successorsAsSeen` lets it.
 //
 // Each action in flight holds `mawsd` (`hold('op')`) until its result is recorded: lane B's and the endpoint's until
 // their answer, lane A's until sminos's result or its channel's close (sminos keeps its result, and a reconnecting device
@@ -108,6 +110,7 @@ import type { Rl10, RpcResult } from './rl10/link';
 import { readSendUploads } from './send-uploads';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
+import { successorsAsSeen } from './sheet-handover';
 import { classFloor, prepareSheetStanding, refusedAs, type SheetKept, type SheetStanding, type SheetStandingContext, type SheetVerdict } from './sheet-standing';
 import { SheetUnavailable } from './targets';
 
@@ -459,7 +462,8 @@ export class Actions {
           const moved = judged === undefined ? null : movedOf(outcome);
           if (judged !== undefined && moved !== null) {
             const again = await this.#putMoved(channel, action.opId, sheet, outcome, judged, moved, dispatch, (pair) => dispatch('machine', 'machine.op', { ...op, opId: movedOpId(op.opId), input: { ...opened, judged: pair } }).catch(unanswered));
-            if (again !== null) await this.#sheetDone(channel, action.opId, sheet, withoutMoved(again.outcome), dispatch, again.kept);
+            // M4's fix round: a second `moved` is the latest evidence of the keeper, judged as any (never a third send)
+            if (again !== null) await this.#sheetDone(channel, action.opId, sheet, withoutMoved(again.outcome), dispatch, movedOf(again.outcome) ?? again.kept);
           } else await this.#sheetDone(channel, action.opId, sheet, outcome, dispatch);
         } else {
           const told = onArtifact ? (await this.#sessionSafe(who.member, action.action, outcome, dispatch))() : outcome;
@@ -609,7 +613,7 @@ export class Actions {
       }
       const verdict = standing(session, classFloor(channel.clientClass, 'view'), kept);
       if (verdict.is === 'moved') continue;
-      return send(verdict.is === 'holds' ? outcome : unknown(refusedAs(channel.clientClass, verdict)));
+      return send(verdict.is === 'holds' ? successorsAsSeen(standing, outcome) : unknown(refusedAs(channel.clientClass, verdict)));
     }
     send(unknown('unavailable'));
   }

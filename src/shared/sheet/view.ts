@@ -72,6 +72,9 @@ export type SheetViewItem =
       asker: SheetAsker;
       askedAt: string;
       multiSelect: boolean;
+      // the question sheet's C8 (H17): what the move made of the outcome, which a stub keeps (never the successor's id)
+      seam?: number;
+      notDelivered?: { at: string; sent?: true };
     };
 type OpenStub = Extract<SheetViewItem, { part: 'stub'; of: 'open' }>;
 type PendingStub = Extract<SheetViewItem, { part: 'stub'; of: 'pending' }>;
@@ -120,6 +123,16 @@ function stubOf(item: Extract<SheetViewItem, { part: 'open' | 'pending' }>): Ope
     asker: stubAsker(o.question.asker),
     askedAt: o.question.askedAt,
     multiSelect: o.question.multiSelect,
+    ...dispositionOf(o),
+  };
+}
+
+// C8 (H17): an outcome's disposition as its stub keeps it: held at a keeper change, or not delivered (whether a subagent
+// had been its recipient), and nothing of the session the conversation moved on to
+function dispositionOf(o: { seam?: number; notDelivered?: { at: string; sent?: boolean } }): { seam?: number; notDelivered?: { at: string; sent?: true } } {
+  return {
+    ...(o.seam === undefined ? {} : { seam: o.seam }),
+    ...(o.notDelivered === undefined ? {} : { notDelivered: { at: o.notDelivered.at, ...(o.notDelivered.sent === true ? { sent: true as const } : {}) } }),
   };
 }
 
@@ -249,6 +262,7 @@ function stubOutcome(stub: PendingStub): SheetOutcome {
     taken: stub.taken,
     acrossStop: stub.acrossStop,
     question: { multiSelect: stub.multiSelect, askedAt: stub.askedAt, asker: stub.asker, question: '', ...(stub.header === undefined ? {} : { header: stub.header }), options: [] },
+    ...dispositionOf(stub),
   };
   return stub.kind === 'answer' ? { ...base, kind: 'answer', images: [], picks: [], text: '', places: [] } : { ...base, kind: 'dismiss' };
 }
@@ -319,6 +333,9 @@ export const SheetViewItemSchema = z.union([
     recipient: z.union([z.literal('main'), z.strictObject({ agentId: AgentId })]),
     taken: z.boolean(),
     acrossStop: z.boolean(),
+    // C8 (H17): the outcome's disposition, kept by its stub; the successor's id is never in it
+    seam: z.number().int().min(1).optional(),
+    notDelivered: z.strictObject({ at: Time, sent: z.literal(true).optional() }).optional(),
   }),
 ]);
 

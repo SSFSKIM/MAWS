@@ -259,7 +259,7 @@ export async function sheetWorld(
   // C8: the record as the service resolves it, held back where the suite holds it, for `sheet.session` as for the step
   index.recordOf = (session) => {
     const resolved = service.resolve(session);
-    return resolved === null ? null : { storage: resolved.storage, keeper: resolved.keeper, keeperGen: resolved.keeperGen };
+    return resolved === null ? null : { storage: resolved.storage, keeper: resolved.keeper, keeperGen: resolved.keeperGen, ...(resolved.fellBack === true ? { fellBack: true as const } : {}), ...(resolved.unreadable === true ? { unreadable: true as const } : {}) };
   };
   const resolving = (session: string): ReturnType<SheetService['resolve']> => {
     if (index.held?.has(session) !== true) return service.resolve(session);

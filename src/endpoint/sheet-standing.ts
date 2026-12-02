@@ -26,6 +26,12 @@
 // put's `moved`) passes it as `answered`, and the step judges the newer of the two (by generation): an answer read under
 // a later keeper than the inventory knows yet is judged on that keeper, and one read under an earlier keeper on the
 // keeper now; two that name one generation and differ are `moved`, judged again once and then `unavailable`.
+//
+// M4's fix round: a pair is a record's provenance (`fellBack` too: a fallback moves no pair, but changes what each
+// outcome says). A record that cannot be read names no keeper: its session's verdict is `unavailable` (unread), so
+// nothing of it is handed over on the storage session's standing. The step judges standing only; a path that hands over
+// an answer's content hands it only where the verdict's provenance is the answer's own (`sameKept`), and reads again or
+// withholds it otherwise, an answer read before the record moved among them.
 import type { DeviceClass } from 'org-protocol';
 import type { SessionRank } from '@shared/ipc/grades';
 import type { SessionRanks } from './authorize';
@@ -36,7 +42,12 @@ import { askSheetSession, sheetPlacement, SheetUnavailable, type SheetBindingSou
 /** What a sheet path is judged at: a session rank, or (C6.3's V1, the phone's class) ownership of the session. */
 export type SheetFloor = SessionRank | 'own';
 /** C8: a record's keeper and its generation, as a verdict judged them or an answer read them. */
-export type SheetKept = { keeper: string; keeperGen: number };
+export type SheetKept = { keeper: string; keeperGen: number; fellBack?: true };
+
+/** M4's fix round: two provenances of one record are one: the keeper, the generation and whether it fell back. */
+export const sameKept = (a: SheetKept, b: SheetKept): boolean => a.keeper === b.keeper && a.keeperGen === b.keeperGen && (a.fellBack === true) === (b.fellBack === true);
+/** M4's fix round: a provenance as a verdict or an answer carries it, `fellBack` only where it is. */
+export const keptPair = (kept: SheetKept): SheetKept => ({ keeper: kept.keeper, keeperGen: kept.keeperGen, ...(kept.fellBack === true ? { fellBack: true as const } : {}) });
 /**
  * `unavailable` with `unread`: the bindings were ready and this session's own binding read (or its record's, C8) failed
  * (C6.3, V1). C8: a verdict that holds names the keeper and generation it judged.
@@ -48,16 +59,18 @@ export type SheetStanding = (session: string, floor: SheetFloor, answered?: Shee
 /** C8: the pair a remote answer names (both, or none: null), as the endpoint reads it from the machine. */
 export function keptOfAnswer(value: unknown): SheetKept | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { keeper, keeperGen } = value as { keeper?: unknown; keeperGen?: unknown };
-  return typeof keeper === 'string' && keeper !== '' && typeof keeperGen === 'number' && Number.isSafeInteger(keeperGen) && keeperGen >= 0 ? { keeper, keeperGen } : null;
+  const { keeper, keeperGen, fellBack } = value as { keeper?: unknown; keeperGen?: unknown; fellBack?: unknown };
+  if (typeof keeper !== 'string' || keeper === '' || typeof keeperGen !== 'number' || !Number.isSafeInteger(keeperGen) || keeperGen < 0) return null;
+  return { keeper, keeperGen, ...(fellBack === true ? { fellBack: true as const } : {}) };
 }
 
 /** C8: a remote answer less the pair it names, as the caller is handed it (the pair is the endpoint's, never the caller's). */
 export function withoutKept(value: unknown): unknown {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
-  const { keeper: _keeper, keeperGen: _keeperGen, ...rest } = value as Record<string, unknown>;
+  const { keeper: _keeper, keeperGen: _keeperGen, fellBack: _fellBack, ...rest } = value as Record<string, unknown>;
   void _keeper;
   void _keeperGen;
+  void _fellBack;
   return rest;
 }
 export type SheetStandingContext = { ranks(member: string): Promise<SessionRanks>; dispatch: EndpointServices['dispatch']; bindings: SheetBindingSource; records: Pick<RecordSource, 'record'> };
@@ -112,7 +125,8 @@ export function standingOver(ranks: SessionRanks, ctx: Pick<SheetStandingContext
     let indexed: SheetIndexed;
     try {
       const record: SheetRecordOf | null = ctx.bindings.record?.(session) ?? null;
-      const held: SheetKept = record === null ? { keeper: session, keeperGen: 0 } : { keeper: record.keeper, keeperGen: record.keeperGen };
+      if (record?.unreadable === true) return UNREAD; // M4's fix round: nothing names its keeper
+      const held: SheetKept = record === null ? { keeper: session, keeperGen: 0 } : keptPair(record);
       if (answered === undefined || answered.keeperGen < held.keeperGen) kept = held;
       else if (answered.keeperGen > held.keeperGen) kept = answered;
       else if (answered.keeper === held.keeper) kept = held;
@@ -124,7 +138,7 @@ export function standingOver(ranks: SessionRanks, ctx: Pick<SheetStandingContext
     const placement = sheetPlacement(kept.keeper, indexed, ctx.records);
     if (placement === null || !(floor === 'own' ? ranks.owns?.(placement) === true : ranks.holds(placement, floor))) return { is: 'lost' };
     const { target } = placement;
-    return target.lane === 'A' ? { is: 'holds', lane: 'A', ...kept } : { is: 'holds', lane: 'B', appSessionId: target.appSessionId, ...kept };
+    return target.lane === 'A' ? { is: 'holds', lane: 'A', ...keptPair(kept) } : { is: 'holds', lane: 'B', appSessionId: target.appSessionId, ...keptPair(kept) };
   };
 }
 

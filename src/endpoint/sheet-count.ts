@@ -34,7 +34,10 @@
 // still told by its storage session (the tally's confirmed history is keyed by it and its question ids), and placed by
 // its record's keeper (`SheetBindingSource.record`, read in the same step as the binding): a moved conversation's sheet
 // is listed under the session that keeps it. A keeper change is a move between listings, which the tally tells by its
-// legs; nothing in it reads as fresh, so no push is sent for it.
+// legs; nothing in it reads as fresh, so no push is sent for it. A keeper that places nowhere yet (sminos has not
+// restated it: an adoption heard before the keeper's record) is a placement still to come, not a listing gone: the sheet
+// stays told under the listing it holds until the keeper places, so the count does not depend on which of the two is
+// heard first (the fix round's finding 6). A sheet that holds no listing yet is placed nowhere as before.
 import type { Notifier } from './notify';
 import { Deferral } from './sheet-handover';
 import type { RecordSource, SessionTarget } from './sources';
@@ -78,8 +81,11 @@ export type SheetCountContext = {
   recheckRetryMs?: readonly number[];
 };
 
-/** Where a sheet is told now: a listing id, null (it places nowhere), or not now (its binding cannot be read); C8: placed by its keeper. */
-type Place = { listing: string | null; app: string | null; keeper: string } | 'not-now';
+/**
+ * Where a sheet is told now: a listing id, null (it places nowhere), or not now (its binding cannot be read); C8: placed by
+ * its keeper, and `pending` where that keeper places nowhere yet and the sheet stays at the listing it holds.
+ */
+type Place = { listing: string | null; app: string | null; keeper: string; pending?: true } | 'not-now';
 
 export class SheetCount {
   readonly #ctx: SheetCountContext;
@@ -93,6 +99,8 @@ export class SheetCount {
   readonly #unjoined = new Map<string, string>();
   /** C8: each sheet's keeper when last placed, where it is another session than the sheet's own. */
   readonly #keepers = new Map<string, string>();
+  /** C8 (the fix round's finding 6): the sheets held at their listing while their keeper places nowhere yet. */
+  readonly #pending = new Set<string>();
   readonly #deferral: Deferral;
   readonly #offs: Array<() => void> = [];
   #running = false;
@@ -125,6 +133,7 @@ export class SheetCount {
     this.#nowhere.clear();
     this.#unjoined.clear();
     this.#keepers.clear();
+    this.#pending.clear();
   }
 
   /** The machine's events: a sheet announced (`sheet.changed`), or a hint that a binding moved (`session.changed`, `session.removed`). */
@@ -158,7 +167,7 @@ export class SheetCount {
 
   /** A sheet read now: placed, its hold let go where it must be, and given to the notifier; or deferred. */
   #take(session: string, waiting: SheetWaiting): void {
-    const place = this.#place(session);
+    const place = this.#where(session);
     if (place === 'not-now') {
       this.#notNow.add(session);
       this.#deferral.defer();
@@ -170,6 +179,14 @@ export class SheetCount {
     else this.#keepers.set(session, keeper);
     if (listing === null) this.#nowhere.add(session);
     else this.#nowhere.delete(session);
+    // C8: a sheet whose keeper places nowhere yet keeps its listing, its join and its held listing as they stand: what it
+    // holds is told there as before, and it moves once the keeper places
+    if (place.pending === true) {
+      this.#pending.add(session);
+      this.#placed.set(session, listing);
+      return this.#ctx.notifier.sheet(session, listing, waiting.ids, waiting.live, waiting.stamp);
+    }
+    this.#pending.delete(session);
     // C6.3's walk (M4): a member is joined on its sheet's account only while the sheet holds a waiting question, the one
     // thing of it every member may know (the count); a sheet read as holding nothing drops a join still to be made, and one
     // not read now (V20) leaves it as it stands
@@ -187,6 +204,7 @@ export class SheetCount {
     this.#nowhere.delete(session);
     this.#unjoined.delete(session);
     this.#keepers.delete(session);
+    this.#pending.delete(session);
     if (this.#ctx.notifier.sheetListing(session) !== null) this.#call('a held listing’s release', this.#ctx.members.releaseKept(session));
     this.#ctx.notifier.sheetGone(session);
   }
@@ -202,7 +220,7 @@ export class SheetCount {
     // C8: the record moved is a sheet's own session's, or the keeper's of a sheet stored under another
     const sheets = [target.session, ...[...this.#keepers].filter(([, keeper]) => keeper === target.session).map(([storage]) => storage)];
     const recorded = target.lane === 'A' && this.#ctx.records.record({ lane: 'A', session: target.session }) !== null;
-    const waits = sheets.some((session) => this.#unjoined.has(session) || (recorded && this.#nowhere.has(session)));
+    const waits = sheets.some((session) => this.#unjoined.has(session) || (recorded && (this.#nowhere.has(session) || this.#pending.has(session))));
     if (waits && this.#ctx.sheets.all() === null) {
       this.#ctx.log(`endpoint: a sheet's session moved while the spine is released (${target.session.slice(0, 8)}); loading the spine to place it`);
       this.#ctx.sheets.load();
@@ -228,7 +246,8 @@ export class SheetCount {
 
   /** A join still to make, placed by the resolver now: asked again under the same app session, or let go where it moved. */
   #joinAgain(session: string): void {
-    const place = this.#place(session);
+    const place = this.#where(session);
+    if (place !== 'not-now' && place.pending === true) return; // its keeper places nowhere yet: the join stands as it is
     if (place !== 'not-now' && place.app === this.#unjoined.get(session)) this.#join(session, place.app, place.keeper); // the same app session: the join asked again
     else if (place !== 'not-now' && place.app === null) this.#unjoined.delete(session); // moved elsewhere: placed again by the caller
   }
@@ -237,7 +256,7 @@ export class SheetCount {
   #placeAgain(): void {
     if (!this.#running) return;
     for (const [session, was] of [...this.#placed]) {
-      const place = this.#place(session);
+      const place = this.#where(session);
       if (place !== 'not-now' && place.listing === was) continue;
       const waiting = this.#ctx.sheets.of(session);
       if (waiting === undefined || waiting === null) continue;
@@ -274,6 +293,19 @@ export class SheetCount {
     const placed = sheetPlacement(keeper, indexed, records);
     if (placed === null) return { listing: null, app: null, keeper };
     return placed.target.lane === 'A' ? { listing: keeper, app: null, keeper } : { listing: placed.target.appSessionId, app: placed.target.appSessionId, keeper };
+  }
+
+  /**
+   * C8 (the fix round's finding 6): `#place`, save that a sheet whose keeper (another session than its own) places nowhere
+   * yet, and which holds a listing now, stays at that listing (`pending`): the keeper's record is still to come (an
+   * adoption heard before sminos restated the keeper), and dropping the sheet's part meanwhile would move the count. The
+   * seam cannot tell a keeper not restated yet from one never to be, so a sheet with no listing held is placed nowhere.
+   */
+  #where(session: string): Place {
+    const place = this.#place(session);
+    if (place === 'not-now' || place.listing !== null || place.keeper === session) return place;
+    const held = this.#placed.get(session);
+    return held === undefined || held === null ? place : { listing: held, app: null, keeper: place.keeper, pending: true };
   }
 
   /** The join of a MAWS-run member (C8: the keeper's) to `app`, remembered under the sheet until a member was there to join. */

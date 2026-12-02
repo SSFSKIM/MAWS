@@ -144,14 +144,17 @@ export interface RemoteAttentionDeps {
  * at its engine session takes it (the machine names a terminal session's item by its index's app session, which no
  * listing carries); else the wire group's app session, where a MAWS-run session is listed there or this app holds it.
  * Every other item stays in its wire group. C8 (N21): a moved conversation's item names the session that keeps its
- * record (`sessionId`), whose row takes it before the storage session's its id names.
+ * record (`sessionId`): its row, where it is listed in lane A, else the wire group's as above (the machine groups the
+ * item under the keeper's app session), and never the storage session's its id names, which no longer keeps it; until
+ * then it is held back, as any item no row places, under the key its id gives.
  */
 export function rowOfItem(item: AttentionItem, group: string, placed: { laneOf(session: string): 'A' | 'B' | null; holds(app: string): boolean }): string | null {
   const question = questionOfItem(item.id);
   if (question === null) return group;
   const keeper = typeof item.sessionId === 'string' && isSheetSession(item.sessionId) ? item.sessionId : question.session;
-  if (keeper !== question.session && placed.laneOf(keeper) === 'A') return keeper;
-  if (placed.laneOf(question.session) === 'A') return question.session;
+  if (keeper !== question.session) {
+    if (placed.laneOf(keeper) === 'A') return keeper;
+  } else if (placed.laneOf(question.session) === 'A') return question.session;
   if (placed.laneOf(group) === 'B' || placed.holds(group)) return group;
   return null;
 }

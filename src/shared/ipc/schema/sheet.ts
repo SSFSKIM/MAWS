@@ -39,6 +39,7 @@ import {
   SheetKeptShape,
   SheetLineSchema,
   SheetModelSchema,
+  SheetProvenanceSchema,
   SheetPutResultSchema,
   SheetSessionIdSchema,
   SheetSummarySchema,
@@ -76,8 +77,10 @@ export const commands = {
   'sheet.view': { input: z.strictObject({ ...session, page: z.number().int().min(0).optional() }), output: SheetViewPageSchema.extend(SheetKeptShape), owner: 'machine' },
   'sheet.lookup': { input: z.strictObject({ ...session, keys: SheetLookupKeysSchema.optional(), ids: SheetLookupIdsSchema.optional() }), output: SheetLookupSchema.extend(SheetKeptShape), owner: 'machine' },
   'sheet.session': {
-    input: z.strictObject({ session: SheetSessionIdSchema.optional() }),
-    output: z.strictObject({ placement: z.strictObject({ appSessionId: AppSessionIdSchema, launchedBy: z.strictObject({ member: z.string().min(1) }).optional() }).nullable(), keeper: SheetSessionIdSchema.optional() /* C8 */ }),
+    // M4's fix round: `verify`, at an answer's hand-over: `verified`, the record's provenance as the disk holds it then
+    // (null where it cannot be verified now)
+    input: z.strictObject({ session: SheetSessionIdSchema.optional(), verify: z.literal(true).optional() }),
+    output: z.strictObject({ placement: z.strictObject({ appSessionId: AppSessionIdSchema, launchedBy: z.strictObject({ member: z.string().min(1) }).optional() }).nullable(), keeper: SheetSessionIdSchema.optional() /* C8 */, verified: SheetProvenanceSchema.nullable().optional() }),
     owner: 'machine',
   },
   // C6.3 (§Q2): the phone's cut of a page, and whether the service holds the record as unreadable

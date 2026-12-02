@@ -72,7 +72,16 @@ export type SheetHeld = { complete: boolean; records: ReadonlyMap<string, string
  * record names none), and whether the session asked is that keeper or a predecessor (the storage session once another
  * keeps the record, a former keeper, or any of them on a record that fell back, which has no deliverer).
  */
-export type SheetResolved = { storage: string; keeper: string; keeperGen: number; role: 'keeper' | 'predecessor' };
+// C8 (M4's fix round): `fellBack`, the record fell back (its keeper takes no more answers); `unreadable`, the session's own
+// record cannot be read, so nothing names its keeper: its storage session stands in, and no answer is judged on it
+export type SheetResolved = { storage: string; keeper: string; keeperGen: number; role: 'keeper' | 'predecessor'; fellBack?: true; unreadable?: true };
+/**
+ * C8 (M4's fix round): the record an answer was read from, as the endpoint binds it: its keeper and generation, and whether
+ * it fell back (a fallback moves no pair, but changes what each outcome says).
+ */
+export type SheetProvenance = { keeper: string; keeperGen: number; fellBack?: true };
+/** A body with the provenance of the one verified read that gave it; `body` null: `admits` refused that record's model. */
+export type VerifiedBody = { fresh: true; model: SheetModel | null; body: SheetBody | null } | { fresh: false };
 
 export interface SheetService {
   // C8: synchronous, from the records the service holds now (a keeper change reaches it a moment after the file); null for
@@ -87,6 +96,14 @@ export interface SheetService {
   // C6.3: the model this call's own read verified; what admits a write or a body (what is drawn is `read`). `locate`, the
   // phone's page (the branch review: its cut says whether it is fresh): a verified model's door is located as `read`'s is
   readVerified(session: string, options?: { locate?: boolean }): Promise<VerifiedRead>;
+  // C8 (M4's fix round): the provenance of the record `session` has a role on as the disk holds it now (its files' stamp
+  // looked at, the record read again where it moved since the last read); null where it cannot be verified now (being
+  // written) or cannot be read (an unreadable record names no keeper)
+  current(session: string): Promise<SheetProvenance | null>;
+  // C8 (M4's fix round): a body served from one verified read of the record, with that read's model (its provenance):
+  // `admits` judged on the same model; the read made again (once) where the address came to name another record, or the
+  // record's provenance moved, while the bytes were read; `fresh: false` where it cannot be verified
+  verifiedBody(session: string, of: SheetBodyRequest, admits?: (model: SheetModel) => boolean): Promise<VerifiedBody>;
   readStatus(session: string): Promise<SheetRecordRead>; // a read as `read` makes it, with what it found (the question sheet's C5, F5)
   // C8 (N28): `judged`, the keeper and generation the endpoint judged a remote put on: the door appends it only while they
   // are the record's, and answers `moved` otherwise; a local put names none
@@ -161,8 +178,12 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     const named = session === model.session || session === model.keeper || (model.formerKeepers ?? []).includes(session);
     if (!named) return null;
     const keeper = keeperOf(model);
-    return { storage: model.session, keeper, keeperGen: model.keeperGen ?? 0, role: model.fallback === undefined && session === keeper ? 'keeper' : 'predecessor' };
+    return { storage: model.session, keeper, keeperGen: model.keeperGen ?? 0, role: model.fallback === undefined && session === keeper ? 'keeper' : 'predecessor', ...(model.fallback === undefined ? {} : { fellBack: true as const }) };
   };
+  const provenanceOf = (resolved: Pick<SheetResolved, 'keeper' | 'keeperGen' | 'fellBack'>): SheetProvenance => ({ keeper: resolved.keeper, keeperGen: resolved.keeperGen, ...(resolved.fellBack === true ? { fellBack: true as const } : {}) });
+  // Two reads of one record agree on its provenance: its keeper, its generation and whether it fell back (or neither is)
+  const sameProvenance = (a: SheetModel | null, b: SheetModel | null): boolean =>
+    a === null || b === null ? a === b : keeperOf(a) === keeperOf(b) && (a.keeperGen ?? 0) === (b.keeperGen ?? 0) && (a.fallback === undefined) === (b.fallback === undefined);
   function resolve(session: string): SheetResolved | null {
     if (!isSheetSession(session)) return null;
     let former: SheetResolved | null = null;
@@ -176,7 +197,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     if (former !== null) return former;
     const own = entries.get(session);
     if (own === undefined) return null;
-    return own.model === null ? { storage: session, keeper: session, keeperGen: 0, role: 'keeper' } : roleOf(session, own.model);
+    return own.model === null ? { storage: session, keeper: session, keeperGen: 0, role: 'keeper', unreadable: true } : roleOf(session, own.model);
   }
   // The directory a session's acts reach: its record's storage session, else its own name (a record not held yet)
   const storageOf = (session: string): string => resolve(session)?.storage ?? session;
@@ -440,6 +461,27 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     return entries.get(session)?.model ?? null;
   }
 
+  // A body of the record under `session` (its storage session), as `model` names it: an upload from the record's files
+  // alone (served only from a record, as it is taken only into one); a reference only of a question open in `model`; a
+  // text only of an outcome pending in it.
+  async function bodyFrom(session: string, model: SheetModel | null, of: SheetBodyRequest): Promise<SheetBody> {
+    const record = join(sheetRoot(home!), session);
+    if ('upload' in of) {
+      if (!(await isRecord(record))) return GONE;
+      const name = of.upload.slice('uploads/'.length);
+      return readBody(record, 'uploads', name, imageTypeOfName(name) ?? '');
+    }
+    if (model === null) return GONE;
+    if ('ref' in of) {
+      const reference = model.open.flatMap((question) => question.references).find((candidate) => candidate.sha256 === of.ref);
+      if (reference === undefined) return GONE;
+      return readBody(record, 'refs', reference.sha256, reference.kind === 'text' ? 'text' : (reference.mediaType ?? ''));
+    }
+    const file = `texts/${of.text}.txt`;
+    if (!model.pending.some((outcome) => (outcome as { textFile?: unknown }).textFile === file)) return GONE;
+    return readBody(record, 'texts', `${of.text}.txt`, 'text');
+  }
+
   return {
     resolve,
 
@@ -534,22 +576,41 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       await ready;
       if (home === null) return GONE;
       const session = storageOf(asked);
-      const record = join(sheetRoot(home), session);
-      if ('upload' in of) {
-        if (!(await isRecord(record))) return GONE; // an upload is served only from a record, as it is taken only into one
-        const name = of.upload.slice('uploads/'.length);
-        return readBody(record, 'uploads', name, imageTypeOfName(name) ?? '');
+      return bodyFrom(session, 'upload' in of ? null : await modelOf(session), of);
+    },
+
+    async current(session) {
+      if (!isSheetSession(session)) return null;
+      await ready;
+      if (home === null) return { keeper: session, keeperGen: 0 };
+      const storage = storageOf(session);
+      const entry = entries.get(storage);
+      // the files' stamp, as the poll compares it: unchanged since the entry's read, the entry is what the disk holds
+      if (entry === undefined || entry.stamp === null || entry.stamp !== (await stampOf(storage).catch(() => null))) {
+        if (!(await refresh(storage)).fresh) return null;
       }
-      const model = await modelOf(session);
-      if (model === null) return GONE;
-      if ('ref' in of) {
-        const reference = model.open.flatMap((question) => question.references).find((candidate) => candidate.sha256 === of.ref);
-        if (reference === undefined) return GONE;
-        return readBody(record, 'refs', reference.sha256, reference.kind === 'text' ? 'text' : (reference.mediaType ?? ''));
+      const now = resolve(session);
+      if (now === null) return { keeper: session, keeperGen: 0 }; // no record: the session keeps itself
+      if (now.unreadable === true) return null;
+      return provenanceOf(now);
+    },
+
+    async verifiedBody(asked, of, admits) {
+      if (!isSheetSession(asked) || !SheetBodyRequestSchema.safeParse(of).success) return { fresh: true, model: null, body: GONE };
+      await ready;
+      if (home === null) return { fresh: true, model: null, body: GONE };
+      for (let reads = 0; reads < 2; reads++) {
+        const storage = storageOf(asked);
+        const verified = await refresh(storage);
+        if (!verified.fresh) return { fresh: false };
+        const model = verified.model;
+        if (model !== null && admits !== undefined && !admits(model)) return { fresh: true, model, body: null };
+        const body = 'upload' in of || model !== null ? await bodyFrom(storage, model, of) : GONE;
+        // the bytes are the record's that read verified only while the address names that record, its provenance as read
+        const now = entries.get(storage)?.model ?? null;
+        if (storageOf(asked) === storage && sameProvenance(now, model)) return { fresh: true, model, body };
       }
-      const file = `texts/${of.text}.txt`;
-      if (!model.pending.some((outcome) => (outcome as { textFile?: unknown }).textFile === file)) return GONE;
-      return readBody(record, 'texts', `${of.text}.txt`, 'text');
+      return { fresh: false };
     },
 
     async upload(session, image) {
@@ -630,12 +691,13 @@ export function registerSheet(service: SheetService, register: Register): void {
     if (judged === undefined) return refused('A remote put names the keeper it was judged on.');
     return service.put(session, lines.map((line) => ({ ...line, by })), judged);
   });
-  // C8 (N21): a remote caller's body names the record that gave it, as the service holds it once the body is read
+  // C8 (N21; M4's fix round): a remote caller's body comes of one verified read of the record, and names that read's
+  // provenance; a record that cannot be verified now gives none (the endpoint answers `unavailable`)
   register('sheet.body', async ({ session, of }, context) => {
-    const body = await service.body(session, of);
-    if (!context.remote) return body;
-    const storage = service.resolve(session)?.storage ?? session;
-    return { ...body, ...keptOf(service, session, service.verified(storage)) };
+    if (!context.remote) return service.body(session, of);
+    const read = await service.verifiedBody(session, of);
+    if (!read.fresh) throw new Error('The sheet is being written: its body cannot be verified now.');
+    return { ...(read.body ?? GONE), ...keptOf(service, session, read.model) };
   });
   register('sheet.upload', async ({ session, mediaType, data }, context) =>
     context.remote ? { ok: false as const, why: 'This device cannot add an image to a sheet.' } : service.upload(session, { mediaType, data }),

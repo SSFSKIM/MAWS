@@ -442,7 +442,8 @@ function standIn(options: { pages?: number; credit?: number; filler?: number; su
   const record: SessionRecord = { lane: 'A', session: S, owners: ['m-1'] };
   const parts = new SheetCards({
     dispatch: async (_owner, name, input) => {
-      if (name === 'sheet.session') return ok({ placement: null });
+      // C8 (M4's fix round): a cut is verified against the record as the disk holds it, here as it was read
+      if (name === 'sheet.session') return ok({ placement: null, ...((input as { verify?: boolean } | null)?.verify === true ? { verified: { keeper: S, keeperGen: 0 } } : {}) });
       state.reads += 1;
       const n = (input as { page?: number } | null)?.page ?? 0;
       return ok({ page: page(state.cut, n), unreadable: false, fresh: !state.stale.has(n), keeper: S, keeperGen: 0 }); // C8: the pair it was read under
@@ -620,7 +621,10 @@ describe('today’s cards beside the sheet part (B16)', () => {
       f.spine.set('app-r', RUN, { appId: 'app-r' });
       f.records.set({ lane: 'B', session: RUN, owners: [org.C] }, 'app-r');
       f.host.attach(true);
-      f.spine.handle('sheet.session', (input) => ({ placement: index.get((input as { session?: string }).session ?? '') ?? null }));
+      f.spine.handle('sheet.session', (input) => {
+        const { session, verify } = input as { session?: string; verify?: boolean };
+        return { placement: index.get(session ?? '') ?? null, ...(verify === true ? { verified: { keeper: session, keeperGen: 0 } } : {}) }; // C8 (M4's fix round)
+      });
       f.spine.handle('sheet.cards', (input) => sheetCut((input as { session: string }).session));
       f.host.request('app-r', 'question', 'rq-q');
       f.host.request('app-r', 'permission', 'rq-p');

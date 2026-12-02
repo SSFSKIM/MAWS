@@ -36,13 +36,14 @@
 // The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4): a sheet is
 // judged on its record's keeper (sheet-standing.ts); a record that fell back, or holds answers not delivered, has
 // something on it for its life, as `sheet.list` keeps it; and a summary names the session the conversation moved to only
-// to a member who views that session's sheet (`movedAsSeen`), saying `moved` to any other.
+// to a member who views that session's sheet (`successorsAsSeen`), saying `moved` to any other; and (M4's fix round) a
+// queued summary is taken only while that still holds.
 import { randomBytes } from 'node:crypto';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { SessionRanks } from './authorize';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
-import { Deferral, movedAsSeen, standsAtTake, VIEWED } from './sheet-handover';
+import { Deferral, standsAtTake, successorsAsSeen, VIEWED } from './sheet-handover';
 import { NO_SESSION, prepareSheetStanding, type SheetStanding, type SheetVerdict } from './sheet-standing';
 import type { RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
@@ -73,6 +74,14 @@ type Summary = Record<string, unknown> & { session: string };
  */
 const ALL = Symbol('all');
 type Scope = typeof ALL | string | null;
+/**
+ * C8 (M4's fix round): the sessions a queued output's standing is judged on at its take: those it is of, and each
+ * successor a summary of it names (`movedTo`), told only while the member viewed that sheet.
+ */
+const named = (sessions: readonly string[], summaries: ReadonlyArray<Summary | null | undefined>): string[] => {
+  const successors = summaries.flatMap((summary) => (summary !== null && summary !== undefined && typeof summary.movedTo === 'string' ? [summary.movedTo] : []));
+  return [...new Set([...sessions, ...successors])];
+};
 type Pending = { kind: 'snapshot'; sessions: ReadonlyMap<string, Summary> } | { kind: 'change'; session: string; summary: Summary | null };
 
 type Feed = {
@@ -311,7 +320,7 @@ export class SheetFeeds {
       if (due.due === pending.summary || (due.due !== null && pending.summary !== null && same(due.due, pending.summary))) return 'kept';
       sub.clear();
       feed.pending = { kind: 'change', session: pending.session, summary: due.due };
-      sub.ev({ epoch: this.#epoch, seq: feed.seq }, { session: pending.session, summary: due.due }, due.due === null ? undefined : standsAtTake(() => feed.standing, [pending.session], VIEWED));
+      sub.ev({ epoch: this.#epoch, seq: feed.seq }, { session: pending.session, summary: due.due }, due.due === null ? undefined : standsAtTake(() => feed.standing, named([pending.session], [due.due]), VIEWED));
       return 'replaced';
     }
     // nothing is due of it now (or it cannot be judged): withdrawn as a change that no longer holds is
@@ -323,7 +332,8 @@ export class SheetFeeds {
   /** Whether the queued output still holds under the standing now. */
   #stands(feed: Feed, step: SheetStanding, pending: Pending): 'stands' | 'withdrawn' | 'moved' {
     if (pending.kind === 'change' && pending.summary === null) return 'stands'; // emptying a session tells nothing
-    const sessions = pending.kind === 'snapshot' ? [...pending.sessions.keys()] : [pending.session];
+    // M4's fix round: and every successor a queued summary names, which it was told only while its sheet was viewed
+    const sessions = pending.kind === 'snapshot' ? named([...pending.sessions.keys()], [...pending.sessions.values()]) : named([pending.session], [pending.summary]);
     let stands = true;
     for (const session of sessions) {
       const verdict = step(session, 'view');
@@ -369,7 +379,7 @@ export class SheetFeeds {
         if (!something(summary)) continue;
         const verdict = step(session, 'view');
         if (verdict.is === 'moved') return 'moved';
-        if (verdict.is === 'holds') sessions.set(session, movedAsSeen(step, summary));
+        if (verdict.is === 'holds') sessions.set(session, successorsAsSeen(step, summary));
         // a session whose own binding read failed is withheld, as one not viewed (only the readiness above may end the
         // snapshot, or a member who views nothing could tell a sheet from none), and worked out again as a change
         else if (verdict.is === 'unavailable') deferred.push(session);
@@ -381,7 +391,7 @@ export class SheetFeeds {
       feed.told = new Set(deferred); // what was announced so far is in it, but for what it withheld
       feed.full = false;
       feed.pending = { kind: 'snapshot', sessions };
-      const names = [...sessions.keys()];
+      const names = named([...sessions.keys()], [...sessions.values()]);
       sub.snap(at, { sessions: [...sessions.values()] }, SNAPSHOT, names.length === 0 ? undefined : standsAtTake(() => feed.standing, names, VIEWED));
       if (deferred.length > 0) feed.deferral.defer();
       return 'queued';
@@ -401,7 +411,7 @@ export class SheetFeeds {
       feed.told.delete(session);
       if (due.due === undefined) continue;
       feed.pending = { kind: 'change', session, summary: due.due };
-      sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, { session, summary: due.due }, due.due === null ? undefined : standsAtTake(() => feed.standing, [session], VIEWED));
+      sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, { session, summary: due.due }, due.due === null ? undefined : standsAtTake(() => feed.standing, named([session], [due.due]), VIEWED));
       return 'queued';
     }
     feed.full = false;
@@ -433,7 +443,7 @@ export class SheetFeeds {
       return { is: 'due', due: undefined };
     }
     if (verdict.is !== 'holds' || latest === null) return { is: 'due', due: held === null ? undefined : null };
-    const seen = movedAsSeen(step, latest); // C8: as this member may be told it
+    const seen = successorsAsSeen(step, latest); // C8: as this member may be told it
     if (held === null) return { is: 'due', due: something(latest) ? seen : undefined };
     if (!same(seen, held)) return { is: 'due', due: seen };
     return { is: 'due', due: feed.told.has(session) && answerable(latest) ? seen : undefined };

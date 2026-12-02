@@ -40,8 +40,10 @@
 // The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21, N28): a sheet
 // act's stored session is placed as the keeper of the record it has a role on (`sheet.session` names it), and judged so
 // at the hand-over; its outcome is told without a put's `moved`, which no caller hears.
+// M4's fix round: a put sent again after `moved` (as `movedOpId`) is recovered under the act's own id, its outcome the
+// second send's where it ended, judged on the latest keeper the door named.
 import { OP_HORIZON_S, type DeviceClass, type QueriedMessage, type QueryMessage } from 'org-protocol';
-import { ARTIFACT_TARGET, closedLedgerOf, outcomeOf, SHEET_TARGET, withoutMoved } from './actions';
+import { ARTIFACT_TARGET, closedLedgerOf, movedOf, movedOpId, outcomeOf, SHEET_TARGET, withoutMoved } from './actions';
 import type { ArtifactTarget, AuthorizeRequest, Decision, QueryBinding, Who } from './authorize';
 import { writeOutcome } from './bytes';
 import type { RemoteChannel } from './channels';
@@ -49,9 +51,10 @@ import type { EndpointActions } from './endpoint-actions';
 import type { QueryAnswer, Rl10 } from './rl10/link';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
-import { classFloor, judgedOnce, prepareSheetStanding, refusedAs, UNREAD, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { successorsAsSeen } from './sheet-handover';
+import { classFloor, judgedOnce, prepareSheetStanding, refusedAs, UNREAD, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { SessionTarget } from './sources';
-import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed, type Spawner } from './targets';
+import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, SheetUnavailable, verifiedSheet, type SheetIndexed, type Spawner } from './targets';
 
 export type QueriesContext = {
   authorize(request: AuthorizeRequest, who: Who, now: number): Promise<Decision>;
@@ -84,7 +87,8 @@ export type QueriesContext = {
  * An executor's answer, as read here: its state, the op's outcome, and the binding it stored (absent: none). `sheet`: the
  * engine session a sheet act's stored target names.
  */
-type Answer = { state: string; outcome?: unknown; binding: { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget; sheet?: string; name: string } | null | 'unplaceable' | 'class' };
+// C8 (M4's fix round): `kept`, a sheet put's latest evidence of the record's keeper (the door's `moved`), judged as an answer's
+type Answer = { state: string; outcome?: unknown; binding: { member: string; target: SessionTarget | null; launchedBy?: Spawner; artifact?: ArtifactTarget; sheet?: string; kept?: SheetKept; name: string } | null | 'unplaceable' | 'class' };
 /** A reply, or (a sheet act's) the step that makes it as it is sent, which may hand back a later step. */
 type Reply = QueriedMessage | (() => QueriedMessage | Promise<Reply>);
 
@@ -150,9 +154,10 @@ export class Queries {
     }
     if (!decision.ok) return artifact !== undefined && decision.reason === 'unavailable' ? queried({ state: 'unavailable' }) : queried({ state: 'refused', reason: decision.reason });
     if (outcome === null) return queried({ state: 'unavailable' });
-    const reply = queried({ state: answer.state as QueriedMessage['state'], ...(outcome === undefined ? {} : { outcome: writeOutcome(channel, outcome) }) });
-    const { sheet } = answer.binding;
-    return sheet === undefined ? reply : this.#sheetReply(channel, sheet, reply, queried);
+    const { sheet, kept } = answer.binding;
+    const reply = (shown: unknown) => queried({ state: answer.state as QueriedMessage['state'], ...(shown === undefined ? {} : { outcome: writeOutcome(channel, shown) }) });
+    // C8 (M4's fix round): a sheet act's outcome names a successor only as the asker may see it, at the step it goes
+    return sheet === undefined ? reply(outcome) : this.#sheetReply(channel, sheet, kept, (step) => reply(successorsAsSeen(step, outcome)), queried);
   }
 
   /**
@@ -161,7 +166,7 @@ export class Queries {
    * `sheet.session`), `refused {reason: 'grade'}` with no outcome once they don't, `unavailable` while the bindings
    * cannot be read.
    */
-  async #sheetReply(channel: RemoteChannel, session: string, reply: QueriedMessage, queried: (fields: Omit<QueriedMessage, 't' | 'opId'>) => QueriedMessage): Promise<Reply> {
+  async #sheetReply(channel: RemoteChannel, session: string, kept: SheetKept | undefined, reply: (step: SheetStanding) => QueriedMessage, queried: (fields: Omit<QueriedMessage, 't' | 'opId'>) => QueriedMessage): Promise<Reply> {
     const unavailable = () => queried({ state: 'unavailable' });
     const { ranks, records } = this.ctx;
     if (ranks === undefined || records === undefined) return unavailable();
@@ -175,9 +180,9 @@ export class Queries {
       return unavailable();
     }
     const judge = (step: SheetStanding): QueriedMessage | null => {
-      const verdict = step(session, classFloor(channel.clientClass, 'view'));
+      const verdict = step(session, classFloor(channel.clientClass, 'view'), kept);
       if (verdict.is === 'moved') return null;
-      if (verdict.is === 'holds') return reply;
+      if (verdict.is === 'holds') return reply(step);
       const word = refusedAs(channel.clientClass, verdict);
       return word === 'unavailable' ? unavailable() : queried({ state: 'refused', reason: word });
     };
@@ -229,26 +234,50 @@ export class Queries {
       const sheet = value.target.slice(SHEET_TARGET.length);
       const records = this.ctx.records;
       if (records === undefined) return { state: value.state as string, binding: 'unplaceable' };
-      // C8: told without a put's `moved`; placed as the keeper of the record the session has a role on
-      const told = value.state === 'done' ? { outcome: withoutMoved(outcomeOf(value.outcome)) } : {};
+      // C8: told without a put's `moved`; placed as the keeper of the record the session has a role on. M4's fix round: a
+      // put the door answered `moved` was sent again as an operation of its own (`movedOpId`), whose fate is the act's:
+      // read without a tombstone (it may still be on its way), its outcome told where it ended, and the keeper judged
+      // the newer of the latest the door named and the record's as the disk holds it, through authorization's placement
+      // and the step alike
+      let state = value.state as string;
+      let outcome = value.state === 'done' ? outcomeOf(value.outcome) : undefined;
+      let kept = outcome === undefined ? null : movedOf(outcome);
+      if (kept !== null) {
+        const again = await dispatch('machine', 'machine.opQuery', { opId: movedOpId(opId), opCreated, tombstoneIfAbsent: false }).catch(() => null);
+        const second = again?.ok === true && isObject(again.value) && isText(again.value.state) ? again.value : null;
+        if (second?.state === 'done') {
+          outcome = outcomeOf(second.outcome);
+          kept = movedOf(outcome) ?? kept;
+        } else if (second?.state === 'in-progress') {
+          state = 'in-progress';
+          outcome = undefined;
+        }
+      }
+      const told = outcome === undefined ? {} : { outcome: withoutMoved(outcome) };
+      const evidence = kept === null ? {} : { kept };
       let indexed: SheetIndexed;
       let keeper: string;
       try {
-        ({ indexed, keeper } = await askSheetSession(sheet, dispatch));
+        let placed = sheet;
+        if (kept !== null) {
+          const now = await verifiedSheet(sheet, dispatch);
+          placed = now.keeperGen > kept.keeperGen ? now.keeper : kept.keeper;
+        }
+        ({ indexed, keeper } = await askSheetSession(placed, dispatch));
       } catch (error) {
         if (!(error instanceof SheetUnavailable)) throw error;
         this.ctx.log(`endpoint: a sheet act's query not placed: ${error.message}`);
         // C6.3 (V1): to the class, the named session's own failure (the spine's mark, in this one request) is a session
         // whose ownership could not be established (`refusedAs`): handed to authorization as one placed nowhere, so
         // `class`, after the placement's read made as for one (its answer not used), so it costs what an absent id's does
-        if (!(phone && error.named && refusedAs(asker.clientClass, UNREAD) === 'class')) return { state: value.state as string, binding: 'unplaceable' };
+        if (!(phone && error.named && refusedAs(asker.clientClass, UNREAD) === 'class')) return { state, binding: 'unplaceable' };
         sheetPlacement(sheet, null, records);
-        return { state: value.state as string, ...told, binding: { member: value.member, target: null, sheet, name: value.name } };
+        return { state, ...told, binding: { member: value.member, target: null, sheet, ...evidence, name: value.name } };
       }
       const placed = sheetPlacement(keeper, indexed, records);
-      if (phone) return { state: value.state as string, ...told, binding: { member: value.member, target: placed?.target ?? null, ...(placed?.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
-      if (placed === null) return { state: value.state as string, binding: null };
-      return { state: value.state as string, ...told, binding: { member: value.member, target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, name: value.name } };
+      if (phone) return { state, ...told, binding: { member: value.member, target: placed?.target ?? null, ...(placed?.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, ...evidence, name: value.name } };
+      if (placed === null) return { state, binding: null };
+      return { state, ...told, binding: { member: value.member, target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }), sheet, ...evidence, name: value.name } };
     }
     // P5 O7 M5a: an artifact act's target, re-placed by authorization through the `artifact` rule.
     if (owner !== 'pty-host' && isText(value.target) && value.target.startsWith(ARTIFACT_TARGET)) {

@@ -69,6 +69,9 @@ export const DOOR_NOT_STARTED = 'The sminos command could not be started.';
 
 const firstLine = (text: string): string => text.split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
 
+/** Why a put was not appended to a record that fell back (exit 5), naming nobody. */
+export const FELL_BACK = 'This sheet’s conversation moved on to another session; its sheet takes no more answers.';
+
 /** Why a put the endpoint judged was not appended: another session keeps the record now (exit 6). */
 export const DOOR_MOVED = 'Another session keeps this sheet now; nothing was appended.';
 
@@ -89,8 +92,10 @@ export async function putLines(cli: SminosCli, session: string, lines: readonly 
       return { ok: false, why: 'refused', message: firstLine(run.stderr) || 'The sminos command refused the lines; nothing was appended.' };
     case 3:
       return { ok: false, why: 'no-sheet', message: 'This session has no question sheet on this Mac.' };
-    case 5: // C8: the record fell back; the door's sentence names the session the conversation moved on to
-      return { ok: false, why: 'refused', message: firstLine(run.stderr) || 'This sheet’s conversation moved on to another session; its sheet takes no more answers.' };
+    case 5: // C8: the record fell back; the door's sentence names the session the conversation moved on to, which a remote
+      // put (one that names a keeper) is not told in it (M4's fix round: a successor is named only to a caller who views
+      // its sheet, and this sentence is the record's alone): it hears the disposition
+      return { ok: false, why: 'refused', message: (judged === undefined ? firstLine(run.stderr) : '') || FELL_BACK };
     case 6: // C8: only a put that named a keeper is answered so
       return judged === undefined ? FAILED : movedOf(run.stdout, session);
     case 75:

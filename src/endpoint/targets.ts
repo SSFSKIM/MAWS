@@ -195,7 +195,9 @@ async function recordTarget(input: unknown, action: Action | undefined, placing:
 /** The index's binding of an engine session id: the app session whose record names it now and that record's spawner; null: no record names it. */
 export type SheetIndexed = { appSessionId: string; launchedBy?: Spawner } | null;
 /** C8 (§T7): the record a session has a role on: its storage session, its keeper and the keeper's generation (0: it names none). */
-export type SheetRecordOf = { storage: string; keeper: string; keeperGen: number };
+// M4's fix round: `fellBack`, the record fell back; `unreadable`, the session's own record cannot be read, so nothing names
+// its keeper and nothing of it is judged to stand
+export type SheetRecordOf = { storage: string; keeper: string; keeperGen: number; fellBack?: true; unreadable?: true };
 /**
  * The bindings as the endpoint reads them in a hand-over's step. `ready` false: they cannot be read now (the spine is not
  * loaded in this process, or its index is unavailable). `of` is asked only while ready. C8: `record`, the record the
@@ -242,6 +244,22 @@ export async function askSheetSession(session: string | undefined, dispatch: End
   if (!isId(appSessionId)) throw new SheetUnavailable('the spine answered a binding this build does not read', true);
   const spawner = field(field(placement, 'launchedBy'), 'member');
   return { indexed: { appSessionId, ...(isId(spawner) ? { launchedBy: { member: spawner } } : {}) }, keeper };
+}
+
+/**
+ * The question sheet's C8 (M4's fix round): `sheet.session` with `verify`, asked at an answer's hand-over: the provenance
+ * of the record `session` has a role on as the disk holds it now (the machine's files looked at, and read again where
+ * they moved), which the inventory the step reads may not have caught up with yet. Throws SheetUnavailable where the
+ * machine cannot say (the record being written, or unreadable) or answers what this build does not read.
+ */
+export async function verifiedSheet(session: string, dispatch: EndpointServices['dispatch']): Promise<{ keeper: string; keeperGen: number; fellBack?: true }> {
+  const answer = await dispatch('machine', 'sheet.session', { session, verify: true }).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message, issues: undefined } }));
+  if (!answer.ok) throw new SheetUnavailable(`the spine answered ${answer.error.code} (${answer.error.message})`, isBindingUnread(answer.error.issues));
+  const verified = field(answer.value, 'verified');
+  const keeper = field(verified, 'keeper');
+  const keeperGen = field(verified, 'keeperGen');
+  if (typeof keeper !== 'string' || !isSheetSession(keeper) || typeof keeperGen !== 'number' || !Number.isSafeInteger(keeperGen) || keeperGen < 0) throw new SheetUnavailable('the record could not be verified now', false);
+  return { keeper, keeperGen, ...(field(verified, 'fellBack') === true ? { fellBack: true as const } : {}) };
 }
 
 /** The resolver's answer: the target a rank is read on, or null (nobody holds a rank). */

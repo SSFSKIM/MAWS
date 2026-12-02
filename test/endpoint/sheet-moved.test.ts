@@ -5,6 +5,8 @@
 // the record, by a read or by a put, a put admitted and a read judged just before the keeper change included; a grant
 // on Y admits under either address what it did. The machine is the real sheet service behind the stand-in door and the
 // services' real ledger (test/endpoint/sheet-world.ts); sminos's records are the suite's own.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SheetLine } from '@shared/sheet/model';
 import { movedOpId } from '../../src/endpoint/actions';
@@ -139,8 +141,9 @@ describe('a put the keeper change overtook (N28)', () => {
     expect(w.inbox(X).map((line) => line.key)).toEqual(['desk-0000c831']);
     // the second send went as an operation of its own, judged on Y
     expect(await w.ledger(movedOpId(put.action.opId), put.action.opCreated)).toMatchObject({ state: 'done', outcome: { ok: true, value: { ok: true } } });
+    // M4's fix round: its query recovers the second send's outcome under the act's own id
     const asked = await a.query(put.action);
-    expect(asked).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: false, why: 'busy' } } });
+    expect(asked).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true, results: [{ key: 'desk-0000c831', state: 'queued' }] } } });
     expect(JSON.stringify(asked)).not.toContain('moved');
   });
 
@@ -172,6 +175,150 @@ describe('a put the keeper change overtook (N28)', () => {
     await sleep(300);
     expect(machineOps(w) - before).toBe(2);
     expect(w.inbox(X)).toEqual([]);
+    // M4's fix round: its query tells the second send's fate, judged on Z, which the caller owns
+    const asked = await a.query(action);
+    expect(asked).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: false, why: 'busy' } } });
+    expect(JSON.stringify(asked)).not.toContain('moved');
+  });
+
+  // M4's fix round: the second `moved` is the latest evidence of the keeper, judged through authorization and the step,
+  // the inventory behind it
+  it('judges a second `moved` on the keeper it names: a caller who does not stand there hears what one who lost its standing hears, and its query alike', async () => {
+    const w = await sheetWorld();
+    const { A, B, a1 } = w.org;
+    const [X, Y, Z] = [session(0xc861), session(0xc862), session(0xc863)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
+    w.records.set({ lane: 'A', session: Z, owners: [B] });
+    const a = await w.open(a1, A);
+    w.door.hold();
+    const before = machineOps(w);
+    const action = a.putAction(X, [answer('desk-0000c861')]);
+    const { ack, done } = await a.act(action);
+    expect(ack).toEqual({ state: 'accepted' });
+    await until(() => machineOps(w) > before, 'the put handed on');
+    const judgedAgain = w.hold('sheet.session');
+    keptBy(w, X, Y, 1);
+    w.door.release();
+    await judgedAgain.reached;
+    w.door.hold();
+    judgedAgain.release();
+    await until(() => machineOps(w) - before === 2, 'the put sent again');
+    await heldAs(w, X, Y);
+    w.index.holdRecords([X, Y, Z]); // what the endpoint reads of the record stays at Y keeping it
+    keptBy(w, X, Z, 2, [Y]);
+    w.door.release();
+    expect(await done).toEqual({ state: 'unknown', reason: 'grade' });
+    await sleep(300);
+    expect(machineOps(w) - before).toBe(2);
+    expect(w.inbox(X)).toEqual([]);
+    expect(await a.query(action)).toEqual({ state: 'refused', reason: 'grade' });
+  });
+});
+
+// M4's fix round: an answer rests on its own provenance, the record verified on the disk at its hand-over
+describe('an answer at its hand-over (M4’s fix round)', () => {
+  /** A pending outcome of q1, as a surface's answer accepted and not yet delivered. */
+  const pending = (key: string) => ({
+    key, id: 'q9', revision: 1, by: 'page', at: AT, acceptedAt: AT, recipient: 'main', taken: false, acrossStop: false, kind: 'answer', images: [], picks: [], text: 'later',
+    question: { askedAt: AT, asker: 'main', header: 'Old', multiSelect: false, options: ['Yes', 'No'], question: 'An earlier question?' },
+  });
+  type Outcome = ReturnType<typeof pending> & { notDelivered?: Record<string, unknown> };
+  const pendingOf = (answer: unknown): Outcome[] =>
+    ((answer as { output?: { items?: Array<{ part: string; outcome?: Outcome }> } }).output?.items ?? []).flatMap((item) => (item.part === 'pending' && item.outcome !== undefined ? [item.outcome] : []));
+  /** X fell back to Y, its pending outcome marked not delivered, as sminos's fallback writes it. */
+  const fellBack = (w: SheetWorld, X: string, Y: string) =>
+    rewriteState(w.home, X, (state) => ({ ...state, fallback: { successor: Y, at: AT, why: 'asked' }, pending: (state as unknown as { pending: Outcome[] }).pending.map((o) => ({ ...o, notDelivered: { at: AT, successor: Y } })) }) as never);
+
+  it('refuses a caller granted on X alone a view or a body read before the keeper change and handed over after it, the inventory not caught up', async () => {
+    const w = await sheetWorld();
+    const { A, B, b1 } = w.org;
+    const [X, Y] = [session(0xc871), session(0xc872)];
+    seedRecord(w.home, 'references', 'before', X);
+    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'view' }] });
+    w.records.set({ lane: 'A', session: Y, owners: [A] });
+    const b = await w.open(b1, B);
+    expect(await b.view(X)).toMatchObject({ ok: true });
+    w.index.holdRecords([X, Y]); // the endpoint's inventory stays at X keeping its own
+    for (const [name, ask, gen] of [['sheet.body', () => b.body(X, { ref: README }), 1], ['sheet.view', () => b.view(X), 2]] as const) {
+      const held = w.hold(name);
+      const answer = ask();
+      await held.reached; // read under the keeper before, its answer on its way
+      keptBy(w, X, Y, gen);
+      held.release();
+      expect(await answer, name).toEqual({ ok: false, code: 'grade' });
+    }
+  });
+
+  it('reads again a view the fallback overtook, so its outcome says it was not delivered', async () => {
+    const w = await sheetWorld();
+    const { A, a1 } = w.org;
+    const [X, Y] = [session(0xc881), session(0xc882)];
+    seedRecord(w.home, 'two-surfaces', 'before', X, (state) => ({ ...state, pending: [pending('page-0000c881')] }) as never);
+    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
+    const a = await w.open(a1, A);
+    expect(pendingOf(await a.view(X))).toMatchObject([{ key: 'page-0000c881' }]);
+    const held = w.hold('sheet.view');
+    const answer = a.view(X);
+    await held.reached;
+    fellBack(w, X, Y);
+    held.release();
+    expect(pendingOf(await answer)).toMatchObject([{ key: 'page-0000c881', notDelivered: { at: AT, successor: Y } }]);
+  });
+
+  it('names the successor of an outcome not delivered only to a caller who views its sheet, and a refused put names nobody', async () => {
+    const w = await sheetWorld();
+    const { A, B, a1, b1 } = w.org;
+    const [X, Y] = [session(0xc891), session(0xc892)];
+    seedRecord(w.home, 'two-surfaces', 'before', X, (state) => ({ ...state, pending: [pending('page-0000c891')] }) as never);
+    fellBack(w, X, Y);
+    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'converse' }] });
+    w.records.set({ lane: 'A', session: Y, owners: [A] });
+    await until(() => w.service.summary(X)?.movedTo === Y, 'the service holds the fallback');
+    expect(pendingOf(await (await w.open(a1, A)).view(X))).toMatchObject([{ notDelivered: { at: AT, successor: Y } }]);
+    const b = await w.open(b1, B);
+    const seen = await b.view(X);
+    expect(pendingOf(seen)).toMatchObject([{ key: 'page-0000c891', notDelivered: { at: AT } }]);
+    expect(JSON.stringify(seen)).not.toContain(Y);
+    const put = await b.put(X, [answer('desk-0000c891')]);
+    expect(put.outcome).toMatchObject({ state: 'done', result: { ok: false, why: 'refused' } });
+    expect(JSON.stringify(put.outcome)).not.toContain(Y);
+  });
+
+  it('takes back a queued summary that names a successor the member no longer views, and tells it moved', async () => {
+    const w = await sheetWorld();
+    const { A, B, b1 } = w.org;
+    const [X, Y] = [session(0xc8a1), session(0xc8a2)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    rewriteState(w.home, X, (state) => ({ ...withdrawn('q1', AT)(state), fallback: { successor: Y, at: AT, why: 'asked' } }));
+    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'view' }] });
+    w.records.set({ lane: 'A', session: Y, owners: [A], shares: [{ member: B, grade: 'view' }] });
+    await until(() => w.service.summary(X)?.movedTo === Y, 'the service holds the fallback');
+    const b = await w.open(b1, B);
+    expect((await b.subscribe('sheet', 1)).t).toBe('subbed'); // the snapshot queued, its credit not given
+    await sleep(100);
+    w.records.set({ lane: 'A', session: Y, owners: [A] }); // B no longer views Y
+    await sleep(200);
+    await b.credit('sheet', 4 * 1024 * 1024);
+    await until(() => b.snapshots().length > 0, 'the snapshot');
+    const told = b.snapshots().at(-1)!.sessions.find((summary) => summary.session === X);
+    expect(told).toMatchObject({ session: X, moved: true });
+    expect(JSON.stringify(b.snapshots())).not.toContain(Y);
+  });
+
+  it('judges nobody on a record it cannot read: its view is unavailable, and the list leaves it out', async () => {
+    const w = await sheetWorld();
+    const { A, a1 } = w.org;
+    const X = session(0xc8b1);
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    w.records.set({ lane: 'A', session: X, owners: [A] });
+    writeFileSync(join(w.home, 'sheet', X, 'state.json'), '{ not json');
+    await until(() => w.service.summary(X)?.unreadable === true, 'the service holds the record unreadable');
+    const a = await w.open(a1, A);
+    expect(await a.view(X)).toEqual({ ok: false, code: 'unavailable' });
+    const list = (await a.list()) as { ok: boolean; output?: { sessions: Array<{ session: string }> } };
+    expect(list.ok).toBe(true);
+    expect(list.output!.sessions.map((summary) => summary.session)).not.toContain(X);
   });
 });
 

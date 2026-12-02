@@ -98,6 +98,14 @@ const C8_ADDED = [
   'commands.sheet.session.output.properties.keeper',
   'commands.sheet.list.output.properties.sessions.items.properties.moved',
   'events.sheet.changed.properties.summary.anyOf.0.properties.moved',
+  // M4's fix round: an answer's provenance says whether the record fell back; `sheet.session`'s verification at a
+  // hand-over; and a pending stub keeps its outcome's disposition
+  ...['view', 'lookup', 'cards'].map((name) => `commands.sheet.${name}.output.properties.fellBack`),
+  ...[0, 1].map((i) => `commands.sheet.cardsBody.output.oneOf.${i}.properties.fellBack`),
+  ...[0, 1, 2].map((i) => `commands.sheet.body.output.oneOf.${i}.properties.fellBack`),
+  'commands.sheet.session.input.properties.verify',
+  'commands.sheet.session.output.properties.verified',
+  ...['commands.sheet.view.output.properties.items', 'commands.sheet.cards.output.properties.page.properties.items'].flatMap((items) => [`${items}.items.anyOf.5.properties.seam`, `${items}.items.anyOf.5.properties.notDelivered`]),
 ];
 
 // The manifest less C8's additions, each found where the classifier names it. An entry's name holds dots, so the path

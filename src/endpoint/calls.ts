@@ -123,10 +123,10 @@ import { listingWithdrawn, type Member, type RecordSays } from './rl10/members';
 import { dispatchAs, type EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
 import { namedSessions, projectSessions, SESSION_NAMING, type SessionSafe } from './session-safe';
-import { firstAsked, inAskedOrder, movedAsSeen, prepareOver, sheetSessionOf, VIEWED, VIEWED_RUN } from './sheet-handover';
-import { classFloor, judgedOnce, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { firstAsked, inAskedOrder, prepareOver, sheetSessionOf, successorsAsSeen, VIEWED, VIEWED_RUN } from './sheet-handover';
+import { classFloor, judgedOnce, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, sameKept, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
-import { placeRecorded, recordedPlacement, SheetUnavailable, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
+import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
 
 export type CallsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -493,16 +493,48 @@ export class Calls {
     }
     if (!admission.ok) return admission;
     // a machine that failed to answer is a failure as any other, told only to a caller who still views the session
-    const read = channel.clientClass === 'web-cards' && m.name === 'sheet.body' ? this.#cardsBody(dispatch, session, m) : this.#forward(dispatch, 'machine', m);
-    const result = await read.catch((error: unknown) => this.#unanswered(m, error));
-    // C8 (N21): an answer goes judged on the newer of the pair it names and the record's now, and without its pair; a
-    // failure names nothing of a record, and goes as any
-    const answered = result.ok ? keptOfAnswer(result.output) : undefined;
-    if (answered === null) this.ctx.log(`endpoint: a \`${m.name}\` answer named no keeper: not handed over`);
+    const read = () => (channel.clientClass === 'web-cards' && m.name === 'sheet.body' ? this.#cardsBody(dispatch, session, m) : this.#forward(dispatch, 'machine', m)).catch((error: unknown) => this.#unanswered(m, error));
+    // C8 (N21; M4's fix round): an answer rests on its own provenance, the record's as that read found it. At its hand-over
+    // the record is verified on the disk (`verifiedSheet`): an answer the record moved past since it was read (another
+    // keeper, or a fallback that changed what its outcomes say) is judged on the record now, refused where the caller no
+    // longer stands, else read again, once; one that still differs, or names no provenance, is `unavailable`. A failure
+    // names nothing of a record, and goes as any.
+    let result: Result;
+    let answered: SheetKept | undefined;
+    for (let reads = 0; ; reads++) {
+      result = await read();
+      if (!result.ok) break;
+      const named = keptOfAnswer(result.output);
+      if (named === null) {
+        this.ctx.log(`endpoint: a \`${m.name}\` answer named no keeper: not handed over`);
+        return unavailable();
+      }
+      let now: SheetKept;
+      try {
+        now = await verifiedSheet(session, dispatch);
+      } catch (error) {
+        if (!(error instanceof SheetUnavailable)) throw error;
+        this.ctx.log(`endpoint: a \`${m.name}\` answer not handed over: ${error.message}`);
+        return unavailable();
+      }
+      answered = named;
+      if (sameKept(named, now)) break;
+      const moved = verdictOf(standing, now) ?? unavailable();
+      if (!moved.ok || reads >= 1) return moved.ok ? unavailable() : moved;
+    }
+    // handed over only where the step judges the answer's own provenance, its pair taken off and every successor it names
+    // as the caller may see it
+    const told = result;
+    const kept = answered;
     const judge = (step: SheetStanding): Result | null => {
-      if (answered === null) return unavailable();
-      const verdict = verdictOf(step, answered);
-      return verdict === null || !verdict.ok ? verdict : result.ok ? { ok: true, output: withoutKept(result.output) } : result;
+      const verdict = step(session, floor, kept);
+      if (verdict.is === 'moved') return null;
+      if (verdict.is !== 'holds') {
+        const word = refusedAs(channel.clientClass, verdict);
+        return word === 'unavailable' ? unavailable() : { ok: false, code: word };
+      }
+      if (!told.ok) return told;
+      return kept !== undefined && sameKept(verdict, kept) ? { ok: true, output: successorsAsSeen(step, withoutKept(told.output)) } : unavailable();
     };
     return judgedOnce(standing, prepare, judge, unavailable);
   }
@@ -551,7 +583,7 @@ export class Calls {
         if (verdict.is === 'moved') return null;
         // a summary whose binding cannot be read is withheld, as one not viewed: only the source-wide readiness above may
         // answer the whole list `unavailable`, or a caller who views nothing could tell a sheet from no sheet (N23)
-        if (verdict.is === 'holds') sessions.push(movedAsSeen(step, summary));
+        if (verdict.is === 'holds') sessions.push(successorsAsSeen(step, summary));
       }
       return { ok: true, output: { sessions, door: NEUTRAL_DOOR } };
     };
