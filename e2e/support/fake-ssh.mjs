@@ -121,7 +121,7 @@ async function answer(command, stdin) {
   if (program === '/bin/sh') {
     // the upload and install (A27): the archive was read whole; the install answers as the host says
     await hold(host.holds?.installing);
-    const release = rest.at(-1);
+    const release = rest.at(-2); // `… <root> <dir> <release> <profile>`
     const install = host.install ?? { ok: true, change: 'installed' };
     if (install.ok === false) return { stdout: `${JSON.stringify(install)}\n`, stderr: 'maws-upload-unpacked\n', code: 1 };
     const commit = /-([0-9a-f]{7,40})-[0-9A-Za-z]+$/.exec(release)?.[1] ?? null;

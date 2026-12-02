@@ -83,9 +83,10 @@ describe('installMawsd under a scripted session', () => {
     const progress: InstallProgress[] = [];
     expect(await install(session, {}, FACTS, (p) => progress.push(p))).toEqual({ change: 'installed', release: RELEASE, leftover: null });
     const commands = session.ran.map(({ command }) => command);
-    expect(commands).toEqual([`'/bin/sh' '-c' '${UPLOAD_AND_INSTALL}' 'sh' '${UPLOAD_ROOT}' '${UPLOAD_DIR}' '${RELEASE}'`, `'${WRAPPER}' 'status' '--json'`]);
+    expect(commands).toEqual([`'/bin/sh' '-c' '${UPLOAD_AND_INSTALL}' 'sh' '${UPLOAD_ROOT}' '${UPLOAD_DIR}' '${RELEASE}' '${PROFILE}'`, `'${WRAPPER}' 'status' '--json'`]);
     expect(session.ran[0]!.stdin).toBe(ARCHIVE_BYTES.toString('latin1'));
-    expect(UPLOAD_AND_INSTALL).toContain('install --json --unprivileged --if-newer');
+    // the checked profile and the canonical label, named: never MAWS_USER_DATA's profile, never a scratch label's unit
+    expect(UPLOAD_AND_INSTALL).toContain('--profile "$4" --label dev.maws.mawsd install --json --unprivileged --if-newer');
     expect(UPLOAD_AND_INSTALL).not.toMatch(/sudo/);
     expect(UPLOAD_AND_INSTALL).not.toContain("'"); // A16's second form: a script with no single quote
     expect(progress[0]).toEqual({ phase: 'copy', done: 0, total: PACK.bytes }); // the manifest's size, which the archive was held to
@@ -139,6 +140,10 @@ describe('installMawsd under a scripted session', () => {
     await expect(install(machine(installed(answer(), 1)))).rejects.toMatchObject({ reason: 'install', technical: expect.stringContaining('a success with exit 1') });
     await expect(install(machine(installed(JSON.stringify({ ok: false, reason: 'newer', detail: 'd' }), 0)))).rejects.toMatchObject({ reason: 'install', technical: expect.stringContaining('a refusal with exit 0') });
     await expect(install(machine(installed(JSON.stringify({ ok: false, reason: 'newer', detail: 'd' }), 143)))).rejects.toMatchObject({ reason: 'install' });
+  });
+
+  it('refuses a success that names no release: only a pack installed as the canonical release is one', async () => {
+    await expect(install(machine(installed(answer({ release: null }))))).rejects.toMatchObject({ reason: 'install' });
   });
 
   it('fails `install` on an answer that is not install --json’s, with what it printed', async () => {
@@ -263,10 +268,10 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
   // The remote login shell is unknown (A16): the rendered command, as ssh sends it, runs alike under sh and csh. A csh
   // refuses a newline inside single quotes, so this is what keeps the command one physical line.
   it.each(['/bin/sh', '/bin/csh'].filter((shell) => existsSync(shell)))('runs the rendered upload command whole under %s -c', async (shell) => {
-    const { root, home, wrapper, upload } = scratchHome();
+    const { root, home, profile, wrapper, upload } = scratchHome();
     const archive = standIn(root, wrapper);
     const dir = join(upload, 'e'.repeat(32));
-    const { command } = renderRemoteCommand(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [upload, dir, RELEASE] }));
+    const { command } = renderRemoteCommand(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [upload, dir, RELEASE, profile] }));
     const ran = spawnSync(shell, ['-c', command], { input: readFileSync(archive), encoding: 'utf8', env: { HOME: home, PATH: '/usr/bin:/bin' } });
     expect(ran.stderr).toBe('maws-upload-unpacked\n');
     expect(ran.status).toBe(0);
@@ -282,7 +287,7 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
     const archive = readFileSync(standIn(root, join(root, 'w')));
     for (let attempt = 0; attempt < 5; attempt++) {
       const dir = join(upload, String(attempt).repeat(32));
-      const child = spawn('/bin/sh', ['-c', UPLOAD_AND_INSTALL, 'sh', upload, dir, RELEASE], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
+      const child = spawn('/bin/sh', ['-c', UPLOAD_AND_INSTALL, 'sh', upload, dir, RELEASE, join(root, 'profile')], { detached: true, stdio: ['pipe', 'ignore', 'ignore'] });
       child.stdin.on('error', () => undefined);
       child.stdin.write(archive.subarray(0, Math.floor(archive.length / 2))); // half of it, the stream held open
       const exit = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
@@ -297,14 +302,15 @@ describe('installMawsd under a local session: the real script and tar, a stand-i
 
   it('unpacks the archive in a scratch home, runs the pack’s program, and leaves no upload behind', async () => {
     const { root, home, profile, wrapper, upload } = scratchHome();
-    const archive = standIn(root, wrapper, [`printf '%s\\n' "$@" > '${join(root, 'args')}'`]);
+    const archive = standIn(root, wrapper, [`printf '%s\\n' "$@" "env: \${MAWS_USER_DATA:-}\${MAWS_MAWSD_LABEL:-}" > '${join(root, 'args')}'`]);
     const bytes = readFileSync(archive);
     mkdirSync(join(upload, 'b'.repeat(32)), { recursive: true }); // another Mac's upload, under way
     const facts = { ...FACTS, home, profile };
-    const session = localSession({ HOME: home, PATH: '/usr/bin:/bin' });
+    // a login environment that names another profile and a scratch label reaches nothing of the install
+    const session = localSession({ HOME: home, PATH: '/usr/bin:/bin', MAWS_USER_DATA: join(root, 'other profile'), MAWS_MAWSD_LABEL: 'scratch.label' });
     const done = await installMawsd(session, facts, { archive, pack: { ...PACK, bytes: bytes.length } }, () => undefined, { ...clock(), random: () => 'a'.repeat(32) });
     expect(done).toEqual({ change: 'installed', release: RELEASE, leftover: null });
-    expect(readFileSync(join(root, 'args'), 'utf8').split('\n').slice(0, 5)).toEqual([join(upload, 'a'.repeat(32), RELEASE, 'out', 'main', 'mawsd.js'), 'install', '--json', '--unprivileged', '--if-newer']);
+    expect(readFileSync(join(root, 'args'), 'utf8').split('\n').slice(0, 10)).toEqual([join(upload, 'a'.repeat(32), RELEASE, 'out', 'main', 'mawsd.js'), '--profile', profile, '--label', 'dev.maws.mawsd', 'install', '--json', '--unprivileged', '--if-newer', 'env: ']);
     expect(readdirSync(upload)).toEqual(['b'.repeat(32)]); // its own directory removed, and only its own
     expect(existsSync(wrapper)).toBe(true);
   });

@@ -22,6 +22,7 @@ import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import type { SshSession } from '../ssh';
 import { SshTimeout } from '../ssh';
+import { DEFAULT_LABEL } from '../../mawsd/units/unit';
 import { remoteCommand, unquotable } from './commands';
 import type { FetchedPack } from './packs';
 import { readStatus, targetOf } from './probe';
@@ -45,9 +46,11 @@ const TAIL = 4_000;
 
 const tail = (text: string) => (text.length > TAIL ? text.slice(-TAIL) : text).trim();
 
-// The one script of steps 3 and 4: `$1` the upload root, `$2` this upload's directory, `$3` the pack's release. The
-// directory is 0700 by the umask, its parents too. 90 and 91: the directory or the unpack failed. Its last command's exit
-// is the install's, and the EXIT trap keeps it.
+// The one script of steps 3 and 4: `$1` the upload root, `$2` this upload's directory, `$3` the pack's release, `$4` the
+// profile the check read. The directory is 0700 by the umask, its parents too. 90 and 91: the directory or the unpack
+// failed. Its last command's exit is the install's, and the EXIT trap keeps it. The install names the checked profile and
+// the canonical label itself (A20, A27): a login environment's MAWS_USER_DATA or MAWS_MAWSD_LABEL would otherwise point
+// the canonical unit at a profile nobody checked, or make a scratch unit that runs from this directory and skips the lock.
 export const UPLOAD_AND_INSTALL = [
   'set -u',
   'dir=$2',
@@ -65,7 +68,8 @@ export const UPLOAD_AND_INSTALL = [
   'mkdir "$dir" || { made=; exit 90; }',
   'tar -xzf - -C "$dir" || exit 91',
   'printf "maws-upload-unpacked\\n" >&2',
-  '"$dir/$3/runtime/bin/node" "$dir/$3/out/main/mawsd.js" install --json --unprivileged --if-newer </dev/null',
+  'unset MAWS_USER_DATA MAWS_MAWSD_LABEL',
+  `"$dir/$3/runtime/bin/node" "$dir/$3/out/main/mawsd.js" --profile "$4" --label ${DEFAULT_LABEL} install --json --unprivileged --if-newer </dev/null`,
 ].join('; '); // one physical line (A16): a csh login shell refuses a newline inside the quotes
 const UNPACKED = 'maws-upload-unpacked';
 const LEFT = /^maws-upload-left ?(.*)$/m;
@@ -76,7 +80,7 @@ export function releaseCommit(release: string): string | null {
 }
 
 type InstallAnswer =
-  | { ok: true; change: Installed['change']; release: { release: string } | null; wrapper: string }
+  | { ok: true; change: Installed['change']; release: { release: string }; wrapper: string }
   | { ok: false; reason: string; detail: string; user?: string };
 
 function readAnswer(stdout: string): InstallAnswer | null {
@@ -89,9 +93,10 @@ function readAnswer(stdout: string): InstallAnswer | null {
   if (typeof answer !== 'object' || answer === null) return null;
   const a = answer as Record<string, unknown>;
   if (a.ok === false && typeof a.reason === 'string') return { ok: false, reason: a.reason, detail: typeof a.detail === 'string' ? a.detail : '', ...(typeof a.user === 'string' && { user: a.user }) };
+  // a success names its release: one with none installed no pack as the canonical release (a scratch label's), so it is not one
   const release = a.release as { release?: unknown } | null | undefined;
-  if (a.ok === true && (a.change === 'installed' || a.change === 'replaced' || a.change === 'same') && typeof a.wrapper === 'string' && (release === null || typeof release?.release === 'string')) {
-    return { ok: true, change: a.change, release: release === null ? null : { release: release!.release as string }, wrapper: a.wrapper };
+  if (a.ok === true && (a.change === 'installed' || a.change === 'replaced' || a.change === 'same') && typeof a.wrapper === 'string' && typeof release?.release === 'string') {
+    return { ok: true, change: a.change, release: { release: release.release }, wrapper: a.wrapper };
   }
   return null;
 }
@@ -126,7 +131,7 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
   onProgress({ phase: 'copy', done: 0, total: pack.bytes });
   let ran: { code: number; stdout: string; stderr: string };
   try {
-    ran = await session.run(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [root, dir, pack.release] }), {
+    ran = await session.run(remoteCommand({ sh: UPLOAD_AND_INSTALL, args: [root, dir, pack.release, facts.profile] }), {
       stdin: createReadStream(archive),
       timeoutMs: INSTALL_MS,
       onProgress: (bytes) => onProgress(bytes < pack.bytes ? { phase: 'copy', done: bytes, total: pack.bytes } : { phase: 'install', done: 0, total: null }),
@@ -149,7 +154,7 @@ export async function installMawsd(session: SshSession, facts: MachineFacts, fet
   if (!answer.ok) throw failing(ran.code === 1 || ran.code === 2 ? refusalOf(answer) : machineFailure('install', {}, `${printed} (a refusal with exit ${ran.code})`));
   if (ran.code !== 0) throw failing(machineFailure('install', {}, `${printed} (a success with exit ${ran.code})`));
 
-  const release = answer.release?.release ?? pack.release;
+  const release = answer.release.release;
   const commit = releaseCommit(release);
   const wrapper = answer.wrapper.startsWith('/') && !unquotable(answer.wrapper) ? answer.wrapper : `${facts.profile}/mawsd/bin/mawsd`;
   const deadline = now() + START_WAIT_MS;
