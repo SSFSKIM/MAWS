@@ -558,6 +558,16 @@ test('@layout the phone steers the running turn and sends to an idle session fro
   await expect.poll(() => humans().map((h) => h.text)).toEqual(['and then the rest']);
   await expect(view.getByTestId('tail-send').filter({ hasText: 'and then the rest' })).toBeVisible();
   await fitsTheWidth(page);
+
+  // Board 842 (review): where nothing points, a bubble's time and Copy are drawn at rest on a line of their own under it,
+  // at its side and inside the view, not beside it, where a narrow column put them past the pane's edge.
+  const sent = view.getByTestId('tail-send').filter({ hasText: 'and then the rest' });
+  const [bubble, actions, pane] = await Promise.all([sent.locator('.transcript-user-bubble').boundingBox(), sent.locator('.transcript-user-actions').boundingBox(), view.boundingBox()]);
+  expect(actions!.y, 'under the bubble').toBeGreaterThanOrEqual(bubble!.y + bubble!.height - 1);
+  expect(Math.abs(actions!.x + actions!.width - (bubble!.x + bubble!.width)), 'at the bubble’s side').toBeLessThanOrEqual(1);
+  expect(actions!.x, 'inside the view').toBeGreaterThanOrEqual(pane!.x - 1);
+  expect(actions!.x + actions!.width, 'inside the view').toBeLessThanOrEqual(pane!.x + pane!.width + 1);
+  await expect.poll(() => drawn(sent.getByRole('button', { name: 'Copy', exact: true })), 'drawn whole at rest').toBe(1);
 });
 
 test("@layout with the session's machine offline the phone draws the log's channel, saying why, its working record a label", async ({ page, hub }) => {

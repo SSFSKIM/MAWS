@@ -31,22 +31,26 @@ function selectorsOf(rule: CssRule): string[] {
 }
 const declarationsOf = (rule: CssRule) => new Map(rule.body.split(';').filter((one) => one.includes(':')).map((one) => [one.slice(0, one.indexOf(':')).trim(), one.slice(one.indexOf(':') + 1).trim()] as const));
 
-// What hides a part at rest: transparent, or a box of none that clips what it holds. A dim (0.55, 0.6) only mutes.
+// What hides a part at rest: transparency, invisibility, or a box of no size that clips what it holds. A dim (0.55, 0.6)
+// only mutes.
 const ZERO = /^0(\.0+)?(px)?$/;
-const HIDES: Record<string, (value: string) => boolean> = {
-  opacity: (value) => ZERO.test(value),
-  width: (value) => ZERO.test(value),
-  height: (value) => ZERO.test(value),
-  'max-width': (value) => ZERO.test(value),
-  'max-height': (value) => ZERO.test(value),
-  overflow: (value) => value === 'hidden',
-  visibility: (value) => value === 'hidden',
-};
+const SIZES = ['width', 'height', 'max-width', 'max-height'];
+const hides = (property: string, value: string) =>
+  (property === 'opacity' && ZERO.test(value)) || (property === 'visibility' && value === 'hidden') || (property === 'overflow' && value === 'hidden') || (SIZES.includes(property) && ZERO.test(value));
+/** The declarations with which a rule hides what it names; none where it hides nothing. */
+function hidingOf(rule: CssRule): [string, string][] {
+  const declarations = [...declarationsOf(rule)];
+  const clipped = declarations.some(([property, value]) => property === 'overflow' && value === 'hidden') && declarations.some(([property, value]) => SIZES.includes(property) && ZERO.test(value));
+  return declarations.filter(([property, value]) => hides(property, value) && (clipped || (property !== 'overflow' && !SIZES.includes(property))));
+}
+/** What the touch rules (`(hover: none)`) declare for a selector, together. */
+const touch = (selector: string) => new Map(media.filter((rule) => rule.query === TOUCH && selectorsOf(rule).includes(selector)).flatMap((rule) => [...declarationsOf(rule)]));
 
-// Each part a rule makes transparent at rest (outside the touch rule), with every declaration of that rule that hides it.
-const hidden = [...top, ...media.filter((rule) => rule.query !== TOUCH)]
-  .filter((rule) => HIDES.opacity!(declarationsOf(rule).get('opacity') ?? ''))
-  .flatMap((rule) => selectorsOf(rule).map((selector) => ({ selector, hides: [...declarationsOf(rule)].filter(([property, value]) => HIDES[property]?.(value)) })));
+// Each part a rule hides at rest (outside the touch rule), with every declaration of that rule that hides it.
+const hidden = [...top, ...media.filter((rule) => rule.query !== TOUCH)].flatMap((rule) => {
+  const hiding = hidingOf(rule);
+  return hiding.length === 0 ? [] : selectorsOf(rule).map((selector) => ({ selector, hides: hiding }));
+});
 
 // The parts drawn on pointing: each is hidden at rest where a pointer can point.
 const POINTED = [
@@ -66,6 +70,7 @@ const POINTED = [
 const EXCEPTIONS = new Map([
   ['.transcript-run-line > .transcript-chevron', 'the run’s line is itself the control; its chevron only marks that a tap opens it'],
   ['.transcript-cell-line > .transcript-chevron', 'a call’s line is itself the control; a closed lone line draws its chevron by a touch rule of its own'],
+  ['.transcript-mermaid:not([data-drawn]) > .transcript-mermaid-diagram', 'a diagram is hidden only until Mermaid has drawn it, not until it is pointed at'],
 ]);
 
 describe('a part hidden at rest', () => {
@@ -73,14 +78,35 @@ describe('a part hidden at rest', () => {
     expect(hidden.map((part) => part.selector)).toEqual(expect.arrayContaining(POINTED));
   });
   it('is drawn at rest where nothing can point: a touch rule undoes everything that hides it', () => {
-    const touch = (selector: string) => new Map(media.filter((rule) => rule.query === TOUCH && selectorsOf(rule).includes(selector)).flatMap((rule) => [...declarationsOf(rule)]));
     const left = hidden
       .filter((part) => !EXCEPTIONS.has(part.selector))
-      .flatMap(({ selector, hides }) => hides.filter(([property]) => touch(selector).get(property) === undefined || HIDES[property]!(touch(selector).get(property)!)).map(([property, value]) => `${selector} { ${property}: ${value} }`));
+      .flatMap(({ selector, hides: hiding }) => hiding.filter(([property]) => touch(selector).get(property) === undefined || hides(property, touch(selector).get(property)!)).map(([property, value]) => `${selector} { ${property}: ${value} }`));
     expect(left).toEqual([]);
   });
   it('stays hidden where nothing can point only when named an exception, for a reason it still meets', () => {
     expect([...EXCEPTIONS.keys()].filter((selector) => !hidden.some((part) => part.selector === selector))).toEqual([]);
+  });
+});
+
+// Board 842 (review): the desk's chat bubble draws its time and Copy beside its foot, out of the flow, while a pointer
+// shows them. Where nothing can point they stand in the flow on a line of their own under the bubble, at the bubble's side
+// as its row aligns it (the owner's on the right, another human's on the left), so a narrow column never puts them past
+// the pane's edge.
+describe('the desk chat bubble’s time and Copy', () => {
+  const ACTIONS = '.transcript-user-body > .transcript-user-actions';
+  it('stand beside the bubble, out of the flow, where a pointer can point', () => {
+    expect(top.filter((rule) => selectorsOf(rule).includes(ACTIONS)).map((rule) => declarationsOf(rule).get('position'))).toContain('absolute');
+  });
+  it('stand in the flow on a line under the bubble, at its side, where nothing can point', () => {
+    expect(touch(ACTIONS).get('position')).toBe('static');
+    expect(touch(ACTIONS).get('margin')).toBe('0');
+    expect(touch('.transcript-user-body:has(> .transcript-user-actions)')).toEqual(
+      new Map([
+        ['display', 'flex'],
+        ['flex-direction', 'column'],
+        ['align-items', 'inherit'],
+      ]),
+    );
   });
 });
 
