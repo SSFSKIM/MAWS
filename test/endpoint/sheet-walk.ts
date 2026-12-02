@@ -28,7 +28,6 @@ import * as grants from '../../src/endpoint/grants';
 import { OFFERS, READ_OPENS } from '../../src/endpoint/offers';
 import type { SessionRecord } from '../../src/endpoint/sources';
 import type { SheetIndexed } from '../../src/endpoint/targets';
-import type { SheetService } from '../../src/services/sheet/service';
 import type { SheetDevice } from '../support/sheet-device';
 import { asked, closedAnswered, rewriteState, seedRecord } from '../support/sheet-records';
 import { sheetOrg, sheetWorld, stopSheetWorlds, type Org, type SheetWorld } from './sheet-world';

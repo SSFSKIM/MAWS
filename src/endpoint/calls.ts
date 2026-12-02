@@ -503,18 +503,18 @@ export class Calls {
     let answered: SheetKept | undefined;
     for (let reads = 0; ; reads++) {
       result = await read();
-      if (!result.ok) break;
-      const named = keptOfAnswer(result.output);
-      if (named === null) {
-        this.ctx.log(`endpoint: a \`${m.name}\` answer named no keeper: not handed over`);
-        return unavailable();
-      }
-      let now: SheetKept;
+      // asked whatever the read answered, so what the machine is asked does not tell a sheet from none (N23)
+      let now: SheetKept | SheetUnavailable;
       try {
         now = await verifiedSheet(session, dispatch);
       } catch (error) {
         if (!(error instanceof SheetUnavailable)) throw error;
-        this.ctx.log(`endpoint: a \`${m.name}\` answer not handed over: ${error.message}`);
+        now = error;
+      }
+      if (!result.ok) break;
+      const named = keptOfAnswer(result.output);
+      if (named === null || now instanceof SheetUnavailable) {
+        this.ctx.log(`endpoint: a \`${m.name}\` answer not handed over: ${named === null ? 'it named no keeper' : now.message}`);
         return unavailable();
       }
       answered = named;
