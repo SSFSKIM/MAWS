@@ -229,11 +229,13 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
     const linking = isDefaultProfile(profileDir, deps.platform, deps.env, deps.home);
     linked = linking ? link(join(deps.home, '.local', 'bin'), wrapper, 'mawsd') : null;
     mawsLinked = linking ? link(join(deps.home, '.local', 'bin'), mawsWrapper, 'maws') : null;
-    change = await unit.apply(unit.render(spec));
     // the unit runs `current`, which now names another release, or (board ticket 934) `same`: the app asks only when the
-    // daemon it read runs another build, as one an interrupted flip left on the release before does; its hosts and
-    // sessions keep running (KillMode=process)
-    if (change === 'unchanged' && (flip?.flipped || kept !== null)) {
+    // daemon it read runs another build, as one an interrupted flip left on the release before does. Restarted unless this
+    // apply brought up a fresh process (it started one that did not run, or restarted a changed unit); enabling a unit
+    // that runs disabled starts none. Its hosts and sessions keep running (KillMode=process)
+    const wasRunning = flip !== null && unit.running();
+    change = await unit.apply(unit.render(spec));
+    if (wasRunning && change !== 'updated' && (flip!.flipped || kept !== null)) {
       unit.restart();
       change = 'updated';
     }

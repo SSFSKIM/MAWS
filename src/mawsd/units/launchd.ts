@@ -124,6 +124,7 @@ export function launchdUnit(label: string, deps: UnitDeps): Unit {
       if (present) rmSync(file, { force: true });
       return present || wasLoaded;
     },
+    running: () => loaded(),
     restart() {
       must(deps.run, 'launchctl', ['kickstart', '-k', target]);
     },

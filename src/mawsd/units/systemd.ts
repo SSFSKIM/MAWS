@@ -111,6 +111,7 @@ export function systemdUnit(label: string, deps: UnitDeps, { unprivileged = fals
     restart() {
       must(deps.run, 'systemctl', ['--user', 'restart', name]);
     },
+    running: () => active(),
     start() {
       must(deps.run, 'systemctl', ['--user', 'start', name]); // P5 O2 M7
     },
