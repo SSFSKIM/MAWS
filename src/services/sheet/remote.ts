@@ -31,8 +31,8 @@ import { SHEET_BINDING_UNREAD, keeperOf, type SheetBody, type SheetLine, type Sh
 import { NEUTRAL_DOOR, SHEET_LOOKUP_ENTRY_BYTES, cutPages, viewItems, type SheetLookup, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
 import type { SheetProvenance, SheetService, VerifiedRead } from './service';
 
-/** C8: the provenance an answer names: the record's as it was read, or none (a record that cannot be read). */
-export type SheetKeptAnswer = SheetProvenance | Record<string, never>;
+/** C8: the provenance an answer names: the record's as it was read, all of it, or none (a record that cannot be read). */
+export type SheetKeptAnswer = Partial<SheetProvenance>;
 
 type ClientClass = 'native-mac' | 'web-cards';
 

@@ -285,27 +285,6 @@ describe('an answer at its hand-over (M4’s fix round)', () => {
     expect(JSON.stringify(put.outcome)).not.toContain(Y);
   });
 
-  it('takes back a queued summary that names a successor the member no longer views, and tells it moved', async () => {
-    const w = await sheetWorld();
-    const { A, B, b1 } = w.org;
-    const [X, Y] = [session(0xc8a1), session(0xc8a2)];
-    seedRecord(w.home, 'two-surfaces', 'before', X);
-    rewriteState(w.home, X, (state) => ({ ...withdrawn('q1', AT)(state), fallback: { successor: Y, at: AT, why: 'asked' } }));
-    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'view' }] });
-    w.records.set({ lane: 'A', session: Y, owners: [A], shares: [{ member: B, grade: 'view' }] });
-    await until(() => w.service.summary(X)?.movedTo === Y, 'the service holds the fallback');
-    const b = await w.open(b1, B);
-    expect((await b.subscribe('sheet', 1)).t).toBe('subbed'); // the snapshot queued, its credit not given
-    await sleep(100);
-    w.records.set({ lane: 'A', session: Y, owners: [A] }); // B no longer views Y
-    await sleep(200);
-    await b.credit('sheet', 4 * 1024 * 1024);
-    await until(() => b.snapshots().length > 0, 'the snapshot');
-    const told = b.snapshots().at(-1)!.sessions.find((summary) => summary.session === X);
-    expect(told).toMatchObject({ session: X, moved: true });
-    expect(JSON.stringify(b.snapshots())).not.toContain(Y);
-  });
-
   it('judges nobody on a record it cannot read: its view is unavailable, and the list leaves it out', async () => {
     const w = await sheetWorld();
     const { A, a1 } = w.org;

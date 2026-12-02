@@ -301,7 +301,9 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     expect(JSON.stringify(phone.parts('c'))).not.toContain('x'.repeat(1000));
   });
 
-  it('says an unreadable sheet', async () => {
+  // C8 (M4's fix round): a record that cannot be read names no keeper, so nothing of it is judged to stand: the part says
+  // only that the sheet is unavailable, as a failed read
+  it('says an unreadable sheet unavailable, and nothing of it', async () => {
     const w = await sheetWorld();
     const { B, bw } = w.org;
     const S = session(0x925);
@@ -310,8 +312,8 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     w.records.set({ lane: 'A', session: S, owners: [B] });
     const phone = await w.open(bw, B, CARDS);
     await phone.cards('c', { lane: 'A', id: S });
-    await until(() => phone.part('c').whole !== null, 'the part');
-    expect(phone.part('c')).toMatchObject({ unreadable: true, whole: { exists: false } });
+    await until(() => phone.part('c').unavailable, 'the part');
+    expect(phone.part('c')).toMatchObject({ unavailable: true, unreadable: false, whole: null });
   });
 
   it('transmits nothing of a failed read once the binding moved while its state waited, ending `behind` as a read that succeeded does', async () => {

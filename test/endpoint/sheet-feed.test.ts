@@ -274,6 +274,27 @@ describe('what the sheet feed hands over is judged as it is taken (A6)', () => {
     expect(JSON.stringify(s.ch.sent)).not.toContain(S2);
   });
 
+  // The question sheet's C8 (M4's fix round): a summary names the session the conversation moved to only while the member
+  // views that session's sheet; one queued while it did is judged on it again before it is taken
+  it('takes back a change queued for credit that names a successor the member no longer views, and tells it moved, naming nobody', async () => {
+    const s = scene();
+    s.run(S1);
+    s.run(S2);
+    s.machine.set(S1, summary(S1));
+    s.state.views = new Set([`B:${S1}`, `B:${S2}`]);
+    s.open(1);
+    await settle();
+    s.announce(S1, summary(S1, { open: 0 }, { movedTo: S2 }));
+    await settle();
+    expect(s.bodies()).toEqual([]);
+    s.state.views.delete(`B:${S2}`); // the successor's share removed: the endpoint hears a change of access
+    s.feeds.accessChanged();
+    s.credit(1 << 20);
+    await settle();
+    expect(s.bodies()).toEqual([{ session: S1, summary: summary(S1, { open: 0 }, { moved: true }) }]);
+    expect(JSON.stringify(s.ch.sent)).not.toContain(S2);
+  });
+
   it('ends `behind` when a waiting change’s binding moved with no event said, and the feed opened again leaves the sheet out', async () => {
     const s = scene();
     s.run(S1);
