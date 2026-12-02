@@ -2,6 +2,7 @@
 // U3b, M3; docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decisions 12 to 14, Interfaces §C,
 // Acceptance 7; ruled R17 and the pre-flight's point (a)). Placement is read from hand-made drawn lists; Copy from the
 // store's turn, whatever is drawn.
+import { liveEventIdOf } from '@shared/graph/event-id';
 import type { MessageUuid } from '@shared/graph/ids';
 import { describe, expect, it } from 'vitest';
 import { loadJournal } from '../../../../../test/support/fixtures';
@@ -12,6 +13,7 @@ import { rowId as rowIdOf, turnId as turnIdOf } from './keys';
 import { applyEvents, createState, withUi } from './reduce';
 import type { Row, RowId, TurnId } from './rows';
 import { builder, uuid } from './test-events';
+import { commandLineOf } from './user-text';
 
 const AT = '2026-11-15T10:00:00.000Z';
 const turn = (name: string | null) => (name === null ? null : (`turn:${name}` as TurnId));
@@ -326,5 +328,121 @@ describe('a compaction between the turns of a rewound branch', () => {
     expect([...answerActionsOf(revealed, discarded).values()]).toEqual([...answerActionsOf(hidden, discarded).values()]);
     expect(compactionLaunchesOf(revealed, discarded)).toEqual(compactionLaunchesOf(hidden, discarded));
     expect([...compactionLaunchesOf(revealed, discarded)]).toEqual([]);
+  });
+});
+
+// The landing 2 panel (scalpel-4#8): Edit's rule ran a scan of every boundary for each prompt on every change of the
+// composed rows (15 ms at 2,000 prompts and 30 boundaries, 122 ms at 5,000 and 100). It is one pass over the sorted
+// boundaries now, and Fork's check is constant-time again once the list's boundaries are read. The rule as landing 2
+// first wrote it is kept here as the reference the new reading must equal, on lists drawn at random.
+describe('the crossing rule’s cost (the landing 2 panel)', () => {
+  const reference = {
+    crossed(rows: readonly Row[], index: number): RowId[] {
+      const row = rows[index]!;
+      const ownCompact = row.kind === 'user' && row.turnId !== null && commandLineOf(row.text)?.command === 'compact';
+      return rows.flatMap((other, at) => (other.kind === 'boundary' && other.boundaryKind === 'compaction' && at > index && !(ownCompact && other.turnId === row.turnId) ? [other.id] : []));
+    },
+    launches(allRows: readonly Row[], discarded: { turns: readonly TurnId[]; boundaries: ReadonlySet<RowId> }): Map<RowId, readonly (string | null)[]> {
+      const gone = new Set(discarded.turns);
+      const rows = allRows.filter((row) => (row.turnId === null ? !discarded.boundaries.has(row.id) : !gone.has(row.turnId)));
+      const out = new Map<RowId, readonly (string | null)[]>();
+      rows.forEach((row, i) => {
+        if (row.kind !== 'user') return;
+        const crossed = reference.crossed(rows, i);
+        if (crossed.length > 0) out.set(row.id, crossed.map((id) => liveEventIdOf(id.slice('boundary:'.length))?.launchId ?? null));
+      });
+      return out;
+    },
+  };
+
+  /** A seeded generator, so a failing list can be drawn again. */
+  function random(seed: number) {
+    let state = seed >>> 0;
+    const next = () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    return { below: (n: number) => Math.floor(next() * n), chance: (p: number) => next() < p };
+  }
+
+  /**
+   * A drawn list: prompts and typed `/compact` bubbles opening turns, answers and outputs, and compaction boundaries of
+   * the turn they land in, of no turn, or (rarely, as no route draws today) of an earlier turn; made by one of three
+   * launches or read from a file. Some of its turns, and some turnless boundaries, are a rewound branch.
+   */
+  function drawn(seed: number, length: number) {
+    const r = random(seed);
+    const rows: Row[] = [];
+    let turns = 0;
+    let boundaries = 0;
+    for (let i = 0; i < length; i++) {
+      const roll = r.below(10);
+      const current = turns === 0 ? null : String(r.chance(0.9) ? turns : 1 + r.below(turns));
+      if (turns === 0 || roll < 3) rows.push(r.chance(0.3) ? command(String(++turns), r.chance(0.8) ? '/compact' : '/cost') : prompt(String(++turns)));
+      else if (roll < 6) rows.push(r.chance(0.5) ? answer(`a${i}`, String(turns)) : output(`o${i}`, r.chance(0.8) ? String(turns) : null));
+      else {
+        const of = r.chance(0.6) ? current : null;
+        const id = r.chance(0.8) ? `boundary:app-1:L${r.below(3)}:${++boundaries}:0` : `boundary:file-${++boundaries}`;
+        rows.push({ ...compaction(of), id: id as RowId } as Row);
+      }
+    }
+    const discardedTurns = Array.from({ length: turns }, (_, n) => String(n + 1)).filter(() => r.chance(0.15)).map((name) => turn(name)!);
+    const loose = rows.filter((row) => row.kind === 'boundary' && row.turnId === null && r.chance(0.3)).map((row) => row.id);
+    return { rows, discarded: { turns: discardedTurns, boundaries: new Set(loose) } };
+  }
+
+  it('reads every list as the rule did: which boundaries a rewind crosses, Fork’s check, and each message’s launches', () => {
+    for (let seed = 1; seed <= 400; seed++) {
+      const { rows, discarded } = drawn(seed, 5 + (seed % 60));
+      for (let i = 0; i < rows.length; i++) {
+        expect(compactionsCrossed(rows, i), `seed ${seed}, row ${i}`).toEqual(reference.crossed(rows, i));
+        expect(aboveLastCompaction(rows, i), `seed ${seed}, row ${i}`).toBe(reference.crossed(rows, i).length > 0);
+      }
+      expect([...compactionLaunchesOf(rows, discarded)], `seed ${seed}`).toEqual([...reference.launches(rows, discarded)]);
+      expect([...compactionLaunchesOf(rows)], `seed ${seed}`).toEqual([...reference.launches(rows, { turns: [], boundaries: new Set() })]);
+    }
+  });
+
+  /** A long session: `prompts` prompts with answers, `boundaries` compactions spread among them, each of its own launch. */
+  function session(prompts: number, boundaries: number): Row[] {
+    const rows: Row[] = [];
+    const every = Math.floor(prompts / boundaries);
+    for (let n = 1; n <= prompts; n++) {
+      rows.push(prompt(String(n)), answer(`a${n}`, String(n)));
+      if (n % every === 0) rows.push({ ...compaction(String(n)), id: `boundary:app-1:L${n}:1:0` as RowId } as Row);
+    }
+    return rows;
+  }
+  /** The list behind a proxy that counts each read of a boundary row. */
+  function counted(rows: Row[]) {
+    let visits = 0;
+    const proxy = new Proxy(rows, {
+      get(target, key, receiver) {
+        const value = Reflect.get(target, key, receiver) as unknown;
+        if (typeof key === 'string' && /^\d+$/.test(key) && (value as Row).kind === 'boundary') visits++;
+        return value;
+      },
+    });
+    return { rows: proxy, visits: () => visits, reset: () => (visits = 0) };
+  }
+
+  it('visits each boundary a bounded number of times for Edit’s rule, however many prompts lie above it', () => {
+    const small = counted(session(500, 25));
+    compactionLaunchesOf(small.rows);
+    const large = counted(session(2_000, 100));
+    compactionLaunchesOf(large.rows);
+    expect(small.visits()).toBeLessThanOrEqual(3 * 25);
+    expect(large.visits()).toBeLessThanOrEqual(3 * 100); // a few reads per boundary at any length: linear
+  });
+
+  it('answers Fork’s check for every row without visiting the boundaries again once the list is read', () => {
+    const list = counted(session(2_000, 100));
+    aboveLastCompaction(list.rows, 0); // reads the list's boundaries once
+    list.reset();
+    for (let i = 0; i < list.rows.length; i++) aboveLastCompaction(list.rows, i);
+    expect(list.visits()).toBeLessThanOrEqual(100); // a row read at most once each, the asked row itself when it is a boundary
   });
 });
