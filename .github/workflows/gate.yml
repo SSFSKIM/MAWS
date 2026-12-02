@@ -590,7 +590,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          fonts: 'false'
+          renders: 'false' # typecheck, lint, the builds, the gate scripts' and the session host's tests
       - if: matrix.go
         uses: actions/setup-go@v7
         with:
@@ -638,6 +638,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           apt: zsh # the shell suites start /bin/zsh, macOS's login shell
+          renders: 'false' # vitest under Node and happy-dom; the browser and Electron suites are e2e's
       # The two suites that read a build, the engine-host bundle guard (out/main) and the preload bundle suite
       # (out/preload), need electron-vite's main and preloads only; static runs the whole `pnpm build`.
       - run: .github/scripts/gate-run.sh 'built in|error' pnpm build:main-preload
@@ -735,6 +736,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+        with:
+          renders: 'false' # node --test over recorded fixtures
       - run: .github/scripts/gate-run.sh '^(ℹ|#) (tests|suites|pass|fail|cancelled|skipped|todo) ' pnpm test:probes
 
   # The unsigned packaged app (Decision Log 35): HOSTED_MAC_JOBS admits two jobs on direct macos-26, each building dist/
@@ -840,6 +843,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+        with:
+          renders: 'false' # electron-vite builds out/; the e2e jobs run it
       - env:
           VARIANT: ${{ matrix.variant }}
         run: |
