@@ -2585,9 +2585,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await typeAndSend(page, 'Words in flight.');
     await expect.poll(() => bodies(old, 'deliver').map((body) => body.text), { message: 'A’s post out to the old bridge', timeout: 10_000 }).toEqual(['Words in flight.']);
     const keyA = bodies(old, 'deliver')[0]!.key as { writer: string; seq: number };
-    await expect(editor(page)).toHaveText('');
     // a submission locks the composer until its send is answered (the reply clock): B is typed once it takes words again
     await expect(editor(page), 'the composer takes words again once A’s send is answered').toHaveAttribute('contenteditable', 'true', { timeout: 10_000 });
+    await expect(editor(page)).toHaveText('');
     await typeAndSend(page, 'Words queued behind.');
     await expect
       .poll(async () => ((await laneAOf(page, c.appId))?.deliveries ?? []).map((d) => [d.key.seq, d.state]), { message: 'the driver holds A out and B queued behind it', timeout: 10_000 })
