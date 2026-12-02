@@ -38,7 +38,7 @@ Landing 1, ahead of #940: the two rulings and the heartbeats.
 - [x] (2026-12-02) V1 shown to the owner with M16's costs (the mini's numbers, the real-profile figure, the 1-hour cache) and the refinements; the owner keeps the ruling and the 15 minutes as they are (DL-41). M14 is clear to build.
 - [x] (2026-12-02) M8: browser tabs suspend after ten minutes unseen. Reviewed clean after two fix rounds (`5d3383bb5`..`f9c75189a`); its four browser groups run in Landing 1's whole Mac set (the scroll restore on return is first read there).
 - [ ] M14: engine release after idle time, with the charter entry.
-- [ ] M10: the idle heartbeats.
+- [x] (2026-12-02) M10: the idle heartbeats. Reviewed clean after two fix rounds (`3ddd1f6ef`..`653891a70`); the budget's total follows the 2% rule too (V3), and is published fresh whenever the verdict or the limit would otherwise disagree with it. Its Mac groups run in Landing 1's whole Mac set.
 - [ ] Landing 1: its visible changes shown to the owner, the xhigh review panel, the whole Mac set, merge.
 
 Landing 2: the instrument's scene and the renderer.
