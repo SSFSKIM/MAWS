@@ -1,7 +1,7 @@
 // A response's body written in slices (docs/doperpowers/plans/2026-11-24-question-sheet-c4-local-page.md, §J): each a
-// view of the one buffer (no copy), the next written only once the socket has drained the last, so a peer that reads,
-// however slowly, makes progress serve.ts can see, and one that stops reading is ended by its stall deadline. In the
-// chunk, beside handler.ts and sheet-routes.ts.
+// view of the one buffer (no copy), the next written only once the socket has drained the last, so a peer that keeps
+// reading makes progress serve.ts can see (at the kernel's grain, not the slice's: watchStalls there), and one that
+// stops reading is ended by its stall deadline. In the chunk, beside handler.ts and sheet-routes.ts.
 import type { OutgoingHttpHeaders, ServerResponse } from 'node:http';
 
 export const SLICE_BYTES = 64 * 1024;
