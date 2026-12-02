@@ -1,0 +1,286 @@
+// What a release costs (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M16; Design §3, "What a release
+// costs, measured before M14 is built"), on the pinned engine e2e/prestart-engine.spec.ts runs (e2e/support/real-engine.ts)
+// with the start a person's engine has there: a scratch user configuration with the same three SessionStart hooks of
+// 200 ms, and two stdio MCP servers of its own (e2e/support/connector-mcp-server.mjs, `alpha` and `beta`), since the order
+// of a tool list is the likeliest thing to break a request's prefix. It spends nothing: the Messages API is the loopback
+// stand-in (e2e/support/model-stub.ts), which keeps every request's body.
+//
+// For a transcript of 1 MB and one of 100 MB (test/support/load-transcript.ts: a long session compacted again and again,
+// the same context after its last compaction at both sizes), one launch each:
+//   - the session is opened from its sidebar row and a turn played (its engine resumes the transcript), then a second
+//     turn with no release, the control: what a live turn repeats of the prefix;
+//   - five times: the tab is closed, so no client holds the session, and the product's own idle release stops its engine
+//     (src/engine-host/idle-release.ts, its idle time set short by MAWS_E2E_SUPERVISOR_IDLE_MS; the journal's exit row
+//     reads `idle`); the row is opened again, a prompt typed and sent from the composer, and Send to the first painted row
+//     of the reply timed in the page (e2e/support/prestart-measure.ts's stamps), the resumed launch's spawn to its
+//     initialize row read from its journal by the real-profile reading's own rule (scripts/resume-times.mjs);
+//   - each resume's first request against the last request before the release, byte for byte in the cache's order up to
+//     the new user message, and the cache lifetime their markers name (test/support/release-cost.ts).
+// Recorded with no bound: the medians, the prefix readings, the lifetimes and the verdict Design §3 asks for, in the log, as
+// an annotation and in test-results/release-cost.json. Asserted: every run released, resumed with its three hooks run and
+// both servers connected, and painted its reply.
+//
+// In the measured group e2e:prestart-engine (its script sets MAWS_PRESTART_ENGINE_PERF=1 and the foreground), whose gate
+// job provisions the pinned engine.
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { launchOf } from '../scripts/resume-times.mjs';
+import { machineLoad } from '../test/support/latency-budget';
+import { markerOf } from '../test/support/latency-engine';
+import { writeLoadTranscript, type LoadTranscript } from '../test/support/load-transcript';
+import { markerHookCommand, publicText } from '../test/support/prestart-latency';
+import { cacheMarkers, comparePrefix, releaseCostVerdict, summarizeSize, turnRequest, type CacheMarker, type PrefixReading, type ReleaseRun } from '../test/support/release-cost';
+import { invoke, value } from './support/c7-replay';
+import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
+import { startModelStub, textTurn, type ModelStub } from './support/model-stub';
+import { composer } from './support/prestart';
+import { inFront, installStamps, stampsOf } from './support/prestart-measure';
+import { killScratchProcesses } from './support/processes';
+import { realEngine } from './support/real-engine';
+import { sidebarRow } from './support/sidebar';
+
+test.skip(process.env.MAWS_PRESTART_ENGINE_PERF !== '1', 'what a release costs runs under pnpm e2e:prestart-engine (MAWS_PRESTART_ENGINE_PERF=1)');
+test.describe.configure({ timeout: 40 * 60_000 });
+
+const SIZES = [{ label: '1 MB', bytes: 1 << 20 }, { label: '100 MB', bytes: 100 << 20 }] as const;
+const RESUMES = 5;
+const TAIL_BYTES = 400_000; // the context after the last compaction, at both sizes: about 100k tokens, a working session's
+const IDLE_MS = 3_000; // the release's idle time here; the product's default, which the verdict weighs, is DEFAULT_IDLE_MS
+const DEFAULT_IDLE_MS = 15 * 60_000; // Design §3: `supervisor.idleExitMinutes`' default once M14 lands
+const PAINT_MS = 180_000;
+const TURN_MS = 120_000;
+const RELEASE_MS = IDLE_MS + 90_000;
+const PROMPT = 'Run the next part of the build and report what changed';
+const SERVER = join(REPO_ROOT, 'e2e/support/connector-mcp-server.mjs');
+const SERVERS = { alpha: ['lookup', 'summarize'], beta: ['annotate', 'search'] };
+
+// The same three SessionStart hooks of 200 ms as e2e/prestart-engine.spec.ts, each writing its marker once its sleep ended
+const HOOK_NUMBERS = [1, 2, 3];
+const hookMarker = (dir: string, n: number) => join(dir, `session-start-hook-${n}.done`);
+const hooksIn = (dir: string) => HOOK_NUMBERS.map((n) => ({ type: 'command', command: markerHookCommand(hookMarker(dir, n)) }));
+
+// A turn's prompt carries its number, which the stand-in's reply marks (⟦t<k>:1⟧) and the requests are found by
+const tagOf = (k: number) => `⟨${k}⟩`;
+let turn = 0; // the turn being played, numbered across both sizes, so every reply's marker and every prompt's tag is its own
+
+interface Run {
+  k: number;
+  sendToPaintMs: number | null;
+  firstKeyToSendMs: number | null;
+  launchToReadyMs: number | null;
+  prefix: PrefixReading | null;
+  markers: { before: CacheMarker[]; after: CacheMarker[] } | null;
+  serversConnected: Record<string, number> | null; // each server's `initialize` count over this resume
+  error: string | null;
+}
+interface SizeRecord {
+  label: string;
+  transcript: LoadTranscript | null;
+  control: (PrefixReading & { markers: { before: CacheMarker[]; after: CacheMarker[] } }) | null;
+  runs: Run[];
+  error: string | null; // what stopped the series before its five runs
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+type Row = { direction?: string; frame?: { event?: string; reason?: unknown } };
+const rowsOf = (file: string): Row[] => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line) as Row]; } catch { return []; } }) : []);
+const status = async (page: Page, id: string) => value(await invoke(page, 'session.status', { appSessionId: id as never }));
+const record = async (page: Page, engineSessionId: string) => value(await invoke(page, 'session.list', { includeArchived: true })).sessions.find((r) => r.engineSessionId === engineSessionId) ?? null;
+// Each server's `initialize` requests in the servers' shared log
+const initializations = (log: string): Record<string, number> => Object.fromEntries(Object.keys(SERVERS).map((name) => [name, (existsSync(log) ? readFileSync(log, 'utf8').split('\n') : []).filter((line) => line.includes(`"server":"${name}"`) && line.includes('"method":"initialize"')).length]));
+
+// The session's row opened in a tab, its composer in front
+async function openTab(page: Page, id: string): Promise<void> {
+  const row = await sidebarRow(page, { appSessionId: id });
+  await row.click();
+  await expect(composer(page)).toBeVisible({ timeout: 60_000 });
+}
+
+// A prompt typed into the composer and sent, and the turn waited out: the stand-in has its request and the session is
+// ready with no turn. With `timed`, the page's stamps are installed first and Send to the reply's first painted row read.
+// The untimed first turn lets a trust question through, as a person would.
+async function playTurn(maws: MawsLaunch, stub: ModelStub, id: string, k: number, opts: { timed: boolean; label: string }): Promise<{ sendToPaintMs: number; firstKeyToSendMs: number } | null> {
+  const { page } = maws;
+  turn = k;
+  await page.mouse.move(700, 20); // no hover card over the transcript
+  if (opts.timed) {
+    await inFront(maws, opts.label);
+    await installStamps(page, markerOf(k, 1).trim());
+  }
+  await composer(page).click();
+  await page.keyboard.type(`${PROMPT} ${tagOf(k)}`);
+  await page.keyboard.press('Enter');
+  let timed: { sendToPaintMs: number; firstKeyToSendMs: number } | null = null;
+  if (opts.timed) {
+    const left = new Error(`${opts.label}: the premise failed: the window left the front during the run, so its frames are not the reply's`);
+    try {
+      await expect.poll(async () => (await stampsOf(page)).paintAt, { timeout: PAINT_MS, message: `${opts.label}: the reply's first row painted` }).not.toBeNull();
+    } catch (error) {
+      throw (await stampsOf(page)).leftFront ? left : error;
+    }
+    const stamps = await stampsOf(page);
+    if (stamps.leftFront) throw left;
+    timed = { sendToPaintMs: stamps.paintAt! - stamps.sendAt!, firstKeyToSendMs: stamps.sendAt! - stamps.firstKeyAt! };
+  }
+  const trust = page.getByRole('group', { name: 'Trust this folder?' });
+  await expect.poll(async () => {
+    if (!opts.timed && (await trust.isVisible().catch(() => false))) await trust.getByRole('button', { name: 'Trust and start' }).click();
+    if (turnRequest(stub.requests, tagOf(k), { after: 0 }) === null) return 'not yet asked';
+    const s = await status(page, id).catch(() => null);
+    return s === null ? 'no status' : `${s.process}/${s.turn === null ? 'idle' : 'turn'}`;
+  }, { timeout: TURN_MS, message: `${opts.label}: the turn ended` }).toBe('ready/idle');
+  return timed;
+}
+
+// The tab closed, so no client holds the session, and the product's idle release stops its engine: the launch's journal
+// ends with an exit row whose reason is `idle`
+async function release(page: Page, id: string, label: string): Promise<void> {
+  const { journalPath, engineSessionId } = await status(page, id);
+  const title = (await record(page, engineSessionId!))?.title.text;
+  const close = page.getByRole('button', { name: `Close ${title}`, exact: true });
+  await expect(close, `${label}: the session's tab`).toHaveCount(1);
+  await close.click();
+  await expect(close).toHaveCount(0);
+  await expect.poll(() => rowsOf(journalPath).find((r) => r.direction === 'meta' && r.frame?.event === 'exit')?.frame?.reason ?? null, { timeout: RELEASE_MS, message: `${label}: the engine was released as idle` }).toBe('idle');
+}
+
+const markersOf = (before: { body: Record<string, unknown> }, after: { body: Record<string, unknown> }) => ({ before: cacheMarkers(before.body), after: cacheMarkers(after.body) });
+function compare(stub: ModelStub, previous: number, k: number, split: number, label: string): { prefix: PrefixReading; markers: { before: CacheMarker[]; after: CacheMarker[] } } {
+  const before = turnRequest(stub.requests, tagOf(previous), { before: split });
+  const after = turnRequest(stub.requests, tagOf(k), { after: split });
+  if (before === null || after === null) throw new Error(`${label}: the stand-in kept no ${before === null ? `turn ${previous} request before the stop` : `turn ${k} request after the resume`}`);
+  return { prefix: comparePrefix(before.body, after.body), markers: markersOf(before, after) };
+}
+
+async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots: string[], open: (text: string) => string): Promise<SizeRecord> {
+  const out: SizeRecord = { label: size.label, transcript: null, control: null, runs: [], error: null };
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-rel-')));
+  roots.push(root);
+  const userData = join(root, 'ud');
+  const hooks = join(root, 'hooks');
+  const serverLog = join(root, 'mcp-calls.jsonl');
+  mkdirSync(userData);
+  mkdirSync(hooks);
+  const engineSessionId = randomUUID();
+  let maws: MawsLaunch | null = null;
+  try {
+    maws = await launchMaws({
+      userData,
+      realEngine: { projects: 1 },
+      defaultRoute: 'gateway',
+      env: { MAWS_RELAY_URL: stub.url, MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS) },
+      prepare: ({ claudeConfigDir }) => {
+        writeFileSync(join(claudeConfigDir, 'settings.json'), `${JSON.stringify({ permissions: { defaultMode: 'default' }, hooks: { SessionStart: [{ hooks: hooksIn(hooks) }] } }, null, 2)}\n`);
+        // the two servers at user scope, beside the trust the Discover scratch already wrote
+        const global = join(claudeConfigDir, '.claude.json');
+        const servers = Object.fromEntries(Object.entries(SERVERS).map(([name, tools]) => [name, { type: 'stdio', command: process.execPath, args: [SERVER, '--id', name, '--log', serverLog, '--tools', JSON.stringify(tools)] }]));
+        writeFileSync(global, `${JSON.stringify({ ...(JSON.parse(readFileSync(global, 'utf8')) as object), mcpServers: servers }, null, 2)}\n`);
+        const project = realpathSync(join(userData, 'project-a'));
+        const dir = join(claudeConfigDir, 'projects', project.replace(/[^a-zA-Z0-9]/g, '-'));
+        mkdirSync(dir, { recursive: true });
+        out.transcript = writeLoadTranscript(join(dir, `${engineSessionId}.jsonl`), { sessionId: engineSessionId, cwd: project, title: `Release cost: a ${size.label} session`, bytes: size.bytes, tailBytes: TAIL_BYTES });
+      },
+    });
+    const { page } = maws;
+    let id = '';
+    await expect.poll(async () => (id = (await record(page, engineSessionId))?.appId ?? ''), { timeout: 120_000, message: `${size.label}: the transcript is listed` }).not.toBe('');
+    await openTab(page, id);
+    // the first turn resumes the transcript; the second, with no release, is the control
+    const first = turn + 1;
+    await playTurn(maws, stub, id, first, { timed: false, label: `${size.label} first turn` });
+    const split = stub.requests.length;
+    await playTurn(maws, stub, id, first + 1, { timed: false, label: `${size.label} control turn` });
+    const control = compare(stub, first, first + 1, split, `${size.label} control`);
+    out.control = { ...control.prefix, markers: control.markers };
+    for (let i = 1; i <= RESUMES; i++) {
+      const k = turn + 1;
+      const label = `${size.label} resume ${i}`;
+      const run: Run = { k: i, sendToPaintMs: null, firstKeyToSendMs: null, launchToReadyMs: null, prefix: null, markers: null, serversConnected: null, error: null };
+      out.runs.push(run);
+      try {
+        await release(page, id, label);
+        const stopAt = stub.requests.length;
+        const serversBefore = initializations(serverLog);
+        for (const n of HOOK_NUMBERS) rmSync(hookMarker(hooks, n), { force: true });
+        await openTab(page, id);
+        const timed = (await playTurn(maws, stub, id, k, { timed: true, label }))!;
+        run.sendToPaintMs = timed.sendToPaintMs;
+        run.firstKeyToSendMs = timed.firstKeyToSendMs;
+        const launch = launchOf(rowsOf((await status(page, id)).journalPath));
+        if (launch === null || !launch.resume) throw new Error(`${label}: the launch after the release did not resume the transcript`);
+        run.launchToReadyMs = launch.readyMs;
+        const serversAfter = initializations(serverLog);
+        run.serversConnected = Object.fromEntries(Object.keys(SERVERS).map((name) => [name, serversAfter[name]! - serversBefore[name]!]));
+        const missingHooks = HOOK_NUMBERS.filter((n) => !existsSync(hookMarker(hooks, n)));
+        if (missingHooks.length > 0) throw new Error(`${label}: SessionStart hook ${missingHooks.join(', ')} of 3 did not run on the resume`);
+        const silent = Object.entries(run.serversConnected).filter(([, n]) => n < 1).map(([name]) => name);
+        if (silent.length > 0) throw new Error(`${label}: the resumed engine did not start the ${silent.join(' and ')} server`);
+        const compared = compare(stub, k - 1, k, stopAt, label);
+        run.prefix = compared.prefix;
+        run.markers = compared.markers;
+      } catch (error) {
+        run.error = open(message(error));
+      }
+      console.log(`[release-cost] ${label}: Send to first row ${run.sendToPaintMs === null ? 'none' : `${Math.round(run.sendToPaintMs)} ms`}, launch to ready ${run.launchToReadyMs ?? 'none'} ms, prefix ${run.prefix === null ? 'not compared' : run.prefix.identical ? 'identical' : `differs at ${run.prefix.firstDifference} (${run.prefix.rewriteBytes} bytes written again)`}, markers ${run.markers === null ? 'not read' : [...new Set([...run.markers.before, ...run.markers.after].map((m) => m.ttl))].join(', ') || 'none'}${run.error === null ? '' : `; failed: ${run.error.split('\n')[0]}`}`);
+      if (run.error !== null) break; // a run that did not release or resume leaves the session where the next one cannot start
+    }
+  } catch (error) {
+    out.error = open(message(error));
+    console.log(`[release-cost] ${size.label}: the series stopped: ${out.error.split('\n')[0]}`);
+  } finally {
+    try {
+      await maws?.cleanup();
+    } catch (error) {
+      out.error ??= open(`its teardown failed: ${message(error)}`);
+    }
+    await killScratchProcesses(root, []).catch((error: unknown) => void (out.error ??= open(`its scratch processes could not be cleared: ${message(error)}`)));
+    rmSync(root, { recursive: true, force: true });
+  }
+  return out;
+}
+
+const lifetimesOf = (markers: { before: CacheMarker[]; after: CacheMarker[] } | null) => (markers === null ? [] : [...new Set([...markers.before, ...markers.after].flatMap((m) => (m.ms === null ? [] : [m.ms])))]);
+
+test('what a release costs: Send to first row after an idle release, and what the resume re-sends, on the pinned engine at 1 MB and 100 MB (M16)', async () => {
+  const engine = realEngine();
+  const roots: string[] = [];
+  const open = (text: string) => publicText(text, { scratch: roots, checkout: REPO_ROOT, home: homedir() });
+  const load = machineLoad();
+  let stub: ModelStub | null = null;
+  const sizes: SizeRecord[] = [];
+  try {
+    stub = await startModelStub('', { sideText: 'Release cost', script: (request) => (request.main ? textTurn(`${markerOf(turn, 1)}The release-cost reply.`) : undefined) });
+    for (const size of SIZES) sizes.push(await measureSize(size, stub, roots, open));
+  } finally {
+    await stub?.close();
+  }
+
+  const summaries = sizes.map((s) => summarizeSize(s.label, SIZES.find((z) => z.label === s.label)!.bytes, s.runs.map((run): ReleaseRun => ({
+    k: run.k, sendToPaintMs: run.sendToPaintMs, launchToReadyMs: run.launchToReadyMs,
+    firstDifference: run.prefix?.firstDifference ?? null, rewriteBytes: run.prefix?.rewriteBytes ?? null,
+    lifetimesMs: lifetimesOf(run.markers), error: run.error ?? (run.prefix === null ? 'not compared' : null),
+  }))));
+  const control = sizes.find((s) => s.control !== null)?.control ?? null;
+  const verdict = releaseCostVerdict(summaries, { idleMs: DEFAULT_IDLE_MS, control: control === null ? null : { firstDifference: control.firstDifference } });
+  const ms = (n: number | null) => (n === null ? 'none' : `${Math.round(n)} ms`);
+  const line = `release-cost: ${summaries.map((s) => `${s.label} Send to first row median ${ms(s.medianSendToPaintMs)} (launch to ready ${ms(s.medianLaunchToReadyMs)}; ${s.counted} of ${RESUMES} runs), prefix identical on ${s.identical} of ${s.compared}`).join('; ')}; the live control's prefix ${control === null ? 'not compared' : control.identical ? 'identical' : `differs at ${control.firstDifference}`}; cache lifetimes ${[...new Set(summaries.flatMap((s) => s.lifetimesMs))].map((l) => `${l / 60_000} min`).join(', ') || 'none named'}. ${verdict.join(' ')}`;
+  const info = test.info();
+  mkdirSync(info.project.outputDir, { recursive: true });
+  writeFileSync(join(info.project.outputDir, 'release-cost.json'), `${JSON.stringify({
+    line, verdict, sha: process.env.GITHUB_SHA ?? null, runId: process.env.GITHUB_RUN_ID ?? null, load,
+    engine: { kind: 'pinned engine', bin: engine.bin.replace(homedir(), '~'), version: engine.version, sessionStartHooks: 3, sessionStartHookMs: 200, mcpServers: SERVERS, api: 'the loopback Messages stand-in on the gateway route' },
+    release: { path: 'the idle release, with no client holding the session (its tab closed)', idleMs: IDLE_MS, verdictIdleMs: DEFAULT_IDLE_MS },
+    transcripts: { tailBytes: TAIL_BYTES },
+    summaries, sizes,
+  }, null, 2)}\n`);
+  console.log(line);
+  info.annotations.push({ type: 'release-cost', description: line });
+
+  const failures = sizes.flatMap((s) => [...(s.error === null ? [] : [`${s.label}: ${s.error}`]), ...s.runs.flatMap((r) => (r.error === null ? [] : [`${s.label} resume ${r.k}: ${r.error}`]))]);
+  expect(failures, 'every run released, resumed with its hooks and servers, painted its reply, and was compared').toEqual([]);
+  expect(sizes.map((s) => s.runs.length), 'five resumes at each size').toEqual(SIZES.map(() => RESUMES));
+});
+

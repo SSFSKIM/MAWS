@@ -382,3 +382,22 @@ describe('the run’s one held request', () => {
     expect((await answer).text).toContain('scripted reply');
   });
 });
+
+// perf-under-load M16 (e2e/release-cost.spec.ts): the prefix of a request is compared byte for byte, so the stand-in
+// keeps each body exactly as it arrived and its parse in the engine's key order, and tells the main loop's requests
+// (the tool list) from a side request.
+describe('the model stand-in’s record of each request', () => {
+  it('keeps the body as sent, its parse in the sender’s key order, and whether it is the main loop’s', async () => {
+    const s = await startModelStub('ok');
+    closers.push(() => s.close());
+    const send = (raw: string) => fetch(`${s.url}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: raw }).then((r) => r.text());
+    const main = '{"tools":[{"name":"mcp__beta__annotate","input_schema":{}},{"name":"Bash","input_schema":{}}],  "system":[{"type":"text","text":"é ⟨1⟩","cache_control":{"type":"ephemeral","ttl":"1h"}}],"messages":[{"role":"user","content":"hi"}],"model":"m","stream":false}';
+    const side = '{"model":"m","messages":[{"role":"user","content":"a title"}],"max_tokens":10}';
+    await send(main);
+    await send(side);
+    expect(s.requests.map((r) => [r.n, r.main, r.raw])).toEqual([[1, true, main], [2, false, side]]);
+    expect(Object.keys(s.requests[0]!.body)).toEqual(['tools', 'system', 'messages', 'model', 'stream']);
+    expect(JSON.stringify(s.requests[0]!.body.tools)).toBe('[{"name":"mcp__beta__annotate","input_schema":{}},{"name":"Bash","input_schema":{}}]');
+    expect(s.main().map((r) => r.n)).toEqual([1]);
+  });
+});
