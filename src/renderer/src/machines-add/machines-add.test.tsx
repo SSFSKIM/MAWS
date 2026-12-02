@@ -306,6 +306,21 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     expect(screen.queryByText('main’s own detail')).toBeNull();
   });
 
+  it('an update refused no-link after its picker went closes no other picker', async () => {
+    let answer: (value: unknown) => void = () => {};
+    updateOffered();
+    const first = await open(null, { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)), 'ssh.links': () => ({ links: [] }) });
+    fireEvent.click(within(first).getByRole('option', { name: ADD.update }));
+    await waitFor(() => expect(sent('ssh.add.start')).toHaveLength(1));
+    cleanup(); // that picker went: closed, and another opened
+    useDialogs.setState({ open: null });
+    useDialogs.setState({ open: { kind: 'addMachine', chat: null } });
+    render(<SessionDialogs />);
+    await act(async () => answer({ ok: false, reason: 'no-link', detail: '' }));
+    expect(useDialogs.getState().open, 'the other picker stays').toEqual({ kind: 'addMachine', chat: null });
+    await waitFor(() => expect(sent('ssh.links')).toHaveLength(1)); // the links are read again all the same
+  });
+
   it('a start answered after its picker went opens nothing: a run it started is cancelled, this Mac’s other run left alone', async () => {
     let answer: (value: unknown) => void = () => {};
     const picker = await open(null, { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)), 'ssh.add.cancel': () => undefined });
