@@ -1009,6 +1009,26 @@ describe('updates (§10)', () => {
     }
   });
 
+  it("is up to date only when the daemon runs this build: a release current under an older daemon (an interrupted flip) is installed again, and the run ends updated", async () => {
+    const h = await world();
+    await linked(h, APP);
+    h.machine.runningCommit = 'cccccccc'; // the daemon a flip left running, before its restart
+    let asked = 0;
+    h.installAnswer = async (m) => {
+      asked++;
+      Object.assign(m, { runningCommit: undefined });
+      return { change: 'same', release: MANIFEST.packs['linux-x64'].release, leftover: null };
+    };
+    await update(h);
+    await settled(h);
+    expect(asked).toBe(1);
+    expect(h.status()).toMatchObject({ step: 'done', outcome: { kind: 'updated' } });
+    // an add meets the same machine the same way: what runs, not what is current, is what it enrolls with
+    const g = await world({ machine: { wrapper: true, running: true, installed: { state: 'identified', identity: APP }, runningCommit: 'cccccccc' } });
+    await ready(g);
+    expect(g.status()).toMatchObject({ step: 'ready', ready: { installs: true } });
+  });
+
   it('an unreadable release hides Update mawsd for the build seen running, under this app commit, and for no other build (Acceptance 12)', async () => {
     const h = await world();
     await linked(h, null);

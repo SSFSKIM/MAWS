@@ -400,7 +400,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     // then what installs, the pack's floor when something does, and A18 and A20
     const order = orderBuilds(deps.app, facts.installed);
     const running = facts.status?.running === true;
-    const installs = target.platform === 'linux' && !(running && (order === 'same' || order === 'newer' || order === 'incomparable' || order === 'unknown'));
+    // a release current under a daemon that runs another build (an interrupted flip) is installed again, which restarts it
+    const installs = target.platform === 'linux' && !(running && (order === 'same' ? runsThisBuild(facts) : order === 'newer' || order === 'incomparable' || order === 'unknown'));
     if (installs) {
       try {
         const manifest = await deps.packs.manifest({ signal: run.abort.signal });
@@ -467,6 +468,12 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     return { sha, stands: order, against, build: runningCommit(facts) ?? buildCommit(deps.observedBuild?.(ref) ?? undefined) };
   }
 
+  /** The machine's mawsd runs this very build: the commit its status names over this connection is this build's. */
+  const runsThisBuild = (facts: MachineFacts): boolean => {
+    const commit = runningCommit(facts);
+    return facts.status?.running === true && commit !== null && deps.app !== null && deps.app.sha.startsWith(commit);
+  };
+
   /** The commit the machine's mawsd reports running, read over this connection; null when it reads none. */
   const runningCommit = (facts: MachineFacts): string | null => {
     const commit = facts.status?.commit ?? null;
@@ -502,7 +509,9 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
     if (ref !== link.ref) return fail(run, 'other-machine', 'checking', { values: { name } });
     run.verified = true; // the address leads to the linked machine: its link is refreshed however the update ends
     const order = orderBuilds(deps.app, facts.installed);
-    if (order === 'same') {
+    // up to date when the daemon runs this build, not merely when `current` names it: an interrupted flip leaves the
+    // release current under the daemon before it, and the install's `same` then restarts the unit onto it
+    if (order === 'same' && runsThisBuild(facts)) {
       record(run, linkOf(run, facts, ref, standing(facts, ref)));
       return done(run, { kind: 'current' }, ranSteps(run));
     }

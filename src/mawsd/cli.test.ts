@@ -655,7 +655,8 @@ describe('mawsd install --json, --if-newer and --unprivileged', () => {
       err: '',
       answer: { ok: true, change: 'installed', release: { release: '0.0.0-aaaaaaaa', previous: null, flipped: true, pruned: [] }, unit: { name: 'mawsd.service', change: 'loaded', file: unitFile }, wrapper, ref: null },
     });
-    expect((await json(FLAGS, packed('aaaaaaaa', 1))).answer).toMatchObject({ ok: true, change: 'same', release: { release: '0.0.0-aaaaaaaa', flipped: false }, unit: { change: 'unchanged' } });
+    // the release kept, its running unit restarted onto it (board 934: an interrupted flip's daemon runs the one before)
+    expect((await json(FLAGS, packed('aaaaaaaa', 1))).answer).toMatchObject({ ok: true, change: 'same', release: { release: '0.0.0-aaaaaaaa', flipped: false }, unit: { change: 'updated' } });
     expect((await json(FLAGS, packed('bbbbbbbb', 2))).answer).toMatchObject({ ok: true, change: 'replaced', release: { release: '0.0.0-bbbbbbbb', previous: '0.0.0-aaaaaaaa', flipped: true }, unit: { change: 'updated' } });
     expect(managers.calls.filter((call) => call.startsWith('sudo'))).toEqual([]);
   });

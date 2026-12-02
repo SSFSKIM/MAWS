@@ -204,7 +204,7 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
   makePrivateDirectory(join(profileDir, DAEMON_FILES.dir));
   const ref = delegationId === undefined ? null : readOrMintMachineRef(profileDir, { prefix: delegationId });
   const ignoredDelegationId = delegationId !== undefined && ref !== null && !ref.startsWith(`${delegationId}_`) ? delegationId : null;
-  // `same`: the installed release stays current, whatever this pack's content; the unit is made sure to run
+  // `same`: the installed release stays current, whatever this pack's content; the unit is made sure to run it (below)
   const kept = decision === 'same' && installed?.state === 'identified' ? installed.release : null;
   const flip: ReleaseFlip | null = pack === null ? null : kept !== null ? { release: kept, previous: kept, flipped: false } : installRelease(pack, deps.home);
   const spec: UnitSpec = { label, profileDir, program: pack === null ? options.program : releaseProgram(deps.home) };
@@ -223,8 +223,11 @@ async function activate(options: InstallOptions, deps: InstallDeps, unit: Unit, 
     linked = linking ? link(join(deps.home, '.local', 'bin'), wrapper, 'mawsd') : null;
     mawsLinked = linking ? link(join(deps.home, '.local', 'bin'), mawsWrapper, 'maws') : null;
     change = await unit.apply(unit.render(spec));
-    if (change === 'unchanged' && flip?.flipped) {
-      unit.restart(); // the unit runs `current`, which now names another release; its hosts and sessions keep running (KillMode=process)
+    // the unit runs `current`, which now names another release, or (board ticket 934) `same`: the app asks only when the
+    // daemon it read runs another build, as one an interrupted flip left on the release before does; its hosts and
+    // sessions keep running (KillMode=process)
+    if (change === 'unchanged' && (flip?.flipped || kept !== null)) {
+      unit.restart();
       change = 'updated';
     }
   } catch (error) {

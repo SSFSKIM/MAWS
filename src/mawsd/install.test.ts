@@ -381,6 +381,14 @@ describe('install --if-newer, under the install lock', () => {
     expect(managers.changes()).toEqual(['systemctl --user enable --now mawsd.service']);
   });
 
+  it('the same full commit over a running unit restarts it: an interrupted flip left the daemon on the release before', async () => {
+    await install(at('aaaaaaaa', { order: 1 }));
+    expect(managers.active.has('mawsd.service')).toBe(true);
+    managers.calls.length = 0;
+    await expect(install(at('aaaaaaaa', { order: 1 }))).resolves.toMatchObject({ change: 'updated', release: { release: '0.0.0-aaaaaaaa', flipped: false } });
+    expect(managers.changes()).toEqual(['systemctl --user restart mawsd.service']);
+  });
+
   it('an unordered pack over an ordered release, and two commits with one count, are refused incomparable', async () => {
     await install(at('aaaaaaaa', { order: 5 }));
     await expect(install(at('bbbbbbbb', { order: null }))).rejects.toEqual(refused('incomparable'));
