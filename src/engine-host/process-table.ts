@@ -48,6 +48,7 @@
 // memory sample's `ps` reads that tree too, each live row's count of work under its engine kept in its status
 // (`work.descendants`), and a child of the engine the row cannot yet name asks its `mcp_status` once.
 import { execFile } from 'node:child_process';
+import { countSpawn } from '@shared/perf/load-probe'; // perf-under-load M0
 import { totalmem } from 'node:os';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
@@ -100,8 +101,19 @@ const signatureOf = (state: BudgetState): string => JSON.stringify({ ...state, s
 
 // O16 M5: with each process's state, start time and command line, which the descendant veto reads (parsePsTree reads the
 // first three)
-const runPs = (): Promise<string> =>
-  new Promise((resolve, reject) => execFile('/bin/ps', PS_TREE_ARGS, { env: PS_TREE_ENV, timeout: 5_000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => (error ? reject(error) : resolve(stdout))));
+const runPs = (): Promise<string> => {
+  const started = performance.now();
+  return new Promise<string>((resolve, reject) => execFile('/bin/ps', PS_TREE_ARGS, { env: PS_TREE_ENV, timeout: 5_000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => (error ? reject(error) : resolve(stdout)))).finally(() => countSpawn('ps', performance.now() - started)); // perf-under-load M0
+};
+// perf-under-load M0: the table's synchronous reads of ps (the reap's tree, a process's start time), counted as spawns
+const countedPs = <T>(read: () => T): T => {
+  const started = performance.now();
+  try {
+    return read();
+  } finally {
+    countSpawn('ps', performance.now() - started);
+  }
+};
 
 // O16 M5: a row's reap, its gate channel and its registered infrastructure (D69: and what its last `mcp_status` ask was about)
 interface RowReap { reap: Reap; channel: GateChannel; infrastructure: Infrastructure; asked: string | null; pending: boolean; asking: boolean }
@@ -193,8 +205,8 @@ export class ProcessTable {
   constructor(opts: { ps?: () => Promise<string>; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */ } = {}) {
     this.ps = opts.ps ?? runPs;
     this.gate = opts.gate ?? null; // O16 M5
-    this.psSync = opts.psSync ?? (opts.ps ? () => this.lastPs : readTreeSync); // O16 M5
-    this.procStartOf = opts.procStartOf ?? psProcStart; // E10
+    this.psSync = opts.psSync ?? (opts.ps ? () => this.lastPs : () => countedPs(readTreeSync)); // O16 M5; perf-under-load M0: counted
+    this.procStartOf = opts.procStartOf ?? ((pid) => countedPs(() => psProcStart(pid))); // E10; perf-under-load M0: counted
     this.isAlive = opts.isAlive ?? pidAlive; // P5 O16 panel fix wave 1 follow-up
     this.sampleMs = opts.sampleMs ?? MEMORY_SAMPLE_MS;
     this.log = opts.log ?? ((message) => console.warn(`[engine-host process table] ${message}`));

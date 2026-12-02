@@ -10,6 +10,7 @@ import { app } from 'electron';
 import { guardStdio } from './stdio-guard'; // cua board #97
 import { disableChromiumFeatures, setBlinkSettings, STARTUP_BLINK_SETTINGS, STARTUP_DISABLED_FEATURES } from './chromium-features'; // P3-F1 fix 3; ticket 662
 import { registerStoreSchemes } from '../render/scheme'; // P5 O5 M2: the scheme's Electron half
+import { lineField, startLoadProbe } from '@shared/perf/load-probe'; // perf-under-load M0
 
 // cua board #97: before any log line, so a launcher's closed pipe or terminal never turns a console call into a crash.
 guardStdio([process.stdout, process.stderr]);
@@ -45,6 +46,12 @@ const RENDER_HOST_FAILED = 70;
 // The render host is told this entry's directory, where mawsd.js is (its build id): its root is a chunk under chunks/,
 // where `__dirname` names another directory, and neither `require.main` nor argv names the entry under every launcher.
 const rendering = process.argv.includes('--render-host');
+// perf-under-load M0 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §A): main's probe, nothing
+// unless switched on; its line adds the app's processes. The render host starts its own in its root.
+if (!rendering) {
+  startLoadProbe('main', { profileDir: app.getPath('userData') });
+  lineField('app', () => (app.isReady() ? app.getAppMetrics().map((p) => ({ type: p.type, pid: p.pid, workingSetKiB: p.memory.workingSetSize, cpu: { percent: p.cpu.percentCPUUsage, seconds: p.cpu.cumulativeCPUUsage ?? null } })) : undefined));
+}
 const root = rendering ? import('../render-host/root').then(({ runRenderHost }) => runRenderHost(__dirname)) : import('./app');
 root.catch((error: unknown) => {
   if (rendering) {

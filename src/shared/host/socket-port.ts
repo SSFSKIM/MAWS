@@ -25,6 +25,7 @@ import type { Socket } from 'node:net';
 import type { HostPort } from './runtime';
 import { ipcError } from '../ipc/errors';
 import { decodeJsonLine, encodeJsonLine } from './json-bytes';
+import { count, probing, sessionTag } from '../perf/load-probe'; // perf-under-load M0
 import { DOC_FRAME_CAP, encodeDocFrame, encodePtyFrame, LINE_CAP, splitRecords, WRITABLE_CAP, type PtyFrame } from './socket-protocol';
 
 export interface SocketPortOptions {
@@ -92,8 +93,12 @@ export class SocketPort implements HostPort {
   // stalled the peer past the cap (the connection is then destroyed with the line still buffered, so it never leaves).
   postMessage(message: unknown): boolean {
     const frame = this.ptyFrames ? ptyFrameOf(message) : null; // P5 O2 M4
-    if (frame) return this.write(frame);
+    if (frame) {
+      if (probing()) countOut(message, frame.length); // perf-under-load M0
+      return this.write(frame);
+    }
     const line = encodeJsonLine(message);
+    if (probing()) countOut(message, Buffer.byteLength(line) + 1); // perf-under-load M0: H1 in the engine host, H2 in mawsd
     const bytes = line.length > this.lineCap / 3 ? Buffer.byteLength(line) : 0; // UTF-8 takes at most three bytes a unit
     return bytes > this.lineCap ? this.overCap(message, bytes) : this.write(`${line}\n`);
   }
@@ -246,4 +251,15 @@ function restoreUndefined(data: unknown): unknown {
   if (message.t === 'req' && !('input' in message)) return { ...message, input: undefined };
   if (message.t === 'res' && message.ok === true && !('value' in message)) return { ...message, value: undefined };
   return data;
+}
+
+// perf-under-load M0 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §A): each line or frame
+// written, with its bytes, by its event or command name (an answer as `res`), and a `session.eventBatch` by its session too
+function countOut(message: unknown, bytes: number): void {
+  const record = typeof message === 'object' && message !== null ? (message as { t?: unknown; name?: unknown; payload?: unknown }) : {};
+  const name = typeof record.name === 'string' ? record.name : String(record.t);
+  count(`socket.out.${name}`, 1, bytes);
+  if (name !== 'session.eventBatch') return;
+  const session = (record.payload as { appSessionId?: unknown } | undefined)?.appSessionId;
+  if (typeof session === 'string') count(`socket.out.${name}#${sessionTag(session)}`, 1, bytes);
 }

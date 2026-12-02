@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { collectCounts } from '@shared/perf/load-probe';
 import { GitFixture } from '../../../test/support/git-fixture';
 import { createGitReader, createGitRunner, execGit, GitCommandError, gitEnv, GitTimeoutError, NotARepositoryError, spawnGit, type ExecFileFn } from './runner';
 
@@ -255,5 +256,21 @@ describe('the streamed git read', () => {
     const started = Date.now();
     await expect(all(read(repo.root, ['ls-files'], { timeoutMs: 200 }))).rejects.toBeInstanceOf(GitTimeoutError);
     expect(Date.now() - started).toBeLessThan(5_000);
+  });
+});
+
+// perf-under-load M0 (Interfaces §A): spawns by binary and, for git, by subcommand, with their wall milliseconds
+describe('the load probe\'s spawn counts', () => {
+  it('counts each git run by its subcommand past the leading options, failed runs too, and nothing while off', async () => {
+    const run = createGitRunner({ execFile: answering('', '', 0) });
+    await run('/r', ['status', '--porcelain']); // off: not counted
+    const stop = collectCounts();
+    await run('/r', ['status', '--porcelain']);
+    await run('/r', ['-c', 'diff.autoRefreshIndex=false', 'diff', '--numstat']);
+    await run('/r', ['--literal-pathspecs', 'ls-files', '-z']);
+    await expect(createGitRunner({ execFile: answering('', 'fatal: bad', 128) })('/r', ['rev-parse', 'HEAD'])).rejects.toBeInstanceOf(GitCommandError);
+    const counted = stop();
+    expect(counted).toMatchObject({ 'spawn.git': { n: 4 }, 'spawn.git.status': { n: 1 }, 'spawn.git.diff': { n: 1 }, 'spawn.git.ls-files': { n: 1 }, 'spawn.git.rev-parse': { n: 1 } });
+    expect(counted['spawn.git.ms']!.n).toBeGreaterThanOrEqual(0);
   });
 });

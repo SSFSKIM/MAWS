@@ -9,6 +9,7 @@
 // shell it captured, so every variable of PARENT_SESSION_VARIABLES is removed from what the locator is given to run the
 // command with, for the probe and the readers as for the door.
 import { execFile } from 'node:child_process';
+import { countSpawn } from '@shared/perf/load-probe'; // perf-under-load M0
 import { PARENT_SESSION_VARIABLES } from '@shared/host/session-variables';
 import type { SminosCli, SminosRun } from '../sheet/door';
 
@@ -36,12 +37,14 @@ const OVERFLOW = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
  * the command and is answered `overflowed`, its output not kept. Never rejects.
  */
 export function runBoard(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[], input: string, timeoutMs: number): Promise<BoardRun> {
+  const started = performance.now(); // perf-under-load M0
   return new Promise((resolve) => {
     let settled = false; // `settle` runs only from callbacks, after `bound` is set
     const settle = (run: BoardRun) => {
       if (settled) return;
       settled = true;
       clearTimeout(bound);
+      if (run.started) countSpawn('sminos', performance.now() - started); // perf-under-load M0: the board's CLI, whatever its path
       resolve(run);
     };
     const child = execFile(cli.path, args, { env: cli.env, maxBuffer: BOARD_OUTPUT_MAX, encoding: 'utf8', windowsHide: true }, (error, stdout, stderr) => {

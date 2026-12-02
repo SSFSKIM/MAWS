@@ -9,6 +9,8 @@ import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import type { MachineRef } from '@shared/machine/ref';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { bindLocalMachine } from '../machine/local';
+import { collectCounts } from '@shared/perf/load-probe';
+import { synthesise } from '../../../test/support/synth-transcript';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
 const OTHER = 'OtherMachineRef0000000' as MachineRef;
@@ -106,4 +108,24 @@ describe('main event emitter', () => {
     expect(heard).toEqual([change]);
   });
   // ---- end C5 ----
+});
+
+// perf-under-load M0 (Interfaces §A): H3, each message main sends a window, and a batch's events, by session too
+describe('the load probe\'s window counts', () => {
+  it('counts each message sent to a live window by event, and a batch\'s events, by session; nothing while off', () => {
+    electron.windows = [window(), window(), window(true)];
+    const events = synthesise({ turns: 1, seed: 1 }).slice(0, 3);
+    const batch = { appSessionId: 'a1', events } as never;
+    expect(emit('session.eventBatch', batch)).toBe(true); // off: not counted
+    const stop = collectCounts();
+    expect(emit('session.eventBatch', batch)).toBe(true);
+    expect(emit('settings.changed', { settings: SETTINGS_DEFAULTS_V21, resolvedTheme: 'light' as const })).toBe(true);
+    expect(stop()).toEqual({
+      'windows.out.session.eventBatch': { n: 2, bytes: null },
+      'windows.out.session.eventBatch#a1': { n: 2, bytes: null },
+      'windows.out.events': { n: 2 * events.length, bytes: null },
+      'windows.out.events#a1': { n: 2 * events.length, bytes: null },
+      'windows.out.settings.changed': { n: 2, bytes: null },
+    });
+  });
 });

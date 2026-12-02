@@ -6,6 +6,7 @@
 import { bundledLanguages, bundledLanguagesInfo, createHighlighter, type BundledLanguage, type HighlighterGeneric, type ThemedToken } from 'shiki';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 import type { CodeHighlighterPlugin, ThemeInput } from 'streamdown';
+import { timed } from '@shared/perf/counters'; // perf-under-load M0
 
 export type HighlightResult = NonNullable<ReturnType<CodeHighlighterPlugin['highlight']>>; // not exported by streamdown
 type ShikiThemes = Parameters<typeof createHighlighter>[0]['themes'];
@@ -68,7 +69,7 @@ export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, Th
       waiting.set(key, callbacks);
       highlighterFor(lang, pair)
         .then((highlighter) => {
-          const result = highlighter.codeToTokens(code, { lang: lang as BundledLanguage, themes: { light, dark } });
+          const result = timed('highlight', () => highlighter.codeToTokens(code, { lang: lang as BundledLanguage, themes: { light, dark } })); // perf-under-load M0 (board 951)
           const highlighted: HighlightResult = { ...result, tokens: result.tokens as ThemedToken[][] };
           remember(key, highlighted);
           for (const notify of callbacks) notify(highlighted);

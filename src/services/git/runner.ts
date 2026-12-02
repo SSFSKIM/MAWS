@@ -4,6 +4,7 @@
 // checkout hooks and filters run) and `mutate` (E6's local mutations under the owner's login-shell environment, hooks
 // running as in a terminal); transport and credential helpers are off in all three.
 import { spawn, type ChildProcess, type ExecFileException } from 'node:child_process';
+import { countSpawn } from '@shared/perf/load-probe'; // perf-under-load M0
 import { mutatingBaseEnvironment } from '@shared/host/session-variables';
 
 export const GIT_TIMEOUT_MS = 10_000;
@@ -118,7 +119,8 @@ export interface SpawnGitInput {
 // SIGKILL), and the exit code. Exit 0 and any accepted code resolve with both streams whole; any other end throws
 // (`GitTimeoutError`, a plain `Error` when git cannot start or overflows, else `GitCommandError` with both streams).
 export function spawnGit({ binary, directory, args, env, timeoutMs, acceptExitCodes, execFile, input }: SpawnGitInput): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  return new Promise((resolve, reject) => {
+  const started = performance.now(); // perf-under-load M0
+  return new Promise<{ stdout: string; stderr: string; exitCode: number }>((resolve, reject) => {
     const execOptions: GitExecOptions = { env, detached: true, maxBuffer: MAX_BUFFER, encoding: 'utf8', ...(input === undefined ? {} : { input }) };
     const timedOutError = () => new GitTimeoutError(`git ${args[0]} timed out after ${timeoutMs / 1000} s in ${directory}`);
     let timedOut = false;
@@ -141,7 +143,17 @@ export function spawnGit({ binary, directory, args, env, timeoutMs, acceptExitCo
       else if (error.killed && error.signal) reject(timedOutError());
       else reject(failure(error, stdout, stderr, binary, args[0]));
     });
-  });
+  }).finally(() => countSpawn('git', performance.now() - started, gitSubcommand(args))); // perf-under-load M0
+}
+
+// perf-under-load M0: the command form a spawn is counted by, git's subcommand past its leading options (`-c <value>`)
+export function gitSubcommand(args: readonly string[]): string {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === '-c' || arg === '-C') i += 1;
+    else if (!arg.startsWith('-')) return arg;
+  }
+  return 'none';
 }
 
 // The read and checkout runner: stdout of each call. A failure saying "not a git repository" is NotARepositoryError
@@ -172,6 +184,7 @@ export function createGitReader(options: { env?: NodeJS.ProcessEnv } = {}): GitR
 }
 
 async function* streamGit(binary: string, directory: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number): AsyncGenerator<Buffer> {
+  const started = performance.now(); // perf-under-load M0
   const child = spawn(binary, ['-C', directory, ...args], { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => void (stderr = streamTail(stderr + chunk.toString('utf8'))));
@@ -204,6 +217,7 @@ async function* streamGit(binary: string, directory: string, args: string[], env
   } finally {
     clearTimeout(timer);
     if (!ended && child.exitCode === null && child.signalCode === null) signalGroup(child, 'SIGTERM');
+    countSpawn('git', performance.now() - started, gitSubcommand(args)); // perf-under-load M0
   }
 }
 

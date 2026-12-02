@@ -58,6 +58,7 @@ import { BookmarkBar, openAllConfirmation } from './bookmarks/bar';
 import { NativeMenus } from './bookmarks/menu';
 import { ProfileAvatars } from './profile-avatars';
 import { startExtensionUi, type ExtensionUi } from './extensions';
+import { gauge } from '@shared/perf/load-probe'; // perf-under-load M0
 // cua #90 end
 
 export interface BrowserDeps {
@@ -148,6 +149,7 @@ export function startBrowser({ userData, settings, view, data, register, emit: e
     routeLoad: (tab, url) => (forwarded ? forwarded.route(tab, url) : url), // P5 O7 M3: a forwarded port's tab past a relaunch
     reloadForAgent: (tabId) => navigator.reloadForAgent(tabId), // U12a: show_pane's reload, never the person's input
   });
+  gauge('views.loaded', () => store.loadedCount()); // perf-under-load M0: browser tab views with a page, read while the probe is on
   const forwarded = remote ? forwardedTabs({ store, forwards: remote.forwards, log: (line) => console.warn(line) }) : null;
   if (restored.tabs.length !== file.tabs.length) writer.markDirty();
   const focusEmulation = focusEmulationMode(env);

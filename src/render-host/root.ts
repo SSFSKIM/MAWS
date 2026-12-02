@@ -34,6 +34,7 @@ import { serveArtifactsThrough, type ContentLookup } from '../render/scheme';
 import { EXIT_FAILED, RENDER_HOST_DIR, sandboxRefusal, startRenderHost } from './host';
 import { OffscreenViews } from './offscreen-views';
 import { startTabEngine } from './tab-engine';
+import { startLoadProbe } from '@shared/perf/load-probe'; // perf-under-load M0
 
 // A windowless process must never raise Electron's error dialog, which an uncaught exception in main shows, modal: it
 // would hold the render host (before `ready`, Chromium's start with it) with nothing said. The failure is written to
@@ -45,6 +46,7 @@ function fatal(error: unknown): void {
 
 export function runRenderHost(entryDir: string): Promise<void> {
   process.on('uncaughtException', fatal);
+  startLoadProbe('render-host'); // perf-under-load M0: nothing unless switched on; mawsd names the profile in MAWS_USER_DATA
   return startRenderHost({
     argv: process.argv,
     sandbox: () => sandboxRefusal({ platform: process.platform, argv: process.argv, hasSwitch: (name) => app.commandLine.hasSwitch(name) }), // P5 O5 M6

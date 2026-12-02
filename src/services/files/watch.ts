@@ -12,6 +12,7 @@
 // batch's confirmation would. A directory that can no longer be listed, or can again, goes in as an event naming nothing.
 import fs, { type FSWatcher } from 'node:fs';
 import { basename, join, sep } from 'node:path';
+import { count } from '@shared/perf/load-probe'; // perf-under-load M0
 import type { AppSessionId } from '@shared/graph/ids';
 import type { FilesChanged } from '@shared/ipc/schema/files';
 
@@ -296,6 +297,7 @@ function stampOf(stat: fs.Stats): string {
 // listed; `moved` when `real` names another object than `identity` before or after the readdir, so the names are not
 // the watched directory's.
 async function listingOf(real: string, identity: Identity): Promise<Map<string, string> | null | 'moved'> {
+  count('files.list'); // perf-under-load M0: directories listed
   const named = () => fs.promises.stat(real, { bigint: true }).then((stat) => sameIdentity(stat, identity), () => null);
   let names: string[];
   try {

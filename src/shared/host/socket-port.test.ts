@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { listenTemp, type TempSocket } from '../../../test/support/socket-lines';
 import { createHostRuntime, type HostEmit } from './runtime';
 import { SocketPort } from './socket-port';
+import { collectCounts } from '../perf/load-probe';
 import { encodeDocFrame, PTY_MARK } from './socket-protocol';
 
 // A connected pair over a real Unix socket in a temp directory: `server` is the accepted end, `client` the dialer.
@@ -447,5 +448,31 @@ describe('SocketPort pty frames (P5 O2 M4)', () => {
       expect.stringMatching(/^refused to write its error too: \d+ bytes, over the 1024-byte line cap$/),
     ]);
     expect(client.destroyed || server.destroyed).toBe(false);
+  });
+});
+
+// perf-under-load M0 (Interfaces §A): H1 in the engine host and H2 in mawsd are what a SocketPort writes, by name with its
+// bytes, a batch by its session too
+describe('the load probe\'s socket counts', () => {
+  it('counts each line written by event or command name with the bytes that crossed, a batch by session too; nothing while off', async () => {
+    const { server, client } = await pair();
+    const bytes: Buffer[] = [];
+    client.on('data', (chunk: Buffer) => void bytes.push(chunk));
+    const port = new SocketPort(server, Buffer.alloc(0));
+    const batch = { t: 'evt', name: 'session.eventBatch', payload: { appSessionId: 'a1', events: [] } };
+    port.postMessage(batch); // off: not counted
+    const stop = collectCounts();
+    port.postMessage(batch);
+    port.postMessage({ t: 'req', id: '1', name: 'engine.ping', input: null });
+    port.postMessage({ t: 'res', id: '1', ok: true, value: 'é' });
+    const counted = stop();
+    await until(() => Buffer.concat(bytes).toString('utf8').split('\n').length === 5);
+    const lines = Buffer.concat(bytes).toString('utf8').split('\n').slice(1, 4).map((line) => Buffer.byteLength(line) + 1);
+    expect(counted).toEqual({
+      'socket.out.session.eventBatch': { n: 1, bytes: lines[0] },
+      'socket.out.session.eventBatch#a1': { n: 1, bytes: lines[0] },
+      'socket.out.engine.ping': { n: 1, bytes: lines[1] },
+      'socket.out.res': { n: 1, bytes: lines[2] },
+    });
   });
 });

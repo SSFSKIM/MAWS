@@ -1,0 +1,38 @@
+// perf-under-load M0 (board 951; Interfaces §A): the page counts in its own world, and only when the preload said the probe
+// is on; `__maws_loadProbe.read()` answers what was counted, without stopping it.
+import { afterEach, describe, expect, it } from 'vitest';
+import { count, probing } from '@shared/perf/counters';
+import { installLoadProbe } from './load-probe';
+
+type ProbeWindow = Pick<Window, '__maws_loadProbeOn' | '__maws_loadProbe'>;
+
+afterEach(() => {
+  expect(probing()).toBe(false); // the cases below never leave the module counting for another file's tests
+});
+
+describe("the page's load probe", () => {
+  it('puts nothing on the window and counts nothing unless the preload switched it on', () => {
+    for (const on of [undefined, false, 'true', 1]) {
+      const win: ProbeWindow = { __maws_loadProbeOn: on };
+      installLoadProbe(win);
+      expect(win.__maws_loadProbe).toBeUndefined();
+      expect(probing()).toBe(false);
+    }
+  });
+
+  it('switched on, counts from then and reads without stopping', () => {
+    const win: ProbeWindow = { __maws_loadProbeOn: true };
+    const stop = installLoadProbe(win);
+    try {
+      expect(probing()).toBe(true);
+      count('ipc.listener.session.eventBatch');
+      expect(win.__maws_loadProbe!.read().counters).toEqual({ 'ipc.listener.session.eventBatch': { n: 1, bytes: null } });
+      count('ipc.listener.session.eventBatch');
+      expect(win.__maws_loadProbe!.read().counters['ipc.listener.session.eventBatch']!.n).toBe(2);
+    } finally {
+      stop();
+    }
+    expect(win.__maws_loadProbe).toBeUndefined();
+  });
+});
+

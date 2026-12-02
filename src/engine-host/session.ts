@@ -9,7 +9,7 @@
 // process lives in SessionStatusTracker (session-status.ts); the queue in MessageQueue (queue.ts); the plan outcome
 // "clear context and implement" in ClearAndImplementSequence (session-clear.ts); the `maws` tool server, its bridges and
 // the asks in SessionMaws (session-maws.ts).
-import { readFileSync, realpathSync } from 'node:fs'; // P5 O16 M3
+import { readFileSync, realpathSync, statSync } from 'node:fs'; // P5 O16 M3; perf-under-load M0: statSync
 import { dirname, join } from 'node:path'; // P5 O16 M3
 import { serialize } from 'node:v8'; // P5 O15 M2b (§L)
 import type { AttentionItem } from '@shared/graph/attention';
@@ -82,6 +82,8 @@ import type { Stage, StagedJournal, StagingStore } from './prestart'; // ticket 
 import type { Promotion } from './transport'; // ticket 851, M2
 import { realClock, SheetRingFold, SheetRinger, type RingerClock, type SheetOwed } from './sheet-ring'; // the question sheet's C5, M4
 import { personContent, SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-ring'; // the question sheet's C5, M4
+import { count, lineEntry, probing, sessionTag, timed } from '@shared/perf/load-probe'; // perf-under-load M0
+import { countInboundFrame, sizeBucketMiB } from './load-counts'; // perf-under-load M0
 
 export { HostHookRegistry } from './host-hooks';
 export type { Catalog } from './session-status';
@@ -267,6 +269,7 @@ export class EngineSession {
   private readonly normalizer: Normalizer;
   private readonly broker: PermissionBroker;
   private readonly tracker: SessionStatusTracker;
+  private resumeProbe: { startedAt: number; sizeMiB: number | null } | null = null; // perf-under-load M0: a resume's start, while the probe is on
   private readonly bashMode: BashMode;
   private readonly ladder: TerminationLadder;
   private readonly clearAndImplement: ClearAndImplementSequence;
@@ -1215,6 +1218,7 @@ export class EngineSession {
     // session's from the start, so a stop meanwhile runs the ladder against it
     const adopted = this.opts.adopted;
     if (adopted) this.transport = this.opts.spawn(this.plan);
+    if (!adopted && this.spec.resume !== null && probing()) this.resumeProbe = { startedAt: Date.now(), sizeMiB: sizeBucketMiB(this.transcriptBytes(this.spec.resume.sessionId)) };
     try {
       await this.loadState();
     } finally {
@@ -1392,6 +1396,8 @@ export class EngineSession {
     }
     if (this.frozen) return; // P5 O16 M3b fix wave 1: never ready, nothing held dispatched, once frozen
     this.setProcess('ready');
+    if (this.resumeProbe !== null) lineEntry('resumes', { ms: Date.now() - this.resumeProbe.startedAt, sizeMiB: this.resumeProbe.sizeMiB }); // perf-under-load M0
+    this.resumeProbe = null;
     void this.sampleContext(); // `ctx` from the start, a resume's whole context included, not only after the first turn
     if (!adopted) void this.readMcpServers(); // ticket 619: the servers before the first turn's system/init (not at an adopted ready: a tracker row)
     if (adopted) {
@@ -1877,6 +1883,21 @@ export class EngineSession {
     if (row.direction === 'out' || (row.direction === 'in' && (f.parent_tool_use_id === null || f.parent_tool_use_id === undefined))) this.lastMessageUuid = f.uuid;
   }
 
+  // perf-under-load M0: the size of the transcript a resume continues, where the reseed below reads one; null unread
+  private transcriptBytes(engineSessionId: string): number | null {
+    try {
+      let real = this.plan.cwd;
+      try {
+        real = realpathSync(real);
+      } catch {
+        // the directory is gone: its name is the slug's
+      }
+      return statSync(join(resolveStorePaths(this.plan.env).projects, slugOf(real), `${engineSessionId}.jsonl`)).size;
+    } catch {
+      return null;
+    }
+  }
+
   // Holder design §3.3 (D23): output lost from the session host's ring is the conversation's, restored from the engine's
   // own transcript: its main-lane `user` and `assistant` records after the last message the journal holds, journaled as
   // one `transcript_reseed` row the normaliser maps as the disk reader does. True when the transcript was read from that
@@ -2042,6 +2063,7 @@ export class EngineSession {
         this.transportProblem(item.error, item.hseq);
         return;
       }
+      countInboundFrame(this.spec.appSessionId, item.frame, item.raw); // perf-under-load M0: H0
       // P5 O15 M2b (Decision Log 30): a line whose numbers the journal writes otherwise ends the launch's live checkpoints
       // before its row is normalised, so none holds what the journal does not
       const offLine = this.liveCheckpoints && !numbersReadBack(item.raw);
@@ -2563,7 +2585,7 @@ export class EngineSession {
   // the initialize response or a system frame, the whole catalogue goes out once per revision it moved to; an identical
   // frame moves nothing (the tracker's rule), so nothing is published for it. The journal is never re-parsed.
   private publishCatalog(): void {
-    const catalog = this.tracker.catalog();
+    const catalog = timed('catalogue.clone', () => this.tracker.catalog()); // perf-under-load M0
     if (catalog.revision === this.publishedCatalogRevision) return;
     this.publishedCatalogRevision = catalog.revision;
     this.emit('catalog', catalog);
@@ -2580,10 +2602,11 @@ export class EngineSession {
       this.emit('delivery', undefined);
     }
     if (this.folding) return; // P5 O16 M3: the fold tells nothing; the adoption's first status follows it
-    const status = this.status();
-    const signature = JSON.stringify({ ...status, lastEventSeq: 0 });
+    let status!: EngineSessionStatus;
+    const signature = timed('status.sign', () => JSON.stringify({ ...(status = this.status()), lastEventSeq: 0 })); // perf-under-load M0
     if (signature === this.lastStatusSignature) return;
     this.lastStatusSignature = signature;
+    if (probing()) count(`status.out#${sessionTag(this.spec.appSessionId)}`); // perf-under-load M0
     this.emit('status', status);
   }
 
