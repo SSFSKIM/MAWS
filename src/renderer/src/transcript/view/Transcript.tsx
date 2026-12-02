@@ -192,7 +192,8 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // keeps that much room before its first row, so a match in the first rows can be brought out from under it; the
   // offset moves with the room, so nothing the reader sees moves as the bar opens or closes. None while nothing covers it.
   const [clearance, setClearance] = useState(0);
-  const shift = useRef(0);
+  // the offset the room's change asks for, read before the list grows or shrinks (a shrink clamps the browser's offset)
+  const shifted = useRef<number | null>(null);
   // P2-C start (2026-10-09): the geometry as the follow rule last knew it. The end can move before a queued native
   // scroll event arrives; reaching the end observed before that movement still means the reader returned to latest.
   const known = useRef({ offset: 0, end: 0 });
@@ -515,10 +516,9 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
 
   // UX wave U3b, landing 2 (M10's fix wave): the room at the start drawn, the offset moves by what it changed
   useLayoutEffect(() => {
-    const by = shift.current;
-    shift.current = 0;
-    const element = scrollRef.current;
-    if (by !== 0 && element) virtualizer.scrollToOffset(Math.max(0, element.scrollTop + by), { behavior: 'instant' });
+    const to = shifted.current;
+    shifted.current = null;
+    if (to !== null) virtualizer.scrollToOffset(to, { behavior: 'instant' });
   }, [clearance, virtualizer]);
 
   // UX wave U3b, landing 2 (M7): the padding takes effect at once, since the handle's callers scroll before a render
@@ -574,7 +574,8 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       return rect ? { top: rect.top + topInset.current, bottom: rect.bottom, left: rect.left, right: rect.right } : { top: 0, bottom: 0, left: 0, right: 0 };
     },
     setTopInset: (px) => {
-      shift.current += px - topInset.current;
+      const element = scrollRef.current;
+      if (element && px !== topInset.current) shifted.current = Math.max(0, (shifted.current ?? element.scrollTop) + px - topInset.current);
       topInset.current = px;
       padStart();
       virtualizer.options.paddingStart = px;
