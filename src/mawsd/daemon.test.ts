@@ -10,6 +10,7 @@ import { ENGINE_ROUTE_MACHINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL } f
 import * as z from 'zod';
 import { RELAY_URL } from '../engine-host/relay-url'; // P5 O7 M9
 import { WIRE_MINOR } from '@shared/ipc/wire';
+import { INTEREST_ATTENTION_MINOR } from '@shared/ipc/schema/host'; // perf-under-load M14
 import type { AppSessionId } from '@shared/graph/ids';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import { buildIdOf, procStartOf } from '../engine-host/supervisor-files';
@@ -499,6 +500,33 @@ describe('the interceptions', () => {
     expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['c', 'z'] });
     // each recycled link starts with the union (an attach recycles)
     expect(engine.supervisor.connections.length).toBeGreaterThanOrEqual(4);
+  });
+
+  // perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, Interfaces §G): the
+  // app's shown and attended sets go upstream with the union; a remote viewer's sessions are shown and attended (no
+  // reader reports its page's visibility); an app that names no attended set, or an engine host of an earlier minor,
+  // gets the set alone, today's rule
+  it('host.interest: the app’s shown and attended sets go upstream with a remote viewer’s, which hold as attended', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a', 'b'], attended: ['a'] });
+    const engine = scene.lastEngine();
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'], shown: ['a', 'b'], attended: ['a'] });
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'b', 'z'], attended: ['a', 'z'] }));
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['b'], attended: [] }); // the window lost focus
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b', 'z'], shown: ['b', 'z'], attended: ['z'] });
+    await app.request('host.interest', { sessions: ['a'] }); // an older app: its whole set holds
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'z'] });
+  });
+
+  it('host.interest: an engine host of an earlier minor is sent the set alone', async () => {
+    scene.engineSpawn = { minor: INTEREST_ATTENTION_MINOR - 1 };
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await until(() => daemon.hosts.peer('engine-host') !== null);
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'], attended: ['a'] });
+    expect(scene.lastEngine().named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'] });
   });
 
   it('host.stopAll parks the engine host (nothing respawns), and the next attach wakes a fresh one', async () => {
