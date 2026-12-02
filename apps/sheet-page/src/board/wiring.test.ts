@@ -214,7 +214,7 @@ describe('the board’s live wiring (P21)', () => {
   });
   // The Task Board's B6 (§28, W19): a Reopen is offered, and a new reopen line goes, only once a board read of the
   // present connection said the door takes one; a reconnect waits for its own, which may say an older door now
-  it('takes a reopen only on a board read of the present connection at the set’s version 6, and a reopen sent before goes again as its bytes', async () => {
+  it('takes a reopen only on a board read of the present connection at the set’s version 6, and a reopen sent before is held until one does, then goes again as its bytes (X2)', async () => {
     const { board, host } = wired();
     sockets[0]!.serve();
     const closed = pinTask({ state: 'done', closed: { how: 'done', seq: 3, at: '2026-11-27T16:15:00.000Z', text: '' } });
@@ -235,19 +235,31 @@ describe('the board’s live wiring (P21)', () => {
     vi.advanceTimersByTime(RETRY_MS[0]!);
     sockets[1]!.serve(); // its first read held
     expect(host.takesReopen).toBe(false);
+    // the door not yet known on this connection: neither a new reopen nor the one sent before goes, which stays under its key
     const fresh = reopenLine({ key: '5eed0000-0000-4000-8000-00000000c061', task: 't1', revision: 2, text: '' });
     expect(await host.act(fresh)).toMatchObject({ ok: false, why: 'failed' });
+    expect(await host.act(line), 'held, answered as a line not sent').toMatchObject({ ok: false, why: 'failed' });
+    expect(acts()).toHaveLength(1);
+
+    reads()[1]!.done(snapshot(closed)); // the door was replaced by an older one meanwhile: no `set`
+    await flush();
+    expect(host.takesReopen).toBe(false);
+    expect(await host.act(line), 'an older door: still held').toMatchObject({ ok: false, why: 'failed' });
+    expect(await host.act(fresh)).toMatchObject({ ok: false, why: 'failed' });
+    expect(acts()).toHaveLength(1);
+
+    // the door back at 6, read again on this connection: the line sent before goes as its bytes, under its key
+    sockets[1]!.say({ t: 'unavailable', why: 'yielded' });
+    sockets[1]!.say({ t: 'ready', v: 1, sessions: [], door: { known: true, available: true } });
+    expect(reads()).toHaveLength(3);
+    reads()[2]!.done(snapshot(closed, 6));
+    await flush();
+    expect(host.takesReopen).toBe(true);
     const again = host.act(line);
     await flush();
     expect(acts()).toHaveLength(2);
     expect(acts()[1]!.body).toBe(bytes);
     acts()[1]!.done(json({ ok: true, verdicts: [], reopened: [{ v: 1, key: line.key, act: 'reopen', verdict: 'applied', task: 't1', revision: 3, state: 'open' }] }));
     await again;
-
-    reads()[1]!.done(snapshot(closed)); // the door was replaced by an older one meanwhile: no `set`
-    await flush();
-    expect(host.takesReopen).toBe(false);
-    expect(await host.act(fresh)).toMatchObject({ ok: false, why: 'failed' });
-    expect(acts()).toHaveLength(2);
   });
 });
