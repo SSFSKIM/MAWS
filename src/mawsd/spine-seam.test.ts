@@ -2,7 +2,7 @@
 // D27): how `mawsd` loads, holds, releases, re-executes and yields the spine, over a stand-in of the services chunk (the
 // real `spine.lock`, a recording root) and a stand-in of the engine-host link. The real spine composed by the seam inside
 // `mawsd` is daemon-spine.test.ts's.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -22,6 +22,7 @@ import { stopParts } from '../services/stop-parts';
 import { startBoardWaker, type BoardWaker } from '../services/task-board/waker';
 import { Work } from '../services/work';
 import type { EngineLink } from './spine-hosts';
+import { sheetReachSink } from './sheet-reach';
 import { createLazySpine, workingSession, type LazySpine, type LazySpineOptions, type SpineEntry } from './spine-seam';
 
 const BUILD = '0.0.0+spine-seam-test';
@@ -724,6 +725,56 @@ describe('the yield', () => {
     done();
     await vi.waitFor(() => expect(spine.state()).toBe('cold'));
     expect(first.stop).toHaveBeenCalledOnce();
+  });
+
+  // The question sheet's C6.4 (R6): the spine refuses every command from the yield's first moment, so the cards
+  // registration goes then, not once the writers settle and the state reads `yielded`; and it comes back at the lift.
+  it('tells a yield as it begins and as it lifts, whatever the release’s state: the cards registration goes before `yielded` and returns at the lift', async () => {
+    const home = join(profile, 'sminos');
+    mkdirSync(home);
+    const file = join(home, 'sheet', 'surfaces', 'mawsd-cards.json');
+    const told: boolean[] = [];
+    const cards = sheetReachSink({ home: async () => home, name: 'mawsd-cards', pid: process.pid, now: () => Date.now(), log: () => {} });
+    const spine = seam({
+      processes,
+      onState: (state, detail) => {
+        states.push(detail === null ? state : `${state}: ${detail}`);
+        cards.spineState(state);
+      },
+      onYield: (yielding) => {
+        told.push(yielding);
+        cards.yielding(yielding);
+      },
+    });
+    cards.set({ url: 'https://desk.example/cards/mref-0000000000000001', projects: ['p1'] });
+    await vi.waitFor(() => expect(existsSync(file)).toBe(true));
+    const first = (await spine.ensure('command')) as FakeRoot;
+    const done = first.hold(); // a writer still settling
+    spine.yield(777);
+    expect(told).toEqual([true]);
+    expect(spine.state()).toBe('releasing');
+    expect(existsSync(file), 'gone at the yield, the writer still settling').toBe(false);
+    await expect(spine.ensure('command')).rejects.toThrow(/yielded to pid 777/);
+    cards.set({ url: 'https://desk.example/cards/mref-0000000000000001', projects: ['p1'] }); // the endpoint's beat meanwhile
+    expect(existsSync(file)).toBe(false);
+    live.delete(777); // the older app departs while the writer is pending: the yield lifts
+    await vi.waitFor(() => expect(spine.yieldedTo()).toBeNull());
+    expect(told).toEqual([true, false]);
+    expect(spine.state()).toBe('releasing');
+    expect(JSON.parse(readFileSync(file, 'utf8')), 'written again at the lift').toMatchObject({ v: 2, projects: ['p1'] });
+    done();
+    await vi.waitFor(() => expect(spine.state()).toBe('cold'));
+    expect(existsSync(file)).toBe(true);
+    // a yield that runs its course: told once at its start, the file gone throughout, back once it lifts
+    live.set(777, 'start-777');
+    spine.yield(777);
+    await vi.waitFor(() => expect(spine.state()).toBe('yielded'));
+    expect(told).toEqual([true, false, true]);
+    expect(existsSync(file)).toBe(false);
+    live.delete(777);
+    await vi.waitFor(() => expect(spine.state()).toBe('cold'));
+    expect(told).toEqual([true, false, true, false]);
+    expect(existsSync(file)).toBe(true);
   });
 
   it('a yield lifted while the load goes on: the load completes and what arrives from then on folds', async () => {

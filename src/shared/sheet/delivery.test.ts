@@ -1,5 +1,4 @@
-// The delivery's block (X3; C2's I7): every envelope the pin publishes, and its terminal example's steer, hold one
-// block a reader reads alone.
+// The delivery's block (X3; C2's I7): every envelope the pin publishes holds one block a reader reads alone.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -11,7 +10,7 @@ function envelopes(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return entry.name === 'input' ? [] : envelopes(path);
-    return entry.name === 'envelope.txt' || entry.name === 'steer.txt' ? [path] : [];
+    return entry.name === 'envelope.txt' ? [path] : [];
   });
 }
 
@@ -20,10 +19,10 @@ const block = (body: string): string => `[sheet v1] The human answered questions
 describe('parseSheetDeliveries', () => {
   const found = envelopes(EXAMPLES);
 
-  it('finds every envelope of the pin, split/then’s and the steer among them', () => {
+  it('finds every envelope of the pin, split/then’s among them', () => {
     const names = found.map((path) => relative(EXAMPLES, path));
     expect(names).toContain('split/then/envelope.txt');
-    expect(names).toContain('terminal/steer.txt');
+    expect(names).toContain('terminal/envelope.txt');
   });
 
   for (const path of found) {

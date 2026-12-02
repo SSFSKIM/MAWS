@@ -59,6 +59,14 @@
 // welcome; the other machines' records, verified and kept; the org frame's hub projects, `complete` and `locations` for
 // sminos; and the seam the machine's services ask (`registry`), whose statements are possible once the enrolled
 // machine's sminos reads locations.
+//
+// The question sheet's C6.4 (docs/doperpowers/plans/2026-12-01-question-sheet-c6-4-reach.md R6, §S4): where `mawsd` gives
+// it a sink (`sheetReach`) and it serves the phone's rows, the endpoint keeps the cards registration, the file by which a
+// terminal session under SSH learns that the phone can reach it (sheet-reach.ts): alive exactly while it is started and
+// not stopped, `org-listed`, an `h2` it signs now lists `rl2.sheet-cards`, its hub link is welcomed and its web origin is
+// known, naming the machine's cards address and the projects its hub link relays. It is judged every 10 s and at once at
+// each moment those move: the hub's welcome and the link's end, a key change, a change of the standing, unenrolment,
+// `stop()`, a project sminos opens on the log plane and the end of sminos's connection.
 import { homedir, networkInterfaces } from 'node:os';
 import { importSigningKey, isListingGone, NO_CERTIFICATES, stateHash, type MachineIdentity, type OrgState, type Right, type Rl1Refusal, type SignedOrgState, type SigningKey } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -91,6 +99,7 @@ import { LocalDoor, type DoorCallAnswer } from './local-door';
 import { OFFERS, withoutSheet } from './offers';
 import { SheetCards } from './sheet-cards';
 import { SheetCount, type SheetWaitingSource } from './sheet-count';
+import { SheetReachBeat, type SheetReachSink } from './sheet-reach';
 import { EndpointRecords, Listings, RecordRetries, type RecordsContext } from './listings';
 import { Notifier } from './notify';
 import { EndpointOrg, type OrgChange } from './org-sync';
@@ -155,6 +164,13 @@ export type EndpointOptions = {
    * (`mawsd` injects them: sheet-seam.ts). None, no sheet is counted.
    */
   sheets?: SheetWaitingSource;
+  /**
+   * The question sheet's C6.4 (R6, §S4): where the cards registration goes (`mawsd` injects it: src/mawsd/sheet-reach.ts).
+   * None, nothing is written.
+   */
+  sheetReach?: SheetReachSink;
+  /** The suites' seam for the cards registration's beat (sheet-reach.ts' SHEET_REACH_BEAT_MS). */
+  sheetReachBeatMs?: number;
 };
 
 /** The whole handshake of a direct connection is this long at most (M4). */
@@ -294,6 +310,8 @@ export class Endpoint implements EndpointModule {
    * names, a comma list, withheld from its `h2`, so a scene meets a device's old-peer path against this build.
    */
   readonly #withheld: ReadonlySet<string>;
+  /** C6.4 (R6): the cards registration's beat, where `mawsd` gave a sink and this build serves the phone's rows; else null. */
+  readonly #reach: SheetReachBeat | null;
 
   constructor(options: EndpointOptions = {}) {
     this.#options = options;
@@ -305,6 +323,8 @@ export class Endpoint implements EndpointModule {
       now: options.now ?? Date.now,
     };
     const log = (line: string) => this.#services?.log(line);
+    const sink = options.sheetReach;
+    this.#reach = sink === undefined || !this.sheetCardsOffered() ? null : new SheetReachBeat({ sink, reach: () => this.#reachNow(), ...(options.sheetReachBeatMs === undefined ? {} : { beatMs: options.sheetReachBeatMs }), log });
     this.hub = new HubLink({
       build: options.build ?? 'unknown',
       now: this.deps.now,
@@ -317,6 +337,7 @@ export class Endpoint implements EndpointModule {
       hooks: {
         welcome: ({ generation }) => {
           this.links.hub = { connected: true, generation };
+          this.#reach?.judge(); // C6.4 (R6): the link is up
           this.rl10.hubWelcomed();
           this.registry.hubWelcomed();
           void this.syncNow();
@@ -326,6 +347,7 @@ export class Endpoint implements EndpointModule {
         ended: () => {
           this.notifier.ended(); // C6.3 (V16): what is in flight on it is told again at the next welcome
           this.links.hub = { connected: false };
+          this.#reach?.judge(); // C6.4 (R6): the link ended, so the phone reaches nothing here
           this.#retries.clear();
           this.#target = 0;
           this.registry.hubEnded();
@@ -395,7 +417,11 @@ export class Endpoint implements EndpointModule {
         qualifies: (report) => this.listings.qualifies(report), // C6.3's walk (M4): a sheet joins its member only where the hub would list it
         listedSessions: () => Object.entries(this.#state?.listings ?? {}).flatMap(([session, entry]) => (isListingGone(entry.record.body) ? [] : [session])),
       },
-      relayed: () => this.sheetCount?.relayed(), // C6.3's walk (M4): a join refused as not listable, asked again once its project relays
+      relayed: () => {
+        this.sheetCount?.relayed(); // C6.3's walk (M4): a join refused as not listable, asked again once its project relays
+        this.#reach?.judge(); // C6.4 (R6): the registration names it
+      },
+      unrelayed: () => this.#reach?.judge(), // C6.4 (R6): sminos's connection ended, and with it every relayed project
       notifier: this.notifier,
       machineOwners: () => this.#machineOwners(),
       dispatch: (owner, name, input) => {
@@ -885,10 +911,12 @@ export class Endpoint implements EndpointModule {
     this.#ensureLink();
     this.registry.statementsMoved();
     this.registry.adopted(); // the held records read from the file count once verified again (M9's review 1, F4)
+    this.#reach?.start(); // C6.4 (R6): judged now, then every beat
   }
 
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#reach?.stop(); // C6.4 (R6): the registration withdrawn first, before anything it describes ends
     this.#retries.clear();
     if (this.#timer !== null) clearInterval(this.#timer);
     this.#timer = null;
@@ -972,6 +1000,7 @@ export class Endpoint implements EndpointModule {
         void this.hub.stop();
         this.hub.reset();
         this.links.hub = { connected: false };
+        this.#reach?.judge(); // C6.4 (R6): the old key's link and standing are gone
         this.#keepSynced();
         this.registry.statementsMoved();
       },
@@ -1018,6 +1047,7 @@ export class Endpoint implements EndpointModule {
     this.#speaks = false;
     this.#key = null;
     this.#headHash = null;
+    this.#reach?.judge(); // C6.4 (R6): the enrolment is gone in this step, before its link is closed
     if (this.#timer !== null) clearInterval(this.#timer);
     this.#timer = null;
     await this.rl10.unserve();
@@ -1216,6 +1246,20 @@ export class Endpoint implements EndpointModule {
     return { ok: false, error: { code: result.refused ?? 'not-newer' } };
   }
 
+  /**
+   * C6.4 (R6): the cards registration's condition, read in one step: started and not stopped, `org-listed`, an `h2` signed
+   * now lists `rl2.sheet-cards`, the hub link welcomed and the web origin known. Then the origin, the ref and the projects
+   * the hub link relays (`HubLink.relayedProjects`, the map `Listings.qualifies` asks through `relays`); else null.
+   */
+  #reachNow(): { origin: string; ref: string; relayed: readonly string[] } | null {
+    const enrollment = this.#state?.enrolled ? this.#state.enrollment : null;
+    if (this.#stopped || enrollment?.state !== 'org-listed' || !this.links.hub.connected) return null;
+    const identity = this.#identity();
+    const origin = this.#webOrigin();
+    if (identity === null || !identity.capabilities.includes('rl2.sheet-cards') || origin === null) return null;
+    return { origin, ref: identity.ref, relayed: this.hub.relayedProjects() };
+  }
+
   /** The origin a web-cards device's code is served from, which its assertions name: the hub's (RL §5.10). */
   #webOrigin(): string | null {
     const hub = this.#state?.enrolled ? this.#state.enrollment?.hub : undefined;
@@ -1339,6 +1383,7 @@ export class Endpoint implements EndpointModule {
     else if (was) void this.channels.closeAll('removed');
     this.#syncRl10();
     this.registry.statementsMoved();
+    this.#reach?.judge(); // C6.4 (R6): the standing, and `org-listed` with it, may have moved
   }
 
   /**
