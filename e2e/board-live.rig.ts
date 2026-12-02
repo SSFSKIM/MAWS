@@ -1050,8 +1050,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(revised.status, revised.stderr).toBe(0);
       const drawn = boundFrom(Date.now(), 2_000); // the command's return
       await expect(taskRow(page(), b6.tagged).locator('[data-task-changed], .transcript-badge')).toHaveText(/^(updated|Updated) (now|\d+m)$/, { timeout: drawn.left() });
-      const drawnMs = drawn.elapsed();
-      expect(drawnMs, 'the revise drawn within two seconds of the command’s return').toBeLessThanOrEqual(2_000);
+      const drawnMs = drawn.elapsed(); // the wait's own bound is the two seconds left of it
       const heads: Record<string, string> = {};
       for (const id of [b6.tagged, b6.blocking]) {
         await choose(id);
@@ -1138,8 +1137,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         const sent = await press(id, BOARD_WORDS.reopen);
         expect(sent.map(actEvidence), 'one line, the Reopen at the card’s revision').toMatchObject([{ act: 'reopen', task: id, revision }]);
         await expect(openTab(), `${id} under Open`).toHaveText(`${BOARD_WORDS.open}${open + 1}`, { timeout: bound.left() });
-        const underOpenMs = bound.elapsed();
-        expect(underOpenMs, `${id} under Open within two seconds`).toBeLessThanOrEqual(2_000);
+        const underOpenMs = bound.elapsed(); // the wait's own bound is the two seconds left of it
         expect(await verdict(sent[0]!), 'applied').toMatchObject({ verdict: 'applied' });
         await expect(cardButton(page(), id, BOARD_WORDS.done), 'the open card, once read').toBeVisible({ timeout: 15_000 });
         const events = taskCard(page(), id).locator('[data-task-event]');

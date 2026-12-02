@@ -682,7 +682,7 @@ describe('B6’s steps: the installed reader’s set, the asker made a member by
   });
 
   it('names an outcome key a task did not have, one it lost, a sending, showing or retelling that moved, and a notice the log did not hold', () => {
-    const changed = (over: Partial<typeof done>) => sendingsOf([{ id: 't1', outcomes: [{ ...done, ...over }] }, tasks[1]!, tasks[2]!]);
+    const changed = (over: Record<string, unknown>) => sendingsOf([{ id: 't1', outcomes: [{ ...done, ...over }] }, tasks[1]!, tasks[2]!]);
     expect(reopenMadeProblems(before, { ...before, sendings: sendingsOf([{ id: 't1', outcomes: [done, { ...done, key: 't1.2' }] }, tasks[1]!, tasks[2]!]) })).toEqual(['t1 has an outcome it did not have: t1.2']);
     expect(reopenMadeProblems(before, { ...before, sendings: sendingsOf([{ id: 't1', outcomes: [done] }, { id: 't2', outcomes: [] }, tasks[2]!]) })).toEqual(['t2 no longer has its outcome t2.1']);
     expect(reopenMadeProblems(before, { ...before, sendings: sendingsOf([tasks[0]!, tasks[2]!]) })).toEqual(['t2 no longer has its outcome t2.1']);
