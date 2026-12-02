@@ -542,8 +542,12 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   const selection = selectionAsked && affected(env.HEAD_MESSAGE ?? '');
 
   const has = (gate) => String(gates.has(gate));
-  // This fact comes from the workflow checkout, not a caller-controlled trailer or input. Other gates stay selected.
-  if (docsOnly && gates.delete('static')) gates.add('docs');
+  // The docs job runs on every run that selects static: on a docs-only diff it replaces static, otherwise it runs beside
+  // it, so a branch that changes code and docs together is held to the docs check too. A run without static gets none.
+  // docsOnly comes from the workflow checkout, not a caller-controlled trailer or input. Other gates stay selected.
+  const docsRuns = gates.has('static');
+  const docsReplacesStatic = docsRuns && docsOnly;
+  if (docsReplacesStatic) { gates.delete('static'); gates.add('docs'); }
   const runners = CLASS1A_RUNNERS[class1a];
   const pool = (class1a === 'pool' && (['static', 'unit', 'probes'].some((gate) => gates.has(gate)) || e2e.some((entry) => offMac.has(entry.group)) || e2eBuild.length > 0)) || e2eHosted.length > 0;
   // The unit job's matrix: its shards, each with the `--shard` value and the suffix of its JUnit artifact's name
@@ -696,10 +700,15 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
       stdout += `${line}\n`;
     }
   }
-  if (gates.has('docs')) {
+  if (docsRuns) {
     outputs.docs = 'true';
-    summary += '\nDocs-only git diff: docs replaces static; every other selected gate is unchanged.\n';
-    stdout += 'docs-only git diff: docs replaces static\n';
+    if (docsReplacesStatic) {
+      summary += '\nDocs-only git diff: docs replaces static; every other selected gate is unchanged.\n';
+      stdout += 'docs-only git diff: docs replaces static\n';
+    } else {
+      summary += '\nDocs runs beside static; every other selected gate is unchanged.\n';
+      stdout += 'docs runs beside static\n';
+    }
   }
   return { outputs, summary, stdout, peerCheck, overflowShadowCount: shadowSent.ec2 };
 }
