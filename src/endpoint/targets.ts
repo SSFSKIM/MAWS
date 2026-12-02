@@ -234,7 +234,7 @@ export async function askSheetSession(session: string | undefined, dispatch: End
   const answer = await dispatch('machine', 'sheet.session', session === undefined ? {} : { session }).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message, issues: undefined } }));
   if (!answer.ok) throw new SheetUnavailable(`the spine answered ${answer.error.code} (${answer.error.message})`, session !== undefined && isBindingUnread(answer.error.issues));
   const named = field(answer.value, 'keeper');
-  if (named !== undefined && !isSheetSession(named)) throw new SheetUnavailable('the spine answered a keeper this build does not read', true);
+  if (named !== undefined && (typeof named !== 'string' || !isSheetSession(named))) throw new SheetUnavailable('the spine answered a keeper this build does not read', true);
   const keeper = typeof named === 'string' ? named : (session ?? '');
   const placement = field(answer.value, 'placement');
   if (placement === null) return { indexed: null, keeper };

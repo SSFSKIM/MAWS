@@ -188,6 +188,7 @@ export function movedOf(outcome: unknown): SheetKept | null {
 export function withoutMoved(outcome: unknown): unknown {
   if (!isObject(outcome) || !isObject(outcome.result) || !('moved' in outcome.result)) return outcome;
   const { moved: _moved, ...result } = outcome.result;
+  void _moved;
   return { ...outcome, result };
 }
 

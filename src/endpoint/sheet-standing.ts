@@ -56,6 +56,8 @@ export function keptOfAnswer(value: unknown): SheetKept | null {
 export function withoutKept(value: unknown): unknown {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
   const { keeper: _keeper, keeperGen: _keeperGen, ...rest } = value as Record<string, unknown>;
+  void _keeper;
+  void _keeperGen;
   return rest;
 }
 export type SheetStandingContext = { ranks(member: string): Promise<SessionRanks>; dispatch: EndpointServices['dispatch']; bindings: SheetBindingSource; records: Pick<RecordSource, 'record'> };

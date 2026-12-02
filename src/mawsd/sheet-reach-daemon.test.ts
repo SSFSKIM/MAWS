@@ -62,7 +62,7 @@ describe('the cards registration in a running mawsd', () => {
     const daemon = await scene.start(options('1'));
     await until(() => daemon.sheetPage.status().state === 'listening', 5_000, 'the sheet page listening');
     await until(() => existsSync(join(surfaces(), `${page}.json`)) && existsSync(join(surfaces(), `${cards}.json`)), 5_000, 'both registrations');
-    expect(readdirSync(surfaces()).sort()).toEqual([`${cards}.json`, `${page}.json`, `${page}.keepers`]); // the question sheet's C8: the page reads keepers
+    expect(readdirSync(surfaces()).sort()).toEqual([`${cards}.json`, `${cards}.keepers`, `${page}.json`, `${page}.keepers`]); // the question sheet's C8: the page and (M4) the cards read keepers
     expect(read(page)).toMatchObject({ v: 1, name: page, reach: 'local', pid: process.pid });
     expect(surfaceSchemaErrors(read(page))).toEqual([]);
     expect(read(cards)).toMatchObject({ v: 2, name: cards, pid: process.pid, url: CARDS, reach: 'remote', projects: [P1] });
@@ -78,7 +78,7 @@ describe('the cards registration in a running mawsd', () => {
     await until(() => existsSync(join(surfaces(), `${cards}.json`)), 5_000, 'the cards registration');
     await new Promise((done) => setTimeout(done, 300)); // the page's heartbeat is 100 ms: it would have written by now
     expect(daemon.sheetPage.status().state).not.toBe('listening');
-    expect(readdirSync(surfaces())).toEqual([`${cards}.json`]);
+    expect(readdirSync(surfaces()).sort()).toEqual([`${cards}.json`, `${cards}.keepers`]);
     await daemon.stop('test over');
     expect(readdirSync(surfaces())).toEqual([]);
   });

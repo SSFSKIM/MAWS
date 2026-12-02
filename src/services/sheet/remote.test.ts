@@ -607,6 +607,6 @@ describe('sheet.cards and sheet.cardsBody', () => {
     expect(await bus.invoke('sheet.cards', { session: TWO })).toMatchObject({ ok: false, error: { code: 'forbidden_sender' } });
     expect(await bus.invoke('sheet.cardsBody', { session: TWO, ref: '0'.repeat(64) })).toMatchObject({ ok: false, error: { code: 'forbidden_sender' } });
     expect(await bus.main('sheet.cards', { session: TWO })).toMatchObject({ ok: true, value: { unreadable: false, page: { session: TWO, exists: true } } });
-    expect(await bus.main('sheet.cardsBody', { session: TWO, ref: '0'.repeat(64) })).toEqual({ ok: true, value: { allowed: false } });
+    expect(await bus.main('sheet.cardsBody', { session: TWO, ref: '0'.repeat(64) })).toEqual({ ok: true, value: { allowed: false, keeper: TWO, keeperGen: 0 } }); // C8 (M4): the pair it was judged under
   });
 });

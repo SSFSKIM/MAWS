@@ -52,6 +52,7 @@ export const inAskedOrder = (a: { key: string; id: string }, b: { key: string; i
 export function movedAsSeen<T extends Record<string, unknown>>(step: SheetStanding, summary: T): T {
   if (typeof summary.movedTo !== 'string' || step(summary.movedTo, 'view').is === 'holds') return summary;
   const { movedTo: _movedTo, ...rest } = summary;
+  void _movedTo;
   return { ...rest, moved: true } as unknown as T;
 }
 

@@ -57,6 +57,9 @@ describe('a moved conversation’s sheet, judged on its keeper (H15)', () => {
       expect(JSON.stringify(view), 'the pair is the endpoint’s, never the caller’s').not.toContain('keeperGen');
       expect(await c.lookup(address, [], ['q1']), address).toEqual({ ok: true, output: { seq: expect.any(Number), sent: [], closed: {}, tooLarge: { keys: [], ids: [] } } });
       expect(await c.body(address, { ref: README }), address).toEqual({ ok: true, output: { kind: 'text', text: expect.any(String) } });
+    }
+    for (const address of [X, Y]) {
+      // after the reads, as a put's line shows on the sheet both addresses read
       const put = await c.put(address, [answer(`desk-0000c${address.slice(-3)}`)]);
       expect(put.outcome, address).toMatchObject({ state: 'done', result: { ok: true, results: [{ state: 'queued' }] } });
     }
