@@ -2058,10 +2058,20 @@ test('Edit above a compaction (acceptance 28): drawn above a boundary the runnin
     const boundary = s.pane.locator('.transcript-row[data-kind="boundary"]');
     await expect(boundary, 'the compaction the running replay made is drawn').toHaveCount(1);
     const prompt = (word: string) => s.pane.locator('.transcript-row[data-kind="user"]').filter({ hasText: `reply with only the word ${word}.` });
+    // The line's actions shown, as the bubble's hover shows them (opacity 0 and no width at rest, so presence in the DOM
+    // says nothing): the bubble hovered until the actions' box has faded in and has a width, Copy among them; then Edit
+    // shown there too, or not drawn while Copy is. The hover is made again while the desktop's own pointer takes it away
+    // (support/hover.ts).
     const expectEdit = async (word: string, drawn: boolean, why: string) => {
       await expect(prompt(word)).toHaveCount(1);
-      await prompt(word).hover();
-      await expect(prompt(word).getByRole('button', { name: 'Edit' }), `${word}: ${why}`).toHaveCount(drawn ? 1 : 0);
+      const actions = prompt(word).locator('.transcript-user-line-actions');
+      await expect(async () => {
+        await prompt(word).locator('.transcript-user-bubble').hover();
+        await expect.poll(() => actions.evaluate((box) => ({ opacity: getComputedStyle(box).opacity, width: box.getBoundingClientRect().width > 0 })), { timeout: 2_000 }).toEqual({ opacity: '1', width: true });
+      }, `${word}: hovering the bubble shows its line’s actions`).toPass({ timeout: 20_000 });
+      await expect(actions.getByRole('button', { name: 'Copy' }), `${word}: Copy is shown on the hover`).toBeVisible();
+      if (drawn) await expect(actions.getByRole('button', { name: 'Edit' }), `${word}: ${why}`).toBeVisible();
+      else await expect(actions.getByRole('button', { name: 'Edit' }), `${word}: ${why}`).toHaveCount(0);
     };
     const expectAll = async (above: boolean, why: string) => {
       await expectEdit('ONE', above, why);
@@ -2079,8 +2089,10 @@ test('Edit above a compaction (acceptance 28): drawn above a boundary the runnin
     // The process ends: the window no longer knows a process that compacted runs
     const { engineSessionId: conversation, launchId: compacted } = await status();
     expect(conversation, 'the recording named its engine session').not.toBeNull();
-    value(await invoke(s.page, 'session.stop', { appSessionId: id, reason: 'stop' }));
-    await expect.poll(async () => (await status().catch(() => null))?.process ?? 'gone', { message: 'the process has ended' }).not.toBe('ready');
+    const stopped = value(await invoke(s.page, 'session.stop', { appSessionId: id, reason: 'stop' }));
+    expect(stopped, 'the stop ended the process').toMatchObject({ exited: true });
+    expect(stopped.skipped, 'the stop was not skipped').toBeUndefined();
+    await expect.poll(async () => (await status()).process, { message: 'the session’s status says its process exited' }).toBe('exited');
     await expectAll(false, 'once the process ended, no Edit above the boundary');
 
     // Launched again on the same conversation (a replay of the handshake alone): another launch runs, which never held

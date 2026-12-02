@@ -859,7 +859,7 @@ const landed = (pane: Locator) =>
     return { atGap: prompts.some((offset) => Math.abs(offset - 20) <= 2), atEnd };
   });
 
-test('find and the prompt keys from the composer (acceptance 16, 17, 23 and 24): the bar takes the caret and Esc gives it back to the draft; a prompt jump leaves the caret in the draft; the arrows stay the composer’s', async () => {
+test('find and the prompt keys from the composer (acceptance 16, 17, 23 and 24): the bar takes the caret and Esc gives it back to the draft; ⌥⌘↑ and ⌥⌘↓ each move the transcript and leave the caret where it was in a draft of three lines; ↑ and ↓ each move the caret a line and move no transcript', async () => {
   test.setTimeout(120_000);
   await withFindSession({ env: FOREGROUND }, async (s) => {
     const { maws, page } = s;
@@ -867,17 +867,27 @@ test('find and the prompt keys from the composer (acceptance 16, 17, 23 and 24):
     const pane = s.pane(0);
     const bar = findBar(pane);
     const message = pane.getByRole('textbox', { name: 'Message', exact: true });
-    const DRAFT = 'a draft that stays where it is';
+    // three lines of one length, so ↑ and ↓ keep the caret's column; each line's words its own, so the caret's text node
+    // names its line
+    const LINES = ['first line of the draft', 'other line of the draft', 'third line of the draft'] as const;
     const caret = () => page.evaluate(() => {
       const selection = window.getSelection();
       return { node: selection?.anchorNode?.textContent ?? null, offset: selection?.anchorOffset ?? -1 };
     });
+    const draft = () => message.evaluate((box) => (box as HTMLElement).innerText.trim());
     await watchTints(page);
     await focusWindowPage(app);
     await message.click();
-    await page.keyboard.type(DRAFT);
-    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft'); // the caret inside the draft, not at its end
+    for (const [i, line] of LINES.entries()) {
+      if (i > 0) await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type(line);
+    }
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft'); // inside the last line, not at its end
+    await page.keyboard.press('ArrowUp'); // and up to the middle one, so both arrows have a line to go to
+    const written = await draft();
+    expect(written.split('\n').map((line) => line.trim()).filter(Boolean), 'the draft holds its three lines').toEqual([...LINES]);
     const placed = await caret();
+    expect(placed.node, 'the caret is in the middle line').toBe(LINES[1]);
 
     // 16 and 17 from the composer: ⌘F opens the bar with the caret in its field; Esc gives the keyboard back to the draft
     await pressTranscriptKey(app, 'transcript.find');
@@ -888,29 +898,46 @@ test('find and the prompt keys from the composer (acceptance 16, 17, 23 and 24):
     await page.keyboard.press('Escape');
     await expect(bar).toHaveCount(0);
     await expect(message, 'Esc gives the keyboard back to the composer').toBeFocused();
-    await expect(message).toHaveText(DRAFT);
+    expect(await draft()).toBe(written);
+    expect(await caret(), 'Esc gives the caret back where it was').toEqual(placed);
 
-    // 23 from the composer: the prompt comes to the pane's top, tinted, and the caret stays where it was in the draft
-    for (const press of [1, 2]) {
+    // 23 from the composer, each direction on its own: the transcript moves, a prompt comes to the pane's top tinted, and
+    // the caret stays where it was in the draft
+    const presses: [string, TranscriptKey, boolean][] = [
+      ['⌥⌘↑', 'transcript.previousPrompt', true], // from the list's end, a prompt may land as high as the end lets it
+      ['⌥⌘↑ again', 'transcript.previousPrompt', false],
+      ['⌥⌘↓', 'transcript.nextPrompt', false],
+    ];
+    for (const [name, key, nearEnd] of presses) {
+      const offset = await listOffset(pane);
       const tints = await tintsSeen(page);
-      await pressTranscriptKey(app, 'transcript.previousPrompt');
-      await expect.poll(() => tintsSeen(page), { message: `press ${press}: a prompt was jumped to and tinted` }).toBeGreaterThan(tints);
-      await expect.poll(async () => { const at = await landed(pane); return at.atGap || (press === 1 && at.atEnd); }, { message: `press ${press}: the prompt lands 20 px under the pane’s top${press === 1 ? ', or as high as the list’s end lets it' : ''}` }).toBe(true);
-      await expect(message, `press ${press}: the keyboard stays in the composer`).toBeFocused();
-      await expect(message).toHaveText(DRAFT);
-      expect(await caret(), `press ${press}: the caret stays where it was`).toEqual(placed);
+      await pressTranscriptKey(app, key);
+      await expect.poll(() => tintsSeen(page), { message: `${name}: a prompt was jumped to and tinted` }).toBeGreaterThan(tints);
+      await expect.poll(() => listOffset(pane), { message: `${name}: the transcript moved` }).not.toBe(offset);
+      await expect.poll(async () => { const at = await landed(pane); return at.atGap || (nearEnd && at.atEnd); }, { message: `${name}: the prompt lands 20 px under the pane’s top${nearEnd ? ', or as high as the list’s end lets it' : ''}` }).toBe(true);
+      await expect(message, `${name}: the keyboard stays in the composer`).toBeFocused();
+      expect(await draft(), `${name}: the draft is untouched`).toBe(written);
+      expect(await caret(), `${name}: the caret stays where it was`).toEqual(placed);
     }
 
-    // 24 in the composer: ↑ and ↓ are the draft's (a draft is there, so no recall): the list does not move, no message
-    // takes the focus
-    const offset = await listOffset(pane);
-    const tints = await tintsSeen(page);
-    await page.keyboard.press('ArrowUp');
-    await page.keyboard.press('ArrowDown');
-    await expect(message).toBeFocused();
-    await expect(message).toHaveText(DRAFT);
-    expect(await listOffset(pane), 'the arrows in the composer do not move the transcript').toBe(offset);
-    expect(await tintsSeen(page)).toBe(tints);
-    await expect(pane.locator('[data-message]:focus')).toHaveCount(0);
+    // 24 in the composer: ↑ and ↓ are the draft's (a draft is there, so no recall), each on its own: the caret moves a
+    // line, the list does not move and no message takes the focus
+    const arrows: [string, string, string][] = [
+      ['ArrowUp', '↑', LINES[0]],
+      ['ArrowDown', '↓', LINES[1]],
+      ['ArrowDown', '↓ again', LINES[2]],
+    ];
+    for (const [press, name, line] of arrows) {
+      const offset = await listOffset(pane);
+      const tints = await tintsSeen(page);
+      await page.keyboard.press(press);
+      await expect.poll(async () => (await caret()).node, { message: `${name}: the caret moves to the line “${line}”` }).toBe(line);
+      await expect(message, `${name}: the keyboard stays in the composer`).toBeFocused();
+      expect(await draft(), `${name}: the draft is untouched`).toBe(written);
+      await page.waitForTimeout(300); // a jump would have scrolled by now
+      expect(await listOffset(pane), `${name}: the arrow in the composer does not move the transcript`).toBe(offset);
+      expect(await tintsSeen(page), `${name}: no prompt was jumped to`).toBe(tints);
+      await expect(pane.locator('[data-message]:focus'), `${name}: no message takes the focus`).toHaveCount(0);
+    }
   });
 });
