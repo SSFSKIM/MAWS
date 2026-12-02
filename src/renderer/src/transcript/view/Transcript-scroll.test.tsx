@@ -1004,3 +1004,29 @@ describe('the handle’s top inset and a covered match', () => {
     expect(s.writes).toEqual([]);
   });
 });
+
+// UX wave U3b, landing 2 (M10's re-review): the bar's room is taken back from the offset the reader had before the list
+// shrank, not from the one the browser clamped it to
+describe('closing the bar near the end', () => {
+  const end = (scroller: HTMLElement) => scroller.scrollHeight - 200;
+
+  it('leaves a follower at the true end', async () => {
+    const s = await scene();
+    act(() => s.handle.current!.setTopInset(52));
+    expect(s.scroller.scrollTop).toBe(end(s.scroller));
+    act(() => s.handle.current!.setTopInset(0));
+    expect(s.scroller.scrollTop).toBe(end(s.scroller));
+    expect(s.changed).not.toHaveBeenCalledWith(false);
+  });
+
+  it('keeps a paused reader within one inset of the end where they were, through open and close', async () => {
+    const s = await scene();
+    s.readerMove(-10);
+    const at = s.scroller.scrollTop;
+    expect(at).toBe(end(s.scroller) - 10);
+    act(() => s.handle.current!.setTopInset(52));
+    expect(s.scroller.scrollTop).toBe(at + 52);
+    act(() => s.handle.current!.setTopInset(0));
+    expect(s.scroller.scrollTop).toBe(at);
+  });
+});
