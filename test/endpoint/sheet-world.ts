@@ -266,7 +266,9 @@ export async function sheetWorld(
     const held = index.held.get(session)!;
     return held === null ? null : { ...held, role: held.keeper === session ? 'keeper' : 'predecessor' };
   };
-  registerSheetRemote({ ...service, resolve: resolving }, bus.register, { bindings: index.spine });
+  // a view that delegates to the service, so a suite that swaps one of its methods later (the class walk's faults) is seen
+  const remote: SheetService = Object.assign(Object.create(service) as SheetService, { resolve: resolving });
+  registerSheetRemote(remote, bus.register, { bindings: index.spine });
   registerMachineOps(bus, OpLedger.open(opsDir, 'spine-ops.jsonl'));
   // the service's `sheet.changed` already reaches the endpoint through its `emit`; `feeds` adds what a suite emits itself
   if (options.feeds === true) bus.onEmitted('attention.changed', (payload) => tell('attention.changed', payload));
