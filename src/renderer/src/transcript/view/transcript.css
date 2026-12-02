@@ -91,9 +91,11 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 }
 .transcript-quiet-button { margin-top: 4px; color: var(--fg-muted); font-size: var(--text-ui-sm); }
 .transcript-quiet-button:hover { color: var(--fg); }
-/* W2's overlay: time and Copy beside the bubble's foot on hover or focus, and always where nothing can point (board
-   842), reserving no line under it. Only the desk's own chat bubble draws it now (it writes this markup by hand: an
-   actions group inside the bubble's body); MAWS's message draws the line below (UX wave U3b, decision 10). */
+/* W2's overlay: time and Copy beside the bubble's foot on hover or focus, reserving no line under it. Only the desk's
+   own chat bubble draws it now (it writes this markup by hand: an actions group inside the bubble's body); MAWS's
+   message draws the line below (UX wave U3b, decision 10). Where nothing can point (board 842) they are drawn at rest,
+   in the flow on a line of their own under the bubble, at the bubble's side as its row aligns it: beside it, a narrow
+   column or another human's bubble (drawn on the left) put them past the pane's edge. */
 .transcript-user-body > .transcript-user-actions {
   position: absolute;
   right: 100%;
@@ -110,7 +112,10 @@ button.transcript-chip:hover { background: var(--bg-hover); }
   transition: opacity 0.12s;
 }
 .transcript-user:hover .transcript-user-body > .transcript-user-actions, .transcript-user:focus-within .transcript-user-body > .transcript-user-actions { opacity: 1; }
-@media (hover: none) { .transcript-user-body > .transcript-user-actions { opacity: 1; } }
+@media (hover: none) {
+  .transcript-user-body:has(> .transcript-user-actions) { display: flex; flex-direction: column; align-items: inherit; }
+  .transcript-user-body > .transcript-user-actions { position: static; margin: 0; opacity: 1; }
+}
 .transcript-user-body > .transcript-user-actions button:hover { color: var(--fg); }
 /* UX wave U3b (O-02; decision 10, R12 to R14, R20 to R22): one line under the bubble, at its side, laid out in the 16 px
    the message already has there, so the row is the bubble's height plus 16 px in every state: the time, Copy and Edit,
