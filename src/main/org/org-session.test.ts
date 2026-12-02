@@ -2622,6 +2622,27 @@ describe('M4b: org.enroll.*', () => {
     expect(hub.head.state.version).toBe(before);
   });
 
+  it("board 934: a Discard of the proposal an SSH run signed retires that run's enrollment, so the next may start", async () => {
+    const { session } = await signingRoot(enrollTiming);
+    const port = session.enrollPort();
+    const started = await port.start({ name: 'box' }, WINDOW);
+    if (!started.ok) throw new Error(JSON.stringify(started));
+    const code = decodeEnrollmentCodeV2(started.code);
+    secrets.push(started.code, code.k, code.token);
+    await postKey(started.code, 'box');
+    await until(() => port.status()?.candidate != null, 'the candidate');
+    const { generation, candidate } = port.status()!;
+    port.matched(generation, candidate!.digest);
+    // the hub refuses the post: the state stays in the slot, signed, and the run that asked has said `pending`
+    hub.postAnswer = () => worker(409, { error: 'key-purged' });
+    expect(await port.approve({ generation, digest: candidate!.digest })).toMatchObject({ ok: false, reason: 'hub' });
+    hub.postAnswer = undefined;
+    expect(port.status()).toMatchObject({ generation, owner: 'ssh' });
+    expect(await session.discardPending(true, signerOf(session).pending!.hash)).toMatchObject({ ok: true });
+    expect(port.status()).toBeNull();
+    expect(port.mayEnroll()).toBeNull();
+  });
+
   it('close() while its poll is out resolves once the read ends, and nothing under org/ changes after it', async () => {
     const gate = { armed: false, release: null as (() => void) | null };
     const fetch = (async (input: string | URL | Request, init?: RequestInit) => {

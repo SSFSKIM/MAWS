@@ -339,6 +339,8 @@ type KeyFacts = { channelKid: string; stepUpKid: string; fingerprint: string };
 /** M3's parts, composed once a registration is held. */
 type Composed = { store: SigningStore; signer: OrgSigner; deliveries: Deliveries; weekly: Weekly; offs: Array<() => void> };
 const DAY_MS = 86_400_000;
+/** A cancel by its generation names no window (the window only picks a start out by its asker). */
+const BY_GENERATION = '' as ClientId;
 
 /** A refusal thrown inside an attempt; anything else thrown is reported as `hub`. */
 class Refusal extends Error {
@@ -1113,13 +1115,31 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
   async function discardPending(confirmed: true, hash: string): Promise<DiscardResult> {
     const c = composed;
     if (c === null) return { ok: false, reason: 'none' };
+    const file = c.store.get();
+    const slotted = file === 'damaged' || file.pending === null || file.pending.hash !== hash ? null : file.pending.signed.state;
     const outcome = await c.signer.discardPending(confirmed, hash);
     changed();
     if (!outcome.ok) return outcome;
+    if (slotted !== null) await retireDiscardedEnrollment(slotted);
     // M4c: an unsent delegation's hub key goes with its Discard (a failed revoke leaves a stray key, never a held-up
     // Discard). The `marker` stays in main; the answer keeps its shape.
     await delegations.discarded(outcome.marker);
     return { ok: true, unsent: outcome.unsent, hubVersion: outcome.hubVersion, ...(outcome.forkAt === undefined ? {} : { forkAt: outcome.forkAt }) };
+  }
+
+  /**
+   * Board ticket 934: an SSH run's enrollment whose candidate the discarded state listed ends with it. Its run said what
+   * it knew (`pending`, or `signed-fork`) and ended; nothing else would end the generation, which would poll, and refuse
+   * every start, until its token expires. A sheet's enrollment is the open sheet's to cancel.
+   */
+  async function retireDiscardedEnrollment(discarded: OrgState): Promise<void> {
+    const e = enrollment.status();
+    const c = e?.candidate ?? null;
+    if (e === null || e.owner !== 'ssh' || c === null) return;
+    const keys = await Promise.all(discarded.machines.filter((m) => m.ref === c.ref).map((m) => keyId(m.pub)));
+    if (!keys.includes(c.keyId)) return;
+    const result = enrollment.cancelRun({ generation: e.generation }, BY_GENERATION, 'ssh');
+    if (result.ok) log(`enrollment ${e.generation} retired with the discarded state that listed ${c.name}`);
   }
 
   async function resetSigning(confirmed: true): Promise<void> {
