@@ -19,6 +19,7 @@ function world(html: string) {
   const log: string[] = [];
   const boxes = new Map<Element, Box>();
   const views = new Map<Element, { view: Box; x: boolean; y: boolean }>();
+  const truncated = new Set<Element>(); // cut sideways by an ellipsis
   const offsets = new Map<Element, { x: number; y: number }>();
   const open = new Set<string>();
   let base: Box | null = null;
@@ -33,9 +34,10 @@ function world(html: string) {
     return { top, bottom, left, right };
   };
   const geometry: RevealGeometry = {
-    rect: (range) => shifted(range.startContainer),
+    rect: (range) => (root.contains(range.startContainer) ? shifted(range.startContainer) : null), // a node no longer drawn has no rectangle
     box: (element) => boxes.get(element) ?? null,
     scroller: (element) => views.get(element) ?? null,
+    truncated: (element) => truncated.has(element),
     scrollBy: (element, axis, px) => {
       const offset = offsets.get(element) ?? { x: 0, y: 0 };
       offset[axis] += px;
@@ -51,7 +53,7 @@ function world(html: string) {
   };
   const list = {
     scrollElement: scroller as HTMLDivElement,
-    reveal: (rect: Box) => log.push(`list ${rect.top}..${rect.bottom}`),
+    reveal: (rect: { top: number; bottom: number }, avoid?: { top: number; bottom: number }) => log.push(`list ${rect.top}..${rect.bottom}${avoid ? ` clear of ${avoid.top}..${avoid.bottom}` : ''}`),
   };
   const deps = (passes?: { onOpen?: (id: string) => void }) => ({
     list,
@@ -72,6 +74,7 @@ function world(html: string) {
     log,
     boxes,
     views,
+    truncated,
     open,
     range,
     deps,
@@ -88,7 +91,7 @@ describe('revealMatch', () => {
   it('positions the list alone for a match nothing clips', async () => {
     const w = world('<div data-name="list"><p data-name="p">words</p></div>');
     w.at(box(900, 920));
-    await revealMatch(w.range('p'), w.deps());
+    await revealMatch(() => w.range('p'), w.deps());
     expect(w.log).toEqual(['list 900..920']);
   });
 
@@ -96,7 +99,7 @@ describe('revealMatch', () => {
     const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
     w.boxes.set(w.el('bubble'), box(100, 400));
     w.at(box(700, 720)); // below the bubble's nineteen lines
-    await revealMatch(w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)) }));
+    await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)) }));
     expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720']);
   });
 
@@ -106,7 +109,7 @@ describe('revealMatch', () => {
     w.boxes.set(w.el('line'), box(100, 140));
     w.open.add('line:c1');
     w.at(box(200, 220));
-    await revealMatch(w.range('p'), w.deps());
+    await revealMatch(() => w.range('p'), w.deps());
     expect(w.log).toEqual(['list 200..220']);
   });
 
@@ -114,15 +117,41 @@ describe('revealMatch', () => {
     const w = world(`<div data-name="list"><span data-name="label" ${FIND_CLIP}="label:c1"><span data-name="p">a long call line</span></span></div>`);
     w.boxes.set(w.el('label'), box(100, 120, 0, 300));
     w.at(box(100, 120, 280, 340));
-    await revealMatch(w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('label'), box(100, 140, 0, 400)) }));
+    await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('label'), box(100, 140, 0, 400)) }));
     expect(w.log).toEqual(['open label:c1', 'frame', 'list 100..120']);
+  });
+
+  it('opens a call’s label cut by its ellipsis even where the match’s box lies inside the label’s (its characters are under the ellipsis)', async () => {
+    const w = world(`<div data-name="list"><span data-name="label" ${FIND_CLIP}="label:c1"><span data-name="p">a long call line</span></span></div>`);
+    w.boxes.set(w.el('label'), box(100, 120, 0, 300));
+    w.truncated.add(w.el('label'));
+    w.at(box(100, 120, 250, 290));
+    await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.truncated.delete(w.el('label')) }));
+    expect(w.log).toEqual(['open label:c1', 'frame', 'list 100..120']);
+  });
+
+  it('reads the match’s range again at each pass: a drawing replaced between frames (a code block’s highlighted body) is followed', async () => {
+    const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
+    w.boxes.set(w.el('bubble'), box(100, 400));
+    w.at(box(700, 720));
+    const held = w.range('p');
+    const deps = w.deps({ onOpen: () => (w.el('p').textContent = 'words') }); // the text node is replaced
+    await revealMatch(() => w.range('p'), deps);
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720']);
+    expect(w.deps().geometry.rect(held), 'the range held from the first pass has no rectangle now').toBeNull();
+  });
+
+  it('waits a frame for a match whose range cannot be resolved yet, three passes at most', async () => {
+    const w = world('<div data-name="list"><p data-name="p">words</p></div>');
+    await revealMatch(() => null, w.deps());
+    expect(w.log).toEqual(['frame', 'frame', 'frame']);
   });
 
   it('scrolls a nested scroller to centre the match on each axis it is out on, then positions the list', async () => {
     const w = world('<div data-name="list"><div data-name="table"><table><tr><td data-name="p">far cell</td></tr></table></div></div>');
     w.views.set(w.el('table'), { view: box(100, 420, 0, 600), x: true, y: true });
     w.at(box(600, 620, 900, 960)); // below the 320 px bound and right of the frame
-    await revealMatch(w.range('p'), w.deps());
+    await revealMatch(() => w.range('p'), w.deps());
     // centred: (600 + 620) / 2 - (100 + 420) / 2 = 350; (900 + 960) / 2 - (0 + 600) / 2 = 630
     expect(w.log).toEqual(['scroll table y 350', 'scroll table x 630', 'list 250..270']);
   });
@@ -131,7 +160,7 @@ describe('revealMatch', () => {
     const w = world('<div data-name="list"><pre data-name="pasted"><span data-name="p">line</span></pre></div>');
     w.views.set(w.el('pasted'), { view: box(100, 244, 0, 600), x: false, y: true });
     w.at(box(150, 170, 0, 40));
-    await revealMatch(w.range('p'), w.deps());
+    await revealMatch(() => w.range('p'), w.deps());
     expect(w.log).toEqual(['list 150..170']);
   });
 
@@ -140,7 +169,7 @@ describe('revealMatch', () => {
     w.boxes.set(w.el('output'), box(100, 140));
     w.views.set(w.el('body'), { view: box(100, 580), x: false, y: true });
     w.at(box(900, 920));
-    await revealMatch(w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('output'), box(100, 600)) }));
+    await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('output'), box(100, 600)) }));
     // the body is inside the output: scrolled before the output is met; the pass after the output opened finds both clear
     expect(w.log).toEqual(['scroll body y 570', 'open line:r1', 'frame', 'list 330..350']);
   });
@@ -149,7 +178,7 @@ describe('revealMatch', () => {
     const w = world('<div data-name="list"><div data-name="block"><div data-name="unrendered"><span data-name="p">code</span></div></div></div>');
     w.boxes.set(w.el('block'), box(3000, 3200));
     w.at(null);
-    await revealMatch(w.range('p'), w.deps());
+    await revealMatch(() => w.range('p'), w.deps());
     expect(w.log).toEqual(['list 3000..3200', 'frame', 'list 3000..3200', 'frame', 'list 3000..3200', 'frame']);
   });
 
@@ -158,7 +187,7 @@ describe('revealMatch', () => {
     w.boxes.set(w.el('block'), box(3000, 3200));
     w.at(null);
     const deps = w.deps();
-    await revealMatch(w.range('p'), { ...deps, frame: async () => { w.log.push('frame'); w.at(box(3050, 3070)); } });
+    await revealMatch(() => w.range('p'), { ...deps, frame: async () => { w.log.push('frame'); w.at(box(3050, 3070)); } });
     expect(w.log).toEqual(['list 3000..3200', 'frame', 'list 3050..3070']);
   });
 
@@ -166,7 +195,7 @@ describe('revealMatch', () => {
     const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
     w.boxes.set(w.el('bubble'), box(100, 400));
     w.at(null);
-    await revealMatch(w.range('p'), w.deps({ onOpen: () => w.at(box(500, 520)) }));
+    await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.at(box(500, 520)) }));
     expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 500..520']);
   });
 
@@ -175,7 +204,7 @@ describe('revealMatch', () => {
     w.boxes.set(w.el('bubble'), box(100, 400));
     w.at(box(700, 720));
     const deps = w.deps();
-    await revealMatch(w.range('p'), { ...deps, frame: async () => { w.log.push('frame'); w.goStale(); } });
+    await revealMatch(() => w.range('p'), { ...deps, frame: async () => { w.log.push('frame'); w.goStale(); } });
     expect(w.log).toEqual(['open bubble:u1', 'frame']);
   });
 
@@ -183,7 +212,7 @@ describe('revealMatch', () => {
     const w = world('<div data-name="list"><p data-name="p">words</p></div>');
     w.at(box(900, 920));
     w.goStale();
-    await revealMatch(w.range('p'), w.deps());
+    await revealMatch(() => w.range('p'), w.deps());
     expect(w.log).toEqual([]);
   });
 
@@ -195,24 +224,24 @@ describe('revealMatch', () => {
       w.views.set(w.el('body'), { view: box(100, 580, 0, 600), x: false, y: true });
       w.boxes.set(w.el('control'), box(108, 140, 560, 592));
       w.at(box(110, 130, 540, 580)); // inside the body's view, under the control
-      await revealMatch(w.range('p'), w.deps());
+      await revealMatch(() => w.range('p'), w.deps());
       // centred in the view under the control: 120 - (140 + 580) / 2 = -240
       expect(w.log).toEqual(['scroll body y -240', 'list 350..370']);
     });
 
-    it('is an inset at the top of the band where the control sticks over a later line: the list moves the match clear', async () => {
+    it('is passed to the list where it still covers the match after the block’s own scroll, so the list moves the match clear', async () => {
       const w = world(block);
       w.boxes.set(w.el('control'), box(8, 40, 560, 592));
       w.at(box(10, 30, 540, 580));
-      await revealMatch(w.range('p'), w.deps());
-      expect(w.log).toEqual(['list -22..30']); // the rectangle grown upward by the control's height, so it does not read as inside
+      await revealMatch(() => w.range('p'), w.deps());
+      expect(w.log).toEqual(['list 10..30 clear of 8..40']); // the list keeps the match clear of the control (its own containment: Transcript-scroll.test.tsx)
     });
 
     it('covers nothing it does not overlap', async () => {
       const w = world(block);
       w.boxes.set(w.el('control'), box(8, 40, 560, 592));
       w.at(box(10, 30, 0, 100));
-      await revealMatch(w.range('p'), w.deps());
+      await revealMatch(() => w.range('p'), w.deps());
       expect(w.log).toEqual(['list 10..30']);
     });
   });

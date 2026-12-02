@@ -948,3 +948,59 @@ describe('the handle’s reveal', () => {
     expect(s.writes.at(-1)).toBeCloseTo(from + 35 - (52 + 148 / 3), 0);
   });
 });
+
+// UX wave U3b, landing 2 (M10's fix wave): while the find bar is open the list keeps clearance of its height at its start,
+// so a match in the first rows can be brought out from under the bar; and the list keeps a match clear of what the reveal
+// says still covers it (a code block's sticky copy control)
+describe('the handle’s top inset and a covered match', () => {
+  const band = (scroller: HTMLElement, bottom = 200) => vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, bottom));
+  const rowTop = (scroller: HTMLElement, index: number) => Number.parseFloat(scroller.querySelector<HTMLElement>(`[data-index="${index}"]`)!.style.top) - scroller.scrollTop;
+  // the list's start, its first row drawn
+  const toStart = async (s: Awaited<ReturnType<typeof scene>>) => {
+    act(() => s.handle.current!.scrollToIndex(0, 'start'));
+    act(() => { fireEvent.scroll(s.scroller); });
+    await waitFor(() => expect(s.scroller.querySelector('[data-index="0"]')).not.toBeNull());
+  };
+
+  it('a match in the first row, under the bar at the list’s start, is brought out from under it', async () => {
+    const s = await scene();
+    band(s.scroller);
+    await toStart(s);
+    expect(s.scroller.scrollTop).toBe(0);
+    act(() => s.handle.current!.setTopInset(52));
+    const before = rowTop(s.scroller, 0);
+    expect(before, 'opening the bar moves nothing the reader sees').toBe(0);
+    act(() => s.handle.current!.reveal({ top: before, bottom: before + 20 }));
+    expect(rowTop(s.scroller, 0)).toBeGreaterThanOrEqual(52);
+  });
+
+  it('opening and closing the bar at the end keeps the list following, and a closed bar leaves no clearance', async () => {
+    const s = await scene();
+    act(() => s.handle.current!.setTopInset(52));
+    act(() => s.handle.current!.setTopInset(0));
+    expect(s.changed).not.toHaveBeenCalledWith(false);
+    await toStart(s);
+    expect(rowTop(s.scroller, 0)).toBe(0);
+  });
+
+  it('moves a match clear of what still covers it, though the match lies inside the band', async () => {
+    const s = await scene();
+    band(s.scroller, 600);
+    act(() => s.handle.current!.setTopInset(52));
+    const from = s.scroller.scrollTop;
+    act(() => s.handle.current!.reveal({ top: 208, bottom: 224 }, { top: 200, bottom: 232 }));
+    const by = from - s.scroller.scrollTop; // how far the content moved down
+    expect(by).not.toBe(0);
+    expect(208 + by, 'below the control').toBeGreaterThanOrEqual(232);
+    expect(224 + by, 'and inside the band').toBeLessThanOrEqual(600);
+  });
+
+  it('leaves a match inside the band that nothing covers where it is', async () => {
+    const s = await scene();
+    band(s.scroller, 600);
+    act(() => s.handle.current!.setTopInset(52));
+    s.writes.length = 0;
+    act(() => s.handle.current!.reveal({ top: 300, bottom: 320 }, { top: 200, bottom: 232 }));
+    expect(s.writes).toEqual([]);
+  });
+});

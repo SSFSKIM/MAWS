@@ -180,6 +180,23 @@ describe('the find bar', () => {
     expect(document.activeElement).toBe(composer);
   });
 
+  it('⌘G and ⇧⌘G on a closed bar step from the match it left: within a row, wrapping, and back (M10’s fix wave)', async () => {
+    const { find } = await mounted();
+    await opened(find);
+    await typed('gauge'); // m1 has one, m2 two, m3 one
+    const at = () => Number(shown().split(' / ')[0]);
+    while (at() !== 2) fireEvent.keyDown(field(), { key: 'Enter' }); // m2's first
+    const reopened: number[] = [];
+    for (const direction of [1, 1, 1, -1, -1] as const) {
+      fireEvent.keyDown(field(), { key: 'Escape' });
+      expect(bar()).toBeNull();
+      act(() => find.step(direction));
+      await waitFor(() => expect(shown()).toMatch(/ \/ 4$/));
+      reopened.push(at());
+    }
+    expect(reopened).toEqual([3, 4, 1, 4, 3]);
+  });
+
   it('the close button closes it too', async () => {
     const { find, composer } = await mounted();
     composer.focus();
@@ -224,13 +241,16 @@ describe('the find bar', () => {
       await opened(find);
       await typed('gauge');
       loadOlder.mockClear();
-      fireEvent.click([...bar()!.querySelectorAll('button')].find((b) => b.textContent === 'Search earlier messages')!);
+      const button = [...bar()!.querySelectorAll('button')].find((b) => b.textContent === 'Search earlier messages')!;
+      button.focus(); // pressed from the keyboard: the button had the focus, and the words take its place
+      fireEvent.click(button);
       expect(loadOlder).toHaveBeenCalledTimes(1);
       expect(bar()!.textContent).toContain('Searching earlier messages…');
-      fireEvent.keyDown(field(), { key: 'Escape' });
+      expect(document.activeElement, 'the keyboard is in the field, not lost with the button').toBe(field());
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
       expect(bar()).not.toBeNull();
       expect(bar()!.textContent).not.toContain('Searching earlier messages…');
-      fireEvent.keyDown(field(), { key: 'Escape' });
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
       expect(bar()).toBeNull();
     });
   });

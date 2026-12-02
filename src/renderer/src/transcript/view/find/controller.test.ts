@@ -116,7 +116,7 @@ interface Options {
   pages?: FindPages | null;
   frame?: () => Promise<void>;
   drawn?: (store: ReturnType<typeof createTranscriptStore>) => readonly Row[];
-  reveal?: (range: Range, open: (disclosure: string) => void, stale: () => boolean) => void | Promise<void>;
+  reveal?: (range: Range, open: (disclosure: string) => void, stale: () => boolean, resolve: () => Range | null) => void | Promise<void>;
 }
 
 async function harness(events: SessionEvent[], options: Options = {}) {
@@ -168,9 +168,10 @@ async function harness(events: SessionEvent[], options: Options = {}) {
     pages: () => options.pages ?? null,
     clock: options.clock ?? { now: () => 0, yield: () => Promise.resolve() },
     frame: options.frame ?? (() => Promise.resolve()),
-    reveal: async (range, openClip, stale) => {
+    reveal: async (resolve, openClip, stale) => {
+      const range = resolve()!; // M10's fix wave: the reveal reads the current match's range again at each of its passes
       log.push(`reveal “${range.toString()}”`);
-      await options.reveal?.(range, openClip, stale);
+      await options.reveal?.(range, openClip, stale, resolve);
     },
   });
   const rows = () => store.getState().entries[KEY].rows;
@@ -262,7 +263,7 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
     expect(counted(controller), 'the only match is above the view: it is the current one').toMatchObject({ total: 1, current: 1 });
   });
 
-  it('goes to each match without taking the keyboard, and keeps the last query when the bar closes: ⌘G on a closed bar opens it on that query and goes to the next match', async () => {
+  it('goes to each match without taking the keyboard, and keeps the last query when the bar closes: ⌘G on a closed bar opens it on that query and steps from the match it left (M10’s fix wave)', async () => {
     const { controller, log, viewFrom } = await harness(threeTurns());
     controller.open();
     await search(controller, 'gauge');
@@ -271,18 +272,36 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
     controller.close();
     expect(controller.state()).toMatchObject({ open: false, phase: 'idle', total: 0 });
     expect(controller.matchesOf(text('m2')), 'no mark while the bar is closed').toEqual([]);
-    viewFrom(text('m3'));
+    viewFrom(text('m3')); // the view is not where the next match is taken from while the last one stands
     controller.step(1);
     await vi.advanceTimersByTimeAsync(0);
-    expect(controller.state()).toMatchObject({ open: true, query: 'gauge', phase: 'ready', total: 4, current: 4 });
-    expect(log.at(-1)).toBe(`jump ${text('m3')}`);
+    expect(controller.state()).toMatchObject({ open: true, query: 'gauge', phase: 'ready', total: 4, current: 3 });
+    expect(log.at(-1)).toBe(`jump ${text('m2')}`);
     controller.close();
-    controller.step(-1); // ⇧⌘G: the match before the first one in view
+    controller.step(-1); // ⇧⌘G: the match before the one it left
     await vi.advanceTimersByTimeAsync(0);
-    expect(controller.state()).toMatchObject({ total: 4, current: 3 });
+    expect(controller.state()).toMatchObject({ total: 4, current: 2 });
     controller.close();
     controller.open();
     expect(controller.state().query, '⌘F opens an empty bar').toBe('');
+  });
+
+  it('⌘G on a closed bar whose last match is gone picks by the view (decision 30)', async () => {
+    const { controller, fake, viewFrom } = await harness(threeTurns());
+    controller.open();
+    await search(controller, 'gauge');
+    controller.step(1); // m2's first
+    controller.close();
+    const b = builder();
+    answered(b, 'u1', 'The gauge reads north.', 'm1');
+    answered(b, 'u2', 'No match here now.', 'm2');
+    answered(b, 'u3', 'Last gauge here.', 'm3');
+    fake.replace(b.events);
+    await vi.advanceTimersByTimeAsync(0);
+    viewFrom(text('m3'));
+    controller.step(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(controller.state()).toMatchObject({ total: 2, current: 2 });
   });
 
   it('a keystroke while the jump waits for its frame reveals nothing of the old match', async () => {
@@ -306,6 +325,22 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(counted(controller)).toEqual({ total: 1, current: 1, phase: 'ready' });
     expect(log.at(-1)).toBe(`jump ${text('m1')}`);
+  });
+
+  it('the reveal resolves the current match’s range again, so a drawing replaced between its frames is followed (M10’s fix wave)', async () => {
+    let again: Range | null = null;
+    const scope = drawnScope('text', 'The gauge reads north.');
+    const { controller, elements } = await harness(threeTurns(), {
+      reveal: (_range, _open, _stale, resolve) => {
+        scope.firstElementChild!.textContent = 'The gauge reads north.'; // the highlighted body replaces the plain one
+        again = resolve();
+      },
+    });
+    elements.set(text('m1'), scope);
+    controller.open();
+    await search(controller, 'gauge');
+    expect((again as Range | null)?.startContainer).toBe(scope.firstElementChild!.firstChild);
+    expect((again as Range | null)?.toString()).toBe('gauge');
   });
 
   it('a keystroke, a step or a close while the reveal waits for its own frame leaves it stale, so it scrolls nothing later (M10)', async () => {
