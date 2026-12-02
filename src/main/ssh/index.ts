@@ -6,6 +6,6 @@
 export { listConfigHosts, type ConfigFs, type ConfigHost } from './config-hosts';
 export { classifySshFailure } from './failures';
 export { resolveHost } from './resolve';
-export { openSshSession, SSH_PROGRAM, SshTimeout, sshEnvironment } from './session';
+export { endSshNow, openSshSession, SSH_PROGRAM, SshTimeout, sshEnvironment } from './session';
 export { parseTypedTarget } from './target';
 export type { PromptOrigin, RemoteCommand, ResolvedHost, SshAsk, SshDeps, SshFailure, SshFailureReason, SshPrompt, SshSession, SshSpawn, SshTarget } from './types';

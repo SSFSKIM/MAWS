@@ -70,10 +70,12 @@ function useOwnRun(run: number | null, chat: AddMachineChat | null): { status: S
     flight.current = own;
     setReplacing(true);
     try {
-      return await startRun(input, chat, (next, started) => {
-        if (!own.dismissed) return setMine(next);
-        // closed while it waited: the run started for it is cancelled; a run this sheet did not start is left alone
-        if (started) void ipc.invoke('ssh.add.cancel', { run: next }).then((result) => !result.ok && unanswered('ssh.add.cancel', result.error));
+      return await startRun(input, chat, {
+        open: (next, started) => {
+          if (!own.dismissed) return setMine(next);
+          // closed while it waited: the run started for it is cancelled; a run this sheet did not start is left alone
+          if (started) void ipc.invoke('ssh.add.cancel', { run: next }).then((result) => !result.ok && unanswered('ssh.add.cancel', result.error));
+        },
       });
     } finally {
       flight.current = null;

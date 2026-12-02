@@ -108,9 +108,12 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     // tied to this picker: once it went (closed, or a code chosen) the answer opens nothing; a run it started is
     // cancelled, as no sheet the person holds shows it, and this Mac's other run a `busy` names is left alone
-    const refused = await startRun(input, chat, (run, started) => {
-      if (!gone.current) return openDialog({ kind: 'sshAdd', chat, run });
-      if (started) void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && unanswered('ssh.add.cancel', result.error));
+    const refused = await startRun(input, chat, {
+      open: (run, started) => {
+        if (!gone.current) return openDialog({ kind: 'sshAdd', chat, run });
+        if (started) void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && unanswered('ssh.add.cancel', result.error));
+      },
+      linkGone: () => !gone.current && closeDialog(), // an update whose link went: this picker closes, never another
     });
     setStarting(false);
     if (refused === null) return;

@@ -306,6 +306,21 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     expect(screen.queryByText('main’s own detail')).toBeNull();
   });
 
+  it('an update refused no-link after its picker went closes no other picker', async () => {
+    let answer: (value: unknown) => void = () => {};
+    updateOffered();
+    const first = await open(null, { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)), 'ssh.links': () => ({ links: [] }) });
+    fireEvent.click(within(first).getByRole('option', { name: ADD.update }));
+    await waitFor(() => expect(sent('ssh.add.start')).toHaveLength(1));
+    cleanup(); // that picker went: closed, and another opened
+    useDialogs.setState({ open: null });
+    useDialogs.setState({ open: { kind: 'addMachine', chat: null } });
+    render(<SessionDialogs />);
+    await act(async () => answer({ ok: false, reason: 'no-link', detail: '' }));
+    expect(useDialogs.getState().open, 'the other picker stays').toEqual({ kind: 'addMachine', chat: null });
+    await waitFor(() => expect(sent('ssh.links')).toHaveLength(1)); // the links are read again all the same
+  });
+
   it('a start answered after its picker went opens nothing: a run it started is cancelled, this Mac’s other run left alone', async () => {
     let answer: (value: unknown) => void = () => {};
     const picker = await open(null, { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)), 'ssh.add.cancel': () => undefined });
@@ -708,14 +723,21 @@ describe('the failures (§12) and what a stopped run left (A34)', () => {
     expect(failureWords({ reason: 'sign-refused', values: { reason: 'hub' } }, 'h')).toEqual({ title: ORG.notEnrolled, fix: ORG.signReasons.hub });
   });
 
-  it('the changed-key card quotes what ssh named, so a shell takes [host]:port as one word, and names the file ssh checked', () => {
+  it('the changed-key card gives the removal command only when ssh named both the entry and the file, each quoted as one word', () => {
     const fix = (values: Record<string, string>) => failureWords({ reason: 'host-key-changed', values }, 'build-box').fix;
-    expect(fix({ hostname: '[build-box.example.com]:2222' })).toBe("If you expected this, remove the old key with ssh-keygen -R '[build-box.example.com]:2222', then try again. If not, don’t connect.");
+    expect(fix({ hostname: '[build-box.example.com]:2222', file: '/home/dev/.ssh/known_hosts' })).toBe("If you expected this, remove the old key with ssh-keygen -f '/home/dev/.ssh/known_hosts' -R '[build-box.example.com]:2222', then try again. If not, don’t connect.");
     expect(fix({ hostname: 'gpu-1.example.com', file: '/home/dev/.ssh/known hosts' })).toBe("If you expected this, remove the old key with ssh-keygen -f '/home/dev/.ssh/known hosts' -R 'gpu-1.example.com', then try again. If not, don’t connect.");
-    expect(fix({})).toBe("If you expected this, remove the old key with ssh-keygen -R 'build-box', then try again. If not, don’t connect.");
     // whatever ssh named stays one word: a quote inside is closed, escaped and reopened, as a POSIX shell reads it
-    expect(fix({ hostname: "it's" })).toBe("If you expected this, remove the old key with ssh-keygen -R 'it'\\''s', then try again. If not, don’t connect.");
-    expect(fix({ hostname: '' })).toBe("If you expected this, remove the old key with ssh-keygen -R 'build-box', then try again. If not, don’t connect.");
+    expect(fix({ hostname: "it's", file: '/k' })).toBe("If you expected this, remove the old key with ssh-keygen -f '/k' -R 'it'\\''s', then try again. If not, don’t connect.");
+    // an entry or a file ssh did not name is never guessed: the warning without a command
+    const NO_COMMAND = 'If you expected this, remove the old key from your known_hosts, then try again. If not, don’t connect.';
+    const partial: Array<Record<string, string>> = [{}, { hostname: '[build-box.example.com]:2222' }, { file: '/home/dev/.ssh/known_hosts' }, { hostname: '', file: '' }];
+    for (const values of partial) expect(fix(values), JSON.stringify(values)).toBe(NO_COMMAND);
+    expect(failureWords({ reason: 'host-key-changed', values: {} }, 'build-box').title).toBe('build-box’s host key has changed');
+  });
+
+  it('no-key says MAWS couldn’t check the key, whichever side named none', () => {
+    expect(failureWords({ reason: 'no-key', values: {} }, 'build-box')).toEqual({ title: 'MAWS couldn’t check build-box’s key', fix: 'Try again.' });
   });
 
   it('the linger card gives the command only for a user name a shell takes as one word; any other shows the card without it', () => {

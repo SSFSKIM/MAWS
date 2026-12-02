@@ -353,7 +353,7 @@ Each failure has its own words, in Claude Desktop's pattern: a title, one fix, a
 | `refused-port` | ssh: "Connection refused" | {host} isn’t accepting SSH connections | Check that an SSH server runs there, and the port. |
 | `auth` | ssh: "Permission denied" | {host} didn’t accept your sign-in | Check the user name, and that your key is in authorized_keys there. |
 | `host-key-refused` | Cancel at the first-contact dialog | {origin} wasn’t trusted | Nothing was connected or saved. |
-| `host-key-changed` | ssh: "HOST IDENTIFICATION HAS CHANGED" | {host}’s host key has changed | If you expected this, remove the old key with ssh-keygen [-f '{file}'] -R '{hostname}', then try again. If not, don’t connect. (`{hostname}` and `{file}` are what ssh printed, its "Host key for …" and "Offending … key in FILE:LINE", each one quoted shell word) |
+| `host-key-changed` | ssh: "HOST IDENTIFICATION HAS CHANGED" | {host}’s host key has changed | If you expected this, remove the old key with ssh-keygen -f '{file}' -R '{hostname}', then try again. If not, don’t connect. (`{hostname}` and `{file}` are what ssh printed, its "Host key for …" and "Offending … key in FILE:LINE", each one quoted shell word.) Where ssh did not name both, no command is guessed: "If you expected this, remove the old key from your known_hosts, then try again. If not, don’t connect." (ux-wave's ruling, 2026-12-02) |
 | `host-key-strict` | an unknown key under the person's `StrictHostKeyChecking yes` | {host}’s key isn’t in your known_hosts | Your SSH config refuses hosts it doesn’t know. Connect to it once in a terminal, then try again. |
 | `cancelled` | Cancel at any other question | Sign-in cancelled | Nothing was installed. |
 | `connection-lost` | the master ends mid-run, a channel finds it gone, the check does not finish within 60 s, or ssh fails any other way | The connection to {host} closed | Try again. |
@@ -386,7 +386,7 @@ Each failure has its own words, in Claude Desktop's pattern: a title, one fix, a
 | `hub-name-taken` | `enroll`: the hub answers `name-taken` | The hub already has a machine named {name} | Choose another name. |
 | `hub-refused` | `enroll`: the hub refuses any other way | The hub refused {host} | Try again. |
 | `enroll` | `enroll` fails any other way, or never shows an enrollment | {host} couldn’t be enrolled | Try again. |
-| `no-key` | A29: no key shown, or none read from the machine | The hub hasn’t shown {host}’s key | Try again. |
+| `no-key` | A29: no key shown, or none read from the machine | MAWS couldn’t check {host}’s key (ux-wave's ruling, 2026-12-02; Technical details name which side showed none) | Try again. |
 | `keys-mismatch` | A29 | The keys don’t match | The key the hub shows isn’t the one on {host}. Nothing was signed. If it happens again, don’t add this machine. |
 | `install-stopped` | Cancel or the sheet's close during Installing | Stopped | mawsd may still finish installing on {host}. Pick {host} again to enroll it. |
 | `stopped` | Cancel after the code was written | Stopped | (A34's words for what is known) |

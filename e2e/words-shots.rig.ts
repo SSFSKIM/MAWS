@@ -10015,7 +10015,7 @@ test('board 934: Add machine over SSH, the picker, the run sheet, ssh’s questi
         await installed(host, { candidate: { ref: BUILD_BOX_REF, keyId: 'AnotherKeyId0000000001' } }, 'failed');
       }, { check: () => inView(sheet(page).locator('[data-failure="keys-mismatch"]'), 'the card'), after: () => closeOverlays(page) });
 
-      await shot(page, sa({ id: 'add-machine-failed-no-key', title: 'Add build-box, no key read from the machine', how: 'As add-machine-ready-install, Install pressed; the hub shows the key, and the machine’s keys name none', state: 'Enrolling failed no-key (never keys-mismatch), its card and what was left' }), async () => {
+      await shot(page, sa({ id: 'add-machine-failed-no-key', title: 'Add build-box, no key read from the machine', how: 'As add-machine-ready-install, Install pressed; the hub shows the key, and the machine’s keys name none', state: 'Enrolling failed no-key (never keys-mismatch): “MAWS couldn’t check build-box’s key”, its card and what was left' }), async () => {
         await installed(saQuiet({ keyId: undefined }), saMatch(saQuiet()), 'failed');
       }, { check: async () => {
         const { title } = failureWords({ reason: 'no-key', values: {} }, 'build-box');

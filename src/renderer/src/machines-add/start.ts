@@ -9,7 +9,7 @@ import type { IpcError, MawsBridge } from '@shared/ipc/schema';
 import type { SshAddStartInput } from '@shared/ipc/schema/ssh';
 import { ipc } from '../ipc/client';
 import { ORG } from '../settings-tab/copy';
-import { closeDialog, openDialog, useDialogs, type AddMachineChat } from '../sessions/dialogs';
+import { openDialog, type AddMachineChat } from '../sessions/dialogs';
 import { refreshLinks, useSshAdd } from '../stores/ssh-add';
 import { ADD, failureWords } from './copy';
 
@@ -36,12 +36,19 @@ const openSheet =
     openDialog({ kind: 'sshAdd', chat, run });
 
 /**
+ * What answers a start: `open` the run's sheet (by default the dialog host's), and `linkGone` an update refused `no-link`
+ * (by default nothing: only the picker that sent it closes itself, while it is still the one open).
+ */
+export type StartHandlers = { open?: OpenRun; linkGone?: () => void };
+
+/**
  * Starts `input`'s run; null once its sheet is open, else the lines that say why it did not start. A start refused
  * `busy` while this Mac's own run over SSH is under way opens that run's sheet instead: the sheet reopened finds its run
- * (§4). An update refused `no-link` lost its link between the mark and the press: the links are read again and the
- * picker closes, with no words.
+ * (§4). An update refused `no-link` lost its link between the mark and the press: the links are read again and
+ * `linkGone` runs, with no words.
  */
-export async function startRun(input: SshAddStartInput, chat: AddMachineChat | null, open: OpenRun = openSheet(chat), client: MawsBridge = ipc): Promise<readonly string[] | null> {
+export async function startRun(input: SshAddStartInput, chat: AddMachineChat | null, on: StartHandlers = {}, client: MawsBridge = ipc): Promise<readonly string[] | null> {
+  const open = on.open ?? openSheet(chat);
   const result = await client.invoke('ssh.add.start', input);
   if (!result.ok) {
     if (result.error.code === 'invalid_input') return [ADD.typedRefused];
@@ -63,7 +70,7 @@ export async function startRun(input: SshAddStartInput, chat: AddMachineChat | n
   }
   if (answer.reason === 'no-link') {
     void refreshLinks(client);
-    if (useDialogs.getState().open?.kind === 'addMachine') closeDialog();
+    on.linkGone?.();
     return null;
   }
   return [ORG.enrollRefusals[answer.reason]];
