@@ -21,12 +21,18 @@
 // `sheet.cardsBody`, each main-only and `internal` (the endpoint asks them for a request it has already admitted); and
 // `sheet.put`'s `bound`, what a phone's put says beside its lines (`@shared/sheet/bound`), which the machine side checks
 // for the phone's class alone.
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, §T7): a session
+// named here may be a record's storage session, its keeper or a former keeper, and resolves to the one record; a model
+// and a summary carry the record's keeper members where it holds them; `sheet.put`'s `judged`, read for a remote caller
+// alone, is the keeper and generation the endpoint judged it on, and a put so judged may be answered `moved`.
 import * as z from 'zod';
 import { AppSessionIdSchema } from '../../graph/ids';
 import {
   SheetBodyRequestSchema,
   SheetBodySchema,
   SheetImageTypeSchema,
+  SheetJudgedSchema,
   SheetLineSchema,
   SheetModelSchema,
   SheetPutResultSchema,
@@ -51,7 +57,11 @@ const session = { session: SheetSessionIdSchema };
 export const commands = {
   'sheet.list': { input: z.strictObject({}), output: z.strictObject({ sessions: z.array(SheetSummarySchema), door: DoorStateSchema }), owner: 'machine' },
   'sheet.read': { input: z.strictObject(session), output: z.strictObject({ model: SheetModelSchema.nullable(), door: DoorStateSchema }), owner: 'machine' },
-  'sheet.put': { input: z.strictObject({ ...session, lines: z.array(SheetLineSchema), bound: z.array(SheetBoundSchema).max(SHEET_BOUND_MAX).optional() /* C6.3 */ }), output: SheetPutResultSchema, owner: 'machine' },
+  'sheet.put': {
+    input: z.strictObject({ ...session, lines: z.array(SheetLineSchema), bound: z.array(SheetBoundSchema).max(SHEET_BOUND_MAX).optional() /* C6.3 */, judged: SheetJudgedSchema.optional() /* C8 */ }),
+    output: SheetPutResultSchema,
+    owner: 'machine',
+  },
   'sheet.body': { input: z.strictObject({ ...session, of: SheetBodyRequestSchema }), output: SheetBodySchema, owner: 'machine' },
   'sheet.upload': { input: z.strictObject({ ...session, mediaType: SheetImageTypeSchema, data: z.string() }), output: SheetUploadOutputSchema, owner: 'machine' },
   // C6.1 (§P2): a page of the view (a page past the cut's end answers no items, with the cut and its count of pages)

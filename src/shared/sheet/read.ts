@@ -2,7 +2,7 @@
 // held to the pinned set's `show.*.json` (read.test.ts) and ported from sminos's own reader (`model`, `queued_lines`,
 // `line_error`, `pick_error`, `bounded` in sminos_sheet.py at the pin). Step 1, reading the pair, is the caller's
 // (src/services/sheet/reader.ts). Pure: no Node builtin, no DOM.
-import type { SheetBy, SheetModel, SheetOutcome, SheetQuestion, SheetSent, SheetState, SheetSummary, StoredOutcome, StoredReference } from './model';
+import { isSheetSession, type SheetBy, type SheetModel, type SheetOutcome, type SheetQuestion, type SheetSent, type SheetState, type SheetSummary, type StoredOutcome, type StoredReference } from './model';
 import { codePoints, cut, hasLoneSurrogate, wellFormed } from './text';
 
 const KEY = /^[A-Za-z0-9._:-]{8,128}$/;
@@ -243,7 +243,7 @@ export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (referen
   const closed = Object.fromEntries(
     Object.entries(state.closed).map(([id, entry]) => {
       const kept: Json = {};
-      for (const field of ['how', 'at', 'revision', 'asker', 'header', 'receipt', 'places', 'deliveredAt']) {
+      for (const field of ['how', 'at', 'revision', 'asker', 'header', 'receipt', 'places', 'deliveredAt', 'reason' /* C8: a withdrawn entry's */]) {
         if (has(entry, field)) kept[field] = (entry as Json)[field];
       }
       return [id, kept];
@@ -259,6 +259,11 @@ export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (referen
     sent: sent as SheetSent[],
     pending: state.pending.map(bounded),
     closed: closed as SheetModel['closed'],
+    // C8 (§T1, N19): each only where the record holds it, so a record no move touched reads as before
+    ...(state.keeper === undefined ? {} : { keeper: state.keeper }),
+    ...(state.keeperGen === undefined ? {} : { keeperGen: state.keeperGen }),
+    ...(state.formerKeepers === undefined ? {} : { formerKeepers: state.formerKeepers }),
+    ...(state.fallback === undefined ? {} : { fallback: state.fallback }),
   });
 }
 
@@ -278,15 +283,18 @@ export function summaryOf(model: SheetModel, facts: Pick<SheetSummary, 'appSessi
     hidden: model.hidden.length,
     oldestAskedAt: asked[0] ?? null,
     unreadable: false,
+    ...(model.keeper !== undefined && isSheetSession(model.keeper) ? { keeper: model.keeper } : {}), // C8 (N19)
   };
 }
 
 /**
  * Whether a record holds anything a launch of its session would leave unanswered without the sheet (the question sheet's
  * C5, F5): an open or hidden question, a pending outcome, or a line still queued in the inbox. No record (or one this
- * build cannot read) holds nothing.
+ * build cannot read) holds nothing. C8: an outcome marked not delivered is never delivered, so it is nothing a launch
+ * leaves unanswered; one held at a keeper change is still to be settled and delivered by the keeper, so it is.
  */
 export function sheetHolds(model: SheetModel | null): boolean {
   if (model === null) return false;
-  return model.open.length > 0 || model.hidden.length > 0 || model.pending.length > 0 || model.sent.some((sent) => sent.state === 'queued');
+  const owed = model.pending.some((outcome) => outcome.notDelivered === undefined);
+  return model.open.length > 0 || model.hidden.length > 0 || owed || model.sent.some((sent) => sent.state === 'queued');
 }

@@ -8,6 +8,7 @@
 // with, in that session's memory, whether or not a mount still shows it. A late image does the same. A Send that
 // failed, or whose call this window no longer has in the air (a reload), is offered again as the same lines; one in the
 // air is waited for, whichever mount made it. While lines are held no other act is built, so every card waits.
+// The question sheet's C8 (N23): a question the record's fallback withdrew keeps a card that says the conversation moved.
 // The question sheet's C6.1 (N16, Y2): a remote surface passes `tooLarge`, the questions and outcomes its view sent as
 // stubs: each card draws as one, and Send leaves such a question out and does not count it; its draft stays in the
 // memory, where `reconcile` keeps it while the question is listed, and is offered again when it is drawable again.
@@ -22,7 +23,7 @@ import type { SheetHost } from './host';
 import { CloseIcon } from './icons';
 import { attach, closeNote, editDraft, reconcile, settle, startSend, type SheetMemory } from './memory';
 import { isKnown, launchHeld, newAttempt, prepare } from './attempts';
-import { OutcomeCard } from './OutcomeCard';
+import { OutcomeCard, WithdrawnCard, movedAway } from './OutcomeCard';
 import { QuestionCard } from './QuestionCard';
 
 export interface SessionSheetProps {
@@ -112,7 +113,8 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
     memory.acts.some((act) => act.id === question.id && act.state === 'stale') ? ('stale' as const) : memory.marked.has(question.id) ? ('updated' as const) : ('none' as const);
   const notes = memory.acts.filter((act) => act.note !== null);
   const compact = density === 'compact';
-  const nothing = model.open.length === 0 && model.pending.length === 0 && model.hidden.length === 0;
+  const withdrawn = movedAway(model.closed); // C8: the questions a fallback withdrew, which the sheet keeps saying
+  const nothing = model.open.length === 0 && model.pending.length === 0 && model.hidden.length === 0 && withdrawn.length === 0;
 
   const foot = (() => {
     if (unavailable !== null) return <p className="m-0 flex-1 text-ui-sm text-fg-muted">{unavailable}</p>;
@@ -178,6 +180,9 @@ export function SessionSheet({ model, memory, onMemory, host, focus = null, dens
           ))}
           {model.pending.map((outcome) => (
             <OutcomeCard key={outcome.key} outcome={outcome} tooLarge={tooLarge.outcomes.has(outcome.key)} />
+          ))}
+          {withdrawn.map(([id, entry]) => (
+            <WithdrawnCard key={id} id={id} entry={entry} />
           ))}
           {model.hidden.map((hidden) => (
             <div key={hidden.key} data-sheet-hidden={hidden.id} className={`flex min-w-0 items-baseline gap-1.5 text-fg-muted ${compact ? 'py-1' : 'px-3 py-1'}`}>

@@ -128,6 +128,10 @@ const outcome = <Q extends z.ZodType, A extends z.core.$ZodLooseShape>(snapshot:
     taken: z.boolean(),
     acrossStop: z.boolean(),
     question: snapshot,
+    // The question sheet's C8 (§T1): held at a keeper change until its delivery before it is settled (the generation of
+    // that change), and marked not delivered by the fallback, with `sent` where a subagent had been its recipient
+    seam: Int1.optional(),
+    notDelivered: z.looseObject({ at: Time, successor: z.string().min(1), sent: z.literal(true).optional() }).optional(),
   };
   return z.discriminatedUnion('kind', [
     z.looseObject({ ...base, kind: z.literal('answer'), images: z.array(Upload), textFile: z.string().regex(TEXT_FILE).optional(), ...answer }),
@@ -158,7 +162,7 @@ const closed = { at: Time, revision: Int1, asker: SheetAskerSchema, header: z.st
 export const SheetClosedSchema = z.discriminatedUnion('how', [
   z.looseObject({ ...closed, how: z.literal('answered'), receipt: z.string(), places: z.array(Int1), deliveredAt: Time.optional() }),
   z.looseObject({ ...closed, how: z.literal('dismissed'), deliveredAt: Time.optional() }),
-  z.looseObject({ ...closed, how: z.literal('withdrawn') }),
+  z.looseObject({ ...closed, how: z.literal('withdrawn'), reason: z.string().optional() /* C8: `moved`, the fallback's */ }),
 ]);
 export type SheetClosed = z.infer<typeof SheetClosedSchema>;
 
@@ -209,6 +213,19 @@ export const SheetSentSchema = z.union([
 ]);
 export type SheetSent = z.infer<typeof SheetSentSchema>;
 
+/**
+ * The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, §T1): a record's
+ * keeper, the generation of its keeper, its keepers before that one (oldest first), and, on a record that fell back,
+ * the session the conversation moved on to. Each present only where the record holds it, so the model of a record no move
+ * touched is what it was before C8. The record's directory and `session` never change.
+ */
+const keeping = {
+  keeper: z.string().min(1).optional(),
+  keeperGen: Int1.optional(),
+  formerKeepers: z.array(z.string().min(1)).min(1).optional(),
+  fallback: z.looseObject({ successor: z.string().min(1), at: Time, why: z.enum(['asked', 'today']) }).optional(),
+};
+
 /** What a reader computes from a record: `sminos sheet show --json` (I4). */
 export const SheetModelSchema = z.looseObject({
   v: z.literal(1),
@@ -219,15 +236,20 @@ export const SheetModelSchema = z.looseObject({
   sent: z.array(SheetSentSchema),
   pending: z.array(SheetOutcomeSchema),
   closed: z.record(z.string(), SheetClosedSchema),
+  ...keeping,
 });
 export type SheetModel = z.infer<typeof SheetModelSchema>;
 
+/** The session that keeps a record (C8, §T7): its `keeper`, else its storage session, which keeps a record no move touched. */
+export const keeperOf = (sheet: Pick<SheetModel, 'session' | 'keeper'> | Pick<SheetSummary, 'session' | 'keeper'>): string => sheet.keeper ?? sheet.session;
+
 /**
  * One read of a record with what it found (the question sheet's C5, F5): its model; no record; `busy`, a read that could
- * not pair while the record moved (the service's `read` then answers the last verified model); or a record this build
- * cannot read, with why.
+ * not pair while the record moved (the service's `read` then answers the last verified model); a record this build
+ * cannot read, with why; or (C8, N22) a session the record names a predecessor, with the session the conversation went
+ * on in, which is launched without the sheet whatever the record holds.
  */
-export type SheetRecordRead = { status: 'ok'; model: SheetModel } | { status: 'none' } | { status: 'busy' } | { status: 'unreadable'; why: string };
+export type SheetRecordRead = { status: 'ok'; model: SheetModel } | { status: 'none' } | { status: 'busy' } | { status: 'unreadable'; why: string } | { status: 'predecessor'; keeper: string };
 
 // A map keyed by inbox keys, every own key kept: `__proto__` is a valid key, and `z.record` would drop it (its output is
 // built by assignment, which sets a prototype for that name). Only a plain object is a map: anything else, a list of
@@ -253,6 +275,7 @@ export const SheetStateSchema = z.looseObject({
   pending: z.array(StoredOutcomeSchema),
   closed: z.record(z.string(), SheetClosedSchema),
   verdicts: ownRecord(SheetVerdictSchema),
+  ...keeping,
 });
 export type SheetState = z.infer<typeof SheetStateSchema>;
 export type StoredQuestion = z.infer<typeof StoredQuestionSchema>;
@@ -290,6 +313,7 @@ export const SheetSummarySchema = z.object({
   hidden: Int0, // questions hidden by a queued dismissal
   oldestAskedAt: Time.nullable(), // of the questions counted in `open`
   unreadable: z.boolean(),
+  keeper: SheetSessionIdSchema.optional(), // C8 (N19): the session that keeps the record, where the record names one
 });
 export type SheetSummary = z.infer<typeof SheetSummarySchema>;
 
@@ -306,9 +330,19 @@ export type SheetPutEntry = z.infer<typeof SheetPutEntrySchema>;
 
 export const SheetPutResultSchema = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), results: z.array(SheetPutEntrySchema) }),
-  z.object({ ok: z.literal(false), why: z.enum(['unavailable', 'no-sheet', 'refused', 'busy', 'failed']), message: z.string() }),
+  // C8 (N28): `moved`, a put judged for a keeper that no longer keeps the record (the door's exit 6), nothing appended;
+  // only a put that carried `judged` is answered so, and only the endpoint hears it. Its `why` is `busy`, which a reader
+  // that knows no `moved` reads as "send again" (an enum's new value is no minor's change).
+  z.object({ ok: z.literal(false), why: z.enum(['unavailable', 'no-sheet', 'refused', 'busy', 'failed']), message: z.string(), moved: z.object({ keeper: SheetSessionIdSchema, keeperGen: Int0 }).optional() }),
 ]);
 export type SheetPutResult = z.infer<typeof SheetPutResultSchema>;
+
+/**
+ * C8 (N28): the keeper and generation a remote put was judged for, which the door appends it under only while they are
+ * the record's (`--keeper`, `--keeper-gen`). Set by the endpoint alone; a local put names none.
+ */
+export const SheetJudgedSchema = z.strictObject({ keeper: SheetSessionIdSchema, keeperGen: Int0 });
+export type SheetJudged = z.infer<typeof SheetJudgedSchema>;
 
 export const SheetImageTypeSchema = z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 export type SheetImageType = z.infer<typeof SheetImageTypeSchema>;

@@ -258,3 +258,87 @@ describe('the store', () => {
     off();
   });
 });
+
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N20): a tab may be
+// at a record's storage session (X) or at its keeper's address (Y); a change names the storage session, and a summary
+// its keeper. The memory a tab draws and writes is the model's session's.
+describe('a moved conversation’s sheet (C8)', () => {
+  const X = S;
+  const Y = T;
+  const kept = (session: string, keeper: string): SheetSummary => ({ ...summary(session, 1), keeper });
+  const keptModel = (seq: number, keeper: string): SheetModel => ({ ...model(seq, X), keeper, keeperGen: 1 });
+
+  function c8() {
+    const pending: { session: string; done(answer: ReadAnswer): void }[] = [];
+    const baselines: string[] = [];
+    const watched = new Map<string, Set<(adopted: boolean) => void>>();
+    const store = createStore({
+      read: (session) => new Promise<ReadAnswer>((done) => void pending.push({ session, done })),
+      baseline: (session) => (baselines.push(session), { version: 0 }) as never,
+      onMemory: (session, listener) => {
+        const set = watched.get(session) ?? new Set();
+        watched.set(session, set.add(listener));
+        return () => void set.delete(listener);
+      },
+    });
+    const answer = async (at: number, value: ReadAnswer) => {
+      pending[at]!.done(value);
+      await Promise.resolve();
+      await Promise.resolve();
+    };
+    const listening = (session: string) => watched.get(session)?.size ?? 0;
+    return { store, pending, baselines, answer, listening };
+  }
+
+  it('a tab at the keeper’s address rereads on a change of the storage session, and one at the storage session on a change naming the keeper', async () => {
+    const atY = c8();
+    atY.store.show(Y);
+    atY.store.changed(X, kept(X, Y)); // before any model: the summary's keeper names the address
+    expect(atY.pending.map((read) => read.session)).toEqual([Y, Y]);
+    await atY.answer(0, { ok: true, model: keptModel(1, Y), door: DOOR });
+    await atY.answer(1, { ok: true, model: keptModel(1, Y), door: DOOR });
+    const asked = atY.pending.length;
+    atY.store.changed(X, kept(X, Y)); // a model held: the storage session's change
+    expect(atY.pending.slice(asked).map((read) => read.session)).toEqual([Y]);
+    atY.store.changed(Y, null); // no record under the keeper's own name: nothing to read
+    expect(atY.pending).toHaveLength(asked + 1);
+
+    const atX = c8();
+    atX.store.show(X);
+    await atX.answer(0, { ok: true, model: keptModel(1, Y), door: DOOR });
+    atX.store.changed(X, kept(X, Y));
+    expect(atX.pending.map((read) => read.session)).toEqual([X, X]);
+  });
+
+  it('a tab at the keeper’s address follows the record’s removal and a later keeper change', async () => {
+    const { store, pending, answer } = c8();
+    store.show(Y);
+    await answer(0, { ok: true, model: keptModel(1, Y), door: DOOR });
+    await answer(1, { ok: true, model: keptModel(1, Y), door: DOOR }); // the read again under the model's memory
+    const Z = '5eed0000-0000-4000-8000-0000000000c8';
+    store.changed(X, kept(X, Z)); // the conversation moved again: still the storage session's change
+    expect(pending.at(-1)?.session).toBe(Y);
+    await answer(pending.length - 1, { ok: true, model: { ...keptModel(2, Z), keeperGen: 2, formerKeepers: [Y] }, door: DOOR });
+    expect(store.state().shown).toMatchObject({ session: Y, model: { session: X, keeper: Z } });
+    store.changed(X, null); // the record removed
+    expect(pending.at(-1)?.session).toBe(Y);
+    await answer(pending.length - 1, { ok: true, model: null, door: DOOR });
+    expect(store.state().shown).toMatchObject({ session: Y, model: null });
+  });
+
+  it('keeps the memory under the model’s session: a read whose model names another is drawn unsettled and read again under it, and another tab’s write there is heard', async () => {
+    const { store, pending, baselines, answer, listening } = c8();
+    store.show(Y);
+    expect(baselines).toEqual([Y]);
+    await answer(0, { ok: true, model: keptModel(1, Y), door: DOOR });
+    expect(store.state().shown).toMatchObject({ model: { session: X }, settled: false, baseline: null });
+    expect(pending.map((read) => read.session)).toEqual([Y, Y]); // read again
+    expect(baselines).toEqual([Y, X]); // under the model's memory
+    expect([listening(X), listening(Y)]).toEqual([1, 0]);
+    await answer(1, { ok: true, model: keptModel(1, Y), door: DOOR });
+    expect(store.state().shown).toMatchObject({ model: { session: X }, settled: true });
+    store.adopted(X); // a view's write conflict names the model's session
+    expect(store.state().shown).toMatchObject({ settled: false });
+    expect(pending).toHaveLength(3);
+  });
+});

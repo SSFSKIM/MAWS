@@ -8,12 +8,19 @@
 // it; every file is confined to the record (./files.ts); the door is located, and anything executed, only when there is
 // a record to answer (`read` of a record with something open on it, or `put` to a session with a `state.json`); and an
 // upload's bytes are checked here.
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N19 to N22, §T7):
+// a record a moved conversation keeps is one record under its storage session's directory, named by its keeper and the
+// keepers before it. Every member that takes a session resolves it first (`resolve`, from the records the service holds)
+// to the record it has a role on; its caches, `sheet.changed` and the attention item stay keyed by the storage session
+// (X5). A summary's app session is its keeper's, else its storage session's. A session the record names a predecessor is
+// `readStatus`'s fourth answer, which a launch reads to give it no proof of the sheet.
 import { join } from 'node:path';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { DoorState } from '@shared/ipc/schema/sheet';
 import type { ServiceHandler } from '@shared/spine/bus';
 import type { EventPayload } from '@shared/ipc/schema';
-import { SheetBodyRequestSchema, SheetLineSchema, isSheetSession, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary } from '@shared/sheet/model';
+import { SheetBodyRequestSchema, SheetLineSchema, isSheetSession, keeperOf, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetJudged, type SheetLine, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary } from '@shared/sheet/model';
 import { lineError, summaryOf } from '@shared/sheet/read';
 import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
@@ -60,7 +67,17 @@ export type VerifiedRead = { fresh: true; model: SheetModel | null } | { fresh: 
  */
 export type SheetHeld = { complete: boolean; records: ReadonlyMap<string, string | null> };
 
+/**
+ * The record a session has a role on (C8, §T7): its storage session, its keeper and the keeper's generation (0 where the
+ * record names none), and whether the session asked is that keeper or a predecessor (the storage session once another
+ * keeps the record, a former keeper, or any of them on a record that fell back, which has no deliverer).
+ */
+export type SheetResolved = { storage: string; keeper: string; keeperGen: number; role: 'keeper' | 'predecessor' };
+
 export interface SheetService {
+  // C8: synchronous, from the records the service holds now (a keeper change reaches it a moment after the file); null for
+  // a session no record it holds names
+  resolve(session: string): SheetResolved | null;
   list(): Promise<SheetSummary[]>;
   // C6.3's walk (M4): `locate`, the phone's page: where the model can be answered and the door is not known, its location
   // is waited on (within `timing.cardsDoorMs`, the probe at its own bound) before the answer, so the door the page states
@@ -71,7 +88,9 @@ export interface SheetService {
   // phone's page (the branch review: its cut says whether it is fresh): a verified model's door is located as `read`'s is
   readVerified(session: string, options?: { locate?: boolean }): Promise<VerifiedRead>;
   readStatus(session: string): Promise<SheetRecordRead>; // a read as `read` makes it, with what it found (the question sheet's C5, F5)
-  put(session: string, lines: SheetLine[]): Promise<SheetPutResult>;
+  // C8 (N28): `judged`, the keeper and generation the endpoint judged a remote put on: the door appends it only while they
+  // are the record's, and answers `moved` otherwise; a local put names none
+  put(session: string, lines: SheetLine[], judged?: SheetJudged): Promise<SheetPutResult>;
   body(session: string, of: SheetBodyRequest): Promise<SheetBody>;
   upload(session: string, image: { mediaType: SheetImageType; data: string }): Promise<{ ok: true; path: string } | { ok: false; why: string }>;
   onChange(listener: SheetListener): () => void; // what §H's items are made from
@@ -129,7 +148,38 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   const toldUnknown = new Set<string>();
   let listedUnknown = false;
 
-  const factsOf = (session: string): Facts => deps.sessionOf(session) ?? NO_FACTS;
+  // C8 (N20): a record's app session is its keeper's, else its storage session's; one that cannot be read, its storage session's
+  const factsOf = (session: string, model: SheetModel | null): Facts => {
+    const keeper = model?.keeper;
+    return (keeper !== undefined && keeper !== session ? deps.sessionOf(keeper) : null) ?? deps.sessionOf(session) ?? NO_FACTS;
+  };
+
+  // C8 (§T7): the record a session has a role on, from the records held: one whose keeper or former keepers name it (the
+  // pointer sminos keeps, read from the record itself), else its own directory's. A record that cannot be read names
+  // only its own session, as its keeper.
+  const roleOf = (session: string, model: SheetModel): SheetResolved | null => {
+    const named = session === model.session || session === model.keeper || (model.formerKeepers ?? []).includes(session);
+    if (!named) return null;
+    const keeper = keeperOf(model);
+    return { storage: model.session, keeper, keeperGen: model.keeperGen ?? 0, role: model.fallback === undefined && session === keeper ? 'keeper' : 'predecessor' };
+  };
+  function resolve(session: string): SheetResolved | null {
+    if (!isSheetSession(session)) return null;
+    let former: SheetResolved | null = null;
+    for (const [storage, entry] of entries) {
+      if (storage === session || entry.model === null) continue;
+      const found = roleOf(session, entry.model);
+      if (found === null) continue;
+      if (entry.model.keeper === session) return found;
+      former ??= found;
+    }
+    if (former !== null) return former;
+    const own = entries.get(session);
+    if (own === undefined) return null;
+    return own.model === null ? { storage: session, keeper: session, keeperGen: 0, role: 'keeper' } : roleOf(session, own.model);
+  }
+  // The directory a session's acts reach: its record's storage session, else its own name (a record not held yet)
+  const storageOf = (session: string): string => resolve(session)?.storage ?? session;
 
   const announce = (session: string, summary: SheetSummary | null, was: SheetSummary | null) => {
     if (stopped) return;
@@ -140,6 +190,10 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   // The record's files as the poll compares them: `state.json` and the inbox, each by size and modification time.
   const stampOf = (session: string): Promise<string> => recordStamp(home!, session);
   const inboxLength = (stamp: string): string => stamp.split('|')[1]!.split(':')[0]!;
+  // What an announcement is decided by: the seq, the inbox's length, the count of queued lines, and (C8) the keeper's
+  // generation and whether the record fell back, so a keeper change is announced whatever else moved
+  const markOf = (model: SheetModel, stamp: string): string =>
+    `${model.seq}:${inboxLength(stamp)}:${model.sent.filter((sent) => sent.state === 'queued').length}:${model.keeperGen ?? 0}:${model.fallback === undefined ? '' : 'fell-back'}`;
 
   // One read of a record, and its announcement when it appeared, went, or its seq, its inbox's length, its count of
   // queued lines or its join to the index moved. A read that cannot pair changes nothing and is made again at the next
@@ -162,10 +216,10 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       if (was !== null) was.stamp = null;
       return { fresh: false };
     }
-    const facts = factsOf(session);
+    const facts = factsOf(session, 'model' in result ? result.model : null);
     const entry: Entry =
       'model' in result
-        ? { model: result.model, summary: summaryOf(result.model, facts), mark: `${result.model.seq}:${inboxLength(stamp)}:${result.model.sent.filter((sent) => sent.state === 'queued').length}`, stamp }
+        ? { model: result.model, summary: summaryOf(result.model, facts), mark: markOf(result.model, stamp), stamp }
         : { model: null, summary: { session, ...facts, seq: 0, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: true }, mark: `unreadable:${result.unreadable}`, stamp };
     entries.set(session, entry);
     if (was === null || was.mark !== entry.mark || !sameFacts(was.summary, entry.summary)) announce(session, entry.summary, was?.summary ?? null);
@@ -294,7 +348,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     queueMicrotask(() => {
       projecting = false;
       for (const [session, entry] of entries) {
-        const facts = factsOf(session);
+        const facts = factsOf(session, entry.model);
         if (sameFacts(entry.summary, facts)) continue;
         const was = entry.summary;
         entry.summary = { ...entry.summary, ...facts };
@@ -387,6 +441,8 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   }
 
   return {
+    resolve,
+
     async list() {
       await ready;
       if (!doorState.known) listedUnknown = true; // the list's door, as it stands
@@ -397,17 +453,19 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       if (!isSheetSession(session)) return null;
       await ready;
       if (home === null) return null;
-      await refresh(session);
-      return located(session, entries.get(session)?.model ?? null, options?.locate === true);
+      const storage = storageOf(session);
+      await refresh(storage);
+      return located(storage, entries.get(storage)?.model ?? null, options?.locate === true);
     },
 
     async readVerified(session, options) {
       if (!isSheetSession(session)) return { fresh: true, model: null };
       await ready;
       if (home === null) return { fresh: true, model: null };
-      const verified = await refresh(session);
+      const storage = storageOf(session);
+      const verified = await refresh(storage);
       // the phone's page draws a verified model and states its door as `read` would; an admission locates nothing
-      if (verified.fresh && options?.locate === true) await located(session, verified.model, true);
+      if (verified.fresh && options?.locate === true) await located(storage, verified.model, true);
       return verified;
     },
 
@@ -415,11 +473,17 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       if (!isSheetSession(session)) return NO_RECORD;
       await ready;
       if (home === null) return NO_RECORD;
-      await refresh(session);
-      return found.get(session) ?? NO_RECORD;
+      await refresh(storageOf(session));
+      // C8 (N22): the role as the record reads now; a predecessor is launched without the sheet whatever it holds
+      const now = resolve(session);
+      if (now?.role === 'predecessor') {
+        const model = entries.get(now.storage)?.model;
+        return { status: 'predecessor', keeper: model?.fallback?.successor ?? now.keeper };
+      }
+      return found.get(now?.storage ?? session) ?? NO_RECORD;
     },
 
-    async put(session, lines) {
+    async put(session, lines, judged) {
       if (!isSheetSession(session)) return refused('A sheet’s session is named by its engine session id.');
       if (lines.length === 0) return refused('A put carries at least one inbox line.');
       if (lines.length > SEND_MAX_LINES) return refused(`A put carries at most ${SEND_MAX_LINES} inbox lines.`);
@@ -439,8 +503,10 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       await ready;
       if (home === null) return { ok: false, why: 'unavailable', message: 'This Mac has no sminos home to answer in.' };
       // Nothing is located or run for a session with no record (X2). A removal racing this check is the door's to
-      // settle: it answers 3, read as no-sheet.
-      const record = join(sheetRoot(home), session);
+      // settle: it answers 3, read as no-sheet. C8: the record is the one the address has a role on; the door is asked
+      // under the address itself, resolves it again under the record's lock, and names it in its result.
+      const storage = storageOf(session);
+      const record = join(sheetRoot(home), storage);
       if (!(await isRecord(record))) return NO_SHEET;
       // Confinement (§C): an inbox that is a link or not a regular file is refused before anything runs, as the reader
       // refuses to read it; the writer's own check is not relied on.
@@ -450,7 +516,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
         if (located === null) return OUT_OF_TIME;
         if (!located.ok) return { ok: false, why: 'unavailable', message: located.detail };
         const left = deadline - Date.now();
-        return left <= 0 ? OUT_OF_TIME : putLines(located.cli, session, parsed, left);
+        return left <= 0 ? OUT_OF_TIME : putLines(located.cli, session, parsed, left, judged);
       };
       let result = await send();
       if (!result.ok && result.message === DOOR_NOT_STARTED) {
@@ -459,14 +525,15 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
         proofs.clear();
         result = await send();
       }
-      void refresh(session);
+      void refresh(storage);
       return result;
     },
 
-    async body(session, of) {
-      if (!isSheetSession(session) || !SheetBodyRequestSchema.safeParse(of).success) return GONE;
+    async body(asked, of) {
+      if (!isSheetSession(asked) || !SheetBodyRequestSchema.safeParse(of).success) return GONE;
       await ready;
       if (home === null) return GONE;
+      const session = storageOf(asked);
       const record = join(sheetRoot(home), session);
       if ('upload' in of) {
         if (!(await isRecord(record))) return GONE; // an upload is served only from a record, as it is taken only into one
@@ -489,7 +556,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       if (!isSheetSession(session)) return { ok: false, why: 'A sheet’s session is named by its engine session id.' };
       await ready;
       if (home === null) return { ok: false, why: 'This Mac has no sminos home to answer in.' };
-      return writeUpload(join(sheetRoot(home), session), image.mediaType, image.data);
+      return writeUpload(join(sheetRoot(home), storageOf(session)), image.mediaType, image.data);
     },
 
     onChange(listener) {
@@ -550,15 +617,16 @@ export function registerSheet(service: SheetService, register: Register): void {
     const model = await service.read(session);
     return { model, door: service.door() };
   });
-  register('sheet.put', async ({ session, lines, bound }, context) => {
-    if (!context.remote) return service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const }))); // a local caller's `bound` is not read
+  register('sheet.put', async ({ session, lines, bound, judged }, context) => {
+    if (!context.remote) return service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const }))); // a local caller's `bound` and `judged` are not read
     const op = context.op;
     if (op === undefined) return refused('A remote put is a claimed act.');
     // C6.3 (V8): the phone's lines checked against a model this act's own read verified, before the door
     const refusal = await admitPut(op.clientClass, () => service.readVerified(session), lines, bound);
     if (refusal !== null) return refusal;
     const by = byOf(op.clientClass!); // admitted: a claim of a native device's or the phone's class; the lines go without the bound
-    return service.put(session, lines.map((line) => ({ ...line, by })));
+    // C8 (N28): the keeper and generation the endpoint judged this put on, which the endpoint sets in the args it forwards
+    return service.put(session, lines.map((line) => ({ ...line, by })), judged);
   });
   register('sheet.body', ({ session, of }) => service.body(session, of));
   register('sheet.upload', async ({ session, mediaType, data }, context) =>

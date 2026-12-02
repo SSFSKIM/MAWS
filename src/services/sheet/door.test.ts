@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SheetLine } from '@shared/sheet/model';
 import { FAKE_SMINOS, seedRecord, stageOutcome } from '../../../test/support/sheet-records';
-import { DOOR_NOT_STARTED, putLines } from './door';
+import { DOOR_MOVED, DOOR_NOT_STARTED, putLines } from './door';
 import { readRecord } from './reader';
 
 const scratch: string[] = [];
@@ -170,5 +170,63 @@ describe('the stand-in door', () => {
     expect(after.model.open).toEqual([]);
     expect(Object.fromEntries(after.model.sent.map((sent) => [sent.key, sent.state]))).toEqual({ 'maws-first-0001': 'accepted', 'maws-second-002': 'closed' });
     expect(existsSync(join(home, 'sheet', `${session}.next`))).toBe(false);
+  });
+
+  // The question sheet's C8 (§T5, §T7, N28): the door's two refusing exits, each appending nothing.
+  describe('a moved conversation’s exits (C8)', () => {
+    const EXAMPLES = join(__dirname, '../../../test/fixtures/sheet/set/examples/door');
+    const example = (name: string) => ({ printed: readFileSync(join(EXAMPLES, `${name}.json`), 'utf8'), case: JSON.parse(readFileSync(join(EXAMPLES, `${name}.case.json`), 'utf8')) as { args: string[]; exit: number } });
+    // A door that prints `stdout`, writes `stderr` and exits `code`, and keeps the arguments it was given
+    function scripted(stdout: string, stderr: string, code: number) {
+      const dir = tempDir();
+      const cli = join(dir, 'sminos');
+      writeFileSync(join(dir, 'out'), stdout);
+      writeFileSync(cli, `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(dir, 'args')}"\ncat >/dev/null\ncat "${join(dir, 'out')}"\necho "${stderr}" >&2\nexit ${code}\n`);
+      chmodSync(cli, 0o755);
+      return { cli: { path: cli, env: { PATH: process.env.PATH ?? '' }, source: 'named' as const }, args: () => readFileSync(join(dir, 'args'), 'utf8').split('\n').filter(Boolean) };
+    }
+    const sessionOf = (args: string[]) => args[args.indexOf('--session') + 1]!;
+
+    it('reads exit 5, the record fell back, as refused with the door’s own sentence, the published example’s object on its output', async () => {
+      const { printed, case: c } = example('fell-back');
+      expect(c.exit).toBe(5);
+      const session = sessionOf(c.args);
+      const sentence = `sheet put: ${session}'s conversation moved on to 5eed0000-0000-4000-8000-000000000228; its sheet takes no more answers`;
+      const door5 = scripted(printed, sentence, 5);
+      expect(await putLines(door5.cli, session, [answer('maws-0000000001', ['OAuth'])], 10_000)).toEqual({ ok: false, why: 'refused', message: sentence });
+      expect(door5.args()).toEqual(['sheet', 'put', '--session', session]); // a put judged by nobody names no keeper
+    });
+
+    it('reads exit 6 for a judged put as moved with the record’s pair, from the published example, and passes the pair it was judged on', async () => {
+      const { printed, case: c } = example('keeper-changed');
+      expect(c.exit).toBe(6);
+      const session = sessionOf(c.args);
+      const judged = { keeper: c.args[c.args.indexOf('--keeper') + 1]!, keeperGen: Number(c.args[c.args.indexOf('--keeper-gen') + 1]) };
+      const door6 = scripted(printed, 'sheet put: kept by another session now', 6);
+      const printedPair = JSON.parse(printed) as { keeper: string; keeperGen: number };
+      expect(await putLines(door6.cli, session, [answer('maws-0000000001', ['OAuth'])], 10_000, judged)).toEqual({ ok: false, why: 'busy', message: DOOR_MOVED, moved: { keeper: printedPair.keeper, keeperGen: printedPair.keeperGen } });
+      expect(door6.args()).toEqual(['sheet', 'put', '--session', session, '--keeper', judged.keeper, '--keeper-gen', String(judged.keeperGen)]);
+    });
+
+    it('reads exit 6 as failed for a put that named no keeper, or whose output does not name the session asked and a pair', async () => {
+      const { printed, case: c } = example('keeper-changed');
+      const session = sessionOf(c.args);
+      const judged = { keeper: session, keeperGen: 0 };
+      expect(await putLines(scripted(printed, '', 6).cli, session, [answer('maws-0000000001', ['OAuth'])], 10_000)).toMatchObject({ ok: false, why: 'failed' });
+      for (const out of ['not json', JSON.stringify({ ...(JSON.parse(printed) as object), session: '5eed0000-0000-4000-8000-0000000000ff' }), JSON.stringify({ session, keeper: 'x', keeperGen: 1 }), JSON.stringify({ session, keeper: session, keeperGen: -1 })]) {
+        expect(await putLines(scripted(out, '', 6).cli, session, [answer('maws-0000000001', ['OAuth'])], 10_000, judged), out).toMatchObject({ ok: false, why: 'failed' });
+      }
+    });
+
+    it('the stand-in follows the published door: a keeper’s address appends to the one record, a stale pair exits 6, a record that fell back exits 5', async () => {
+      const { home, cli } = door();
+      const storage = seedRecord(home, 'keeper-chain', 'after');
+      const { formerKeepers, keeper, keeperGen } = JSON.parse(readFileSync(join(home, 'sheet', storage, 'state.json'), 'utf8')) as { formerKeepers: string[]; keeper: string; keeperGen: number };
+      expect(await putLines(cli, keeper, [answer('maws-0000000001', ['OAuth'])], 10_000)).toEqual({ ok: true, results: [{ key: 'maws-0000000001', state: 'queued' }] });
+      expect(await putLines(cli, formerKeepers[0]!, [answer('maws-0000000002', ['OAuth'])], 10_000, { keeper: formerKeepers[0]!, keeperGen: 1 })).toMatchObject({ ok: false, why: 'busy', moved: { keeper, keeperGen } });
+      expect(inboxOf(home, storage).map((line) => line.key).slice(-1)).toEqual(['maws-0000000001']);
+      const fell = seedRecord(home, 'fallback-asked', 'after');
+      expect(await putLines(cli, fell, [answer('maws-0000000003', ['OAuth'])], 10_000)).toMatchObject({ ok: false, why: 'refused', message: expect.stringContaining('moved on to') });
+    });
   });
 });

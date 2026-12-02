@@ -31,21 +31,34 @@ export async function servedSet(s: Pick<Setup, 'hostLists'>, wanted: WantedSet):
 // alone: a new session and a fork have no sheet. No record, or one that holds nothing, leaves the set as given; a record
 // this build cannot read, one read as `busy` (whose last verified model may be stale) and a read that fails leave it too,
 // logged: what the record holds now is not known.
-export async function sheetOverride(s: Pick<Setup, 'hostLists' | 'sheet' | 'log'>, set: MawsToolSet, engineSessionId: SessionId | null): Promise<MawsToolSet> {
-  if (set.question !== 'maws' || engineSessionId === null || s.sheet === null) return set;
-  if (!(await s.hostLists(ENGINE_QUESTION_SHEET_CAPABILITY))) return set;
-  const kept = (why: string): MawsToolSet => (s.log(`the sheet of ${engineSessionId} ${why}; the session keeps its stored question tool`), set);
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N3, N22): a
+// session the record names a predecessor (its conversation went on in another session) is launched without the sheet's
+// proof whatever its stored tool and whatever the record holds (`proof: false`: no sminos home is named), so it has what
+// a launch without the proof has: `ask` for a stored `maws`, the engine's built-in for a stored Default. The record is
+// read for a stored Default too, for that alone. Where the read fails, sminos refuses the proof to a predecessor itself.
+export type SheetLaunch = { set: MawsToolSet; proof: boolean };
+
+export async function sheetOverride(s: Pick<Setup, 'hostLists' | 'sheet' | 'log'>, set: MawsToolSet, engineSessionId: SessionId | null): Promise<SheetLaunch> {
+  const as: SheetLaunch = { set, proof: true };
+  if (engineSessionId === null || s.sheet === null) return as;
+  if (!(await s.hostLists(ENGINE_QUESTION_SHEET_CAPABILITY))) return as;
+  const kept = (why: string): SheetLaunch => (s.log(`the sheet of ${engineSessionId} ${why}; the session keeps its stored question tool`), as);
   let read: SheetRecordRead;
   try {
     read = await s.sheet.read(engineSessionId);
   } catch (error) {
     return kept(`could not be read: ${error instanceof Error ? error.message : String(error)}`);
   }
+  if (read.status === 'predecessor') {
+    s.log(`the sheet of ${engineSessionId} is kept by ${read.keeper}, where its conversation went on: launched without the sheet, its stored question tool (${set.question}) kept`);
+    return { set, proof: false };
+  }
+  if (set.question !== 'maws') return as;
   if (read.status === 'busy') return kept('was busy, its files moving at every read');
   if (read.status === 'unreadable') return kept(`could not be read: ${read.why}`);
-  if (read.status === 'none' || !sheetHolds(read.model)) return set;
+  if (read.status === 'none' || !sheetHolds(read.model)) return as;
   s.log(`the sheet of ${engineSessionId} holds questions or answers: launched with the sheet, its stored question tool (maws) kept`);
-  return { ...set, question: 'engine' };
+  return { set: { ...set, question: 'engine' }, proof: true };
 }
 
 // The question sheet's C5 (F3, F4): the sminos home a launch of `set` names, only where its question tool is the

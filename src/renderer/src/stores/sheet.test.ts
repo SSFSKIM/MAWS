@@ -135,6 +135,22 @@ describe('connectSheets', () => {
     expect(selectSheetSessions(state, at('app-c') as AppSessionId)).toEqual([]);
     off();
   });
+
+  // The question sheet's C8 (N20): a moved conversation's record is one, under its storage session's key, naming the
+  // session that keeps it; it comes first for the app session whose engine session keeps it, and two records stay two
+  it('finds a moved conversation’s sheet first by its keeper, and lists a record that fell back beside the successor’s own', async () => {
+    const fake = fakeClient();
+    const off = connectSheets(fake.client);
+    // A's record, kept by C (the app session's engine session now); B's own record, an earlier one's
+    await fake.reply('sheet.list', { sessions: [summary(B, { appSessionId: APP }), summary(A, { appSessionId: APP, keeper: C })], door: { known: false } });
+    const state = useSheets.getState();
+    expect(selectSheetSessions(state, APP, { terminal: false, engineSession: C, chain: [A, B] }), 'the record C keeps first').toEqual([A, B]);
+    expect(selectSheetSession(state, APP, { terminal: false, engineSession: C, chain: [A, B] })).toBe(A);
+    off();
+    // the fallback: A's record names no keeper, and C has a record of its own, which is the session's sheet
+    const fell = { ...state, summaries: new Map([[A, summary(A, { appSessionId: APP })], [C, summary(C, { appSessionId: APP })]]) };
+    expect(selectSheetSessions(fell, APP, { terminal: false, engineSession: C, chain: [A] })).toEqual([C, A]);
+  });
 });
 
 describe('watchSheet', () => {

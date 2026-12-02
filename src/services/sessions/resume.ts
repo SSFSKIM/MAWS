@@ -44,11 +44,12 @@ export async function runResume(
     await passLaunchGate(s); // C12: the gate refuses before the trust bootstrap and the handover
     // board ticket 421 (D1, D8): the record's own set, answered once; a host that cannot serve it refuses the resume here,
     // before the bootstrap and the handover. The question sheet's C5 (F5): a record whose sheet holds anything is served
-    // with the engine's question tool for this launch, its stored set unchanged; F4: and its launch names the sminos home
+    // with the engine's question tool for this launch, its stored set unchanged; F4: and its launch names the sminos home.
+    // C8 (N22): a predecessor's launch names none, whatever its set
     const kept = await sheetOverride(s, record.mawsTools ?? FULL_MAWS_TOOL_SET, record.engineSessionId);
-    const served = await servedSet(s, { kind: 'kept', set: kept });
+    const served = await servedSet(s, { kind: 'kept', set: kept.set });
     if ('refused' in served) throw new SetupFailure('launching', served.refused);
-    const sminosHome = await sheetHomeFor(s, served.set);
+    const sminosHome = kept.proof ? await sheetHomeFor(s, served.set) : null;
     const trust = await trustStateOf(record.directory, { git: s.git, env: s.env });
     const attestation = input.decision === 'accepted' ? { accepted: true as const, directory: trust.trustKey } : null;
     const route = resumeRouteOf(record, input.options, s.settings()); // P5 O7 M9: `route` before `routed`

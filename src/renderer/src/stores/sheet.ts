@@ -532,17 +532,20 @@ export const selectSheetSummary = (state: Pick<SheetsState, 'summaries' | 'remot
 
 // This Mac's records of an app session, by their summaries. Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md,
 // §6): a session the engine continued in its background host can join two, the old session's and its successor's; the
-// record's current engine session's comes first, then each earlier one's, newest first, then any other.
+// record's current engine session's comes first, then each earlier one's, newest first, then any other. The question
+// sheet's C8 (N20): first of all the record the current engine session keeps, which a moved conversation's record names
+// as its keeper under its storage session's key; two records stay two (a record that fell back, or a sminos before C8).
 function localSheets(state: Pick<SheetsState, 'summaries'>, appSessionId: AppSessionId, known?: SheetSessionKnown): string[] {
-  const joined: string[] = [];
-  for (const summary of state.summaries.values()) if (summary.appSessionId === appSessionId) joined.push(summary.session);
-  if (joined.length < 2 || known === undefined) return joined;
+  const joined: SheetSummary[] = [];
+  for (const summary of state.summaries.values()) if (summary.appSessionId === appSessionId) joined.push(summary);
+  if (joined.length < 2 || known === undefined) return joined.map((summary) => summary.session);
   const order = [known.engineSession, ...[...(known.chain ?? [])].reverse()];
-  const rank = (session: string) => {
-    const at = order.indexOf(session);
+  const rank = (summary: SheetSummary) => {
+    if (known.engineSession !== null && summary.keeper === known.engineSession) return -1;
+    const at = order.indexOf(summary.session);
     return at === -1 ? order.length : at;
   };
-  return joined.map((session, at) => ({ session, at })).sort((a, b) => rank(a.session) - rank(b.session) || a.at - b.at).map(({ session }) => session);
+  return joined.map((summary, at) => ({ summary, at })).sort((a, b) => rank(a.summary) - rank(b.summary) || a.at - b.at).map(({ summary }) => summary.session);
 }
 const localSheet = (state: Pick<SheetsState, 'summaries'>, appSessionId: AppSessionId, known?: SheetSessionKnown): string | null => localSheets(state, appSessionId, known)[0] ?? null;
 

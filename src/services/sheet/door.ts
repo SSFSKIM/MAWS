@@ -6,8 +6,14 @@
 //
 // After `busy` or `failed` a surface sends the same inbox lines again, under the same keys: after a timeout nobody
 // knows whether the lines were appended, and the key is what makes a resend the same act (composite §4.2).
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, §T5, §T7, N28):
+// the session asked may be a record's keeper or a former keeper, which the door resolves; exit 5 (the record fell back:
+// nothing appended) is a refusal with the door's own sentence, which names where the conversation went; and a put the
+// endpoint judged names the keeper and generation it was judged for, which the door appends under only while they are
+// the record's (exit 6, `moved`, with the record's pair, nothing appended).
 import { execFile } from 'node:child_process';
-import { SheetPutEntrySchema, type SheetLine, type SheetPutResult } from '@shared/sheet/model';
+import { SheetPutEntrySchema, isSheetSession, type SheetJudged, type SheetLine, type SheetPutResult } from '@shared/sheet/model';
 
 /** A `sminos` MAWS found, with the environment it runs under: the login shell's, `SMINOS_HOME` the reader's home. */
 export interface SminosCli {
@@ -63,10 +69,17 @@ export const DOOR_NOT_STARTED = 'The sminos command could not be started.';
 
 const firstLine = (text: string): string => text.split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
 
-/** One call of the door: the lines appended as one act (one batch when there are several), and its first word on each. */
-export async function putLines(cli: SminosCli, session: string, lines: readonly SheetLine[], timeoutMs: number): Promise<SheetPutResult> {
+/** Why a put the endpoint judged was not appended: another session keeps the record now (exit 6). */
+export const DOOR_MOVED = 'Another session keeps this sheet now; nothing was appended.';
+
+/**
+ * One call of the door: the lines appended as one act (one batch when there are several), and its first word on each.
+ * `judged` (C8): the keeper and generation a remote put was judged on, passed as `--keeper` and `--keeper-gen`.
+ */
+export async function putLines(cli: SminosCli, session: string, lines: readonly SheetLine[], timeoutMs: number, judged?: SheetJudged): Promise<SheetPutResult> {
   const input = lines.map((line) => `${JSON.stringify(line)}\n`).join('');
-  const run = await runSminos(cli, ['sheet', 'put', '--session', session], input, timeoutMs);
+  const keeper = judged === undefined ? [] : ['--keeper', judged.keeper, '--keeper-gen', String(judged.keeperGen)];
+  const run = await runSminos(cli, ['sheet', 'put', '--session', session, ...keeper], input, timeoutMs);
   if (!run.started) return { ok: false, why: 'failed', message: DOOR_NOT_STARTED };
   if (run.timedOut) return { ok: false, why: 'failed', message: 'The sminos command did not answer in time; send again.' };
   switch (run.code) {
@@ -76,11 +89,31 @@ export async function putLines(cli: SminosCli, session: string, lines: readonly 
       return { ok: false, why: 'refused', message: firstLine(run.stderr) || 'The sminos command refused the lines; nothing was appended.' };
     case 3:
       return { ok: false, why: 'no-sheet', message: 'This session has no question sheet on this Mac.' };
+    case 5: // C8: the record fell back; the door's sentence names the session the conversation moved on to
+      return { ok: false, why: 'refused', message: firstLine(run.stderr) || 'This sheet’s conversation moved on to another session; its sheet takes no more answers.' };
+    case 6: // C8: only a put that named a keeper is answered so
+      return judged === undefined ? FAILED : movedOf(run.stdout, session);
     case 75:
       return { ok: false, why: 'busy', message: 'The sheet was busy; send again.' };
     default:
-      return { ok: false, why: 'failed', message: 'The sminos command could not append the lines; send again.' };
+      return FAILED;
   }
+}
+
+const FAILED: SheetPutResult = { ok: false, why: 'failed', message: 'The sminos command could not append the lines; send again.' };
+
+// Exit 6's standard output: `{ session, keeper, keeperGen }`, the record's pair, taken only when it names the session
+// asked and a pair in the form a keeper takes; anything else is no answer to this call, and nothing was appended.
+function movedOf(stdout: string, session: string): SheetPutResult {
+  let printed: unknown;
+  try {
+    printed = JSON.parse(stdout);
+  } catch {
+    return FAILED;
+  }
+  const { session: named, keeper, keeperGen } = (printed ?? {}) as { session?: unknown; keeper?: unknown; keeperGen?: unknown };
+  if (named !== session || typeof keeper !== 'string' || !isSheetSession(keeper) || typeof keeperGen !== 'number' || !Number.isInteger(keeperGen) || keeperGen < 0) return FAILED;
+  return { ok: false, why: 'busy', message: DOOR_MOVED, moved: { keeper, keeperGen } };
 }
 
 // Exit 0's standard output: `{ session, results }`, one result a line taken. Taken only when it names the session asked

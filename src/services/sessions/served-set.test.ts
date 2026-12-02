@@ -40,7 +40,7 @@ describe('sheetOverride (F5)', () => {
     for (const stored of [FULL_MAWS_TOOL_SET, PARTIAL]) {
       const { s, asked, logs } = setup({ holds: true });
       const before = structuredClone(stored);
-      expect(await sheetOverride(s, stored, ENGINE_ID)).toEqual({ ...stored, question: 'engine' });
+      expect(await sheetOverride(s, stored, ENGINE_ID)).toEqual({ set: { ...stored, question: 'engine' }, proof: true });
       expect(stored).toEqual(before); // nothing written back
       expect(asked).toEqual([ENGINE_ID]); // the record is read once
       expect(logs).toHaveLength(1);
@@ -50,44 +50,56 @@ describe('sheetOverride (F5)', () => {
   it('a record with nothing in it, or none at all, leaves the stored tool, and says nothing', async () => {
     for (const holds of [false, { status: 'none' } as const]) {
       const { s, logs } = setup({ holds });
-      expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toBe(FULL_MAWS_TOOL_SET);
+      expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toEqual({ set: FULL_MAWS_TOOL_SET, proof: true });
       expect(logs).toEqual([]);
     }
   });
 
   it('a record read as busy leaves the stored tool, logged, whatever the last verified model held', async () => {
     const { s, logs } = setup({ holds: { status: 'busy' } });
-    expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toBe(FULL_MAWS_TOOL_SET);
+    expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toEqual({ set: FULL_MAWS_TOOL_SET, proof: true });
     expect(logs).toEqual([expect.stringContaining('busy')]);
   });
 
   it('a record this build cannot read leaves the stored tool, logged with why', async () => {
     const { s, logs } = setup({ holds: { status: 'unreadable', why: 'The record’s state is of a version this build does not read.' } });
-    expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toBe(FULL_MAWS_TOOL_SET);
+    expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toEqual({ set: FULL_MAWS_TOOL_SET, proof: true });
     expect(logs).toEqual([expect.stringContaining('a version this build does not read')]);
   });
 
   it('a read that fails leaves the stored tool, logged', async () => {
     const { s, logs } = setup({ holds: new Error('unreadable') });
-    expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toBe(FULL_MAWS_TOOL_SET);
+    expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toEqual({ set: FULL_MAWS_TOOL_SET, proof: true });
     expect(logs).toEqual([expect.stringContaining('could not be read')]);
   });
 
   it('a host without engine.questionSheet: the stored tool, the record not read', async () => {
     const { s, asked } = setup({ holds: true, lists: PEER_CAPABILITIES.engineHost.filter((c) => c !== ENGINE_QUESTION_SHEET_CAPABILITY) });
-    expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toBe(FULL_MAWS_TOOL_SET);
+    expect(await sheetOverride(s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toEqual({ set: FULL_MAWS_TOOL_SET, proof: true });
     expect(asked).toEqual([]);
   });
 
-  it('no engine session (a fork’s new id, a record never launched), no sheet service, or a set already the engine’s: as given, nothing read', async () => {
+  it('no engine session (a fork’s new id, a record never launched) or no sheet service: as given, nothing read; a set already the engine’s: as given', async () => {
     const one = setup({ holds: true });
-    expect(await sheetOverride(one.s, FULL_MAWS_TOOL_SET, null)).toBe(FULL_MAWS_TOOL_SET);
+    expect(await sheetOverride(one.s, FULL_MAWS_TOOL_SET, null)).toEqual({ set: FULL_MAWS_TOOL_SET, proof: true });
     expect(one.asked).toEqual([]);
-    expect(await sheetOverride(setup({ holds: true, sheet: false }).s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toBe(FULL_MAWS_TOOL_SET);
+    expect(await sheetOverride(setup({ holds: true, sheet: false }).s, FULL_MAWS_TOOL_SET, ENGINE_ID)).toEqual({ set: FULL_MAWS_TOOL_SET, proof: true });
     const engine = { ...PARTIAL, question: 'engine' as const };
     const two = setup({ holds: true });
-    expect(await sheetOverride(two.s, engine, ENGINE_ID)).toBe(engine);
-    expect(two.asked).toEqual([]);
+    expect(await sheetOverride(two.s, engine, ENGINE_ID)).toEqual({ set: engine, proof: true });
+    expect(two.asked, 'read for its role alone (C8)').toEqual([ENGINE_ID]);
+  });
+
+  // The question sheet's C8 (N3, N22): a session the record names a predecessor is launched with no proof of the sheet,
+  // its stored tool as it is, whatever the record holds: `ask` for a stored `maws`, the engine's built-in for a Default.
+  it('a predecessor: its stored set, a stored maws and a stored Default alike, and no proof, logged with the session that keeps its conversation', async () => {
+    const KEEPER = 'e0000000-0000-4000-8000-0000000000c8';
+    for (const stored of [FULL_MAWS_TOOL_SET, PARTIAL, { ...PARTIAL, question: 'engine' as const }]) {
+      const { s, asked, logs } = setup({ holds: { status: 'predecessor', keeper: KEEPER } });
+      expect(await sheetOverride(s, stored, ENGINE_ID)).toEqual({ set: stored, proof: false });
+      expect(asked).toEqual([ENGINE_ID]);
+      expect(logs).toEqual([expect.stringContaining(`kept by ${KEEPER}`)]);
+    }
   });
 });
 

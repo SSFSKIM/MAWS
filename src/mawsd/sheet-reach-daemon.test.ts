@@ -62,7 +62,7 @@ describe('the cards registration in a running mawsd', () => {
     const daemon = await scene.start(options('1'));
     await until(() => daemon.sheetPage.status().state === 'listening', 5_000, 'the sheet page listening');
     await until(() => existsSync(join(surfaces(), `${page}.json`)) && existsSync(join(surfaces(), `${cards}.json`)), 5_000, 'both registrations');
-    expect(readdirSync(surfaces()).sort()).toEqual([`${cards}.json`, `${page}.json`]);
+    expect(readdirSync(surfaces()).sort()).toEqual([`${cards}.json`, `${page}.json`, `${page}.keepers`]); // the question sheet's C8: the page reads keepers
     expect(read(page)).toMatchObject({ v: 1, name: page, reach: 'local', pid: process.pid });
     expect(surfaceSchemaErrors(read(page))).toEqual([]);
     expect(read(cards)).toMatchObject({ v: 2, name: cards, pid: process.pid, url: CARDS, reach: 'remote', projects: [P1] });

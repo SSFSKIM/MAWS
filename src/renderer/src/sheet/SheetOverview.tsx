@@ -3,8 +3,9 @@
 // as is one whose record this build cannot read; the stopped ones (`live === false`) apart, a session the index does not
 // hold (`live === null`) with the running. Each row is its title, its counts and its oldest open question's age; with
 // `hrefOf` it is a real anchor, a plain click still opening through `onOpen`, so the page routes and a link can be kept.
+// The question sheet's C8 (N20): a row opens its record under its keeper's address, the session the conversation goes on in.
 import { useEffect, useState, type MouseEvent } from 'react';
-import type { SheetSummary } from '@shared/sheet/model';
+import { keeperOf, type SheetSummary } from '@shared/sheet/model';
 import { SHEET_WORDS } from './copy';
 
 export interface SheetOverviewProps {
@@ -25,6 +26,7 @@ function countsOf(summary: SheetSummary): string {
 
 function Row({ summary, now, onOpen, hrefOf }: { summary: SheetSummary; now: number; onOpen(session: string): void; hrefOf?: (session: string) => string }) {
   const age = summary.oldestAskedAt === null ? null : WORDS.age(now - Date.parse(summary.oldestAskedAt));
+  const address = keeperOf(summary);
   const inner = (
     <>
       <span className="min-w-0 flex-1 truncate font-medium">{summary.title ?? WORDS.untitled(summary.session)}</span>
@@ -35,16 +37,16 @@ function Row({ summary, now, onOpen, hrefOf }: { summary: SheetSummary; now: num
   const open = (event: MouseEvent) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; // the browser's own
     event.preventDefault();
-    onOpen(summary.session);
+    onOpen(address);
   };
   return (
     <li data-sheet-session={summary.session} className="min-w-0">
       {hrefOf ? (
-        <a href={hrefOf(summary.session)} onClick={open} className={ROW}>
+        <a href={hrefOf(address)} onClick={open} className={ROW}>
           {inner}
         </a>
       ) : (
-        <button type="button" onClick={() => onOpen(summary.session)} className={ROW}>
+        <button type="button" onClick={() => onOpen(address)} className={ROW}>
           {inner}
         </button>
       )}

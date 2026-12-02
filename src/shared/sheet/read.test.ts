@@ -7,7 +7,6 @@ import { describe, expect, it } from 'vitest';
 import { SheetModelSchema, SheetStateSchema, type SheetModel, type SheetState } from './model';
 import { lineError, modelOf, sheetHolds, summaryOf } from './read';
 import { codePoints } from './text';
-import { projectedBeforeC8 } from '../../../test/support/sheet-pin-v3';
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/sheet/set/fixtures');
 const CASES = readdirSync(FIXTURES).sort();
@@ -36,7 +35,7 @@ describe('modelOf over the pinned fixtures', () => {
   for (const name of CASES) {
     for (const side of ['before', 'after'] as const) {
       it(`${name}, ${side}: the model is show.${side}.json`, () => {
-        const want = projectedBeforeC8(name, readJson(join(FIXTURES, name, `show.${side}.json`)));
+        const want = readJson(join(FIXTURES, name, `show.${side}.json`));
         const got = sideOf(name, side);
         if (got === null) {
           expect(want).toBeNull();
@@ -307,5 +306,42 @@ describe('sheetHolds', () => {
     expect(sheetHolds(empty)).toBe(false);
     expect(sheetHolds({ ...empty, closed: { q1: { at: '2026-11-27T10:00:00.000Z', how: 'answered' } } } as unknown as SheetModel)).toBe(false);
     expect(sheetHolds(one('sent', { key: 'k-answer-1', state: 'delivered', verdict: 'applied', kind: 'answer', at: '2026-11-27T10:00:00.000Z', id: 'q1' }))).toBe(false);
+  });
+});
+
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N19): the model
+// carries what the record holds of a move, each member only where the record holds it.
+describe('a moved conversation’s record (C8)', () => {
+  const MOVED = ['keeper-adopted', 'keeper-chain', 'seam-cleared', 'seam-landed', 'fallback-asked', 'refused-not-keeper', 'refused-fell-back', 'refused-stale'];
+  const C8 = ['keeper', 'keeperGen', 'formerKeepers', 'fallback'];
+
+  it('defaults no member into the model of a record no move touched, in every case version 2 held', () => {
+    for (const name of CASES.filter((name) => !MOVED.includes(name))) {
+      for (const side of ['before', 'after'] as const) {
+        const got = sideOf(name, side);
+        if (got === null) continue;
+        const model = modelOfJson(got.state, got.tail);
+        for (const member of C8) expect(Object.hasOwn(model, member), `${name} ${side} ${member}`).toBe(false);
+        expect(Object.hasOwn(summaryOf(model, { appSessionId: null, title: null, live: null }), 'keeper'), `${name} ${side}`).toBe(false);
+      }
+    }
+  });
+
+  it('carries the keeper, the former keepers, a fallback, a held mark, a not-delivered mark and a withdrawn entry’s reason, and the summary names the keeper', () => {
+    const chain = modelOfJson(sideOf('keeper-chain', 'after')!.state);
+    expect(chain).toMatchObject({ keeper: expect.any(String), keeperGen: 2, formerKeepers: [expect.any(String)] });
+    expect(chain.pending.map((outcome) => outcome.seam)).toEqual([2, 2]);
+    expect(summaryOf(chain, { appSessionId: null, title: null, live: null }).keeper).toBe(chain.keeper);
+    const fell = modelOfJson(sideOf('fallback-asked', 'after')!.state);
+    expect(fell.fallback).toMatchObject({ why: 'asked' });
+    expect(fell.closed.q1).toMatchObject({ how: 'withdrawn', reason: 'moved' });
+    expect(fell.pending.map((outcome) => [outcome.id, outcome.notDelivered?.sent === true])).toEqual([['q3', false], ['q4', true], ['q5', false]]);
+    expect(summaryOf(fell, { appSessionId: null, title: null, live: null })).not.toHaveProperty('keeper');
+  });
+
+  it('holds a record whose pending answers the fallback marked not delivered as holding nothing, and one held at the seam as holding them', () => {
+    expect(sheetHolds(modelOfJson(sideOf('fallback-asked', 'after')!.state))).toBe(false); // nothing open, nothing queued, every pending answer not delivered
+    const held = modelOfJson(sideOf('seam-cleared', 'before')!.state);
+    expect(sheetHolds({ ...held, open: [] })).toBe(true);
   });
 });

@@ -716,3 +716,111 @@ describe('bodies and uploads, confined to the record', () => {
     expect(t.ran()).toEqual([]);
   });
 });
+
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M3 "Proves"; N19
+// to N22): one record under its storage session's directory, named by its keeper and the keepers before it. Every
+// address reaches the one record; its announcements and its item stay the storage session's; its app session is the
+// keeper's; a predecessor's status says so. The set's `case.json` names the storage session, and `as` the stepping one.
+describe('a moved conversation’s record (the question sheet’s C8)', () => {
+  const caseOf = (name: string) => JSON.parse(readFileSync(join(SHEET_FIXTURES, name, 'case.json'), 'utf8')) as { session: string; as?: string };
+  const CHAIN = caseOf('keeper-chain'); // after: Z keeps X's record at generation 2, Y before it
+  const X = CHAIN.session;
+  const Z = CHAIN.as!;
+  const Y = (JSON.parse(readFileSync(join(SHEET_FIXTURES, 'keeper-chain/after/sheet', X, 'state.json'), 'utf8')) as { formerKeepers: string[] }).formerKeepers[0]!;
+  const ZAPP = 'app-z' as AppSessionId;
+  const XAPP = 'app-x' as AppSessionId;
+
+  it('resolves the storage session, the keeper and a former keeper to the one record, each with its role, and null a session with no role', async () => {
+    const t = start();
+    seedRecord(t.home, 'keeper-chain', 'after');
+    seedRecord(t.home, 'two-surfaces');
+    await vi.waitFor(() => expect(of(t.emitted, X)).toHaveLength(1));
+    await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(1));
+    expect(t.service.resolve(Z)).toEqual({ storage: X, keeper: Z, keeperGen: 2, role: 'keeper' });
+    expect(t.service.resolve(X)).toEqual({ storage: X, keeper: Z, keeperGen: 2, role: 'predecessor' });
+    expect(t.service.resolve(Y)).toEqual({ storage: X, keeper: Z, keeperGen: 2, role: 'predecessor' });
+    expect(t.service.resolve(TWO)).toEqual({ storage: TWO, keeper: TWO, keeperGen: 0, role: 'keeper' }); // a record no move touched
+    expect(t.service.resolve(OTHER)).toBeNull();
+    expect(t.service.resolve('not-a-session')).toBeNull();
+  });
+
+  it('reads, puts, serves a body and takes an upload under each address in the one record, and the door hears the address asked', async () => {
+    const t = start();
+    seedRecord(t.home, 'keeper-chain', 'after');
+    await vi.waitFor(() => expect(of(t.emitted, X)).toHaveLength(1));
+    const model = await t.service.read(X);
+    for (const address of [Z, Y]) expect(await t.service.read(address), address).toEqual(model);
+    expect(model).toMatchObject({ session: X, keeper: Z, keeperGen: 2, formerKeepers: [Y] });
+    for (const [i, address] of [X, Y, Z].entries()) {
+      expect(await t.service.put(address, [answer(`maws-0000000${i + 1}`, ['OAuth'])]), address).toEqual({ ok: true, results: [{ key: `maws-0000000${i + 1}`, state: 'queued' }] });
+    }
+    const inbox = readFileSync(join(t.record(X), 'inbox.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { key: string }).key);
+    expect(inbox.slice(-3)).toEqual(['maws-00000001', 'maws-00000002', 'maws-00000003']);
+    const uploaded = await t.service.upload(Z, { mediaType: 'image/png', data: PNG.toString('base64') });
+    if (!uploaded.ok) throw new Error(uploaded.why);
+    expect(readFileSync(join(t.record(X), uploaded.path))).toEqual(PNG);
+    for (const address of [X, Y, Z]) expect(await t.service.body(address, { upload: uploaded.path }), address).toEqual({ kind: 'image', mediaType: 'image/png', data: PNG.toString('base64') });
+    expect(readdirSync(join(t.home, 'sheet')).filter((name) => name === Y || name === Z)).toEqual([]); // nothing made under another session's name
+  });
+
+  it('announces under the storage session, its summary naming the keeper, and joins it to the keeper’s app session, else the storage session’s', async () => {
+    const t = start();
+    t.sessions.set(X, { appSessionId: XAPP, title: 'Before the move', live: false });
+    seedRecord(t.home, 'keeper-chain', 'after');
+    await vi.waitFor(() => expect(of(t.emitted, X)).toHaveLength(1));
+    expect(t.emitted.every((e) => e.session === X)).toBe(true);
+    expect(of(t.emitted, X)[0]!.summary).toMatchObject({ session: X, keeper: Z, appSessionId: XAPP, title: 'Before the move' });
+    t.sessions.set(Z, { appSessionId: ZAPP, title: 'After the move', live: true });
+    t.indexMoved();
+    await vi.waitFor(() => expect(of(t.emitted, X).at(-1)!.summary).toMatchObject({ session: X, keeper: Z, appSessionId: ZAPP, title: 'After the move', live: true }));
+    expect(t.service.summary(X)).toMatchObject({ appSessionId: ZAPP });
+    expect(t.service.summary(Z)).toBeNull(); // the caches are the storage session's
+  });
+
+  it('a record no move touched summarises with no keeper, and announces a keeper change with no other change', async () => {
+    const t = start();
+    const session = seedRecord(t.home, 'keeper-adopted', 'before');
+    await vi.waitFor(() => expect(of(t.emitted, session)).toHaveLength(1));
+    expect(of(t.emitted, session)[0]!.summary).not.toHaveProperty('keeper');
+    const path = join(t.record(session), 'state.json');
+    const keeper = caseOf('keeper-adopted').as!;
+    writeFileSync(path, JSON.stringify({ ...(JSON.parse(readFileSync(path, 'utf8')) as object), keeper, keeperGen: 1 }));
+    await vi.waitFor(() => expect(of(t.emitted, session).at(-1)!.summary).toMatchObject({ keeper }));
+    expect(t.service.resolve(keeper)).toMatchObject({ storage: session, role: 'keeper' });
+  });
+
+  it('answers a predecessor’s status with the session that keeps its conversation, a record that fell back included, and the keeper’s with its model', async () => {
+    const t = start();
+    seedRecord(t.home, 'keeper-chain', 'after');
+    const fell = seedRecord(t.home, 'fallback-asked', 'after');
+    const successor = caseOf('fallback-asked').as!;
+    expect(await t.service.readStatus(X)).toEqual({ status: 'predecessor', keeper: Z });
+    expect(await t.service.readStatus(Y)).toEqual({ status: 'predecessor', keeper: Z });
+    expect(await t.service.readStatus(Z)).toEqual({ status: 'ok', model: await t.service.read(X) });
+    expect(await t.service.readStatus(fell)).toEqual({ status: 'predecessor', keeper: successor });
+  });
+
+  it('a local put through the wire names no keeper, so the door never answers it moved', async () => {
+    const t = start();
+    seedRecord(t.home, 'keeper-chain', 'after');
+    const judged = { keeper: Y, keeperGen: 1 }; // what an earlier keeper would have been judged on
+    expect(await wire(t.service).invoke('sheet.put', { session: Z, lines: [answer('maws-00000001', ['OAuth'])], judged })).toEqual({ ok: true, results: [{ key: 'maws-00000001', state: 'queued' }] });
+  });
+
+  it('passes a judged put’s pair to the door, which appends nothing and answers moved where they are not the record’s', async () => {
+    const t = start();
+    seedRecord(t.home, 'keeper-chain', 'after');
+    const before = readFileSync(join(t.record(X), 'inbox.jsonl'), 'utf8');
+    expect(await t.service.put(Z, [answer('maws-00000001', ['OAuth'])], { keeper: Y, keeperGen: 1 })).toMatchObject({ ok: false, why: 'busy', moved: { keeper: Z, keeperGen: 2 } });
+    expect(readFileSync(join(t.record(X), 'inbox.jsonl'), 'utf8')).toBe(before);
+    expect(await t.service.put(Y, [answer('maws-00000002', ['OAuth'])], { keeper: Z, keeperGen: 2 })).toMatchObject({ ok: true });
+  });
+
+  it('refuses a put to a record that fell back with the door’s sentence, which names the session the conversation moved on to', async () => {
+    const t = start();
+    const fell = seedRecord(t.home, 'fallback-asked', 'after');
+    const successor = caseOf('fallback-asked').as!;
+    const result = await t.service.put(fell, [answer('maws-00000001', ['OAuth'])]);
+    expect(result).toEqual({ ok: false, why: 'refused', message: `sheet put: ${fell}'s conversation moved on to ${successor}; its sheet takes no more answers` });
+  });
+});

@@ -89,6 +89,8 @@ function overlaid(line: SheetRowLine, model: SheetModel | null, call: string, la
     return { line, said: outcomeSaid(pending.kind === 'answer' ? { how: 'answered', receipt: receiptOf(pending.picks, pending.text), ...(outcomeReceiptCut(pending) ? { receiptCut: true as const } : {}) } : { how: 'dismissed' }), open: false };
   }
   const closed = model.closed[id];
+  // C8 (N23): a question the record's fallback withdrew reads why
+  if (closed !== undefined && namesCall(closed, call) && closed.how === 'withdrawn' && closed.reason === 'moved') return { line, said: { kind: 'receipt', how: 'withdrawn', text: SHEET_WORDS.moved.withdrawn, queued: false }, open: false };
   if (closed !== undefined && namesCall(closed, call)) return { line, said: outcomeSaid(closed.how === 'answered' ? { how: 'answered', receipt: closed.receipt } : { how: closed.how }), open: false };
   if (closed === undefined && large.has(id)) return { line, said: { kind: 'too_large' }, open: false };
   return stored;

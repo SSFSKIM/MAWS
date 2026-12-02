@@ -13,8 +13,8 @@ import type { Connection } from '../live';
 import { sweepMemory } from '../memory';
 import type { Outline } from '../outline/state';
 import type { Place } from '../route';
-import type { SheetStore } from '../store';
-import { titleNameOf, titleOf } from '../summaries';
+import type { SheetStore, StoreState } from '../store';
+import { summaryAt, titleNameOf, titleOf } from '../summaries';
 import { Overview } from './Overview';
 import { SheetView } from './SheetView';
 
@@ -32,21 +32,26 @@ export interface WorkspaceProps {
   setBar(bar: { title: string | null; stopped: boolean; tasks: boolean }): void; // the title: the session's, or on the board the chosen task's (K18); tasks: the board is on
 }
 
+const isOnScreen = (shown: StoreState['shown'], session: string): boolean => shown !== null && (shown.session === session || (shown.model?.session ?? null) === session);
+
 export default function Workspace({ place, store, board, api, connection, outline, navigate, setBar }: WorkspaceProps) {
   const state = useSyncExternalStore(store.subscribe, store.state);
   const boardState = useSyncExternalStore(board?.store.subscribe ?? NO_BOARD.subscribe, board?.store.state ?? NO_BOARD.state);
   // every write is held while the model on screen is not fresh (B3): the store is read when the write is asked
-  const host = useMemo(() => pageSheetHost({ api, writable: (session) => store.state().shown?.session === session && store.state().shown?.fresh === true }), [api, store]);
+  // C8: a Send names the model's session, which the address on screen may only resolve to (a keeper's address)
+  const host = useMemo(() => pageSheetHost({ api, writable: (session) => isOnScreen(store.state().shown, session) && store.state().shown?.fresh === true }), [api, store]);
   useEffect(() => sweepMemory(Date.now()), []);
 
   const session = place.at === 'sheet' ? place.session : null;
-  const summary = session === null ? undefined : state.sessions?.find((entry) => entry.session === session);
+  // C8 (N20): the address may be the record's keeper's; once a model is shown, its record's summary
+  const storage = state.shown !== null && state.shown.session === session && state.shown.model ? state.shown.model.session : undefined;
+  const summary = session === null ? undefined : summaryAt(state.sessions, session, storage);
   const chosen = place.at === 'board' && place.task !== null && boardState !== null ? chosenOf(boardState, place.task) : null;
   const title = summary ? titleNameOf(summary) : chosen !== null && chosen !== 'none' && 'task' in chosen ? chosen.task.title : null;
   const stopped = summary?.live === false;
   const tasks = boardState?.on === true;
   useEffect(() => setBar({ title, stopped, tasks }), [setBar, title, stopped, tasks]);
-  const tab = titleOf(place, state.sessions, boardState?.board?.ok ? boardCounts(boardState.board.board.tasks).blocking : null);
+  const tab = titleOf(place, state.sessions, boardState?.board?.ok ? boardCounts(boardState.board.board.tasks).blocking : null, storage);
   useEffect(() => {
     document.title = tab;
   }, [tab]);
