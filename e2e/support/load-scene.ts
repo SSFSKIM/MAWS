@@ -621,7 +621,11 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     for (const s of scene.sessions) engineIds.set(s.id, await engineIdOf(scene.page, s.id));
     runs.push(...(await playWindows(scene, o.config.windows.filter((w) => w.name !== 'floor'), hooks)));
 
-    // the streams are over: wait for a probe period and a margin, then the stubs' last counts and the host's last line
+    // the streams are over: each streaming directive's closing written (a round under way finishes, then the result),
+    // a probe period and a margin, then the stubs' last counts and the host's last line
+    const closing = Date.now() + 30 * SEC;
+    const ended = (all: Map<string, StubCounts[]>) => scene.sessions.every((x) => (all.get(engineIds.get(x.id)!) ?? []).flatMap((c) => c.directives).every((d) => d.endedAt !== null));
+    while (Date.now() < closing && !ended(await scene.stubs())) await sleep(SEC);
     await sleep(probeMs * 2 + 2 * SEC);
     const counts = await scene.stubs();
     const lines = probeLines(scene.probeDir);

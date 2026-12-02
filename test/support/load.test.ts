@@ -28,6 +28,7 @@ import {
   type ProbeLine,
   type Sample,
   type StubCounts,
+  type StubDirective,
 } from './load';
 
 describe('windows', () => {
@@ -162,7 +163,7 @@ describe('the counted readings and their budget', () => {
 });
 
 describe('the validity checks', () => {
-  const expected = (d: { profile: string; seconds: number; endedAt: number | null; playedSeconds: number }) => {
+  const expected = (d: StubDirective): Record<string, number> => {
     const seconds = d.endedAt === null ? d.playedSeconds : d.seconds;
     return d.profile === 'realistic' ? { ping: 66 * seconds, delta: 34 * seconds } : { delta: 49 * seconds };
   };
