@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { lineText, readTellLine, tellLine } from '../../src/shared/task-board/lines';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doorActs, childSnapshot, deliveredBy, dryReply, engineWrapper, machineNames, SESSION_ALLOW, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, APP_LIVE_LAST_STEP, appProcessProblems, boardAppConfig, doorActs, childSnapshot, deliveredBy, dryReply, engineWrapper, machineNames, SESSION_ALLOW, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
 import { DOPERPOWERS_SOURCE, runKind, type ConfigDeps } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -30,6 +30,14 @@ describe('the run’s variables', () => {
   it('takes each BOARD_APP_* variable and nothing of B2’s run’s', () => {
     const env = { BOARD_APP_DOPERPOWERS: '/src/dp', BOARD_APP_DOPERPOWERS_REF: 'abc', BOARD_APP_OUT: '/tmp/b3-evidence', BOARD_APP_CLAUDE: '/opt/claude', BOARD_APP_BUDGET: '0.25', BOARD_APP_UNTIL: '3', BOARD_LIVE_OUT: '/tmp/elsewhere', BOARD_LIVE_DRY: '1' };
     expect(boardAppConfig(env, deps())).toEqual({ doperpowers: '/src/dp', ref: 'abc', out: '/tmp/b3-evidence', claude: '/opt/claude', model: 'haiku', budget: 0.25, until: 3, partial: true, dry: false });
+  });
+
+  it('reads a run that stops before its kind’s last step as partial: a paid run’s is 8, B6’s steps being the dry run’s alone', () => {
+    expect(APP_LIVE_LAST_STEP).toBe(8);
+    expect(boardAppConfig({ BOARD_APP_UNTIL: String(APP_LIVE_LAST_STEP) }, deps()).partial, 'the full paid run').toBe(false);
+    expect(boardAppConfig({ BOARD_APP_UNTIL: String(APP_LIVE_LAST_STEP - 1) }, deps()).partial).toBe(true);
+    expect(boardAppConfig({ BOARD_APP_UNTIL: String(APP_LIVE_LAST_STEP), BOARD_APP_DRY: '1' }, deps()).partial).toBe(true);
+    expect(boardAppConfig({ BOARD_APP_DRY: '1' }, deps()).partial).toBe(false);
   });
 
   it('takes BOARD_APP_DRY=1 as a dry run, and nothing else as one', () => {

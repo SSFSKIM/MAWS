@@ -853,11 +853,29 @@ describe('the toolbar (K19 to K21, K24, K25; W15, W16)', () => {
     return names;
   };
 
-  it('is one row under the tabs: the search, Project, Priority, Tag and the sort, each control its name until a value is chosen', () => {
+  it('is two rows under the tabs: the search alone, then Project, Priority, Tag and the sort, each control its name until a value is chosen', () => {
     render(<Surface host={recordingHost()} board={snapshot(OPEN, 3, 6)} />);
-    expect(within(toolbar()).getByRole('searchbox', { name: 'Search tasks' })).toBeTruthy();
-    expect(within(toolbar()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Project', 'Priority', 'Tag', 'Sort: Board order']);
+    const [first, second] = [...toolbar().querySelectorAll('[data-task-toolbar-row]')] as HTMLElement[];
+    expect(within(first!).getByRole('searchbox', { name: 'Search tasks' })).toBeTruthy();
+    expect(within(first!).queryAllByRole('button'), 'the search alone on the first row').toEqual([]);
+    expect(within(second!).getAllByRole('button').map((button) => button.textContent)).toEqual(['Project', 'Priority', 'Tag', 'Sort: Board order']);
     expect(hidden(), 'nothing hidden, nothing said').toBeNull();
+  });
+
+  it('a value a control cuts with "…" reads whole on hover: each chosen value and the sort carry it as their title (K19, the ruling of 2026-12-02)', async () => {
+    const user = userEvent.setup();
+    const long = { project: 'harbour-office-north-quayside', tag: 'quarterly-compliance-review' };
+    const tasks = OPEN.map((task) => (task.id === 't3' ? { ...task, project_name: long.project, tags: [long.tag] } : task));
+    render(<Surface host={recordingHost()} board={snapshot(tasks, 3, 6)} />);
+    const control = (name: string) => toolbar().querySelector(`[data-task-view="${name}"]`)!;
+    expect(control('project').getAttribute('title'), 'a control showing its name needs no title').toBeNull();
+    expect(control('sort').getAttribute('title')).toBe('Sort: Board order');
+    await choose(user, 'Project', long.project);
+    await choose(user, 'Tag', long.tag);
+    await choose(user, 'Sort', 'Recently updated');
+    expect(control('project').getAttribute('title')).toBe(long.project);
+    expect(control('tag').getAttribute('title')).toBe(long.tag);
+    expect(control('sort').getAttribute('title')).toBe('Sort: Recently updated');
   });
 
   it('each filter’s menu opens with All and lists what the tab’s rows show (K21)', async () => {

@@ -14,6 +14,7 @@ import {
   bashCallsFrom, boardLiveConfig, boundFrom, commandProblems, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, inertProblems, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
   newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, rowsDiagnostic, runKind, scratchRefusal, CAPTURE_SHELL, daemonEntryChanges, daemonEnvProblems, daemonLogNames, doorEnvProblems, engineDaemonEntry, parseEnv0, pinnedModelProblems, preWakeDaemonProblems, redacted, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
   readerSetProblem, reopenMadeProblems, SET_B6, sendingsOf, standInRecord, startHookCommands, startPayload, tasksNotices,
+  LIVE_LAST_STEP, latencyVerdict, logControlProblems, memberProblem, partialOf, recordedOf, showHistoryProblem, withdrawnThenReopenedProblem,
 } from './board-live';
 import { SET_REOPENS } from '@shared/task-board/model';
 
@@ -91,9 +92,15 @@ describe('the run’s variables', () => {
     expect(() => runKind({ MAWS_LIVE: '', BOARD_LIVE_DRY: '' })).toThrow(/neither is set/);
   });
 
-  it('reads a run that stops before the last step as partial', () => {
-    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LAST_STEP - 1) }, deps()).partial).toBe(true);
-    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LAST_STEP) }, deps()).partial).toBe(false);
+  it('reads a run that stops before its kind’s last step as partial: a live run’s is 11, B6’s steps being the dry run’s alone', () => {
+    expect(LIVE_LAST_STEP).toBe(11);
+    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LAST_STEP - 1), BOARD_LIVE_DRY: '1' }, deps()).partial).toBe(true);
+    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LAST_STEP), BOARD_LIVE_DRY: '1' }, deps()).partial).toBe(false);
+    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LIVE_LAST_STEP - 1) }, deps()).partial).toBe(true);
+    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LIVE_LAST_STEP) }, deps()).partial, 'the full live run').toBe(false);
+    expect(boardLiveConfig({}, deps()).partial).toBe(false);
+    expect(partialOf(8, false, { live: 8, dry: 14 })).toBe(false);
+    expect(partialOf(8, true, { live: 8, dry: 14 })).toBe(true);
   });
 
   it('reads a model variable that names no credential as no route of its own: the relay', () => {
@@ -692,5 +699,68 @@ describe('B6’s steps: the installed reader’s set, the asker made a member by
     expect(reopenMadeProblems(before, { ...before, sendings: changed({ retold: '2026-12-01T00:00:00.000Z' }) })[0]).toMatch(/^t1\.1: what was sent for it moved/);
     expect(reopenMadeProblems(before, { ...before, sendings: changed({ text: 'another note', wake: true }) }), 'only the sending record is held, not the note').toEqual([]);
     expect(reopenMadeProblems(before, { ...before, log: [joined, notice, { ...notice, seq: 7 }] })).toEqual(['the log holds a tasks notice it did not hold: m/1#7']);
+  });
+});
+
+describe('B6’s steps, held to what they claim: the stopped member, the log reader calibrated, the two seconds judged, the history in order', () => {
+  it('reads strictly where a dropped line would hide an event: a line that does not parse is an error naming it', () => {
+    expect(jsonLines('{"a":1}\n\n{"b":2}\n', { strict: true })).toEqual([{ a: 1 }, { b: 2 }]);
+    expect(() => jsonLines('{"a":1}\nnot json\n', { strict: true })).toThrow(/line 2 .*does not parse: not json/);
+    expect(jsonLines('{"a":1}\nnot json\n'), 'the transcripts’ reader still leaves a broken line out').toEqual([{ a: 1 }]);
+  });
+
+  it('reads the writer and seq `sminos say` recorded, a writer holding a colon or a slash included', () => {
+    expect(recordedOf('recorded host.local/human:1 in work\n')).toEqual({ writer: 'host.local/human', seq: 1 });
+    expect(recordedOf('recorded a:b/human:12 in work\n')).toEqual({ writer: 'a:b/human', seq: 12 });
+    expect(recordedOf('nothing recorded\n')).toBeNull();
+  });
+
+  it('holds the log reader to the rig’s own message: absent from the baseline, present after by writer and seq, its text whole', () => {
+    const control = { writer: 'm/human', seq: 4, text: 'the rig’s own line' };
+    const said: LogEvent = { writer: 'm/human', seq: 4, kind: 'human', text: control.text };
+    const other: LogEvent = { writer: 'm/s1', seq: 2, kind: 'say', text: 'x' };
+    expect(logControlProblems([other], [other, said], control)).toEqual([]);
+    expect(logControlProblems([other], [other], control)).toEqual(['the log reader did not see the rig’s own message m/human#4: what it reads proves nothing about a notice']);
+    expect(logControlProblems([], [], control)).toHaveLength(1);
+    expect(logControlProblems([said], [said], control)).toEqual(['the baseline already held the rig’s own message m/human#4, written after it was read']);
+    expect(logControlProblems([], [{ ...said, text: 'another' }], control)).toEqual(['m/human#4 reads “another”, not the rig’s own message']);
+  });
+
+  it('finds the asker a stopped member, or says what it is', () => {
+    const sid = '5eed0000-0000-4000-8000-0000000000b6';
+    expect(memberProblem([{ session: sid, state: 'stopped' }], sid)).toBeNull();
+    expect(memberProblem([{ session: 'other', state: 'stopped' }], sid)).toBe(`${sid} is no member of the scratch project`);
+    expect(memberProblem([{ session: sid, state: 'idle' }], sid)).toBe(`${sid} is a member but idle, not stopped: a human’s act on its tasks would not wait for its next start`);
+  });
+
+  it('judges a measured time against the load-aware budget: the bound on a quiet machine, its loose ceiling on a loaded one', () => {
+    const quiet = { load: 0.5, cores: 8 };
+    const loaded = { load: 40, cores: 8 };
+    expect(latencyVerdict('under Open', 1_200, 2_000, quiet, 0, {})).toEqual({ ms: 1_200, ceiling: 2_000, loosened: null, problem: null });
+    expect(latencyVerdict('under Open', 2_400, 2_000, quiet, 0, {}).problem).toBe('under Open: 2400 ms, past 2000 ms');
+    const late = latencyVerdict('under Open', 2_400, 2_000, loaded, 0, {});
+    expect(late.problem, 'within the loaded ceiling').toBeNull();
+    expect(late.ceiling).toBe(10_000);
+    expect(late.loosened).toMatch(/^under Open: 2400 ms against 2000 ms, held to 10000 ms at load 40/);
+  });
+
+  it('holds a reopened withdrawal’s history to both events, in order, the withdrawal’s reason kept', () => {
+    const want = { reason: 'not needed now', reopened: 'reopened it' };
+    const withdrawn = { kind: 'withdrawn', text: 'Withdrawn: not needed now' };
+    const reopened = { kind: 'person', text: 'You reopened it' };
+    expect(withdrawnThenReopenedProblem([{ kind: 'person', text: 'a note' }, withdrawn, reopened], want)).toBeNull();
+    expect(withdrawnThenReopenedProblem([reopened], want), 'the reopen alone').toBe('the history ends person, not withdrawn then the reopen');
+    expect(withdrawnThenReopenedProblem([reopened, withdrawn], want)).toBe('the history ends person, withdrawn, not withdrawn then the reopen');
+    expect(withdrawnThenReopenedProblem([{ ...withdrawn, text: 'Withdrawn' }, reopened], want)).toBe('the withdrawal does not keep its reason, “not needed now”');
+    expect(withdrawnThenReopenedProblem([withdrawn, { ...reopened, text: 'a comment' }], want)).toBe('the last event is not the reopen');
+  });
+
+  it('holds `sminos task show`’s text to a withdrawn line, its reason, then a reopened line', () => {
+    const text = 't3 optional "Order a proof"\n  withdrawn  2026-12-02 08:00  not needed now\n  reopened  2026-12-02 08:05\n';
+    expect(showHistoryProblem(text, 'not needed now')).toBeNull();
+    expect(showHistoryProblem('t3\n  reopened  2026-12-02 08:05\n', 'not needed now')).toBe('no withdrawn line');
+    expect(showHistoryProblem('t3\n  withdrawn  x  not needed now\n', 'not needed now')).toBe('no reopened line');
+    expect(showHistoryProblem('t3\n  reopened  y\n  withdrawn  x  not needed now\n', 'not needed now')).toBe('the withdrawn line is not before the reopened one');
+    expect(showHistoryProblem('t3\n  withdrawn  x\n  reopened  y\n', 'not needed now')).toBe('the withdrawn line does not keep its reason, “not needed now”');
   });
 });
