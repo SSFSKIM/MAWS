@@ -1093,10 +1093,19 @@ def answer(r, sid, handle, pick):
         return None, {"exit": p.returncode, "err": (p.stdout + p.stderr).strip()[-300:]}
 
 
+RIG_KEYS = iter(range(1, 1 << 30))
+
+
+def rig_key():
+    """A line's key of the rig's own, known before the put: a counter, unique in a pass (a random hex string here
+    reads to the repository's secret scan as a credential)."""
+    return "rig-line-%d" % next(RIG_KEYS)
+
+
 def put(r, sid, qid, pick, *extra, wait=True):
     """A line put through the door under an address with a key of the rig's own, known before the put: its exit
     and what the door printed."""
-    key = "rig-%012x" % random.randrange(16 ** 12)
+    key = rig_key()
     line = {"v": 1, "key": key, "kind": "answer", "id": qid, "revision": 1, "picks": [pick], "by": "cli"}
     args = ["sheet", "put", "--session", sid] + ([] if wait else ["--no-wait"]) + list(extra)
     p = sminos(r, *args, stdin=json.dumps(line) + "\n")
@@ -1391,7 +1400,7 @@ def sheet_parked(r):
     r.start()
     asked(r, Q1)
     x = r.x
-    key = "rig-%012x" % random.randrange(16 ** 12)
+    key = rig_key()
     w = Watch(r, x, [key]).start()
     line = {"v": 1, "key": key, "kind": "answer", "id": "q1", "revision": 1, "picks": ["Alpha"], "by": "cli"}
     out = {}
