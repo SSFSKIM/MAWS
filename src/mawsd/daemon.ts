@@ -148,6 +148,7 @@ import { createArtifactsEndpoint, loadEndpointChunk } from './artifacts-endpoint
 import { ENDPOINT_CHANNEL_BASE, ENDPOINT_STOP_MS, loadEndpointModule, NO_ENDPOINT_MODULE, spineChannel, type CheckoutSource, type DaemonServices, type EndpointExtras, type EndpointModule } from './endpoint-seam';
 import { spineProjects } from './projects-seam'; // the project registry
 import { sheetSeam, sheetWaitingSeam } from './sheet-seam'; // the question sheet's C6.1; C6.3: what waits, and the watch outside the spine
+import { remoteRegistrationName, sheetReachSink } from './sheet-reach'; // the question sheet's C6.4: the cards registration's file
 import { createServicesFront, ENDPOINT_EVENTS, spineTakes } from './front';
 import { tellEngineHandover } from './engine-handover-event'; // P5 O16 M3c fix wave 2
 import { runE2eBrowserView, runE2eRender, runE2eSeam } from './e2e-seam'; // M5b fix round 2; P5 O5 M4
@@ -384,23 +385,32 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // The question sheet's C6.3 (sheet-seam.ts, sheet-watch.ts): the sheet service's holdings for the count, and the watch of
   // the records while the spine is released, which loads it as an event that wakes no engine host. The sminos home is the
   // page server's rule: the daemon's environment, and unless it names SMINOS_HOME, the one capture of the login shell's.
+  // C6.4: found once, at the first that asks (the watch's start, or the cards registration's first write), and shared.
+  let sheetHomeFound: Promise<string | null> | null = null;
+  const sheetHome = (): Promise<string | null> =>
+    (sheetHomeFound ??= (async () => {
+      try {
+        return sminosHome(env, env.SMINOS_HOME ? null : await captureShellEnvironment());
+      } catch (error) {
+        log(`[sheet] no sminos home for the sheet watch or the cards registration (${error instanceof Error ? error.message : String(error)})`);
+        return null;
+      }
+    })());
   const sheetWaiting = sheetWaitingSeam({
     root: () => spine.root(),
     watch: {
-      home: async () => {
-        try {
-          return sminosHome(env, env.SMINOS_HOME ? null : await captureShellEnvironment());
-        } catch (error) {
-          log(`[sheet watch] no sminos home to watch (${error instanceof Error ? error.message : String(error)})`);
-          return null;
-        }
-      },
+      home: sheetHome,
       loaded: () => spine.state() === 'loaded' || spine.state() === 'loading',
       load: () => void spine.ensure('event').catch((error: unknown) => log(`[sheet watch] the spine did not load: ${error instanceof Error ? error.message : String(error)}`)),
       log,
     },
   });
-  const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting };
+  // The question sheet's C6.4 (sheet-reach.ts): the cards registration, which the endpoint judges and this writes, named
+  // after the page registration whether or not the page is served
+  const sameDirectory = (a: string, b: string) => realpathOr(a) === realpathOr(b);
+  const defaultProfile = sameDirectory(profileDir, defaultProfileDir(platform, env, homedir()));
+  const sheetReach = sheetReachSink({ home: sheetHome, name: remoteRegistrationName(defaultProfile, profileDir), pid: process.pid, now: () => Date.now(), log: (line) => log(`[sheet reach] ${line}`) });
+  const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach };
   const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, extras, deferredLoadRefused) : typeof options.endpoint === 'function' ? options.endpoint(extras) : options.endpoint;
   // The machine's enrollment, the endpoint's in process (D16, D38): machine.identity's project and the spine's org projects
   const enrollment = () => machineEnrollment(() => endpoint?.enrollment() ?? null);
@@ -443,12 +453,11 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   });
 
   // --- the sheet's local page (the question sheet's C4; sheet-page/serve.ts): started after the start, in the background --
-  const sameDirectory = (a: string, b: string) => realpathOr(a) === realpathOr(b);
   const sheetPage = createSheetPage({
     kind,
     profileDir,
     dir,
-    defaultProfile: sameDirectory(profileDir, defaultProfileDir(platform, env, homedir())),
+    defaultProfile,
     env,
     shell: () => captureShellEnvironment(), // one capture, kept (the default cache), and only once the page is going to serve
     bundleDir: join(dirname(entryOnDisk), '..', 'sheet-page'), // the real path, so a release flipped under it is never half-served
@@ -530,7 +539,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       projectsSource.spineState(state); // the project registry: the loaded index's declared rows, read by the endpoint
       sheetPage.spineState(state); // the question sheet's C4 (T15)
       sheetWaiting.spineState(state); // the question sheet's C6.3: the loaded service's inventories, for the count
+      sheetReach.spineState(state); // the question sheet's C6.4: no cards registration while yielded to an older app (R6)
     },
+    onYield: (yielding) => sheetReach.yielding(yielding), // C6.4: withdrawn from the yield's first moment, not only at `yielded`
     log,
     // a provisional yield waits as long as a hello may wait for its upstream (the relay's hold)
     timing: { ...(options.helloHoldMs !== undefined && { provisionalYieldMs: options.helloHoldMs }), ...options.spine?.timing },

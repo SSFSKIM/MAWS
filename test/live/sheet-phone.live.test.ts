@@ -11,9 +11,9 @@
 // built web app (apps/desk-web/dist, wrangler.jsonc's assets) and carries the phone's channel over its relay. The phone
 // is Playwright's Chromium at a phone's viewport with a CDP virtual authenticator, signed in through the stand-in for
 // Access as the org's admin and paired as a `web-cards` device through the Device panel, the Mac's approval made here as
-// `deployment admin pair` makes it. The hub's pushes are read as the admin's phone decrypts them (a stand-in push
-// subscription). The MAWS-run session is launched by the daemon's own engine host through machine.sock (`session.spawn`,
-// as a New chat), its engine the terminal's `claude` behind a wrapper in the scratch home that loads the checkout's
+// `deployment admin pair` makes it (the org, the enrolment and the phone are test/live/support/cards-phone.ts, shared with
+// C6.4's rig). The hub's pushes are read as the admin's phone decrypts them (a stand-in push subscription). The MAWS-run
+// session is launched by the daemon's own engine host through machine.sock (`session.spawn`, as a New chat), its engine the terminal's `claude` behind a wrapper in the scratch home that loads the checkout's
 // plugin and the model gateway, its question tool the engine's so it takes the sheet (C5's sheet launch).
 //
 // It spends model calls (short turns of a small model, through the gateway on the Mac's loopback), so it runs by hand,
@@ -33,28 +33,26 @@
 // engine's whole process tree and group (test/live/support/process-tree.ts), and step 10 asserts that nothing runs under
 // the scratch root after it.
 import { randomUUID } from 'node:crypto';
-import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
-import { loadavg, tmpdir, userInfo } from 'node:os';
-import { join, sep } from 'node:path';
-import { chromium, type Browser, type BrowserContext, type CDPSession, type Locator, type Page } from '@playwright/test';
-import { base64urlEncode, encodePairingCode, endorseDevice, generateSigningKey, judgeEntry, keyId, type Device, type SignedOrgState } from 'org-protocol';
-import { encodeEnrollmentCodeV2, PENDING_DEVICES_PATH, type EnrollmentIssued, type EnrollmentKey, type PendingDevice } from 'desk-hub/protocol';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { loadavg, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 import { describe, expect, it } from 'vitest';
 import { daemonPaths } from '@shared/daemon/files';
 import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set';
 import {
-  Daemon, envelopes, idle, inboxLines, liveConfig, MAWSD, messagesAfter, presences, quote, recordDir, recordState, removeScratch, ROOT, settle, sheetCalls, spendOf, Terminals, transcriptRows, until,
+  Daemon, envelopes, idle, inboxLines, liveConfig, messagesAfter, presences, quote, recordDir, recordState, removeScratch, ROOT, settle, sheetCalls, spendOf, Terminals, transcriptRows, until,
   writeScratch, type LiveConfig, type Scratch,
 } from '../../apps/sheet-page/e2e/live';
-import { decrypt, userAgent, type UserAgent } from '../../apps/desk-hub/test/support/push';
-import { ADMIN, ORG, startMiniflareHub } from '../endpoint/miniflare-hub';
-import { genesis, newDevice, successor, type TestDevice } from '../endpoint/org-fixtures';
 import { FakeSminos } from '../endpoint/rl10/fake-sminos';
 import { reachMachine, type MachineLink } from '../../src/mawsd/machine-client';
 import { readLock } from '../../src/engine-host/supervisor-files';
 import { helloFrame, projectFrames, restatedFrame } from '../support/sminos-frames';
+import {
+  ACK_MS, actAfter as actOn, assertScratch, cardIds, cardOf, enrolMachine, FAKE_TAILNET, footOf, freePort, INSTRUMENT, median, pairPhone, Phone, PHONE, round, SHEET_DONE_MS, sheetOf, sleep, startOrg, visible,
+  type Credential,
+} from './support/cards-phone';
 import { endTrees, processesUnder } from './support/process-tree';
 
 const TURN_MS = 300_000; // one model turn under a loaded machine
@@ -68,92 +66,7 @@ const ANSWER = 'Keep the North Quay stop, answered from the phone.';
 const QUEUED = 'Start with route R1, queued from the phone.';
 const RUN_ANSWER = 'Use the summer timetable, answered from the phone.';
 const RUN_QUEUED = 'Print Sundays too, queued from the phone while stopped.';
-const ACK_MS = 10_000; // desk-web's answers.ts
-const SHEET_DONE_MS = 40_000; // §Q6's SHEET_DONE_MS
 const SHEET_WATCH_POLL_MS = 60_000; // src/mawsd/sheet-watch.ts
-const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3, colorScheme: 'light' } as const;
-
-// What the page itself saw, kept in the page by an init script: each call of the passkey (the gesture's moment) and
-// every message the page parsed that the rig times or counts (the channel's `ack`, `done`, a call's `result`, a query's
-// `queried`, the endpoint's `h2`), each with performance.now(). The channel's frames are sealed end to end, so the
-// page's own parse of them is where they are seen as they arrive; nothing of the app is changed.
-const INSTRUMENT = `(() => {
-  const marks = (window.__c63 = { gestures: [], messages: [] });
-  const parse = JSON.parse;
-  JSON.parse = function (text, reviver) {
-    const value = parse.call(this, text, reviver);
-    try {
-      if (value && typeof value === 'object' && !Array.isArray(value) && typeof value.t === 'string' && ['ack', 'done', 'result', 'queried', 'h2'].includes(value.t)) {
-        const results = value.t === 'done' && value.outcome && value.outcome.result && Array.isArray(value.outcome.result.results) ? value.outcome.result.results.map((r) => ({ key: r.key, state: r.state })) : undefined;
-        marks.messages.push({ t: value.t, at: performance.now(), opId: value.opId ?? null, id: value.id ?? null, state: value.state ?? null, reason: value.reason ?? null,
-          outcome: value.t === 'done' && value.outcome ? { state: value.outcome.state ?? null, ok: value.outcome.result ? value.outcome.result.ok ?? null : null, results } : undefined,
-          kind: value.t === 'result' && value.output && typeof value.output === 'object' ? value.output.kind ?? null : undefined,
-          capabilities: value.t === 'h2' && Array.isArray(value.capabilities) ? value.capabilities : undefined });
-      }
-    } catch {}
-    return value;
-  };
-  if (navigator.credentials && navigator.credentials.get) {
-    const get = navigator.credentials.get.bind(navigator.credentials);
-    navigator.credentials.get = (options) => { marks.gestures.push(performance.now()); return get(options); };
-  }
-})();`;
-type Mark = { t: string; at: number; opId: string | null; id: string | null; state: string | null; reason: string | null; outcome?: { state: string | null; ok: boolean | null; results?: { key: string; state: string }[] }; kind?: string | null; capabilities?: string[] };
-type Marks = { gestures: number[]; messages: Mark[] };
-
-const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
-const round = (ms: number) => Number(ms.toFixed(1));
-const sleep = (ms: number) => new Promise((wake) => setTimeout(wake, ms));
-
-function freePort(): Promise<number> {
-  return new Promise((done, fail) => {
-    const server = createServer();
-    server.once('error', fail);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address() as AddressInfo;
-      server.close(() => done(port));
-    });
-  });
-}
-
-// The daemon's preload: its interface table is one tailnet-shaped address, which it listens on through loopback (C6.1's)
-const TAILNET = '100.101.102.110';
-const FAKE_TAILNET = `const os = require('node:os');
-const net = require('node:net');
-const FAKE = ${JSON.stringify(TAILNET)};
-os.networkInterfaces = () => ({ utun99: [{ address: FAKE, netmask: '255.255.255.255', family: 'IPv4', mac: '00:00:00:00:00:00', internal: false, cidr: FAKE + '/32' }] });
-const listen = net.Server.prototype.listen;
-net.Server.prototype.listen = function (...args) {
-  if (args[0] && typeof args[0] === 'object' && args[0].host === FAKE) args[0] = { ...args[0], host: '127.0.0.1' };
-  return listen.apply(this, args);
-};
-`;
-
-/** Every directory the run touches lies under /tmp and outside the account's home, or the run does not start. */
-function assertScratch(paths: Record<string, string>): void {
-  const home = realpathSync(userInfo().homedir);
-  for (const [name, path] of Object.entries(paths)) {
-    const real = existsSync(path) ? realpathSync(path) : path;
-    if (!/^\/(private\/)?tmp\//.test(real) || real === home || real.startsWith(home + sep)) throw new Error(`the run refuses ${name} at ${real}: every home it touches is under /tmp, outside the account's home`);
-  }
-}
-
-/** The scratch profile's `mawsd` command under the daemon's own environment, `input` on its standard input (C6.1's). */
-function cliWithInput(daemon: Daemon, args: string[], input: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
-  return new Promise((done) => {
-    const child = spawn(process.execPath, [MAWSD, ...args], { env: daemon.env(), stdio: ['pipe', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => void (stdout += chunk.toString()));
-    child.stderr.on('data', (chunk: Buffer) => void (stderr += chunk.toString()));
-    const timer = setTimeout(() => child.kill('SIGKILL'), 90_000);
-    child.once('exit', (status) => {
-      clearTimeout(timer);
-      done({ status, stdout, stderr });
-    });
-    child.stdin.end(input);
-  });
-}
 
 /**
  * The MAWS-run session's engine, where the daemon's engine host looks for the installed one (the scratch home's
@@ -194,61 +107,6 @@ exec "$engine" --plugin-dir ${quote(s.plugin!)} "$@"
   doc.projects[s.work] = { ...doc.projects[s.work], hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true };
   writeFileSync(claudeJson, JSON.stringify(doc));
 }
-
-// ---- the phone ---------------------------------------------------------------------------------------------------------
-/** A credential as the virtual authenticator exports it (CDP's WebAuthn.Credential), carried whole to the next page. */
-type Credential = { signCount: number };
-
-/** One page of the phone's browser, its virtual authenticator holding the phone's passkey (carried across pages). */
-class Phone {
-  private constructor(
-    readonly page: Page,
-    private readonly cdp: CDPSession,
-    private readonly authenticator: string,
-  ) {}
-
-  static async open(context: BrowserContext, credentials: readonly Credential[] = []): Promise<Phone> {
-    const page = await context.newPage();
-    const cdp = await context.newCDPSession(page);
-    await cdp.send('WebAuthn.enable');
-    const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
-      options: { protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
-    });
-    for (const credential of credentials) await cdp.send('WebAuthn.addCredential', { authenticatorId, credential: credential as never });
-    return new Phone(page, cdp, authenticatorId);
-  }
-
-  async credentials(): Promise<Credential[]> {
-    return (await this.cdp.send('WebAuthn.getCredentials', { authenticatorId: this.authenticator })).credentials;
-  }
-
-  /** The passkey's gestures so far: the authenticator's signature counters, summed. */
-  async gestures(): Promise<number> {
-    return (await this.credentials()).reduce((n, c) => n + c.signCount, 0);
-  }
-
-  marks(): Promise<Marks> {
-    return this.page.evaluate(() => (globalThis as unknown as { __c63: Marks }).__c63);
-  }
-
-  /** The page closed (its channel with it), its passkey kept for the next page. */
-  async close(): Promise<Credential[]> {
-    const kept = await this.credentials();
-    await this.page.close();
-    return kept;
-  }
-}
-
-const sheetOf = (page: Page) => page.getByTestId('channel-sheet');
-const cardOf = (page: Page, id: string) => sheetOf(page).locator(`[data-sheet-question="${id}"]`);
-const footOf = (page: Page) => sheetOf(page).locator('[data-sheet-foot]');
-
-async function visible(locator: Locator, ms = 30_000): Promise<void> {
-  await locator.first().waitFor({ state: 'visible', timeout: ms });
-}
-
-/** The ids of the open cards the sheet draws, in its order. */
-const cardIds = (page: Page) => sheetOf(page).locator('[data-sheet-question]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-sheet-question')));
 
 describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet on the phone, live (C6.3 M7, B18)', () => {
   it('a paired phone reads, answers, dismisses and takes back a real terminal session’s and a MAWS-run session’s sheet; a quiet Mac pushes once', async () => {
@@ -310,29 +168,9 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet on the phone, live (C6
       // ---- 1. the hub serving the page, the daemon enrolled and listed, the phone paired; the board empty ---------------
       const preload = join(scratch.root, 'fake-tailnet.cjs');
       writeFileSync(preload, FAKE_TAILNET);
-      const { hub, stop: stopHub } = await startMiniflareHub();
-      rt.stopHub = stopHub;
-      // the phone's origin: WebAuthn takes `localhost` as a relying party, never an IP address, and the endpoint checks an
-      // assertion's origin against the hub its enrollment named, so the machine enrolls at the same origin
-      const url = hub.url.replace('127.0.0.1', 'localhost');
-      const admin = ((await (await hub.fetchAs(ADMIN, '/api/me')).json()) as { member: { id: string } }).member.id;
-      const a1: TestDevice = await newDevice('a1');
-      const chain: SignedOrgState[] = [];
-      const publish = async (state: SignedOrgState) => {
-        const response = await hub.fetchAs(ADMIN, '/api/org/state', { body: state });
-        if (response.status !== 201) throw new Error(`state: ${response.status} ${await response.text()}`);
-        chain.push(state);
-      };
-      await publish(await genesis(ORG, admin, a1, await generateSigningKey()));
-      // the admin's phone as the hub's pushes reach it: a stand-in push subscription, decrypted as the phone would
-      const pushUa: UserAgent = await userAgent(`https://push.test/c63-phone-${randomUUID()}`);
-      const subscribed = await hub.fetchAs(ADMIN, '/api/push/subscriptions', { method: 'PUT', body: { endpoint: pushUa.endpoint, keys: pushUa.keys } });
-      if (subscribed.status !== 200) throw new Error(`push subscription: ${subscribed.status}`);
-      const pushesFor = async (session: string): Promise<{ kind: string; machine: string; project: string }[]> => {
-        const out: { kind: string; machine: string; project: string; session: string }[] = [];
-        for (const push of hub.pushes) if (push.endpoint === pushUa.endpoint) out.push(JSON.parse(new TextDecoder().decode(await decrypt(pushUa, push.body))) as (typeof out)[number]);
-        return out.filter((notice) => notice.session === session);
-      };
+      const org = await startOrg('c63-phone');
+      rt.stopHub = org.stop;
+      const { hub, url, admin, pushesFor } = org;
       const project = randomUUID(); // sminos's project id, which the hub's project log takes
       const port = await freePort();
       let ref = '';
@@ -395,45 +233,15 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet on the phone, live (C6
         return performance.now() - t0;
       };
       /** The act the press made: the gesture, its `ack` and its `done`, from the page's marks after `since`. */
-      const actAfter = async (since: number): Promise<{ ackMs: number; doneMs: number; ack: Mark; done: Mark }> => {
-        const got = await until('the act’s gesture, ack and done', 90_000, async () => {
-          const marks = await phoneNow().marks();
-          const gesture = marks.gestures.find((at) => at >= since);
-          if (gesture === undefined) return null;
-          const ack = marks.messages.find((m) => m.t === 'ack' && m.at >= gesture);
-          const done = ack && marks.messages.find((m) => m.t === 'done' && m.opId === ack.opId && m.at >= gesture);
-          return ack && done ? { gesture, ack, done } : null;
-        });
-        expect(got.ack.state, `ack ${JSON.stringify(got.ack)}`).toBe('accepted');
-        return { ackMs: got.ack.at - got.gesture, doneMs: got.done.at - got.gesture, ack: got.ack, done: got.done };
-      };
+      const actAfter = (since: number) => actOn(phoneNow(), since);
       const now = async () => phoneNow().page.evaluate(() => performance.now());
       const keyOfLine = (session: string, match: (line: Record<string, unknown>) => boolean) => until('the line at the door', 60_000, () => inboxLines(scratch, session).find(match) ?? null);
 
       await step('1', 'enrolled-paired', async () => {
         await daemon.start(daemonEnv);
         roots.add(daemon.pid!);
-        const issued = (await (await hub.fetchAs(ADMIN, '/api/enrollments', { body: {} })).json()) as EnrollmentIssued;
-        const code = encodeEnrollmentCodeV2({ hub: url, token: issued.token, roots: [await keyId(a1.stepUp.pub)], recoveryPub: chain[0]!.state.root.recoveryPub, k: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
-        const enrolling = cliWithInput(daemon, ['enroll', '--name', MACHINE, '--wait', '60', '--json'], `${code}\n`);
-        const key = await until('the posted key', 60_000, async () => {
-          const response = await hub.fetchAs(ADMIN, `/api/enrollments/${issued.enrollment.id}/key`);
-          return response.status === 200 ? ((await response.json()) as EnrollmentKey) : (await response.body?.cancel(), null);
-        });
-        await publish(
-          await successor(chain.at(-1)!, [a1], (state) => {
-            state.machines.push({ name: MACHINE, ref: key.ref, pub: key.pub, owners: [admin] });
-            state.machineNames.push({ name: MACHINE, ref: key.ref });
-          }),
-        );
-        const enrolled = await enrolling;
-        expect(enrolled.status, `${enrolled.stdout}${enrolled.stderr}`).toBe(0);
-        ref = key.ref;
-        const endpoint = await until('the hub link connected', 60_000, async () => {
-          const ran = await daemon.cli('endpoint', 'status', '--json');
-          const status = ran.code === 0 ? (JSON.parse(ran.out) as { enrollment: string; hub: { connected: boolean } }) : null;
-          return status !== null && status.hub.connected ? status : null;
-        }, () => daemon.log().slice(-4_000));
+        const endpoint = await enrolMachine(org, daemon, MACHINE);
+        ref = endpoint.ref;
         await sminosOn();
         // the count's baseline (V19): taken at the first start of a build that counts, before any question is asked
         const counted = join(endpointDir, 'sheet-counted.json');
@@ -448,34 +256,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet on the phone, live (C6
         rt.context = await rt.browser.newContext({ ...PHONE });
         await rt.context.addInitScript(INSTRUMENT);
         const p = (await reopen()).page;
-        await p.goto(`${url}/standin/login?email=${encodeURIComponent(ADMIN)}&redirect=${encodeURIComponent('/cards')}`);
-        const k = crypto.getRandomValues(new Uint8Array(16));
-        const headState = chain.at(-1)!.state;
-        const pairingCode = encodePairingCode({ hub: url, org: ORG, member: admin, roots: headState.root.keys, recoveryPub: headState.root.recoveryPub, k: base64urlEncode(k) });
-        const menu = p.getByTestId('menu');
-        await visible(p.getByTestId('cards-list'), 30_000);
-        if ((await menu.count()) > 0 && (await menu.isVisible())) {
-          await menu.click();
-          await p.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: 'Device', exact: true }).click();
-        } else await p.getByRole('button', { name: 'Device', exact: true }).click();
-        const panel = p.getByRole('dialog', { name: 'Device' });
-        await panel.getByLabel('Pairing code').fill(pairingCode);
-        await panel.getByRole('button', { name: 'Pair this device' }).click();
-        await until('the pairing waiting for approval', 30_000, async () => /waiting for approval/i.test((await panel.getByTestId('device-state').textContent()) ?? ''));
-        // the Mac's approval, as `deployment admin pair` gives it: the one pending entry answering the code's secret,
-        // judged, endorsed by the admin's Mac and signed into a successor
-        const { pending } = (await (await hub.fetchAs(ADMIN, PENDING_DEVICES_PATH)).json()) as { pending: PendingDevice[] };
-        const listed = new Set(chain.at(-1)!.state.members.flatMap((m) => m.devices.map((d) => d.id)));
-        const answering: Device[] = [];
-        for (const entry of pending) {
-          const judged = await judgeEntry(entry, { org: ORG, member: admin, k, class: 'web-cards', listed });
-          if (judged.ok) answering.push(judged.device);
-        }
-        expect(answering, 'one entry answers the pairing code').toHaveLength(1);
-        const endorsement = await endorseDevice(ORG, admin, answering[0]!, a1.stepUp.privateKey, a1.stepUp.pub);
-        await publish(await successor(chain.at(-1)!, [a1], (state) => void state.members.find((m) => m.id === admin)!.devices.push({ ...answering[0]!, endorsement })));
-        await until('the device listed', 30_000, async () => /Listed, version \d+/.test((await panel.getByTestId('device-state').textContent()) ?? ''));
-        await p.keyboard.press('Escape');
+        const device = await pairPhone(org, p);
         // the board: the machine online, nothing waiting
         await p.goto(`${url}/cards`);
         const machine = p.locator(`[data-cards-machine="${ref}"]`);
@@ -484,7 +265,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('the sheet on the phone, live (C6
         expect(await machine.locator('[data-cards-session]').count(), 'the board lists no session').toBe(0);
         expect(await machine.textContent(), 'and says nothing waits').toContain('Nothing waiting');
         await p.screenshot({ path: join(config.out, '1-board-empty.png') });
-        return { endpoint: { enrollment: endpoint.enrollment, connected: endpoint.hub.connected }, ref, baseline: { sheets: Object.keys(baseline.sheets ?? {}).length }, device: answering[0]!.class, gestures: await phoneNow().gestures() };
+        return { endpoint: { enrollment: endpoint.enrollment, connected: endpoint.connected }, ref, baseline: { sheets: Object.keys(baseline.sheets ?? {}).length }, device, gestures: await phoneNow().gestures() };
       });
 
       // ---- the terminal session: steps 2 to 9 -------------------------------------------------------------------------

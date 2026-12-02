@@ -72,23 +72,33 @@ function historyReadsAt(machine: MachineRef): number | null {
 /** Whether a history read of a session on `machine` goes now: settled, past the backstop, or not up. */
 export const historyReadsNow = (machine: MachineRef): boolean => historyReadsAt(machine) === null;
 
-/** Settles once a history read of a session on `machine` may go: at the settled word, the backstop or a roster change. */
-export function whenHistoryReads(machine: MachineRef): Promise<void> {
-  if (historyReadsNow(machine)) return Promise.resolve();
+/**
+ * Settles once a history read of a session on `machine` may go: at the settled word, the backstop or a roster change; or
+ * once `signal` aborts (board 952: the read's subscription ended), its caller to ask nothing then.
+ */
+export function whenHistoryReads(machine: MachineRef, signal?: AbortSignal | null): Promise<void> {
+  if (historyReadsNow(machine) || signal?.aborted === true) return Promise.resolve();
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     const offs: Array<() => void> = [];
+    const done = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      offs.splice(0).forEach((off) => off());
+      resolve();
+    };
     const check = () => {
       if (timer !== null) clearTimeout(timer);
       timer = null;
       const at = historyReadsAt(machine);
-      if (at === null) {
-        offs.forEach((off) => off());
-        return resolve();
-      }
+      if (at === null) return done();
       timer = setTimeout(check, at - Date.now());
     };
     offs.push(useRemoteLaneB.subscribe(check), useMachines.subscribe(check));
+    if (signal) {
+      signal.addEventListener('abort', done);
+      offs.push(() => signal.removeEventListener('abort', done));
+    }
     check();
   });
 }
