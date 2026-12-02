@@ -64,6 +64,8 @@ export interface SshAddScene {
    * reads its `enroll` again at each start; the rest only at launch): for the words rig, whose one launch takes many.
    */
   stage(host: FakeHost, enroll?: SceneEnroll | null): void;
+  /** Answers an approval the scenario holds (`hold`) as a cancelled confirmation, so its run can end. */
+  releaseApproval(): void;
   close(): Promise<void>;
 }
 
@@ -145,6 +147,7 @@ export async function makeSshAddScene(dir: string, options: { host: FakeHost; or
         .split('\n')
         .filter((line) => line !== '')
         .map((line) => JSON.parse(line) as LogEntry),
+    releaseApproval: () => writeFileSync(join(dir, 'release-approval'), ''),
     stage(host, enroll) {
       writeHost(host);
       if (enroll !== undefined) writeScene(enroll);
@@ -205,4 +208,31 @@ export function sceneOrg(options: { local: string; admin?: boolean; buildBox?: b
     delegations: { creating: false, rev: 0 },
   };
   return { status, view };
+}
+
+/**
+ * The registry fixture (`MAWS_E2E_REGISTRY`, src/main/org/registry-fixture.ts) of a member who may not enroll, with gpu-1
+ * up over RL2 so the machine chip shows for them, written to `<dir>/registry.json`: its path. The member's Add machine…
+ * is greyed with its reason (Acceptance 13); under the Org page fixture no machine is up, and the chip would not show.
+ */
+export function memberRegistry(dir: string, local: string): string {
+  const { status, view } = sceneOrg({ local, admin: false });
+  const since = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  const file = join(dir, 'registry.json');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    file,
+    JSON.stringify({
+      status,
+      view,
+      rows: { machines: [GPU_1_REF], rows: [], complete: true, pending: [], members: view.members.map(({ id, email, name }) => ({ id, email, name })), member: view.members[0]!.id },
+      machines: [
+        { ref: local, name: 'this-mac', local: true, state: 'up', since, generation: 0 },
+        { ref: GPU_1_REF, name: 'gpu-1', local: false, state: 'up', since, generation: 1, carrier: 'direct' },
+      ],
+      projects: { projects: [], keys: {}, moved: {}, removals: [], seen: {} },
+      log: join(dir, 'registry-acts.log'),
+    }),
+  );
+  return file;
 }

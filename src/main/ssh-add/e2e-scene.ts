@@ -14,15 +14,16 @@
 // - a scripted enrollment port in place of the org session's: it reads the fixture's own `enrolling` for `running()` and
 //   for the owner, so the Org page and the run see one enrollment; its head is the fixture's view, which a machine
 //   approved here joins; its approvals answer as the scenario lists them (`ok` by default, `cancelled`, `hold`, or a
-//   refusal, `kept: false` or not), and `slot` is what a refusal that kept the state leaves in the signer's slot. The
+//   refusal, `kept: false` or not; a `hold` stays open until a file `release-approval` appears beside the scenario,
+//   then answers as a cancelled confirmation), and `slot` is what a refusal that kept the state leaves in the signer's slot. The
 //   file's `enroll` is read again at each start, so one launch can take scenes that need different enrollments (the
 //   words rig's); the rest of the file is read once, at launch;
 // - `machines`: the machines up over RL2 and the build each one's handshake named, for the Update mawsd mark; a machine
 //   an update finished on comes back with this scene's build, as a real one reconnects after its mawsd restarts.
 //
 // Only a harness build's main contains this module's call (app.ts's guard on `__MAWS_HARNESS_BUILD__`).
-import { readFileSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
 import * as z from 'zod';
 import { MachineRefSchema, type MachineRef } from '@shared/machine/ref';
 import type { EnrollCancelResult, EnrollStartResult, OrgEnrollingStatus, SignResult } from '@shared/ipc/schema/org';
@@ -79,12 +80,21 @@ export function readSshAddScene(env: Record<string, string | undefined>, package
   const fixture = readOrgPageFixture(env, packaged);
   if (fixture === null) throw new Error(`${SSH_ADD_SCENE_ENV} needs the Org page fixture (MAWS_E2E_ORG_PAGE) beside it`);
   const reread = (): Scene['enroll'] => SceneSchema.parse(JSON.parse(readFileSync(path, 'utf8'))).enroll;
-  return sceneOf(parsed.data, fixture, reread);
+  const release = join(dirname(path), RELEASE_FILE);
+  const released = () => {
+    if (!existsSync(release)) return false;
+    rmSync(release, { force: true });
+    return true;
+  };
+  return sceneOf(parsed.data, fixture, reread, released);
 }
 
 type Fixture = NonNullable<ReturnType<typeof readOrgPageFixture>>;
 
-export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enroll'] = () => scene.enroll): SshAddScene {
+/** The file whose appearance beside the scenario answers a held approval (the words rig's, after its capture). */
+export const RELEASE_FILE = 'release-approval';
+
+export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enroll'] = () => scene.enroll, released: () => boolean = () => false): SshAddScene {
   const status = fixture.status.state === 'registered' ? fixture.status : null;
   const view = fixture.view;
   const listed = new Map<string, { name: string; keyId: string; certified: boolean }>((view?.machines ?? []).map((m) => [m.ref, { name: m.name, keyId: m.keyId, certified: m.certified }]));
@@ -146,7 +156,14 @@ export function sceneOf(scene: Scene, fixture: Fixture, reread: () => Scene['enr
       const candidate = enrolling?.generation === generation ? enrolling.candidate : null;
       if (candidate === null) return { ok: false, reason: 'stale', kept: false };
       const answer = approvals.shift() ?? 'ok';
-      if (answer === 'hold') return new Promise<never>(() => {});
+      if (answer === 'hold')
+        return new Promise<SignResult>((resolve) => {
+          const poll = setInterval(() => {
+            if (!released()) return;
+            clearInterval(poll);
+            resolve({ ok: false, reason: 'cancelled', kept: false });
+          }, 200);
+        });
       if (answer === 'cancelled') return { ok: false, reason: 'cancelled', kept: false };
       if (answer !== 'ok') {
         if (answer.kept === undefined) slot = { ref: candidate.ref, keyId: candidate.keyId };

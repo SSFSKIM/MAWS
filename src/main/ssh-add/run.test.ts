@@ -57,7 +57,7 @@ describe('§11: the run, step by step', () => {
   it('connecting → checking → ready; Install → installing → enrolling → approving → done, with one confirmation and one Touch ID', async () => {
     const h = await world({ machine: { claude: false } });
     const run = await ready(h);
-    expect(h.status()).toMatchObject({ step: 'ready', host: 'build-box', purpose: 'add', ready: { platform: 'linux', installs: true, name: 'build-box', nameLocked: false, claude: false } });
+    expect(h.status()).toMatchObject({ step: 'ready', host: 'build-box', purpose: 'add', target: { alias: 'build-box' }, ready: { platform: 'linux', installs: true, name: 'build-box', nameLocked: false, claude: false } });
     expect(h.status().steps.map((s) => s.id)).toEqual(['connecting', 'checking', 'installing', 'enrolling', 'approving', 'done']);
     expect(h.installs).toBe(0); // nothing is copied before the press (A9)
     expect(h.dialogs).toBe(0);
@@ -109,6 +109,7 @@ describe('§11: the run, step by step', () => {
       g.run.answer({ run: s.ok ? s.run : 0, prompt: g.status().prompt!.id, answer: null });
       await g.until(() => step(g) === 'failed', 'the failure');
       expect(g.status().failure).toMatchObject({ reason, step: 'connecting', left: null, ...(origin === undefined ? {} : { values: { origin } }) });
+      expect(g.status().failure!.technical, 'Acceptance 14: never empty').not.toBe('');
     }
   });
 
@@ -142,7 +143,7 @@ describe('§11: the run, step by step', () => {
     await pressed(h, run);
     await h.until(() => h.installs === 1, 'the install');
     await h.run.cancel({ run });
-    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'install-stopped', step: 'installing', left: null } });
+    expect(h.status()).toMatchObject({ step: 'failed', failure: { reason: 'install-stopped', step: 'installing', technical: 'install-stopped · installing', left: null } });
     expect(h.opens[0]!.closed).toBe(true);
     await h.run.cancel({ run });
     expect(h.run.status()).toBeNull();
@@ -226,7 +227,7 @@ describe('before SSH (§11): may this Mac enroll, asked before anything connects
     const started = await h.run.start({ target: { typed: 'dev@192.0.2.7:2222' }, purpose: 'add' }, WINDOW);
     expect(started.ok).toBe(true);
     await h.until(() => step(h) === 'ready', 'the name step');
-    expect(h.status()).toMatchObject({ host: 'dev@192.0.2.7:2222', ready: { name: '' } });
+    expect(h.status()).toMatchObject({ host: 'dev@192.0.2.7:2222', target: { typed: 'dev@192.0.2.7:2222' }, ready: { name: '' } });
     expect(h.opens[0]!.target).toEqual({ kind: 'typed', user: 'dev', host: '192.0.2.7', port: 2222 });
     const g = await world();
     await expect(g.run.start({ target: { typed: '-oProxyCommand=x' }, purpose: 'add' }, WINDOW)).rejects.toBeInstanceOf(TargetRefused);
@@ -856,7 +857,7 @@ describe('updates (§10)', () => {
     const started = await update(h);
     expect(started.ok).toBe(true);
     await settled(h);
-    expect(h.status()).toMatchObject({ purpose: 'update', step: 'done', outcome: { kind: 'updated' } });
+    expect(h.status()).toMatchObject({ purpose: 'update', target: null, step: 'done', outcome: { kind: 'updated' } });
     expect(h.status().steps.map((s) => s.id)).toEqual(['connecting', 'checking', 'installing', 'done']);
     expect(h.links.read(null)[0]!.mawsd).toEqual({ sha: APP.sha, stands: 'same', against: APP.sha });
     expect(h.hub.mints).toEqual([]);

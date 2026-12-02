@@ -24,7 +24,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode,
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { available } from '../../keymap/shell-navigation';
 import { openDialog } from '../../sessions/dialogs';
-import { useRemoteSpawn, useSpawnTarget, type SpawnTarget } from '../../sessions/remote-spawn';
+import { chooseSpawnTarget, useSpawnTarget, type SpawnTarget } from '../../sessions/remote-spawn';
 import { readMachines, tabProject, type MachineChoice } from '../../sessions/remote-setup';
 import { useSessions } from '../../stores/sessions';
 import { useMachines } from '../../stores/machines';
@@ -102,11 +102,7 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
     }
     return null;
   }
-  const choose = (target: SpawnTarget | null) => {
-    // the machine already chosen, chosen again, keeps its place there and what its setup answered (an accepted trust card)
-    const kept = target !== null && chosen?.machine === target.machine ? chosen : target;
-    useRemoteSpawn.getState().choose(appSessionId, kept);
-  };
+  const choose = (target: SpawnTarget | null) => chooseSpawnTarget(appSessionId, projectKey, target);
   const label = chosen?.name ?? MACHINE_WORDS.local;
   // Tab or Shift+Tab in the search closes both levels and moves on from the chip, as Tab from the chip would
   const tabOut = (back: boolean) => {
@@ -117,7 +113,7 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
   // Add machine…: the chip holds the keyboard as the picker opens, so the picker hands it back there when it closes
   const add = () => {
     chip.current?.focus({ preventScroll: true });
-    openDialog({ kind: 'addMachine', chat: { appSessionId, projectId } });
+    openDialog({ kind: 'addMachine', chat: { appSessionId, projectId, projectKey } });
   };
   const toSearch = (event: SyntheticEvent) => {
     event.preventDefault(); // Radix's own: the row takes the keyboard back

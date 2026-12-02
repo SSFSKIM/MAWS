@@ -46,3 +46,10 @@ export function connectSshAdd(client: MawsBridge = ipc): () => void {
     offs.forEach((off) => off());
   };
 }
+
+/** The links read again: a mark that went stale between its drawing and its press (an update's `no-link`). */
+export async function refreshLinks(client: MawsBridge = ipc): Promise<void> {
+  const result = await client.invoke('ssh.links', undefined);
+  if (result.ok) useSshAdd.setState({ links: result.value.links });
+  else console.warn('[ssh-add] ssh.links unavailable', result.error);
+}

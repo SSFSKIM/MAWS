@@ -16,7 +16,7 @@ import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 import { useDialogs } from '../sessions/dialogs';
-import { resetRemoteSpawn, spawnTargetOf } from '../sessions/remote-spawn';
+import { resetRemoteSpawn, spawnTargetOf, useRemoteSpawn } from '../sessions/remote-spawn';
 import { SessionDialogs } from '../sessions/SessionDialogs';
 import { ORG } from '../settings-tab/copy';
 import { useMachines } from '../stores/machines';
@@ -61,6 +61,7 @@ const status = (patch: Partial<NonNullable<SshAddStatus>> = {}): NonNullable<Ssh
   run: 3,
   purpose: 'add',
   host: 'build-box',
+  target: { alias: 'build-box' },
   step: 'connecting',
   steps: [
     { id: 'connecting', state: 'running' },
@@ -106,7 +107,7 @@ afterEach(() => {
 });
 
 describe('the picker (§2, §3, A4 to A7)', () => {
-  const open = async (chat: { appSessionId: AppSessionId; projectId: null } | null = null, answers: Partial<Record<CommandName, Answer>> = {}) => {
+  const open = async (chat: { appSessionId: AppSessionId; projectId: null; projectKey: null } | null = null, answers: Partial<Record<CommandName, Answer>> = {}) => {
     bridge({ 'ssh.hosts': () => HOSTS, 'ssh.add.start': () => ({ ok: true, run: 9 }), 'session.projects.list': () => ({ projects: [], revision: 1 }), ...answers });
     useDialogs.setState({ open: { kind: 'addMachine', chat } });
     render(<SessionDialogs />);
@@ -180,14 +181,21 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ machine: GPU, purpose: 'update' }]));
   });
 
-  it('from a chat, an enrolled row whose machine the menu offers ready is chosen for that chat (A4)', async () => {
+  it('from a chat, an enrolled row whose machine the menu offers ready is chosen for that chat, as the menu chooses (A4)', async () => {
     const up: MachineState = { ref: GPU, name: 'gpu-1', local: false, state: 'up', since: '2026-12-01T00:00:00Z', generation: 1, carrier: 'relay' };
-    useMachines.getState().applyRoster([{ ...up, ref: TEST_MACHINE, local: true, carrier: undefined }, up]);
-    const picker = await open({ appSessionId: TAB, projectId: null });
+    const local = { ...up, ref: TEST_MACHINE, local: true, carrier: undefined };
+    useMachines.getState().applyRoster([local]);
+    // the machine already chosen for the chat, with its place there: chosen again, it keeps that place
+    const placed = { machine: GPU, name: 'gpu-1', checkout: '/home/dev/orbit', key: null };
+    useRemoteSpawn.getState().choose(TAB, placed);
+    const picker = await open({ appSessionId: TAB, projectId: null, projectKey: null });
     const gpu = within(picker).getByText('gpu-1').closest('[role="option"]')!;
+    expect(gpu.getAttribute('aria-disabled'), 'not up: no choice, and no reason in the menu’s words').toBe('true');
+    expect(gpu.getAttribute('aria-describedby')).toBeNull();
+    act(() => useMachines.getState().applyRoster([local, up])); // the roster followed live
     await waitFor(() => expect(gpu.getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(gpu);
-    expect(spawnTargetOf(TAB, null)?.machine).toBe(GPU);
+    expect(spawnTargetOf(TAB, null)).toEqual(placed);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: ADD.pickerTitle })).toBeNull());
     expect(sent('ssh.add.start')).toEqual([]);
   });
@@ -208,6 +216,22 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     fireEvent.click(within(picker).getByRole('button', { name: ADD.connectButton }));
     expect(await within(picker).findByText(ORG.enrollRefusals.busy)).toBeTruthy();
     expect(sent('ssh.add.start')).toEqual([{ target: { typed: 'dev@build-box.example.com:2222' }, purpose: 'add' }]);
+  });
+
+  it('a valid typed target starts, and its sheet replaces the picker', async () => {
+    const picker = await open();
+    fireEvent.click(within(picker).getByRole('option', { name: ADD.connect }));
+    fireEvent.change(within(picker).getByRole('textbox', { name: ADD.typedPlaceholder }), { target: { value: 'dev@build-box.example.com:2222' } });
+    fireEvent.click(within(picker).getByRole('button', { name: ADD.connectButton }));
+    await waitFor(() => expect(useDialogs.getState().open).toEqual({ kind: 'sshAdd', chat: null, run: 9, again: { target: { typed: 'dev@build-box.example.com:2222' }, purpose: 'add' } }));
+  });
+
+  it('an update whose link went before the press reads the links again and closes the picker, with no words', async () => {
+    const picker = await open(null, { 'ssh.add.start': () => ({ ok: false, reason: 'no-link', detail: 'main’s own detail' }), 'ssh.links': () => ({ links: [] }) });
+    fireEvent.click(within(picker).getByRole('option', { name: ADD.update }));
+    await waitFor(() => expect(useDialogs.getState().open).toBeNull());
+    expect(sent('ssh.links')).toHaveLength(1);
+    expect(screen.queryByText('main’s own detail')).toBeNull();
   });
 
   it('a start refused busy while this Mac’s own run over SSH is under way opens that run’s sheet, not a refusal', async () => {
@@ -242,11 +266,17 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     expect(within(sheet).getByRole('button', { name: ADD.close })).toBeTruthy();
   });
 
+  const readyAs = (name: string) => status({ step: 'ready', steps: marks(['done', 'done', 'waiting', 'waiting', 'waiting', 'waiting']), ready: { platform: 'linux', installs: true, name, nameLocked: false, claude: false } });
+  const installButton = (sheet: HTMLElement) => within(sheet).getByRole('button', { name: ADD.install }) as HTMLButtonElement;
+
   it('the name step: prefilled and editable, its refusals under it holding the button; Install sends the name', async () => {
-    const ready = status({ step: 'ready', steps: marks(['done', 'done', 'waiting', 'waiting', 'waiting', 'waiting']), ready: { platform: 'linux', installs: true, name: 'build-box', nameLocked: false, claude: false } });
-    const sheet = openSheet(ready, { 'ssh.add.checkName': ((input: { name: string }) => (input.name === 'gpu-1' ? { ok: false, reason: 'machine-name-taken', detail: '' } : { ok: true })) as Answer });
+    const sheet = openSheet(readyAs('build-box'), { 'ssh.add.checkName': ((input: { name: string }) => (input.name === 'gpu-1' ? { ok: false, reason: 'machine-name-taken', detail: '' } : { ok: true })) as Answer });
     const field = within(sheet).getByRole('textbox', { name: ORG.machineName }) as HTMLInputElement;
     expect(field.value).toBe('build-box');
+    // the prefill is judged as the step appears; Install waits for main's yes
+    expect(installButton(sheet).disabled).toBe(true);
+    await waitFor(() => expect(installButton(sheet).disabled).toBe(false));
+    expect(sent('ssh.add.checkName')).toEqual([{ run: 3, name: 'build-box' }]);
     expect(within(sheet).getByText(ADD.willInstall('build-box'))).toBeTruthy();
     expect(within(sheet).getByText(ADD.noClaude('build-box'))).toBeTruthy();
     expect(within(sheet).getByText(ADD.claudeCommand)).toBeTruthy();
@@ -257,6 +287,19 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     await waitFor(() => expect((within(sheet).getByRole('button', { name: ADD.install }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(sheet).getByRole('button', { name: ADD.install }));
     await waitFor(() => expect(sent('ssh.add.install')).toEqual([{ run: 3, name: 'box-2' }]));
+  });
+
+  it('a prefill main refuses holds the button from the start; a value past the command’s bound is the shape refused, and held', async () => {
+    const sheet = openSheet(readyAs('hub-box'), { 'ssh.add.checkName': () => ({ ok: false, reason: 'shape', detail: '' }) });
+    expect(await within(sheet).findByText(ORG.enrollRefusals.shape)).toBeTruthy();
+    expect(installButton(sheet).disabled).toBe(true);
+    cleanup();
+    const again = openSheet(readyAs('build-box'));
+    await waitFor(() => expect(installButton(again).disabled).toBe(false));
+    fireEvent.change(within(again).getByRole('textbox', { name: ORG.machineName }), { target: { value: 'x'.repeat(300) } });
+    expect(await within(again).findByText(ORG.enrollRefusals.shape)).toBeTruthy();
+    expect(installButton(again).disabled).toBe(true);
+    expect(sent('ssh.add.install')).toEqual([]);
   });
 
   it('a name the org fixes is locked; nothing installed reads its sentence and Enroll', () => {
@@ -309,15 +352,49 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     await waitFor(() => expect(useDialogs.getState().open).toBeNull());
   });
 
+  const failedRun = (patch: Partial<NonNullable<SshAddStatus>> = {}) => status({ step: 'failed', steps: marks(['failed']), failure: { reason: 'unreachable', step: 'connecting', values: {}, technical: 'unreachable · connecting', left: null }, ...patch });
+
   it('Try again starts the same run anew in the same sheet', async () => {
-    const failed = status({ step: 'failed', steps: marks(['failed']), failure: { reason: 'unreachable', step: 'connecting', values: {}, technical: '', left: null } });
+    const failed = failedRun();
     let current: SshAddStatus = failed;
     const sheet = openSheet(failed, { 'ssh.add.status': () => current, 'ssh.add.start': () => ((current = status({ run: 4 })), { ok: true, run: 4 }) });
     fireEvent.click(within(sheet).getByRole('button', { name: ADD.tryAgain }));
     await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ target: { alias: 'build-box' }, purpose: 'add' }]));
     // the new run's status, read as main answers it before its event is heard, in the same sheet
     await waitFor(() => expect(stepStates(document.querySelector('[data-ssh-add-sheet]')!)[0]).toBe('connecting:running'));
-    expect(useDialogs.getState().open).toMatchObject({ kind: 'sshAdd', run: 4 });
+  });
+
+  it('Try again: the old run leaving before main answers keeps the sheet, which moves on to the new run', async () => {
+    let answer: (value: unknown) => void = () => {};
+    const sheet = openSheet(failedRun({ target: { typed: 'dev@build-box.example.com:2222' } }), { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)) });
+    fireEvent.click(within(sheet).getByRole('button', { name: ADD.tryAgain }));
+    await waitFor(() => expect(sent('ssh.add.start')).toEqual([{ target: { typed: 'dev@build-box.example.com:2222' }, purpose: 'add' }]));
+    act(() => useSshAdd.setState({ status: status({ run: 4 }) })); // main replaced the run: its event first
+    expect(useDialogs.getState().open?.kind, 'the sheet stays').toBe('sshAdd');
+    expect(document.querySelector('[data-ssh-add-step]')!.getAttribute('data-ssh-add-step'), 'the last status drawn').toBe('failed');
+    await act(async () => answer({ ok: true, run: 4 }));
+    await waitFor(() => expect(document.querySelector('[data-ssh-add-step]')!.getAttribute('data-ssh-add-step')).toBe('connecting'));
+    expect(useDialogs.getState().open?.kind).toBe('sshAdd');
+  });
+
+  it('Try again: main’s answer before the new run is heard keeps the sheet until it is', async () => {
+    let heard: (value: unknown) => void = () => {};
+    const sheet = openSheet(failedRun(), { 'ssh.add.start': () => ({ ok: true, run: 4 }), 'ssh.add.status': () => new Promise((resolve) => (heard = resolve)) });
+    fireEvent.click(within(sheet).getByRole('button', { name: ADD.tryAgain }));
+    await waitFor(() => expect(sent('ssh.add.status')).toHaveLength(1));
+    expect(useDialogs.getState().open?.kind, 'the sheet stays').toBe('sshAdd');
+    await act(async () => heard(status({ run: 4 })));
+    await waitFor(() => expect(document.querySelector('[data-ssh-add-step]')!.getAttribute('data-ssh-add-step')).toBe('connecting'));
+  });
+
+  it('a sheet opened on whichever run main holds waits for the store’s first read', async () => {
+    bridge({ 'ssh.add.status': () => status() });
+    useDialogs.setState({ open: { kind: 'sshAdd', chat: null, run: null, again: null } });
+    render(<SessionDialogs />);
+    expect(useDialogs.getState().open?.kind, 'not closed before the read').toBe('sshAdd');
+    act(() => useSshAdd.setState({ status: status({ run: 7 }), links: [] }));
+    await waitFor(() => expect(document.querySelector('[data-ssh-add-sheet]')).not.toBeNull());
+    expect(useDialogs.getState().open?.kind).toBe('sshAdd');
   });
 });
 
@@ -364,6 +441,30 @@ describe('ssh’s questions (A13, A14, §13)', () => {
     dialog = ask({ kind: 'passphrase', origin: { kind: 'this-mac' }, key: '~/.ssh/id_ed25519', again: false, id: 5 });
     expect(screen.getByText(ADD.passphraseTitle('~/.ssh/id_ed25519'))).toBeTruthy();
     expect(within(dialog).getByText(ADD.localKey)).toBeTruthy();
+    fireEvent.change(within(dialog).getByLabelText(ADD.passphraseTitle('~/.ssh/id_ed25519')), { target: { value: 'correct horse' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: ADD.connectButton }));
+    await waitFor(() => expect(answered()).toEqual([{ run: 3, prompt: 5, answer: 'correct horse' }]));
+  });
+
+  it('the field holds at most the wire’s 4096; a send that fails is released to answer again; after a send, Cancel stops the run', async () => {
+    const dialog = ask({ kind: 'password', origin: { kind: 'host', host: 'build-box.example.com', destination: true }, again: false, id: 9 });
+    const field = within(dialog).getByLabelText(ADD.passwordTitle('build-box.example.com')) as HTMLInputElement;
+    expect(field.maxLength).toBe(4096);
+    fireEvent.change(field, { target: { value: 'y'.repeat(5000) } });
+    expect(field.value).toHaveLength(4096);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    (window.maws!.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: false, error: { code: 'internal', message: 'main went away' } });
+    fireEvent.change(field, { target: { value: 'hunter2' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: ADD.connectButton }));
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(screen.queryByText(/did not answer/), 'no words of the Org page').toBeNull();
+    fireEvent.change(field, { target: { value: 'hunter2' } });
+    await waitFor(() => expect((within(dialog).getByRole('button', { name: ADD.connectButton }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(within(dialog).getByRole('button', { name: ADD.connectButton }));
+    await waitFor(() => expect(answered(), 'answered again').toEqual([{ run: 3, prompt: 9, answer: 'hunter2' }]));
+    fireEvent.click(within(dialog).getByRole('button', { name: ADD.cancel }));
+    await waitFor(() => expect(sent('ssh.add.cancel')).toEqual([{ run: 3 }]));
+    expect(answered()).toHaveLength(1);
   });
 
   it('a server’s challenge that imitates ssh’s passphrase sentence is drawn as the server’s, quoted, never as a title', () => {
@@ -381,10 +482,22 @@ describe('ssh’s questions (A13, A14, §13)', () => {
     expect(unknown.querySelector('[data-server-text]')!.textContent).toBe('Verification code:');
   });
 
-  it('ssh’s own confirm asks Continue', async () => {
+  it('a challenge’s answer goes to main once', async () => {
+    const dialog = ask({ kind: 'challenge', origin: { kind: 'host', host: 'build-box', destination: true }, text: 'Verification code:', again: false, id: 10 });
+    fireEvent.change(within(dialog).getByLabelText(ADD.asks('build-box')), { target: { value: '123456' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: ADD.connectButton }));
+    await waitFor(() => expect(answered()).toEqual([{ run: 3, prompt: 10, answer: '123456' }]));
+  });
+
+  it('ssh’s own confirm asks Continue; its notice offers Cancel alone', async () => {
     const dialog = ask({ kind: 'confirm', text: 'Allow use of key id_ecdsa_sk?', id: 8 });
     fireEvent.click(within(dialog).getByRole('button', { name: ADD.continue }));
     await waitFor(() => expect(answered()).toEqual([{ run: 3, prompt: 8, answer: 'yes' }]));
+    cleanup();
+    const notice = ask({ kind: 'notice', text: 'Confirm user presence for key ED25519-SK', id: 11 });
+    expect(within(notice).getAllByRole('button').map((button) => button.textContent)).toEqual([ADD.cancel]);
+    fireEvent.click(within(notice).getByRole('button', { name: ADD.cancel }));
+    await waitFor(() => expect(answered()).toEqual([{ run: 3, prompt: 11, answer: null }]));
   });
 });
 
@@ -396,7 +509,7 @@ describe('the failures (§12) and what a stopped run left (A34)', () => {
   ];
   const VALUES = { name: 'build-box', origin: 'jump-1', hostname: 'build-box.example.com', os: 'FreeBSD', arch: 'amd64', found: '2.27', floor: '2.28', n: '440', user: 'dev', org: 'other-org', hub: 'hub.e2e.example' };
 
-  it('every reason of §12 has its words in the one table, and each draws its title, its fix and Technical details (none when empty)', () => {
+  it('every reason of §12 has its words in the one table, and each draws its title, its fix and Technical details', () => {
     expect(REASONS.filter((reason) => FAILURES[reason] === undefined)).toEqual([]);
     for (const reason of REASONS) {
       render(<FailureCard failure={{ reason, step: 'checking', values: VALUES, technical: `details of ${reason}`, left: null }} host="build-box" />);
@@ -408,10 +521,6 @@ describe('the failures (§12) and what a stopped run left (A34)', () => {
       expect(within(card).getByRole('button', { name: ADD.technical }), reason).toBeTruthy();
       cleanup();
     }
-    // a failure whose step printed nothing it may show (a refusal before any ssh) offers no empty Technical details
-    render(<FailureCard failure={{ reason: 'stopped', step: 'connecting', values: {}, technical: '', left: null }} host="build-box" />);
-    expect(screen.queryByRole('button', { name: ADD.technical })).toBeNull();
-    cleanup();
     expect(failureWords({ reason: 'old-glibc', values: { libc: 'musl' } }, 'h').fix).toBe('It uses musl, which mawsd doesn’t support.');
     expect(failureWords({ reason: 'start-refused', values: { reason: 'not-admin' } }, 'h').title).toBe(ORG.enrollRefusals['not-admin']);
     expect(failureWords({ reason: 'enroll-problem', values: { reason: 'expired' } }, 'h').title).toBe(ORG.enrollProblems.expired);

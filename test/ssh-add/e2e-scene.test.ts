@@ -10,6 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SshAddStatus } from '@shared/ipc/schema/ssh';
+import { MachinesSchema } from '@shared/ipc/schema/machines';
+import { OrgProjectsSchema, OrgRowsSchema, OrgStatusSchema, OrgViewSchema } from '@shared/ipc/schema/org';
 import type { EnrollPort } from '../../src/main/org/enroll-port';
 import { openSshSession } from '../../src/main/ssh';
 import { listConfigHosts } from '../../src/main/ssh/config-hosts';
@@ -17,7 +19,7 @@ import { readSshAddScene } from '../../src/main/ssh-add/e2e-scene';
 import { LINKS_FILE, openLinks } from '../../src/main/ssh-add/links';
 import { packSource } from '../../src/main/ssh-add/packs';
 import { createSshAddRun, type SshAddRun } from '../../src/main/ssh-add/run';
-import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, makeSshAddScene, OLD_BUILD, sceneOrg, type FakeHost, type SceneEnroll, type SshAddScene } from '../../e2e/support/ssh-add-scene';
+import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, makeSshAddScene, memberRegistry, OLD_BUILD, sceneOrg, type FakeHost, type SceneEnroll, type SshAddScene } from '../../e2e/support/ssh-add-scene';
 
 const LOCAL = 'thismac0123456789abcdef';
 const CODE = 'e2e-code-Zx81Q0p4vT3k';
@@ -28,7 +30,7 @@ afterEach(async () => {
   cleanups = [];
 });
 
-type Walk = { run: SshAddRun; port: EnrollPort; scene: SshAddScene; statuses: SshAddStatus[]; ended(): Promise<NonNullable<SshAddStatus>>; at(step: string): Promise<NonNullable<SshAddStatus>>; userData: string };
+type Walk = { run: SshAddRun; port: EnrollPort; scene: SshAddScene; statuses: SshAddStatus[]; ended(): Promise<NonNullable<SshAddStatus>>; at(step: string): Promise<NonNullable<SshAddStatus>>; until(pass: (status: NonNullable<SshAddStatus>) => boolean): Promise<NonNullable<SshAddStatus>>; userData: string };
 
 async function walk(options: { host: FakeHost; enroll?: SceneEnroll | null; admin?: boolean; buildBox?: boolean; enrolling?: unknown; links?: unknown; machines?: Array<{ ref: string; build: string }>; answers?: Record<string, string | null> }): Promise<Walk> {
   const dir = mkdtempSync(join(tmpdir(), 'ssh-add-scene-'));
@@ -72,7 +74,7 @@ async function walk(options: { host: FakeHost; enroll?: SceneEnroll | null; admi
       waiters.add(check);
       check();
     });
-  return { run, port: read.port, scene, statuses, userData, ended: () => until((s) => s.step === 'done' || s.step === 'failed'), at: (step) => until((s) => s.step === step) };
+  return { run, port: read.port, scene, statuses, userData, until, ended: () => until((s) => s.step === 'done' || s.step === 'failed'), at: (step) => until((s) => s.step === step) };
 }
 
 const add = { target: { alias: 'build-box' }, purpose: 'add' } as const;
@@ -165,6 +167,29 @@ describe('the SSH run e2e scene, under Node', () => {
     await w.run.install({ run: ready.run, name: 'build-box-2' });
     expect((await w.ended()).outcome).toMatchObject({ kind: 'added', name: 'build-box-2', claude: false });
   }, 30_000);
+
+  it('a held approval stays open until it is released, then answers as a cancelled confirmation', async () => {
+    const host = freshLinuxHost({ questions: [] });
+    const w = await walk({ host, enroll: { code: CODE, candidate: { ref: BUILD_BOX_REF, keyId: BUILD_BOX_KEY }, approvals: ['hold'] } });
+    await w.run.start(add, 'client-a' as never);
+    await w.run.install({ run: (await w.at('ready')).run, name: 'build-box' });
+    const held = await w.until((s) => s.step === 'approving' && s.approval === 'open');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(w.run.status()).toMatchObject({ run: held.run, step: 'approving', approval: 'open' });
+    w.scene.releaseApproval();
+    expect(await w.until((s) => s.approval === 'cancelled')).toMatchObject({ step: 'approving' });
+  }, 30_000);
+
+  it('the member’s registry fixture is one main reads: the org, the rows, this Mac and gpu-1 up', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ssh-add-member-'));
+    cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+    const fixture = JSON.parse(readFileSync(memberRegistry(dir, LOCAL), 'utf8'));
+    expect(OrgStatusSchema.parse(fixture.status)).toMatchObject({ state: 'registered' });
+    expect(OrgViewSchema.parse(fixture.view).members[0]).toMatchObject({ role: 'member', you: true });
+    OrgRowsSchema.parse(fixture.rows);
+    OrgProjectsSchema.parse(fixture.projects);
+    expect(MachinesSchema.parse({ machines: fixture.machines }).machines.map((m) => [m.name, m.state])).toEqual([['this-mac', 'up'], ['gpu-1', 'up']]);
+  });
 
   it('a member who may not enroll: refused before any ssh process', async () => {
     const w = await walk({ host: freshLinuxHost(), admin: false });

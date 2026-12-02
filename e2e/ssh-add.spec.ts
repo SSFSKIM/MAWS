@@ -24,7 +24,7 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { seamReady } from './support/documents';
 import { menu } from './support/menu';
 import { settingsDialog } from './support/shell';
-import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, GPU_1_REF, freshLinuxHost, makeSshAddScene, OLD_BUILD, sceneOrg, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene';
+import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, makeSshAddScene, memberRegistry, OLD_BUILD, sceneOrg, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene';
 
 const HARNESS_BUILT = !process.env.MAWS_E2E_EXECUTABLE && existsSync(join(REPO_ROOT, 'out/renderer/harness.html'));
 test.skip(!HARNESS_BUILT, "the SSH run's scene needs a harness build's main (pnpm e2e:ssh-add)");
@@ -152,6 +152,7 @@ test('a host without Claude Code, added: a first contact and a password, the not
     await ended(page);
     await expect(run.getByText(ADD.added('build-box'), { exact: true })).toBeVisible();
     await expect(run.getByText(ADD.noClaude('build-box'), { exact: true })).toBeVisible();
+    await expect(run.getByText(ADD.claudeCommand, { exact: true }), 'the command on Done as at Ready').toBeVisible();
     await test.info().attach('ssh-add-done', { body: await run.screenshot(), contentType: 'image/png' });
     // Acceptance 7: the code in the bytes of one channel's stdin, and in no argument of any process the fake was
     const log = o.scene.log();
@@ -180,6 +181,24 @@ test('a host that echoes the code into its output and its JSON: the sheet never 
     await expect(run.getByText(ADD.added('build-box'), { exact: true })).toBeVisible();
     expect(await page.locator('body').innerText()).not.toContain(CODE);
     expect(await sheet(page).innerHTML()).not.toContain(CODE);
+  } finally {
+    await closed(o);
+  }
+});
+
+test('a typed target starts: its sheet is named as it was typed, and ssh is given its port', async () => {
+  test.setTimeout(120_000);
+  const o = await opened({ host: freshLinuxHost({ questions: [] }) });
+  try {
+    const { app, page } = o.maws;
+    await openPicker(app, page);
+    await picker(page).getByRole('option', { name: ADD.connect, exact: true }).click();
+    await picker(page).getByRole('textbox', { name: ADD.typedPlaceholder }).fill('dev@build-box.example.com:2222');
+    await picker(page).getByRole('button', { name: ADD.connectButton, exact: true }).click();
+    await expect(sheet(page).getByText(ADD.addTitle('dev@build-box.example.com:2222'), { exact: true }).first()).toBeVisible({ timeout: 15_000 });
+    await expect(sheet(page)).toHaveAttribute('data-ssh-add-step', /ready|failed|done/, { timeout: 30_000 });
+    const ports = o.scene.log().filter((entry) => entry.argv !== undefined && entry.argv.some((arg, at) => arg === '-p' && entry.argv![at + 1] === '2222'));
+    expect(ports.length, 'ssh started with -p 2222').toBeGreaterThan(0);
   } finally {
     await closed(o);
   }
@@ -282,24 +301,7 @@ test('a member who may not enroll: Add machine… greyed with its reason, and it
   test.setTimeout(120_000);
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-ssh-add-member-')));
   const userData = join(root, 'profile');
-  const local = readOrMintMachineRef(userData);
-  const { status, view } = sceneOrg({ local, admin: false });
-  const since = '2026-11-30T09:00:00.000Z';
-  const fixture = join(root, 'registry.json');
-  writeFileSync(
-    fixture,
-    JSON.stringify({
-      status,
-      view,
-      rows: { machines: [GPU_1_REF], rows: [], complete: true, pending: [], members: view.members.map(({ id, email, name }) => ({ id, email, name })), member: view.members[0]!.id },
-      machines: [
-        { ref: local, name: 'this-mac', local: true, state: 'up', since, generation: 0 },
-        { ref: GPU_1_REF, name: 'gpu-1', local: false, state: 'up', since, generation: 1, carrier: 'direct' },
-      ],
-      projects: { projects: [], keys: {}, moved: {}, removals: [], seen: {} },
-      log: join(root, 'registry-acts.log'),
-    }),
-  );
+  const fixture = memberRegistry(root, readOrMintMachineRef(userData));
   const maws = await launchMaws({ userData, env: { MAWS_E2E: '1', MAWS_E2E_REGISTRY: fixture } });
   try {
     const { app, page } = maws;

@@ -4,15 +4,18 @@
 // a first contact (A14, Claude Desktop's model: the key type and fingerprint in their own box, Cancel and Trust and
 // connect), a password, a local key's passphrase (marked as this Mac's), a server's challenge (its text drawn as the
 // server's own, quoted in its own box, never a label or a title), and ssh's own confirm and notice. A question whose
-// origin is not the destination says it is on the way. The answer goes to main once (`ssh.add.answer`) and is held
-// nowhere else; Cancel, Esc and the dialog's close answer null.
+// origin is not the destination says it is on the way. The answer goes to main once (`ssh.add.answer`, at most the
+// wire's 4096 characters) and is held nowhere else; a send that fails is released, so it can be answered again. Cancel,
+// Esc and the dialog's close answer null; once an answer is on its way, they stop the run, so they work at every point.
 import { useState } from 'react';
 import type { SshPromptShown } from '@shared/ipc/schema/ssh';
 import { ipc } from '../ipc/client';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { FIELD, PRIMARY } from '../sessions/ui';
-import { failed } from '../settings-tab/org/parts';
 import { ADD } from './copy';
+import { unanswered } from './start';
+
+const ANSWER_MAX = 4096; // `ssh.add.answer`'s bound (schema/ssh.ts)
 
 type Origin = Extract<SshPromptShown, { kind: 'password' }>['origin'];
 
@@ -29,10 +32,16 @@ export function Question({ run, host, title: sheetTitle, prompt }: { run: number
     setSent(true);
     setAnswer(''); // held only until it is sent (A15)
     void ipc.invoke('ssh.add.answer', { run, prompt: prompt.id, answer: value }).then((result) => {
-      if (!result.ok) failed(result.error);
+      if (result.ok) return;
+      unanswered('ssh.add.answer', result.error);
+      setSent(false); // not delivered: the person answers again
     });
   };
-  const cancel = () => send(null);
+  // before an answer is sent, the question's own cancel; after, the run's (the answer may be on its way to ssh)
+  const cancel = () => {
+    if (!sent) return send(null);
+    void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && unanswered('ssh.add.cancel', result.error));
+  };
   const muted = (line: string | null) => line !== null && <p className="m-0 text-fg-muted">{line}</p>;
 
   switch (prompt.kind) {
@@ -75,7 +84,7 @@ export function Question({ run, host, title: sheetTitle, prompt }: { run: number
                 </p>
               )}
               {prompt.kind === 'passphrase' && <p className="m-0 text-fg">{ADD.localKey}</p>}
-              <input type="password" aria-label={title} value={answer} onChange={(event) => setAnswer(event.target.value)} autoFocus autoComplete="off" spellCheck={false} className={FIELD} />
+              <input type="password" aria-label={title} value={answer} maxLength={ANSWER_MAX} onChange={(event) => setAnswer(event.target.value.slice(0, ANSWER_MAX))} autoFocus autoComplete="off" spellCheck={false} className={FIELD} />
               {muted(ADD.notSaved)}
               {prompt.kind === 'password' && muted(onTheWay(prompt.origin, host))}
             </div>
@@ -91,7 +100,7 @@ export function Question({ run, host, title: sheetTitle, prompt }: { run: number
           <SheetForm canSubmit={!sent} onSubmit={() => send(answer)} submitLabel={ADD.connectButton} submitClass={PRIMARY} cancelLabel={ADD.cancel}>
             <div className="flex flex-col gap-2 text-ui-sm leading-normal">
               <ServerText text={prompt.text} />
-              <input type="password" aria-label={title} value={answer} onChange={(event) => setAnswer(event.target.value)} autoFocus autoComplete="off" spellCheck={false} className={FIELD} />
+              <input type="password" aria-label={title} value={answer} maxLength={ANSWER_MAX} onChange={(event) => setAnswer(event.target.value.slice(0, ANSWER_MAX))} autoFocus autoComplete="off" spellCheck={false} className={FIELD} />
               {muted(ADD.notSaved)}
               {muted(onTheWay(prompt.origin, host))}
             </div>

@@ -5,9 +5,11 @@
 // target, A7) and "Enroll with a code…" (today's enrollment sheet). Opening it reads the hosts and starts nothing (A5).
 //
 // - A row whose alias this Mac added as a machine the org still lists reads "Enrolled as {name}" (A4). Picked from a
-//   chat while that machine is among the machine menu's ready choices, it is chosen for the chat; otherwise it is drawn
-//   as the menu draws a machine that can't be chosen, with the menu's reason. Its Update mawsd, when main offers it, is
-//   an option of its own on the same line.
+//   chat while that machine is among the machine menu's ready choices (read again as the roster changes), it is chosen
+//   for the chat as the menu chooses (`chooseSpawnTarget`: the machine already chosen keeps its place and setup);
+//   otherwise it can't be picked, with the menu's reason where the menu greys it. A machine the menu does not list (not
+//   up) has no reason in the menu's words, so its row says none. Its Update mawsd, when main offers it, is an option of
+//   its own on the same line.
 // - Any other row, or a typed target confirmed, starts the run (start.ts), whose sheet replaces this dialog; a refusal
 //   stays here, under the list.
 // - The list is a listbox the field's keyboard drives as the machine menu's submenu does: ↓ enters it, ↑ from the first
@@ -17,14 +19,14 @@ import type { SshHosts } from '@shared/ipc/schema/ssh';
 import { ipc } from '../ipc/client';
 import { closeDialog, openDialog, type AddMachineChat } from '../sessions/dialogs';
 import { readMachines, tabProject, type MachineChoice } from '../sessions/remote-setup';
-import { useRemoteSpawn } from '../sessions/remote-spawn';
+import { chooseSpawnTarget } from '../sessions/remote-spawn';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { PRIMARY } from '../sessions/ui';
-import { failed } from '../settings-tab/org/parts';
 import { INPUT } from '../settings-tab/parts';
+import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { ADD } from './copy';
-import { startRun } from './start';
+import { startRun, unanswered } from './start';
 
 type Host = SshHosts['hosts'][number];
 
@@ -37,9 +39,10 @@ export function hostDetail({ literal }: Pick<Host, 'literal'>): string {
 
 const OPTION = 'flex min-h-7 min-w-0 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-left outline-none select-none hover:bg-bg-hover focus-visible:bg-bg-hover aria-disabled:hover:bg-transparent';
 
-/** The menu's choices for the chat's project, read once as the picker opens; null while read, or with no chat. */
+/** The menu's choices for the chat's project, read as the picker opens and again as the roster changes; null with no chat. */
 function useChoices(chat: AddMachineChat | null): MachineChoice[] | null {
   const registry = useSessions((s) => (chat === null ? null : (s.unstarted.get(chat.appSessionId)?.registry ?? null)));
+  const roster = useMachines((s) => s.machines);
   const [choices, setChoices] = useState<MachineChoice[] | null>(null);
   useEffect(() => {
     if (chat === null) return;
@@ -48,7 +51,7 @@ function useChoices(chat: AddMachineChat | null): MachineChoice[] | null {
     return () => {
       live = false;
     };
-  }, [chat, registry]);
+  }, [chat, registry, roster]);
   return choices;
 }
 
@@ -72,7 +75,7 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
       if (!live) return;
       if (result.ok) setHosts(result.value);
       else {
-        failed(result.error);
+        unanswered('ssh.hosts', result.error);
         setHosts({ hosts: [], problem: result.error.message });
       }
     });
@@ -96,7 +99,7 @@ export function Picker({ chat }: { chat: AddMachineChat | null }) {
   const choose = (machine: NonNullable<Host['machine']>) => {
     const choice = choices?.find((c) => c.kind === 'ready' && c.target.machine === machine.ref);
     if (chat === null || choice?.kind !== 'ready') return;
-    useRemoteSpawn.getState().choose(chat.appSessionId, choice.target);
+    chooseSpawnTarget(chat.appSessionId, chat.projectKey, choice.target);
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     closeDialog();
   };

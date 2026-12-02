@@ -189,6 +189,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       run: run.id,
       purpose: run.purpose,
       host: run.host,
+      target: run.purpose === 'update' ? null : run.target.kind === 'alias' ? { alias: run.target.alias } : { typed: run.host },
       step: run.step,
       steps: marks(run),
       prompt: ask === undefined ? null : ({ ...ask.prompt, id: ask.id } as SshPromptShown),
@@ -237,11 +238,20 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   function fail(run: Run, reason: string, step: StepId, options: { values?: Record<string, string>; technical?: string; left?: Left } = {}): void {
     cancelUnwritten(run);
     refreshUpdateLink(run);
-    run.failure = { reason, step, values: { ...(run.name === null ? {} : { name: run.name }), ...options.values }, technical: options.technical ?? '', left: options.left ?? null };
+    run.failure = { reason, step, values: { ...(run.name === null ? {} : { name: run.name }), ...options.values }, technical: technicalOf(reason, step, options.technical), left: options.left ?? null };
     run.progress = null;
     log(run, `failed: ${reason}${options.left ? ` (left ${options.left})` : ''}`);
     move(run, 'failed');
     void release(run);
+  }
+
+  /**
+   * Acceptance 14: every failure has Technical details. Where its step printed nothing it may show (a cancelled question,
+   * a refused host key, a stopped install, a refusal at the check), a line of its own fields: the reason and the step,
+   * never a secret or a server's text.
+   */
+  function technicalOf(reason: string, step: StepId, printed: string | undefined): string {
+    return printed !== undefined && printed.trim() !== '' ? printed : `${reason} · ${step}`;
   }
 
   function done(run: Run, outcome: Outcome, steps?: StepId[]): void {

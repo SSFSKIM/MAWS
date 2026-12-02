@@ -52,6 +52,8 @@ export interface WorktreesDialogRef {
 export interface AddMachineChat {
   appSessionId: AppSessionId;
   projectId: ProjectId | null;
+  /** The key the tab's machine choice is held under (the menu's `projectKey`). */
+  projectKey: string | null;
 }
 
 export type OpenDialog =

@@ -16,31 +16,39 @@ import { closeDialog, type AddMachineChat } from '../sessions/dialogs';
 import { Sheet, SheetForm } from '../sessions/Sheet';
 import { PRIMARY } from '../sessions/ui';
 import { ORG } from '../settings-tab/copy';
-import { Disclosure, failed, useDisclosed } from '../settings-tab/org/parts';
+import { Disclosure, useDisclosed } from '../settings-tab/org/parts';
 import { INPUT, TEXT_ACTION } from '../settings-tab/parts';
 import { useSshAdd } from '../stores/ssh-add';
 import { SPINNER } from '../ui/spinner';
 import { ADD, failureWords, leftWords, megabytes, pendingWords } from './copy';
 import { Question } from './Question';
-import { startRun } from './start';
+import { startRun, unanswered } from './start';
 
 type Status = NonNullable<SshAddStatus>;
 type Mark = Status['steps'][number]['state'];
 
+/** Try again: the start sent again, the sheet moving on to the run main started; the refusal's lines, or null. */
+type Retry = (input: SshAddStartInput) => Promise<readonly string[] | null>;
+
 /**
- * The status this sheet shows: its run's, once main says it. `run` null takes up whichever run main holds as the sheet
- * opens. Closes the sheet once that run has left the status, or when main holds no such run.
+ * The status this sheet shows: its run's, once main says it. `run` null takes up whichever run main holds once the store
+ * has read it. Closes the sheet once that run has left the status, or when main holds no such run; never while the store
+ * has not read the status yet, and never while a Try again waits for main's answer (main replaces the ended run before it
+ * answers, so the old run leaves first). Until the new run is heard, the last status drawn stays.
  */
-function useOwnRun(run: number | null): Status | null {
+function useOwnRun(run: number | null, chat: AddMachineChat | null): { status: Status | null; retry: Retry } {
   const status = useSshAdd((s) => s.status);
   const [mine, setMine] = useState<number | null>(run ?? (status == null ? null : status.run));
-  if (run !== null && run !== mine) setMine(run); // Try again moved the sheet on to its new run
+  if (mine === null && run === null && status != null) setMine(status.run); // the store read after the sheet opened
+  const [replacing, setReplacing] = useState(false);
   const [seen, setSeen] = useState<number | null>(null); // the run whose status this sheet has drawn
+  const [last, setLast] = useState<Status | null>(null);
   const shown = status != null && status.run === mine ? status : null;
   if (shown !== null && seen !== mine) setSeen(mine);
+  if (shown !== null && last !== shown) setLast(shown);
   useEffect(() => {
-    if (shown !== null || status === undefined) return;
-    if (seen === mine || mine === null) return closeDialog();
+    if (replacing || shown !== null || status === undefined) return;
+    if (mine === null || seen === mine) return closeDialog();
     // not heard yet: main answers its status, and a sheet whose run main no longer holds closes
     let live = true;
     void ipc.invoke('ssh.add.status', undefined).then((result) => {
@@ -51,75 +59,100 @@ function useOwnRun(run: number | null): Status | null {
     return () => {
       live = false;
     };
-  }, [shown, status, mine, seen]);
-  return shown;
+  }, [replacing, shown, status, mine, seen]);
+  const retry: Retry = async (input) => {
+    setReplacing(true);
+    try {
+      return await startRun(input, chat, (next) => setMine(next));
+    } finally {
+      setReplacing(false);
+    }
+  };
+  return { status: shown ?? last, retry };
 }
 
-/** The start Try again sends: the one that made the run, else the run's own host as main names it. */
+/**
+ * The start Try again sends. An add starts again the way main says it was started (`status.target`); an update by the
+ * machine it was pressed for, which only the start that opened the sheet carries (none after the sheet was reopened).
+ */
 function againOf(status: Status, again: SshAddStartInput | null): SshAddStartInput | null {
-  if (again !== null) return again;
-  if (status.purpose === 'update') {
-    const link = useSshAdd.getState().links?.find((l) => l.host === status.host);
-    return link === undefined ? null : { machine: link.ref, purpose: 'update' };
-  }
-  return { target: /[@:[]/.test(status.host) ? { typed: status.host } : { alias: status.host }, purpose: 'add' };
+  if (status.target !== null) return { target: status.target, purpose: 'add' };
+  return again !== null && again.purpose === 'update' ? again : null;
 }
 
 export function RunSheet({ chat, run, again }: { chat: AddMachineChat | null; run: number | null; again: SshAddStartInput | null }) {
-  const status = useOwnRun(run);
+  const { status, retry } = useOwnRun(run, chat);
   if (status === null) return null;
-  return <Drawn key={status.run} status={status} chat={chat} again={again} />;
+  return <Drawn key={status.run} status={status} again={again} retry={retry} />;
 }
 
-function Drawn({ status, chat, again }: { status: Status; chat: AddMachineChat | null; again: SshAddStartInput | null }) {
+function Drawn({ status, again, retry }: { status: Status; again: SshAddStartInput | null; retry: Retry }) {
   const [typed, setName] = useState<string | null>(null); // null: the prefill, until the person edits it
   const [nameRefusal, setNameRefusal] = useState<string | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [accepted, setAccepted] = useState<string | null>(null); // the latest name main accepted (A22)
   const [pressed, setPressed] = useState(false);
   const [refused, setRefused] = useState<readonly string[] | null>(null);
   const asked = useRef(0);
   const { run, host } = status;
   const name = typed ?? status.ready?.name ?? '';
 
+  const ready = status.step === 'ready' ? status.ready : null;
+  const locked = ready?.nameLocked === true;
   const cancel = () => {
-    void ipc.invoke('ssh.add.cancel', { run }).then((result) => {
-      if (!result.ok) failed(result.error);
+    void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && unanswered('ssh.add.cancel', result.error));
+  };
+  // A22: main judges each value, the latest answer only; Install or Enroll waits for its yes. A value past the command's
+  // bound is the name's shape refused, and is held. An empty name is held without a word. A locked name is the org's.
+  const judge = (trimmed: string) => {
+    const mine = ++asked.current;
+    if (trimmed === '') return;
+    void ipc.invoke('ssh.add.checkName', { run, name: trimmed }).then((result) => {
+      if (mine !== asked.current) return;
+      if (!result.ok) {
+        if (result.error.code === 'invalid_input') setNameRefusal(ORG.enrollRefusals.shape);
+        else unanswered('ssh.add.checkName', result.error);
+        return;
+      }
+      if (result.value.ok) setAccepted(trimmed);
+      else setNameRefusal(ORG.enrollRefusals[result.value.reason]);
     });
   };
-  // A22: the name's refusals as it is typed, the latest answer only; a locked name is the org's and is not asked
   const typeName = (next: string) => {
     setName(next);
     setNameRefusal(null);
-    const mine = ++asked.current;
-    setChecking(true);
-    void ipc.invoke('ssh.add.checkName', { run, name: next.trim() }).then((result) => {
-      if (mine !== asked.current) return;
-      setChecking(false);
-      if (!result.ok) return failed(result.error);
-      setNameRefusal(result.value.ok ? null : ORG.enrollRefusals[result.value.reason]);
-    });
+    setAccepted(null);
+    judge(next.trim());
   };
+  // the prefill is judged as the name step appears, as a typed name is
+  const prefill = ready !== null && !locked ? ready.name : null;
+  useEffect(() => {
+    if (prefill !== null) judge(prefill.trim());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per name step: its prefill
+  }, [prefill]);
   const install = () => {
     setPressed(true);
-    void ipc.invoke('ssh.add.install', { run, name: name.trim() }).then((result) => {
+    void ipc.invoke('ssh.add.install', { run, name: locked ? ready!.name : name.trim() }).then((result) => {
       setPressed(false);
-      if (!result.ok) return failed(result.error);
-      if (!result.value.ok) setNameRefusal(ORG.enrollRefusals[result.value.reason]);
+      if (!result.ok) return unanswered('ssh.add.install', result.error);
+      if (!result.value.ok) {
+        setAccepted(null);
+        setNameRefusal(ORG.enrollRefusals[result.value.reason]);
+      }
     });
   };
-  const approve = () => void ipc.invoke('ssh.add.approve', { run }).then((result) => !result.ok && failed(result.error));
+  const approve = () => void ipc.invoke('ssh.add.approve', { run }).then((result) => !result.ok && unanswered('ssh.add.approve', result.error));
   const tryAgain = () => {
     const input = againOf(status, again);
     if (input === null) return;
     setRefused(null);
-    void startRun(input, chat).then(setRefused);
+    void retry(input).then(setRefused);
   };
 
   const failure = status.failure;
   const live = status.step !== 'failed' && status.step !== 'done';
   const form =
     status.step === 'ready' && status.ready !== null
-      ? { submit: status.ready.installs ? ADD.install : ADD.enroll, can: name.trim() !== '' && nameRefusal === null && !checking && !pressed, act: install, cancel: ADD.cancel }
+      ? { submit: status.ready.installs ? ADD.install : ADD.enroll, can: (locked || (accepted !== null && accepted === name.trim())) && !pressed, act: install, cancel: ADD.cancel }
       : status.step === 'approving' && status.approval === 'cancelled'
         ? { submit: ADD.approve, can: true, act: approve, cancel: ADD.cancel }
         : status.step === 'done'
@@ -300,17 +333,13 @@ export function FailureCard({ failure, host }: { failure: NonNullable<Status['fa
           ))}
         </div>
       )}
-      {failure.technical !== '' && (
-        <>
-          <button type="button" aria-expanded={details.open} aria-controls={details.open ? details.id : undefined} onClick={details.toggle} className={`${TEXT_ACTION} -ml-1.5 inline-flex items-center gap-1 self-start`}>
-            <ChevronDownIcon className={`size-3 transition-transform motion-reduce:transition-none ${details.open ? '' : '-rotate-90'}`} />
-            {ADD.technical}
-          </button>
-          <Disclosure disclosed={details}>
-            <pre className="m-0 max-h-40 w-full overflow-auto font-mono text-ui-sm whitespace-pre-wrap text-fg-muted select-text">{failure.technical}</pre>
-          </Disclosure>
-        </>
-      )}
+      <button type="button" aria-expanded={details.open} aria-controls={details.open ? details.id : undefined} onClick={details.toggle} className={`${TEXT_ACTION} -ml-1.5 inline-flex items-center gap-1 self-start`}>
+        <ChevronDownIcon className={`size-3 transition-transform motion-reduce:transition-none ${details.open ? '' : '-rotate-90'}`} />
+        {ADD.technical}
+      </button>
+      <Disclosure disclosed={details}>
+        <pre className="m-0 max-h-40 w-full overflow-auto font-mono text-ui-sm whitespace-pre-wrap text-fg-muted select-text">{failure.technical}</pre>
+      </Disclosure>
     </div>
   );
 }

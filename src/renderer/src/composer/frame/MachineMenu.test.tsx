@@ -273,7 +273,7 @@ describe('the machine menu', () => {
     const add = within(machines).getByRole('menuitem', { name: MACHINE_WORDS.add });
     expect(add.getAttribute('aria-disabled')).toBeNull();
     await user.click(add);
-    expect(useDialogs.getState().open).toEqual({ kind: 'addMachine', chat: { appSessionId: TAB, projectId: null } });
+    expect(useDialogs.getState().open).toEqual({ kind: 'addMachine', chat: { appSessionId: TAB, projectId: null, projectKey: null } });
     expect(await screen.findByRole('dialog', { name: ADD.pickerTitle })).toBeTruthy();
     expect(screen.getByRole('textbox', { name: ADD.search }), 'the picker’s search').toBeTruthy();
     expect(screen.queryByRole('menu'), 'the menu closed behind it').toBeNull();
