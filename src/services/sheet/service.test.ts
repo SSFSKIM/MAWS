@@ -756,11 +756,30 @@ describe('a moved conversation’s record (the question sheet’s C8)', () => {
     }
     const inbox = readFileSync(join(t.record(X), 'inbox.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { key: string }).key);
     expect(inbox.slice(-3)).toEqual(['maws-00000001', 'maws-00000002', 'maws-00000003']);
-    const uploaded = await t.service.upload(Z, { mediaType: 'image/png', data: PNG.toString('base64') });
-    if (!uploaded.ok) throw new Error(uploaded.why);
-    expect(readFileSync(join(t.record(X), uploaded.path))).toEqual(PNG);
-    for (const address of [X, Y, Z]) expect(await t.service.body(address, { upload: uploaded.path }), address).toEqual({ kind: 'image', mediaType: 'image/png', data: PNG.toString('base64') });
+    // an upload through each address, the storage session and a former keeper among them, lands in the one record
+    for (const address of [Z, X, Y]) {
+      const uploaded = await t.service.upload(address, { mediaType: 'image/png', data: PNG.toString('base64') });
+      if (!uploaded.ok) throw new Error(uploaded.why);
+      expect(readFileSync(join(t.record(X), uploaded.path)), address).toEqual(PNG);
+      for (const reader of [X, Y, Z]) expect(await t.service.body(reader, { upload: uploaded.path }), `${address} → ${reader}`).toEqual({ kind: 'image', mediaType: 'image/png', data: PNG.toString('base64') });
+    }
     expect(readdirSync(join(t.home, 'sheet')).filter((name) => name === Y || name === Z)).toEqual([]); // nothing made under another session's name
+  });
+
+  it('serves a reference body under each address as the record’s model authorizes it, and nothing the model does not list', async () => {
+    const t = start();
+    // the pin's `references` record under X's name, kept by Z (Y before it): its listed questions carry the references
+    seedRecord(t.home, 'references', 'before', X, (state) => ({ ...state, keeper: Z, keeperGen: 2, formerKeepers: [Y] }));
+    await vi.waitFor(() => expect(of(t.emitted, X)).toHaveLength(1));
+    const model = (await t.service.read(Z))!;
+    expect(model).toMatchObject({ session: X, keeper: Z });
+    const [text] = model.open.flatMap((q) => q.references);
+    const captured = readFileSync(join(t.record(X), 'refs', text!.sha256), 'utf8');
+    for (const address of [X, Y, Z]) {
+      expect(await t.service.body(address, { ref: text!.sha256 }), address).toEqual({ kind: 'text', text: captured });
+      expect(await t.service.body(address, { ref: 'a'.repeat(64) }), address).toEqual({ kind: 'gone' });
+    }
+    expect(await t.service.body(OTHER, { ref: text!.sha256 }), 'a session with no role').toEqual({ kind: 'gone' });
   });
 
   it('announces under the storage session, its summary naming the keeper, and joins it to the keeper’s app session, else the storage session’s', async () => {

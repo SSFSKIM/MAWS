@@ -16,11 +16,21 @@ export interface SheetOverviewProps {
 
 const WORDS = SHEET_WORDS.overview;
 const ROW = 'flex w-full min-w-0 items-baseline gap-2 rounded-sm px-2.5 py-1.5 text-left text-fg no-underline outline-accent hover:bg-bg-hover focus-visible:outline-2';
-const listed = (summary: SheetSummary) => summary.unreadable || summary.open + summary.queued + summary.pending + summary.hidden > 0;
+// C8 (N23): a record that fell back is listed for its life, so each record stays reachable, its withdrawn questions and
+// its answers not delivered included
+export const listed = (summary: SheetSummary): boolean => summary.unreadable || summary.open + summary.queued + summary.pending + summary.hidden + (summary.notDelivered ?? 0) > 0 || summary.movedTo !== undefined;
 
 function countsOf(summary: SheetSummary): string {
   if (summary.unreadable) return WORDS.unreadable;
-  const parts = [summary.open > 0 && WORDS.open(summary.open), summary.queued > 0 && WORDS.queued(summary.queued), summary.pending > 0 && WORDS.accepted(summary.pending), summary.hidden > 0 && WORDS.hidden(summary.hidden)];
+  const notDelivered = summary.notDelivered ?? 0;
+  const parts = [
+    summary.open > 0 && WORDS.open(summary.open),
+    summary.queued > 0 && WORDS.queued(summary.queued),
+    summary.pending > 0 && WORDS.accepted(summary.pending),
+    notDelivered > 0 && WORDS.notDelivered(notDelivered),
+    summary.hidden > 0 && WORDS.hidden(summary.hidden),
+    summary.movedTo !== undefined && WORDS.movedOn,
+  ];
   return parts.filter((part) => part !== false).join(' · ');
 }
 

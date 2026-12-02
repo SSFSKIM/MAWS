@@ -75,6 +75,8 @@ const model = 'commands.sheet.read.output.properties.model.anyOf.0.properties';
 const C8_ADDED = [
   ...outcomes('commands.sheet.cards.output.properties.page.properties.items.items.anyOf.0.properties.outcome'),
   'commands.sheet.list.output.properties.sessions.items.properties.keeper',
+  'commands.sheet.list.output.properties.sessions.items.properties.movedTo',
+  'commands.sheet.list.output.properties.sessions.items.properties.notDelivered',
   'commands.sheet.lookup.output.properties.closed.additionalProperties.oneOf.2.properties.reason',
   'commands.sheet.put.input.properties.judged',
   'commands.sheet.put.output.oneOf.1.properties.moved',
@@ -86,6 +88,8 @@ const C8_ADDED = [
   ...outcomes(`${model}.pending.items`),
   ...outcomes('commands.sheet.view.output.properties.items.items.anyOf.0.properties.outcome'),
   'events.sheet.changed.properties.summary.anyOf.0.properties.keeper',
+  'events.sheet.changed.properties.summary.anyOf.0.properties.movedTo',
+  'events.sheet.changed.properties.summary.anyOf.0.properties.notDelivered',
 ];
 
 // The manifest less C8's additions, each found where the classifier names it. An entry's name holds dots, so the path
@@ -138,6 +142,10 @@ describe('a moved conversation’s additions to the wire', () => {
     expect(validateCommandInput('sheet.put', { session: SESSION, lines: [], judged: { ...judged, extra: 1 } }).ok).toBe(false);
     expect(validateCommandOutput('sheet.put', { ok: false, why: 'busy', message: 'm', moved: judged }).ok).toBe(true);
     expect(validateCommandOutput('sheet.put', { ok: false, why: 'moved', message: 'm' }).ok, 'no new `why`').toBe(false);
+    for (const why of ['unavailable', 'no-sheet', 'refused', 'failed']) expect(validateCommandOutput('sheet.put', { ok: false, why, message: 'm', moved: judged }).ok, `\`moved\` with ${why}`).toBe(false);
+    for (const moved of [{ ...judged, keeper: 'app-1' }, { ...judged, keeperGen: -1 }, { keeper: SESSION }, { ...judged, extra: 1 }]) expect(validateCommandOutput('sheet.put', { ok: false, why: 'busy', message: 'm', moved }).ok, JSON.stringify(moved)).toBe(false);
     expect(validateCommandOutput('sheet.list', { sessions: [{ ...summary, keeper: SESSION }], door: { known: false } }).ok).toBe(true);
+    expect(validateCommandOutput('sheet.list', { sessions: [{ ...summary, notDelivered: 2, movedTo: SESSION }], door: { known: false } }).ok).toBe(true);
+    expect(validateCommandOutput('sheet.list', { sessions: [{ ...summary, notDelivered: 0 }], door: { known: false } }).ok, 'present only where there are some').toBe(false);
   });
 });

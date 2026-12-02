@@ -112,6 +112,26 @@ describe('a sheet call’s row', () => {
     expect(later.actions.openSheet).toHaveBeenCalledWith(APP, 'q4', NEXT);
   });
 
+  // C8 (N23): a record the fallback closed keeps its withdrawn question and its answers not delivered for its life; the
+  // session's own sheet is its successor's once that has one, so the call's row is where each line reopens its record
+  it('opens a record that fell back from its call’s lines, beside the successor’s own record and alone, at a withdrawn question and at an answer not delivered', () => {
+    const NEXT = '5eed0000-0000-4000-8000-0000000000e5';
+    const withdrawnQ4 = { at: '2026-11-23T10:00:00.000Z', revision: 1, asker: 'main' as const, header: 'Clash rule', question: 'Which one should the import keep?', how: 'withdrawn' as const, reason: 'moved', callId: 'toolu_sheet' };
+    const notDeliveredQ5 = { key: 'page-q5', id: 'q5', kind: 'answer', revision: 1, by: 'page', at: '2026-11-23T09:30:00.000Z', acceptedAt: '2026-11-23T09:30:00.000Z', recipient: 'main', taken: false, acrossStop: false, images: [], picks: ['Keep the earlier sailing'], text: '', question: { askedAt: '2026-11-23T09:00:00.000Z', asker: 'main', multiSelect: false, options: [], question: 'Question q5?', callId: 'toolu_sheet' }, callId: 'toolu_sheet', notDelivered: { at: '2026-11-23T10:00:00.000Z', successor: NEXT } };
+    const fellBack = model({ fallback: { successor: NEXT, at: '2026-11-23T10:00:00.000Z', why: 'asked' }, closed: { q4: withdrawnQ4 as never }, pending: [notDeliveredQ5 as never] });
+    const records = { 'beside the successor’s own': [[NEXT, model({ session: NEXT, open: [question('q6', { callId: 'toolu_later' })] })], [SESSION, fellBack]], alone: [[SESSION, fellBack]] } as const;
+    for (const [name, models] of Object.entries(records)) {
+      useSheets.setState({ summaries: new Map(models.map(([session]) => [session, { ...summary, session }])), models: new Map(models.map(([session, m]) => [session, m as SheetModel])) });
+      const { actions } = draw(row(THREE));
+      expect(screen.getAllByRole('button', { name: /^Open q/ }).map((button) => button.getAttribute('aria-label')), name).toEqual(['Open q4', 'Open q5']);
+      fireEvent.click(screen.getByRole('button', { name: 'Open q4' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Open q5' }));
+      expect(actions.openSheet, name).toHaveBeenNthCalledWith(1, APP, 'q4', SESSION);
+      expect(actions.openSheet, name).toHaveBeenNthCalledWith(2, APP, 'q5', SESSION);
+      cleanup();
+    }
+  });
+
   it('lays an entry over a line only when the entry names the row’s call, wherever the record gives one', () => {
     const queued = { key: 'maws-00000001', kind: 'answer' as const, picks: ['Keep the earlier sailing'], text: '', images: [], revision: 1, by: 'maws' as const };
     const closed = { how: 'answered' as const, receipt: 'Tides', places: [1], at: '2026-11-23T09:05:00.000Z', revision: 1, asker: 'main' as const };

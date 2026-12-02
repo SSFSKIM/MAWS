@@ -61,30 +61,22 @@ const readState = (dir) => {
 // The record the session asked keeps or kept, else its own
 const storage =
   readdirSync(sheet, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && entry.name !== session && !entry.name.startsWith('.'))
+    .filter((entry) => entry.isDirectory() && entry.name !== session && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(entry.name)) // a record's, never a staged `.next` or a lock
     .map((entry) => entry.name)
     .find((dir) => {
       const state = readState(dir);
       return state !== null && (state.keeper === session || (state.formerKeepers ?? []).includes(session));
     }) ?? session;
 const record = join(sheet, storage);
-const recorded = readState(storage);
-if (recorded === null) die(3, `no sheet: ${session} has no question sheet on this machine`);
-if (judged !== null && (judged.keeper !== (recorded.keeper ?? recorded.session) || judged.keeperGen !== (recorded.keeperGen ?? 0))) {
-  process.stdout.write(`${JSON.stringify({ session, keeper: recorded.keeper ?? recorded.session, keeperGen: recorded.keeperGen ?? 0 })}\n`);
-  die(6, `sheet put: ${session}'s sheet is kept by another session now; nothing appended`);
-}
-if (recorded.fallback) {
-  process.stdout.write(`${JSON.stringify({ session, fallback: { successor: recorded.fallback.successor, why: recorded.fallback.why } })}\n`);
-  die(5, `sheet put: ${session}'s conversation moved on to ${recorded.fallback.successor}; its sheet takes no more answers`);
-}
+if (readState(storage) === null) die(3, `no sheet: ${session} has no question sheet on this machine`);
 
 const lines = input.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line));
 const at = new Date().toISOString();
 const batch = lines.length > 1 ? randomUUID().replaceAll('-', '') : undefined;
 const stamped = lines.map((line) => ({ ...line, at, ...(batch === undefined ? {} : { batch }) }));
 
-// One writer at a time, as the real door holds the record's lock: the append and the places it takes go together.
+// One writer at a time, as the real door holds the record's lock: the judged pair and the fallback are read, and the
+// append and the places it takes are made, under it, so a keeper change between two puts is seen by the later one.
 const lock = join(sheet, `${storage}.fake-lock`);
 for (;;) {
   try {
@@ -95,12 +87,28 @@ for (;;) {
     await sleep(10);
   }
 }
+let refusal = null;
 try {
-  const inbox = join(record, 'inbox.jsonl');
-  appendFileSync(inbox, stamped.map((line) => `${JSON.stringify(line)}\n`).join(''), { mode: 0o600 });
-  stage(stamped.map((line) => line.key), statSync(inbox).size);
+  const recorded = readState(storage);
+  const keeper = recorded?.keeper ?? recorded?.session;
+  const keeperGen = recorded?.keeperGen ?? 0;
+  if (recorded === null) refusal = { code: 3, message: `no sheet: ${session} has no question sheet on this machine` };
+  else if (judged !== null && (judged.keeper !== keeper || judged.keeperGen !== keeperGen)) {
+    refusal = { code: 6, out: { session, keeper, keeperGen }, message: `sheet put: ${session}'s sheet is kept by another session now; nothing appended` };
+  } else if (recorded.fallback) {
+    const { successor, why } = recorded.fallback;
+    refusal = { code: 5, out: { session, fallback: { successor, why } }, message: `sheet put: ${session}'s conversation moved on to ${successor}; its sheet takes no more answers` };
+  } else {
+    const inbox = join(record, 'inbox.jsonl');
+    appendFileSync(inbox, stamped.map((line) => `${JSON.stringify(line)}\n`).join(''), { mode: 0o600 });
+    stage(stamped.map((line) => line.key), statSync(inbox).size);
+  }
 } finally {
   rmdirSync(lock);
+}
+if (refusal !== null) {
+  if (refusal.out) process.stdout.write(`${JSON.stringify(refusal.out)}\n`);
+  die(refusal.code, refusal.message);
 }
 
 if (env.FAKE_SMINOS_RESULTS) process.stdout.write(readFileSync(env.FAKE_SMINOS_RESULTS, 'utf8'));

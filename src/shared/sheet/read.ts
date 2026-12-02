@@ -271,6 +271,7 @@ export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (referen
 export function summaryOf(model: SheetModel, facts: Pick<SheetSummary, 'appSessionId' | 'title' | 'live'>): SheetSummary {
   const waiting = model.open.filter((question) => question.queued === undefined);
   const asked = waiting.map((question) => question.askedAt).sort();
+  const notDelivered = model.pending.filter((outcome) => outcome.notDelivered !== undefined).length;
   return {
     session: model.session,
     appSessionId: facts.appSessionId,
@@ -279,11 +280,13 @@ export function summaryOf(model: SheetModel, facts: Pick<SheetSummary, 'appSessi
     seq: model.seq,
     open: waiting.length,
     queued: model.open.length - waiting.length,
-    pending: model.pending.length,
+    pending: model.pending.length - notDelivered,
     hidden: model.hidden.length,
     oldestAskedAt: asked[0] ?? null,
     unreadable: false,
     ...(model.keeper !== undefined && isSheetSession(model.keeper) ? { keeper: model.keeper } : {}), // C8 (N19)
+    ...(notDelivered > 0 ? { notDelivered } : {}), // C8 (N23): not delivered, which is not pending
+    ...(model.fallback !== undefined && isSheetSession(model.fallback.successor) ? { movedTo: model.fallback.successor } : {}),
   };
 }
 

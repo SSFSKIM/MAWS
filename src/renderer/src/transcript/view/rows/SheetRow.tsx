@@ -86,11 +86,13 @@ function overlaid(line: SheetRowLine, model: SheetModel | null, call: string, la
   const pending = model.pending.find((outcome) => outcome.id === id);
   if (pending !== undefined) {
     if (!namesCall(pending, call)) return stored;
-    return { line, said: outcomeSaid(pending.kind === 'answer' ? { how: 'answered', receipt: receiptOf(pending.picks, pending.text), ...(outcomeReceiptCut(pending) ? { receiptCut: true as const } : {}) } : { how: 'dismissed' }), open: false };
+    // C8: an answer the fallback marked not delivered stays on its record for good, which Open reaches (the session's
+    // own sheet is the successor's once it has one)
+    return { line, said: outcomeSaid(pending.kind === 'answer' ? { how: 'answered', receipt: receiptOf(pending.picks, pending.text), ...(outcomeReceiptCut(pending) ? { receiptCut: true as const } : {}) } : { how: 'dismissed' }), open: pending.notDelivered !== undefined };
   }
   const closed = model.closed[id];
-  // C8 (N23): a question the record's fallback withdrew reads why
-  if (closed !== undefined && namesCall(closed, call) && closed.how === 'withdrawn' && closed.reason === 'moved') return { line, said: { kind: 'receipt', how: 'withdrawn', text: SHEET_WORDS.moved.withdrawn, queued: false }, open: false };
+  // C8 (N23): a question the record's fallback withdrew reads why, with Open to the record that keeps it
+  if (closed !== undefined && namesCall(closed, call) && closed.how === 'withdrawn' && closed.reason === 'moved') return { line, said: { kind: 'receipt', how: 'withdrawn', text: SHEET_WORDS.moved.withdrawn, queued: false }, open: true };
   if (closed !== undefined && namesCall(closed, call)) return { line, said: outcomeSaid(closed.how === 'answered' ? { how: 'answered', receipt: closed.receipt } : { how: closed.how }), open: false };
   if (closed === undefined && large.has(id)) return { line, said: { kind: 'too_large' }, open: false };
   return stored;

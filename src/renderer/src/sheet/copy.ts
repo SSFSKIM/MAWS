@@ -76,6 +76,8 @@ export const SHEET_WORDS = {
     queued: (n: number) => `${n} queued`,
     accepted: (n: number) => `${n} accepted`,
     hidden: (n: number) => `${n} dismissed`,
+    notDelivered: (n: number) => `${n} not delivered`, // C8 (N23): this child's own, the owner's to change
+    movedOn: 'moved on', // C8: a record that fell back, its conversation gone on in another session
     unreadable: 'Unreadable',
     age: (ms: number) => {
       const minutes = Math.floor(ms / 60_000);

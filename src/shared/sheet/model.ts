@@ -314,6 +314,10 @@ export const SheetSummarySchema = z.object({
   oldestAskedAt: Time.nullable(), // of the questions counted in `open`
   unreadable: z.boolean(),
   keeper: SheetSessionIdSchema.optional(), // C8 (N19): the session that keeps the record, where the record names one
+  // C8 (N23): the outcomes the fallback marked not delivered, never counted in `pending`, where there are any; and the
+  // session the conversation went on in, on a record that fell back, which keeps it listed for its life
+  notDelivered: Int1.optional(),
+  movedTo: SheetSessionIdSchema.optional(),
 });
 export type SheetSummary = z.infer<typeof SheetSummarySchema>;
 
@@ -330,10 +334,13 @@ export type SheetPutEntry = z.infer<typeof SheetPutEntrySchema>;
 
 export const SheetPutResultSchema = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), results: z.array(SheetPutEntrySchema) }),
-  // C8 (N28): `moved`, a put judged for a keeper that no longer keeps the record (the door's exit 6), nothing appended;
-  // only a put that carried `judged` is answered so, and only the endpoint hears it. Its `why` is `busy`, which a reader
-  // that knows no `moved` reads as "send again" (an enum's new value is no minor's change).
-  z.object({ ok: z.literal(false), why: z.enum(['unavailable', 'no-sheet', 'refused', 'busy', 'failed']), message: z.string(), moved: z.object({ keeper: SheetSessionIdSchema, keeperGen: Int0 }).optional() }),
+  // C8 (N28, §T7): `moved`, a put judged for a keeper that no longer keeps the record (the door's exit 6), nothing
+  // appended; only a put that carried `judged` is answered so, and only the endpoint hears it. Its `why` is `busy`, which
+  // a reader that knows no `moved` reads as "send again" (an enum's new value is no minor's change), and no other `why`
+  // carries it (a check the wire's rendering does not show, so the manifest is as it was)
+  z
+    .object({ ok: z.literal(false), why: z.enum(['unavailable', 'no-sheet', 'refused', 'busy', 'failed']), message: z.string(), moved: z.strictObject({ keeper: SheetSessionIdSchema, keeperGen: Int0 }).optional() })
+    .refine((refusal) => refusal.moved === undefined || refusal.why === 'busy', { message: 'Only a busy refusal names where the record moved.', path: ['moved'] }),
 ]);
 export type SheetPutResult = z.infer<typeof SheetPutResultSchema>;
 

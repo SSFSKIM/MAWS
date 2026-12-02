@@ -322,7 +322,9 @@ describe('a moved conversation’s record (C8)', () => {
         if (got === null) continue;
         const model = modelOfJson(got.state, got.tail);
         for (const member of C8) expect(Object.hasOwn(model, member), `${name} ${side} ${member}`).toBe(false);
-        expect(Object.hasOwn(summaryOf(model, { appSessionId: null, title: null, live: null }), 'keeper'), `${name} ${side}`).toBe(false);
+        const summary = summaryOf(model, { appSessionId: null, title: null, live: null });
+        for (const member of ['keeper', 'notDelivered', 'movedTo']) expect(Object.hasOwn(summary, member), `${name} ${side} ${member}`).toBe(false);
+        expect(summary.pending, `${name} ${side}`).toBe(model.pending.length);
       }
     }
   });
@@ -337,6 +339,16 @@ describe('a moved conversation’s record (C8)', () => {
     expect(fell.closed.q1).toMatchObject({ how: 'withdrawn', reason: 'moved' });
     expect(fell.pending.map((outcome) => [outcome.id, outcome.notDelivered?.sent === true])).toEqual([['q3', false], ['q4', true], ['q5', false]]);
     expect(summaryOf(fell, { appSessionId: null, title: null, live: null })).not.toHaveProperty('keeper');
+  });
+
+  it('counts the answers not delivered apart from those pending, and names the session a record that fell back moved to', () => {
+    const fell = modelOfJson(sideOf('fallback-asked', 'after')!.state);
+    expect(summaryOf(fell, { appSessionId: null, title: null, live: null })).toMatchObject({ pending: 0, notDelivered: 3, movedTo: fell.fallback!.successor });
+    const held = modelOfJson(sideOf('keeper-adopted', 'after')!.state);
+    const summary = summaryOf(held, { appSessionId: null, title: null, live: null });
+    expect(summary.pending, 'held, not undelivered: still to come').toBe(2);
+    expect(summary).not.toHaveProperty('notDelivered');
+    expect(summary).not.toHaveProperty('movedTo');
   });
 
   it('holds a record whose pending answers the fallback marked not delivered as holding nothing, and one held at the seam as holding them', () => {

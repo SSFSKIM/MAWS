@@ -3,8 +3,10 @@
 // the one record: a revision reaches both, a draft typed in one is in the other (their memory is the record's, under
 // X's name), and an answer sent from the tab at Y is appended to X's record by the stand-in door, which resolves Y as
 // the keeper the record names.
+import { cpSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import { stepToAfter } from '../../../test/support/sheet-records';
+import { SHEET_FIXTURES, stepToAfter } from '../../../test/support/sheet-records';
 import { expect, test } from './fixtures';
 import { fixtureSession, inboxOf, seedRecord, stateOf, writeState } from './records';
 import { until } from './rig';
@@ -41,4 +43,33 @@ test('a tab left open at the storage session and one opened at the keeper follow
   await until(() => inboxOf(mawsd.home, X).length === had + 1, 20_000, 'the answer, in X’s inbox');
   expect(inboxOf(mawsd.home, X)[had]).toMatchObject({ kind: 'answer', id: 'q1', revision: 2, by: 'page', text: 'Passkeys, with a magic link on old devices' });
   for (const tab of [page, atY]) await expect(card(tab, 'q1').getByText(/^Queued\./), 'queued, in each tab').toBeVisible({ timeout: 20_000 });
+});
+
+// After the fallback (N23): the record that fell back stays on the overview for its life, beside the successor's own
+// record and alone (holding a withdrawn question only), and each row opens its record, which says what became of each.
+test('after a fallback the overview lists the record that fell back, beside the successor’s own and alone, and each opens to what became of its questions and answers', async ({ page, mawsd }) => {
+  const FELL = fixtureSession('fallback-asked');
+  const SUCCESSOR = '5eed0000-0000-4000-8000-000000000226'; // the fixture's `as`: its own record, a question open on it
+  const ALONE = '5eed0000-0000-4000-8000-0000000000d8'; // a record whose fallback withdrew its one question, nothing else on it
+  seedRecord(mawsd.home, 'fallback-asked', 'after');
+  cpSync(join(SHEET_FIXTURES, 'fallback-asked/after/sheet', SUCCESSOR), join(mawsd.home, 'sheet', SUCCESSOR), { recursive: true });
+  seedRecord(mawsd.home, 'fallback-asked', 'after', ALONE, (state) => ({ ...state, pending: [], closed: { q1: state.closed.q1 } }));
+  await page.goto(`${mawsd.url}/`);
+  await mawsd.pair(page);
+  const row = (session: string) => page.locator(`[data-sheet-session="${session}"]`);
+  for (const session of [FELL, SUCCESSOR, ALONE]) await expect(row(session), session).toBeVisible({ timeout: 20_000 });
+  await expect(row(FELL)).toContainText('3 not delivered · moved on');
+  await expect(row(FELL)).not.toContainText('accepted');
+  await expect(row(ALONE)).toContainText('moved on');
+
+  await row(FELL).getByRole('link').click();
+  await expect(page).toHaveURL(`${mawsd.url}/s/${FELL}`);
+  await expect(page.locator('[data-sheet-withdrawn="q1"]')).toContainText('Withdrawn: the conversation moved to another session.', { timeout: 20_000 });
+  await expect(page.locator('[data-sheet-outcome="q4"]')).toHaveAttribute('data-sheet-moved', 'not-delivered-sent');
+
+  await page.goto(`${mawsd.url}/`);
+  await row(ALONE).getByRole('link').click();
+  await expect(page).toHaveURL(`${mawsd.url}/s/${ALONE}`);
+  await expect(page.locator('[data-sheet-withdrawn="q1"]')).toContainText('Withdrawn: the conversation moved to another session.', { timeout: 20_000 });
+  await expect(page.locator('[data-sheet-outcome]')).toHaveCount(0);
 });

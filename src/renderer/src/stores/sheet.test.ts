@@ -21,6 +21,7 @@ import {
   selectSheetModel,
   selectSheetSession,
   selectSheetSessions,
+  selectShownSheet,
   selectSheetSummary,
   SHEET_READ_RESTARTS,
   SHEET_RETRY_MS,
@@ -150,6 +151,12 @@ describe('connectSheets', () => {
     // the fallback: A's record names no keeper, and C has a record of its own, which is the session's sheet
     const fell = { ...state, summaries: new Map([[A, summary(A, { appSessionId: APP })], [C, summary(C, { appSessionId: APP })]]) };
     expect(selectSheetSessions(fell, APP, { terminal: false, engineSession: C, chain: [A] })).toEqual([C, A]);
+    // each reopens: an open naming the record that fell back shows it, beside the successor's own and alone
+    const known = { terminal: false, engineSession: C, chain: [A] };
+    expect(selectShownSheet(fell, APP, known, A), 'beside the successor’s own').toBe(A);
+    expect(selectShownSheet(fell, APP, known, null), 'the session’s own, by default').toBe(C);
+    const alone = { ...state, summaries: new Map([[A, summary(A, { appSessionId: APP, movedTo: C })]]) };
+    expect(selectShownSheet(alone, APP, known, A), 'alone').toBe(A);
   });
 });
 

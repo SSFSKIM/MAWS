@@ -326,6 +326,21 @@ describe('a moved conversation’s sheet (C8)', () => {
     expect(store.state().shown).toMatchObject({ session: Y, model: null });
   });
 
+  it('a tab at the successor showing its own record hears the adoption of the storage session’s that comes before the read its removal started answers none', async () => {
+    const { store, pending, answer } = c8();
+    store.show(Y);
+    await answer(0, { ok: true, model: model(1, Y), door: DOOR }); // Y's own record
+    store.changed(Y, null); // Y's own record removed as Y adopts X's
+    const removal = pending.length - 1;
+    store.changed(X, kept(X, Y)); // X's announcement, naming Y its keeper, while Y's own model is still held
+    const adoption = pending.length - 1;
+    expect(adoption, 'a read for the adoption').toBe(removal + 1);
+    expect(pending[adoption]!.session).toBe(Y);
+    await answer(removal, { ok: true, model: null, door: DOOR }); // the removal's read: no record under Y's own name
+    await answer(adoption, { ok: true, model: keptModel(2, Y), door: DOOR }); // the adoption's: X's record, kept by Y
+    expect(store.state().shown).toMatchObject({ session: Y, model: { session: X, keeper: Y } });
+  });
+
   it('keeps the memory under the model’s session: a read whose model names another is drawn unsettled and read again under it, and another tab’s write there is heard', async () => {
     const { store, pending, baselines, answer, listening } = c8();
     store.show(Y);

@@ -125,12 +125,15 @@ export function createStore(deps: StoreDeps): SheetStore {
     });
   }
 
-  // C8: whether a change of `session` is one of the shown sheet's (above)
+  // C8: whether a change of `session` is one of the shown sheet's (above). A summary naming the address as its keeper is
+  // matched whatever model is held: a tab at Y showing Y's own record, removed as Y adopts X's, may hear X's adoption
+  // before the read its removal started answers none, and that read is then the last it would make
   const isShown = (session: string, summary: SheetSummary | null): boolean => {
     const shown = state.shown;
     if (shown === null) return false;
+    if (summary !== null && summary.keeper === shown.session) return true;
     if (shown.model) return shown.model.session === session;
-    return shown.session === session || (summary !== null && summary.keeper === shown.session);
+    return shown.session === session;
   };
 
   // Not fresh until a read started after the next `ready` is applied (a connection's `paired`, or its `unavailable`)

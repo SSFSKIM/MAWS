@@ -5,7 +5,7 @@
 export { QuestionCard, type QuestionCardProps } from './QuestionCard';
 export { OutcomeCard, type OutcomeCardProps } from './OutcomeCard';
 export { SessionSheet, type SessionSheetProps } from './SessionSheet';
-export { SheetOverview, type SheetOverviewProps } from './SheetOverview';
+export { listed, SheetOverview, type SheetOverviewProps } from './SheetOverview';
 export { ReferenceView, type ReferenceViewProps } from './ReferenceView';
 export { SheetMarkdown, sheetLinkAction, type SheetLinkAction, type SheetMarkdownProps } from './SheetMarkdown';
 export type { SheetHost } from './host';

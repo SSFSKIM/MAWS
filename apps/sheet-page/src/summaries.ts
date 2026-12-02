@@ -1,14 +1,14 @@
-// What the page reads of the summaries (§P; F8): the sessions the overview lists, the same filter as C3's overview
-// (whose own is not exported), and the browser tab's title, the place with the count of open questions before it: the
-// sum of `SheetSummary.open` (open questions with no queued answer) across the sessions the page shows. On the Task
+// What the page reads of the summaries (§P; F8): the sessions the overview lists, by C3's overview's own filter, and the
+// browser tab's title, the place with the count of open questions before it: the sum of `SheetSummary.open` (open
+// questions with no queued answer) across the sessions the page shows. On the Task
 // Board (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md K18) the title is "Tasks", with the count of open
 // blocking tasks before it.
 import type { SheetSummary } from '@shared/sheet/model';
-import { SHEET_WORDS } from '../../../src/renderer/src/sheet';
+import { listed, SHEET_WORDS } from '../../../src/renderer/src/sheet';
 import { BOARD, PAGE } from './copy';
 import type { Place } from './route';
 
-export const listed = (summary: SheetSummary): boolean => summary.unreadable || summary.open + summary.queued + summary.pending + summary.hidden > 0;
+export { listed }; // the overview's own rule (C8: a record that fell back included)
 
 export const titleNameOf = (summary: SheetSummary): string => summary.title ?? SHEET_WORDS.overview.untitled(summary.session);
 
