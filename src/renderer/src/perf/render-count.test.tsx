@@ -310,12 +310,13 @@ describe('the render budget (perf-under-load M2)', () => {
     expect(Object.keys(RETURN_ALLOWANCE).sort()).toEqual([...SURFACES].sort());
   });
 
-  // A reading the case did not produce fails as surely as one over its ceiling.
+  // A reading the case did not produce fails as surely as one over its ceiling; an exact one, as surely as one off its count.
   const over = (read: Partial<Record<string, number>>, budget: Partial<Record<string, Ceiling>>): string[] =>
     Object.entries(budget).flatMap(([reading, ceiling]) => {
       if (!('max' in ceiling!)) return [];
       const value = read[reading];
       if (value === undefined) return [`${reading}: no reading`];
+      if (ceiling.exact) return value !== ceiling.max ? [`${reading}: ${value}, not exactly ${ceiling.max} (read at ${ceiling.since})`] : [];
       return value > ceiling.max ? [`${reading}: ${value} over its ceiling ${ceiling.max} (read at ${ceiling.since})`] : [];
     });
 

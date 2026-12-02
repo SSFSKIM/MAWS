@@ -32,14 +32,17 @@ export type ReturnCase = (typeof RETURN_CASES)[number];
 
 /**
  * A reading's bound. `target`: what Interfaces §D asks, a number, or in words where no count of a whole surface can say
- * it. `max` with `since`: the ceiling, a count read at that commit. `pending`: nothing produces the reading yet; it
- * asserts nothing until the milestone named records its first count, never read as zero.
+ * it. `max` with `since`: the ceiling, a count read at that commit; with `exact`, the count must equal `max`, for a
+ * counter a ceiling cannot hold (one that never fired reads 0 inside a counted window, which an upper bound passes).
+ * `pending`: nothing produces the reading yet; it asserts nothing until the milestone named records its first count,
+ * never read as zero.
  */
-export type Ceiling = { target: number | string } & ({ max: number; since: string } | { pending: string });
+export type Ceiling = { target: number | string } & ({ max: number; since: string; exact?: true } | { pending: string });
 
-// The commit the ceilings below were read on.
+// The commit the ceilings below were read on: M2's, and M3's for case B's client readings.
 const READ_AT = 'd6ccb4c76';
 const at = (max: number, target: number | string): Ceiling => ({ target, max, since: READ_AT });
+const M3_READ_AT = '1a4276f38';
 
 // What the transcript may commit while its session streams, and the sidebar for an append (Interfaces §D, A and C): the
 // streaming row's subtree and the follow control, and the appended session's own row. A whole surface's count cannot
@@ -51,10 +54,11 @@ export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>
   A: { sidebar: at(10, 0), tabs: at(10, 0), transcript: at(133, STREAMING_ROW), composer: at(100, 0), channel: at(0, 0), cards: at(100, 0), panel: at(100, 0) },
   B: {
     sidebar: at(0, 0), tabs: at(0, 0), transcript: at(2, 0), composer: at(0, 0), channel: at(0, 0), cards: at(0, 0), panel: at(0, 0),
-    // per batch of deltas alone for a session with no mounted reader: one pre-scan, no validation, no listener run
-    'ipc.prescan': { target: BATCHES, pending: 'M3 (the client pre-scans no payload before it)' },
-    'ipc.validate': at(700, 0),
-    'ipc.listener': at(700, 0),
+    // per batch of deltas alone for a session with no mounted reader: one pre-scan, no validation, no listener run (M3's
+    // target, reached; the pre-scans exactly one per batch)
+    'ipc.prescan': { target: BATCHES, max: BATCHES, since: M3_READ_AT, exact: true },
+    'ipc.validate': { target: 0, max: 0, since: M3_READ_AT },
+    'ipc.listener': { target: 0, max: 0, since: M3_READ_AT },
   },
   C: { sidebar: at(100, OWN_ROW), tabs: at(200, 0), transcript: at(3, 0), composer: at(0, 0), channel: at(100, 0), cards: at(0, 0), panel: at(0, 0) },
   'A, covered': { sidebar: at(10, 0), tabs: at(10, 0), transcript: at(112, 0), composer: at(100, 0), channel: at(0, 0), cards: at(100, 0), panel: at(100, 0) },
