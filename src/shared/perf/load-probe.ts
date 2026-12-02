@@ -198,9 +198,10 @@ export function aclListed(lsText: string): boolean {
 
 // macOS: whether `dir` carries an ACL entry (one granting another account a read would pass the 0700 test, and a file
 // made in it could inherit the grant). Node has no reader of ACLs, so `ls` prints them; one it cannot list counts as one.
-// Read only as a probe starts, and only on macOS.
-function hasAcl(dir: string, platform: NodeJS.Platform): boolean {
-  if (platform !== 'darwin') return false;
+// Read only as a probe starts, and only on macOS: the system the process runs on, never the footprint reader's
+// platform option, which tests set to drive that reader.
+function hasAcl(dir: string): boolean {
+  if (process.platform !== 'darwin') return false;
   try {
     return aclListed(execFileSync('/bin/ls', ['-lde', dir], { encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 5_000 }));
   } catch {
@@ -211,8 +212,8 @@ function hasAcl(dir: string, platform: NodeJS.Platform): boolean {
 // The output directory, the owner's alone. One the probe makes is made 0700. One that exists is taken only as it is: a
 // directory, not a symlink, this user's, and 0700; anything else is refused and left unchanged. Answers whether it was
 // `made` now or `taken` as it was, or null when refused.
-function privateDir(dir: string, platform: NodeJS.Platform): 'made' | 'taken' | null {
-  const ours = (stat: Stats) => stat.isDirectory() && (process.getuid === undefined || stat.uid === process.getuid()) && (stat.mode & 0o777) === 0o700 && !hasAcl(dir, platform);
+function privateDir(dir: string): 'made' | 'taken' | null {
+  const ours = (stat: Stats) => stat.isDirectory() && (process.getuid === undefined || stat.uid === process.getuid()) && (stat.mode & 0o777) === 0o700 && !hasAcl(dir);
   try {
     return ours(lstatSync(dir)) ? 'taken' : null;
   } catch (error) {
@@ -251,8 +252,8 @@ function openLineFile(path: string): number | null {
 }
 
 function start(dir: string, until: number | null, source: Running['source']): void {
-  const { role, periodMs, platform } = config!;
-  const found = privateDir(dir, platform);
+  const { role, periodMs } = config!;
+  const found = privateDir(dir);
   if (found === null) return;
   const path = join(dir, `${role}-${process.pid}.jsonl`);
   const fd = openLineFile(path);
