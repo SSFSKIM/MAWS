@@ -570,7 +570,7 @@ test('e2e:load-ab with --peer-exact at an equal wire: the trailers, a measured e
   const lists = { ...workflowEnv(own('.github/workflows/gate.yml')), GATE_RUNNER: 'pool', GATE_E2E_RUNNER: 'macos' };
   const { scripts } = JSON.parse(own('package.json'));
   const { outputs } = planOf({ ...lists, HEAD_MESSAGE: `ci-gate: test\n\nGates: e2e:load-ab\n${result.trailers.join('\n')}` }, scripts, Date.now());
-  const entry = { group: 'load-ab', script: 'e2e:load-ab', slug: 'load-ab', build: false, libreoffice: false, poppler: false, measured: true, prebuild: 'harness', runner: JSON.stringify(['self-hosted', 'macOS', 'ARM64', 'ci-kit-mac-home']), timeout: 160, peer, peer_variant: 'harness' };
+  const entry = { group: 'load-ab', script: 'e2e:load-ab', slug: 'load-ab', build: false, libreoffice: false, poppler: false, measured: true, prebuild: 'harness', runner: JSON.stringify(['self-hosted', 'macOS', 'ARM64', 'ci-kit-mac-home']), timeout: 180, peer, peer_variant: 'harness' };
   assert.deepEqual(JSON.parse(outputs.e2e), [entry]);
   assert.equal(outputs.e2e_host, outputs.e2e);
   // gate.yml's peer step: `gate-peer.sh prepare "$PEER" "$RUNNER_TEMP/maws-peer" "$PEER_VARIANT"` in the job's shallow

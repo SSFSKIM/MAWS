@@ -222,10 +222,11 @@ env:
   # board-live's steps stop at 50 minutes and its teardown is bounded within its test's 60, after the page's build;
   # board-app-live's at 55, within its test's 65, after the app's build.
   # The load scene's groups (perf-under-load M1): each cap is its test's own timeout (e2e/load.spec.ts: a pass of the
-  # windows and 8 minutes of setup, three passes for an A/B/A, and 10 more; the diagnostics' 90), its builds (the peer's
-  # too for an A/B/A) and room for the load rule's settle waits. load-counts, the counted scene, is a macOS lane's
+  # windows it plays and 8 minutes of setup, three passes for an A/B/A, 20 for a pinned product's own build, and 10 more;
+  # the diagnostics' 90), its builds (the peer's too for an A/B/A) and room for the load rule's settle waits. A repeat
+  # plays the windows before its own unrecorded, so -stream plays seventeen minutes a pass. load-counts, the counted scene, is a macOS lane's
   # ordinary job after its build.
-  E2E_MINUTES: daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=150 load-ab-idle=85 load-ab-stream=100 load-diag=110 load-counts=40
+  E2E_MINUTES: daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=170 load-ab-idle=110 load-ab-stream=140 load-diag=110 load-counts=40
   # The Mac jobs that may run beside another: e2e groups, and `unit:darwin`, that ask for ci-kit's shared instances
   # ([ci-kit-mac-shared], their only label), which run two jobs at a time on the mini's one desktop (ci-kit's mac-lane
   # concurrency spec, SSFSKIM/ci-kit docs/doperpowers/specs/2026-10-21-mac-lane-concurrency-design.md). Every other Mac
