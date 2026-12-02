@@ -22,7 +22,7 @@ import { DAEMON_FILES, daemonPaths } from '@shared/daemon/files';
 import type { AppSessionId } from '@shared/graph/ids';
 import { slugOf } from '../../src/engine-host/fs/paths';
 import { writeLatencyEngine } from '../../test/support/latency-engine';
-import { BURST_FENCE_LAST_LINE, PROFILE_PATH, expectedFrames, readProfiles, toolFileOf } from '../../test/support/load-profile.mjs';
+import { BURST_FENCE_LAST_LINE, PROFILE_FIXTURE, expectedFrames, readProfiles, toolFileOf } from '../../test/support/load-profile.mjs';
 import { writeLoadTranscript } from '../../test/support/load-transcript';
 import {
   armWindows,
@@ -160,7 +160,7 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
   mkdirSync(configHome, { recursive: true });
   mkdirSync(probeDir, { recursive: true, mode: 0o700 });
   mkdirSync(countsDir, { recursive: true });
-  const bin = writeLatencyEngine(join(dir, 'engine'), join(dir, 'stub-samples.jsonl'), { startsFile, load: { profile: PROFILE_PATH, counts: countsDir, noSamples: true } });
+  const bin = writeLatencyEngine(join(dir, 'engine'), join(dir, 'stub-samples.jsonl'), { startsFile, load: { profile: join(TEST_FIXTURE_DIR, PROFILE_FIXTURE), counts: countsDir, noSamples: true } });
 
   // the profile at the owner's history scale, the long transcripts the resumed sessions read, the board and the channel
   await writeSpineFixture({ profile: userData, folders: join(dir, 'projects'), transcripts: configHome });
@@ -634,7 +634,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     const sessions: SceneSessions = { shown: streaming[0]!.id, unshown: [streaming[1]!.id, streaming[2]!.id], streaming: streaming.map((x) => x.id), live: scene.sessions.map((x) => x.id) };
 
     // validity: what the outside can see on any build
-    const profiles = readProfiles();
+    const profiles = readProfiles(join(TEST_FIXTURE_DIR, PROFILE_FIXTURE));
     const expected = (d: StubCounts['directives'][number]) => expectedFrames(profiles, d.profile, d.endedAt === null ? d.playedSeconds : d.seconds, { complete: d.endedAt !== null });
     const starts = new Map(readFileSync(scene.startsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { pid: number; at: number }).map((x) => [x.pid, x.at]));
     const liveSeconds = (list: readonly StubCounts[]) => list.reduce((sum, c) => sum + Math.max(0, (c.at - (starts.get(c.pid) ?? c.at)) / SEC), 0);

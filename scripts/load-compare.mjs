@@ -17,9 +17,9 @@
 //
 // The verdict is exported for test/support/load.ts, which re-exports it (Interfaces §B); the summary's shape is that
 // file's LoadSummary, with `baseline.spreads` keyed `<window>/<metric>`.
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import process from 'node:process';
-import { fileURLToPath } from 'node:url';
 
 // The floors, by metric family: CPU seconds per minute, MiB, ms of frame p95, ms of long-task total, ms of tab switch;
 // one long task for their count, the smallest step a count can move.
@@ -144,7 +144,9 @@ export function lines(summary) {
   return out;
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// The e2e spec imports this file through Playwright's CommonJS transform, where import.meta is not allowed, so the CLI
+// check reads the script's name (as scripts/resume-times.mjs does).
+if (process.argv[1] !== undefined && basename(process.argv[1]) === 'load-compare.mjs') {
   const file = process.argv[2];
   let summary;
   try {

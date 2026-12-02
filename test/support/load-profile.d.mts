@@ -1,6 +1,7 @@
 // Types for load-profile.mjs, the load scene's stream planner (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md,
 // M1), and for the counts file the stub engine writes in load mode (test/support/latency-engine-stub.mjs).
-export const PROFILE_PATH: string;
+/** The profile file's path under test/fixtures (TEST_FIXTURE_DIR). */
+export const PROFILE_FIXTURE: string;
 export const BURST_FENCE_LAST_LINE: string;
 
 export interface RealisticProfile {
@@ -73,7 +74,7 @@ export interface LoadCounts {
   plainTurns: number; // other prompts, answered as outside load mode
 }
 
-export function readProfiles(path?: string): Profiles;
+export function readProfiles(path: string): Profiles;
 export function parseDirective(text: string): { profile: string; seconds: number; append: boolean } | null;
 export function toolFileOf(sessionId: string): string;
 export function kindOf(frame: unknown): string;

@@ -2,9 +2,11 @@
 // profiles"): the profile file's rates and mixes hold as the spec reads them off real days, and what a directive emits,
 // whole or cut off part way, is counted by expectedFrames exactly as the plan lays it out.
 import { describe, expect, it } from 'vitest';
-import { BURST_FENCE_LAST_LINE, expectedFrames, framesOfDirectives, kindOf, planDirective, readProfiles, toolFileOf, type PlanStep } from './load-profile.mjs';
+import { join } from 'node:path';
+import { TEST_FIXTURE_DIR } from './fixtures';
+import { BURST_FENCE_LAST_LINE, PROFILE_FIXTURE, expectedFrames, framesOfDirectives, kindOf, planDirective, readProfiles, toolFileOf, type PlanStep } from './load-profile.mjs';
 
-const profiles = readProfiles();
+const profiles = readProfiles(join(TEST_FIXTURE_DIR, PROFILE_FIXTURE));
 const STREAM = 'stream_event:';
 const isRow = (kind: string) => kind.startsWith(STREAM);
 const sum = (counts: Record<string, number>, keep: (kind: string) => boolean) => Object.entries(counts).filter(([kind]) => keep(kind)).reduce((n, [, v]) => n + v, 0);

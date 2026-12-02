@@ -1,7 +1,9 @@
 // The load scene's stream planner (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1, "The
 // profiles"; Interfaces §B, the stub's contract): the one place that says what a `load:<profile>:<seconds>` directive
 // emits. test/support/latency-engine-stub.mjs plays the plan, frame by frame, and the scene counts against it, so the
-// two can never disagree. Plain Node ESM: the stub imports it as a script, TypeScript through load-profile.d.mts.
+// two can never disagree. Plain Node ESM: the stub imports it as a script, TypeScript through load-profile.d.mts. No
+// `import.meta`: the e2e scene imports it through Playwright's CommonJS transform, so the profile's path is the caller's
+// (`PROFILE_FIXTURE` under test/fixtures).
 //
 // A plan is a list of timed steps, each one frame of a kind (`kindOf`, the key the stub's counts file uses), opened by
 // the turn's start (the prompt's lifecycle, the turn's `system` init and status, the prompt's echo) and ended by a
@@ -18,16 +20,14 @@
 // is exactly what it has written so far. Counts are additive over time: the steps at most `b` are those at most `a`
 // and those in (a, b].
 import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-export const PROFILE_PATH = join(dirname(fileURLToPath(import.meta.url)), '../fixtures/load/stream-profile.json');
+export const PROFILE_FIXTURE = 'load/stream-profile.json';
 export const BURST_FENCE_LAST_LINE = 'burst-fence-last-line';
 const DIRECTIVE = /^load:([a-z]+):(\d+(?:\.\d+)?)(?::(noappend))?$/;
 const DELTA = 'stream_event:content_block_delta:';
 const FALLBACK_SESSION = '00000000-0000-4000-8000-000000000000';
 
-export function readProfiles(path = PROFILE_PATH) {
+export function readProfiles(path) {
   const profiles = JSON.parse(readFileSync(path, 'utf8'));
   if (profiles.version !== 1) throw new Error(`${path}: stream profile version ${profiles.version}, not 1`);
   const { round } = profiles.realistic;

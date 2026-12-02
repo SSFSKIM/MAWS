@@ -21,8 +21,9 @@ import { buildLaunch, RELAY_URL } from '../../src/engine-host/launch';
 import { EngineSession, SESSION_START_HOOK_MS } from '../../src/engine-host/session';
 import { MAX_LINE_CHARS, spawnEngine } from '../../src/engine-host/transport';
 import { FIXTURE_ENGINE_VERSION } from './engine-pin';
+import { TEST_FIXTURE_DIR } from './fixtures';
 import { writeLatencyEngine } from './latency-engine';
-import { BURST_FENCE_LAST_LINE, expectedFrames, framesOfDirectives, kindOf, readProfiles, toolFileOf, type LoadCounts, type Profiles } from './load-profile.mjs';
+import { BURST_FENCE_LAST_LINE, PROFILE_FIXTURE, expectedFrames, framesOfDirectives, kindOf, readProfiles, toolFileOf, type LoadCounts, type Profiles } from './load-profile.mjs';
 
 type Frame = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- wire frames, read field by field
 const PROMPT_MS = 300;
@@ -37,7 +38,7 @@ afterEach(() => {
 // A fast variant of the real profile: the same round (66 pings, 19 of 25 deltas input_json) at 300 rows over 2 s, an
 // image every second tool result, and a 12-line fence closed in under a second
 function fastProfiles(): Profiles {
-  const real = readProfiles();
+  const real = readProfiles(join(TEST_FIXTURE_DIR, PROFILE_FIXTURE));
   return {
     ...real,
     realistic: { ...real.realistic, rowsPerSecond: [200, 100], imageEvery: 2 },
