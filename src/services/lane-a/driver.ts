@@ -380,6 +380,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
 
   // `holder`: the holder the probe asked under. The launch that answered is tied to it when neither is tied to another.
   function apply(s: Session, status: Record<string, unknown> | null, holder: string): void {
+    if (status !== null) s.lane.bridgeBack(); // board 940: a bridge answers, so what `keepUnposted` kept waits for no re-point
     if (status === null) {
       if (s.moving) return; // board 940: the successor's bridge not up yet is not its process gone
       if (movedGrace(s)) return; // board 940: the bridge said moved and its process went (`/background`), the re-point to come
@@ -440,10 +441,14 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
 
   function unbridge(s: Session, reason: string): void {
     closeState(s);
-    if (!holderRuns(s) && !custody(s)) s.follow?.processGone(); // its bridge went with its process
+    const gone = !holderRuns(s) && !custody(s); // its bridge went with its process
+    if (gone) s.follow?.processGone();
     endWatches(s, reason);
     s.agents.clear(); // what the gone bridge held runs no more (its last body kept each spawn)
-    s.lane.dropQueued(reason);
+    // board 940: a process gone may have moved to the background (`/background` ends it before its bridge says so), and a
+    // send never posted is carried should the re-point come, so it waits the window for it (the panel's scalpel-3#1)
+    if (gone) s.lane.keepUnposted(reason);
+    else s.lane.dropQueued(reason);
     if (s.bridge === null) return;
     s.bridge = null;
     s.status = null;
@@ -529,10 +534,11 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     if (s.previous?.unsettled !== true) closeDrain(s);
   }
 
-  // It ended by itself: what it would have named is unknown now.
+  // It ended by itself: what it would have named is unknown now, but for a first post still out, whose answer may yet
+  // prove its send never entered (`fatesGone`).
   function drainEnded(s: Session): void {
     closeDrain(s);
-    s.previous?.releaseHeld(MOVED_UNKNOWN_REASON);
+    s.previous?.fatesGone(MOVED_UNKNOWN_REASON);
   }
 
   function closeDrain(s: Session): void {
@@ -574,7 +580,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     }
     s.move = { drain, timer: setTimeout(() => endMove(s), timing.moveWindowMs) };
     s.move.timer.unref();
-    if (drain === null) old.releaseHeld(MOVED_UNKNOWN_REASON); // no stream left to name a held send's fate
+    if (drain === null) old.fatesGone(MOVED_UNKNOWN_REASON); // no stream left to name a held send's fate
     if (!old.unsettled) closeDrain(s);
     if (s.follow !== null) {
       unfollow(s);

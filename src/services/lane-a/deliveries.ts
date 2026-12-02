@@ -149,6 +149,11 @@ export class DeliveryLane {
   private awaiting: NodeJS.Timeout | null = null;
   private awaitStart: number | null = null; // when that wait began
   private handedOff = false; // the successor's lane took this one's places: nothing more is posted here
+  private inFlight: Send | null = null; // the send whose post is out, until it answers
+  private fatesLost: string | null = null; // the stream that would name a held send's fate is gone, and why (`fatesGone`)
+  // the bridge went with its process before it said moved: what was never posted waits, unposted, for a re-point
+  // (`keepUnposted`): the window's timer and the words a refusal then gives
+  private unposted: { timer: NodeJS.Timeout; reason: string } | null = null;
   private successor: DeliveryLane | null = null; // told each time a send whose place it holds changes
   private gated: boolean; // a successor's lane, before its bridge is live: it takes sends and posts none
 
@@ -248,6 +253,8 @@ export class DeliveryLane {
     if (old.awaiting) clearTimeout(old.awaiting);
     old.awaiting = null;
     old.awaitStart = null;
+    if (old.unposted !== null) clearTimeout(old.unposted.timer);
+    old.unposted = null;
     old.handedOff = true;
     old.successor = this;
     seqs.seed(session, seqs.last(old.options.session));
@@ -299,6 +306,41 @@ export class DeliveryLane {
   // Board 940, at the move's window's end: a send whose fate on this (old) bridge is still unknown is unconfirmed.
   releaseHeld(reason: string): void {
     for (const s of this.sends) if (!FINAL.has(s.state) && this.conditionOf(s) === 'held') this.settle(s, 'unconfirmed', { reason });
+  }
+
+  // Board 940, inside the window: the old stream, which would have named a held send's fate, is gone (the drain ended,
+  // or none was left at the re-point; `/background` ends it at once). A held send is unconfirmed now, but one whose first
+  // post is still out: that post's answer can still prove it never entered (`moved`), which carries it, and any other
+  // answer settles it then. A post out after a lost one proves nothing, whatever it is answered (the panel's scalpel-3#3).
+  fatesGone(reason: string): void {
+    this.fatesLost = reason;
+    for (const s of this.sends) if (!FINAL.has(s.state) && this.conditionOf(s) === 'held' && !(s === this.inFlight && !s.lostPost)) this.settle(s, 'unconfirmed', { reason });
+  }
+
+  // Board 940: the bridge went with its process and said nothing of a move, as `/background` ends the terminal's process
+  // and its bridge before the bridge's heartbeat would say it (the panel's scalpel-3#1). A send never posted is carried
+  // should a re-point follow, so for the move's window it is kept, unposted, and nothing behind it goes; with no re-point
+  // by then, or a bridge answering again first, it is refused as `dropQueued` refuses.
+  keepUnposted(reason: string): void {
+    if (this.closed || this.handedOff || this.unposted !== null) return;
+    const timer = setTimeout(() => this.endUnposted(), this.options.moveWindowMs ?? 10_000);
+    timer.unref();
+    this.unposted = { timer, reason };
+  }
+
+  // Board 940: a bridge answers again, so no re-point is coming for the sends `keepUnposted` kept: they are refused.
+  bridgeBack(): void {
+    this.endUnposted();
+  }
+
+  private endUnposted(): void {
+    if (this.unposted === null) return;
+    clearTimeout(this.unposted.timer);
+    const { reason } = this.unposted;
+    this.unposted = null;
+    if (this.handedOff || this.closed) return;
+    this.dropQueued(reason);
+    void this.pump();
   }
 
   // Board 940, at the move's window's end with the successor's bridge not live: what waits is refused, a place the old
@@ -365,6 +407,8 @@ export class DeliveryLane {
     if (this.awaiting) clearTimeout(this.awaiting);
     this.awaiting = null;
     this.awaitStart = null;
+    if (this.unposted !== null) clearTimeout(this.unposted.timer);
+    this.unposted = null;
     for (const s of [...this.sends]) if (s.place !== null) this.burn(s); // the old lane settles its own sends
     this.dropQueued(reason);
     for (const s of this.sends) {
@@ -391,7 +435,7 @@ export class DeliveryLane {
   // The next send to post, in arrival order; none while the lane may not post. Board 940: a place is passed only once its
   // condition is known: a held one stops the lane, a released one is burned, a carried one becomes a send under its key.
   private next(): Send | undefined {
-    if (this.closed || this.gated || this.handedOff || this.awaiting !== null) return undefined;
+    if (this.closed || this.gated || this.handedOff || this.awaiting !== null || this.unposted !== null) return undefined;
     for (const s of [...this.sends]) {
       if (s.place !== null && !this.resolvePlace(s)) {
         if (this.sends.includes(s)) return undefined; // held: nothing behind it goes
@@ -440,6 +484,11 @@ export class DeliveryLane {
   }
 
   private async deliver(send: Send): Promise<void> {
+    await this.posts(send);
+    if (this.fatesLost !== null) this.fatesGone(this.fatesLost); // board 940: its post answered with no stream to name its fate
+  }
+
+  private async posts(send: Send): Promise<void> {
     const { retryDelaysMs } = this.options.timing;
     for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt - 1]));
@@ -448,7 +497,13 @@ export class DeliveryLane {
       if (this.down) send.lost = 'lost'; // posted with no stream to name its fate
       if (send.launch === undefined) send.launch = this.options.launch(); // taken while gated, or carried: its first post's
       send.posts += 1;
-      const posted = await this.options.post({ op: 'deliver', key: send.key, text: send.text }, send.launch);
+      this.inFlight = send;
+      let posted: PostResult;
+      try {
+        posted = await this.options.post({ op: 'deliver', key: send.key, text: send.text }, send.launch);
+      } finally {
+        this.inFlight = null;
+      }
       if (FINAL.has(send.state)) return; // the stream named its fate before the post answered
       if (posted.kind === 'lost' || posted.status === 504 || posted.status === 503) {
         send.lostPost = true;

@@ -1955,6 +1955,64 @@ describe('across the move', () => {
       expect(h.state()?.deliveries[0]).toMatchObject({ key: key(1), state: 'unconfirmed' });
     });
 
+    // the panel's scalpel-3#1: `/background` ends the process, and its bridge, before the bridge's heartbeat says moved
+    it('keeps a send never posted when the bridge goes with its process before it said moved, and the re-point carries it', async () => {
+      const { old, h } = await liveOld(5000, { answerMs: 8000, retryDelaysMs: [1000, 3000] });
+      old.answer('deliver', () => new Promise<never>(() => {})); // A is out when the process exits
+      void h.driver.send(APP, 'A');
+      await expect.poll(() => delivers(old), { timeout: 3000 }).toHaveLength(1);
+      const b = h.driver.send(APP, 'B');
+      await expect.poll(() => h.state()?.deliveries.map((d) => d.state), { timeout: 3000 }).toEqual(['queued', 'queued']);
+      await old.close(); // the process exits, its bridge with it, no word of a move
+      await expect.poll(() => h.state(), { timeout: 3000 }).toBeNull(); // the bridge read gone
+      await new Promise((r) => setTimeout(r, 200));
+      const next = await successor();
+      repoint(h);
+      await expect.poll(() => delivers(next).map((d) => d.text), { timeout: 3000 }).toEqual(['B']);
+      expect(await b).toMatchObject({ key: key(4), state: 'entered' });
+    });
+
+    // the panel's scalpel-3#3: the old stream ends at once at `/background`, while a send's first post is still out
+    it('keeps a send whose first post is out when the old stream ends, and carries it once that post is answered moved', async () => {
+      const { old, h } = await liveOld(3000, { answerMs: 8000 });
+      const gate = deferred();
+      old.answer('deliver', async () => {
+        await gate.promise;
+        return { status: 200, body: { ok: false, error: WORDS, code: 'moved' } };
+      });
+      const a = h.driver.send(APP, 'A');
+      await expect.poll(() => delivers(old), { timeout: 3000 }).toHaveLength(1);
+      const next = await successor();
+      repoint(h);
+      old.reset(); // the drain ends
+      await new Promise((r) => setTimeout(r, 100));
+      expect(h.state()?.deliveries.map((d) => d.state)).not.toContain('unconfirmed');
+      gate.release();
+      await expect.poll(() => delivers(next).map((d) => d.text), { timeout: 3000 }).toEqual(['A']);
+      expect(await a).toMatchObject({ key: key(2), state: 'entered' });
+    });
+
+    it('but not one whose earlier post was lost: its retry answered moved proves nothing, and it is unconfirmed when the stream ends', async () => {
+      const { old, h } = await liveOld(3000, { answerMs: 8000 });
+      const gate = deferred();
+      let posts = 0;
+      old.answer('deliver', async () => {
+        posts += 1;
+        if (posts === 1) return { drop: true }; // taken, its answer lost
+        await gate.promise;
+        return { status: 200, body: { ok: false, error: WORDS, code: 'moved' } };
+      });
+      void h.driver.send(APP, 'A');
+      await expect.poll(() => delivers(old), { timeout: 3000 }).toHaveLength(2);
+      const next = await successor();
+      repoint(h);
+      old.reset();
+      await expect.poll(() => h.state()?.deliveries.map((d) => d.state), { timeout: 3000 }).toEqual(['unconfirmed']);
+      gate.release();
+      await new Promise((r) => setTimeout(r, 200));
+      expect(delivers(next)).toEqual([]);
+    });
+
     // round 2, item 2: the move said by a `deliver` answer alone, the stream silent, then the bridge gone
     it('keeps a bridge whose deliver answer said moved, gone before its stream said anything, until the re-point', async () => {
       const { old, h } = await liveOld(5000, { answerMs: 8000 });
