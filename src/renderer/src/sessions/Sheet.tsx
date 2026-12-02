@@ -20,9 +20,10 @@ export function Sheet({
   title,
   width = 'w-[min(440px,90vw)]',
   onClose = closeDialog,
+  onEscapeKeyDown,
   children,
   ...data
-}: { title: string; width?: string; onClose?: () => void; children: ReactNode } & Record<`data-${string}`, string>) {
+}: { title: string; width?: string; onClose?: () => void; onEscapeKeyDown?: (event: KeyboardEvent) => void; children: ReactNode } & Record<`data-${string}`, string>) {
   const focus = useDialogFocus();
   return (
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
@@ -33,6 +34,7 @@ export function Sheet({
         <Dialog.Content
           {...focus}
           {...data}
+          onEscapeKeyDown={onEscapeKeyDown} // board 934: the picker's Esc clears its search before it closes
           aria-describedby={undefined}
           className={`fixed top-[18%] left-1/2 z-50 ${width} -translate-x-1/2 rounded-lg border border-border-strong bg-bg-overlay p-4 text-ui text-fg [overflow-wrap:anywhere]`}
         >

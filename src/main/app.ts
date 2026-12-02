@@ -128,6 +128,7 @@ import { PACKS_BASE, packSource } from './ssh-add';
 import { LINKS_FILE, openLinks } from './ssh-add/links';
 import { registerSshAddHandlers } from './ssh-add/register';
 import { createSshAddRun } from './ssh-add/run';
+import { readSshAddScene } from './ssh-add/e2e-scene'; // M6: a harness build's only
 // Board ticket 934 end
 // E5 start
 import { trackUnsavedFiles } from './lifecycle/quit-guard';
@@ -1225,33 +1226,49 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // one run that adds a machine over the system's ssh (its agent socket from the login shell, A10) or updates its mawsd
   // with this build's pack, enrolling it through the org session's port (A36); the links in <userData>/ssh-machines.json.
   // Under MAWS_DEV_ORG there is no org session and no run. At quit the run's processes end, nothing waited for.
+  // M6: in a harness build, the e2e scene (ssh-add/e2e-scene.ts, beside the Org page's fixture) gives the run its ssh
+  // program, its packs and build, a scripted enrollment port and the machines' builds; everything else is the product's.
+  const sshScene = typeof __MAWS_HARNESS_BUILD__ !== 'undefined' && __MAWS_HARNESS_BUILD__ ? readSshAddScene(process.env, app.isPackaged) : null;
+  const sshPort = sshScene?.port ?? orgSession?.enrollPort() ?? null;
+  const sshBuild = sshScene?.build ?? __MAWS_SOURCE__;
+  const sshMachines = () => (sshScene === null ? machineStates : [...machineStates.filter((m) => sshScene.observedBuild(m.ref) === null), ...sshScene.machines()]);
   const sshLinks = openLinks({ file: join(app.getPath('userData'), LINKS_FILE), log: (line) => console.log(line) });
   const sshRun =
-    orgSession === null
+    sshPort === null
       ? null
       : createSshAddRun({
-          port: orgSession.enrollPort(),
-          open: async (target, ask, signal) => openSshSession(target, { program: SSH_PROGRAM, spawn, env: sshEnvironment(process.env, await engineEnv) }, ask, signal),
-          packs: packSource({ base: PACKS_BASE, fetch: globalThis.fetch, build: __MAWS_SOURCE__, cacheDir: join(app.getPath('userData'), 'mawsd-packs') }),
-          app: __MAWS_SOURCE__ === null ? null : { sha: __MAWS_SOURCE__.sha, order: __MAWS_SOURCE__.order },
+          port: sshPort,
+          open: async (target, ask, signal) =>
+            openSshSession(target, sshScene === null ? { program: SSH_PROGRAM, spawn, env: sshEnvironment(process.env, await engineEnv) } : { program: sshScene.ssh, spawn, env: process.env }, ask, signal),
+          packs: packSource({ base: sshScene?.packs ?? PACKS_BASE, fetch: globalThis.fetch, build: sshBuild, cacheDir: join(app.getPath('userData'), 'mawsd-packs') }),
+          app: sshBuild === null ? null : { sha: sshBuild.sha, order: sshBuild.order },
           links: sshLinks,
-          observedBuild: (ref) => machineStates.find((m) => m.ref === ref)?.build ?? null,
+          observedBuild: (ref) => sshScene?.observedBuild(ref) ?? machineStates.find((m) => m.ref === ref)?.build ?? null,
           log: (line) => console.log(line),
         });
+  if (sshScene !== null && sshRun !== null)
+    sshRun.onChanged((status) => {
+      if (status?.outcome?.kind === 'updated') for (const link of sshLinks.read(null)) if ('alias' in link.host ? link.host.alias === status.host : link.host.typed === status.host) sshScene.updated(link.ref);
+    });
   const sshAdd = registerSshAddHandlers({
     register: registerMainHandler,
     emit,
     run: sshRun,
     links: sshLinks,
-    hosts: () => listConfigHosts({ fs: { readFileSync: (path, encoding) => readFileSync(path, encoding), readdirSync: (path) => readdirSync(path) }, home }),
-    head: async () => (orgSession === null ? null : orgSession.enrollPort().head()),
-    onHeadChanged: (listener) => (orgSession === null ? () => {} : orgSession.enrollPort().onChanged(listener)),
-    machines: () => machineStates,
+    hosts: () => listConfigHosts({ fs: { readFileSync: (path, encoding) => readFileSync(path, encoding), readdirSync: (path) => readdirSync(path) }, home: sshScene?.home ?? home }),
+    head: async () => (sshPort === null ? null : sshPort.head()),
+    onHeadChanged: (listener) => (sshPort === null ? () => {} : sshPort.onChanged(listener)),
+    machines: sshMachines,
     onMachines: (listener) => {
-      machineStateListeners.add(listener);
-      return () => void machineStateListeners.delete(listener);
+      const heard = () => listener(sshMachines());
+      machineStateListeners.add(heard);
+      const off = sshScene?.onMachines(heard);
+      return () => {
+        machineStateListeners.delete(heard);
+        off?.();
+      };
     },
-    app: { sha: __MAWS_SOURCE__?.sha ?? null, commit: MAIN_BUILD.commit },
+    app: { sha: sshBuild?.sha ?? null, commit: MAIN_BUILD.commit },
     log: (line) => console.log(line),
   });
   shutdown.add('ssh add', () => {

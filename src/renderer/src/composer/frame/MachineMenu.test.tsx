@@ -3,7 +3,7 @@
 // when it holds one); another machine chosen, the chip names it, and no line under the row says it again (the word cut,
 // C67). While the machines are asked, a quiet spinner (C71). 2026-12-01 (the owner's ruling): two levels, This Mac and
 // Remote machine ›, the second naming the remote chosen; the submenu searches the machines and ends with Add machine…,
-// the Org page's enrollment sheet, greyed with the page's reason for someone who may not enroll. No RL2 machine up, the
+// the picker of board 934 (once the Org page's enrollment sheet), greyed with the page's reason for someone who may not enroll. No RL2 machine up, the
 // chip shows only while this Mac may enroll one.
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -28,6 +28,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { useMachines } from '../../stores/machines';
 import { useOrgEnroll } from '../../stores/org-enroll';
 import { useSessions } from '../../stores/sessions';
+import { ADD } from '../../machines-add/copy';
 import { MACHINE_WORDS, MachineMenu } from './MachineMenu';
 
 const TAB = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
@@ -257,8 +258,9 @@ describe('the machine menu', () => {
     expect(spawnTargetOf(TAB, null)).toBeNull();
   });
 
-  it('ends the submenu with Add machine…, which opens the Org page’s enrollment sheet for an admin whose Mac signs', async () => {
+  it('ends the submenu with Add machine…, which opens the picker (board 934) carrying this chat, for an admin whose Mac signs', async () => {
     useOrgEnroll.setState(ADMIN);
+    vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: true, value: { hosts: [], problem: null } } as never); // ssh.hosts
     render(
       <>
         <MachineMenu appSessionId={TAB} projectId={null} projectKey={null} disabled={null} />
@@ -271,9 +273,9 @@ describe('the machine menu', () => {
     const add = within(machines).getByRole('menuitem', { name: MACHINE_WORDS.add });
     expect(add.getAttribute('aria-disabled')).toBeNull();
     await user.click(add);
-    expect(useDialogs.getState().open).toEqual({ kind: 'enrollMachine' });
-    expect(await screen.findByRole('dialog', { name: ORG.enrollTitle })).toBeTruthy();
-    expect(screen.getByRole('textbox', { name: ORG.machineName }), 'a new machine’s name, as the page’s Enroll a machine… asks').toBeTruthy();
+    expect(useDialogs.getState().open).toEqual({ kind: 'addMachine', chat: { appSessionId: TAB, projectId: null } });
+    expect(await screen.findByRole('dialog', { name: ADD.pickerTitle })).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: ADD.search }), 'the picker’s search').toBeTruthy();
     expect(screen.queryByRole('menu'), 'the menu closed behind it').toBeNull();
   });
 
@@ -321,8 +323,9 @@ describe('the machine menu', () => {
     expect(screen.getByText(ORG.enrollCantSign)).toBeTruthy();
   });
 
-  it('hands the keyboard back to the chip once the sheet Add machine… opened closes', async () => {
+  it('hands the keyboard back to the chip once the picker Add machine… opened closes', async () => {
     useOrgEnroll.setState(ADMIN);
+    vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: true, value: { hosts: [], problem: null } } as never); // ssh.hosts
     render(
       <>
         <MachineMenu appSessionId={TAB} projectId={null} projectKey={null} disabled={null} />
@@ -331,9 +334,9 @@ describe('the machine menu', () => {
     );
     const user = userEvent.setup();
     await user.click(within(await openMachines(user)).getByRole('menuitem', { name: MACHINE_WORDS.add }));
-    const sheet = await screen.findByRole('dialog', { name: ORG.enrollTitle });
-    await user.click(within(sheet).getByRole('button', { name: ORG.cancel }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: ORG.enrollTitle })).toBeNull());
+    const sheet = await screen.findByRole('dialog', { name: ADD.pickerTitle });
+    await user.click(within(sheet).getByRole('button', { name: ADD.cancel }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: ADD.pickerTitle })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(chipNamed()));
   });
 

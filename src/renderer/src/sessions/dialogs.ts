@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
 import type { SetupRequest } from './remote-setup'; // P5 O7 M9
+import type { SshAddStartInput } from '@shared/ipc/schema/ssh';
 
 // The worktree a cleanup is about, as the session's record names it: the repository (whose root outlives the
 // checkout), the checkout's path, and its branch, which stays reachable after the checkout was removed in an earlier
@@ -46,6 +47,13 @@ export interface WorktreesDialogRef {
 }
 // C12 end
 
+// Board ticket 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M6): the chat
+// Add machine… was opened from (A4: a picked machine already enrolled is chosen for it), or null from the Org page.
+export interface AddMachineChat {
+  appSessionId: AppSessionId;
+  projectId: ProjectId | null;
+}
+
 export type OpenDialog =
   | { kind: 'rename'; appSessionId: AppSessionId }
   | { kind: 'fork'; appSessionId: AppSessionId }
@@ -63,7 +71,12 @@ export type OpenDialog =
   | { kind: 'addProject'; into: string | null }
   | { kind: 'locateProject'; address: ProjectId; path: string }
   | { kind: 'renameProject'; address: ProjectId; name: string }
-  | { kind: 'enrollMachine' } // 2026-12-01: the machine menu's Add machine…, the Org page's enrollment sheet (EnrollSheet.tsx)
+  | { kind: 'enrollMachine' } // 2026-12-01: the picker's Enroll with a code…, the Org page's enrollment sheet (EnrollSheet.tsx)
+  // board 934: Add machine…'s picker (machines-add/Picker.tsx), and the sheet of a run over SSH (machines-add/RunSheet.tsx):
+  // `run` the run it shows (null: whichever run main holds, as the Org page's Show… takes it up), `again` the start that
+  // made it, which Try again sends anew (null when this window did not start it)
+  | { kind: 'addMachine'; chat: AddMachineChat | null }
+  | { kind: 'sshAdd'; chat: AddMachineChat | null; run: number | null; again: SshAddStartInput | null }
   | ({ kind: 'confirm'; answer(yes: boolean): void } & ConfirmRequest);
 
 export const useDialogs = create<{ open: OpenDialog | null }>()(() => ({ open: null }));

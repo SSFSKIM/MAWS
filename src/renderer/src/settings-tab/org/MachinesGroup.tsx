@@ -11,10 +11,15 @@
 // Retry calling `org.drop.retry`, which deletes the row alone. Grant… is the row's, and follows `mayGrant` (Fork B).
 // The word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M1): the group ends with the one Enroll a machine…
 // button and no label (G178); for someone who may not sign the page's top line says why nothing is offered (G170).
+// Board 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A3, A36): Enroll a
+// machine… opens the same picker as the machine menu's Add machine… (machines-add/Picker.tsx), whose Enroll with a
+// code… is the way to the enrollment sheet; Re-enroll… keeps opening that sheet. Show… takes up the running enrollment
+// where it belongs: the enrollment sheet for one it started, the SSH run's sheet for one an SSH run owns.
 import { useState } from 'react';
 import { formatClock } from '@shared/app/date-format';
 import type { DropRetryResult, OrgChange, OrgView } from '@shared/ipc/schema/org';
 import { ipc } from '../../ipc/client';
+import { openDialog } from '../../sessions/dialogs';
 import { ORG } from '../copy';
 import { Setting, TEXT_ACTION } from '../parts';
 import { ChangeSheet } from './ChangeSheet';
@@ -67,14 +72,14 @@ export function MachinesGroup({ view, status }: { view: OrgView; status: Registe
           {fresh !== null ? (
             <>
               <span className={fresh.problem === null ? 'text-fg-muted' : 'text-warning'}>{fresh.problem === null ? ORG.enrollingUntil(fresh.name, formatClock(Date.parse(fresh.expires))) : ORG.enrollProblems[fresh.problem]}</span>
-              <button type="button" className={TEXT_ACTION} onClick={() => enroll(null, fresh.generation)}>
+              <button type="button" className={TEXT_ACTION} onClick={() => (fresh.owner === 'ssh' ? openDialog({ kind: 'sshAdd', chat: null, run: null, again: null }) : enroll(null, fresh.generation))}>
                 {ORG.enrollShow}
               </button>
             </>
           ) : !may ? null : !admin ? (
             <span className="text-fg-muted">{ORG.enrollAdmins}</span>
           ) : (
-            <button type="button" className={TEXT_ACTION} onClick={() => enroll(null, null)}>
+            <button type="button" className={TEXT_ACTION} onClick={() => openDialog({ kind: 'addMachine', chat: null })}>
               {ORG.enrollAction}
             </button>
           )}

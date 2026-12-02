@@ -58,10 +58,14 @@ function withOwner(file: unknown): unknown {
   return { ...(file as object), status: { ...status, enrolling: { ...enrolling, owner: 'sheet' } } };
 }
 
-/** Null unless the fixture is asked for; throws, naming the file, when the schemas refuse it. Returns the uninstall. */
-export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void) | null {
-  const path = deps.env[ORG_PAGE_FIXTURE_ENV];
-  if (deps.env.MAWS_E2E !== '1' || deps.packaged || path === undefined || !isAbsolute(path)) return null;
+/**
+ * The fixture's file, read and checked; null unless it is asked for (MAWS_E2E=1, not packaged, an absolute path). Throws,
+ * naming the file, when the schemas refuse it. Board ticket 934: the SSH run's e2e scene (ssh-add/e2e-scene.ts) reads it
+ * too, so the run's enrollment and the Org page see one org.
+ */
+export function readOrgPageFixture(env: Record<string, string | undefined>, packaged: boolean) {
+  const path = env[ORG_PAGE_FIXTURE_ENV];
+  if (env.MAWS_E2E !== '1' || packaged || path === undefined || !isAbsolute(path)) return null;
   // Built here, not at the module's top, so a build whose guard drops the call keeps no schema call of this module's.
   const parsed = z
     .strictObject({
@@ -73,7 +77,14 @@ export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void)
     })
     .safeParse(withOwner(JSON.parse(readFileSync(path, 'utf8'))));
   if (!parsed.success) throw new Error(`${ORG_PAGE_FIXTURE_ENV}: ${path} is not an Org page fixture: ${parsed.error.message}`);
-  const { status, view, grants = {}, holdGrantSave, provisioningSecret = null } = parsed.data;
+  return parsed.data;
+}
+
+/** Null unless the fixture is asked for; throws, naming the file, when the schemas refuse it. Returns the uninstall. */
+export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void) | null {
+  const fixture = readOrgPageFixture(deps.env, deps.packaged);
+  if (fixture === null) return null;
+  const { status, view, grants = {}, holdGrantSave, provisioningSecret = null } = fixture;
   deps.unpublish();
 
   const detail = 'the e2e Org page fixture is in force';

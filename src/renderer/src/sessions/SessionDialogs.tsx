@@ -17,7 +17,9 @@ import { AddOwnerSheet } from './share/AddOwnerSheet'; // P5 O8 M5b
 import { AddProjectSheet } from '../sidebar/AddProjectSheet'; // the project registry
 import { LocateSheet, RenameProjectSheet } from '../sidebar/LocationSheets'; // the project registry
 import { ShareSheet } from './share/ShareSheet'; // P5 O8 M6b
-import { EnrollNewMachine } from '../settings-tab/org/EnrollSheet'; // 2026-12-01: the machine menu's Add machine…
+import { EnrollNewMachine } from '../settings-tab/org/EnrollSheet'; // 2026-12-01: the picker's Enroll with a code…
+import { Picker } from '../machines-add/Picker'; // board 934: Add machine…'s picker
+import { RunSheet } from '../machines-add/RunSheet'; // board 934: a run over SSH
 import { RenameDialog } from './RenameDialog';
 import { Sheet, SheetForm } from './Sheet';
 import { useSetup } from './store';
@@ -61,8 +63,12 @@ export function SessionDialogs() {
       return <LocateSheet key={open.address} address={open.address} path={open.path} />;
     case 'renameProject': // the project registry: Rename… at one location's machine
       return <RenameProjectSheet key={open.address} address={open.address} name={open.name} />;
-    case 'enrollMachine': // 2026-12-01: the machine menu's Add machine…
+    case 'enrollMachine': // 2026-12-01: the picker's Enroll with a code…
       return <EnrollNewMachine onClose={closeDialog} />;
+    case 'addMachine': // board 934: Add machine… and the Org page's Enroll a machine…
+      return <Picker chat={open.chat} />;
+    case 'sshAdd': // board 934: the run's sheet; one component across Try again, which moves it to the new run
+      return <RunSheet chat={open.chat} run={open.run} again={open.again} />;
     case 'confirm':
       return (
         <Sheet title={open.title}>

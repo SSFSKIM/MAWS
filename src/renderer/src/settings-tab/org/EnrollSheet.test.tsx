@@ -7,7 +7,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { formatClock } from '@shared/app/date-format';
 import { ENROLL_PROBLEMS, ENROLL_REFUSALS, type EnrollStartResult, type OrgEnrollingStatus, type SignResult } from '@shared/ipc/schema/org';
 import { observed, started as startedRun, type EnrollRun } from './EnrollSheet';
-import { MINI, ROOT, emit, found, group, renderSection, resetHarness, sent, signing, viewWith, foot, findFoot, choose, menuItems } from './test-support';
+import { MINI, ROOT, emit, found, group, openNewEnrollment, renderSection, resetHarness, sent, signing, viewWith, foot, findFoot, choose, menuItems } from './test-support';
 
 vi.hoisted(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -34,10 +34,10 @@ function deferred<T>() {
   const promise = new Promise<T>((r) => (resolve = r));
   return { promise, resolve };
 }
+// board 934: Enroll a machine… opens the picker, whose Enroll with a code… is this sheet
 async function openEnroll() {
   await group('machines');
-  fireEvent.click(await within(foot('enroll')).findByRole('button', { name: 'Enroll a machine…' }));
-  return screen.findByRole('dialog', { name: 'Enroll a machine' });
+  return openNewEnrollment();
 }
 const makeCode = (sheet: HTMLElement, name: string) => {
   fireEvent.change(within(sheet).getByRole('textbox', { name: 'Name' }), { target: { value: `  ${name} ` } });

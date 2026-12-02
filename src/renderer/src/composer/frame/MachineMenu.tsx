@@ -16,6 +16,9 @@
 // the one way to add a machine from here: the Org page's enrollment sheet (settings-tab/org/EnrollSheet.tsx), greyed
 // with the page's reason for someone who may not enroll. The chip shows while the app reaches an RL2 machine, or while
 // this Mac may enroll one, so the first can be added from here.
+// Board 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, A1, A2): Add machine…
+// opens the picker (machines-add/Picker.tsx), carrying this chat, in place of the enrollment sheet; its last row,
+// Enroll with a code…, is the way to that sheet. Greyed, it opens nothing, as before.
 import { DropdownMenu } from 'radix-ui';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject, type SyntheticEvent } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
@@ -111,10 +114,10 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
     setSub(false);
     setOpen(false);
   };
-  // Add machine…: the chip holds the keyboard as the sheet opens, so the sheet hands it back there when it closes
+  // Add machine…: the chip holds the keyboard as the picker opens, so the picker hands it back there when it closes
   const add = () => {
     chip.current?.focus({ preventScroll: true });
-    openDialog({ kind: 'enrollMachine' });
+    openDialog({ kind: 'addMachine', chat: { appSessionId, projectId } });
   };
   const toSearch = (event: SyntheticEvent) => {
     event.preventDefault(); // Radix's own: the row takes the keyboard back

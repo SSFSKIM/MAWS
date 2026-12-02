@@ -12,6 +12,9 @@ import { validateCommandInput } from '@shared/ipc/validate';
 import { useMachines } from '../../stores/machines';
 import { useNotices } from '../../stores/notices';
 import { TEST_MACHINE } from '../../../../../test/support/machine';
+import { SessionDialogs } from '../../sessions/SessionDialogs';
+import { useDialogs } from '../../sessions/dialogs';
+import { useOrgEnroll } from '../../stores/org-enroll';
 import { OrgSection } from './OrgSection';
 
 export const CODE = 'mawspair-7Hq2xVb9-secret';
@@ -138,6 +141,10 @@ export function renderSection(status: OrgStatus, answers: Partial<Record<Command
     'org.enroll.cancel': () => ({ ok: true }),
     'org.grants.view': (input: { ref: string }) => grantsOf(input.ref),
     'org.provisioningSecret.get': () => null, // M4c: no destination set
+    // board 934: Enroll a machine… opens Add machine…'s picker, and Update mawsd follows this Mac's links
+    'ssh.hosts': () => ({ hosts: [], problem: null }),
+    'ssh.links': () => ({ links: [] }),
+    'ssh.add.status': () => null,
     ...answers,
   };
   window.maws = {
@@ -157,7 +164,31 @@ export function renderSection(status: OrgStatus, answers: Partial<Record<Command
     pathForFile: () => '',
     localMachine: TEST_MACHINE,
   } as unknown as PreloadBridge;
-  return render(strict ? <StrictMode><OrgSection /></StrictMode> : <OrgSection />);
+  // board 934: the dialog host the picker and Enroll with a code… open in
+  const page = (
+    <>
+      <OrgSection />
+      <SessionDialogs />
+    </>
+  );
+  return render(strict ? <StrictMode>{page}</StrictMode> : page);
+}
+// board 934: the org the shell follows (stores/org-enroll.ts), which Enroll with a code…'s sheet reads, fed from here
+// once a suite opens that sheet, so the page's own reads are counted as before
+let following = false;
+const follow = (status: OrgStatus) => useOrgEnroll.setState({ status, view: viewOf(status) });
+
+/**
+ * Board 934: the enrollment sheet for a new machine, opened as the page now opens it: Enroll a machine…, then the
+ * picker's Enroll with a code….
+ */
+export async function openNewEnrollment(): Promise<HTMLElement> {
+  following = true;
+  act(() => follow(current));
+  fireEvent.click(await within(foot('enroll')).findByRole('button', { name: 'Enroll a machine…' }));
+  const picker = await screen.findByRole('dialog', { name: 'Add a machine' });
+  fireEvent.click(within(picker).getByRole('option', { name: 'Enroll with a code…' }));
+  return screen.findByRole('dialog', { name: 'Enroll a machine' });
 }
 
 /** Main's `org.changed`, the whole status. */
@@ -165,6 +196,7 @@ export const emit = (next: OrgStatus) =>
   act(() => {
     current = next;
     listeners.get('org.changed')?.forEach((listener) => listener(OrgStatusSchema.parse(next)));
+    if (following) follow(next);
   });
 /** M4b: main's `org.grants.changed` for one machine. */
 export const emitGrants = (ref: string) =>
@@ -212,6 +244,9 @@ export function disclose(scope: HTMLElement, label: string) {
 
 export function resetHarness() {
   cleanup();
+  following = false;
+  useOrgEnroll.setState({ status: null, view: null });
+  useDialogs.setState({ open: null });
   useNotices.setState({ notices: [] });
   useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() });
   delete (window as { maws?: PreloadBridge }).maws;

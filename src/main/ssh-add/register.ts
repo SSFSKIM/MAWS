@@ -20,6 +20,7 @@ import type { ConfigHost } from '../ssh';
 import { hostText, updateOffered, type LinkRecord, type Links } from './links';
 import { TargetRefused, type SshAddRun } from './run';
 
+type Machine = Pick<MachineState, 'ref' | 'state' | 'build'>;
 type Register = <N extends CommandName>(name: N, handler: MainHandler<N>) => void;
 
 export interface SshAddHandlersDeps {
@@ -34,9 +35,9 @@ export interface SshAddHandlersDeps {
   /** The verified head this Mac holds; null signed out. */
   head(): Promise<EnrollHead | null>;
   onHeadChanged(listener: () => void): () => void;
-  /** The machines as `machines.list` says them, and their changes. */
-  machines(): readonly MachineState[];
-  onMachines(listener: (machines: readonly MachineState[]) => void): () => void;
+  /** The machines as `machines.list` says them (what §10's rule reads of each), and their changes. */
+  machines(): readonly Machine[];
+  onMachines(listener: (machines: readonly Machine[]) => void): () => void;
   /** This app's build: its full commit (null for a tree with no git) and the abbreviated one its build text carries. */
   app: { sha: string | null; commit: string };
   log(line: string): void;
