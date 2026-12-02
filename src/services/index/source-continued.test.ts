@@ -396,6 +396,41 @@ describe('the source continues a session', () => {
     });
   });
 
+  // M3 (§4, "The chain reaches the host at a cold start too"): what a binding carries beyond its pair goes to the host on
+  // fs.bind and on fs.scan's known alike.
+  describe('the binding sent to the host', () => {
+    const sent = (fake: ReturnType<typeof scriptedHost>, name: 'fs.bind' | 'fs.scan') =>
+      vi.mocked(fake.host.dispatch).mock.calls.filter(([, called]) => called === name).map(([, , input]) => input as { bindings?: unknown[]; known?: unknown[] });
+    const binds = (fake: ReturnType<typeof scriptedHost>) => sent(fake, 'fs.bind').flatMap((input) => input.bindings ?? []);
+
+    it('fs.bind carries runsAs in phase 1, then the chain\'s earlier id once the successor\'s transcript is bound', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      const fake = await begin([{ sessionId: X, holder: TERMINAL }]);
+      disk.set(X, { row: null, size: 300 });
+      await holder(fake, Y, CUSTODY);
+      await continued(fake, X, Y);
+      await holder(fake, X, NONE);
+      await until(() => expect(binds(fake)).toContainEqual({ sessionId: X, appSessionId: own, runsAs: Y }));
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 500 });
+      await discover(fake, moved(X, Y), at(Y, { birthtimeMs: 2_000 }));
+      await until(() => expect(binds(fake).at(-1)).toEqual({ sessionId: Y, appSessionId: own, earlier: [X] }));
+    });
+
+    it('a sync\'s known entry carries the same: a restart in phase 2 and in phase 1', async () => {
+      const own = s().upsertFromSummary(at(X)).record.appId;
+      s().continueSession(X, Y, 'registry');
+      const phase1 = await begin([{ sessionId: Y, holder: WORKER }]);
+      expect(sent(phase1, 'fs.scan')[0]!.known).toContainEqual(expect.objectContaining({ sessionId: X, appSessionId: own, runsAs: Y }));
+      expect(sent(phase1, 'fs.scan')[0]!.known).not.toContainEqual(expect.objectContaining({ earlier: expect.anything() }));
+      stop!();
+      s().upsertFromSummary(at(Y));
+      const phase2 = await begin([{ sessionId: Y, holder: WORKER }]);
+      const known = sent(phase2, 'fs.scan')[0]!.known as { sessionId: SessionId; runsAs?: SessionId; earlier?: SessionId[] }[];
+      expect(known.find((entry) => entry.sessionId === Y)).toMatchObject({ appSessionId: own, earlier: [X] });
+      expect(known.find((entry) => entry.sessionId === Y)!.runsAs).toBeUndefined();
+    });
+  });
+
   describe('a dead successor', () => {
     it('a holder ending before Y has a transcript undoes the continuation: the row is X\'s again with X\'s remembered holder', async () => {
       const own = s().upsertFromSummary(at(X)).record.appId;

@@ -246,6 +246,9 @@ export class FsService {
   private readonly foreignLeftAt = new Map<SessionId, number>(); // W7: when each session's last foreign holder went
   private readonly activity: () => void; // P5 Decision Log 273
   private readonly hooks: StoreHooks | undefined; // U8c-1 (M1 decision 8)
+  // Board 940 (§4): the successor each session continued in, as the registry told it (`fs.continued`), so a follower of
+  // the old session hears of its successor's holder after the registry has let the pair go
+  private readonly continuedIn = new Map<SessionId, SessionId>();
 
   constructor(options: FsServiceOptions) {
     this.paths = options.paths;
@@ -273,16 +276,21 @@ export class FsService {
         // The session's own followers hear of it in their own order. Its foreign holder exited: W7, a follower that kept
         // MAWS's branch in view meanwhile folds the other one in, and X-168, with no live process left, the follower
         // supplies the exit the transcript lacks (ChainFollower.refold). A holder came or changed: the follower reads it,
-        // and a holder that returns arms the next exit.
+        // and a holder that returns arms the next exit. Board 940 (§4): so do the followers whose conversation runs on in
+        // this session (`carriedBy`).
         for (const entry of this.follows.values()) {
-          if (entry.sessionId !== sessionId || entry.agentId !== null) continue;
+          if (entry.agentId !== null || !(entry.sessionId === sessionId || this.carriedBy(entry, sessionId))) continue;
           void (holder.kind === 'none' ? entry.follow.refold() : entry.follow.poke());
         }
       },
       {
         ...options.holders,
         contests: (sessionId, by, startedAt) => this.contestChanged(sessionId, by, startedAt),
-        continued: (sessionId, successor, jobId) => this.send('fs.continued', { sessionId, successor, jobId }), // board 940
+        // board 940
+        continued: (sessionId, successor, jobId) => {
+          this.continuedIn.set(sessionId, successor);
+          this.send('fs.continued', { sessionId, successor, jobId });
+        },
       },
     );
   }
@@ -347,6 +355,7 @@ export class FsService {
       this.bindings.bind(sessionId, appSessionId);
       this.known.set(sessionId, { size, mtimeMs });
     }
+    for (const entry of known) this.bindings.setChain(entry.appSessionId, entry); // board 940: a cold start holds what a bind gives
     this.mainScanned = true; // #913
     this.commandsQueued += 1;
     return this.enqueueScan(new Map(known.map((entry) => [entry.sessionId, entry])), 'command');
@@ -356,8 +365,11 @@ export class FsService {
   // launch relies on that); an app id whose engine id changed (the engine's `/clear` starts a new transcript under the
   // same process) has its followers stopped, and a followed session is followed again on its new transcript, which
   // the returned promise waits for.
-  bind(bindings: readonly { sessionId: SessionId; appSessionId: FsScanKnown['appSessionId'] }[]): Promise<void> {
+  // Board 940 (§4): each binding's chain (`runsAs`, `earlier`) is set beside its pair; an app id whose chain alone changed
+  // has its agents told again, read across the folders its chain now names.
+  bind(bindings: readonly Pick<FsScanKnown, 'sessionId' | 'appSessionId' | 'runsAs' | 'earlier'>[]): Promise<void> {
     const moved = new Set<AppSessionId>();
+    const rechained = new Set<AppSessionId>();
     for (const { sessionId, appSessionId } of bindings) {
       const previous = this.bindings.sessionIdOf(appSessionId);
       if (previous !== null && previous !== sessionId) moved.add(appSessionId);
@@ -365,6 +377,8 @@ export class FsService {
       if (displaced !== null && displaced !== appSessionId) moved.add(displaced);
       this.bindings.bind(sessionId, appSessionId);
     }
+    for (const binding of bindings) if (this.bindings.setChain(binding.appSessionId, binding)) rechained.add(binding.appSessionId);
+    for (const appSessionId of rechained) if (!moved.has(appSessionId)) this.agentsRechained(appSessionId);
     // The stale followers leave now, before anything awaits, so a snapshot asked the moment this returns follows the new
     // transcript rather than answering or joining the old one. A follower still starting was started under the old id:
     // its key is released at once, and when it resolves `ensureFollow` stops it instead of storing it.
@@ -525,10 +539,12 @@ export class FsService {
         subagents,
         holders: () => this.holders.liveCount(sessionId),
         pinned: () => this.holders.holderOf(sessionId).kind !== 'none',
+        runs: (successor) => this.conversationRun(appSessionId, sessionId, successor), // board 940
         isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
         emit: this.send,
       }),
-      agents: dir === null ? null : { listed: () => this.agents.get(sessionId) ?? [], recent: (since) => this.subagentReader.recent(dir, since), lookup: (agents) => subagentLookup(() => agents, this.subagentReader) },
+      // board 940: across the folders the session's chain names
+      agents: dir === null ? null : { listed: () => this.agentsOf(sessionId), recent: (since) => this.recentAgents(sessionId, since), lookup: (agents) => subagentLookup(() => agents, this.subagentReader) },
       accept,
       live: () => !this.stopped && wanted() && this.bindings.sessionIdOf(appSessionId) === sessionId,
       ...(this.tailRungs && { rungs: this.tailRungs }),
@@ -675,10 +691,17 @@ export class FsService {
 
   async workflows(appSessionId: AppSessionId): Promise<{ runs: WorkflowRun[] }> {
     const sessionId = this.sessionOf(appSessionId);
-    const dir = this.sessionDir(sessionId);
-    const runs = dir === null ? [] : await this.workflowReader.list(dir);
+    const runs = await this.workflowList(sessionId);
     this.workflowRuns.set(sessionId, new Set(runs.map((run) => run.runId)));
     return { runs };
+  }
+
+  // A session's workflow runs, by run id: board 940, from each folder its chain names, a run in a newer folder first.
+  private async workflowList(sessionId: SessionId): Promise<WorkflowRun[]> {
+    const lists = await Promise.all(this.folderChain(sessionId).map((id) => this.sessionDir(id)).map((dir) => (dir === null ? [] : this.workflowReader.list(dir))));
+    const runs = new Map<string, WorkflowRun>();
+    for (const run of lists.flat()) if (!runs.has(run.runId)) runs.set(run.runId, run);
+    return [...runs.values()].sort((a, b) => (a.runId < b.runId ? -1 : a.runId > b.runId ? 1 : 0));
   }
 
   async tasks(listId: string): Promise<{ tasks: PersistedTask[] }> {
@@ -769,6 +792,68 @@ export class FsService {
     return listed === undefined ? null : join(this.paths.projects, listed.slug, sessionId);
   }
 
+  // Board 940 start (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §4)
+
+  // Whether the conversation a follower of `sessionId` reads, bound under `appSessionId`, is run now (ChainFollower's
+  // `runs`): the registry's word on the session itself (a live record, a holder, custody, a held pair), or on the
+  // session it runs as (the binding's `runsAs`, between a continuation and the successor's first write), or on the
+  // successor its transcript's last word names.
+  private conversationRun(appSessionId: AppSessionId, sessionId: SessionId, successor: SessionId | null): boolean {
+    if (this.holders.runs(sessionId)) return true;
+    const runsAs = this.bindings.sessionIdOf(appSessionId) === sessionId ? this.bindings.chainOf(appSessionId).runsAs : null;
+    return [runsAs, successor].some((id) => id !== null && id !== sessionId && this.holders.runs(id));
+  }
+
+  // Whether a change of `sessionId`'s holder concerns a session follower of another transcript: one bound to run as it,
+  // one whose transcript names it as its successor, or one whose session the registry said continued in it.
+  private carriedBy(entry: FollowEntry, sessionId: SessionId): boolean {
+    const appSessionId = entry.follow.appSessionId;
+    const runsAs = this.bindings.sessionIdOf(appSessionId) === entry.sessionId ? this.bindings.chainOf(appSessionId).runsAs : null;
+    return runsAs === sessionId || entry.follow.successor() === sessionId || this.continuedIn.get(entry.sessionId) === sessionId;
+  }
+
+  // The folders a bound session's sidecars are read from: its own, then each earlier session's of its chain, newest
+  // first. The fork leaves the old session's finished agents, spills and workflow files in its folder alone (M0's
+  // answer 6).
+  private folderChain(sessionId: SessionId): SessionId[] {
+    const appSessionId = this.bindings.appIdOf(sessionId);
+    const earlier = appSessionId === null ? [] : this.bindings.chainOf(appSessionId).earlier;
+    return [sessionId, ...[...earlier].reverse()];
+  }
+
+  // The sessions whose sidecars a change in `sessionId`'s folder concerns: its own, and each bound one whose chain names it.
+  private folderReaders(sessionId: SessionId): SessionId[] {
+    return [sessionId, ...this.bindings.laterOf(sessionId)];
+  }
+
+  // A session's agents across its folder chain, each listed once: from the newest folder that lists it (an agent running
+  // at the move is linked into the successor's folder, its file still the old one's).
+  private agentsOf(sessionId: SessionId): SubagentEntry[] {
+    const chain = this.folderChain(sessionId);
+    if (chain.length === 1) return this.agents.get(sessionId) ?? [];
+    return uniqueAgents(chain.map((id) => this.agents.get(id) ?? []));
+  }
+
+  // 2026-11-24, tail-first: the agents written since `sinceMs`, across the folder chain.
+  private async recentAgents(sessionId: SessionId, sinceMs: number): Promise<SubagentEntry[]> {
+    const dirs = this.folderChain(sessionId).map((id) => this.sessionDir(id)).filter((dir) => dir !== null);
+    return uniqueAgents(await Promise.all(dirs.map((dir) => this.subagentReader.recent(dir, sinceMs))));
+  }
+
+  // An app id's chain changed with its pair: its agent list, when something reads it, is read across the folders the
+  // chain names now and told.
+  private agentsRechained(appSessionId: AppSessionId): void {
+    const sessionId = this.bindings.sessionIdOf(appSessionId);
+    if (sessionId === null || !this.agentsRead(sessionId)) return;
+    this.listAgents(sessionId).then(
+      (agents) => {
+        if (this.bindings.sessionIdOf(appSessionId) === sessionId) this.send('fs.subagentsChanged', { appSessionId, agents });
+      },
+      logAgentListFailure,
+    );
+  }
+  // Board 940 end
+
   // One follower per (app session, agent): a request while one is starting waits for it.
   private ensureFollow(appSessionId: AppSessionId, agentId: AgentId | null, create: () => Promise<FollowEntry>, key = followKey(appSessionId, agentId)): Promise<FollowEntry> {
     const existing = this.follows.get(key);
@@ -809,7 +894,7 @@ export class FsService {
   // session never listed is walked, as the session's own follow walks.
   private async quietFollow(appSessionId: AppSessionId, sessionId: SessionId, after: Promise<unknown> | null = null): Promise<FollowEntry> {
     await after;
-    await (this.agents.has(sessionId) ? this.agentsCaughtUp(sessionId) : this.listAgents(sessionId));
+    await (this.folderChain(sessionId).every((id) => this.agents.has(id)) ? this.agentsCaughtUp(sessionId) : this.listAgents(sessionId));
     return this.newFollow(appSessionId, sessionId, this.listed.get(sessionId)?.path ?? null, null, true);
   }
 
@@ -828,17 +913,27 @@ export class FsService {
       sessionId,
       agent,
       reader: this.openReader(() => location.path),
-      subagents: subagentLookup(() => this.agents.get(sessionId) ?? [], this.subagentReader),
+      subagents: subagentLookup(() => this.agentsOf(sessionId), this.subagentReader), // board 940: the chain's folders
       holders: () => this.holders.liveCount(sessionId),
       pinned: () => this.holders.holderOf(sessionId).kind !== 'none', // W7
+      runs: (successor) => this.conversationRun(appSessionId, sessionId, successor), // board 940
       isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
       emit: this.send,
     });
     return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), usedAt: Date.now(), holds: new Map() };
   }
 
-  // The session's agents from a walk that begins after this call (one asked for and not yet begun is shared).
-  private listAgents(sessionId: SessionId): Promise<SubagentEntry[]> {
+  // The session's agents from a walk that begins after this call (one asked for and not yet begun is shared). Board 940:
+  // a walk of each folder the session's chain names, the agents merged (`agentsOf`).
+  private async listAgents(sessionId: SessionId): Promise<SubagentEntry[]> {
+    const chain = this.folderChain(sessionId);
+    if (chain.length === 1) return this.listFolder(sessionId);
+    await Promise.all(chain.map((id) => this.listFolder(id)));
+    return this.agentsOf(sessionId);
+  }
+
+  // One session folder's agents from a walk that begins after this call.
+  private listFolder(sessionId: SessionId): Promise<SubagentEntry[]> {
     const sync = this.agentSyncOf(sessionId);
     sync.walk ??= deferred();
     const answer = sync.walk.promise;
@@ -859,8 +954,12 @@ export class FsService {
 
   // Whether something reads the session's agent list now: a follow of it (the backfill finds an `Agent` tool use's child
   // in it), or a client holding it open (its task graph applies `fs.subagentsChanged`). With no interest source (tests,
-  // diagnostics), any bound session.
+  // diagnostics), any bound session. Board 940: or reads the list of a session whose chain names this one's folder.
   private agentsRead(sessionId: SessionId): boolean {
+    return this.folderReaders(sessionId).some((id) => this.listRead(id));
+  }
+
+  private listRead(sessionId: SessionId): boolean {
     const appSessionId = this.bindings.appIdOf(sessionId);
     if (appSessionId !== null && (this.interest === null || this.interested.has(appSessionId))) return true;
     for (const entry of this.follows.values()) if (entry.sessionId === sessionId) return true;
@@ -896,6 +995,13 @@ export class FsService {
   // changes (or to a listing that failed to read) begins now rather than after AGENT_SETTLE_MS; within a failed pass's
   // retry wait nothing is owed, and the fold does not wait.
   private agentsCaughtUp(sessionId: SessionId): Promise<void> | null {
+    const chain = this.folderChain(sessionId);
+    if (chain.length === 1) return this.folderCaughtUp(sessionId);
+    const waits = chain.map((id) => this.folderCaughtUp(id)).filter((wait) => wait !== null);
+    return waits.length === 0 ? null : Promise.all(waits).then(() => undefined); // board 940: each folder of the chain
+  }
+
+  private folderCaughtUp(sessionId: SessionId): Promise<void> | null {
     const sync = this.agentSyncs.get(sessionId);
     if (sync === undefined) return null;
     const owed = (sync.changed.size > 0 || sync.stale) && (sync.failedAt === null || Date.now() >= sync.failedAt + this.agentRetryMs);
@@ -927,9 +1033,14 @@ export class FsService {
       const updated = walk === null && !stale && dir !== null && before !== undefined && sync.dir === dir ? await this.subagentReader.update(dir, before, changed) : null;
       const agents = updated ?? (dir === null ? [] : await this.subagentReader.list(dir));
       sync.dir = dir;
+      // board 940: every bound session whose list holds this folder's agents (its own, and those whose chain names it)
+      const views = this.folderReaders(sessionId).map((id) => [id, this.agentsOf(id)] as const);
       this.agents.set(sessionId, agents);
-      const appSessionId = this.bindings.appIdOf(sessionId);
-      if (appSessionId !== null && !sameAgentSet(before ?? [], agents)) this.send('fs.subagentsChanged', { appSessionId, agents });
+      for (const [id, seen] of views) {
+        const appSessionId = this.bindings.appIdOf(id);
+        const now = this.agentsOf(id);
+        if (appSessionId !== null && !sameAgentSet(seen, now)) this.send('fs.subagentsChanged', { appSessionId, agents: now });
+      }
       return agents;
     })();
     sync.pass = pass;
@@ -956,13 +1067,15 @@ export class FsService {
   }
 
   // One `workflow.progress` per run whose progress changed since this follow last delivered it (every run when
-  // `runId` is null), serialised per follow. Each progress is a whole snapshot of the run (pass-2 item 3).
-  private syncWorkflows(entry: FollowEntry, runId: string | null): Promise<unknown> {
+  // `run` is null), serialised per follow. Each progress is a whole snapshot of the run (pass-2 item 3). Board 940: a
+  // run is read in the folder its change came from (`run.folder`, the session's or an earlier one's of its chain).
+  private syncWorkflows(entry: FollowEntry, run: { runId: string; folder: SessionId } | null): Promise<unknown> {
+    const runId = run?.runId ?? null;
     entry.workflowWork = entry.workflowWork
       .then(async () => {
-        const dir = this.sessionDir(entry.sessionId);
+        const dir = this.sessionDir(run?.folder ?? entry.sessionId);
         if (dir === null || this.follows.get(followKey(entry.follow.appSessionId, null)) !== entry) return;
-        const runs = runId === null ? await this.workflowReader.list(dir) : [await this.workflowReader.read(dir, runId)];
+        const runs = run === null ? await this.workflowList(entry.sessionId) : [await this.workflowReader.read(dir, run.runId)];
         const knownRuns = this.workflowRuns.get(entry.sessionId) ?? new Set<string>();
         for (const run of runs) knownRuns.add(run.runId);
         this.workflowRuns.set(entry.sessionId, knownRuns);
@@ -1056,23 +1169,34 @@ export class FsService {
       void this.summarizePath(join(this.paths.projects, change.slug, `${sessionId}.jsonl`), sessionId, 'changed');
       return;
     }
-    const appSessionId = this.bindings.appIdOf(sessionId);
     const snapshotRun = WORKFLOW_SNAPSHOT.exec(rel)?.[1];
     const run = snapshotRun ?? WORKFLOW_JOURNAL.exec(rel)?.[1];
     if (run !== undefined) {
-      if (appSessionId === null) return;
-      const knownRuns = this.workflowRuns.get(sessionId) ?? new Set<string>();
-      knownRuns.add(run);
-      this.workflowRuns.set(sessionId, knownRuns);
-      this.send('fs.workflowChanged', { appSessionId, runId: run });
-      const entry = this.follows.get(followKey(appSessionId, null));
-      if (entry && snapshotRun !== undefined) void this.syncWorkflows(entry, run);
+      // board 940: the folder's own bound session, and each whose chain names the folder
+      for (const reader of this.folderReaders(sessionId)) {
+        const appSessionId = this.bindings.appIdOf(reader);
+        if (appSessionId === null) continue;
+        const knownRuns = this.workflowRuns.get(reader) ?? new Set<string>();
+        knownRuns.add(run);
+        this.workflowRuns.set(reader, knownRuns);
+        this.send('fs.workflowChanged', { appSessionId, runId: run });
+        const entry = this.follows.get(followKey(appSessionId, null));
+        if (entry && snapshotRun !== undefined) void this.syncWorkflows(entry, { runId: run, folder: sessionId });
+      }
       return;
     }
     if (!AGENT_SIDECAR.test(rel)) return;
     this.agentFileChanged(sessionId, rel);
-    const path = join(this.paths.projects, change.slug, sessionId, rel);
-    this.pokeFollows((entry) => entry.sessionId === sessionId && entry.agentId !== null && entry.location.path === path);
+    // The agent's follow, at this path; board 940: or at the same place in another folder of a chain that names this one
+    // (a running agent the worker resumed is followed through the link in the successor's folder, written through it here)
+    const paths = new Set([join(this.paths.projects, change.slug, sessionId, rel)]);
+    for (const reader of this.bindings.laterOf(sessionId)) {
+      for (const id of this.folderChain(reader)) {
+        const dir = this.sessionDir(id);
+        if (dir !== null) paths.add(join(dir, rel));
+      }
+    }
+    this.pokeFollows((entry) => entry.agentId !== null && entry.location.path !== null && paths.has(entry.location.path));
   }
 
   private onChange(change: StoreChange): void {
@@ -1479,6 +1603,18 @@ const AGENT_SIDECAR = /^subagents\/(?:.+\/)?agent-[^/]+\.(?:jsonl|meta\.json)$/;
 // incremental pass left alone is the same object in both lists, so only the entries it read again are compared.
 function sameAgentSet(before: readonly SubagentEntry[], after: readonly SubagentEntry[]): boolean {
   return before.length === after.length && before.every((agent, i) => agent === after[i] || agentKey(agent) === agentKey(after[i]));
+}
+
+// Board 940: agent lists of a folder chain, newest folder first, as one list in which each agent appears once.
+function uniqueAgents(lists: readonly (readonly SubagentEntry[])[]): SubagentEntry[] {
+  const seen = new Set<string>();
+  const agents: SubagentEntry[] = [];
+  for (const agent of lists.flat()) {
+    if (seen.has(agent.agentId)) continue;
+    seen.add(agent.agentId);
+    agents.push(agent);
+  }
+  return agents;
 }
 
 function settleWaiters(sync: AgentSync, through: number): void {

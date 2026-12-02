@@ -122,7 +122,7 @@ export class HolderRegistry {
   private parked = new Map<number, Park>(); // board 940: live parked records, by pid
   private handoffs = new Map<SessionId, Park>(); // board 940: `/background` exits, by the session that exited
   private departing = new Map<SessionId, Departing>(); // board 940: exits whose decision a failed read has put off
-  private pairs = new Set<string>(); // board 940: the pairs held at the last recompute (pairKey)
+  private pairs = new Map<string, { sessionId: SessionId; successor: SessionId }>(); // board 940: the pairs held at the last recompute, by pairKey
   private readonly unknownKinds = new Set<string>(); // logged once each
   private live: LiveSessionRecord[] = []; // every live record as last checked, one per pid, MAWS's own included
   private foreign: LiveSessionRecord[] = []; // the live records that are not MAWS's own: what fs.holders filters (W7)
@@ -224,6 +224,12 @@ export class HolderRegistry {
   // the chain follower's terminal-rewind rule reads a terminal rewind only while at most one process holds it.
   liveCount(sessionId: SessionId): number {
     return this.live.filter((record) => record.sessionId === sessionId).length;
+  }
+
+  // Board 940 (§4): whether the conversation of `sessionId` is run now, so a follower of its transcript supplies no exit:
+  // a live record of it (MAWS's own included), a holder (custody included), or a held pair from it to its successor.
+  runs(sessionId: SessionId): boolean {
+    return this.liveCount(sessionId) > 0 || this.held.has(sessionId) || [...this.pairs.values()].some((pair) => pair.sessionId === sessionId);
   }
 
   // Every session with a live foreign holder.
@@ -449,7 +455,7 @@ export class HolderRegistry {
     }
     for (const { sessionId, held } of changes) if (held) this.sink(sessionId, held.holder, held.registry, held.job);
     for (const [key, { sessionId, successor, jobId }] of pairs) if (!this.pairs.has(key)) this.continuedSink(sessionId, successor, jobId);
-    this.pairs = new Set(pairs.keys());
+    this.pairs = new Map(pairs);
     for (const { sessionId, held } of changes) if (!held) this.sink(sessionId, NONE, null, null);
 
     // W7: a contest is a session with MAWS's own live record and a foreign holder; each start, change and end is told.

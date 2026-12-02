@@ -1148,8 +1148,9 @@ export class IndexSessionSource implements SessionSource {
       // once a host start: a retry gives the text reads that failed since then no second round
       if (attempt === 0) this.index.sessionSearch.retryFailures();
       const bindings = this.index.sessions.bindings();
-      const bare = bindings.filter((b) => b.size === null || b.mtimeMs === null).map(({ sessionId, appSessionId }) => ({ sessionId, appSessionId }));
-      const known = bindings.flatMap(({ sessionId, appSessionId, size, mtimeMs }) => (size === null || mtimeMs === null ? [] : [{ sessionId, appSessionId, size, mtimeMs }]));
+      // board 940 (§4): a binding's chain goes with its pair, on fs.bind and on a known entry alike
+      const bare = bindings.filter((b) => b.size === null || b.mtimeMs === null).map((binding) => ({ sessionId: binding.sessionId, appSessionId: binding.appSessionId, ...chainOf(binding) }));
+      const known = bindings.flatMap((binding) => (binding.size === null || binding.mtimeMs === null ? [] : [{ sessionId: binding.sessionId, appSessionId: binding.appSessionId, size: binding.size, mtimeMs: binding.mtimeMs, ...chainOf(binding) }]));
       const generation = this.generation;
       if (bare.length > 0) await this.command('fs.bind', { bindings: bare });
       // Keep missing transcripts in known so scan still reports removals; a stale text
@@ -1313,12 +1314,14 @@ export class IndexSessionSource implements SessionSource {
   private flushBindings(): void {
     const queue = this.bindingQueue;
     this.bindingQueue = [];
-    const batches: ({ t: 'bind'; bindings: { sessionId: SessionId; appSessionId: AppSessionId }[] } | { t: 'unbind'; appSessionId: AppSessionId })[] = [];
-    for (const { appSessionId, sessionId } of queue) {
+    const batches: ({ t: 'bind'; bindings: CommandInput<'fs.bind'>['bindings'] } | { t: 'unbind'; appSessionId: AppSessionId })[] = [];
+    for (const change of queue) {
+      const { appSessionId, sessionId } = change;
       const last = batches.at(-1);
-      if (sessionId === null) batches.push({ t: 'unbind', appSessionId });
-      else if (last?.t === 'bind') last.bindings.push({ sessionId, appSessionId });
-      else batches.push({ t: 'bind', bindings: [{ sessionId, appSessionId }] });
+      const binding = sessionId === null ? null : { sessionId, appSessionId, ...chainOf(change) }; // board 940: with its chain
+      if (binding === null) batches.push({ t: 'unbind', appSessionId });
+      else if (last?.t === 'bind') last.bindings.push(binding);
+      else batches.push({ t: 'bind', bindings: [binding] });
     }
     for (const batch of batches) {
       this.hostWork = this.hostWork.then(() =>
@@ -1375,4 +1378,11 @@ function hopFact(from: SessionId, hop: NonNullable<Hop>): Fact {
 
 function factOf(edge: Continuation): Fact {
   return { from: edge.from, to: edge.to, source: edge.source, seamAt: edge.seamAt, clearTo: edge.clearTo, summary: edge.summary };
+}
+
+// Board 940 (§4): what a binding carries beyond its pair, for fs.bind and fs.scan's known alike: `runsAs` while the
+// record runs as another session than the transcript it describes, `earlier` while its chain has older folders. Each is
+// left out when it has nothing to say; a binding without them says the chain is empty.
+function chainOf(binding: { runsAs: SessionId | null; earlier: readonly SessionId[] }): { runsAs?: SessionId; earlier?: SessionId[] } {
+  return { ...(binding.runsAs !== null && { runsAs: binding.runsAs }), ...(binding.earlier.length > 0 && { earlier: [...binding.earlier] }) };
 }

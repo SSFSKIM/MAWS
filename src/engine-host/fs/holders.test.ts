@@ -423,6 +423,35 @@ describe('a session moving to the background host', () => {
       expect(after(4)).toEqual([['holder', Y, { kind: 'none' }]]);
     });
 
+    // board 940, M3 (§4): what a follower asks before it supplies an exit
+    it('runs: X while its pair is held, Y while it is in custody or its worker lives; neither once the worker has gone', async () => {
+      const { holders, terminalPid } = await parkedAt();
+      expect([holders.runs(X), holders.runs(Y)]).toEqual([true, false]); // the terminal's own record
+      await fixture.addJob(J, job);
+      await holders.jobChanged(J);
+      await fixture.addRegistryRecord(terminalPid, parked);
+      await holders.refresh();
+      expect(holders.holderOf(X)).toEqual({ kind: 'none' });
+      expect([holders.runs(X), holders.runs(Y)]).toEqual([true, true]); // the pair held, Y in custody
+      const workerPid = live();
+      await fixture.addRegistryRecord(workerPid, worker);
+      await holders.refresh();
+      expect([holders.runs(X), holders.runs(Y)]).toEqual([true, true]);
+      await fixture.removeRegistryRecord(workerPid);
+      await holders.refresh();
+      expect([holders.runs(X), holders.runs(Y)]).toEqual([false, false]);
+    });
+
+    it('runs: X while nothing names Y yet (custody on X)', async () => {
+      const { holders, terminalPid } = await parkedAt();
+      await fixture.addRegistryRecord(terminalPid, parked);
+      await holders.refresh();
+      expect(holders.runs(X)).toBe(true);
+      clock += PARK_RESOLVE_MS + 1;
+      await holders.refresh();
+      expect(holders.runs(X)).toBe(false);
+    });
+
     it('nothing naming Y yet: X in custody and no continuation; the job appearing within the bound gives the three events', async () => {
       const { holders, terminalPid } = await parkedAt();
       await fixture.addRegistryRecord(terminalPid, parked);

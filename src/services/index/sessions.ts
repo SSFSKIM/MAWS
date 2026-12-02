@@ -181,21 +181,25 @@ export interface LaunchInit {
 }
 
 // What the engine host needs to know of a record's engine id: bound (fs.scan's `known` when a transcript is on disk).
-// Board 940: `sessionId` is the described transcript's id, and `runsAs` the record's engine id where it is another.
+// Board 940: `sessionId` is the described transcript's id, and `runsAs` the record's engine id where it is another;
+// `earlier`, the record's `continuedFrom` but the described id, whose folders hold sidecars the bound one's does not (§4).
 export interface Binding {
   sessionId: SessionId;
   appSessionId: AppSessionId;
   size: number | null;
   mtimeMs: number | null;
   runsAs: SessionId | null;
+  earlier: SessionId[];
 }
 
 // A committed change of a record's engine-id binding: the id it is bound to now (null: unbound, or the record removed);
-// board 940: the described transcript's id, with the record's engine id as `runsAs` where it is another.
+// board 940: the described transcript's id, with the record's engine id as `runsAs` where it is another, and the chain's
+// `earlier` ids. A change of the chain alone is a change of the binding.
 export interface BindingChange {
   appSessionId: AppSessionId;
   sessionId: SessionId | null;
   runsAs: SessionId | null;
+  earlier: SessionId[];
 }
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -398,17 +402,22 @@ export class SessionStore {
   // described transcript, with the record's engine id as `runsAs` where it is another.
   bindings(): Binding[] {
     this.rescanFolderlessOnce();
+    const chains = this.chains();
     return this.db
       .all<{ engine_session_id: string; described_session_id: string | null; app_id: string; transcript_path: string | null; transcript_size: number | null; transcript_mtime_ms: number | null }>(
         "SELECT engine_session_id, described_session_id, app_id, transcript_path, transcript_size, transcript_mtime_ms FROM sessions WHERE engine_session_id IS NOT NULL AND kind = 'engine'",
       )
-      .map((row) => ({
-        sessionId: (row.described_session_id ?? row.engine_session_id) as SessionId,
-        appSessionId: row.app_id as AppSessionId,
-        size: row.transcript_path === null ? null : row.transcript_size,
-        mtimeMs: row.transcript_path === null ? null : row.transcript_mtime_ms,
-        runsAs: runsAsOf(row),
-      }));
+      .map((row) => {
+        const sessionId = (row.described_session_id ?? row.engine_session_id) as SessionId;
+        return {
+          sessionId,
+          appSessionId: row.app_id as AppSessionId,
+          size: row.transcript_path === null ? null : row.transcript_size,
+          mtimeMs: row.transcript_path === null ? null : row.transcript_mtime_ms,
+          runsAs: runsAsOf(row),
+          earlier: (chains.get(row.app_id) ?? []).filter((id) => id !== sessionId),
+        };
+      });
   }
 
   // Board 940 (§3, "One rescan"): a build before this one stored summaries without `continuedIn`, and a scan skips a
@@ -828,6 +837,7 @@ export class SessionStore {
               };
         this.write(ty, carry);
         this.changed(appId, 'facts');
+        this.bindingChanged(appId); // its chain names `from` now (§4, `earlier`)
         this.refoldFamilyOf(ty, family);
         return { outcome: 'recorded' as const, appId };
       }
@@ -859,7 +869,10 @@ export class SessionStore {
       }
       const kept = summary ?? parsed(entry.summary);
       this.db.run("UPDATE session_continuations SET state = 'apart', app_id = NULL, summary = ? WHERE engine_session_id = ? AND successor = ?", kept === null ? null : JSON.stringify(kept), from, to);
-      if (owner !== null) this.changed(owner.app_id as AppSessionId, 'facts');
+      if (owner !== null) {
+        this.changed(owner.app_id as AppSessionId, 'facts');
+        this.bindingChanged(owner.app_id as AppSessionId); // its chain no longer names `from`
+      }
       return this.ownRow(from, kept);
     });
   }
@@ -1196,6 +1209,7 @@ export class SessionStore {
       if ('record' in history && history.created && typeof existing.maws_tools === 'string') this.db.update('sessions', 'app_id', history.record.appId, { maws_tools: existing.maws_tools });
       if ('record' in history && moving.length > 0) {
         for (const entry of moving) this.db.insert('session_continuations', { ...entry, app_id: history.record.appId });
+        this.bindingChanged(history.record.appId); // the chain went with the history
         // as phase 2 carried them (applySummary): the history row is the continued conversation, born when X was
         const row = this.row(history.record.appId);
         const before = familyKey(row);
@@ -1312,7 +1326,8 @@ export class SessionStore {
     this.db.defer(`binding:${appId}`, () => {
       const row = this.db.get<{ engine_session_id: string | null; described_session_id: string | null }>('SELECT engine_session_id, described_session_id FROM sessions WHERE app_id = ?', appId);
       const bound = row?.engine_session_id == null ? null : ((row.described_session_id ?? row.engine_session_id) as SessionId);
-      const change: BindingChange = { appSessionId: appId, sessionId: bound, runsAs: row?.engine_session_id == null ? null : runsAsOf(row) };
+      const earlier = bound === null ? [] : (this.chains(appId).get(appId) ?? []).filter((id) => id !== bound);
+      const change: BindingChange = { appSessionId: appId, sessionId: bound, runsAs: row?.engine_session_id == null ? null : runsAsOf(row), earlier };
       for (const listener of this.bindingListeners) listener(change);
     });
   }

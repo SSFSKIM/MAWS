@@ -29,7 +29,7 @@ describe('the index continues a session on one record', () => {
   let dir: ReturnType<typeof tempDir>;
   let index: Index;
   let changes: [SessionRecord, string][];
-  let bindings: { appSessionId: AppSessionId; sessionId: SessionId | null; runsAs: SessionId | null }[];
+  let bindings: { appSessionId: AppSessionId; sessionId: SessionId | null; runsAs: SessionId | null; earlier: SessionId[] }[];
   beforeEach(() => {
     dir = tempDir();
     index = new Index(join(dir.path, 'index.sqlite'));
@@ -61,7 +61,7 @@ describe('the index continues a session on one record', () => {
       expect(changes).toHaveLength(1);
       expect(changes[0][0]).toMatchObject({ engineSessionId: Y, holder: CUSTODY, continuedFrom: [X] });
       expect(changes[0][1]).toBe('facts');
-      expect(bindings).toEqual([{ appSessionId: record.appId, sessionId: X, runsAs: Y }]);
+      expect(bindings).toEqual([{ appSessionId: record.appId, sessionId: X, runsAs: Y, earlier: [] }]); // X's folder is the bound one
       expect(s().bindings()).toEqual([expect.objectContaining({ appSessionId: record.appId, sessionId: X, runsAs: Y })]);
       expect(s().describedSessionOf(record.appId)).toBe(X);
       expect(s().getByEngineId(X)?.appId).toBe(record.appId);
@@ -86,7 +86,7 @@ describe('the index continues a session on one record', () => {
       expect(result).toMatchObject({ record: { appId: record.appId, engineSessionId: Y, continuedFrom: [X] }, created: false });
       expect(s().summaryOf(record.appId)).toMatchObject({ sessionId: Y, size: 2_000 });
       expect(s().describedSessionOf(record.appId)).toBe(Y);
-      expect(bindings).toEqual([{ appSessionId: record.appId, sessionId: Y, runsAs: null }]);
+      expect(bindings).toEqual([{ appSessionId: record.appId, sessionId: Y, runsAs: null, earlier: [X] }]); // M3: X's folder read after Y's
       expect(s().continuation(X, Y)).toMatchObject({ state: 'joined', appId: record.appId, summary: { sessionId: X } });
       expect(list()).toHaveLength(1);
     });
@@ -109,7 +109,7 @@ describe('the index continues a session on one record', () => {
       expect(s().withdrawContinuation(record.appId, { kind: 'none' })).toMatchObject({ appId: record.appId, engineSessionId: X, holder: { kind: 'none' } });
       expect(s().get(record.appId)!.continuedFrom).toBeUndefined();
       expect(s().continuation(X, Y)).toBeNull();
-      expect(bindings).toEqual([{ appSessionId: record.appId, sessionId: X, runsAs: null }]);
+      expect(bindings).toEqual([{ appSessionId: record.appId, sessionId: X, runsAs: null, earlier: [] }]);
       expect(s().withdrawContinuation(record.appId)).toBeNull(); // a row that describes its own engine session
     });
   });
@@ -298,6 +298,54 @@ describe('the index continues a session on one record', () => {
       expect(s().continueSession(X, Y, 'transcript', { summary: moved(X, Y, { rootUuid: OTHER_ROOT }) }).outcome).toBe('apart');
       expect(s().getByEngineId(X)?.appId).not.toBe(y.appId);
       expect(list()).toHaveLength(2);
+    });
+  });
+
+  // M3 (§4, `earlier`): the binding carries the chain's older ids, whose folders hold what the successor's does not, and a
+  // change of the chain alone is announced as a change of the binding.
+  describe('the binding\'s chain', () => {
+    const bindingOf = (appId: AppSessionId) => s().bindings().find((binding) => binding.appSessionId === appId);
+    const last = (appId: AppSessionId) => bindings.filter((binding) => binding.appSessionId === appId).at(-1);
+
+    it('a second move: the binding names the described transcript, runs as Z, and reads X\'s folder after Y\'s', () => {
+      const { record } = rowOf(X);
+      s().continueSession(X, Y, 'registry');
+      s().upsertFromSummary(at(Y));
+      s().continueSession(Y, Z, 'registry');
+      expect(last(record.appId)).toEqual({ appSessionId: record.appId, sessionId: Y, runsAs: Z, earlier: [X] });
+      expect(bindingOf(record.appId)).toMatchObject({ sessionId: Y, runsAs: Z, earlier: [X] });
+      s().upsertFromSummary(at(Z));
+      expect(last(record.appId)).toEqual({ appSessionId: record.appId, sessionId: Z, runsAs: null, earlier: [X, Y] });
+    });
+
+    it('an edge recorded against T(Y) changes only the chain: announced as a binding', () => {
+      const { record } = rowOf(Y);
+      bindings = [];
+      s().continueSession(X, Y, 'transcript', { summary: moved(X, Y) });
+      expect(bindings).toEqual([{ appSessionId: record.appId, sessionId: Y, runsAs: null, earlier: [X] }]);
+      expect(bindingOf(record.appId)).toMatchObject({ sessionId: Y, earlier: [X] });
+    });
+
+    it('a split in the middle: the row naming Z keeps X alone, announced', () => {
+      const { record } = rowOf(X);
+      s().continueSession(X, Y, 'registry');
+      s().upsertFromSummary(moved(Y, Z));
+      s().continueSession(Y, Z, 'registry');
+      s().upsertFromSummary(at(Z));
+      bindings = [];
+      const yRow = s().setApart(Y, Z, moved(Y, Z, { continuedThenWrote: true }))!;
+      expect(last(record.appId)).toEqual({ appSessionId: record.appId, sessionId: Z, runsAs: null, earlier: [X] });
+      expect(bindingOf(yRow.appId)).toMatchObject({ sessionId: Y, earlier: [] });
+    });
+
+    it('a /clear: the history row holding Y is bound with X earlier, the row that went on with none', () => {
+      const { record } = rowOf(X);
+      s().continueSession(X, Y, 'registry');
+      s().upsertFromSummary(at(Y));
+      s().bindEngineId(record.appId, N);
+      const history = s().getByEngineId(Y)!;
+      expect(last(history.appId)).toEqual({ appSessionId: history.appId, sessionId: Y, runsAs: null, earlier: [X] });
+      expect(last(record.appId)).toEqual({ appSessionId: record.appId, sessionId: N, runsAs: null, earlier: [] });
     });
   });
 
