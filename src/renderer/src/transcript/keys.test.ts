@@ -1,36 +1,114 @@
-// UX wave U3b, landing 2 (M7's spike; decision 22; Proof, 7): the five rows' handlers are registered unconditionally, so
-// the menu items are enabled for the hands-on check, and each press writes one line under the fixed prefix naming its
-// action and where the focus was.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+// The transcript keys' app side (UX wave U3b, landing 2, M7; docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-
+// rows-find.md, decision 21, Interfaces §I; the architect's key check of 2026-12-02): which session pane a key acts on,
+// and what each of the five rows asks of it. A key pressed while a browser page holds the keyboard never reaches these
+// handlers: main does not dispatch it (`src/main/menu.ts`, its test).
+import type { AppSessionId } from '@shared/graph/ids';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isActionEnabled, runAction } from '../keymap/actions-runtime';
-import { connectTranscriptKeys, SPIKE_PREFIX, spikeLine } from './keys';
+import { useLayout } from '../stores/layout';
+import { resetShellStores } from '../test-support/shell-stores';
+import { connectTranscriptKeys, sessionPaneForKeys } from './keys';
+import { registerPaneControls, type PaneControls } from './view/pane-controls';
 
+const SESSION = 'local:s-keys' as AppSessionId;
 const FIVE = ['transcript.find', 'transcript.findNext', 'transcript.findPrevious', 'transcript.previousPrompt', 'transcript.nextPrompt'] as const;
 
-describe('the transcript keys (spike)', () => {
+// The shell's regions as the keys read them: the focused pane (`pane-0`) holding a transcript and a composer field, the
+// side column, the card column and a page.
+function shell() {
+  document.body.innerHTML = `
+    <section id="region-main" data-region="main">
+      <div id="pane-0" data-pane="0"><div class="transcript"><div tabindex="-1" data-row="">a row</div></div><textarea aria-label="composer"></textarea></div>
+    </section>
+    <section id="region-panel" data-region="panel"><input aria-label="find in page" /></section>
+    <aside data-region="cards"><button>card</button></aside>
+    <section id="region-page" data-region="page"><button>page</button></section>`;
+  const root = document.querySelector<HTMLElement>('.transcript')!;
+  const find = { open: vi.fn(), step: vi.fn() };
+  const controls: PaneControls = { root, prompt: vi.fn(), find };
+  const off = registerPaneControls(controls);
+  return { controls, find, off, el: (selector: string) => document.querySelector<HTMLElement>(selector)! };
+}
+
+describe('the session pane a transcript key acts on', () => {
+  let offKeys: () => void;
+  let scene: ReturnType<typeof shell>;
+  beforeEach(() => {
+    resetShellStores();
+    useLayout.getState().openTab({ kind: 'session', appSessionId: SESSION });
+    scene = shell();
+    offKeys = connectTranscriptKeys();
+  });
   afterEach(() => {
-    vi.restoreAllMocks();
+    offKeys();
+    scene.off();
     document.body.innerHTML = '';
   });
 
-  it('registers the five while connected and none after', () => {
-    const off = connectTranscriptKeys();
+  it('registers the five, so the menu items are enabled', () => {
     for (const id of FIVE) expect(isActionEnabled(id), id).toBe(true);
-    off();
-    for (const id of FIVE) expect(isActionEnabled(id), id).toBe(false);
   });
 
-  it('writes one line per press under the prefix, with the focused element and its landmarks', () => {
-    document.body.innerHTML = '<section data-region="panel"><div data-file-viewer data-editable="true"><div class="cm-editor"><div class="cm-content" contenteditable="true" tabindex="0"></div></div></div></section>';
-    document.querySelector<HTMLElement>('.cm-content')!.focus();
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    const off = connectTranscriptKeys();
-    try {
+  it('is the focused pane’s when the focus is on the page’s body (a click on a transcript’s bare area leaves it there)', () => {
+    expect(document.activeElement).toBe(document.body);
+    expect(sessionPaneForKeys()).toBe(scene.controls);
+    runAction('transcript.previousPrompt');
+    runAction('transcript.nextPrompt');
+    expect(scene.controls.prompt).toHaveBeenNthCalledWith(1, -1, 'transcript');
+    expect(scene.controls.prompt).toHaveBeenNthCalledWith(2, 1, 'transcript');
+  });
+
+  it('jumps from the transcript when the focus is in it, and from elsewhere when it is in the pane’s composer', () => {
+    scene.el('[data-row]').focus();
+    runAction('transcript.nextPrompt');
+    scene.el('textarea').focus();
+    runAction('transcript.previousPrompt');
+    expect(vi.mocked(scene.controls.prompt).mock.calls).toEqual([[1, 'transcript'], [-1, 'elsewhere']]);
+  });
+
+  it('asks the pane’s find to open and to step', () => {
+    runAction('transcript.find');
+    runAction('transcript.findNext');
+    runAction('transcript.findPrevious');
+    expect(scene.find.open).toHaveBeenCalledTimes(1);
+    expect(scene.find.step.mock.calls).toEqual([[1], [-1]]);
+  });
+
+  it('does nothing in a pane whose transcript offers no find yet', () => {
+    (scene.controls as { find: PaneControls['find'] }).find = null;
+    expect(() => FIVE.slice(0, 3).forEach((id) => runAction(id))).not.toThrow();
+  });
+
+  for (const [where, selector] of [['the side column (a browser’s find field)', '#region-panel input'], ['the card column', '[data-region="cards"] button'], ['an open page', '#region-page button']] as const) {
+    it(`is none with the focus in ${where}`, () => {
+      scene.el(selector).focus();
+      expect(sessionPaneForKeys()).toBeNull();
       for (const id of FIVE) runAction(id);
-    } finally {
-      off();
-    }
-    expect(info.mock.calls.map(([line]) => line)).toEqual(FIVE.map((id) => spikeLine(id)));
-    expect(spikeLine('transcript.find')).toMatch(new RegExp(`^\\${SPIKE_PREFIX} transcript\\.find active=div\\.cm-content in=\\[codemirror < file-viewer\\(editable=true\\) < region=panel\\] hasFocus=(true|false)$`));
+      expect(scene.controls.prompt).not.toHaveBeenCalled();
+      expect(scene.find.open).not.toHaveBeenCalled();
+      expect(scene.find.step).not.toHaveBeenCalled();
+    });
+  }
+
+  it('is none while a modal dialog owns the focus, whatever its name (Settings’ has none)', () => {
+    const dialog = document.body.appendChild(document.createElement('div'));
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('data-state', 'open');
+    dialog.appendChild(document.createElement('input')).focus();
+    expect(sessionPaneForKeys()).toBeNull();
+    runAction('transcript.previousPrompt');
+    expect(scene.controls.prompt).not.toHaveBeenCalled();
+  });
+
+  it('is none when the focused pane’s tab is not a session’s', () => {
+    useLayout.getState().openTab({ kind: 'diagnostics' });
+    expect(sessionPaneForKeys()).toBeNull();
+    runAction('transcript.nextPrompt');
+    expect(scene.controls.prompt).not.toHaveBeenCalled();
+  });
+
+  it('is none when the focused pane mounts no transcript', () => {
+    scene.off();
+    expect(sessionPaneForKeys()).toBeNull();
   });
 });

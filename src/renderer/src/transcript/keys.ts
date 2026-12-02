@@ -48,3 +48,8 @@ export function connectTranscriptKeys(): () => void {
   const offs = SPIKE_IDS.map((id) => registerAction(id, () => console.info(spikeLine(id))));
   return () => offs.forEach((off) => off());
 }
+
+// UX wave U3b, landing 2 (M7), red: the pane rule, stubbed until the implementation.
+export function sessionPaneForKeys(): import('./view/pane-controls').PaneControls | null {
+  return null;
+}

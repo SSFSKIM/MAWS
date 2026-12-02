@@ -172,6 +172,20 @@ describe('transcript store', () => {
     expect(store.getState().entries[KEY].jump).toBeNull();
   });
 
+  // UX wave U3b, landing 2 (M7; decision 26, Interfaces §G): a jump may leave the keyboard where it is, and keep pixels
+  // above a row brought to the top; both reach the view's request, and neither is set when not asked for
+  it('jumpTo passes `focus: false` as keepFocus and a gap to the view', async () => {
+    const b = twoTurns();
+    const store = createTranscriptStore();
+    await store.getState().attach(KEY, pushSource(b.events).source);
+    const target = cellId.tool(tool('t2'));
+    store.getState().jumpTo(KEY, target, { align: 'start', focus: false, gap: 20 });
+    expect(store.getState().entries[KEY].jump).toMatchObject({ focus: target, align: 'start', keepFocus: true, gap: 20 });
+    store.getState().jumpTo(KEY, target);
+    const plain = store.getState().entries[KEY].jump!;
+    expect('keepFocus' in plain || 'gap' in plain).toBe(false);
+  });
+
   // UX wave U3 (O-12): a message from another session folds with its turn now, so a jump to it opens that turn
   it('jumpTo a message line inside a folded turn opens the turn and lands on the line', async () => {
     const b = builder();
