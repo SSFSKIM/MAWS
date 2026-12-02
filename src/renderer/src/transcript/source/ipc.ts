@@ -72,6 +72,70 @@ interface KnownWatch {
 export const BACKFILL_WAIT_MS = 60_000;
 const backfilling = (page: CommandOutput<'session.events'>) => !page.complete && page.events.length === 0 && page.historyUnavailable !== true;
 
+// board 952: a snapshot's read of another machine's session that failed for a transport reason, as main words the link's
+// failures (`host_unavailable`: the machine not connected, or not reachable in time; `timeout`: it did not answer in
+// time; src/main/machines/remote/dispatch.ts), as a brief network change the link rides out without dropping leaves it,
+// is read again while the subscription lasts, the key hydrating (the pane's "Loading…"): at the link's first sign of
+// health (main's word that the link is up, its settled word for the machine, or a status or batch of the session, each
+// a frame from the machine) or at the backoff's next step, whichever comes first, one read per step. Any other answer
+// stands at once (the machine's refusal, which a read again would not change), as the last failure does once the steps
+// are spent. A lane B session's read again goes once its machine's generation has settled, as the first read does. A
+// drop the link reports heals at its return as well (lane-b/transcript-hold.ts).
+export const UNREACHABLE_REASK_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000] as const;
+const unreachable = <N extends CommandName>(result: CommandResult<N>) => !result.ok && (result.error.code === 'host_unavailable' || result.error.code === 'timeout');
+
+async function reaskedWhileUnreachable<N extends CommandName>(client: MawsBridge, appSessionId: AppSessionId, watch: KnownWatch | null, read: () => Promise<CommandResult<N>>): Promise<CommandResult<N>> {
+  const machine = machineOf(appSessionId);
+  if (machine === client.localMachine) return read();
+  let signalled = false;
+  let wake: (() => void) | null = null;
+  const signal = () => {
+    signalled = true;
+    wake?.();
+  };
+  // listened for before the first read, so a sign while its failure is on its way is not missed
+  const offs = [
+    client.on('session.status', (payload) => payload.appSessionId === appSessionId && signal()),
+    client.on('remote.session', ({ address, link }) => address === appSessionId && link.state === 'up' && signal()),
+    client.on('remote.settled', (payload) => payload.machine === machine && signal()),
+  ];
+  const batch = watch?.batch ?? null; // the snapshot's own wait hears the batches too
+  if (watch) {
+    watch.batch = () => {
+      batch?.();
+      signal();
+    };
+  }
+  const ended = watch?.ended.signal ?? null;
+  try {
+    let result = await read();
+    for (const step of UNREACHABLE_REASK_MS) {
+      if (!unreachable(result) || ended?.aborted) return result;
+      if (!signalled) {
+        await new Promise<void>((resolve) => {
+          const stop = () => {
+            clearTimeout(timer);
+            ended?.removeEventListener('abort', stop);
+            wake = null;
+            resolve();
+          };
+          const timer = setTimeout(stop, step);
+          wake = stop;
+          ended?.addEventListener('abort', stop);
+        });
+        if (ended?.aborted) return result;
+      }
+      signalled = false;
+      if (isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine);
+      result = await read();
+    }
+    return result;
+  } finally {
+    for (const off of offs) off();
+    if (watch) watch.batch = batch;
+  }
+}
+
 // Tail-first (2026-11-24): a session on this machine is read with `provisional`, so the engine host answers a long
 // transcript's newest window from its end while it reads it from the start (the source swaps that read's window in at
 // its `following`); another machine's history crosses its link as before.
@@ -95,7 +159,7 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
   try {
     for (;;) {
       signalled = false;
-      const result = await client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, ...(provisional && { provisional: true as const }) });
+      const result = await reaskedWhileUnreachable(client, appSessionId, watch, () => client.invoke('session.events', { appSessionId, afterSeq: null, limit: null, ...(provisional && { provisional: true as const }) })); // board 952
       const reading = result.ok && backfilling(result.value);
       if (!reading && (result.ok || !result.error.message.startsWith(UNKNOWN_SESSION) || ended?.aborted)) return result;
       const until = reading ? (backfillDeadline ??= Date.now() + BACKFILL_WAIT_MS) : deadline;
@@ -131,7 +195,8 @@ async function eventsOnceKnown(client: MawsBridge, appSessionId: AppSessionId, w
 // already there when the failure is processed is that ready, taken at once. With no ready within HOST_RETURN_WAIT_MS, or a
 // second failure, the read fails as before ("Couldn’t load this conversation", with Retry), and a later ready still reads
 // it again. No timer retries: one read per ready cannot loop against a host that keeps failing. Another machine's session
-// heals at its link's return instead (the ticket on history read after a link's return), and any other failure fails at once.
+// heals at its link's signs and return instead (board 952, above; the ticket on history read after a link's return), and
+// any other failure fails at once.
 export const HOST_RETURN_WAIT_MS = 15_000;
 const engineHost = () => useHosts.getState().hosts.engine;
 const engineRevision = () => engineHost()?.revision ?? -1;
@@ -660,7 +725,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
         if (machine !== client.localMachine && isRemoteLaneB(appSessionId) && !historyReadsNow(machine)) await whenHistoryReads(machine);
         const read = valueOf(await eventsOnceHostIsBack(client, appSessionId, subscription));
         const answer = withOmittedBar(withHistoryGap(read, bareOf(appSessionId), tooLargeWords('newest')), bareOf(appSessionId), omittedWords); // P5 O7 M2: the gap bar at a page partly gone; M4: and the omitted bar after its rows
-        const app = valueOf(await client.invoke('session.appEvents', { appSessionId })).events;
+        const app = valueOf(await reaskedWhileUnreachable(client, appSessionId, subscription, () => client.invoke('session.appEvents', { appSessionId }))).events; // board 952
         const earlier = answer.earlier ?? null;
         const first = answer.events[0];
         const placed = earlier === null || first === undefined ? app : app.filter((event) => atOf(event) >= atOf(first));
