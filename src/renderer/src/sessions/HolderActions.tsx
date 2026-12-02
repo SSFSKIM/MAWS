@@ -14,6 +14,7 @@ import { ipc } from '../ipc/client';
 import { useSessions } from '../stores/sessions';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable';
 import { attachOrSay } from './attach';
+import { canAttach } from './holder-words';
 import { canTakeOver, forkInPlace, takeOverSession } from './record-ops';
 import { Tip, UNAVAILABLE_LOOK, UnavailableButton } from '../ui/tip';
 
@@ -39,7 +40,7 @@ function useInstalledVersion(wanted: boolean, machine: MachineRef): string | nul
 }
 
 export function HolderActions({ appSessionId, holder }: { appSessionId: AppSessionId; holder: ForeignHolder }) {
-  const attachable = holder.kind === 'background_job' && holder.jobId !== null;
+  const attachable = canAttach(holder); // board 940: not a job in custody, which names no process
   // the version the job's transcript was last written with: the job's own binary
   const jobVersion = useSessions((s) => s.records.get(appSessionId)?.engineVersion ?? null);
   const installed = useInstalledVersion(attachable, machineOf(appSessionId));

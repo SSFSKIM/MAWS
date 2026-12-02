@@ -1,0 +1,5828 @@
+{
+ "scenario": "sheet-slash",
+ "engine": "2.1.333",
+ "old": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+ "timeline": [
+  {
+   "t": -4963,
+   "what": "started",
+   "sid": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+   "screen": [
+    " ▐▛███▛█   Claude Code v2.1.333",
+    "▝▜██████▀  Haiku 4.5 · API Usage Billing",
+    " ▝▝   ▝▝   /scratch/work",
+    "▎ Debug mode enabled · logging to /scratch/run/debug.log",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  ⏸ manual mode on · ? for shortcuts · ← for agents"
+   ]
+  },
+  {
+   "t": -3797,
+   "what": "prompted",
+   "text": "WARMUP hello",
+   "idle": true,
+   "screen": [
+    " ▐▛███▛█   Claude Code v2.1.333",
+    "▝▜██████▀  Haiku 4.5 · API Usage Billing",
+    " ▝▝   ▝▝   /scratch/work",
+    "▎ Debug mode enabled · logging to /scratch/run/debug.log",
+    "❯ WARMUP hello",
+    "⏺ ok",
+    "✻ Worked for 0s · done 오전 10:35",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  ⏸ manual mode on · ? for shortcuts · ← for agents"
+   ]
+  },
+  {
+   "t": -2636,
+   "what": "prompted",
+   "text": "RUN-ASK ask the person",
+   "idle": true,
+   "screen": [
+    "❯ WARMUP hello",
+    "⏺ ok",
+    "✻ Worked for 0s · done 오전 10:35",
+    "❯ RUN-ASK ask the person",
+    "⏺ sminos - AskUserQuestion (MCP)(ask: [{\"question\":\"Which probe option should the session take?\",\"header\":\"Probe\",\"options\":[{\"label\":\"Alpha\",\"description\":\"the",
+    "                                first\"},{\"label\":\"Beta\",\"description\":\"the second\"}]}])",
+    "  ⎿  q1 Probe — Which probe option should the session take?",
+    "⏺ done ASK",
+    "✻ Churned for 0s · done 오전 10:35",
+    "1 open question · http://127.0.0.1:9/s/a99fbac6-1401-46bf-9220-f9612bbe1031                                                                                 [-]",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  ⏸ manual mode on · ? for shortcuts · ← for agents"
+   ]
+  },
+  {
+   "t": -344,
+   "what": "quiet",
+   "seconds": 2.0,
+   "screen": [
+    "❯ WARMUP hello",
+    "⏺ ok",
+    "✻ Worked for 0s · done 오전 10:35",
+    "❯ RUN-ASK ask the person",
+    "⏺ sminos - AskUserQuestion (MCP)(ask: [{\"question\":\"Which probe option should the session take?\",\"header\":\"Probe\",\"options\":[{\"label\":\"Alpha\",\"description\":\"the",
+    "                                first\"},{\"label\":\"Beta\",\"description\":\"the second\"}]}])",
+    "  ⎿  q1 Probe — Which probe option should the session take?",
+    "⏺ done ASK",
+    "✻ Churned for 0s · done 오전 10:35",
+    "1 open question · http://127.0.0.1:9/s/a99fbac6-1401-46bf-9220-f9612bbe1031                                                                                 [-]",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  ⏸ manual mode on · ? for shortcuts · ← for agents"
+   ]
+  },
+  {
+   "t": -334,
+   "what": "asked",
+   "sheets": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "v": 1,
+     "session": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+     "seq": 4,
+     "nextId": 2,
+     "inbox": {
+      "offset": 0,
+      "skipped": 0
+     },
+     "questions": [
+      {
+       "id": "q1",
+       "revision": 1,
+       "asker": "main",
+       "question": "Which probe option should the session take?",
+       "options": [
+        {
+         "label": "Alpha",
+         "description": "the first"
+        },
+        {
+         "label": "Beta",
+         "description": "the second"
+        }
+       ],
+       "multiSelect": false,
+       "references": [],
+       "askedAt": "2026-12-01T18:35:08.619Z",
+       "callId": "toolu_ASK2_0",
+       "header": "Probe"
+      }
+     ],
+     "pending": [],
+     "closed": {},
+     "verdicts": {},
+     "calls": [
+      {
+       "callId": "toolu_ASK2_0",
+       "result": "Added q1."
+      }
+     ],
+     "log": {
+      "next": 2,
+      "owed": [],
+      "projects": {
+       "q1": "f0729d26-55b4-4592-a7bb-310cc515eeed"
+      }
+     },
+     "import": {
+      "never": false,
+      "calls": {}
+     }
+    }
+   },
+   "screen": [
+    "❯ WARMUP hello",
+    "⏺ ok",
+    "✻ Worked for 0s · done 오전 10:35",
+    "❯ RUN-ASK ask the person",
+    "⏺ sminos - AskUserQuestion (MCP)(ask: [{\"question\":\"Which probe option should the session take?\",\"header\":\"Probe\",\"options\":[{\"label\":\"Alpha\",\"description\":\"the",
+    "                                first\"},{\"label\":\"Beta\",\"description\":\"the second\"}]}])",
+    "  ⎿  q1 Probe — Which probe option should the session take?",
+    "⏺ done ASK",
+    "✻ Churned for 0s · done 오전 10:35",
+    "1 open question · http://127.0.0.1:9/s/a99fbac6-1401-46bf-9220-f9612bbe1031                                                                                 [-]",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  ⏸ manual mode on · ? for shortcuts · ← for agents"
+   ]
+  },
+  {
+   "t": -9,
+   "what": "move",
+   "how": "/background",
+   "screen": [
+    "                                first\"},{\"label\":\"Beta\",\"description\":\"the second\"}]}])",
+    "  ⎿  q1 Probe — Which probe option should the session take?",
+    "⏺ done ASK",
+    "✻ Churned for 0s · done 오전 10:35",
+    "  ❯ /background                 Send this session to the background and free the terminal",
+    "    /sminos:sminos              (sminos) sminos's reference, for a Claude session working alongside others in this project or anywhere in the org (other",
+    "                                repositories, other machines) — finding who works on what, messaging a session, reading the project chat or what sessions sen…",
+    "    /fork                       Copy this conversation into a new background session and keep working here",
+    "    /tasks                      View and manage this session's background work",
+    "1 open question · http://127.0.0.1:9/s/a99fbac6-1401-46bf-9220-f9612bbe1031                                                                                 [-]",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "❯ /background",
+    "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────",
+    "  ⏸ manual mode on"
+   ]
+  },
+  {
+   "t": 534,
+   "what": "successor",
+   "sid": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+   "screen": []
+  },
+  {
+   "t": 558,
+   "what": "bridge-moved",
+   "named": true,
+   "screen": []
+  },
+  {
+   "t": 5294,
+   "what": "moved",
+   "sheets": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "v": 1,
+     "session": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+     "seq": 4,
+     "nextId": 2,
+     "inbox": {
+      "offset": 0,
+      "skipped": 0
+     },
+     "questions": [
+      {
+       "id": "q1",
+       "revision": 1,
+       "asker": "main",
+       "question": "Which probe option should the session take?",
+       "options": [
+        {
+         "label": "Alpha",
+         "description": "the first"
+        },
+        {
+         "label": "Beta",
+         "description": "the second"
+        }
+       ],
+       "multiSelect": false,
+       "references": [],
+       "askedAt": "2026-12-01T18:35:08.619Z",
+       "callId": "toolu_ASK2_0",
+       "header": "Probe"
+      }
+     ],
+     "pending": [],
+     "closed": {},
+     "verdicts": {},
+     "calls": [
+      {
+       "callId": "toolu_ASK2_0",
+       "result": "Added q1."
+      }
+     ],
+     "log": {
+      "next": 2,
+      "owed": [],
+      "projects": {
+       "q1": "f0729d26-55b4-4592-a7bb-310cc515eeed"
+      }
+     },
+     "import": {
+      "never": false,
+      "calls": {}
+     }
+    },
+    "d6591a0b-9bf4-477a-bf3a-7790cd55c642": {
+     "v": 1,
+     "session": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "seq": 1,
+     "nextId": 2,
+     "inbox": {
+      "offset": 0,
+      "skipped": 0
+     },
+     "questions": [],
+     "pending": [],
+     "closed": {},
+     "verdicts": {},
+     "calls": [],
+     "log": {
+      "next": 1,
+      "owed": [],
+      "projects": {}
+     },
+     "import": {
+      "never": true,
+      "calls": {}
+     }
+    }
+   },
+   "screen": []
+  },
+  {
+   "t": 5575,
+   "what": "sminos",
+   "argv": [
+    "sheet",
+    "show",
+    "--session",
+    "a99fbac6-1401-46bf-9220-f9612bbe1031",
+    "--json"
+   ],
+   "code": 0,
+   "out": "{\"v\": 1, \"session\": \"a99fbac6-1401-46bf-9220-f9612bbe1031\", \"seq\": 4, \"open\": [{\"id\": \"q1\", \"revision\": 1, \"asker\": \"main\", \"question\": \"Which probe option should the session take?\", \"options\": [{\"label\": \"Alpha\", \"description\": \"the first\"}, {\"label\": \"Beta\", \"description\": \"the second\"}], \"multiSelect\": false, \"references\": [], \"askedAt\": \"2026-12-01T18:35:08.619Z\", \"callId\": \"toolu_ASK2_0\", \"header\": \"Probe\", \"handle\": \"q1\"}], \"hidden\": [], \"sent\": [], \"pending\": [], \"closed\": {}}\n",
+   "screen": []
+  },
+  {
+   "t": 5808,
+   "what": "sminos",
+   "argv": [
+    "sheet",
+    "answer",
+    "--session",
+    "a99fbac6-1401-46bf-9220-f9612bbe1031",
+    "q1",
+    "--pick",
+    "Alpha"
+   ],
+   "code": 0,
+   "out": "{\"session\": \"a99fbac6-1401-46bf-9220-f9612bbe1031\", \"results\": [{\"key\": \"cli-d2994d28aab44e53\", \"state\": \"queued\"}]}\n",
+   "screen": []
+  },
+  {
+   "t": 18957,
+   "what": "quiet",
+   "seconds": 3.0,
+   "screen": []
+  },
+  {
+   "t": 18970,
+   "what": "answered",
+   "sheets": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "v": 1,
+     "session": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+     "seq": 4,
+     "nextId": 2,
+     "inbox": {
+      "offset": 0,
+      "skipped": 0
+     },
+     "questions": [
+      {
+       "id": "q1",
+       "revision": 1,
+       "asker": "main",
+       "question": "Which probe option should the session take?",
+       "options": [
+        {
+         "label": "Alpha",
+         "description": "the first"
+        },
+        {
+         "label": "Beta",
+         "description": "the second"
+        }
+       ],
+       "multiSelect": false,
+       "references": [],
+       "askedAt": "2026-12-01T18:35:08.619Z",
+       "callId": "toolu_ASK2_0",
+       "header": "Probe"
+      }
+     ],
+     "pending": [],
+     "closed": {},
+     "verdicts": {},
+     "calls": [
+      {
+       "callId": "toolu_ASK2_0",
+       "result": "Added q1."
+      }
+     ],
+     "log": {
+      "next": 2,
+      "owed": [],
+      "projects": {
+       "q1": "f0729d26-55b4-4592-a7bb-310cc515eeed"
+      }
+     },
+     "import": {
+      "never": false,
+      "calls": {}
+     }
+    },
+    "d6591a0b-9bf4-477a-bf3a-7790cd55c642": {
+     "v": 1,
+     "session": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "seq": 1,
+     "nextId": 2,
+     "inbox": {
+      "offset": 0,
+      "skipped": 0
+     },
+     "questions": [],
+     "pending": [],
+     "closed": {},
+     "verdicts": {},
+     "calls": [],
+     "log": {
+      "next": 1,
+      "owed": [],
+      "projects": {}
+     },
+     "import": {
+      "never": true,
+      "calls": {}
+     }
+    }
+   },
+   "screen": []
+  },
+  {
+   "t": 19247,
+   "what": "sminos",
+   "argv": [
+    "sheet",
+    "show",
+    "--session",
+    "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+    "--json"
+   ],
+   "code": 0,
+   "out": "{\"v\": 1, \"session\": \"d6591a0b-9bf4-477a-bf3a-7790cd55c642\", \"seq\": 1, \"open\": [], \"hidden\": [], \"sent\": [], \"pending\": [], \"closed\": {}}\n",
+   "screen": []
+  },
+  {
+   "t": 23675,
+   "what": "quiet",
+   "seconds": 3.0,
+   "screen": []
+  },
+  {
+   "t": 23683,
+   "what": "prompted-successor",
+   "sheets": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "v": 1,
+     "session": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+     "seq": 4,
+     "nextId": 2,
+     "inbox": {
+      "offset": 0,
+      "skipped": 0
+     },
+     "questions": [
+      {
+       "id": "q1",
+       "revision": 1,
+       "asker": "main",
+       "question": "Which probe option should the session take?",
+       "options": [
+        {
+         "label": "Alpha",
+         "description": "the first"
+        },
+        {
+         "label": "Beta",
+         "description": "the second"
+        }
+       ],
+       "multiSelect": false,
+       "references": [],
+       "askedAt": "2026-12-01T18:35:08.619Z",
+       "callId": "toolu_ASK2_0",
+       "header": "Probe"
+      }
+     ],
+     "pending": [],
+     "closed": {},
+     "verdicts": {},
+     "calls": [
+      {
+       "callId": "toolu_ASK2_0",
+       "result": "Added q1."
+      }
+     ],
+     "log": {
+      "next": 2,
+      "owed": [],
+      "projects": {
+       "q1": "f0729d26-55b4-4592-a7bb-310cc515eeed"
+      }
+     },
+     "import": {
+      "never": false,
+      "calls": {}
+     }
+    },
+    "d6591a0b-9bf4-477a-bf3a-7790cd55c642": {
+     "v": 1,
+     "session": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "seq": 4,
+     "nextId": 3,
+     "inbox": {
+      "offset": 0,
+      "skipped": 0
+     },
+     "questions": [
+      {
+       "id": "q2",
+       "revision": 1,
+       "asker": "main",
+       "question": "Which probe option should the session take?",
+       "options": [
+        {
+         "label": "Alpha",
+         "description": "the first"
+        },
+        {
+         "label": "Beta",
+         "description": "the second"
+        }
+       ],
+       "multiSelect": false,
+       "references": [],
+       "askedAt": "2026-12-01T18:35:31.613Z",
+       "callId": "toolu_ASK6_0",
+       "header": "Probe"
+      }
+     ],
+     "pending": [],
+     "closed": {},
+     "verdicts": {},
+     "calls": [
+      {
+       "callId": "toolu_ASK6_0",
+       "result": "Added q2."
+      }
+     ],
+     "log": {
+      "next": 2,
+      "owed": [],
+      "projects": {
+       "q2": "f0729d26-55b4-4592-a7bb-310cc515eeed"
+      }
+     },
+     "import": {
+      "never": true,
+      "calls": {}
+     }
+    }
+   },
+   "screen": []
+  },
+  {
+   "t": 23690,
+   "what": "end",
+   "screen": []
+  }
+ ],
+ "samples": [
+  {
+   "registry": {},
+   "jobs": {},
+   "transcripts": {},
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {},
+   "t": -9343,
+   "prev": null
+  },
+  {
+   "registry": {
+    "36207.json": {
+     "pid": 36207,
+     "sessionId": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150102621,
+     "procStart": "Tue Dec  1 18:35:02 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/36207.sock",
+     "name": "work-cc",
+     "nameSource": "derived",
+     "nameSince": 1796150102622,
+     "status": "idle",
+     "updatedAt": 1796150102772,
+     "statusUpdatedAt": 1796150102772
+    }
+   },
+   "jobs": {},
+   "transcripts": {},
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/36207.json": 1796150102803
+   },
+   "t": -8841,
+   "prev": -9343
+  },
+  {
+   "registry": {
+    "36207.json": {
+     "pid": 36207,
+     "sessionId": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150102621,
+     "procStart": "Tue Dec  1 18:35:02 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/36207.sock",
+     "name": "work-cc",
+     "nameSource": "derived",
+     "nameSince": 1796150102622,
+     "status": "busy",
+     "updatedAt": 1796150107110,
+     "statusUpdatedAt": 1796150107110
+    }
+   },
+   "jobs": {},
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 29705,
+     "rows": 14,
+     "continuedIn": []
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/36207.json": 1796150107114,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150107244
+   },
+   "t": -4264,
+   "prev": -4771
+  },
+  {
+   "registry": {
+    "36207.json": {
+     "pid": 36207,
+     "sessionId": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150102621,
+     "procStart": "Tue Dec  1 18:35:02 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/36207.sock",
+     "name": "work-cc",
+     "nameSource": "derived",
+     "nameSince": 1796150102622,
+     "status": "idle",
+     "updatedAt": 1796150107843,
+     "statusUpdatedAt": 1796150107843
+    }
+   },
+   "jobs": {},
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 271697,
+     "rows": 31,
+     "continuedIn": []
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/36207.json": 1796150107846,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150107945
+   },
+   "t": -3753,
+   "prev": -4264
+  },
+  {
+   "registry": {
+    "36207.json": {
+     "pid": 36207,
+     "sessionId": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150102621,
+     "procStart": "Tue Dec  1 18:35:02 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/36207.sock",
+     "name": "work-cc",
+     "nameSource": "derived",
+     "nameSince": 1796150102622,
+     "status": "busy",
+     "updatedAt": 1796150108271,
+     "statusUpdatedAt": 1796150108271
+    }
+   },
+   "jobs": {},
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 274702,
+     "rows": 36,
+     "continuedIn": []
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/36207.json": 1796150108274,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150108392
+   },
+   "t": -3243,
+   "prev": -3753
+  },
+  {
+   "registry": {
+    "36207.json": {
+     "pid": 36207,
+     "sessionId": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150102621,
+     "procStart": "Tue Dec  1 18:35:02 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/36207.sock",
+     "name": "work-cc",
+     "nameSource": "derived",
+     "nameSince": 1796150102622,
+     "status": "busy",
+     "updatedAt": 1796150108271,
+     "statusUpdatedAt": 1796150108271
+    }
+   },
+   "jobs": {},
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 280335,
+     "rows": 43,
+     "continuedIn": []
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/36207.json": 1796150108274,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150108803
+   },
+   "t": -2735,
+   "prev": -3243
+  },
+  {
+   "registry": {
+    "36207.json": {
+     "pid": 36207,
+     "sessionId": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150102621,
+     "procStart": "Tue Dec  1 18:35:02 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/36207.sock",
+     "name": "work-cc",
+     "nameSource": "derived",
+     "nameSince": 1796150102622,
+     "status": "idle",
+     "updatedAt": 1796150109019,
+     "statusUpdatedAt": 1796150109019
+    }
+   },
+   "jobs": {},
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 281500,
+     "rows": 45,
+     "continuedIn": []
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/36207.json": 1796150109023,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150109122
+   },
+   "t": -2228,
+   "prev": -2735
+  },
+  {
+   "registry": {
+    "36207.json": {
+     "pid": 36207,
+     "sessionId": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150102621,
+     "procStart": "Tue Dec  1 18:35:02 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "interactive",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/36207.sock",
+     "name": "work-cc",
+     "nameSource": "derived",
+     "nameSince": 1796150102622,
+     "status": "waiting",
+     "updatedAt": 1796150111752,
+     "statusUpdatedAt": 1796150111752,
+     "waitingFor": "dialog open"
+    }
+   },
+   "jobs": {
+    "d6591a0b": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "blocked",
+     "needs": "send a prompt to start",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--model",
+      "claude-haiku-4-5",
+      "--permission-mode",
+      "default"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "RUN-ASK ask the person",
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "resumeSessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "daemonShort": "d6591a0b",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-01T18:35:11.756Z",
+     "updatedAt": "2026-12-01T18:35:11.756Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 282492,
+     "rows": 47,
+     "continuedIn": []
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/36207.json": 1796150111755,
+    "jobs/d6591a0b/state.json": 1796150111757,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150111755
+   },
+   "t": 53,
+   "prev": -8
+  },
+  {
+   "registry": {},
+   "jobs": {
+    "d6591a0b": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "blocked",
+     "needs": "send a prompt to start",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--model",
+      "claude-haiku-4-5",
+      "--permission-mode",
+      "default"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "RUN-ASK ask the person",
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "resumeSessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "daemonShort": "d6591a0b",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-01T18:35:11.756Z",
+     "updatedAt": "2026-12-01T18:35:11.756Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 282668,
+     "rows": 48,
+     "continuedIn": [
+      "d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+     ]
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "jobs/d6591a0b/state.json": 1796150111757,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150112182
+   },
+   "t": 462,
+   "prev": 403
+  },
+  {
+   "registry": {},
+   "jobs": {
+    "d6591a0b": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "blocked",
+     "needs": "send a prompt to start",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--model",
+      "claude-haiku-4-5",
+      "--permission-mode",
+      "default"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "RUN-ASK ask the person",
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "resumeSessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "daemonShort": "d6591a0b",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-01T18:35:11.756Z",
+     "updatedAt": "2026-12-01T18:35:11.756Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 284240,
+     "rows": 52,
+     "continuedIn": [
+      "d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+     ]
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "jobs/d6591a0b/state.json": 1796150111757,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150112199
+   },
+   "t": 521,
+   "prev": 462
+  },
+  {
+   "registry": {
+    "37873.json": {
+     "pid": 37873,
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150112517,
+     "procStart": "Tue Dec  1 18:35:12 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/37873.sock",
+     "name": "RUN-ASK ask the person",
+     "nameSince": 1796150112518,
+     "jobId": "d6591a0b"
+    }
+   },
+   "jobs": {
+    "d6591a0b": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "blocked",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "needs": "send a prompt to start",
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "RUN-ASK ask the person",
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "resumeSessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "daemonShort": "d6591a0b",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-01T18:35:11.756Z",
+     "updatedAt": "2026-12-01T18:35:12.523Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 284240,
+     "rows": 52,
+     "continuedIn": [
+      "d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+     ]
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/37873.json": 1796150112518,
+    "jobs/d6591a0b/state.json": 1796150112523,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150112199
+   },
+   "t": 816,
+   "prev": 756
+  },
+  {
+   "registry": {
+    "37873.json": {
+     "pid": 37873,
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150112517,
+     "procStart": "Tue Dec  1 18:35:12 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/37873.sock",
+     "name": "RUN-ASK ask the person",
+     "nameSince": 1796150112518,
+     "jobId": "d6591a0b",
+     "status": "idle",
+     "updatedAt": 1796150112599,
+     "statusUpdatedAt": 1796150112599
+    }
+   },
+   "jobs": {
+    "d6591a0b": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "blocked",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": []
+     },
+     "needs": "send a prompt to start",
+     "output": null,
+     "children": null,
+     "linkScanOffset": 0,
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "RUN-ASK ask the person",
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "resumeSessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "daemonShort": "d6591a0b",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-01T18:35:11.756Z",
+     "updatedAt": "2026-12-01T18:35:12.523Z",
+     "firstTerminalAt": null,
+     "backend": "daemon"
+    }
+   },
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 284240,
+     "rows": 52,
+     "continuedIn": [
+      "d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+     ]
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/37873.json": 1796150112631,
+    "jobs/d6591a0b/state.json": 1796150112523,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150112199
+   },
+   "t": 935,
+   "prev": 876
+  },
+  {
+   "registry": {
+    "37873.json": {
+     "pid": 37873,
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150112517,
+     "procStart": "Tue Dec  1 18:35:12 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/37873.sock",
+     "name": "ok",
+     "nameSince": 1796150131400,
+     "jobId": "d6591a0b",
+     "status": "busy",
+     "updatedAt": 1796150131400,
+     "statusUpdatedAt": 1796150131002,
+     "nameSource": "auto",
+     "formerNames": [
+      {
+       "name": "RUN-ASK ask the person",
+       "until": 1796150131400,
+       "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+      }
+     ]
+    }
+   },
+   "jobs": {
+    "d6591a0b": {
+     "state": "working",
+     "detail": "",
+     "tempo": "active",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": [],
+      "drainableMonitors": 0
+     },
+     "tokens": 4,
+     "output": null,
+     "children": null,
+     "linkScanOffset": 186619,
+     "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/d6591a0b-9bf4-477a-bf3a-7790cd55c642.jsonl",
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "intent": "RUN-ASK ask the person",
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "resumeSessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "daemonShort": "d6591a0b",
+     "cliVersion": "2.1.333",
+     "cwd": "/scratch/work",
+     "createdAt": "2026-12-01T18:35:11.756Z",
+     "updatedAt": "2026-12-01T18:35:31.397Z",
+     "firstTerminalAt": null,
+     "backend": "daemon",
+     "name": "ok",
+     "nameSource": "auto"
+    }
+   },
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 284240,
+     "rows": 52,
+     "continuedIn": [
+      "d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+     ]
+    },
+    "d6591a0b-9bf4-477a-bf3a-7790cd55c642": {
+     "size": 186795,
+     "rows": 41,
+     "continuedIn": []
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/37873.json": 1796150131402,
+    "jobs/d6591a0b/state.json": 1796150131398,
+    "projects/-scratch-work/d6591a0b-9bf4-477a-bf3a-7790cd55c642.jsonl": 1796150131399,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150112199
+   },
+   "t": 19706,
+   "prev": 19195
+  },
+  {
+   "registry": {
+    "37873.json": {
+     "pid": 37873,
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150112517,
+     "procStart": "Tue Dec  1 18:35:12 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/37873.sock",
+     "name": "ok",
+     "nameSince": 1796150131400,
+     "jobId": "d6591a0b",
+     "status": "busy",
+     "updatedAt": 1796150131400,
+     "statusUpdatedAt": 1796150131002,
+     "nameSource": "auto",
+     "formerNames": [
+      {
+       "name": "RUN-ASK ask the person",
+       "until": 1796150131400,
+       "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+      }
+     ]
+    }
+   },
+   "jobs": {
+    "d6591a0b": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "idle",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": [],
+      "drainableMonitors": 0
+     },
+     "tokens": 5,
+     "output": null,
+     "children": null,
+     "linkScanOffset": 284760,
+     "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/d6591a0b-9bf4-477a-bf3a-7790cd55c642.jsonl",
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "intent": "RUN-ASK ask the person",
+     "name": "ok",
+     "nameSource": "auto",
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "resumeSessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "daemonShort": "d6591a0b",
+     "cliVersion": "2.1.333",
+     "cwd": "/scratch/work",
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "backend": "daemon",
+     "createdAt": "2026-12-01T18:35:11.756Z",
+     "updatedAt": "2026-12-01T18:35:31.702Z",
+     "firstTerminalAt": null
+    }
+   },
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 284240,
+     "rows": 52,
+     "continuedIn": [
+      "d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+     ]
+    },
+    "d6591a0b-9bf4-477a-bf3a-7790cd55c642": {
+     "size": 291851,
+     "rows": 61,
+     "continuedIn": []
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/37873.json": 1796150131402,
+    "jobs/d6591a0b/state.json": 1796150131704,
+    "projects/-scratch-work/d6591a0b-9bf4-477a-bf3a-7790cd55c642.jsonl": 1796150131813,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150112199
+   },
+   "t": 20208,
+   "prev": 19706
+  },
+  {
+   "registry": {
+    "37873.json": {
+     "pid": 37873,
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "cwd": "/scratch/work",
+     "startedAt": 1796150112517,
+     "procStart": "Tue Dec  1 18:35:12 2026",
+     "version": "2.1.333",
+     "peerProtocol": 1,
+     "peerFeatures": [
+      "notify_idle",
+      "reply_across_default_dirs",
+      "artifact_yield"
+     ],
+     "kind": "bg",
+     "entrypoint": "cli",
+     "pidDomain": "darwin",
+     "asksForConvertedSkills": null,
+     "messagingSocketPath": "/tmp/cc-socks/37873.sock",
+     "name": "ok",
+     "nameSince": 1796150131400,
+     "jobId": "d6591a0b",
+     "status": "idle",
+     "updatedAt": 1796150132012,
+     "statusUpdatedAt": 1796150132012,
+     "nameSource": "auto",
+     "formerNames": [
+      {
+       "name": "RUN-ASK ask the person",
+       "until": 1796150131400,
+       "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+      }
+     ]
+    }
+   },
+   "jobs": {
+    "d6591a0b": {
+     "state": "working",
+     "detail": "done ASK",
+     "tempo": "idle",
+     "inFlight": {
+      "tasks": 0,
+      "queued": 0,
+      "kinds": [],
+      "drainableMonitors": 0
+     },
+     "tokens": 5,
+     "output": null,
+     "children": null,
+     "linkScanOffset": 284760,
+     "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/d6591a0b-9bf4-477a-bf3a-7790cd55c642.jsonl",
+     "template": "bg",
+     "respawnFlags": [
+      "--plugin-dir",
+      "/scratch/run/probe-m",
+      "--plugin-dir",
+      "/scratch/sminos-plugin",
+      "--permission-mode",
+      "default",
+      "--model",
+      "claude-haiku-4-5"
+     ],
+     "intent": "RUN-ASK ask the person",
+     "name": "ok",
+     "nameSource": "auto",
+     "sessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "resumeSessionId": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+     "daemonShort": "d6591a0b",
+     "cliVersion": "2.1.333",
+     "cwd": "/scratch/work",
+     "bgIsolation": "none",
+     "providerEnv": {
+      "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+      "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+     },
+     "interactiveLineage": true,
+     "backend": "daemon",
+     "createdAt": "2026-12-01T18:35:11.756Z",
+     "updatedAt": "2026-12-01T18:35:31.702Z",
+     "firstTerminalAt": null
+    }
+   },
+   "transcripts": {
+    "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+     "size": 284240,
+     "rows": 52,
+     "continuedIn": [
+      "d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+     ]
+    },
+    "d6591a0b-9bf4-477a-bf3a-7790cd55c642": {
+     "size": 293055,
+     "rows": 63,
+     "continuedIn": []
+    }
+   },
+   "sidecars": [],
+   "tasks": [],
+   "mtimes": {
+    "sessions/37873.json": 1796150132017,
+    "jobs/d6591a0b/state.json": 1796150131704,
+    "projects/-scratch-work/d6591a0b-9bf4-477a-bf3a-7790cd55c642.jsonl": 1796150132117,
+    "projects/-scratch-work/a99fbac6-1401-46bf-9220-f9612bbe1031.jsonl": 1796150112199
+   },
+   "t": 20717,
+   "prev": 20208
+  }
+ ],
+ "watch": [
+  {
+   "t": -9019,
+   "end": -9018,
+   "prev": -9127,
+   "appeared": [
+    "record:a99fbac6-1401-46bf-9220-f9612bbe1031:interactive"
+   ],
+   "gone": []
+  },
+  {
+   "t": -4527,
+   "end": -4526,
+   "prev": -4634,
+   "appeared": [
+    "transcript:a99fbac6-1401-46bf-9220-f9612bbe1031"
+   ],
+   "gone": []
+  },
+  {
+   "t": 30,
+   "end": 31,
+   "prev": 22,
+   "appeared": [
+    "job:d6591a0b:d6591a0b-9bf4-477a-bf3a-7790cd55c642:working"
+   ],
+   "gone": []
+  },
+  {
+   "t": 455,
+   "end": 455,
+   "prev": 448,
+   "appeared": [
+    "continued-in-while-registered:a99fbac6-1401-46bf-9220-f9612bbe1031:d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+    "continued-in:a99fbac6-1401-46bf-9220-f9612bbe1031:d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+   ],
+   "gone": []
+  },
+  {
+   "t": 463,
+   "end": 464,
+   "prev": 455,
+   "appeared": [],
+   "gone": [
+    "continued-in-while-registered:a99fbac6-1401-46bf-9220-f9612bbe1031:d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+    "record:a99fbac6-1401-46bf-9220-f9612bbe1031:interactive"
+   ]
+  },
+  {
+   "t": 791,
+   "end": 792,
+   "prev": 783,
+   "appeared": [
+    "record:d6591a0b-9bf4-477a-bf3a-7790cd55c642:bg:job=d6591a0b"
+   ],
+   "gone": []
+  },
+  {
+   "t": 19405,
+   "end": 19406,
+   "prev": 19298,
+   "appeared": [
+    "transcript:d6591a0b-9bf4-477a-bf3a-7790cd55c642"
+   ],
+   "gone": []
+  }
+ ],
+ "answers": [
+  {
+   "t": 19255,
+   "to": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+   "key": {
+    "writer": "hub/m1",
+    "seq": 1
+   },
+   "text": "MKSUCC the person's words for the successor",
+   "status": "HTTP/1.1 200 OK",
+   "answer": {
+    "id": "afa2dc94308f43caa2f23cfb3daed872",
+    "ok": true,
+    "result": {
+     "submitted": true
+    }
+   },
+   "answered": 19277
+  }
+ ],
+ "statuses": {
+  "old": {
+   "sid": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+   "status": {
+    "error": "[Errno 2] No such file or directory"
+   }
+  },
+  "new": {
+   "sid": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+   "status": {
+    "session": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+    "pid": 38088,
+    "protocol": 1,
+    "socket": "/scratch/sminos-home/bridge/d6591a0b-9bf4-477a-bf3a-7790cd55c642.sock",
+    "started": 1796150113.962028,
+    "ready": true,
+    "subscribers": 1,
+    "mod": {
+     "events": 35,
+     "last": 1796150133.738042
+    },
+    "launch": "z8UTdkvinJ-hIdfGVX1KhQ",
+    "capabilities": {
+     "sminos": "1.71.1",
+     "protocol": 2,
+     "engine": "2.1.333",
+     "ops": [
+      "ping",
+      "steer",
+      "interrupt",
+      "stop",
+      "model",
+      "compact",
+      "deliver",
+      "answer",
+      "read",
+      "command",
+      "btw",
+      "stop-agent",
+      "tell",
+      "media",
+      "ask",
+      "dismiss",
+      "sheet"
+     ],
+     "reads": [
+      "status",
+      "catalog",
+      "usage",
+      "config",
+      "settings",
+      "mcp"
+     ],
+     "routes": {
+      "measured": "2.1.310"
+     },
+     "controls": {
+      "read.usage": {
+       "available": true
+      },
+      "read.config": {
+       "available": true
+      },
+      "read.settings": {
+       "available": true
+      },
+      "read.mcp": {
+       "available": true
+      },
+      "btw": {
+       "available": true
+      },
+      "compact": {
+       "available": true
+      },
+      "model": {
+       "available": true
+      },
+      "mcp.enable": {
+       "available": true
+      },
+      "mcp.disable": {
+       "available": true
+      },
+      "mcp.reconnect": {
+       "available": true
+      },
+      "decide": {
+       "available": true
+      },
+      "decide.scope": {
+       "available": true
+      },
+      "decide.interrupt": {
+       "available": false,
+       "reason": "a decision is answered once it is queued, so a deny cannot report what stopping the turn left running: deny, then Interrupt"
+      },
+      "decide.addDirectory": {
+       "available": true
+      },
+      "stop-agent": {
+       "available": true
+      },
+      "tell": {
+       "available": true
+      },
+      "media": {
+       "available": true
+      },
+      "forget": {
+       "available": false,
+       "reason": "after --resume the engine brings back what a cut left out (2.1.310): it needs an engine fix or a supported cut"
+      },
+      "rewind-files": {
+       "available": false,
+       "reason": "the mod API has no file rollback: /rewind in the terminal"
+      },
+      "elicitation.answer": {
+       "available": false,
+       "reason": "a mod's answer carries no action or content, so it cannot answer an MCP server's form: answer it in the terminal"
+      },
+      "ask": {
+       "available": true
+      },
+      "decide.dismiss": {
+       "available": true
+      }
+     }
+    },
+    "permissionMode": "default",
+    "permissionModeAt": 1796150131020,
+    "permissionModeFrom": "UserPromptSubmit"
+   }
+  }
+ },
+ "debugTurns": {
+  "debug.log": {
+   "session": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+   "turns": [
+    {
+     "at": "2026-12-01T18:35:07.178Z",
+     "line": "turn 1 start"
+    },
+    {
+     "at": "2026-12-01T18:35:07.831Z",
+     "line": "turn 1 end (turns=1 usage in=1 out=1 cost=$0.0000 api=20ms stop=end_turn resultLen=2)"
+    },
+    {
+     "at": "2026-12-01T18:35:08.299Z",
+     "line": "turn 2 start"
+    },
+    {
+     "at": "2026-12-01T18:35:09.011Z",
+     "line": "turn 2 end (turns=2 usage in=3 out=3 cost=$0.0000 api=63ms stop=end_turn resultLen=8)"
+    }
+   ]
+  },
+  "d6591a0b-9bf4-477a-bf3a-7790cd55c642.txt": {
+   "session": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+   "turns": [
+    {
+     "at": "2026-12-01T18:35:31.057Z",
+     "line": "turn 1 start"
+    },
+    {
+     "at": "2026-12-01T18:35:32.001Z",
+     "line": "turn 1 end (turns=2 usage in=5 out=5 cost=$0.0000 api=119ms stop=end_turn resultLen=8)"
+    }
+   ]
+  }
+ },
+ "streams": {
+  "old": {
+   "sid": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+   "lines": [
+    {
+     "t": -4953,
+     "line": {
+      "type": "snapshot",
+      "session": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+      "protocol": 1,
+      "pid": 36269,
+      "sessionInfo": {
+       "session": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+       "cwd": "/scratch/work",
+       "surface": "terminal",
+       "isInteractive": true,
+       "model": "claude-haiku-4-5",
+       "version": "2.1.333"
+      },
+      "turns": [],
+      "streaming": [],
+      "agents": [],
+      "usage": null,
+      "override": null,
+      "capabilities": {
+       "sminos": "1.71.1",
+       "protocol": 2,
+       "engine": "2.1.333",
+       "ops": [
+        "ping",
+        "steer",
+        "interrupt",
+        "stop",
+        "model",
+        "compact",
+        "deliver",
+        "answer",
+        "read",
+        "command",
+        "btw",
+        "stop-agent",
+        "tell",
+        "media",
+        "ask",
+        "dismiss",
+        "sheet"
+       ],
+       "reads": [
+        "status",
+        "catalog",
+        "usage",
+        "config",
+        "settings",
+        "mcp"
+       ],
+       "routes": {
+        "measured": "2.1.310"
+       },
+       "controls": {
+        "read.usage": {
+         "available": true
+        },
+        "read.config": {
+         "available": true
+        },
+        "read.settings": {
+         "available": true
+        },
+        "read.mcp": {
+         "available": true
+        },
+        "btw": {
+         "available": true
+        },
+        "compact": {
+         "available": true
+        },
+        "model": {
+         "available": true
+        },
+        "mcp.enable": {
+         "available": true
+        },
+        "mcp.disable": {
+         "available": true
+        },
+        "mcp.reconnect": {
+         "available": true
+        },
+        "decide": {
+         "available": true
+        },
+        "decide.scope": {
+         "available": true
+        },
+        "decide.interrupt": {
+         "available": false,
+         "reason": "a decision is answered once it is queued, so a deny cannot report what stopping the turn left running: deny, then Interrupt"
+        },
+        "decide.addDirectory": {
+         "available": true
+        },
+        "stop-agent": {
+         "available": true
+        },
+        "tell": {
+         "available": true
+        },
+        "media": {
+         "available": true
+        },
+        "forget": {
+         "available": false,
+         "reason": "after --resume the engine brings back what a cut left out (2.1.310): it needs an engine fix or a supported cut"
+        },
+        "rewind-files": {
+         "available": false,
+         "reason": "the mod API has no file rollback: /rewind in the terminal"
+        },
+        "elicitation.answer": {
+         "available": false,
+         "reason": "a mod's answer carries no action or content, so it cannot answer an MCP server's form: answer it in the terminal"
+        },
+        "ask": {
+         "available": true
+        },
+        "decide.dismiss": {
+         "available": true
+        }
+       }
+      },
+      "catalog": {
+       "fingerprint": "26098c064571b3ba",
+       "skills": [
+        "sminos:sminos",
+        "dataviz",
+        "update-config",
+        "keybindings-help",
+        "code-review",
+        "simplify",
+        "fewer-permission-prompts",
+        "loop",
+        "claude-api",
+        "workflow-authoring",
+        "run",
+        "plugin-authoring",
+        "init",
+        "security-review"
+       ],
+       "commands": [
+        {
+         "name": "deep-research",
+         "description": "Deep research harness — fan-out web searches, fetch sources, adversarially verify claims, synthesize a cited report.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "sminos:manager",
+         "description": "A read-only update of what the sessions you follow need from you, and of what you missed while working elsewhere, kept in a ledger.",
+         "source": "plugin",
+         "plugin": "sminos",
+         "route": {
+          "class": "drop",
+          "reason": "the sminos plugin serves it, and a plugin cannot run its own command: run it from the terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "sminos:sminos",
+         "description": "sminos's reference, for a Claude session working alongside others in this project or anywhere in the org (other repositories, other machines) — finding who works on what, messaging a session, reading the project chat or what sessions sent their human, keeping sessions of several repositories in one place (a channel), watching, steering, interrupting or answering another session, declaring which project you work in, spawning, sending to, or retiring a background session (a seat) — and for setting up a project's .smns, installing the sminos daemon, or reading a machine's policy.",
+         "source": "plugin",
+         "plugin": "sminos",
+         "route": {
+          "class": "drop",
+          "reason": "the sminos plugin serves it, and a plugin cannot run its own command: run it from the terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "dataviz",
+         "description": "Use this skill whenever you are about to create ANY chart, graph, plot, dashboard, or data visualization, in ANY output medium — an HTML or React artifact, inline SVG, plotting code in any library (matplotlib, plotly, d3, Recharts, …), an image/PNG you will render and upload, or a chart shared into Slack. Read it BEFORE writing the first line of chart code, choosing chart colors, building a stat tile / meter / KPI row, or laying out a dashboard. When the destination is a first-party document connector (host-designated, never self-described) that renders live charts, hand it the rows (inline, or as an uploaded data file the chart cites) rather than a rendered PNG/SVG — a picture of a chart loses hover, data inspection and per-value comments. Produces visualizations that read as one system — elegant, accessible, consistent in light and dark — using a brand-neutral placeholder palette you swap for your own. Teaches a design-system-agnostic method: a form heuristic, a color formula with a runnable validator, mark specs, and interaction rules. A validated default palette is documented in `references/palette.md` — swap that file's values for your brand's. Triggers on: \"chart\", \"graph\", \"plot\", \"data viz\", \"visualization\", \"dashboard\", \"analytics\", \"visualize data\", \"categorical colors\", \"sequential / diverging palette\", \"stat tile\", \"sparkline\", \"heatmap\", \"legend\", \"axis\", \"tooltip\", \"chart colors\", \"color by series\".",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "update-config",
+         "description": "Use this skill to configure the Claude Code harness via settings.json. Automated behaviors (\"from now on when X\", \"each time X\", \"whenever X\", \"before/after X\") require hooks configured in settings.json - the harness executes these, not Claude, so memory/preferences cannot fulfill them. Also use for: permissions (\"allow X\", \"add permission\", \"move permission to\"), env vars (\"set X=Y\"), hook troubleshooting, or any changes to settings.json/settings.local.json files. Examples: \"allow npm commands\", \"add bq permission to global settings\", \"move permission to user settings\", \"set DEBUG=true\", \"when claude stops show X\". For simple settings like theme/model, suggest the /config command.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "keybindings-help",
+         "description": "Use when the user wants to customize keyboard shortcuts, rebind keys, add chord bindings, or modify ~/.claude/keybindings.json. Examples: \"rebind ctrl+s\", \"add a chord shortcut\", \"change the submit key\", \"customize keybindings\".",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "verify",
+         "description": "Verify that a code change actually does what it's supposed to by exercising it end-to-end and observing behavior — drive the affected flow, not just tests or typecheck. Run before committing nontrivial changes; bootstraps this repo's project verify skill if none exists yet. Don't invoke it on a diff that only touches tests, docs, or other code with no runtime surface to drive (a change to product source always has one) — there's nothing to observe.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "debug",
+         "description": "Enable debug logging for this session and help diagnose issues",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "code-review",
+         "description": "Review the current diff, or a PR number/branch/path target, for correctness bugs (plus broken CLAUDE.md rules and cleanups where the model's recipe covers them; see /simplify) at the effort level given first, before any target (low|medium|high|xhigh|max: from few high-confidence findings to many, some uncertain); with no level given, it reuses the level you typed last. Pass --comment to post findings as inline PR comments, or --fix to apply them to the working tree after the review. Pass --max-findings <n> to report up to n findings, or --max-findings all for every finding. The choice stays until you pass --max-findings default.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "simplify",
+         "description": "Review the changed code for reuse, simplification, efficiency, and altitude cleanups, then apply the fixes. Quality only — it does not hunt for bugs; use /code-review for that.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "batch",
+         "description": "Research and plan a large-scale change, then execute it in parallel across 5–30 isolated worktree agents that each open a PR.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "fewer-permission-prompts",
+         "description": "Scan your transcripts for common read-only Bash and MCP tool calls, then add a prioritized allowlist to project .claude/settings.json to reduce permission prompts.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "doctor",
+         "description": "Health-check the user's Claude Code setup and fix issues: diagnose installation health — what the `claude doctor` terminal diagnostics cover — from local data (duplicate or leftover installs, PATH, unparseable settings files, broken or colliding agent definitions, skills whose frontmatter fails to parse); find unused skills, MCP servers, and plugins versus their context cost and disable dead weight; deduplicate local CLAUDE.md files against checked-in ones; trim checked-in CLAUDE.md files by cutting content a session could derive from the codebase (directory layouts, tech-stack lists, architecture overviews) while keeping gotchas, rationale, and non-standard conventions; migrate always-loaded CLAUDE.md guidance into lazy skills and nested CLAUDE.md files; flag slow hooks and context-heavy extensions; check the installed version is current; make auto mode the default permission mode; and pre-approve frequently denied read-only commands. Use when the user asks for a doctor run, checkup, audit, tune-up, or cleanup of their Claude Code setup or configuration.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "loop",
+         "description": "Run a prompt or slash command on a recurring interval (e.g. /loop 5m /foo). Omit the interval to let the model self-pace.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "claude-api",
+         "description": "Reference for the Claude API / Anthropic SDK — model ids, pricing, params, streaming, tool use, MCP, agents, caching, token counting, model migration.\nTRIGGER — read FIRST, before you answer, run a command or open a file (already started? read it now); don't skip because it \"looks like a one-liner\" — whenever: the prompt names Claude/Anthropic in any form (Claude, Anthropic, Fable, Opus, Sonnet, Haiku, `anthropic`, `@anthropic-ai`, `claude-*`, `us.anthropic.*`, `[1m]`); the user asks about an LLM (pricing/model choice/limits/caching) — never answer from memory; OR the task is LLM-shaped with provider unstated (agent/MCP/tool-definition/multi-agent/RAG/LLM-judge/computer-use; generate/summarize/extract/classify/rewrite/converse over NL; debugging refusals/cutoffs/streaming/tool-calls/tokens).\nSKIP only when another provider is being worked on (overrides all triggers): OpenAI/GPT/Gemini/Llama/Mistral/Cohere/Ollama named in the query; OR `grep -rE 'openai|langchain_openai|google.generativeai|genai|mistralai|cohere|ollama'` over the project hits (run this grep FIRST if no provider named — don't Read the file; if nothing hits, load this skill).",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "workflow-authoring",
+         "description": "Reference for writing a Workflow tool script (script API and gotchas, resume, quality patterns, worked examples). Load before authoring a script for a workflow the user already opted into; it does not itself authorize running one.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "run",
+         "description": "Launch and drive this project's app to see a change working. Use when asked to run, start, or screenshot the app, or to confirm a change works in the real app (not just tests). First looks for a project skill that already covers launching the app; otherwise falls back to built-in patterns per project type (CLI, server, TUI, Electron, browser-driven, library).",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "run-skill-generator",
+         "description": "Author or improve the run-<unit> skill - a per-project skill that tells agents how to build, launch, and drive this project's app. Use when the user asks to set up the project, get it running, write run instructions, or verify build/run steps work from a clean environment.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "plugin-authoring",
+         "description": "Make a mod: a change to Claude's own interface or behaviour, such as a theme, a panel or pane that stays beside the chat and updates, a band, status line, toast, slash command, or hook on tool calls. Use to make, change or debug a mod or its hooks module.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "add-dir",
+         "description": "Add a working directory",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "M"
+         },
+         "withArgs": {
+          "class": "panel",
+          "to": "a request's suggestion",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "agents",
+         "description": "(removed) Ask Claude to create/manage subagents, or edit .claude/agents/",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "removed by the engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "auto-mode-setup",
+         "description": "Teach auto mode about your environment",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "autocompact",
+         "description": "Set how full the context gets before auto-summarizing",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         },
+         "withArgs": {
+          "class": "drop",
+          "reason": "saves a default on <machine>; terminal only",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "fork",
+         "description": "Copy this conversation into a new background session and keep working here",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "fork",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "subtask",
+         "description": "Send a subagent off with your full context; its result comes back here",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "reason": "comes with M4",
+          "forms": {
+           "args": "required"
+          },
+          "enabled": false,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "branch",
+         "description": "Create a branch of the current conversation at this point",
+         "source": "builtin",
+         "route": {
+          "class": "follow",
+          "reason": "comes with M4",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": false,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "btw",
+         "description": "Ask a side question without interrupting Claude",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "btw",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "cd",
+         "description": "Move this session to a new working directory",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "required",
+           "hint": "absolute path of a known checkout of this project"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "clear",
+         "description": "Start a new session with empty context; loops carry over, and the old one stays in /resume",
+         "source": "builtin",
+         "route": {
+          "class": "follow",
+          "reason": "comes with M4",
+          "forms": {
+           "args": "none"
+          },
+          "enabled": false,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "color",
+         "description": "Set the prompt bar color for this session",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "required",
+           "pattern": "^[a-z]+$"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "compact",
+         "description": "Free up context by summarizing the conversation so far",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "compact",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "config",
+         "description": "Open settings",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "M"
+         },
+         "withArgs": {
+          "class": "drop",
+          "reason": "saves a default on <machine>; terminal only",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "output-style",
+         "description": "List output styles or switch to one",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         },
+         "withArgs": {
+          "class": "drop",
+          "reason": "saves a default on <machine>; terminal only",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "copy",
+         "description": "Copy the last response to clipboard (/copy 2 for the one before)",
+         "source": "builtin",
+         "route": {
+          "class": "local",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "context",
+         "description": "Show what fills the context",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "read usage",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "background",
+         "description": "Send this session to the background and free the terminal",
+         "source": "builtin",
+         "route": {
+          "class": "follow",
+          "reason": "comes with M4",
+          "forms": {
+           "args": "none"
+          },
+          "confirm": true,
+          "enabled": false,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "effort",
+         "description": "Set the model's effort level",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "model",
+          "reason": "use Model instead: /effort saves a default for new sessions",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "exit",
+         "description": "Exit the CLI",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "none"
+          },
+          "confirm": true,
+          "enabled": false,
+          "measured": "M",
+          "reason": "can't tell whether work is running here: exit there"
+         }
+        },
+        {
+         "name": "fast",
+         "description": "Toggle fast mode (Opus 5.5)",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "reason": "not settled: fast mode was disabled where it was measured",
+          "forms": {
+           "args": "required",
+           "pattern": "^(on|off)$"
+          },
+          "enabled": false,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "focus",
+         "description": "Toggle focus view: just your prompt, summary, and response",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "heapdump",
+         "description": "Dump the JS heap to the Desktop; on Linux with no Desktop folder, the home directory",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "help",
+         "description": "Show help and available commands",
+         "source": "builtin",
+         "route": {
+          "class": "local",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "ide",
+         "description": "Manage IDE integrations and show status",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "init",
+         "description": "Initialize a new CLAUDE.md file with codebase documentation",
+         "source": "builtin",
+         "route": {
+          "class": "run-prompt",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "keybindings",
+         "description": "Open your keyboard shortcuts file",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "mcp",
+         "description": "Manage MCP servers",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read mcp",
+          "enabled": true,
+          "measured": "M"
+         },
+         "withArgs": {
+          "class": "run",
+          "forms": {
+           "args": "required",
+           "pattern": "^(?:enable|disable|reconnect) (?!all$)[^\\s\\x00-\\x1f\\x7f\\u2028\\u2029][^\\x00-\\x1f\\x7f\\u2028\\u2029]*$",
+           "hint": "enable|disable <server>, enable all, reconnect <server>|all"
+          },
+          "outlives": "saved for this project on <machine>: .claude.json",
+          "enabled": true,
+          "measured": "M",
+          "otherwise": {
+           "class": "run",
+           "forms": {
+            "args": "required",
+            "pattern": "^(?:enable(?: all)?|reconnect all)$",
+            "hint": "enable|disable <server>, enable all, reconnect <server>|all"
+           },
+           "outlives": "every MCP server of the session, the plugins' own tool servers among them; enable is saved for this project on <machine>: .claude.json",
+           "confirm": true,
+           "enabled": true,
+           "measured": "M",
+           "otherwise": {
+            "class": "drop",
+            "forms": {
+             "args": "required",
+             "pattern": "^disable(?: all)?$"
+            },
+            "reason": "turns off every server, this desk's own tools among them: run it in the terminal",
+            "enabled": true,
+            "measured": "M"
+           }
+          }
+         }
+        },
+        {
+         "name": "memory",
+         "description": "Edit CLAUDE.md files and memory settings",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "mobile",
+         "description": "Show QR code to download the Claude mobile app",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "model",
+         "description": "Switch model (currently Haiku 4.5)",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "model",
+          "reason": "use Model instead: /model saves a default for new sessions",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "__remote-workflow",
+         "description": "Run the workflow script delivered in this session environment (server-launched sessions only)",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "server-launched only",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "workflow-launch-exec",
+         "description": "Execute a server-launched workflow handoff (workflow_launch event sessions only)",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "server-launched only",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "plugin",
+         "description": "Manage Claude Code plugins",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "release-notes",
+         "description": "View release notes",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "reload-plugins",
+         "description": "Activate pending plugin changes in the current session",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "none"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "reload-skills",
+         "description": "Pick up skills added or changed on disk during this session",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "none"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "rename",
+         "description": "Rename the current conversation",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "required",
+           "hint": "a name is needed"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "resume",
+         "description": "Resume a previous session",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         },
+         "withArgs": {
+          "class": "follow",
+          "reason": "comes with M4",
+          "forms": {
+           "args": "required"
+          },
+          "enabled": false,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "setup-bedrock",
+         "description": "Change Amazon Bedrock authentication, region, or pinned models",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "provider setup and sign-in: terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "setup-vertex",
+         "description": "Change Google Vertex AI authentication, project, region, or pinned models",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "provider setup and sign-in: terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "skills",
+         "description": "List available skills",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read catalog",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "status",
+         "description": "Show version, account, model, MCP servers, and setup warnings",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read status",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "statusline",
+         "description": "Set up the status line",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "stickers",
+         "description": "Check Claude Code sticker availability",
+         "source": "plugin",
+         "plugin": "cc-plugin-promos",
+         "route": {
+          "class": "run-prompt",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "theme",
+         "description": "Change the theme",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "tui",
+         "description": "Set the terminal UI renderer (classic | fullscreen)",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "feedback",
+         "description": "Send feedback to Anthropic or report a bug",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "bug",
+         "description": "Report a bug or share your session",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "rewind",
+         "description": "Restore earlier code, conversation, or both",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "M6 on a --bg seat",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "security-review",
+         "description": "Complete a security review of the pending changes on the current branch",
+         "source": "builtin",
+         "route": {
+          "class": "run-prompt",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "terminal-setup",
+         "description": "Set up Shift+Enter for newlines",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "scroll-speed",
+         "description": "Adjust mouse wheel scroll speed",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "pro-trial-expired",
+         "description": "Options shown when the Pro plan Claude Code trial has ended",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "usage",
+         "description": "Show session cost, plan usage, and activity stats",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read usage",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "insights",
+         "description": "Generate a report analyzing your Claude Code sessions",
+         "source": "builtin",
+         "route": {
+          "class": "run-prompt",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "recap",
+         "description": "Generate a one-line session recap now",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "it refuses any run a plugin starts",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "permissions",
+         "description": "Manage allow and deny tool permission rules",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read settings",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "plan",
+         "description": "Turn on plan mode or view the plan",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "the mode control",
+          "reason": "comes with M3",
+          "enabled": false,
+          "measured": "M"
+         },
+         "withArgs": {
+          "class": "run-prompt",
+          "forms": {
+           "args": "required"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "powerup",
+         "description": "Learn Claude Code features in short lessons",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "goal",
+         "description": "Set a goal Claude checks before stopping",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "reason": "the bare form opens a panel",
+          "enabled": true,
+          "measured": "I"
+         },
+         "withArgs": {
+          "class": "run",
+          "forms": {
+           "args": "required",
+           "pattern": "^clear$",
+           "hint": "a queued clear waits behind a running goal: Interrupt stops it"
+          },
+          "enabled": true,
+          "measured": "M",
+          "otherwise": {
+           "class": "run-prompt",
+           "forms": {
+            "args": "required"
+           },
+           "enabled": true,
+           "measured": "M"
+          }
+         }
+        },
+        {
+         "name": "hooks",
+         "description": "View hook configurations for tool events",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read settings",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "export",
+         "description": "Export this session to a file or clipboard",
+         "source": "builtin",
+         "route": {
+          "class": "local",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "sandbox",
+         "description": "◯ sandbox disabled (⏎ to configure)",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "login",
+         "description": "Sign in with your Anthropic account",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "provider setup and sign-in: terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "logout",
+         "description": "Sign out from your Anthropic account",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "provider setup and sign-in: terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "passes",
+         "description": "Share a free week of Claude Code with friends",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "list-agents",
+         "description": "List subagents, teammates, and other Claude sessions you can message",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "none",
+           "hint": "lists this machine's other Claude sessions too, outside this project"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "tasks",
+         "description": "View and manage this session's background work",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "the Jobs tab",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "workflows",
+         "description": "Browse running and completed workflows",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "team-onboarding",
+         "description": "Help teammates ramp on Claude Code with a guide from your usage",
+         "source": "builtin",
+         "route": {
+          "class": "run-prompt",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "radio",
+         "description": "Listen to Claude FM lo-fi radio",
+         "source": "plugin",
+         "plugin": "cc-plugin-promos",
+         "route": {
+          "class": "run-prompt",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "diff",
+         "description": "Toggle the diff panel showing uncommitted changes",
+         "source": "plugin",
+         "plugin": "cc-plugin-diff",
+         "route": {
+          "class": "panel",
+          "to": "the Diff tab",
+          "enabled": true,
+          "measured": "I"
+         }
+        }
+       ],
+       "models": {
+        "options": [
+         "default",
+         "sonnet",
+         "opus",
+         "haiku",
+         "fable",
+         "best",
+         "sonnet[1m]",
+         "opus[1m]",
+         "fable[1m]",
+         "opusplan"
+        ],
+        "aliases": {
+         "sonnet": null,
+         "opus": null,
+         "haiku": null
+        }
+       },
+       "measured": "2.1.310"
+      },
+      "cut": {
+       "main": null
+      },
+      "namedBlocks": true,
+      "pending": [],
+      "settled": []
+     }
+    },
+    {
+     "t": -4603,
+     "line": {
+      "n": 1,
+      "type": "heartbeat",
+      "state": {
+       "mainTurn": null,
+       "isStreaming": false,
+       "tools": [],
+       "permissionMode": "default",
+       "permissionModeAt": 1796150107125,
+       "permissionModeFrom": "UserPromptSubmit"
+      },
+      "t": 1796150107126
+     }
+    },
+    {
+     "t": -4598,
+     "line": {
+      "n": 2,
+      "type": "row-seen",
+      "uuid": "0af994cf-0f98-4b44-8cdc-04fca6776d52",
+      "agentId": null,
+      "door": "prompt",
+      "t": 1796150107129
+     }
+    },
+    {
+     "t": -4593,
+     "line": {
+      "n": 3,
+      "type": "row-seen",
+      "uuid": "8ea44ce7-eeac-4635-af57-68b2ab8d8c45",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107137
+     }
+    },
+    {
+     "t": -4590,
+     "line": {
+      "n": 4,
+      "type": "row-seen",
+      "uuid": "9d466452-50a7-4596-9791-cbc5b7f669f8",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107140
+     }
+    },
+    {
+     "t": -4587,
+     "line": {
+      "n": 5,
+      "type": "row-seen",
+      "uuid": "e1a652c7-8aaf-4510-b54b-5369323f732a",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107143
+     }
+    },
+    {
+     "t": -4583,
+     "line": {
+      "n": 6,
+      "type": "row-seen",
+      "uuid": "64926b47-cfb2-4ed7-9c76-c93bdda74596",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107146
+     }
+    },
+    {
+     "t": -4580,
+     "line": {
+      "n": 7,
+      "type": "row-seen",
+      "uuid": "06c38e22-f3f4-4a98-b823-4b65720d14ff",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107150
+     }
+    },
+    {
+     "t": -4576,
+     "line": {
+      "n": 8,
+      "type": "row-seen",
+      "uuid": "381c7e42-1e08-4313-95e1-134ab30fb5ff",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107153
+     }
+    },
+    {
+     "t": -4573,
+     "line": {
+      "n": 9,
+      "type": "row-seen",
+      "uuid": "3a7253f4-4aab-474b-86eb-24d1891b920b",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107157
+     }
+    },
+    {
+     "t": -4537,
+     "line": {
+      "n": 10,
+      "type": "row-seen",
+      "uuid": "c9d337c9-c284-4f1a-b8e1-27e67900ac13",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107185
+     }
+    },
+    {
+     "t": -4531,
+     "line": {
+      "n": 11,
+      "type": "turn",
+      "phase": "start",
+      "turnId": "392fe351-4d98-4bc4-b19c-36341be83e0c",
+      "agentId": null,
+      "text": "WARMUP hello",
+      "t": 1796150107198
+     }
+    },
+    {
+     "t": -4529,
+     "line": {
+      "n": 12,
+      "type": "row-seen",
+      "uuid": "a4629b2e-9c34-4214-bb5b-821b1d0764af",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107200
+     }
+    },
+    {
+     "t": -4233,
+     "line": {
+      "n": 13,
+      "type": "row-seen",
+      "uuid": "77442aed-69fe-4717-8839-5e2aaf6c334e",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107498
+     }
+    },
+    {
+     "t": -4229,
+     "line": {
+      "n": 14,
+      "type": "row-seen",
+      "uuid": "0a375b70-d7e9-46bc-84ff-60782e81ed64",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107502
+     }
+    },
+    {
+     "t": -4224,
+     "line": {
+      "n": 15,
+      "type": "step",
+      "phase": "start",
+      "turnId": "392fe351-4d98-4bc4-b19c-36341be83e0c",
+      "agentId": null,
+      "step": 0,
+      "model": "claude-haiku-4-5",
+      "effort": null,
+      "messageCount": 18,
+      "t": 1796150107507
+     }
+    },
+    {
+     "t": -4208,
+     "line": {
+      "n": 16,
+      "type": "chunk",
+      "turnId": "392fe351-4d98-4bc4-b19c-36341be83e0c",
+      "agentId": null,
+      "step": 0,
+      "chunkIndex": 0,
+      "chunk": {
+       "kind": "text",
+       "index": 0,
+       "text": "ok",
+       "ref": 3
+      },
+      "t": 1796150107523
+     }
+    },
+    {
+     "t": -4204,
+     "line": {
+      "n": 17,
+      "type": "block-row",
+      "uuid": "186cdbda-35cc-4146-8ded-b5875cf9a776",
+      "turnId": "392fe351-4d98-4bc4-b19c-36341be83e0c",
+      "agentId": null,
+      "step": 0,
+      "index": 0,
+      "t": 1796150107526
+     }
+    },
+    {
+     "t": -4198,
+     "line": {
+      "n": 18,
+      "type": "chunk",
+      "turnId": "392fe351-4d98-4bc4-b19c-36341be83e0c",
+      "agentId": null,
+      "step": 0,
+      "chunkIndex": 1,
+      "chunk": {
+       "kind": "stop",
+       "stopReason": "end_turn",
+       "usage": {
+        "input_tokens": 1,
+        "output_tokens": 1,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "model": "claude-haiku-4-5"
+       },
+       "ref": 6
+      },
+      "t": 1796150107533
+     }
+    },
+    {
+     "t": -4194,
+     "line": {
+      "n": 19,
+      "type": "step",
+      "phase": "end",
+      "turnId": "392fe351-4d98-4bc4-b19c-36341be83e0c",
+      "agentId": null,
+      "step": 0,
+      "stopReason": "end_turn",
+      "usage": {
+       "input_tokens": 1,
+       "output_tokens": 1,
+       "cache_read_input_tokens": 0,
+       "cache_creation_input_tokens": 0,
+       "model": "claude-haiku-4-5"
+      },
+      "t": 1796150107536
+     }
+    },
+    {
+     "t": -4193,
+     "line": {
+      "n": 20,
+      "type": "row-seen",
+      "uuid": "3982b211-c6b2-4085-abbb-a7ca2c496cb3",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150107538
+     }
+    },
+    {
+     "t": -3901,
+     "line": {
+      "n": 21,
+      "type": "row-seen",
+      "uuid": "6b7ab7a1-85ea-4a25-bd7e-622e8e74dd5d",
+      "agentId": null,
+      "door": "notice",
+      "t": 1796150107830
+     }
+    },
+    {
+     "t": -3894,
+     "line": {
+      "n": 22,
+      "type": "turn",
+      "phase": "complete",
+      "turnId": "392fe351-4d98-4bc4-b19c-36341be83e0c",
+      "agentId": null,
+      "reason": "answer",
+      "usage": {
+       "input_tokens": 1,
+       "output_tokens": 1,
+       "cache_read_input_tokens": 0,
+       "cache_creation_input_tokens": 0,
+       "model": "claude-haiku-4-5"
+      },
+      "t": 1796150107835
+     }
+    },
+    {
+     "t": -3894,
+     "line": {
+      "n": 23,
+      "type": "row-seen",
+      "uuid": "e61929b8-8272-447a-87c9-abd95db220d2",
+      "agentId": null,
+      "door": "notice",
+      "t": 1796150107835
+     }
+    },
+    {
+     "t": -3894,
+     "line": {
+      "n": 24,
+      "type": "usage",
+      "context": {
+       "tokens": 1,
+       "window": 200000,
+       "percent": 0
+      },
+      "cost": {
+       "usd": 5.999999999999999e-06
+      },
+      "t": 1796150107836
+     }
+    },
+    {
+     "t": -3438,
+     "line": {
+      "n": 25,
+      "type": "row-seen",
+      "uuid": "6fbca69a-644a-4469-b191-d31d5f60f6ee",
+      "agentId": null,
+      "door": "prompt",
+      "t": 1796150108291
+     }
+    },
+    {
+     "t": -3434,
+     "line": {
+      "n": 26,
+      "type": "row-seen",
+      "uuid": "83201eb9-1a15-4abf-a596-df3390090420",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150108296
+     }
+    },
+    {
+     "t": -3409,
+     "line": {
+      "n": 27,
+      "type": "turn",
+      "phase": "start",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "text": "RUN-ASK ask the person",
+      "t": 1796150108322
+     }
+    },
+    {
+     "t": -3405,
+     "line": {
+      "n": 28,
+      "type": "step",
+      "phase": "start",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "step": 0,
+      "model": "claude-haiku-4-5",
+      "effort": null,
+      "messageCount": 26,
+      "t": 1796150108324
+     }
+    },
+    {
+     "t": -3401,
+     "line": {
+      "n": 29,
+      "type": "chunk",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "step": 0,
+      "chunkIndex": 0,
+      "chunk": {
+       "kind": "tool",
+       "index": 0,
+       "id": "toolu_ASK2_0",
+       "name": "mcp__sminos__AskUserQuestion",
+       "ref": 2
+      },
+      "t": 1796150108330
+     }
+    },
+    {
+     "t": -3394,
+     "line": {
+      "n": 30,
+      "type": "chunk",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "step": 0,
+      "chunkIndex": 1,
+      "chunk": {
+       "kind": "input",
+       "index": 0,
+       "json": "{\"ask\": [{\"question\": \"Which probe option should the session take?\", \"header\": \"Probe\", \"options\": [{\"label\": \"Alpha\", \"description\": \"the first\"}, {\"label\": \"Beta\", \"description\": \"the second\"}]}]}",
+       "ref": 3
+      },
+      "t": 1796150108334
+     }
+    },
+    {
+     "t": -3387,
+     "line": {
+      "n": 31,
+      "type": "block-row",
+      "uuid": "ebd487e4-fd57-4abb-8720-fd0d9e23ce5a",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "step": 0,
+      "index": 0,
+      "t": 1796150108341
+     }
+    },
+    {
+     "t": -3381,
+     "line": {
+      "n": 32,
+      "type": "tool",
+      "phase": "call",
+      "toolUseId": "toolu_ASK2_0",
+      "tool": "mcp__sminos__AskUserQuestion",
+      "agentId": null,
+      "input": {
+       "ask": [
+        {
+         "question": "Which probe option should the session take?",
+         "header": "Probe",
+         "options": [
+          {
+           "label": "Alpha",
+           "description": "the first"
+          },
+          {
+           "label": "Beta",
+           "description": "the second"
+          }
+         ]
+        }
+       ]
+      },
+      "t": 1796150108347
+     }
+    },
+    {
+     "t": -3379,
+     "line": {
+      "n": 33,
+      "type": "chunk",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "step": 0,
+      "chunkIndex": 2,
+      "chunk": {
+       "kind": "stop",
+       "stopReason": "tool_use",
+       "usage": {
+        "input_tokens": 1,
+        "output_tokens": 1,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "model": "claude-haiku-4-5"
+       },
+       "ref": 6
+      },
+      "t": 1796150108351
+     }
+    },
+    {
+     "t": -3375,
+     "line": {
+      "n": 34,
+      "type": "step",
+      "phase": "end",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "step": 0,
+      "stopReason": "tool_use",
+      "usage": {
+       "input_tokens": 1,
+       "output_tokens": 1,
+       "cache_read_input_tokens": 0,
+       "cache_creation_input_tokens": 0,
+       "model": "claude-haiku-4-5"
+      },
+      "t": 1796150108354
+     }
+    },
+    {
+     "t": -3088,
+     "line": {
+      "n": 35,
+      "type": "tool",
+      "phase": "result",
+      "toolUseId": "toolu_ASK2_0",
+      "tool": "mcp__sminos__AskUserQuestion",
+      "agentId": null,
+      "isError": false,
+      "text": "Added q1.",
+      "t": 1796150108641
+     }
+    },
+    {
+     "t": -3079,
+     "line": {
+      "n": 36,
+      "type": "row-seen",
+      "uuid": "318fa66b-9cd6-499a-85b8-d31c57abf9dc",
+      "agentId": null,
+      "door": "tool-result",
+      "t": 1796150108643
+     }
+    },
+    {
+     "t": -3074,
+     "line": {
+      "n": 37,
+      "type": "row-seen",
+      "uuid": "a56ece4c-167c-4da9-98b8-707a7665bb0b",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150108653
+     }
+    },
+    {
+     "t": -3070,
+     "line": {
+      "n": 38,
+      "type": "heartbeat",
+      "state": {
+       "mainTurn": "3cccd296-ab4f-4beb-90de-8c5053728072",
+       "isStreaming": false,
+       "tools": [],
+       "permissionMode": "default",
+       "permissionModeAt": 1796150108287,
+       "permissionModeFrom": "UserPromptSubmit"
+      },
+      "t": 1796150108659
+     }
+    },
+    {
+     "t": -3055,
+     "line": {
+      "n": 39,
+      "type": "step",
+      "phase": "start",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "step": 1,
+      "model": "claude-haiku-4-5",
+      "effort": null,
+      "messageCount": 29,
+      "t": 1796150108676
+     }
+    },
+    {
+     "t": -3048,
+     "line": {
+      "n": 40,
+      "type": "chunk",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "step": 1,
+      "chunkIndex": 0,
+      "chunk": {
+       "kind": "text",
+       "index": 0,
+       "text": "done ASK",
+       "ref": 3
+      },
+      "t": 1796150108683
+     }
+    },
+    {
+     "t": -3045,
+     "line": {
+      "n": 41,
+      "type": "block-row",
+      "uuid": "e3577f14-d308-4664-b307-75eb30389308",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "step": 1,
+      "index": 0,
+      "t": 1796150108685
+     }
+    },
+    {
+     "t": -3039,
+     "line": {
+      "n": 42,
+      "type": "chunk",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "step": 1,
+      "chunkIndex": 1,
+      "chunk": {
+       "kind": "stop",
+       "stopReason": "end_turn",
+       "usage": {
+        "input_tokens": 1,
+        "output_tokens": 1,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "model": "claude-haiku-4-5"
+       },
+       "ref": 6
+      },
+      "t": 1796150108692
+     }
+    },
+    {
+     "t": -3034,
+     "line": {
+      "n": 43,
+      "type": "step",
+      "phase": "end",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "step": 1,
+      "stopReason": "end_turn",
+      "usage": {
+       "input_tokens": 1,
+       "output_tokens": 1,
+       "cache_read_input_tokens": 0,
+       "cache_creation_input_tokens": 0,
+       "model": "claude-haiku-4-5"
+      },
+      "t": 1796150108695
+     }
+    },
+    {
+     "t": -2722,
+     "line": {
+      "n": 44,
+      "type": "row-seen",
+      "uuid": "be59e44b-6aac-4e05-9b24-695a0d182aee",
+      "agentId": null,
+      "door": "notice",
+      "t": 1796150109009
+     }
+    },
+    {
+     "t": -2717,
+     "line": {
+      "n": 45,
+      "type": "turn",
+      "phase": "complete",
+      "turnId": "3cccd296-ab4f-4beb-90de-8c5053728072",
+      "agentId": null,
+      "reason": "answer",
+      "usage": {
+       "input_tokens": 2,
+       "output_tokens": 2,
+       "cache_read_input_tokens": 0,
+       "cache_creation_input_tokens": 0,
+       "model": "claude-haiku-4-5"
+      },
+      "t": 1796150109013
+     }
+    },
+    {
+     "t": -2706,
+     "line": {
+      "n": 46,
+      "type": "row-seen",
+      "uuid": "a9de8065-e521-4d46-a917-fd9556df1504",
+      "agentId": null,
+      "door": "notice",
+      "t": 1796150109014
+     }
+    },
+    {
+     "t": -2706,
+     "line": {
+      "n": 47,
+      "type": "usage",
+      "context": {
+       "tokens": 1,
+       "window": 200000,
+       "percent": 0
+      },
+      "cost": {
+       "usd": 1.7999999999999997e-05
+      },
+      "t": 1796150109014
+     }
+    },
+    {
+     "t": 478,
+     "line": {
+      "n": 48,
+      "type": "row-seen",
+      "uuid": "f62ad71c-4860-4d56-ac57-abccd999d630",
+      "agentId": null,
+      "door": "command",
+      "t": 1796150112201
+     }
+    },
+    {
+     "t": 492,
+     "line": {
+      "n": 49,
+      "type": "row-seen",
+      "uuid": "475be7b4-b579-41df-823f-457bb30ec446",
+      "agentId": null,
+      "door": "command",
+      "t": 1796150112217
+     }
+    },
+    {
+     "t": 501,
+     "line": {
+      "n": 50,
+      "type": "row-seen",
+      "uuid": "4866e1cb-dca9-42da-addc-fba97df5b521",
+      "agentId": null,
+      "door": "command",
+      "t": 1796150112227
+     }
+    },
+    {
+     "t": 532,
+     "closed": "eof"
+    }
+   ]
+  },
+  "new": {
+   "sid": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+   "lines": [
+    {
+     "t": 2286,
+     "line": {
+      "type": "snapshot",
+      "session": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+      "protocol": 1,
+      "pid": 38088,
+      "sessionInfo": {
+       "session": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+       "cwd": "/scratch/work",
+       "surface": "terminal",
+       "isInteractive": true,
+       "model": "claude-haiku-4-5",
+       "version": "2.1.333"
+      },
+      "turns": [],
+      "streaming": [],
+      "agents": [],
+      "usage": null,
+      "override": null,
+      "capabilities": {
+       "sminos": "1.71.1",
+       "protocol": 2,
+       "engine": "2.1.333",
+       "ops": [
+        "ping",
+        "steer",
+        "interrupt",
+        "stop",
+        "model",
+        "compact",
+        "deliver",
+        "answer",
+        "read",
+        "command",
+        "btw",
+        "stop-agent",
+        "tell",
+        "media",
+        "ask",
+        "dismiss",
+        "sheet"
+       ],
+       "reads": [
+        "status",
+        "catalog",
+        "usage",
+        "config",
+        "settings",
+        "mcp"
+       ],
+       "routes": {
+        "measured": "2.1.310"
+       },
+       "controls": {
+        "read.usage": {
+         "available": true
+        },
+        "read.config": {
+         "available": true
+        },
+        "read.settings": {
+         "available": true
+        },
+        "read.mcp": {
+         "available": true
+        },
+        "btw": {
+         "available": true
+        },
+        "compact": {
+         "available": true
+        },
+        "model": {
+         "available": true
+        },
+        "mcp.enable": {
+         "available": true
+        },
+        "mcp.disable": {
+         "available": true
+        },
+        "mcp.reconnect": {
+         "available": true
+        },
+        "decide": {
+         "available": true
+        },
+        "decide.scope": {
+         "available": true
+        },
+        "decide.interrupt": {
+         "available": false,
+         "reason": "a decision is answered once it is queued, so a deny cannot report what stopping the turn left running: deny, then Interrupt"
+        },
+        "decide.addDirectory": {
+         "available": true
+        },
+        "stop-agent": {
+         "available": true
+        },
+        "tell": {
+         "available": true
+        },
+        "media": {
+         "available": true
+        },
+        "forget": {
+         "available": false,
+         "reason": "after --resume the engine brings back what a cut left out (2.1.310): it needs an engine fix or a supported cut"
+        },
+        "rewind-files": {
+         "available": false,
+         "reason": "the mod API has no file rollback: /rewind in the terminal"
+        },
+        "elicitation.answer": {
+         "available": false,
+         "reason": "a mod's answer carries no action or content, so it cannot answer an MCP server's form: answer it in the terminal"
+        },
+        "ask": {
+         "available": true
+        },
+        "decide.dismiss": {
+         "available": true
+        }
+       }
+      },
+      "catalog": {
+       "fingerprint": "962d1abef932f021",
+       "skills": [
+        "sminos:sminos",
+        "dataviz",
+        "update-config",
+        "keybindings-help",
+        "code-review",
+        "simplify",
+        "fewer-permission-prompts",
+        "loop",
+        "claude-api",
+        "workflow-authoring",
+        "run",
+        "plugin-authoring",
+        "init",
+        "security-review"
+       ],
+       "commands": [
+        {
+         "name": "deep-research",
+         "description": "Deep research harness — fan-out web searches, fetch sources, adversarially verify claims, synthesize a cited report.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "sminos:manager",
+         "description": "A read-only update of what the sessions you follow need from you, and of what you missed while working elsewhere, kept in a ledger.",
+         "source": "plugin",
+         "plugin": "sminos",
+         "route": {
+          "class": "drop",
+          "reason": "the sminos plugin serves it, and a plugin cannot run its own command: run it from the terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "sminos:sminos",
+         "description": "sminos's reference, for a Claude session working alongside others in this project or anywhere in the org (other repositories, other machines) — finding who works on what, messaging a session, reading the project chat or what sessions sent their human, keeping sessions of several repositories in one place (a channel), watching, steering, interrupting or answering another session, declaring which project you work in, spawning, sending to, or retiring a background session (a seat) — and for setting up a project's .smns, installing the sminos daemon, or reading a machine's policy.",
+         "source": "plugin",
+         "plugin": "sminos",
+         "route": {
+          "class": "drop",
+          "reason": "the sminos plugin serves it, and a plugin cannot run its own command: run it from the terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "dataviz",
+         "description": "Use this skill whenever you are about to create ANY chart, graph, plot, dashboard, or data visualization, in ANY output medium — an HTML or React artifact, inline SVG, plotting code in any library (matplotlib, plotly, d3, Recharts, …), an image/PNG you will render and upload, or a chart shared into Slack. Read it BEFORE writing the first line of chart code, choosing chart colors, building a stat tile / meter / KPI row, or laying out a dashboard. When the destination is a first-party document connector (host-designated, never self-described) that renders live charts, hand it the rows (inline, or as an uploaded data file the chart cites) rather than a rendered PNG/SVG — a picture of a chart loses hover, data inspection and per-value comments. Produces visualizations that read as one system — elegant, accessible, consistent in light and dark — using a brand-neutral placeholder palette you swap for your own. Teaches a design-system-agnostic method: a form heuristic, a color formula with a runnable validator, mark specs, and interaction rules. A validated default palette is documented in `references/palette.md` — swap that file's values for your brand's. Triggers on: \"chart\", \"graph\", \"plot\", \"data viz\", \"visualization\", \"dashboard\", \"analytics\", \"visualize data\", \"categorical colors\", \"sequential / diverging palette\", \"stat tile\", \"sparkline\", \"heatmap\", \"legend\", \"axis\", \"tooltip\", \"chart colors\", \"color by series\".",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "update-config",
+         "description": "Use this skill to configure the Claude Code harness via settings.json. Automated behaviors (\"from now on when X\", \"each time X\", \"whenever X\", \"before/after X\") require hooks configured in settings.json - the harness executes these, not Claude, so memory/preferences cannot fulfill them. Also use for: permissions (\"allow X\", \"add permission\", \"move permission to\"), env vars (\"set X=Y\"), hook troubleshooting, or any changes to settings.json/settings.local.json files. Examples: \"allow npm commands\", \"add bq permission to global settings\", \"move permission to user settings\", \"set DEBUG=true\", \"when claude stops show X\". For simple settings like theme/model, suggest the /config command.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "keybindings-help",
+         "description": "Use when the user wants to customize keyboard shortcuts, rebind keys, add chord bindings, or modify ~/.claude/keybindings.json. Examples: \"rebind ctrl+s\", \"add a chord shortcut\", \"change the submit key\", \"customize keybindings\".",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "verify",
+         "description": "Verify that a code change actually does what it's supposed to by exercising it end-to-end and observing behavior — drive the affected flow, not just tests or typecheck. Run before committing nontrivial changes; bootstraps this repo's project verify skill if none exists yet. Don't invoke it on a diff that only touches tests, docs, or other code with no runtime surface to drive (a change to product source always has one) — there's nothing to observe.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "debug",
+         "description": "Enable debug logging for this session and help diagnose issues",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "code-review",
+         "description": "Review the current diff, or a PR number/branch/path target, for correctness bugs (plus broken CLAUDE.md rules and cleanups where the model's recipe covers them; see /simplify) at the effort level given first, before any target (low|medium|high|xhigh|max: from few high-confidence findings to many, some uncertain); with no level given, it reuses the level you typed last. Pass --comment to post findings as inline PR comments, or --fix to apply them to the working tree after the review. Pass --max-findings <n> to report up to n findings, or --max-findings all for every finding. The choice stays until you pass --max-findings default.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "simplify",
+         "description": "Review the changed code for reuse, simplification, efficiency, and altitude cleanups, then apply the fixes. Quality only — it does not hunt for bugs; use /code-review for that.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "batch",
+         "description": "Research and plan a large-scale change, then execute it in parallel across 5–30 isolated worktree agents that each open a PR.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "fewer-permission-prompts",
+         "description": "Scan your transcripts for common read-only Bash and MCP tool calls, then add a prioritized allowlist to project .claude/settings.json to reduce permission prompts.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "doctor",
+         "description": "Health-check the user's Claude Code setup and fix issues: diagnose installation health — what the `claude doctor` terminal diagnostics cover — from local data (duplicate or leftover installs, PATH, unparseable settings files, broken or colliding agent definitions, skills whose frontmatter fails to parse); find unused skills, MCP servers, and plugins versus their context cost and disable dead weight; deduplicate local CLAUDE.md files against checked-in ones; trim checked-in CLAUDE.md files by cutting content a session could derive from the codebase (directory layouts, tech-stack lists, architecture overviews) while keeping gotchas, rationale, and non-standard conventions; migrate always-loaded CLAUDE.md guidance into lazy skills and nested CLAUDE.md files; flag slow hooks and context-heavy extensions; check the installed version is current; make auto mode the default permission mode; and pre-approve frequently denied read-only commands. Use when the user asks for a doctor run, checkup, audit, tune-up, or cleanup of their Claude Code setup or configuration.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "loop",
+         "description": "Run a prompt or slash command on a recurring interval (e.g. /loop 5m /foo). Omit the interval to let the model self-pace.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "claude-api",
+         "description": "Reference for the Claude API / Anthropic SDK — model ids, pricing, params, streaming, tool use, MCP, agents, caching, token counting, model migration.\nTRIGGER — read FIRST, before you answer, run a command or open a file (already started? read it now); don't skip because it \"looks like a one-liner\" — whenever: the prompt names Claude/Anthropic in any form (Claude, Anthropic, Fable, Opus, Sonnet, Haiku, `anthropic`, `@anthropic-ai`, `claude-*`, `us.anthropic.*`, `[1m]`); the user asks about an LLM (pricing/model choice/limits/caching) — never answer from memory; OR the task is LLM-shaped with provider unstated (agent/MCP/tool-definition/multi-agent/RAG/LLM-judge/computer-use; generate/summarize/extract/classify/rewrite/converse over NL; debugging refusals/cutoffs/streaming/tool-calls/tokens).\nSKIP only when another provider is being worked on (overrides all triggers): OpenAI/GPT/Gemini/Llama/Mistral/Cohere/Ollama named in the query; OR `grep -rE 'openai|langchain_openai|google.generativeai|genai|mistralai|cohere|ollama'` over the project hits (run this grep FIRST if no provider named — don't Read the file; if nothing hits, load this skill).",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "workflow-authoring",
+         "description": "Reference for writing a Workflow tool script (script API and gotchas, resume, quality patterns, worked examples). Load before authoring a script for a workflow the user already opted into; it does not itself authorize running one.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "run",
+         "description": "Launch and drive this project's app to see a change working. Use when asked to run, start, or screenshot the app, or to confirm a change works in the real app (not just tests). First looks for a project skill that already covers launching the app; otherwise falls back to built-in patterns per project type (CLI, server, TUI, Electron, browser-driven, library).",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "run-skill-generator",
+         "description": "Author or improve the run-<unit> skill - a per-project skill that tells agents how to build, launch, and drive this project's app. Use when the user asks to set up the project, get it running, write run instructions, or verify build/run steps work from a clean environment.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "plugin-authoring",
+         "description": "Make a mod: a change to Claude's own interface or behaviour, such as a theme, a panel or pane that stays beside the chat and updates, a band, status line, toast, slash command, or hook on tool calls. Use to make, change or debug a mod or its hooks module.",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "add-dir",
+         "description": "Add a working directory",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "M"
+         },
+         "withArgs": {
+          "class": "panel",
+          "to": "a request's suggestion",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "agents",
+         "description": "(removed) Ask Claude to create/manage subagents, or edit .claude/agents/",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "removed by the engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "auto-mode-setup",
+         "description": "Teach auto mode about your environment",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "autocompact",
+         "description": "Set how full the context gets before auto-summarizing",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         },
+         "withArgs": {
+          "class": "drop",
+          "reason": "saves a default on <machine>; terminal only",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "fork",
+         "description": "Copy this conversation into a new background session and keep working here",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "fork",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "subtask",
+         "description": "Send a subagent off with your full context; its result comes back here",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "reason": "comes with M4",
+          "forms": {
+           "args": "required"
+          },
+          "enabled": false,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "branch",
+         "description": "Create a branch of the current conversation at this point",
+         "source": "builtin",
+         "route": {
+          "class": "follow",
+          "reason": "comes with M4",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": false,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "btw",
+         "description": "Ask a side question without interrupting Claude",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "btw",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "cd",
+         "description": "Move this session to a new working directory",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "required",
+           "hint": "absolute path of a known checkout of this project"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "clear",
+         "description": "Start a new session with empty context; loops carry over, and the old one stays in /resume",
+         "source": "builtin",
+         "route": {
+          "class": "follow",
+          "reason": "comes with M4",
+          "forms": {
+           "args": "none"
+          },
+          "enabled": false,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "color",
+         "description": "Set the prompt bar color for this session",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "required",
+           "pattern": "^[a-z]+$"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "compact",
+         "description": "Free up context by summarizing the conversation so far",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "compact",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "config",
+         "description": "Open settings",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "M"
+         },
+         "withArgs": {
+          "class": "drop",
+          "reason": "saves a default on <machine>; terminal only",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "output-style",
+         "description": "List output styles or switch to one",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         },
+         "withArgs": {
+          "class": "drop",
+          "reason": "saves a default on <machine>; terminal only",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "copy",
+         "description": "Copy the last response to clipboard (/copy 2 for the one before)",
+         "source": "builtin",
+         "route": {
+          "class": "local",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "context",
+         "description": "Show what fills the context",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "read usage",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "background",
+         "description": "Send this session to the background and free the terminal",
+         "source": "builtin",
+         "route": {
+          "class": "follow",
+          "reason": "comes with M4",
+          "forms": {
+           "args": "none"
+          },
+          "confirm": true,
+          "enabled": false,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "stop",
+         "description": "Stop this background session; transcript and worktree are kept",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "effort",
+         "description": "Set the model's effort level",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "model",
+          "reason": "use Model instead: /effort saves a default for new sessions",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "exit",
+         "description": "Detach from this background session (it keeps running)",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "none"
+          },
+          "confirm": true,
+          "enabled": false,
+          "measured": "M",
+          "reason": "can't tell whether work is running here: exit there"
+         }
+        },
+        {
+         "name": "fast",
+         "description": "Toggle fast mode (Opus 5.5)",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "reason": "not settled: fast mode was disabled where it was measured",
+          "forms": {
+           "args": "required",
+           "pattern": "^(on|off)$"
+          },
+          "enabled": false,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "focus",
+         "description": "Toggle focus view: just your prompt, summary, and response",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "heapdump",
+         "description": "Dump the JS heap to the Desktop; on Linux with no Desktop folder, the home directory",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "help",
+         "description": "Show help and available commands",
+         "source": "builtin",
+         "route": {
+          "class": "local",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "ide",
+         "description": "Manage IDE integrations and show status",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "init",
+         "description": "Initialize a new CLAUDE.md file with codebase documentation",
+         "source": "builtin",
+         "route": {
+          "class": "run-prompt",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "keybindings",
+         "description": "Open your keyboard shortcuts file",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "mcp",
+         "description": "Manage MCP servers",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read mcp",
+          "enabled": true,
+          "measured": "M"
+         },
+         "withArgs": {
+          "class": "run",
+          "forms": {
+           "args": "required",
+           "pattern": "^(?:enable|disable|reconnect) (?!all$)[^\\s\\x00-\\x1f\\x7f\\u2028\\u2029][^\\x00-\\x1f\\x7f\\u2028\\u2029]*$",
+           "hint": "enable|disable <server>, enable all, reconnect <server>|all"
+          },
+          "outlives": "saved for this project on <machine>: .claude.json",
+          "enabled": true,
+          "measured": "M",
+          "otherwise": {
+           "class": "run",
+           "forms": {
+            "args": "required",
+            "pattern": "^(?:enable(?: all)?|reconnect all)$",
+            "hint": "enable|disable <server>, enable all, reconnect <server>|all"
+           },
+           "outlives": "every MCP server of the session, the plugins' own tool servers among them; enable is saved for this project on <machine>: .claude.json",
+           "confirm": true,
+           "enabled": true,
+           "measured": "M",
+           "otherwise": {
+            "class": "drop",
+            "forms": {
+             "args": "required",
+             "pattern": "^disable(?: all)?$"
+            },
+            "reason": "turns off every server, this desk's own tools among them: run it in the terminal",
+            "enabled": true,
+            "measured": "M"
+           }
+          }
+         }
+        },
+        {
+         "name": "memory",
+         "description": "Edit CLAUDE.md files and memory settings",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "mobile",
+         "description": "Show QR code to download the Claude mobile app",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "model",
+         "description": "Switch model (currently Haiku 4.5)",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "model",
+          "reason": "use Model instead: /model saves a default for new sessions",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "__remote-workflow",
+         "description": "Run the workflow script delivered in this session environment (server-launched sessions only)",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "server-launched only",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "workflow-launch-exec",
+         "description": "Execute a server-launched workflow handoff (workflow_launch event sessions only)",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "server-launched only",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "plugin",
+         "description": "Manage Claude Code plugins",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "release-notes",
+         "description": "View release notes",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "reload-plugins",
+         "description": "Activate pending plugin changes in the current session",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "none"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "reload-skills",
+         "description": "Pick up skills added or changed on disk during this session",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "none"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "rename",
+         "description": "Rename the current conversation",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "required",
+           "hint": "a name is needed"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "resume",
+         "description": "Resume a previous session",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         },
+         "withArgs": {
+          "class": "follow",
+          "reason": "comes with M4",
+          "forms": {
+           "args": "required"
+          },
+          "enabled": false,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "setup-bedrock",
+         "description": "Change Amazon Bedrock authentication, region, or pinned models",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "provider setup and sign-in: terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "setup-vertex",
+         "description": "Change Google Vertex AI authentication, project, region, or pinned models",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "provider setup and sign-in: terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "skills",
+         "description": "List available skills",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read catalog",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "status",
+         "description": "Show version, account, model, MCP servers, and setup warnings",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read status",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "statusline",
+         "description": "Set up the status line",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "stickers",
+         "description": "Check Claude Code sticker availability",
+         "source": "plugin",
+         "plugin": "cc-plugin-promos",
+         "route": {
+          "class": "run-prompt",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "theme",
+         "description": "Change the theme",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "tui",
+         "description": "Set the terminal UI renderer (classic | fullscreen)",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "feedback",
+         "description": "Send feedback to Anthropic or report a bug",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "bug",
+         "description": "Report a bug or share your session",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "rewind",
+         "description": "Restore earlier code, conversation, or both",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "M6 on a --bg seat",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "security-review",
+         "description": "Complete a security review of the pending changes on the current branch",
+         "source": "builtin",
+         "route": {
+          "class": "run-prompt",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "terminal-setup",
+         "description": "Set up Shift+Enter for newlines",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "scroll-speed",
+         "description": "Adjust mouse wheel scroll speed",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "not measured on this engine",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "pro-trial-expired",
+         "description": "Options shown when the Pro plan Claude Code trial has ended",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "usage",
+         "description": "Show session cost, plan usage, and activity stats",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read usage",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "insights",
+         "description": "Generate a report analyzing your Claude Code sessions",
+         "source": "builtin",
+         "route": {
+          "class": "run-prompt",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "recap",
+         "description": "Generate a one-line session recap now",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "it refuses any run a plugin starts",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "permissions",
+         "description": "Manage allow and deny tool permission rules",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read settings",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "plan",
+         "description": "Turn on plan mode or view the plan",
+         "source": "builtin",
+         "route": {
+          "class": "routed",
+          "to": "the mode control",
+          "reason": "comes with M3",
+          "enabled": false,
+          "measured": "M"
+         },
+         "withArgs": {
+          "class": "run-prompt",
+          "forms": {
+           "args": "required"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "powerup",
+         "description": "Learn Claude Code features in short lessons",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "goal",
+         "description": "Set a goal Claude checks before stopping",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "reason": "the bare form opens a panel",
+          "enabled": true,
+          "measured": "I"
+         },
+         "withArgs": {
+          "class": "run",
+          "forms": {
+           "args": "required",
+           "pattern": "^clear$",
+           "hint": "a queued clear waits behind a running goal: Interrupt stops it"
+          },
+          "enabled": true,
+          "measured": "M",
+          "otherwise": {
+           "class": "run-prompt",
+           "forms": {
+            "args": "required"
+           },
+           "enabled": true,
+           "measured": "M"
+          }
+         }
+        },
+        {
+         "name": "hooks",
+         "description": "View hook configurations for tool events",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "read settings",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "export",
+         "description": "Export this session to a file or clipboard",
+         "source": "builtin",
+         "route": {
+          "class": "local",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "sandbox",
+         "description": "◯ sandbox disabled (⏎ to configure)",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "login",
+         "description": "Sign in with your Anthropic account",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "provider setup and sign-in: terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "logout",
+         "description": "Sign out from your Anthropic account",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "provider setup and sign-in: terminal",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "passes",
+         "description": "Share a free week of Claude Code with friends",
+         "source": "builtin",
+         "route": {
+          "class": "drop",
+          "reason": "the terminal's own",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "list-agents",
+         "description": "List subagents, teammates, and other Claude sessions you can message",
+         "source": "builtin",
+         "route": {
+          "class": "run",
+          "forms": {
+           "args": "none",
+           "hint": "lists this machine's other Claude sessions too, outside this project"
+          },
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "tasks",
+         "description": "View and manage this session's background work",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "to": "the Jobs tab",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "workflows",
+         "description": "Browse running and completed workflows",
+         "source": "builtin",
+         "route": {
+          "class": "panel",
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "team-onboarding",
+         "description": "Help teammates ramp on Claude Code with a guide from your usage",
+         "source": "builtin",
+         "route": {
+          "class": "run-prompt",
+          "forms": {
+           "args": "optional"
+          },
+          "enabled": true,
+          "measured": "I"
+         }
+        },
+        {
+         "name": "radio",
+         "description": "Listen to Claude FM lo-fi radio",
+         "source": "plugin",
+         "plugin": "cc-plugin-promos",
+         "route": {
+          "class": "run-prompt",
+          "enabled": true,
+          "measured": "M"
+         }
+        },
+        {
+         "name": "diff",
+         "description": "Toggle the diff panel showing uncommitted changes",
+         "source": "plugin",
+         "plugin": "cc-plugin-diff",
+         "route": {
+          "class": "panel",
+          "to": "the Diff tab",
+          "enabled": true,
+          "measured": "I"
+         }
+        }
+       ],
+       "models": {
+        "options": [
+         "default",
+         "sonnet",
+         "opus",
+         "haiku",
+         "fable",
+         "best",
+         "sonnet[1m]",
+         "opus[1m]",
+         "fable[1m]",
+         "opusplan"
+        ],
+        "aliases": {
+         "sonnet": null,
+         "opus": null,
+         "haiku": null
+        }
+       },
+       "measured": "2.1.310"
+      },
+      "cut": {
+       "main": null
+      },
+      "namedBlocks": true,
+      "pending": [],
+      "settled": []
+     }
+    },
+    {
+     "t": 7002,
+     "line": {
+      "n": 1,
+      "type": "heartbeat",
+      "state": {
+       "mainTurn": null,
+       "isStreaming": false,
+       "tools": []
+      },
+      "t": 1796150118732
+     }
+    },
+    {
+     "t": 12003,
+     "line": {
+      "n": 2,
+      "type": "heartbeat",
+      "state": {
+       "mainTurn": null,
+       "isStreaming": false,
+       "tools": []
+      },
+      "t": 1796150123733
+     }
+    },
+    {
+     "t": 17005,
+     "line": {
+      "n": 3,
+      "type": "heartbeat",
+      "state": {
+       "mainTurn": null,
+       "isStreaming": false,
+       "tools": []
+      },
+      "t": 1796150128735
+     }
+    },
+    {
+     "t": 19256,
+     "line": {
+      "n": 4,
+      "type": "command",
+      "id": "afa2dc94308f43caa2f23cfb3daed872",
+      "op": "deliver",
+      "t": 1796150130988
+     }
+    },
+    {
+     "t": 19258,
+     "line": {
+      "n": 5,
+      "type": "delivered",
+      "key": {
+       "writer": "hub/m1",
+       "seq": 1
+      },
+      "outcome": "submitted",
+      "t": 1796150130989
+     }
+    },
+    {
+     "t": 19277,
+     "line": {
+      "n": 6,
+      "type": "result",
+      "id": "afa2dc94308f43caa2f23cfb3daed872",
+      "op": "deliver",
+      "ok": true,
+      "result": {
+       "submitted": true
+      },
+      "t": 1796150130989
+     }
+    },
+    {
+     "t": 19290,
+     "line": {
+      "n": 7,
+      "type": "heartbeat",
+      "state": {
+       "mainTurn": null,
+       "isStreaming": false,
+       "tools": [],
+       "permissionMode": "default",
+       "permissionModeAt": 1796150131020,
+       "permissionModeFrom": "UserPromptSubmit"
+      },
+      "t": 1796150131020
+     }
+    },
+    {
+     "t": 19302,
+     "line": {
+      "n": 8,
+      "type": "row-seen",
+      "uuid": "5fc06401-8c55-4637-b2bf-03560b248490",
+      "agentId": null,
+      "door": "prompt",
+      "t": 1796150131029
+     }
+    },
+    {
+     "t": 19302,
+     "line": {
+      "n": 9,
+      "type": "delivered",
+      "key": {
+       "writer": "hub/m1",
+       "seq": 1
+      },
+      "outcome": "entered",
+      "uuid": "5fc06401-8c55-4637-b2bf-03560b248490",
+      "t": 1796150131029
+     }
+    },
+    {
+     "t": 19338,
+     "line": {
+      "n": 10,
+      "type": "turn",
+      "phase": "start",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "text": "MKSUCC the person's words for the successor",
+      "t": 1796150131066
+     }
+    },
+    {
+     "t": 19604,
+     "line": {
+      "n": 11,
+      "type": "row-seen",
+      "uuid": "68db8186-9517-4275-9f89-6843d28067a9",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150131334
+     }
+    },
+    {
+     "t": 19611,
+     "line": {
+      "n": 12,
+      "type": "step",
+      "phase": "start",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "step": 0,
+      "model": "claude-haiku-4-5",
+      "effort": null,
+      "messageCount": 33,
+      "t": 1796150131341
+     }
+    },
+    {
+     "t": 19630,
+     "line": {
+      "n": 13,
+      "type": "chunk",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "step": 0,
+      "chunkIndex": 0,
+      "chunk": {
+       "kind": "tool",
+       "index": 0,
+       "id": "toolu_ASK6_0",
+       "name": "mcp__sminos__AskUserQuestion",
+       "ref": 2
+      },
+      "t": 1796150131361
+     }
+    },
+    {
+     "t": 19636,
+     "line": {
+      "n": 14,
+      "type": "chunk",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "step": 0,
+      "chunkIndex": 1,
+      "chunk": {
+       "kind": "input",
+       "index": 0,
+       "json": "{\"ask\": [{\"question\": \"Which probe option should the session take?\", \"header\": \"Probe\", \"options\": [{\"label\": \"Alpha\", \"description\": \"the first\"}, {\"label\": \"Beta\", \"description\": \"the second\"}]}]}",
+       "ref": 3
+      },
+      "t": 1796150131365
+     }
+    },
+    {
+     "t": 19637,
+     "line": {
+      "n": 15,
+      "type": "block-row",
+      "uuid": "d756b79c-2bad-4af5-9922-ab0d159700d3",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "step": 0,
+      "index": 0,
+      "t": 1796150131368
+     }
+    },
+    {
+     "t": 19649,
+     "line": {
+      "n": 16,
+      "type": "tool",
+      "phase": "call",
+      "toolUseId": "toolu_ASK6_0",
+      "tool": "mcp__sminos__AskUserQuestion",
+      "agentId": null,
+      "input": {
+       "ask": [
+        {
+         "question": "Which probe option should the session take?",
+         "header": "Probe",
+         "options": [
+          {
+           "label": "Alpha",
+           "description": "the first"
+          },
+          {
+           "label": "Beta",
+           "description": "the second"
+          }
+         ]
+        }
+       ]
+      },
+      "t": 1796150131378
+     }
+    },
+    {
+     "t": 19653,
+     "line": {
+      "n": 17,
+      "type": "chunk",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "step": 0,
+      "chunkIndex": 2,
+      "chunk": {
+       "kind": "stop",
+       "stopReason": "tool_use",
+       "usage": {
+        "input_tokens": 1,
+        "output_tokens": 1,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "model": "claude-haiku-4-5"
+       },
+       "ref": 6
+      },
+      "t": 1796150131382
+     }
+    },
+    {
+     "t": 19659,
+     "line": {
+      "n": 18,
+      "type": "step",
+      "phase": "end",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "step": 0,
+      "stopReason": "tool_use",
+      "usage": {
+       "input_tokens": 1,
+       "output_tokens": 1,
+       "cache_read_input_tokens": 0,
+       "cache_creation_input_tokens": 0,
+       "model": "claude-haiku-4-5"
+      },
+      "t": 1796150131387
+     }
+    },
+    {
+     "t": 19907,
+     "line": {
+      "n": 19,
+      "type": "tool",
+      "phase": "result",
+      "toolUseId": "toolu_ASK6_0",
+      "tool": "mcp__sminos__AskUserQuestion",
+      "agentId": null,
+      "isError": false,
+      "text": "Added q2.",
+      "t": 1796150131636
+     }
+    },
+    {
+     "t": 19912,
+     "line": {
+      "n": 20,
+      "type": "row-seen",
+      "uuid": "a0826b1d-c019-4986-8459-1447039d6486",
+      "agentId": null,
+      "door": "tool-result",
+      "t": 1796150131639
+     }
+    },
+    {
+     "t": 19920,
+     "line": {
+      "n": 21,
+      "type": "row-seen",
+      "uuid": "30cd2e5a-48b1-4711-bf7a-64f10ece7dfe",
+      "agentId": null,
+      "door": "hook-context",
+      "t": 1796150131649
+     }
+    },
+    {
+     "t": 19932,
+     "line": {
+      "n": 22,
+      "type": "row-seen",
+      "uuid": "d89111bc-2c86-4eac-bcde-afb8f6d8760f",
+      "agentId": null,
+      "door": "attachment",
+      "t": 1796150131661
+     }
+    },
+    {
+     "t": 19940,
+     "line": {
+      "n": 23,
+      "type": "step",
+      "phase": "start",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "step": 1,
+      "model": "claude-haiku-4-5",
+      "effort": null,
+      "messageCount": 37,
+      "t": 1796150131670
+     }
+    },
+    {
+     "t": 19950,
+     "line": {
+      "n": 24,
+      "type": "chunk",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "step": 1,
+      "chunkIndex": 0,
+      "chunk": {
+       "kind": "text",
+       "index": 0,
+       "text": "done ASK",
+       "ref": 3
+      },
+      "t": 1796150131680
+     }
+    },
+    {
+     "t": 19954,
+     "line": {
+      "n": 25,
+      "type": "block-row",
+      "uuid": "027fac5b-c297-4c7d-a315-dad75c3b974f",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "step": 1,
+      "index": 0,
+      "t": 1796150131683
+     }
+    },
+    {
+     "t": 19961,
+     "line": {
+      "n": 26,
+      "type": "chunk",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "step": 1,
+      "chunkIndex": 1,
+      "chunk": {
+       "kind": "stop",
+       "stopReason": "end_turn",
+       "usage": {
+        "input_tokens": 1,
+        "output_tokens": 1,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "model": "claude-haiku-4-5"
+       },
+       "ref": 6
+      },
+      "t": 1796150131691
+     }
+    },
+    {
+     "t": 19964,
+     "line": {
+      "n": 27,
+      "type": "step",
+      "phase": "end",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "step": 1,
+      "stopReason": "end_turn",
+      "usage": {
+       "input_tokens": 1,
+       "output_tokens": 1,
+       "cache_read_input_tokens": 0,
+       "cache_creation_input_tokens": 0,
+       "model": "claude-haiku-4-5"
+      },
+      "t": 1796150131695
+     }
+    },
+    {
+     "t": 20270,
+     "line": {
+      "n": 28,
+      "type": "row-seen",
+      "uuid": "3c55bb72-fcc3-48cb-8496-4b74486333b4",
+      "agentId": null,
+      "door": "notice",
+      "t": 1796150131999
+     }
+    },
+    {
+     "t": 20289,
+     "line": {
+      "n": 29,
+      "type": "turn",
+      "phase": "complete",
+      "turnId": "2abafeaf-192d-4472-b3be-08d78a5565fd",
+      "agentId": null,
+      "reason": "answer",
+      "usage": {
+       "input_tokens": 2,
+       "output_tokens": 2,
+       "cache_read_input_tokens": 0,
+       "cache_creation_input_tokens": 0,
+       "model": "claude-haiku-4-5"
+      },
+      "t": 1796150132006
+     }
+    },
+    {
+     "t": 20289,
+     "line": {
+      "n": 30,
+      "type": "row-seen",
+      "uuid": "f25265e1-75c8-492b-b2a2-ab44991c089a",
+      "agentId": null,
+      "door": "notice",
+      "t": 1796150132006
+     }
+    },
+    {
+     "t": 20289,
+     "line": {
+      "n": 31,
+      "type": "usage",
+      "context": {
+       "tokens": 1,
+       "window": 200000,
+       "percent": 0
+      },
+      "cost": {
+       "usd": 2.9999999999999997e-05
+      },
+      "t": 1796150132007
+     }
+    },
+    {
+     "t": 22006,
+     "line": {
+      "n": 32,
+      "type": "heartbeat",
+      "state": {
+       "mainTurn": null,
+       "isStreaming": false,
+       "tools": [],
+       "permissionMode": "default",
+       "permissionModeAt": 1796150131020,
+       "permissionModeFrom": "UserPromptSubmit"
+      },
+      "t": 1796150133736
+     }
+    },
+    {
+     "t": 24298,
+     "closed": "[Errno 9] Bad file descriptor"
+    }
+   ]
+  }
+ },
+ "stub": [
+  {
+   "t": -4211,
+   "kind": "main",
+   "markers": []
+  },
+  {
+   "t": -3403,
+   "kind": "main",
+   "markers": [
+    "RUN-ASK"
+   ]
+  },
+  {
+   "t": -3052,
+   "kind": "main",
+   "markers": [
+    "RUN-ASK"
+   ]
+  },
+  {
+   "t": 470,
+   "kind": "side",
+   "markers": [
+    "RUN-ASK"
+   ]
+  },
+  {
+   "t": 19625,
+   "kind": "main",
+   "markers": [
+    "MKSUCC",
+    "RUN-ASK"
+   ]
+  },
+  {
+   "t": 19665,
+   "kind": "side",
+   "markers": []
+  },
+  {
+   "t": 19945,
+   "kind": "main",
+   "markers": [
+    "MKSUCC",
+    "RUN-ASK"
+   ]
+  },
+  {
+   "t": 19967,
+   "kind": "side",
+   "markers": [
+    "MKSUCC"
+   ]
+  },
+  {
+   "t": 19969,
+   "kind": "side",
+   "markers": [
+    "MKSUCC"
+   ]
+  }
+ ],
+ "successor": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+ "sheets": {
+  "a99fbac6-1401-46bf-9220-f9612bbe1031": {
+   "v": 1,
+   "session": "a99fbac6-1401-46bf-9220-f9612bbe1031",
+   "seq": 4,
+   "nextId": 2,
+   "inbox": {
+    "offset": 0,
+    "skipped": 0
+   },
+   "questions": [
+    {
+     "id": "q1",
+     "revision": 1,
+     "asker": "main",
+     "question": "Which probe option should the session take?",
+     "options": [
+      {
+       "label": "Alpha",
+       "description": "the first"
+      },
+      {
+       "label": "Beta",
+       "description": "the second"
+      }
+     ],
+     "multiSelect": false,
+     "references": [],
+     "askedAt": "2026-12-01T18:35:08.619Z",
+     "callId": "toolu_ASK2_0",
+     "header": "Probe"
+    }
+   ],
+   "pending": [],
+   "closed": {},
+   "verdicts": {},
+   "calls": [
+    {
+     "callId": "toolu_ASK2_0",
+     "result": "Added q1."
+    }
+   ],
+   "log": {
+    "next": 2,
+    "owed": [],
+    "projects": {
+     "q1": "f0729d26-55b4-4592-a7bb-310cc515eeed"
+    }
+   },
+   "import": {
+    "never": false,
+    "calls": {}
+   }
+  },
+  "d6591a0b-9bf4-477a-bf3a-7790cd55c642": {
+   "v": 1,
+   "session": "d6591a0b-9bf4-477a-bf3a-7790cd55c642",
+   "seq": 4,
+   "nextId": 3,
+   "inbox": {
+    "offset": 0,
+    "skipped": 0
+   },
+   "questions": [
+    {
+     "id": "q2",
+     "revision": 1,
+     "asker": "main",
+     "question": "Which probe option should the session take?",
+     "options": [
+      {
+       "label": "Alpha",
+       "description": "the first"
+      },
+      {
+       "label": "Beta",
+       "description": "the second"
+      }
+     ],
+     "multiSelect": false,
+     "references": [],
+     "askedAt": "2026-12-01T18:35:31.613Z",
+     "callId": "toolu_ASK6_0",
+     "header": "Probe"
+    }
+   ],
+   "pending": [],
+   "closed": {},
+   "verdicts": {},
+   "calls": [
+    {
+     "callId": "toolu_ASK6_0",
+     "result": "Added q2."
+    }
+   ],
+   "log": {
+    "next": 2,
+    "owed": [],
+    "projects": {
+     "q2": "f0729d26-55b4-4592-a7bb-310cc515eeed"
+    }
+   },
+   "import": {
+    "never": true,
+    "calls": {}
+   }
+  }
+ },
+ "note": "Recorded by spikes/protocol-probe/bg-move/scenarios.py (sheet-slash); the recorder's times (t, prev, answered) are ms after the first move (or the run's first step); paths are rewritten to /scratch/."
+}

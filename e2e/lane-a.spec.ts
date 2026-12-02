@@ -14,7 +14,7 @@
 // before and after a reload; a prompt its terminal settles leaves its receipt at the end for SETTLED_MS.
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process'; // the Task Board's B3 M2: the board's stand-in read as the command prints
-import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { answerLines } from './support/answer-lines'; // board ticket 815
@@ -24,13 +24,15 @@ import { ScratchRepo } from '../test/support/scratch-repo';
 import { StoreFixture } from '../test/support/store-fixture';
 import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { consentMessage } from '../src/shared/engine/arrival';
-import { agentNotificationRecord, assistantRecord, backgroundAgentRecords, backgroundAgentSidecars, backgroundBashRecords, CATALOG, editTurnRecords, nestedAgentRecords, pluginStopNoteRecord, probeTerminalRecords, queuedNotificationRecords, taskNotificationRecord, terminalSession, turnEndRecords, userRecord, type BackgroundAgent, type TerminalSession } from './support/lane-a';
+import { agentNotificationRecord, assistantRecord, backgroundAgentRecords, backgroundAgentSidecars, backgroundBashRecords, backgroundWorker, CATALOG, editTurnRecords, nestedAgentRecords, pluginStopNoteRecord, probeTerminalRecords, queuedNotificationRecords, taskNotificationRecord, terminalSession, turnEndRecords, userRecord, type BackgroundAgent, type BackgroundWorker, type TerminalSession } from './support/lane-a';
+import { continuedInRow, park, seam, stagedMove, successorRows, writeSuccessor, type StagedMove } from '../test/support/staged-move'; // board 940
 import { addressed } from './support/address';
 import { menu } from './support/menu';
 import { backToTabs, openSurface, pageRegion, pageTitle, sessionCard, showSessionCards, sideColumn, surface } from './support/shell';
 import { unfoldInfoGroup } from './support/session-info'; // the word cut (T252)
 import { END_ROW, rowOf } from './support/request-keys';
 import { stopRecord } from './support/stop-record';
+import { endProfileProcesses } from './support/processes'; // board 940: a restart ends the profile's daemon too
 import { markPixels, minimalPdf } from './support/media-fixtures'; // UX wave U6b-2
 import { created } from './support/nothing-created'; // UX wave U6b-2: B8
 import { sidebarOf, sidebarRow } from './support/sidebar';
@@ -64,6 +66,7 @@ interface Case {
   terminal: TerminalSession | null;
   env: Record<string, string>; // the launch's environment, which a relaunch is given again
   relaunched: MawsLaunch | null; // the Task Board's B3 M2: a launch over this one's profile after it quit
+  cleanups: (() => Promise<void>)[]; // board 940: what else the case started (a background worker), ended after it
 }
 
 const T0 = '2026-10-28T10:00:00.000Z';
@@ -150,6 +153,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     if (!c) return;
     try {
       await c.terminal?.close();
+      for (const end of c.cleanups.splice(0)) await end();
       await c.relaunched?.cleanup();
       await c.maws.cleanup(); // removes the profile a relaunch ran over too
     } finally {
@@ -185,7 +189,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(main(page)).toBeVisible({ timeout: 60_000 });
     await expect.poll(async () => value(await invoke(page, 'session.list', {})).sessions.some((r) => r.engineSessionId === sid), { timeout: 20_000 }).toBe(true);
     const appId = value(await invoke(page, 'session.list', {})).sessions.find((r) => r.engineSessionId === sid)!.appId;
-    current = { maws, page, store, repo, sid, appId, transcript, terminal: null, env, relaunched: null };
+    current = { maws, page, store, repo, sid, appId, transcript, terminal: null, env, relaunched: null, cleanups: [] };
     return current;
   }
 
@@ -236,7 +240,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const bridge = await startFakeBridge({ home: c.maws.sminosHome, session: c.sid, pid: c.terminal.pid, sessionInfo: { session: c.sid, cwd: c.repo.root, model: 'claude-opus-4-5', version: '2.1.300' } });
     bridge.emit({ type: 'catalog', ...CATALOG });
     const registryOnly = c.terminal;
-    c.terminal = { bridge, pid: registryOnly.pid, close: async () => (await bridge.close(), await registryOnly.close()) };
+    c.terminal = { bridge, pid: registryOnly.pid, record: registryOnly.record, close: async () => (await bridge.close(), await registryOnly.close()) };
     await expect(editor(page)).toBeVisible({ timeout: 15_000 });
     await expect(notice(page)).toHaveCount(0);
     // the owner's Q1: its tab marks it Terminal, with the hover card's line. The word cut (W10): the mark is the ⌁ glyph,
@@ -967,7 +971,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     // the bridge answers again under the same terminal: its watch says both run
     const back = await startFakeBridge({ home: c.maws.sminosHome, session: c.sid, pid: terminal.pid, sessionInfo: { session: c.sid, cwd: c.repo.root, model: 'claude-opus-4-5', version: '2.1.300' } });
     back.emit({ type: 'catalog', ...CATALOG });
-    c.terminal = { bridge: back, pid: terminal.pid, close: async () => (await terminal.close(), await back.close()) };
+    c.terminal = { bridge: back, pid: terminal.pid, record: terminal.record, close: async () => (await terminal.close(), await back.close()) };
     await expect.poll(states, { timeout: 15_000, message: 'its bridge back' }).toBe(1);
     await running();
 
@@ -1659,7 +1663,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const bridge = await startFakeBridge({ home: c.maws.sminosHome, session: c.sid, pid: c.terminal.pid, sessionInfo: { session: c.sid, cwd: c.repo.root, model: 'claude-opus-4-5', version: '2.1.300' } });
     bridge.emit({ type: 'catalog', ...CATALOG });
     const registryOnly = c.terminal;
-    c.terminal = { bridge, pid: registryOnly.pid, close: async () => (await bridge.close(), await registryOnly.close()) };
+    c.terminal = { bridge, pid: registryOnly.pid, record: registryOnly.record, close: async () => (await bridge.close(), await registryOnly.close()) };
     await expect(editor(page)).toBeVisible({ timeout: 15_000 });
     await recognisedAs(page, c.appId, 'idle');
     await expect(button).toBeEnabled();
@@ -2891,6 +2895,478 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(needsYou.locator('[data-tone]')).toHaveAttribute('data-tone', 'warning');
     expect(await boardItems(c)).toEqual(['board:t1']);
     expect(board.acts()).toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // ---- Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, M5; acceptance A1 to A8, A15) ----------
+  // ← in a terminal moves the conversation to the engine's background host: a new process carries it on under a new
+  // session id. No engine runs here: the move is staged on the scratch store as M0 recorded it (test/support/staged-move.ts:
+  // the job's state and the parked registry record, the old transcript's `continued-in` row, the worker's record and its
+  // bridge, then the successor's transcript at its first turn), and the old bridge says `moved` as sminos 1.71.1's does.
+
+  const MOVED_LINE = 'Moved to the background · sending again'; // PENDING_SEND.moved, the owner's words
+  const MOVING_WORDS = 'moved to the background; connecting'; // MOVING_REASON, the owner's words
+
+  interface MoveScene {
+    c: Case;
+    old: Record<string, unknown>[]; // the old session's rows before the move
+    agent: BackgroundAgent; // running in the background at the move
+    move: StagedMove | null;
+  }
+
+  // The old session: a story, a turn that started an agent in the background and ended while it works, and a turn still
+  // open; its terminal holds it through its bridge, and its pane is open.
+  async function beforeMove(): Promise<MoveScene> {
+    const agent: BackgroundAgent = { agentId: 'a1e2e000000000940', description: 'Chart the harbour', prompt: 'Chart the harbour from the pier.', at: '2026-10-28T10:00:03.000Z' };
+    let old: Record<string, unknown>[] = [];
+    const c = await begin(undefined, (sid, cwd) => {
+      const [story, answer, ask, open] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+      const turn = backgroundAgentRecords(sid, cwd, ask, agent);
+      const end = turnEndRecords(sid, cwd, turn.at(-1)!.uuid as string, '2026-10-28T10:00:04.000Z');
+      old = [
+        userRecord(sid, cwd, story, null, 'Tell me a story.', T0),
+        assistantRecord(sid, cwd, answer, story, 'A short one, then.', '2026-10-28T10:00:02.000Z'),
+        userRecord(sid, cwd, ask, answer, 'Chart the harbour in the background.', '2026-10-28T10:00:03.000Z'),
+        ...turn,
+        ...end,
+        userRecord(sid, cwd, open, end.at(-1)!.uuid as string, 'Keep going while it charts.', '2026-10-28T10:00:05.000Z'), // open at the move
+      ];
+      return old;
+    });
+    const sidecar = await backgroundAgentSidecars(c.store, c.sid, c.repo.root, agent);
+    await c.store.appendLines(sidecar.transcript, [JSON.stringify({ ...assistantRecord(c.sid, c.repo.root, randomUUID(), sidecar.last, 'Soundings taken at the north pier.', '2026-10-28T10:00:04.500Z'), isSidechain: true, agentId: agent.agentId })]);
+    await drive(c);
+    return { c, old, agent, move: null };
+  }
+
+  // ←, staged: the job's state and the terminal's record parked on it, the old transcript's `continued-in` row, then, once
+  // the record names the successor in custody (a job holder with no process), the worker with its bridge (its streams `held` while the
+  // case keeps the move in progress). The old bridge is told it moved by the case, once the record re-points: the bridge
+  // notices at its next heartbeat, up to 5 s on, and the registry's park within a poll (M0's answers 1 and 2).
+  async function moveToBackground(scene: MoveScene, opts: { held?: boolean; turn?: string } = {}): Promise<{ move: StagedMove; worker: BackgroundWorker }> {
+    const { c } = scene;
+    const move = stagedMove(c.sid, randomUUID(), c.repo.root);
+    scene.move = move;
+    const pairOf = async () => {
+      const r = await recordOf(c.page, c.appId);
+      return r === null ? 'no record' : { engineSessionId: r.engineSessionId, holder: r.holder };
+    };
+    // the park writes the job naming the successor first, so the registry's custody is the successor's (§2), applied as
+    // soon as the index reads it, seam or not
+    await park(c.store, move, { pid: c.terminal!.pid, record: c.terminal!.record });
+    await seam(c.store, move, '2026-10-28T10:00:06.000Z');
+    await expect
+      .poll(pairOf, { message: 'the successor in custody (the job, no process) before the worker registers', timeout: 30_000 })
+      .toEqual({ engineSessionId: move.y, holder: { kind: 'background_job', pid: null, jobId: move.job } });
+    const worker = await backgroundWorker({ store: c.store, sminosHome: c.maws.sminosHome, move, ...(opts.held !== undefined && { held: opts.held }), ...(opts.turn !== undefined && { turn: opts.turn }) });
+    c.cleanups.push(() => worker.close());
+    return { move, worker };
+  }
+
+  const recordOf = async (page: Page, appId: string) => value(await invoke(page, 'session.get', { appSessionId: appId as never }));
+  const listed = async (page: Page) => value(await invoke(page, 'session.list', {})).sessions;
+  // What the index announced of the move: the record naming the successor, the old id among those it had before.
+  async function rePointed(page: Page, appId: string, move: StagedMove): Promise<void> {
+    await expect
+      .poll(async () => {
+        const r = await recordOf(page, appId);
+        return r === null ? null : { engineSessionId: r.engineSessionId, continuedFrom: r.continuedFrom ?? null, holder: r.holder.kind };
+      }, { message: 'the session’s record names the successor, its old id before it, held by the background job', timeout: 30_000 })
+      .toEqual({ engineSessionId: move.y, continuedFrom: [move.x], holder: 'background_job' });
+  }
+  const laneAOf = async (page: Page, appId: string) => value(await invoke(page, 'laneA.state', { appSessionId: appId as never }));
+
+  // What the window shows through the move, from before the park: every record the window is sent for the session
+  // (`session.changed`), as its engine session and holder (kind:pid) after a baseline read at the start; and, at every
+  // change of the main region's DOM, whether the composer is there, whether the holder's notice is, and whether the strip
+  // says "May not have arrived" (consecutive equal readings kept once).
+  interface WindowSample {
+    composer: boolean;
+    notice: boolean;
+    mayNotHaveArrived: boolean;
+  }
+  async function watchWindow(page: Page, appId: string): Promise<{ stop(): Promise<{ pairs: string[]; seen: WindowSample[] }> }> {
+    await page.evaluate(async (id) => {
+      type Holder = { kind: string; pid?: number | null };
+      const pairOf = (record: { engineSessionId: string | null; holder: Holder }) => `${record.engineSessionId}|${record.holder.kind}:${record.holder.pid ?? 'none'}`;
+      const pairs: string[] = [];
+      const seen: string[] = [];
+      const main = document.querySelector('[data-region="main"]')!;
+      const read = () => {
+        const strip = main.querySelector('ul[aria-label="Messages not confirmed yet"]')?.textContent ?? '';
+        const now = JSON.stringify({ composer: main.querySelector('[role="textbox"][aria-label="Message"]') !== null, notice: main.querySelector('[role="note"]') !== null, mayNotHaveArrived: strip.includes('May not have arrived') });
+        if (seen.at(-1) !== now) seen.push(now);
+      };
+      read();
+      const observer = new MutationObserver(read);
+      observer.observe(main, { subtree: true, childList: true, attributes: true, characterData: true });
+      const off = window.maws.on('session.changed', ({ record }) => {
+        if (record.appId === id) pairs.push(pairOf(record as unknown as { engineSessionId: string | null; holder: Holder }));
+      });
+      const baseline = (await window.maws.invoke('session.get' as never, { appSessionId: id } as never)) as { ok: boolean; value?: { engineSessionId: string | null; holder: Holder } | null };
+      pairs.unshift(baseline.value ? pairOf(baseline.value) : 'no record');
+      (window as unknown as { __board940: { pairs: string[]; seen: string[]; stop(): void } }).__board940 = { pairs, seen, stop: () => (observer.disconnect(), off()) };
+    }, appId);
+    return {
+      stop: async () => {
+        const { pairs, seen } = await page.evaluate(() => {
+          const watch = (window as unknown as { __board940: { pairs: string[]; seen: string[]; stop(): void } }).__board940;
+          watch.stop();
+          return { pairs: watch.pairs, seen: watch.seen };
+        });
+        return { pairs, seen: seen.map((line) => JSON.parse(line) as WindowSample) };
+      },
+    };
+  }
+  const distinct = (values: readonly string[]) => values.filter((v, at) => at === 0 || values[at - 1] !== v);
+
+  test('board 940, the move: one row and its pane; sends in flight, queued and typed during the move each reach the successor once, in order, under rising keys; the old bridge gets nothing more (A1, A3, A4, A7)', async () => {
+    test.setTimeout(240_000);
+    const scene = await beforeMove();
+    const { c } = scene;
+    const { page } = c;
+    const old = c.terminal!.bridge;
+    // a fork of the old session made before the move: the disk rule draws it under the session
+    const fork = randomUUID();
+    await page.waitForTimeout(50); // born after the session's transcript
+    await c.store.addTranscript(c.repo.root, fork, [...scene.old.slice(0, 2).map((row) => ({ ...row, sessionId: fork })), userRecord(fork, c.repo.root, randomUUID(), scene.old[1]!.uuid as string, 'And a fork of it.', '2026-10-28T10:00:02.500Z')].map((row) => JSON.stringify(row)));
+    const lineageOf = async (engine: string) => (await listed(page)).find((r) => r.engineSessionId === engine)?.lineage ?? 'no record';
+    await expect.poll(() => lineageOf(fork), { message: 'the fork, drawn under the session', timeout: 20_000 }).toMatchObject({ kind: 'fork', parentAppSessionId: c.appId });
+
+    // A, whose post the old bridge has not answered by the move, and B queued behind it. The park follows as soon as the
+    // driver holds B queued: A's post has its socket's deadline (the command wait and its margin) to outlast the move,
+    // and the strip's reply clock is not waited out first.
+    let answerA: ((reply: { status: number; body: unknown }) => void) | null = null;
+    old.answer('deliver', () => new Promise((resolve) => (answerA = resolve)));
+    const watched = await watchWindow(page, c.appId); // from before the sends and the park
+    await typeAndSend(page, 'Words in flight.');
+    await expect.poll(() => bodies(old, 'deliver').map((body) => body.text), { message: 'A’s post out to the old bridge', timeout: 10_000 }).toEqual(['Words in flight.']);
+    const keyA = bodies(old, 'deliver')[0]!.key as { writer: string; seq: number };
+    // a submission locks the composer until its send is answered (the reply clock): B is typed once it takes words again
+    await expect(editor(page), 'the composer takes words again once A’s send is answered').toHaveAttribute('contenteditable', 'true', { timeout: 10_000 });
+    await expect(editor(page)).toHaveText('');
+    await typeAndSend(page, 'Words queued behind.');
+    await expect
+      .poll(async () => ((await laneAOf(page, c.appId))?.deliveries ?? []).map((d) => [d.key.seq, d.state]), { message: 'the driver holds A out and B queued behind it', timeout: 10_000 })
+      .toEqual([[keyA.seq, 'queued'], [keyA.seq + 1, 'queued']]);
+    expect(bodies(old, 'deliver').map((body) => body.text), 'B was never posted: A’s post is still out').toEqual(['Words in flight.']);
+    const a = strip(page).locator('li', { hasText: 'Words in flight.' });
+    const b = strip(page).locator('li', { hasText: 'Words queued behind.' });
+
+    // ←: the successor's bridge keeps its streams back, so the move is in progress; the old bridge then says it moved, and
+    // settles A on its stream refused, moved (it took A and had not entered it)
+    const { move, worker } = await moveToBackground(scene, { held: true });
+    await rePointed(page, c.appId, move);
+    expect(bodies(old, 'deliver').map((body) => body.text), 'at the re-point the old bridge has had A’s post alone').toEqual(['Words in flight.']);
+    const oldPosts = bodies(old, 'deliver').length;
+    old.move({ successor: move.y });
+    old.refuseMoved(keyA);
+    await expect.poll(async () => { const s = await laneAOf(page, c.appId); return s === null ? null : { bridge: s.bridge, moving: s.moving ?? false, reason: s.reason }; }, { message: 'the state says the move, never null', timeout: 10_000 }).toEqual({ bridge: 'starting', moving: true, reason: MOVING_WORDS });
+    // C, typed during the move once the composer takes words again (B's send answered): taken by the successor's lane
+    // behind A's and B's places under the next key, and gated while its streams are held
+    await expect(editor(page), 'the composer takes words again once B’s send is answered').toHaveAttribute('contenteditable', 'true', { timeout: 10_000 });
+    await typeAndSend(page, 'Words typed during the move.');
+    await expect
+      .poll(async () => ((await laneAOf(page, c.appId))?.deliveries ?? []).filter((d) => d.key.seq > keyA.seq + 1).map((d) => [d.key.seq, d.state]), { message: 'the successor’s lane holds A’s and B’s places and C, queued under rising keys', timeout: 10_000 })
+      .toEqual([[keyA.seq + 2, 'queued'], [keyA.seq + 3, 'queued'], [keyA.seq + 4, 'queued']]);
+    // A1 at the re-point: one record for the conversation, its pane open (the fork's place is checked once the successor's
+    // own transcript has been read, below)
+    expect((await listed(page)).filter((r) => r.engineSessionId === move.y || r.engineSessionId === move.x).map((r) => r.appId), 'one record for the conversation').toEqual([c.appId]);
+    // the composer stays through the move; the strip reads A and B moved, never "May not have arrived"
+    await expect(editor(page), 'the composer, not the holder’s notice').toBeVisible();
+    await expect(notice(page)).toHaveCount(0);
+    await expect(a, 'A carried to the successor, read moved').toHaveAttribute('data-pending-moved', '', { timeout: 10_000 });
+    await expect(a).toContainText(MOVED_LINE);
+    await expect(b, 'B carried behind it').toHaveAttribute('data-pending-moved', '', { timeout: 10_000 });
+    await expect(b).toContainText(MOVED_LINE);
+    await expect(strip(page)).not.toContainText('May not have arrived');
+    expect(bodies(worker.bridge, 'deliver').map((body) => body.text), 'nothing posted to the successor while its streams are held').toEqual([]);
+    expect(await laneAOf(page, c.appId), 'still the move when C waits').toMatchObject({ bridge: 'starting', moving: true });
+    worker.bridge.holdStreams(false);
+    await expect.poll(() => bodies(worker.bridge, 'deliver').map((body) => body.text), { message: 'the successor’s bridge receives A, B and C once each, in that order', timeout: 20_000 }).toEqual(['Words in flight.', 'Words queued behind.', 'Words typed during the move.']);
+    const seqs = bodies(worker.bridge, 'deliver').map((body) => (body.key as { seq: number }).seq);
+    expect(seqs[0]! < seqs[1]! && seqs[1]! < seqs[2]!, `keys rise in that order: ${seqs.join(', ')}`).toBe(true);
+    expect(seqs[0]!, `past the old session’s keys (A was ${keyA.seq})`).toBeGreaterThan(keyA.seq + 1);
+    await expect(a, 'A leaves once its words entered').toHaveCount(0, { timeout: 15_000 });
+    await expect(b, 'B too').toHaveCount(0, { timeout: 15_000 });
+    await expect(editor(page), 'no draft restored for any of them').toHaveText('', { timeout: 15_000 });
+    await expect(editor(page)).toBeVisible();
+    await expect.poll(async () => (await laneAOf(page, c.appId))?.bridge ?? null, { message: 'the successor’s bridge is live', timeout: 10_000 }).toBe('live');
+    expect((await laneAOf(page, c.appId))?.moving, 'no move outside a move').toBeUndefined();
+    // A4, A7 through the whole transition: the composer stayed, no holder's notice, never "May not have arrived"; the
+    // holder went from the terminal to custody to the worker, never none
+    const { pairs, seen } = await watched.stop();
+    expect(seen.filter((sample) => !sample.composer || sample.notice || sample.mayNotHaveArrived), `what the window showed through the move: ${JSON.stringify(seen)}`).toEqual([]);
+    expect(distinct(pairs), `the engine session and holder of every record the window was sent: ${JSON.stringify(pairs)}`).toEqual([`${move.x}|terminal:${c.terminal!.pid}`, `${move.y}|background_job:none`, `${move.y}|background_job:${worker.pid}`]);
+
+    // A3: a message sent after the move goes to the successor as one deliver; the old bridge received nothing since the re-point
+    await typeAndSend(page, 'Words after the move.');
+    await expect.poll(() => bodies(worker.bridge, 'deliver').map((body) => body.text).filter((text) => text === 'Words after the move.'), { timeout: 15_000 }).toEqual(['Words after the move.']);
+    expect(bodies(old, 'deliver').length, 'the old bridge received nothing after the re-point').toBe(oldPosts);
+    answerA!({ status: 200, body: { ok: true, result: { submitted: true } } }); // the old post's late answer changes nothing
+    await page.waitForTimeout(1_000);
+    expect(bodies(worker.bridge, 'deliver').filter((body) => body.text === 'Words in flight.'), 'A still once').toHaveLength(1);
+    await expect(strip(page)).toHaveCount(0);
+
+    // A1 once the successor's own transcript has been read (phase 2: the old chain copied under its id, then its turn):
+    // one row, the same app id, nested under nothing; the fork still drawn under it; no row for the successor
+    await writeSuccessor(c.store, move, successorRows(move, scene.old, [assistantRecord(move.y, c.repo.root, randomUUID(), scene.old.at(-1)!.uuid as string, 'The tide turns at the pier.', '2026-10-28T10:01:00.000Z')]));
+    await expect
+      .poll(async () => value(await invoke(page, 'session.search', { query: 'tide' })).hits.map((hit) => hit.appSessionId), { message: 'the successor’s summary applied: a word of its turn finds the session', timeout: 30_000 })
+      .toContain(c.appId);
+    const records = await listed(page);
+    expect(records.filter((r) => r.engineSessionId === move.y || r.engineSessionId === move.x).map((r) => ({ appId: r.appId, engineSessionId: r.engineSessionId })), 'one record for the conversation, naming the successor').toEqual([{ appId: c.appId, engineSessionId: move.y }]);
+    expect(records.find((r) => r.appId === c.appId)?.lineage ?? null, 'nested under nothing').toBeNull();
+    expect(await lineageOf(fork), 'the fork is still drawn under it').toMatchObject({ kind: 'fork', parentAppSessionId: c.appId });
+    await expect(await sidebarRow(page, { appSessionId: c.appId }), 'one row in the sidebar').toHaveCount(1);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('board 940: a send whose first post was lost and whose retry is answered moved is not sent again by itself: it reads May not have arrived, and Send again reaches the successor (A4)', async () => {
+    test.setTimeout(180_000);
+    const scene = await beforeMove();
+    const { c } = scene;
+    const { page } = c;
+    const old = c.terminal!.bridge;
+    // the first post is lost (its socket closes with no answer); the session moves before the retry, which is answered moved
+    let posts = 0;
+    old.answer('deliver', () => {
+      posts += 1;
+      if (posts === 1) old.move({}, { announce: false });
+      return { drop: true };
+    });
+    await typeAndSend(page, 'Lost words.');
+    await expect.poll(() => bodies(old, 'deliver').length, { message: 'the lost post, then its retry', timeout: 10_000 }).toBe(2);
+    const { move, worker } = await moveToBackground(scene);
+    await rePointed(page, c.appId, move);
+    const lost = strip(page).locator('li', { hasText: 'Lost words.' });
+    await expect(lost, 'no key on the old stream carried it: at the move’s window it may not have arrived').toHaveAttribute('data-pending-send', 'unconfirmed', { timeout: 30_000 });
+    await expect(lost).toContainText('May not have arrived');
+    expect(bodies(worker.bridge, 'deliver'), 'the successor never received it by itself').toEqual([]);
+    expect(bodies(old, 'deliver'), 'nor did the old bridge again').toHaveLength(2);
+    await lost.getByRole('button', { name: 'Send again' }).click();
+    await expect.poll(() => bodies(worker.bridge, 'deliver').map((body) => body.text), { message: 'Send again reaches the successor', timeout: 15_000 }).toEqual(['Lost words.']);
+    await expect(lost).toHaveCount(0, { timeout: 15_000 });
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('board 940, the transcript across the move: the open turn and the running agent carry on with no end at the seam; the successor’s turn follows the history, no row twice, nothing reloaded; the old transcript disturbs nothing; after a relaunch one row names the successor and the agent’s drill-in opens (A2, A5, A6)', async () => {
+    test.setTimeout(300_000);
+    const scene = await beforeMove();
+    const { c, agent } = scene;
+    const { page } = c;
+    // the main loop's turn runs at the move, as each bridge says: the old one's now, the successor's in its snapshot
+    c.terminal!.bridge.emit({ type: 'turn', phase: 'start', turnId: 'turn-open-at-move', agentId: null });
+    const agentRow = main(page).locator('.transcript-subagent', { hasText: agent.description });
+    await expect(agentRow.getByRole('img', { name: 'Working', exact: true }), 'the agent works before the move').toBeVisible({ timeout: 15_000 });
+    const rows = main(page).locator('.transcript-row');
+    await expect(rows.filter({ hasText: 'Keep going while it charts.' })).toHaveCount(1, { timeout: 10_000 });
+    // the turn open at the move: its prompt's turn, whose line reads Working while it runs
+    const openTurn = await rows.filter({ hasText: 'Keep going while it charts.' }).getAttribute('data-turn-id');
+    expect(openTurn, 'the open prompt’s row names its turn').not.toBeNull();
+    const openLine = main(page).locator(`.transcript-row[data-kind="divider"][data-turn-id="${openTurn}"]`);
+    await expect(openLine, 'the open turn works before the move').toContainText('Working', { timeout: 15_000 });
+    const first = await rows.first().elementHandle();
+
+    const { move, worker } = await moveToBackground(scene, { held: true, turn: 'turn-open-at-move' });
+    await rePointed(page, c.appId, move);
+    c.terminal!.bridge.move({ successor: move.y });
+    await expect.poll(async () => (await laneAOf(page, c.appId))?.moving ?? false, { message: 'the move, the successor’s snapshot held back', timeout: 10_000 }).toBe(true);
+    await page.waitForTimeout(2_000); // the old holder has gone and the re-point is drawn: what the seam would end, it has
+    await expect(openLine, 'the open turn still works during the move: not at rest, no end at the seam').toContainText('Working');
+    worker.bridge.holdStreams(false);
+    await expect.poll(async () => (await laneAOf(page, c.appId))?.bridge ?? null, { message: 'the successor’s bridge is live', timeout: 15_000 }).toBe('live');
+    await page.waitForTimeout(1_000);
+    await expect(openLine, 'and once the successor’s snapshot says its turn runs').toContainText('Working');
+    await expect(agentRow.getByRole('img', { name: 'Working', exact: true }), 'and the agent still works').toBeVisible();
+
+    // the successor's first turn: its transcript is X's chain copied, then a prompt and its reply
+    const prompt = randomUUID();
+    const reply = randomUUID();
+    const leaf = scene.old.at(-1)!.uuid as string;
+    await writeSuccessor(c.store, move, successorRows(move, scene.old, [
+      userRecord(move.y, c.repo.root, prompt, leaf, 'Where is the harbourmaster?', '2026-10-28T10:01:00.000Z'),
+      assistantRecord(move.y, c.repo.root, reply, prompt, 'The harbourmaster is on the breakwater.', '2026-10-28T10:01:02.000Z'),
+    ]));
+    await expect(main(page).getByText('The harbourmaster is on the breakwater.'), 'the successor’s reply').toBeVisible({ timeout: 20_000 });
+    await expect(rows.filter({ hasText: 'Where is the harbourmaster?' }), 'its prompt').toHaveCount(1);
+    await expect(rows.filter({ hasText: 'Tell me a story.' }), 'no row from before drawn twice').toHaveCount(1);
+    await expect(rows.filter({ hasText: 'Keep going while it charts.' })).toHaveCount(1);
+    expect(await first!.evaluate((el) => el.isConnected && el === document.querySelector('[data-region="main"] .transcript-row')), 'not reloaded: the first row is the same node').toBe(true);
+    const after = await main(page).evaluate((root) => {
+      const all = Array.from(root.querySelectorAll('.transcript-row'));
+      const at = (text: string) => all.findIndex((el) => el.textContent?.includes(text));
+      return { lastBefore: at('Keep going while it charts.'), prompt: at('Where is the harbourmaster?'), reply: at('The harbourmaster is on the breakwater.') };
+    });
+    expect(after.lastBefore < after.prompt && after.prompt < after.reply, `after the last row from before the move: ${JSON.stringify(after)}`).toBe(true);
+    await expect(agentRow.getByRole('img', { name: 'Working', exact: true }), 'and the agent still works').toBeVisible();
+    await expect.poll(async () => (await recordOf(page, c.appId))?.engineSessionId, { timeout: 10_000 }).toBe(move.y);
+
+    // A6: the old transcript's bookkeeping after phase 2 changes nothing listed, and the continuation is still searchable
+    const listedRecord = async () => (await listed(page)).find((r) => r.appId === c.appId) ?? 'no record';
+    const shape = async () => (await listed(page)).map((r) => `${r.appId} ${r.engineSessionId} ${(r.continuedFrom ?? []).join(',')}`).sort();
+    const before = { record: await listedRecord(), all: await shape() };
+    await c.store.appendLines(c.transcript, [JSON.stringify({ type: 'cost-state', sessionId: move.x })]);
+    await page.waitForTimeout(3_000);
+    expect(await listedRecord(), 'a cost-state row on the old transcript changes nothing of the listed record').toEqual(before.record);
+    expect(await shape(), 'nor any other row of session.list').toEqual(before.all);
+    await expect
+      .poll(async () => value(await invoke(page, 'session.search', { query: 'breakwater' })).hits.map((hit) => hit.appSessionId), { message: 'a word of the continuation finds the session', timeout: 30_000 })
+      .toContain(c.appId);
+
+    // A5: quit and relaunch over the same profile (its daemon ended too, so the index and the engine host start again): one
+    // row, naming the successor; a drill-in into the agent from before opens
+    expect(c.maws.consoleErrors()).toEqual([]);
+    await c.maws.app.close();
+    await endProfileProcesses(c.maws.userData);
+    c.relaunched = await launchMaws({ env: c.env, userData: c.maws.userData });
+    const again = c.relaunched.page;
+    await expect(main(again)).toBeVisible({ timeout: 60_000 });
+    await expect
+      .poll(async () => (await listed(again)).filter((r) => r.appId === c.appId || r.engineSessionId === move.x || r.engineSessionId === move.y).map((r) => ({ appId: r.appId, engineSessionId: r.engineSessionId, continuedFrom: r.continuedFrom ?? null })), { message: 'one row after the relaunch, naming the successor', timeout: 30_000 })
+      .toEqual([{ appId: c.appId, engineSessionId: move.y, continuedFrom: [move.x] }]);
+    await (await sidebarRow(again, { appSessionId: c.appId })).click();
+    // one agent on its line: the whole line is the button that opens it (transcript/view/rows/Subagent.tsx)
+    const open = main(again).locator('.transcript-subagent', { hasText: agent.description }).locator('button.transcript-subagent-line');
+    await expect(open, 'the agent’s line from before the move, its button').toHaveCount(1, { timeout: 20_000 });
+    await open.click();
+    await expect(again.locator('[data-region="panel"] [data-view="agent"]'), 'its drill-in reads the agent’s transcript, in the old session’s folder').toContainText('Soundings taken at the north pier.', { timeout: 20_000 });
+    expect(c.relaunched.consoleErrors()).toEqual([]);
+  });
+
+  test('board 940: a bridge that says moved with no continuation: the holder’s notice says where the session went, in place of the composer, and a send is refused moved with no key (A8)', async () => {
+    const scene = await beforeMove();
+    const { c } = scene;
+    const { page } = c;
+    const successor = randomUUID();
+    c.terminal!.bridge.move({ successor });
+    await expect(notice(page).locator('[data-bridge-reason]'), 'the moved reason under the holder’s line').toHaveText(sentence(`the session moved to the background (← in the terminal); it continues as ${successor.slice(0, 8)}`), { timeout: 15_000 });
+    await expect(editor(page), 'no composer').toHaveCount(0);
+    const sent = value(await invoke(page, 'laneA.send', { appSessionId: c.appId as never, text: 'Anyone there?' }));
+    expect(sent).toMatchObject({ key: null, state: 'refused', code: 'moved' });
+    expect(bodies(c.terminal!.bridge, 'deliver'), 'nothing posted').toEqual([]);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('board 940: a session MAWS listed, moved while MAWS was closed, is one row on its own app id at the next start, naming the successor (A5)', async () => {
+    test.setTimeout(240_000);
+    const repo = await ScratchRepo.create();
+    const store = await StoreFixture.create();
+    const [x, y] = [randomUUID(), randomUUID()];
+    const story = randomUUID();
+    const answer = randomUUID();
+    const xRows = [userRecord(x, repo.root, story, null, 'Tell me a story.', T0), assistantRecord(x, repo.root, answer, story, 'A short one, then.', '2026-10-28T10:00:02.000Z')];
+    await store.addTranscript(repo.root, x, xRows.map((row) => JSON.stringify(row)));
+    const env = { CLAUDE_CONFIG_DIR: store.configHome };
+    const maws = await launchMaws({ env });
+    current = { maws, page: maws.page, store, repo, sid: x, appId: '', transcript: store.transcriptPath(x), terminal: null, env, relaunched: null, cleanups: [] };
+    const chainRows = async (page: Page) => (await listed(page)).filter((r) => ([x, y] as string[]).includes(r.engineSessionId ?? '') || (r.continuedFrom ?? []).some((id) => id === x)).map((r) => ({ appId: r.appId, engineSessionId: r.engineSessionId, continuedFrom: r.continuedFrom ?? null }));
+    await expect(main(maws.page)).toBeVisible({ timeout: 60_000 });
+    await expect.poll(async () => (await chainRows(maws.page)).length, { message: 'the session listed while MAWS runs', timeout: 30_000 }).toBe(1);
+    const [seeded] = await chainRows(maws.page);
+    expect(seeded, 'its row, before any move').toMatchObject({ engineSessionId: x, continuedFrom: null });
+    current.appId = seeded!.appId;
+    expect(maws.consoleErrors()).toEqual([]);
+    // quit (its daemon too), then ← in the terminal while MAWS is closed: the seam on the old transcript, and the
+    // successor's transcript at its first turn
+    await maws.app.close();
+    await endProfileProcesses(maws.userData);
+    const move = stagedMove(x, y, repo.root);
+    await seam(store, move, '2026-10-28T10:00:30.000Z');
+    await writeSuccessor(store, move, successorRows(move, xRows, [userRecord(y, repo.root, randomUUID(), answer, 'Go on.', '2026-10-28T10:01:00.000Z')]));
+    current.relaunched = await launchMaws({ env, userData: maws.userData });
+    const again = current.relaunched.page;
+    await expect(main(again)).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => chainRows(again), { message: 'one row, on the app id it had, naming the successor', timeout: 30_000 }).toEqual([{ appId: seeded!.appId, engineSessionId: y, continuedFrom: [x] }]);
+    expect(current.relaunched.consoleErrors()).toEqual([]);
+  });
+
+  test('board 940: a chain of three MAWS never listed is one row, and again with the index deleted and rebuilt from the transcripts (A5)', async () => {
+    test.setTimeout(240_000);
+    const repo = await ScratchRepo.create();
+    const store = await StoreFixture.create();
+    const [x, y, z] = [randomUUID(), randomUUID(), randomUUID()];
+    const story = randomUUID();
+    const answer = randomUUID();
+    const xRows = [userRecord(x, repo.root, story, null, 'Tell me a story.', T0), assistantRecord(x, repo.root, answer, story, 'A short one, then.', '2026-10-28T10:00:02.000Z')];
+    const first = stagedMove(x, y, repo.root);
+    const second = stagedMove(y, z, repo.root);
+    const later = randomUUID();
+    const yRows = successorRows(first, xRows, [userRecord(y, repo.root, later, answer, 'Go on.', '2026-10-28T10:01:00.000Z')]);
+    await store.addTranscript(repo.root, x, [...xRows, continuedInRow(first, '2026-10-28T10:00:30.000Z')].map((row) => JSON.stringify(row)));
+    await store.addTranscript(repo.root, y, [...yRows, continuedInRow(second, '2026-10-28T10:01:30.000Z')].map((row) => JSON.stringify(row)));
+    await store.addTranscript(repo.root, z, successorRows(second, yRows, [assistantRecord(z, repo.root, randomUUID(), later, 'And so it ended.', '2026-10-28T10:02:00.000Z')]).map((row) => JSON.stringify(row)));
+    const env = { CLAUDE_CONFIG_DIR: store.configHome };
+    const maws = await launchMaws({ env });
+    current = { maws, page: maws.page, store, repo, sid: x, appId: '', transcript: store.transcriptPath(x), terminal: null, env, relaunched: null, cleanups: [] };
+    const chainRows = async (page: Page) => (await listed(page)).filter((r) => ([x, y, z] as string[]).includes(r.engineSessionId ?? '') || (r.continuedFrom ?? []).some((id) => ([x, y] as string[]).includes(id))).map((r) => ({ engineSessionId: r.engineSessionId, continuedFrom: r.continuedFrom ?? null }));
+    await expect(main(maws.page)).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => chainRows(maws.page), { message: 'one row for the chain, naming its last session', timeout: 30_000 }).toEqual([{ engineSessionId: z, continuedFrom: [x, y] }]);
+    expect(maws.consoleErrors()).toEqual([]);
+    await maws.app.close();
+    await endProfileProcesses(maws.userData); // the daemon that holds the index too
+    rmSync(join(maws.userData, 'index.sqlite'), { force: true });
+    for (const suffix of ['-wal', '-shm']) rmSync(join(maws.userData, `index.sqlite${suffix}`), { force: true });
+    current.relaunched = await launchMaws({ env, userData: maws.userData });
+    const again = current.relaunched.page;
+    await expect(main(again)).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => chainRows(again), { message: 'one row again, the index rebuilt from the transcripts', timeout: 30_000 }).toEqual([{ engineSessionId: z, continuedFrom: [x, y] }]);
+    expect(current.relaunched.consoleErrors()).toEqual([]);
+  });
+
+  test('board 940: two rows that both existed before the continuation was known stay two, and a hidden one stays hidden, the predecessor’s or the successor’s (A15)', async () => {
+    test.setTimeout(180_000);
+    const pairs = [stagedMove(randomUUID(), randomUUID(), ''), stagedMove(randomUUID(), randomUUID(), '')];
+    const rowsOf = new Map<string, Record<string, unknown>[]>();
+    const c = await begin(undefined, (sid, cwd) => {
+      const [story, answer] = [randomUUID(), randomUUID()];
+      return [userRecord(sid, cwd, story, null, 'A placeholder session.', T0), assistantRecord(sid, cwd, answer, story, 'Nothing here.', '2026-10-28T10:00:02.000Z')];
+    });
+    const { page } = c;
+    for (const [n, pair] of pairs.entries()) {
+      const move = { ...pair, cwd: c.repo.root };
+      pairs[n] = move;
+      const [story, answer] = [randomUUID(), randomUUID()];
+      const xRows = [userRecord(move.x, c.repo.root, story, null, `Pair ${n + 1}: the old session.`, T0), assistantRecord(move.x, c.repo.root, answer, story, 'Old words.', '2026-10-28T10:00:02.000Z')];
+      rowsOf.set(move.x, xRows);
+      await c.store.addTranscript(c.repo.root, move.x, xRows.map((row) => JSON.stringify(row)));
+      await page.waitForTimeout(50);
+      await writeSuccessor(c.store, move, successorRows(move, xRows, [userRecord(move.y, c.repo.root, randomUUID(), answer, `Pair ${n + 1}: the successor.`, '2026-10-28T10:01:00.000Z')]));
+    }
+    const appIdOf = async (engine: string) => (await listed(page)).find((r) => r.engineSessionId === engine)?.appId ?? null;
+    for (const move of pairs) for (const engine of [move.x, move.y]) await expect.poll(() => appIdOf(engine), { message: `a row for ${engine}`, timeout: 30_000 }).not.toBeNull();
+    const ids = new Map<string, string>();
+    for (const move of pairs) for (const engine of [move.x, move.y]) ids.set(engine, (await appIdOf(engine))!);
+    // the first pair's predecessor hidden, the second pair's successor
+    const hiddenIds = [ids.get(pairs[0]!.x)!, ids.get(pairs[1]!.y)!];
+    for (const id of hiddenIds) {
+      const row = await sidebarRow(page, { appSessionId: id });
+      await row.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: 'Hide', exact: true }).click();
+      await expect(row, 'hidden from its project’s list').toHaveCount(0);
+    }
+    type Hidden = { version: 1; hidden: Record<string, unknown> };
+    const stored = async () => Object.keys(((value(await invoke(page, 'layout.get', { key: 'sidebar.hidden' })).value as Hidden | null)?.hidden ?? {})).sort();
+    const addresses = (await Promise.all(hiddenIds.map((id) => addressed(page, id)))).sort();
+    await expect.poll(stored, { message: 'both hides stored', timeout: 10_000 }).toEqual(addresses);
+
+    // the continuation becomes known: each old transcript's `continued-in` row names its successor
+    for (const move of pairs) await seam(c.store, move, '2026-10-28T10:02:00.000Z');
+    const log = join(c.maws.userData, 'mawsd', 'mawsd.log');
+    for (const move of pairs) {
+      await expect
+        .poll(() => (existsSync(log) ? readFileSync(log, 'utf8').includes(`${move.x} continues in ${move.y}, and both have rows: kept as two`) : `no ${log}`), { message: `the index read the fact ${move.x} → ${move.y} and kept both rows`, timeout: 30_000 })
+        .toBe(true);
+    }
+    for (const move of pairs) {
+      for (const engine of [move.x, move.y]) {
+        const r = (await listed(page)).find((record) => record.appId === ids.get(engine));
+        expect(r ? { engineSessionId: r.engineSessionId, continuedFrom: r.continuedFrom ?? null } : 'gone', `${engine}’s row, as it was`).toEqual({ engineSessionId: engine, continuedFrom: null });
+      }
+    }
+    expect(await stored(), 'still hidden').toEqual(addresses);
+    for (const id of hiddenIds) await expect(sidebarOf(page).locator(`[role="treeitem"][data-menu="session:${await addressed(page, id)}"]`), 'still out of its project’s list').toHaveCount(0);
+    for (const id of [ids.get(pairs[0]!.y)!, ids.get(pairs[1]!.x)!]) await expect(await sidebarRow(page, { appSessionId: id }), 'the other row of each pair still listed').toHaveCount(1);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 });

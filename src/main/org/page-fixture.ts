@@ -47,10 +47,25 @@ export interface OrgPageFixtureInstall {
 
 type FixtureCommand = Exclude<keyof typeof commands, 'org.rows' | 'org.policy.get' | 'org.projects' | `org.projectActs${string}` | `org.channel.${string}`>;
 
-/** Null unless the fixture is asked for; throws, naming the file, when the schemas refuse it. Returns the uninstall. */
-export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void) | null {
-  const path = deps.env[ORG_PAGE_FIXTURE_ENV];
-  if (deps.env.MAWS_E2E !== '1' || deps.packaged || path === undefined || !isAbsolute(path)) return null;
+/**
+ * Board ticket 934 (A36): a seeded enrollment carries its owner; one the file seeds with none (as the scenes written
+ * before owners do) is the enrollment sheet's.
+ */
+function withOwner(file: unknown): unknown {
+  const enrolling = (file as { status?: { enrolling?: unknown } } | null)?.status?.enrolling;
+  if (typeof enrolling !== 'object' || enrolling === null || 'owner' in enrolling) return file;
+  const { status } = file as { status: object };
+  return { ...(file as object), status: { ...status, enrolling: { ...enrolling, owner: 'sheet' } } };
+}
+
+/**
+ * The fixture's file, read and checked; null unless it is asked for (MAWS_E2E=1, not packaged, an absolute path). Throws,
+ * naming the file, when the schemas refuse it. Board ticket 934: the SSH run's e2e scene (ssh-add/e2e-scene.ts) reads it
+ * too, so the run's enrollment and the Org page see one org.
+ */
+export function readOrgPageFixture(env: Record<string, string | undefined>, packaged: boolean) {
+  const path = env[ORG_PAGE_FIXTURE_ENV];
+  if (env.MAWS_E2E !== '1' || packaged || path === undefined || !isAbsolute(path)) return null;
   // Built here, not at the module's top, so a build whose guard drops the call keeps no schema call of this module's.
   const parsed = z
     .strictObject({
@@ -60,9 +75,16 @@ export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void)
       holdGrantSave: z.literal(true).optional(),
       provisioningSecret: ProvisioningSecretReadingSchema.optional(),
     })
-    .safeParse(JSON.parse(readFileSync(path, 'utf8')));
+    .safeParse(withOwner(JSON.parse(readFileSync(path, 'utf8'))));
   if (!parsed.success) throw new Error(`${ORG_PAGE_FIXTURE_ENV}: ${path} is not an Org page fixture: ${parsed.error.message}`);
-  const { status, view, grants = {}, holdGrantSave, provisioningSecret = null } = parsed.data;
+  return parsed.data;
+}
+
+/** Null unless the fixture is asked for; throws, naming the file, when the schemas refuse it. Returns the uninstall. */
+export function installOrgPageFixture(deps: OrgPageFixtureInstall): (() => void) | null {
+  const fixture = readOrgPageFixture(deps.env, deps.packaged);
+  if (fixture === null) return null;
+  const { status, view, grants = {}, holdGrantSave, provisioningSecret = null } = fixture;
   deps.unpublish();
 
   const detail = 'the e2e Org page fixture is in force';

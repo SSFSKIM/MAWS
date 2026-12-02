@@ -97,11 +97,13 @@ env:
   # remote (P5 O7 M2): remote lane B over RL2, the app on one profile and a second profile's enrolled mawsd on a local org;
   # it proves behaviour and carries no wall-clock bound (e2e:remote-latency, measured, holds those). It joins
   # HOSTED_MAC_E2E only by the rule below (three green `Lane: hosted` runs on one tree), CI-opt's call.
+  # ssh-add (board ticket 934): Add machine… over SSH in a harness build, a fake `ssh` playing the host and a scripted
+  # enrollment beside the Org page's fixture (src/main/ssh-add/e2e-scene.ts).
   CLASS1_E2E: >-
     default artifacts render-host library side tools to-human deliverables panel browser browser-comment browser-import
     settings transcript terminal code agents widgets c7 scm c12 available document document-app presentations
     design-systems browser-cua browser-chrome desk-web design dashboard connectors connectors-direct connectors-oauth delivery
-    discover supervisor-daemon daemon-unit machines lane-a remote sheet-page
+    discover supervisor-daemon daemon-unit machines lane-a remote sheet-page ssh-add
   # The groups §3.1's table found green on a Linux runner, the only ones a Linux lane takes (never by default). desk-web
   # (DC5): the desk's web app in a browser, against its DX3 double, which needs no Electron and no Mac. sheet-page (the
   # question sheet's C4, T24): the local page in a browser, against the built mawsd as a process under plain Node.
@@ -588,7 +590,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          fonts: 'false'
+          renders: 'false' # typecheck, lint, the builds, the gate scripts' and the session host's tests
       - if: matrix.go
         uses: actions/setup-go@v7
         with:
@@ -636,6 +638,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           apt: zsh # the shell suites start /bin/zsh, macOS's login shell
+          renders: 'false' # vitest under Node and happy-dom; the browser and Electron suites are e2e's
       # The two suites that read a build, the engine-host bundle guard (out/main) and the preload bundle suite
       # (out/preload), need electron-vite's main and preloads only; static runs the whole `pnpm build`.
       - run: .github/scripts/gate-run.sh 'built in|error' pnpm build:main-preload
@@ -733,6 +736,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+        with:
+          renders: 'false' # node --test over recorded fixtures
       - run: .github/scripts/gate-run.sh '^(ℹ|#) (tests|suites|pass|fail|cancelled|skipped|todo) ' pnpm test:probes
 
   # The unsigned packaged app (Decision Log 35): HOSTED_MAC_JOBS admits two jobs on direct macos-26, each building dist/
@@ -838,6 +843,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+        with:
+          renders: 'false' # electron-vite builds out/; the e2e jobs run it
       - env:
           VARIANT: ${{ matrix.variant }}
         run: |

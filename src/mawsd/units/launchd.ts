@@ -103,7 +103,7 @@ export function launchdUnit(label: string, deps: UnitDeps): Unit {
       const before = readIfPresent(file);
       const changed = before !== text;
       const wasLoaded = loaded();
-      if (!changed && wasLoaded) return 'unchanged';
+      if (!changed && wasLoaded) return { change: 'unchanged', fresh: false };
       if (changed) {
         mkdirSync(dirname(file), { recursive: true });
         writeWhole(file, text);
@@ -115,7 +115,7 @@ export function launchdUnit(label: string, deps: UnitDeps): Unit {
         if (changed) restoreFile(file, before); // so a retry sees the change and completes it
         throw error;
       }
-      return wasLoaded ? 'updated' : 'loaded';
+      return { change: wasLoaded ? 'updated' : 'loaded', fresh: true }; // a bootstrap starts the job afresh
     },
     async remove() {
       const present = readIfPresent(file) !== null;
@@ -124,6 +124,7 @@ export function launchdUnit(label: string, deps: UnitDeps): Unit {
       if (present) rmSync(file, { force: true });
       return present || wasLoaded;
     },
+    running: () => loaded(),
     restart() {
       must(deps.run, 'launchctl', ['kickstart', '-k', target]);
     },

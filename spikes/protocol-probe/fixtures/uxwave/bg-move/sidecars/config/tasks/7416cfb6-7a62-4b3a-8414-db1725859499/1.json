@@ -1,0 +1,8 @@
+{
+  "id": "1",
+  "subject": "probe task before the move",
+  "description": "made before the move",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": []
+}

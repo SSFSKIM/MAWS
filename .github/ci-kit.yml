@@ -7,7 +7,9 @@ setup:
   # apt: MAWS's own five, then the system libraries desk-web's Playwright (1.63) lists for Chromium and WebKit on
   # Ubuntu 24.04 (playwright-core's nativeDeps, ubuntu24.04-x64: tools, chromium, webkit), so the image carries them
   # and the desk-web job no longer installs them with --with-deps (211 packages, 134 MB, from archive.ubuntu.com each
-  # run). Bump this list with Playwright's minor version.
+  # run). Bump this list with Playwright's minor version. A GitHub-hosted Linux job that starts no browser and no
+  # Electron takes only what its own `apt` names from it (.github/actions/setup's `renders`): name a package such a job
+  # needs there too.
   apt: [zsh, fonts-noto-cjk, fonts-inter, fonts-jetbrains-mono, xvfb,
     fonts-freefont-ttf, fonts-ipafont-gothic, fonts-liberation, fonts-noto-color-emoji, fonts-tlwg-loma-otf,
     fonts-unifont, fonts-wqy-zenhei, gstreamer1.0-libav, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-base,

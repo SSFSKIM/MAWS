@@ -70,6 +70,7 @@ import * as browserEngine from './names/browser-engine'; // P5 O17
 import * as channel from './names/channel'; // P5 O8 M7b
 import * as endpoint from './names/endpoint'; // P5 O8 M6b
 import * as projects from './names/projects'; // the project registry's M12
+import * as ssh from './names/ssh'; // board ticket 934, Add machine over SSH
 
 export const NAMESPACES = [
   'session', 'engine', 'fs', 'git', 'pty', 'layout', 'attention', 'settings',
@@ -121,6 +122,7 @@ export const NAMESPACES = [
   'projects', // the project registry's M12
   'sheet', // the question sheet's C3 M2
   'taskBoard', // the Task Board's B3 M1
+  'ssh', // board ticket 934, Add machine over SSH
 ] as const;
 export type Namespace = (typeof NAMESPACES)[number];
 
@@ -157,6 +159,7 @@ export const NAMES = {
   channel, // P5 O8 M7b
   endpoint, // P5 O8 M6b
   projects, // the project registry's M12
+  ssh, // board ticket 934, Add machine over SSH
   sheet, // the question sheet's C3 M2
   taskBoard, // the Task Board's B3 M1
 } as const satisfies { [N in Namespace]: { commands: readonly `${N}.${string}`[]; events: readonly `${N}.${string}`[] } };

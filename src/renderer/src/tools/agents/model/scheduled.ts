@@ -180,14 +180,18 @@ export interface ScheduledInput {
   session: readonly CronJob[]; // sessionCrons(activity, now)
   durable: readonly DurableJob[] | null; // null while the file is unread or unreadable: no durable rows
   engineSessionId: string | null; // the record's: whose durable jobs are this session's own
+  // board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): the ids the record had before it
+  // (`continuedFrom`), whose durable jobs are its own too: a job keeps the id it was made under across the move
+  earlier?: readonly string[];
   live: boolean;
   now: number;
 }
 
 // The rows, durable first then session-only, each in creation order. A spent durable one-shot is left out as a
 // session-only one is (the engine fires and deletes it, or surfaces it as missed and deletes it on its next load).
-export function scheduledRows({ created, session, durable, engineSessionId, live, now }: ScheduledInput): ScheduledRow[] {
+export function scheduledRows({ created, session, durable, engineSessionId, earlier = [], live, now }: ScheduledInput): ScheduledRow[] {
   const byId = new Map(created.map((job) => [job.id, job]));
+  const ours = (by: string | null) => by !== null && engineSessionId !== null && (by === engineSessionId || earlier.includes(by));
   const durableRows = (durable ?? [])
     .filter((job) => !spent(job, now))
     .map((job): ScheduledRow => {
@@ -195,7 +199,7 @@ export function scheduledRows({ created, session, durable, engineSessionId, live
       const own = made?.durable === true ? made : undefined;
       return {
         id: job.id, schedule: own?.humanSchedule ?? job.cron, recurring: job.recurring,
-        store: engineSessionId !== null && job.createdBySessionId === engineSessionId ? 'durable-this' : 'durable-other',
+        store: ours(job.createdBySessionId) ? 'durable-this' : 'durable-other',
         prompt: promptLine(job.prompt), next: nextRun(job.cron, job.recurring, job.createdAt, now),
         expiresAt: job.recurring && !job.permanent ? cronExpiry(job.createdAt) : null, lastFiredAt: job.lastFiredAt,
         link: own ? { toolUseId: own.toolUseId, messageUuid: own.messageUuid, turnId: own.turnId } : null, dormant: false,

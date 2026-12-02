@@ -1848,6 +1848,21 @@ describe('the settled word', () => {
     expect(l.of('remote.settled')).toHaveLength(2);
   });
 
+  // board 952: a link that rode a network change out says nothing else a page hears
+  it('is said again, its generation unchanged, at a probe the link answers while settled; nothing before it settles or while down', async () => {
+    const l = lab();
+    await vi.advanceTimersByTimeAsync(0);
+    l.link.probed(); // the lane still awaits its subscription's answer: not settled
+    expect(l.of('remote.settled')).toEqual([]);
+    l.link.open()[0].sink.subbed('replay', { epoch: 'L1', seq: 0 });
+    expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }]);
+    l.link.probed();
+    expect(l.of('remote.settled')).toEqual([{ machine: MINI, generation: 1 }, { machine: MINI, generation: 1 }]);
+    l.link.set('down', null);
+    l.link.probed();
+    expect(l.of('remote.settled')).toHaveLength(2);
+  });
+
   it('is said again to a page that has just subscribed, for the generation settled', async () => {
     const l = lab();
     await live(l);

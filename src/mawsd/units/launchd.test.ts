@@ -103,13 +103,13 @@ describe('the LaunchAgent through a fake launchctl', () => {
     expect(unit.file).toBe(plistPath());
     expect(unit.state()).toEqual({ installed: false, loaded: false });
     managers.calls.length = 0;
-    await expect(unit.apply(launchdPlist(SPEC))).resolves.toBe('loaded');
+    await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'loaded' });
     expect(readFileSync(plistPath(), 'utf8')).toBe(PLIST);
     expect(managers.calls).toEqual(['launchctl print gui/501/dev.maws.mawsd', `launchctl bootstrap gui/501 ${plistPath()}`]);
     expect(unit.state()).toEqual({ installed: true, loaded: true });
 
     managers.calls.length = 0;
-    await expect(unit.apply(launchdPlist(SPEC))).resolves.toBe('unchanged');
+    await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'unchanged' });
     expect(managers.calls).toEqual(['launchctl print gui/501/dev.maws.mawsd']);
   });
 
@@ -118,7 +118,7 @@ describe('the LaunchAgent through a fake launchctl', () => {
     await unit.apply(launchdPlist({ ...SPEC, program: { runtime: '/old/MAWS.app/Contents/MacOS/MAWS', entry: '/old/mawsd.js' } }));
     managers.calls.length = 0;
     managers.bootoutLingers = 2; // launchd finds the job twice more after its bootout
-    await expect(unit.apply(launchdPlist(SPEC))).resolves.toBe('updated');
+    await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'updated' });
     expect(readFileSync(plistPath(), 'utf8')).toBe(PLIST);
     expect(managers.changes()).toEqual(['launchctl bootout gui/501/dev.maws.mawsd', `launchctl bootstrap gui/501 ${plistPath()}`]);
     expect(managers.calls.filter((call) => call.startsWith('launchctl print')).length).toBe(4); // before, and three after the bootout
@@ -129,7 +129,7 @@ describe('the LaunchAgent through a fake launchctl', () => {
     await unit.apply(launchdPlist(SPEC));
     managers.loaded.clear();
     managers.calls.length = 0;
-    await expect(unit.apply(launchdPlist(SPEC))).resolves.toBe('loaded');
+    await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'loaded' });
     expect(managers.changes()).toEqual([`launchctl bootstrap gui/501 ${plistPath()}`]);
   });
 
@@ -145,7 +145,7 @@ describe('the LaunchAgent through a fake launchctl', () => {
     await unit.apply(launchdPlist({ ...SPEC, program: { runtime: '/old', entry: '/old.js' } }));
     managers.calls.length = 0;
     managers.script('launchctl bootstrap', { status: 5, stderr: 'Bootstrap failed: 5: Input/output error' }, 2);
-    await expect(unit.apply(launchdPlist(SPEC))).resolves.toBe('updated');
+    await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'updated' });
     expect(managers.changes()).toEqual(['launchctl bootout gui/501/dev.maws.mawsd', ...Array(3).fill(`launchctl bootstrap gui/501 ${plistPath()}`)]);
     expect(managers.loaded.has(SPEC.label)).toBe(true);
   });
@@ -172,7 +172,7 @@ describe('the LaunchAgent through a fake launchctl', () => {
     expect(managers.loaded.has(SPEC.label)).toBe(false); // the bootout happened
 
     managers.calls.length = 0;
-    await expect(unit.apply(launchdPlist(SPEC))).resolves.toBe('loaded');
+    await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'loaded' });
     expect(readFileSync(plistPath(), 'utf8')).toBe(PLIST);
     expect(managers.changes()).toEqual([`launchctl bootstrap gui/501 ${plistPath()}`]);
   });
@@ -182,7 +182,7 @@ describe('the LaunchAgent through a fake launchctl', () => {
     managers.script('launchctl bootstrap', { status: 1, stderr: 'nope' });
     await expect(unit.apply(launchdPlist(SPEC))).rejects.toThrow(/nope/);
     expect(existsSync(plistPath())).toBe(false);
-    await expect(unit.apply(launchdPlist(SPEC))).resolves.toBe('loaded');
+    await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'loaded' });
   });
 
   it('removes: bootout and the file; a second remove does nothing', async () => {

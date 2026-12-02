@@ -40,13 +40,3 @@ test('static succeeds only when its selected lane succeeds, never a skipped or f
     }
   }
 });
-
-// The runtime fonts held a hosted setup for minutes; static never opens a renderer. Other jobs retain them.
-test('only a Linux job opting out of fonts omits the runtime font packages', () => {
-  const setup = readFileSync(new URL('../actions/setup/action.yml', import.meta.url), 'utf8');
-  const expression = /^ {8}skip: \$\{\{ (.*) \}\}$/m.exec(setup)[1];
-  const skip = (os, fonts) => Function('runner', 'inputs', `return (${expression});`)({ os, environment: 'self-hosted' }, { fonts });
-  assert.equal(skip('Linux', 'false'), 'apt:fonts-noto-cjk apt:fonts-inter apt:fonts-jetbrains-mono');
-  assert.equal(skip('Linux', 'true'), '');
-  assert.equal(skip('macOS', 'false'), '');
-});

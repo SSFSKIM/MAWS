@@ -573,8 +573,8 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
       begin(fake.host);
       await settle();
       const burst = [summary(), summary(), summary()];
-      const upsert = index.sessions.upsertFromSummary.bind(index.sessions);
-      vi.spyOn(index.sessions, 'upsertFromSummary').mockImplementation((s) => {
+      const upsert = index.sessions.applySummary.bind(index.sessions); // board 940: the source applies through applySummary
+      vi.spyOn(index.sessions, 'applySummary').mockImplementation((s) => {
         if (s.sessionId === burst[1].sessionId) throw new Error('constraint failed');
         return upsert(s);
       });

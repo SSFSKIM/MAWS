@@ -19,7 +19,7 @@ export function registerFs(on: HostOn, emit: HostEmit, env: NodeJS.ProcessEnv = 
   on('fs.sessionText', async ({ sessionId, cursor, resume }) => service.searchText(sessionId as SessionId, cursor, resume));
   on('fs.state', async () => service.state());
   on('fs.scan', async ({ known }) => service.scan((known ?? []) as FsScanKnown[]));
-  on('fs.bind', async ({ bindings }) => service.bind(bindings as Pick<FsScanKnown, 'sessionId' | 'appSessionId'>[]));
+  on('fs.bind', async ({ bindings }) => service.bind(bindings as Pick<FsScanKnown, 'sessionId' | 'appSessionId' | 'runsAs' | 'earlier'>[]));
   on('fs.unbind', async ({ appSessionId }) => service.unbind(appSessionId as AppSessionId));
   on('fs.holders', async (query) => service.holdersNow(query as FsHoldersQuery));
   // P5 O7 M8: an agent's follow is held by each client that asked for it, and only let go by its own unfollow or end
@@ -29,6 +29,9 @@ export function registerFs(on: HostOn, emit: HostEmit, env: NodeJS.ProcessEnv = 
   on('fs.workflows', async ({ appSessionId }) => service.workflows(appSessionId as AppSessionId));
   on('fs.tasks', async ({ listId }) => service.tasks(listId));
   on('fs.readSpill', async (input) => service.readSpill(input));
+  // Board 940: the index source's exact reads of a transcript
+  on('fs.continuation', async ({ sessionId }) => service.continuation(sessionId as SessionId));
+  on('fs.conversationPast', async ({ sessionId, offset }) => service.conversationPast(sessionId as SessionId, offset));
   // Replay (M5): launched and controlled here, bound in the service's table and served by its snapshot seam. Journal
   // replay goes through C3's `Normalizer`, one per run.
   const replays = new ReplayHost({ emit, bindings: service, normalizer: engineNormalizer });

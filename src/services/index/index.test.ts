@@ -48,8 +48,8 @@ describe('the index opens, migrates and refuses what it cannot own', () => {
       tables: [
         'attention_items', 'channel_entries' /* P5 O8 M7b: an ADDED_TABLES entry */, 'drafts', 'index_meta' /* the project registry: ADDED_TABLES */,
         'library_artifacts', 'library_links', 'library_spaces', 'library_text', 'library_text_config', 'library_text_content', 'library_text_data', 'library_text_docsize', 'library_text_idx', // P3-L
-        'member_drafts' /* P5 O8 M6a: ADDED_TABLES */, 'owner_channel_marks', 'owner_channel_sessions', 'projects', 'reader_state' /* P5 O8 M6a */, 'replay_fixtures', 'session_text', 'session_text_chunks', 'session_text_config', 'session_text_content', 'session_text_data', 'session_text_docsize', 'session_text_idx', 'session_text_state', 'sessions', 'side_threads', 'sqlite_sequence',
-      ],
+        'member_drafts' /* P5 O8 M6a: ADDED_TABLES */, 'owner_channel_marks', 'owner_channel_sessions', 'projects', 'reader_state' /* P5 O8 M6a */, 'replay_fixtures', 'session_text', 'session_text_chunks', 'session_text_config', 'session_text_content', 'session_text_data', 'session_text_docsize', 'session_text_idx', 'session_text_state', 'session_continuations' /* board 940: ADDED_TABLES */, 'sessions', 'side_threads', 'sqlite_sequence',
+      ].sort(),
       mode: 'wal',
     });
     // The removal mark was amended into v1 (see the repair cases below for databases created before that).
@@ -62,6 +62,7 @@ describe('the index opens, migrates and refuses what it cannot own', () => {
       expect(columns).toContainEqual(['gateway_route', 'TEXT', 0]); // P5 O7 M9's (ADDED_COLUMNS): null but on the machine route
       expect(columns).toContainEqual(['gateway_observed', 'TEXT', 0]);
       expect(columns).toContainEqual(['maws_tools', 'TEXT', 0]); // board ticket 421's (ADDED_COLUMNS): null at the full set
+      expect(columns).toContainEqual(['described_session_id', 'TEXT', 0]); // board 940's (ADDED_COLUMNS): null but in phase 1
     } finally {
       db.close();
     }
@@ -97,7 +98,7 @@ describe('the index opens, migrates and refuses what it cannot own', () => {
   it('creates each added table and its indexes on any file that lacks it, user_version unmoved, and keeps one it holds', () => {
     const path = join(dir.path, 'index.sqlite');
     const first = open(path);
-    expect(ADDED_TABLES.map((table) => table.table)).toEqual(['channel_entries', 'reader_state', 'member_drafts', 'index_meta']); // P5 O8 M6a: a member's reader state and drafts; the project registry: the index's own facts
+    expect(ADDED_TABLES.map((table) => table.table)).toEqual(['channel_entries', 'reader_state', 'member_drafts', 'index_meta', 'session_continuations']); // P5 O8 M6a: a member's reader state and drafts; the project registry: the index's own facts; board 940: the continuations
     const member = 'b'.repeat(32);
     const appId = first.sessions.upsertFromSummary(summary()).record.appId;
     first.sessions.setPinned(appId, true, member);
@@ -210,7 +211,7 @@ describe('the index opens, migrates and refuses what it cannot own', () => {
     });
     const db = new DatabaseSync(path, { readOnly: true });
     try {
-      expect(columnsOf(db)).toEqual([...v1Columns, 'lineage', 'lineage_source', 'root_uuid', 'transcript_birthtime_ms', 'launched_by', 'gateway_route', 'gateway_observed', 'launch_folder', 'agent_folder', 'maws_tools'].sort()); // v4 adds four; P5 O7 M4 adds launched_by at any version (ADDED_COLUMNS), P5 O7 M9 the gateway's route and observed, UX wave U8c-2 the record's two facts, board ticket 421 the set of MAWS's tools
+      expect(columnsOf(db)).toEqual([...v1Columns, 'lineage', 'lineage_source', 'root_uuid', 'transcript_birthtime_ms', 'launched_by', 'gateway_route', 'gateway_observed', 'launch_folder', 'agent_folder', 'maws_tools', 'described_session_id'].sort()); // v4 adds four; P5 O7 M4 adds launched_by at any version (ADDED_COLUMNS), P5 O7 M9 the gateway's route and observed, UX wave U8c-2 the record's two facts, board ticket 421 the set of MAWS's tools, board 940 the described transcript
       const indexes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'sessions'").all() as { name: string }[]).map((i) => i.name);
       expect(indexes).toContain('sessions_project');
     } finally {
@@ -276,7 +277,7 @@ describe('the index opens, migrates and refuses what it cannot own', () => {
       const sideColumns = (db.prepare('PRAGMA table_info(side_threads)').all() as { name: string }[]).map((c) => c.name);
       expect(sideColumns).toEqual(['child_app_id', 'parent_app_id', 'opened_at', 'summarised_at', 'text', 'is_error', 'turns', 'last_turn_event_id']);
       const indexes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((i) => i.name);
-      expect(indexes).toEqual(['channel_entries_at', 'channel_entries_project_at' /* P5 O8 M7b: ADDED_TABLES */, 'library_artifacts_updated', 'library_links_session', 'owner_channel_marks_session', 'session_text_chunks_app', 'sessions_project', 'sessions_root', 'side_threads_parent']); // P2-C: v8; P3-L: v10; the browser's (v5 to v7) went with their tables at v14 (P5 O3-A)
+      expect(indexes).toEqual(['channel_entries_at', 'channel_entries_project_at' /* P5 O8 M7b: ADDED_TABLES */, 'library_artifacts_updated', 'library_links_session', 'owner_channel_marks_session', 'session_continuations_app', 'session_continuations_successor' /* board 940: ADDED_TABLES */, 'session_text_chunks_app', 'sessions_project', 'sessions_root', 'side_threads_parent']); // P2-C: v8; P3-L: v10; the browser's (v5 to v7) went with their tables at v14 (P5 O3-A)
       const sizes = db.prepare('SELECT app_id, transcript_size, transcript_mtime_ms, lineage, lineage_source FROM sessions ORDER BY app_id').all();
       expect(sizes).toEqual([
         { app_id: 'no-transcript', transcript_size: null, transcript_mtime_ms: null, lineage: null, lineage_source: null },

@@ -7,6 +7,11 @@ import type { MainBuild } from '@shared/ipc/schema/host';
 
 export type { MainBuild };
 
+// Main's build from the build's defines (`__MAWS_VERSION__`, `__MAWS_BUILD__`), each field picked by name: `host.status`
+// carries it as a strict object, so a field a stamp gains later, or the identity beside it (`__MAWS_SOURCE__`, board
+// ticket 934), never reaches that schema.
+export const mainBuildOf = (version: string, stamp: { commit: string; builtAt: string }): MainBuild => ({ version, commit: stamp.commit, builtAt: stamp.builtAt });
+
 export const describeMainBuild = (build: MainBuild): string => `MAWS ${build.version} · build ${build.commit} · built ${build.builtAt}`;
 
 const isBuild = (value: unknown): value is MainBuild => {

@@ -16,12 +16,18 @@
 //   any other state its word (G171); the key waits behind a chevron (G171); the actions are one "…" menu (G173); rights
 //   read in the page's words (G174); a machine nobody was granted rights on says nothing of it (G175); a certified
 //   machine reads "Via delegation" (G176).
+// - Board 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, §10): Update mawsd, a
+//   visible action, where main offers it on this Mac's link to the machine (stores/ssh-add.ts); it opens the run's
+//   sheet for the update, or says why it did not start.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatClock, formatDayTime } from '@shared/app/date-format';
 import type { GrantsView, OrgChange, OrgEnrollingStatus, OrgView } from '@shared/ipc/schema/org';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { useMachines } from '../../stores/machines';
+import { linkOf, useSshAdd } from '../../stores/ssh-add';
+import { ADD } from '../../machines-add/copy';
+import { startRun } from '../../machines-add/start';
 import { ORG } from '../copy';
 import { Tip } from '../../ui/tip';
 import { Chip, Setting, TEXT_ACTION, WORD_OWNER } from '../parts';
@@ -83,6 +89,7 @@ type RowProps = {
 
 export function MachineRow({ machine, view, signIn, admin, enrolling, ask, reenroll }: RowProps) {
   const linked = useMachines((s) => s.machines.get(machine.ref as MachineRef)?.state ?? 'unknown');
+  const offersUpdate = useSshAdd((s) => linkOf(s, machine.ref)?.update === true);
   const grants = useGrantsView(machine.ref, signIn);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [outcome, setOutcome] = useState<Outcome>(null);
@@ -118,6 +125,18 @@ export function MachineRow({ machine, view, signIn, admin, enrolling, ask, reenr
         )}
         {thisMac && <Chip>{ORG.thisMacMark}</Chip>}
         <span className="text-fg-muted">{owners(machine.owners)}</span>
+        {offersUpdate && (
+          <button
+            type="button"
+            className={TEXT_ACTION}
+            onClick={() => {
+              setOutcome(null);
+              void startRun({ machine: ref as MachineRef, purpose: 'update' }, null).then((refused) => refused !== null && setOutcome({ text: refused.join(' '), refused: true }));
+            }}
+          >
+            {ADD.update}
+          </button>
+        )}
         <DisclosureChevron label={ORG.keyDetails} disclosed={key} />
         <RowMenu
           label={ORG.machineActions(name)}
