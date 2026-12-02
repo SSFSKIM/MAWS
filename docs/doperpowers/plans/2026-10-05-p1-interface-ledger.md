@@ -57,7 +57,7 @@ Settings (`src/shared/settings/defaults.ts`, `migrateSettings`): version 8 today
 
 A child that needs no setting releases its number back here in its hand-back; the architect renumbers before the next dispatch so migrations stay contiguous.
 
-Machine settings (`machine-settings.json`, P5 O3-A's split): version 1, which stays (its `version` literal is on the wire, so a v2 is a wire major: P5 O7 M9, "The default, without a v2"). A change to a stored value takes the next entry of `MACHINE_SETTINGS_MIGRATIONS` (`src/shared/settings/defaults.ts`) instead, run at open by the spine and marked applied in `machine-migrations.json` beside the file only when this build writes a value it would change (`src/services/settings/machine.ts`).
+Machine settings (`machine-settings.json`, P5 O3-A's split): version 1, which stays (its `version` literal is on the wire, so a v2 is a wire major: P5 O7 M9, "The default, without a v2"). A change to a stored value takes the next entry of `MACHINE_SETTINGS_MIGRATIONS` (`src/shared/settings/defaults.ts`) instead, run at open by the spine, which then records it applied in `machine-migrations.json` beside the file, so a value written later, an older build's during a rollback included, is never migrated (`src/services/settings/machine.ts`).
 
 | Migration | Owner | What it does | State |
 |---|---|---|---|

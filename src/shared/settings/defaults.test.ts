@@ -970,7 +970,7 @@ describe("the machine's default set of MAWS's tools (board ticket 421)", () => {
 // Performance under load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17):
 // the idle time's default moves from 10 to 15 minutes. The idle time lives in `machine-settings.json`, whose version
 // stays 1 (its literal is on the wire, so a v2 is a wire major: P5 O7 M9); its migrations are numbered beside it, and
-// `machine-migrations.json` records which this machine's file has had where a value this build wrote must not be migrated
+// `machine-migrations.json` records which have run on this machine's file, so a value written after is never migrated
 describe("the machine file's migrations beside its frozen version (perf-under-load M14)", () => {
   const withIdle = (idleExitMinutes: number | null) => ({ ...machineSettingsDefaults(), supervisor: { idleExitMinutes } });
 

@@ -347,9 +347,10 @@ export function migrateMachineSettings(input: unknown): MachineSettings {
 
 // Performance under load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17):
 // the machine file's migrations, in order, beside its version, which stays 1 (a changed literal is a wire major, P5 O7
-// M9; numbers allocated as X15 says, in the P1 interface ledger's §4). Each is a fixed point once run (a migrated file
-// migrates to itself), since a file migrated at open is not marked; `machine-migrations.json` marks them applied only
-// when this build writes a value one would change (src/services/settings/machine.ts). A released entry is never edited.
+// M9; numbers allocated as X15 says, in the P1 interface ledger's §4). They run at the spine's open, which records them
+// applied in `machine-migrations.json` (src/services/settings/machine.ts), so a value written after is never migrated;
+// each is a fixed point (a migrated file migrates to itself), since a crash before the record runs it again. A released
+// entry is never edited.
 export const MACHINE_SETTINGS_MIGRATIONS: readonly ((machine: MachineSettings) => MachineSettings)[] = [
   // 1 (perf-under-load M14): the idle time's old default, 10, becomes the new one, 15; any other value, never included,
   // is the person's and kept (a deliberate 10 gets 15, which nothing can tell apart)

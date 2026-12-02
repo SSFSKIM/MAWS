@@ -228,9 +228,9 @@ export type MachineSessionDefaults = z.infer<typeof MachineSessionDefaultsSchema
 
 // Performance under load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17):
 // the machine file's migrations, numbered beside its version, which stays 1 (a changed literal is a wire major: P5 O7
-// M9). `<profile>/machine-migrations.json` holds `applied`, how many of them no longer run on this machine's file; it is
-// written only when this build writes a value a pending migration would change, so a value the person chose here is
-// never migrated. Read loosely, like the session defaults. Only builds from M14 on read it.
+// M9). `<profile>/machine-migrations.json` holds `applied`, how many of them have run on this machine's file, written at
+// the spine's open once they ran, so a value written after (by this build, or an older one during a rollback) is never
+// migrated. Read loosely, like the session defaults. Only builds from M14 on read it.
 export const MACHINE_MIGRATIONS_VERSION = 1;
 export const MachineMigrationsSchema = z.looseObject({ version: z.literal(MACHINE_MIGRATIONS_VERSION), applied: z.number().int().min(0) });
 export type MachineMigrations = z.infer<typeof MachineMigrationsSchema>;

@@ -11,7 +11,7 @@
 // of MAWS's tools, in `machine-session-defaults.json` beside it, under the same writer and the same refusal.
 // Perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17): the
 // file's migrations (MACHINE_SETTINGS_MIGRATIONS) run at open, rewriting it at version 1 when one changes it, and
-// `machine-migrations.json` beside it marks them applied when this build writes a value one would change.
+// `machine-migrations.json` beside it records them applied.
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { LegacyRoute, Route } from '@shared/engine/route';
@@ -68,7 +68,7 @@ export function startMachineSettings(file: string, { refused, unsplit = null, le
   const store = openSettingsFile(file, rules, { refused });
   const routeStore = openSettingsFile(join(dirname(file), SETTINGS_FILES.route), machineRouteRules, { refused });
   const sessionDefaults = openSettingsFile(join(dirname(file), SETTINGS_FILES.sessionDefaults), machineSessionDefaultsRules, { refused }); // board ticket 421
-  const migrations = migrateAtOpen(file, store, refused); // perf-under-load M14
+  migrateAtOpen(file, store, refused); // perf-under-load M14
   const listeners = new Set<(state: MachineSettings) => void>();
   const tell = () => {
     for (const listener of listeners) listener(store.value);
@@ -82,11 +82,7 @@ export function startMachineSettings(file: string, { refused, unsplit = null, le
     // form re-saved whole) chooses nothing, so the resolved default stands
     update: async (patch) => {
       const legacy = patch.gateway?.defaultRoute;
-      choose(store, routeStore, (current) => {
-        const next = applyMachinePatch(current, patch);
-        migrations.written(next); // perf-under-load M14
-        return { next, route: legacy !== undefined && legacy !== current.gateway.defaultRoute ? legacy : null };
-      });
+      choose(store, routeStore, (current) => ({ next: applyMachinePatch(current, patch), route: legacy !== undefined && legacy !== current.gateway.defaultRoute ? legacy : null }));
       return tell();
     },
     onChange: (listener) => {
@@ -112,29 +108,23 @@ export function startMachineSettings(file: string, { refused, unsplit = null, le
   };
 }
 
-// Perf-under-load M14: the migrations not yet applied run on the file at open, and a file one changes is rewritten (each
-// migration is a fixed point, so a migrated file needs no mark). `written` is told every value this build is about to
-// write: one a pending migration would change is the person's own (this build's defaults never are), so the migrations
-// are marked applied first and it is never migrated. Nothing runs in a run refused the machine's files, or over a
-// `machine-migrations.json` this build cannot read; a write that fails is logged and tried again at the next start.
-function migrateAtOpen(file: string, store: SettingsFileStore<MachineSettings>, refused: string | null): { written(next: MachineSettings): void } {
+// Perf-under-load M14: the migrations not yet applied run on the file at the spine's open, a file one changes is
+// rewritten, and `machine-migrations.json` then records them applied, so a value written later (by this build, or by an
+// older one during a rollback, which marks nothing) is never migrated. Nothing runs in a run refused the machine's files,
+// or over a `machine-migrations.json` this build cannot read; a migration that cannot be written is recorded nowhere,
+// logged, and run again at the next start.
+function migrateAtOpen(file: string, store: SettingsFileStore<MachineSettings>, refused: string | null): void {
   const markFile = join(dirname(file), SETTINGS_FILES.migrations);
   const marks = openSettingsFile(markFile, machineMigrationsRules, { refused });
   const readable = marks.value !== null || !existsSync(markFile);
-  const applied = () => marks.value?.applied ?? 0;
-  if (refused === null && readable && existsSync(file) && migrateMachineSettingsFrom(store.value, applied()) !== store.value) {
-    try {
-      store.update((current) => migrateMachineSettingsFrom(current, applied()));
-    } catch (error) {
-      console.warn(`[settings] cannot migrate ${file}; the migration is tried again at the next start`, error);
-    }
+  const applied = marks.value?.applied ?? 0;
+  if (refused !== null || !readable || applied >= MACHINE_SETTINGS_MIGRATIONS.length) return;
+  try {
+    if (existsSync(file) && migrateMachineSettingsFrom(store.value, applied) !== store.value) store.update((current) => migrateMachineSettingsFrom(current, applied));
+    marks.update((current) => ({ ...current, version: MACHINE_MIGRATIONS_VERSION, applied: MACHINE_SETTINGS_MIGRATIONS.length }));
+  } catch (error) {
+    console.warn(`[settings] cannot migrate ${file}; the migration is tried again at the next start`, error);
   }
-  return {
-    written: (next) => {
-      if (!readable || migrateMachineSettingsFrom(next, applied()) === next) return;
-      marks.update((current) => ({ ...current, version: MACHINE_MIGRATIONS_VERSION, applied: MACHINE_SETTINGS_MIGRATIONS.length }));
-    },
-  };
 }
 
 // One write of the machine file and, when `change` chooses a route, of the route file: both or neither as far as the
