@@ -220,6 +220,41 @@ describe('the claude-usage reader with every watch event lost', () => {
   });
 });
 
+// perf-under-load M1 (board 951): the *usage* diagnostic's test-only switch, a global main's test reads set through the
+// app, honoured only in a test launch
+describe('the claude-usage reader with its poll switched off for the usage diagnostic', () => {
+  const flag = globalThis as { __maws_e2eUsagePollOff?: unknown };
+  afterEach(() => {
+    delete flag.__maws_e2eUsagePollOff;
+    vi.unstubAllEnvs();
+  });
+  const renamedWithin = async (ms: number) => {
+    deaf.on = true;
+    const dir = copy();
+    const emitted: UsageSnapshot[] = [];
+    const r = reader(dir, emitted, { statMs: 50 });
+    r.start();
+    await r.snapshot([]);
+    const accounts = JSON.parse(readFileSync(join(dir, 'accounts.json'), 'utf8')) as { uuid: string; displayName: string }[];
+    accounts.find((a) => a.uuid === DRAIN)!.displayName = 'Renamed account';
+    writeFileSync(join(dir, 'accounts.json'), JSON.stringify(accounts));
+    await wait(ms);
+    return emitted.at(-1)?.accounts.find((a) => a.uuid === DRAIN)?.displayName === 'Renamed account';
+  };
+  it('reads nothing on its stat tick while the switch is on in a test launch', async () => {
+    vi.stubEnv('MAWS_E2E', '1');
+    flag.__maws_e2eUsagePollOff = true;
+    expect(await renamedWithin(400)).toBe(false);
+  });
+  it('polls as before with the switch off, and outside a test launch whatever the switch says', async () => {
+    vi.stubEnv('MAWS_E2E', '1');
+    expect(await renamedWithin(400)).toBe(true);
+    vi.stubEnv('MAWS_E2E', '');
+    flag.__maws_e2eUsagePollOff = true;
+    expect(await renamedWithin(400)).toBe(true);
+  });
+});
+
 describe('the ClaudeUsage directory', () => {
   it('is MAWS_CLAUDE_USAGE_DIR when set, else under the home directory', () => {
     expect(claudeUsageDir({ MAWS_CLAUDE_USAGE_DIR: '/fixture' }, '/Users/x')).toBe('/fixture');
