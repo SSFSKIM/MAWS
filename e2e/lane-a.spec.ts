@@ -2347,6 +2347,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // the app keeps across a launch under the layout key `taskBoard.view`, over the stand-in at the set's version 6 and 5.
   const MINUTE = 60_000;
   const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  /** A task unchanged since it was created: both times one instant, read once (two reads of the clock can differ by a millisecond, which a row draws as a change). */
+  const unchanged = (at: string) => ({ createdAt: at, updatedAt: at });
   const FULL_TIME = String.raw`[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M`;
   const boardToolbar = (page: Page) => boardPage(page).locator('[data-task-toolbar]');
   const viewControl = (page: Page, name: 'project' | 'class' | 'tag' | 'sort') => boardToolbar(page).locator(`[data-task-view="${name}"]`);
@@ -2378,7 +2380,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     board.targets(BOARD_RUNNING, { [HARBOUR_ASKER]: { state: 'running', project_name: 'harbour' } });
     board.changed('done-current', 'before', 4, (tasks) => {
       Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE) });
-      Object.assign(tasks.t2!, { createdAt: ago(180 * MINUTE), updatedAt: ago(180 * MINUTE) });
+      Object.assign(tasks.t2!, unchanged(ago(180 * MINUTE)));
       const t2 = tasks.t2!;
       const askers = t2.askers as Record<string, unknown>[];
       tasks.t3 = { ...t2, id: 't3', born: 3, title: 'Renew the harbour key', due: '2026-12-20', tags: ['fare'], askers: [{ ...askers[0], session: HARBOUR_ASKER }], createdAt: ago(90 * MINUTE), updatedAt: ago(30 * MINUTE) };

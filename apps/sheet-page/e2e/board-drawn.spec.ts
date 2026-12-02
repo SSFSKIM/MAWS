@@ -596,6 +596,8 @@ test.describe('a board that is empty, cannot be read, or is away (K16)', () => {
 // view hides, and what the page keeps of its view, over the stand-in at the set's version 6 and at 5.
 const MINUTE = 60_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+/** A task unchanged since it was created: both times one instant, read once (two reads of the clock can differ by a millisecond, which a row draws as a change). */
+const unchanged = (at: string) => ({ createdAt: at, updatedAt: at });
 const FULL = String.raw`[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M`;
 const toolbar = (page: Page) => page.locator('[data-task-toolbar]');
 const control = (page: Page, name: 'project' | 'class' | 'tag' | 'sort') => toolbar(page).locator(`[data-task-view="${name}"]`);
@@ -637,10 +639,10 @@ function changeStore(mawsd: Mawsd, change: (tasks: Record<string, Record<string,
 function seedFive(mawsd: Mawsd): void {
   seedChanged(mawsd, (tasks) => {
     Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE) });
-    Object.assign(tasks.t2!, { createdAt: ago(180 * MINUTE), updatedAt: ago(180 * MINUTE) });
-    tasks.t3 = { ...tasks.t2!, id: 't3', born: 3, class: 'blocking', title: 'Pay the proof invoice', due: null, tags: [], createdAt: ago(100 * MINUTE), updatedAt: ago(100 * MINUTE) };
+    Object.assign(tasks.t2!, unchanged(ago(180 * MINUTE)));
+    tasks.t3 = { ...tasks.t2!, id: 't3', born: 3, class: 'blocking', title: 'Pay the proof invoice', due: null, tags: [], ...unchanged(ago(100 * MINUTE)) };
     tasks.t4 = { ...tasks.t2!, id: 't4', born: 4, title: 'Renew the harbour key', due: '2026-12-20', tags: ['fare'], createdAt: ago(90 * MINUTE), updatedAt: ago(30 * MINUTE) };
-    tasks.t5 = { ...tasks.t2!, id: 't5', born: 5, class: 'optional', title: 'Order a proof', body: 'A paper proof of the harbour map.', due: null, tags: [], createdAt: ago(80 * MINUTE), updatedAt: ago(80 * MINUTE) };
+    tasks.t5 = { ...tasks.t2!, id: 't5', born: 5, class: 'optional', title: 'Order a proof', body: 'A paper proof of the harbour map.', due: null, tags: [], ...unchanged(ago(80 * MINUTE)) };
   });
 }
 

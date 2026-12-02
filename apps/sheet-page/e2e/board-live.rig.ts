@@ -1186,7 +1186,7 @@ async function teardown(made: { s: BoardScratch | null; daemon: Daemon | null; t
   const entry = join(ENGINE_DAEMON_DIR, engineDaemonEntry(s.config));
   if (cfg) await attempt('copying daemon.log', 5_000, () => {
     const daemonLog = daemonLogOf(s, cfg.modelEnv);
-    if (daemonLog !== null) writeFileSync(join(cfg.out, 'daemon.log'), publicOf(daemonLog));
+    if (daemonLog !== null) writeFileSync(join(cfg.out, 'daemon.log'), publicText(daemonLog, { secrets: machineNames(hostname()), homes: [homedir()] }));
   });
   let engineEnd: 'exited' | 'running' | 'none' | 'unscanned' = 'none';
   const engine = engineDaemonProcess(s);
