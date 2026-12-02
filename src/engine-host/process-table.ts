@@ -19,8 +19,9 @@
 // released row is exempt, so a released id never outlives its row and an archive (which main finds by the row) clears it.
 //
 // W7: the budget can be off (settings' `engine.memoryBudget.enabled`, in the policy). Off, sampling and evaluation go on,
-// so the state keeps the totals Session info shows, but nothing is over, so nothing is released and no banner flag rises:
-// engine processes never exit on their own (charter §4.4's pre-C12 rule). On again, a policy change evaluates at once.
+// so the state keeps the totals Session info shows, but nothing is over, so nothing is released for memory and no banner
+// flag rises. The idle release (E10, M14 below) does not read this switch (charter §4.4 as amended 2026-12-02). On again, a
+// policy change evaluates at once.
 // The exited-row cap is hygiene and holds either way.
 //
 // E10: the supervisor's idle-row release (E10 execution document, §Design 1 "Idle exit, and idle rows"; charter §4.4 as
