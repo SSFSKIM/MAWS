@@ -37,7 +37,7 @@ describe('deliveredDeltas and slope', () => {
 
 describe('replayState: a replay is the directives this phase sent, each started, closed and as planned', () => {
   const d = (profile: string, seconds: number, startedAt: number, endedAt: number | null) => ({ profile, seconds, startedAt, endedAt });
-  const plan = (profile: string, seconds: number) => (profile === 'realistic' ? { ping: 10 * seconds, x: seconds } : { y: 2 * seconds });
+  const plan = (profile: string, seconds: number): Record<string, number> => (profile === 'realistic' ? { ping: 10 * seconds, x: seconds } : { y: 2 * seconds });
   const at = (frames: Record<string, number>, directives: ReturnType<typeof d>[], pid = 1): DiagCounts => ({ pid, frames, images: 0, toolWrites: 0, directives });
   const before = new Map([['e1', [at({ ping: 100, x: 10 }, [d('realistic', 10, 1, 9)])]]]); // an earlier replay, closed
   const sent = { e1: [{ profile: 'realistic', seconds: 6 }] };
