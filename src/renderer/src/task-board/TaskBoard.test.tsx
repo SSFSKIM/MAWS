@@ -760,6 +760,24 @@ describe('the toolbar (K19 to K21, K24, K25; W15, W16)', () => {
     expect(document.querySelector('[data-task-list-note="no-match"]')).not.toBeNull();
   });
 
+  it('a filter or the search over a tab with no task at all reads K25 with its Show all, and an unfiltered empty tab its own empty line', async () => {
+    const user = userEvent.setup();
+    const kept: BoardView = { open: { filters: { project: 'quayside', class: null, tag: null }, sort: 'board' }, closed: { filters: { project: null, class: null, tag: 'fare' }, sort: 'closed' } };
+    render(<Surface host={recordingHost()} board={snapshot([], 3, 6)} closed={snapshot([], 3, 6)} view={kept} />);
+    expect(document.querySelector('[data-task-list-note="no-match"]')!.textContent, 'the kept project’s last task gone').toBe('No task matches.Show all');
+    expect(document.querySelector('[data-task-list-note="empty"]')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(document.querySelector('[data-task-list-note="empty"]'), 'the filter cleared, the empty board says so').not.toBeNull();
+    expect(document.querySelector('[data-task-list-note="no-match"]')).toBeNull();
+    await user.type(within(toolbar()).getByRole('searchbox'), 'key');
+    expect(document.querySelector('[data-task-list-note="no-match"]'), 'the search alone').not.toBeNull();
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Closed' }));
+    expect(document.querySelector('[data-task-list-note="no-match"]')!.textContent).toBe('No task matches.Show all');
+    expect(document.querySelector('[data-task-list-note="no-closed"]')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show all' }));
+    expect(document.querySelector('[data-task-list-note="no-closed"]')).not.toBeNull();
+  });
+
   it('over a sminos older than the set’s version 6 the sort offers no "Recently updated", and a kept one reads as the board’s order (W18)', async () => {
     const user = userEvent.setup();
     const view: BoardView = { ...DEFAULT_BOARD_VIEW, open: { ...DEFAULT_BOARD_VIEW.open, sort: 'updated' } };

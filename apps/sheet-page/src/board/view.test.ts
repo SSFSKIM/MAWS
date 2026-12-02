@@ -60,6 +60,18 @@ describe('the page’s kept view (W17)', () => {
     expect(readKeptView(null), 'no storage at all').toEqual(DEFAULT_BOARD_VIEW);
   });
 
+  it('a browser whose storage itself is denied, its getter throwing, leaves the default view and the page as it was', () => {
+    const own = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => { throw new DOMException('denied', 'SecurityError'); } });
+    try {
+      expect(readKeptView()).toEqual(DEFAULT_BOARD_VIEW);
+      expect(() => keepView(CHOSEN)).not.toThrow();
+    } finally {
+      if (own) Object.defineProperty(globalThis, 'localStorage', own);
+      else delete (globalThis as { localStorage?: Storage }).localStorage;
+    }
+  });
+
   it('is gone at the person’s Unpair, with every key of the page’s prefix', () => {
     const storage = memoryStorage();
     keepView(CHOSEN, storage);
