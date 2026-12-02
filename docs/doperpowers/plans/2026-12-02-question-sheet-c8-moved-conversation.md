@@ -538,6 +538,18 @@ M1 and M2 are in doperpowers, one pull request, and end merged. M3, M4 and M5 ar
 - The MAWS live rig starts a terminal session through C6.3's `Terminals`, pairs the phone, and for ← and then `/background`: has the session ask; reads the count, the push and the item; moves it (`keys(name, 'Left')`, or the command typed); reads them again; has the agent revise the question and sees the phone's card change; answers from the phone at the printed address; and reads Y's transcript. A native device granted on X alone, and one granted on Y, each try a read and a put.
 - Times are one observation each. The rig's steps spend no model call.
 
+**What the rig does not exercise, and where it is proven instead** (the rig's review; the principle of the writer's entry 15). Each is named in the findings' "Not on the rig" and in `bg-move.test.mjs`. M1 is doperpowers `sminos/tests/test_sheet_moved.py`, M2 its `sminos/tests/mods/sheet-move.test.ts` and `sheet-delivery.test.ts`, at `7152963ba`.
+
+- H4, the release at a hop: M2's case of a read refused as unbound between a reservation and its hop.
+- H6, a real earlier module in X's process (the receipt lever stands in): M1 `Adoption.test_each_wait_holds_both_transitions_back`.
+- H7, the search cut short and a row written to X after the seam: M2's bounded-search cases.
+- H8, never to the subagent a second time: M1 `Adoption.test_an_answer_queued_for_a_running_subagent_goes_to_it_at_the_adopting_start` and `TheSeam.test_every_outcome_pending_at_the_change_is_held_for_the_main_conversation`, and M2b's suite; the rig shows the rest once recorded on M2b.
+- H16, Y in a project other than X's and an owed event of X's not written twice: M1 `TheProjection`'s three cases.
+- H17: one the conversation holds reads delivered (M2's fallback pass); a subagent's says so (the set's `fallback-asked` fixture and its vectors); no evidence or a staged call withdraws nothing (M1 `WhatIsDue`); every surface (M3).
+- H18, a startup waits for no row and a resume looks once: M2's choice cases.
+- H20, §T8's rows not on the rig: row 1 by board 940's `sheet` set (answer 14); row 5 logged (N27) with M3's reader over every record of version 3; row 6 published by M1 and not observed.
+- H22: every milestone's existing suites; the rig adds X's record unchanged under every lever.
+
 **Does not touch.** The owner's profile, home, sminos home, org or phone; any deployed hub; the rig's recorder and its existing sets other than the two named.
 
 **Proves.** Every clause the table gives to the rig or to the live run, and H21 held by `bg-move.test.mjs`.
