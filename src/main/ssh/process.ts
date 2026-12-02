@@ -64,6 +64,28 @@ export function signal(child: ChildProcess, group: boolean, sent: NodeJS.Signals
   }
 }
 
+// Every ssh process started and not yet exited, by whether it leads a process group: what `killHeldNow` ends at exit.
+const held = new Map<ChildProcess, boolean>();
+
+/** Tracks a child that leads no group (a channel, a control request) until it exits, for `killHeldNow`. */
+export function hold(child: ChildProcess, group = false): void {
+  if (child.pid === undefined || exited(child)) return;
+  held.set(child, group);
+  child.once('exit', () => held.delete(child));
+}
+
+/** SIGKILL, synchronously, to every held child, and to the whole group of each that leads one: the app's last step. */
+export function killHeldNow(): void {
+  for (const [child, group] of held) {
+    try {
+      if (group) process.kill(-child.pid!, 'SIGKILL');
+      else child.kill('SIGKILL');
+    } catch {
+      // ESRCH: gone already
+    }
+  }
+}
+
 /**
  * A group leader's group is killed the moment the leader exits, however it ends: a process ssh started (a ProxyCommand,
  * a jump's ssh) stays in the group and may ignore SIGTERM, and nothing of the run may outlive it (A33). Safe to signal
@@ -72,6 +94,7 @@ export function signal(child: ChildProcess, group: boolean, sent: NodeJS.Signals
 export function holdGroup(child: ChildProcess): void {
   const pid = child.pid;
   if (pid === undefined) return;
+  hold(child, true);
   child.once('exit', () => {
     try {
       process.kill(-pid, 'SIGKILL');

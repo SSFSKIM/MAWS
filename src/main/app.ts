@@ -123,7 +123,7 @@ import { startVoice } from './voice/register';
 import { readdirSync, readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import type { MachineState } from '@shared/ipc/schema/machines';
-import { listConfigHosts, openSshSession, SSH_PROGRAM, sshEnvironment } from './ssh';
+import { endSshNow, listConfigHosts, openSshSession, SSH_PROGRAM, sshEnvironment } from './ssh';
 import { PACKS_BASE, packSource } from './ssh-add';
 import { LINKS_FILE, openLinks } from './ssh-add/links';
 import { registerSshAddHandlers } from './ssh-add/register';
@@ -1275,6 +1275,9 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     sshAdd.dispose();
     return sshRun?.close();
   });
+  // and whatever that close had not ended when the quit's bound came: every ssh process group and askpass directory,
+  // synchronously, right before the exit (A33)
+  shutdown.last('ssh add, at once', endSshNow);
   // Board ticket 934 end
   // P5 O6 M3: the links stop at quit; no far side is ever stopped. P5 O3-D M6: this profile's machine services reach
   // another profile's app from this profile's mawsd, so main serves nothing here (O6's stand-in is gone)

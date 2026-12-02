@@ -3,11 +3,13 @@
 // and answered, a stop at any moment, and a master that goes away. The real `ssh` against real sshds is
 // session.sshd.test.ts, on macOS.
 import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openSshSession, SshTimeout, sshEnvironment } from './session';
+import { shutdownSteps } from '../lifecycle/shutdown';
+import { endSshNow, openSshSession, SshTimeout, sshEnvironment } from './session';
 import { writeFakeSsh, type FakeScenario } from './ssh.fake';
 import type { SshAsk, SshPrompt, SshTarget } from './types';
 
@@ -529,6 +531,32 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     expect(alive()).toEqual([]);
     expect(leftovers()).toEqual([]);
     await expect(session.run({ sh: 'true' })).rejects.toMatchObject({ reason: 'connection-lost' });
+  });
+});
+
+describe('the quit (A33): ended at once, whatever a slow close did', { timeout: 20_000 }, () => {
+  // Electron's `app` as the shutdown list sees it: will-quit with a preventable event, and exit()
+  function quitting(boundMs: number) {
+    const app = Object.assign(new EventEmitter(), { exited: false, exit: () => void (app.exited = true) });
+    const steps = shutdownSteps(app, boundMs);
+    const quit = () => app.emit('will-quit', { preventDefault: () => {} });
+    return { app, steps, quit };
+  }
+
+  it('a slow close preempted by the bound still leaves no ssh process and no askpass directory at the exit', async () => {
+    const { deps, leftovers, alive, entries } = rig({ evaluation: evaluation(), channels: { "sh -c 'slow'": { code: 0, stdout: 'x', holdMs: 10_000 } } });
+    const session = await openSshSession(BUILD_BOX, deps, answering(), never);
+    void session.run({ sh: 'slow' }).catch(() => undefined); // a channel under way
+    while (!entries().some((entry) => entry.command === "sh -c 'slow'")) await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(leftovers()).toHaveLength(1);
+    const { app, steps, quit } = quitting(200);
+    steps.add('ssh add', () => new Promise<void>(() => {})); // the run's close, slower than the bound
+    steps.last('ssh add, at once', endSshNow);
+    quit();
+    await expect.poll(() => app.exited, { timeout: 2_000 }).toBe(true);
+    // at the exit itself, synchronously: nothing left to wait for
+    expect(leftovers()).toEqual([]);
+    await expect.poll(() => alive(), { timeout: 1_000 }).toEqual([]);
   });
 });
 

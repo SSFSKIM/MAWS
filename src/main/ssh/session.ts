@@ -27,14 +27,14 @@
 // - Closing asks the master to exit (`-O exit`), then ends it, then removes the directory. The master's 255 after a
 //   requested exit is not a loss.
 import type { ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { channelArgs, controlArgs, masterArgs, renderRemoteCommand } from './args';
 import { startAskpassServer, writeAskpass, type AskpassQuestion } from './askpass';
 import { classifySshFailure } from './failures';
-import { closed, collect, endProcess, exited, failure, feed, gather, holdGroup, isSshFailure, OUTPUT_LIMIT } from './process';
+import { closed, collect, endProcess, exited, failure, feed, gather, hold, holdGroup, isSshFailure, killHeldNow, OUTPUT_LIMIT } from './process';
 import { classifyPrompt } from './prompts';
 import { evaluate, takesForkOption, type Evaluation } from './resolve';
 import type { SshAsk, SshDeps, SshFailure, SshPrompt, SshSession, SshTarget } from './types';
@@ -60,6 +60,20 @@ export function sshEnvironment(appEnv: NodeJS.ProcessEnv, loginEnv: NodeJS.Proce
 }
 
 const SECRET_KINDS = new Set<SshPrompt['kind']>(['password', 'passphrase', 'challenge']);
+
+// Every session's private directory (its askpass helper and socket) until its dispose removed it.
+const liveDirs = new Set<string>();
+
+/**
+ * At the app's exit, at once and synchronously: every ssh process of every session still open or opening (each master's,
+ * evaluation's and `-V`'s process group, each channel and control request) gets SIGKILL, and every private directory is
+ * removed. A quit's last step (lifecycle/shutdown.ts `last`), so no bound on a slow close can leave either behind (A33).
+ */
+export function endSshNow(): void {
+  killHeldNow();
+  for (const dir of liveDirs) rmSync(dir, { recursive: true, force: true });
+  liveDirs.clear();
+}
 
 export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshAsk, signal: AbortSignal): Promise<SshSession> {
   const { spawn } = deps;
@@ -140,7 +154,7 @@ export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshA
     if (group) {
       groups.add(child);
       holdGroup(child); // what ssh started in its group (a ProxyCommand) goes with it, however it ends
-    }
+    } else hold(child);
     return child;
   }
 
@@ -149,7 +163,10 @@ export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshA
     await Promise.all([...channels].map((child) => endProcess(child, false)));
     await Promise.all([...groups].map((child) => endProcess(child, true)));
     await server?.close();
-    if (dir !== null) await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+    if (dir !== null) {
+      await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+      liveDirs.delete(dir);
+    }
   }
 
   function markLost(failureSeen: SshFailure): void {
@@ -162,6 +179,7 @@ export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshA
     checkpoint();
     try {
       dir = await mkdtemp(join(deps.tmpDir ?? tmpdir(), 'maws-ssh-'));
+      liveDirs.add(dir);
     } catch (error) {
       throw failure('connection-lost', `the run's private directory could not be made: ${(error as Error).message}`);
     }
