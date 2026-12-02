@@ -260,9 +260,10 @@ export class TabStore {
     }
     if (this.entries.get(tabId) !== entry || entry.view !== view || view.webContents.isDestroyed() || !this.isUnseen(entry, periodMs, this.now())) return false;
     const history = view.webContents.navigationHistory;
-    const kept: KeptPage = { entries: history.getAllEntries(), index: history.getActiveIndex(), scroll };
+    const entries = history.getAllEntries();
+    const index = history.getActiveIndex();
     this.suspend(tabId);
-    entry.kept = kept;
+    if (entries[index] !== undefined) entry.kept = { entries, index, scroll }; // a page with no entry has nothing to return to
     return true;
   }
 
@@ -272,10 +273,9 @@ export class TabStore {
     const entry = this.require(tabId);
     const kept = entry.kept;
     if (entry.view || !kept) return false;
-    return this.load(tabId, kept.entries[kept.index]!.url);
+    return this.load(tabId, kept.entries[kept.index]!.url); // `suspendUnseen` keeps only an index with an entry
   }
 
-  // Whether one more tab could be loaded now: under the cap, or with an eligible tab other than `spared` to suspend for it.
   // The cap's rule (both caps' and M8's): loaded, unplaced, not loading, not downloading, idle or human-owned past takeover
   // grace, lease-free.
   private unloadable(entry: TabEntry, now: number): boolean {
@@ -299,6 +299,7 @@ export class TabStore {
     );
   }
 
+  // Whether one more tab could be loaded now: under the cap, or with an eligible tab other than `spared` to suspend for it.
   hasRoomForView(spared?: TabEntry): boolean {
     return this.loadedCount() < BROWSER_LOADED_TABS_MAX || this.capVictim(...(spared ? [spared] : [])) !== undefined;
   }

@@ -997,6 +997,17 @@ describe('TabStore: a tab suspended unseen, and its return (perf-under-load M8, 
     expect(h.store.entry(tabId)!.view).toBeNull();
   });
 
+  it('a page with no history entry (it never committed) is suspended with nothing kept, and waits for Load', async () => {
+    const h = harness();
+    const { tabId, view } = unseen(h);
+    view.webContents.navigationHistory.getAllEntries.mockReturnValue([]);
+    view.webContents.navigationHistory.getActiveIndex.mockReturnValue(-1);
+    h.tick(BROWSER_IDLE_SUSPEND_MS);
+    expect(await h.store.suspendUnseen(tabId, BROWSER_IDLE_SUSPEND_MS)).toBe(true);
+    expect(h.entry(tabId).kept).toBeNull();
+    expect(h.store.resume(tabId)).toBe(false);
+  });
+
   it('where the restore is refused, the URL loads and the offsets read before the suspension are applied once it has', async () => {
     let refuse = false;
     const made: ReturnType<typeof fakeView>[] = [];
