@@ -18,6 +18,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { invoke, value } from './support/c7-replay';
 import { closedPort, startBrowserServer } from './support/browser-server';
 import { closeScene, scratchProject, seamLines, show, type Scene } from './support/maws-tools';
+import { activateApp, expectNoSessionBar, findBar as sessionFindBar, findField as sessionFindField, focusWindowPage, listOffset, pressTranscriptKey, tintsSeen, watchTints, type TranscriptKey } from './support/find'; // UX wave U3b, landing 2 (M11)
 import { menu } from './support/menu';
 import { goToFile } from './support/go-to-file'; // UX wave U6b-3b
 import { sidebarRow } from './support/sidebar';
@@ -872,6 +873,71 @@ test('the page’s guards: a permission request denied with the line; the clipbo
     await nativeKey(s, A, 'Escape');
     await expect(findBar(panel)).toHaveCount(0);
     await expect(pageA.locator('#keys')).toHaveText('Escape');
+  });
+});
+
+// UX wave U3b, landing 2 (M11; docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, acceptance 22's
+// browser case and the Mac check of M7's Decision Log, "main's gate after a click from the composer into a guest page"):
+// a transcript key's row reaches a session pane only while the window's own page holds the keyboard (main's gate,
+// `src/main/menu.ts`). A scene's keys never reach the macOS menu, so a key is its menu item clicked with an accelerator's
+// event (`pressTranscriptKey`); the page's own ⌘F is main's, sent to the page as the system delivers a key (`nativeKey`).
+test('find, one region (acceptance 22), a page of the in-app browser: the transcript keys fired while the page holds the keyboard reach no session pane, after a click from the composer into the page too; the page’s ⌘F opens the browser’s own bar', async () => {
+  await browserScene(['U3b: find keys and a page'], async (s) => {
+    const [id] = s.ids as [AppSessionId];
+    await show(s, id);
+    const panel = await openBrowser(s);
+    const A = s.server.url('/a.html');
+    await address(panel, A);
+    const t = await tabAt(s, id, A);
+    await expectOnPane(s, t, paneIn(panel), 'panel');
+    const pageA = await pageAt(s, A);
+    const app = s.maws.app;
+    await watchTints(s.page);
+    await activateApp(app); // the group runs quiet: the app made active, so its contents can hold the keyboard
+    // the page's contents given the keyboard, as a click into it gives it, and checked as main's gate reads it
+    const pageHolds = async () => {
+      await app.evaluate(({ webContents }, url) => webContents.getAllWebContents().find((w) => w.getURL() === url)!.focus(), A);
+      await expect.poll(() => app.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL() ?? null), { message: 'the page holds the keyboard' }).toBe(A);
+    };
+    const expectNothing = async (where: string, keys: readonly TranscriptKey[]) => {
+      const offset = await listOffset(s.pane);
+      const tints = await tintsSeen(s.page);
+      for (const key of keys) await pressTranscriptKey(app, key);
+      await expectNoSessionBar(s.page, `${where}: no session pane opens its bar`);
+      expect(await listOffset(s.pane), `${where}: the transcript did not move`).toBe(offset);
+      expect(await tintsSeen(s.page), `${where}: no prompt was jumped to`).toBe(tints);
+    };
+
+    // The page holds the keyboard: none of the five reaches a session pane
+    await pageHolds();
+    await expectNothing('the page holds the keyboard', ['transcript.find', 'transcript.findNext', 'transcript.findPrevious', 'transcript.previousPrompt', 'transcript.nextPrompt']);
+
+    // ⌘F in the page is main's: the browser's own bar opens, and no session's
+    await nativeKey(s, A, 'F', ['meta']);
+    await expect(findBar(panel), 'the browser’s find bar opens').toBeVisible();
+    await expectNoSessionBar(s.page, 'the page’s ⌘F');
+    await nativeKey(s, A, 'Escape');
+    await expect(findBar(panel)).toHaveCount(0);
+
+    // From the composer, a click into the page: the window's page keeps the composer as its active element (its document
+    // cannot tell a guest holds the keyboard), and ⌥⌘↑ and ⌘G still reach no session pane
+    const message = s.pane.getByRole('textbox', { name: 'Message', exact: true });
+    await focusWindowPage(app);
+    await message.click();
+    await expect(message).toBeFocused();
+    await pageA.locator('body').click();
+    await pageHolds();
+    await expect(message, 'the window’s page still names the composer as its active element').toBeFocused();
+    await expectNothing('after a click from the composer into the page', ['transcript.previousPrompt', 'transcript.findNext']);
+
+    // The control: with the window's page holding the keyboard again, the same key opens the session pane's bar
+    await focusWindowPage(app);
+    await message.click();
+    await pressTranscriptKey(app, 'transcript.find');
+    await expect(sessionFindBar(s.pane), 'from the composer, with the window holding the keyboard, the session’s bar opens').toBeVisible();
+    await expect(sessionFindField(sessionFindBar(s.pane))).toBeFocused();
+    await sessionFindField(sessionFindBar(s.pane)).press('Escape');
+    await expect(message, 'Esc gives the keyboard back to the composer').toBeFocused();
   });
 });
 

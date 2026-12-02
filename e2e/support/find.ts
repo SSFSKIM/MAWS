@@ -176,3 +176,45 @@ export async function pickTranscriptRow(app: ElectronApplication, id: Transcript
   }, id);
   expect(fired, `the menu item ${id} exists and is enabled`).toBe(true);
 }
+
+// ---- what a key moved ----------------------------------------------------------------------------------------------------
+
+// Every row frame that takes the prompt jump's tint (`data-tint`, set for about a second) from now on, counted in the page,
+// so a scene that asserts no jump came can read zero after the tint would have gone; `tintsSeen` answers the count.
+export async function watchTints(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __findTints?: { count: number; observer: MutationObserver } };
+    w.__findTints?.observer.disconnect();
+    const state = { count: 0, observer: new MutationObserver((records) => {
+      for (const record of records) if (record.target instanceof Element && record.target.hasAttribute('data-tint')) state.count += 1;
+    }) };
+    state.observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-tint'] });
+    w.__findTints = state;
+  });
+}
+export const tintsSeen = (page: Page): Promise<number> => page.evaluate(() => (window as unknown as { __findTints?: { count: number } }).__findTints?.count ?? 0);
+
+// The pane's transcript list's offset (its scroller's scrollTop).
+export const listOffset = (pane: Locator): Promise<number> => pane.locator('[data-transcript-scroller]').first().evaluate((element) => element.scrollTop);
+
+// The active element, described (its tag, its role or name, and the region it stands in), for a focus assertion's message.
+export const activeElementOf = (page: Page): Promise<string> =>
+  page.evaluate(() => {
+    const active = document.activeElement;
+    if (active === null || active === document.body) return 'body';
+    const region = active.closest('[data-region]')?.getAttribute('data-region') ?? (active.closest('#region-panel') ? 'panel' : 'none');
+    return `${active.tagName.toLowerCase()}${active.getAttribute('aria-label') ? `[${active.getAttribute('aria-label')}]` : ''} in ${region}`;
+  });
+
+// No session pane draws a find bar, after the half second a key's row takes to reach the page and the bar's chunk to load
+// (a negative needs that wait; each scene follows its negatives with a positive case of the same path).
+export async function expectNoSessionBar(page: Page, message: string): Promise<void> {
+  await page.waitForTimeout(500);
+  await expect(page.locator('[data-region="main"] [data-transcript-find]'), message).toHaveCount(0);
+}
+
+// The app made the active one, as a person's click into its window makes it, for a launch that is not in the foreground
+// (a quiet group's): macOS gives no contents of an inactive app the keyboard, and main's gate reads which one holds it.
+export async function activateApp(app: ElectronApplication): Promise<void> {
+  await app.evaluate(({ app: electron }) => electron.focus({ steal: true }));
+}
