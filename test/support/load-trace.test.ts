@@ -1,32 +1,98 @@
 // test/support/load-trace.ts (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1's *switch* diagnostic): a
-// switch's parts from a renderer's trace, nested events counted once, other threads and processes left out.
+// switch's parts from a renderer's trace. The main thread's busy time is each event's own time (its span less its
+// children's), by the part of its name or, for a name of no part, of its nearest ancestor's; script is split into the
+// named phases by the sampled stacks; other threads and processes are left out; an incomplete set of switches is refused.
 import { describe, expect, test } from 'vitest';
-import { switchParts, type TraceEvent } from './load-trace';
+import { switchParts, switchSpans, type TraceEvent } from './load-trace';
 
 const X = (name: string, ts: number, dur: number, tid = 1, pid = 7): TraceEvent => ({ name, ph: 'X', ts, dur, pid, tid });
+const META: TraceEvent[] = [
+  { name: 'thread_name', ph: 'M', ts: 0, pid: 7, tid: 1, args: { name: 'CrRendererMain' } },
+  { name: 'thread_name', ph: 'M', ts: 0, pid: 7, tid: 2, args: { name: 'Compositor' } },
+];
 
-describe('switchParts', () => {
+describe('switchParts: the main thread’s own time by part', () => {
   const events: TraceEvent[] = [
-    { name: 'thread_name', ph: 'M', ts: 0, pid: 7, tid: 1, args: { name: 'CrRendererMain' } },
-    { name: 'thread_name', ph: 'M', ts: 0, pid: 7, tid: 2, args: { name: 'Compositor' } },
-    X('EventDispatch', 1_000, 3_000), // the click: script
-    X('FunctionCall', 1_500, 1_000), // nested in it: not counted again
+    ...META,
+    X('RunTask', 1_000, 4_000), // a task wrapper: of no part itself
+    X('EventDispatch', 1_000, 3_000), // the click, inside it: script
+    X('FunctionCall', 1_500, 1_000), // nested in the click: counted once, as script
+    X('RunTask', 10_000, 9_000),
     X('FunctionCall', 10_000, 5_000), // the answer handled
     X('UpdateLayoutTree', 15_000, 1_000),
     X('Layout', 16_000, 2_000),
     X('Paint', 18_000, 500),
-    X('GPUTask', 18_500, 500), // of no part
+    X('GPUTask', 18_500, 500), // of no part, under a task of no part: other
     X('FunctionCall', 10_000, 9_000, 2), // another thread
     X('FunctionCall', 10_000, 9_000, 1, 8), // another process
     X('FunctionCall', 30_000, 1_000), // after the switch
   ];
-  test('script, layout, paint, other and the wait inside each switch', () => {
-    expect(switchParts(events, [{ from: 1_000, to: 20_000 }], 7)).toEqual([{ totalMs: 19, scriptMs: 8, layoutMs: 3, paintMs: 0.5, otherMs: 0.5, waitMs: 7 }]);
+
+  test('each event’s own time once; a wrapper’s own time is other; the idle rest is the wait', () => {
+    expect(switchParts(events, [{ from: 1_000, to: 20_000 }], 7)).toEqual([
+      expect.objectContaining({ totalMs: 19, scriptMs: 8, layoutMs: 3, paintMs: 0.5, otherMs: 1.5, waitMs: 6 }),
+    ]);
   });
-  test('an event across the switch’s edge counts for its part inside', () => {
-    expect(switchParts(events, [{ from: 12_000, to: 17_000 }], 7)[0]).toEqual({ totalMs: 5, scriptMs: 3, layoutMs: 2, paintMs: 0, otherMs: 0, waitMs: 0 });
+
+  test('an event across the switch’s edge counts for its own time inside', () => {
+    expect(switchParts(events, [{ from: 12_000, to: 17_000 }], 7)[0]).toEqual(expect.objectContaining({ totalMs: 5, scriptMs: 3, layoutMs: 2, paintMs: 0, otherMs: 0, waitMs: 0 }));
   });
+
   test('a trace without the renderer’s main thread is refused', () => {
     expect(() => switchParts(events, [{ from: 0, to: 1 }], 9)).toThrow(/no main thread for renderer 9/);
+  });
+});
+
+describe('switchParts: script split by the sampled stacks', () => {
+  // the profiler's own events: a Profile with its start, then chunks of nodes (each with its parent) and samples with
+  // their time deltas, all on the profiled thread
+  const node = (id: number, functionName: string, parent?: number) => ({ id, callFrame: { functionName, url: '' }, ...(parent === undefined ? {} : { parent }) });
+  const events: TraceEvent[] = [
+    ...META,
+    X('FunctionCall', 1_000, 10_000),
+    { name: 'Profile', ph: 'P', ts: 0, pid: 7, tid: 1, id: '0x1', args: { data: { startTime: 1_000 } } },
+    {
+      name: 'ProfileChunk',
+      ph: 'P',
+      ts: 0,
+      pid: 7,
+      tid: 1,
+      id: '0x1',
+      args: {
+        data: {
+          cpuProfile: {
+            nodes: [node(1, '(root)'), node(2, 'invokeCommand', 1), node(3, 'validateCommandOutput', 2), node(4, '_parse', 3), node(5, 'applyEvents', 1), node(6, 'ComposerBody', 1), node(7, 'measureRows', 6), node(8, 'executeFetch', 1), node(9, 'somethingElse', 1)],
+            samples: [4, 4, 5, 6, 7, 8, 9, 9],
+          },
+          timeDeltas: [0, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000],
+        },
+      },
+    },
+    // a second chunk of the same profile carries on its clock and its nodes
+    { name: 'ProfileChunk', ph: 'P', ts: 0, pid: 7, tid: 1, id: '0x1', args: { data: { cpuProfile: { nodes: [node(10, 'foldMoments', 1)], samples: [10] }, timeDeltas: [1_000] } } },
+    // another thread's profile is not the renderer's
+    { name: 'Profile', ph: 'P', ts: 0, pid: 7, tid: 2, id: '0x2', args: { data: { startTime: 1_000 } } },
+    { name: 'ProfileChunk', ph: 'P', ts: 0, pid: 7, tid: 2, id: '0x2', args: { data: { cpuProfile: { nodes: [node(1, '(root)'), node(2, 'applyEvents', 1)], samples: [2, 2, 2] }, timeDeltas: [0, 1_000, 1_000] } } },
+  ];
+
+  test('each sample’s time to its innermost named phase: validation and copy, reduce and derive, the composer, measurement, query', () => {
+    const [parts] = switchParts(events, [{ from: 1_000, to: 11_000 }], 7);
+    // samples at 1 and 2 ms validation (the zod frame under it), 3 reduce, 4 the composer, 5 its measure (innermost:
+    // measurement), 6 query, 7 and 8 nothing named, 9 reduce (the second chunk); each sample runs to the next, the last (2 ms)
+    // to the switch's end
+    expect(parts).toEqual(expect.objectContaining({ scriptMs: 9, validationMs: 2, reduceMs: 3, composerMs: 1, queryMs: 1, scriptRestMs: 2 }));
+    expect(parts!.layoutMs).toBe(1); // measurement in script is measurement and layout's
+  });
+});
+
+describe('switchSpans: the switches the page marked', () => {
+  const mark = (name: string, ts: number, pid = 7): TraceEvent => ({ name, ph: 'R', ts, pid, tid: 1 });
+  test('each from mark with the to mark after it, exactly the number asked for', () => {
+    const marks = [mark('load-switch-from', 10), mark('load-switch-to', 20), mark('load-switch-from', 30), mark('load-switch-to', 45), mark('load-switch-from', 50, 8)];
+    expect(switchSpans(marks, 7, 2)).toEqual([{ from: 10, to: 20 }, { from: 30, to: 45 }]);
+  });
+  test('a set short of the number asked for, or with a switch that never painted, is refused', () => {
+    expect(() => switchSpans([mark('load-switch-from', 10), mark('load-switch-to', 20)], 7, 2)).toThrow(/1 complete switches of 2/);
+    expect(() => switchSpans([mark('load-switch-from', 10), mark('load-switch-from', 30), mark('load-switch-to', 45)], 7, 2)).toThrow(/1 complete switches of 2/);
   });
 });
