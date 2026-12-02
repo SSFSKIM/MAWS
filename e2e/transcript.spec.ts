@@ -18,7 +18,7 @@ import { expect, test as base, type Locator, type Page } from '@playwright/test'
 import type { HarnessApi, HarnessMetrics, HarnessQuestion } from '../src/renderer/src/harness/api';
 import { thinkingTier } from '../src/renderer/src/transcript/model/copy'; // decision 17: the tiers' words live in the copy only
 import { FOLDS_SHAPE, foldsFileOf } from '../src/shared/owner/folds'; // UX wave U2b (M6): the labelled variant's folds file
-import { synthesise } from '../test/support/synth-transcript'; // the harness's `synthetic/<turns>` seed, for the folds file's runs
+import { BIG_ANSWER_CHARS, BIG_TURN_CALLS, bigUnitAt, synthesise } from '../test/support/synth-transcript'; // the harness's `synthetic/<turns>` seed, for the folds file's runs and find's measured scenes
 import { addressed } from './support/address';
 import { answerLines } from './support/answer-lines'; // board ticket 815
 import { withNativeClipboard } from './support/clipboard';
@@ -30,6 +30,7 @@ import { rowOf } from './support/request-keys';
 import { sidebarRow } from './support/sidebar';
 import { openSurface, unfoldSessionCard } from './support/shell';
 import { FINISHED_TURN_LINE } from './support/turn-line';
+import { expectCurrentInView, expectFindAt, expectFindCount, findBar, findField, markedTexts, type CurrentMatch, type TranscriptKey } from './support/find'; // UX wave U3b, landing 2 (M11)
 import { addSurfaceSeedEchoes, ownerMarkedText, r3Output, r3Question, recordedSurfaceJournal, recordedSurfaceSessionId, sittingSeed, transcriptSeed } from '../test/support/r3-surface';
 
 const test = base.extend<{ harness: MawsLaunch }>({
@@ -2405,6 +2406,347 @@ test('the last answer before the owner’s next prompt offers Copy, Fork from he
   expect(harness.consoleErrors()).toEqual([]);
 });
 
+// ---- UX wave U3b, landing 2 (M11): find and the prompt keys over the harness -------------------------------------------
+// docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, acceptance 16, 17, 18, 23 and 24, their halves in
+// the transcript (the composer's are in the product's scenes). A scene's keys never reach the macOS menu, so the five
+// transcript keys run through `__maws_harness.key`, which runs the app's own handler table (PANE_KEYS) on the harness's
+// one transcript, opted into the keys as a session pane's; the find field's Enter, ⇧Enter and Esc and the arrows are real
+// presses. `events/find-clips` (test/fixtures/transcript/events/find-clips.events.jsonl, invented) holds one phrase per
+// clipping case, each in no other drawn text, so a query's count is known: turn 2 a finished turn's commentary ("amber
+// lantern") and a run's call line ("copper flume"), "marker stone" four times over turns 2 and 3, "게이지" twice; turn 3 a
+// thirty-line bubble ("violet orchard" on line 26, past its nineteen-line fold); turn 4 a command's output ("cobalt
+// ridge" on line 5, below its two-line clamp); turn 5 a message's body ("silver heron"), a notice's detail ("granite
+// ledger") and a one-line message a narrow column cuts ("plum meridian" at its end); "pewter" in the bubble, the output
+// and the message's body; turn 6 a table twelve columns wide and forty rows tall ("teal compass" in row 2's last column,
+// "rust beacon" in row 36); turn 7 a seventy-line code block ("saffron kite" ending a long line 30, "ivory spindle" on
+// line 60); turn 8 a forty-line pasted block ("jade turbine" on its line 32); turn 9 a call whose line a narrow column
+// cuts ("hazel quarry" at its end); turn 10 eighty paragraphs, then a fence ("obsidian gate") far below its row's top.
+// Turn 1 holds "quillwork" on five grounds, for the highlights' paint scene.
+
+const harnessKey = (page: Page, id: TranscriptKey) => page.evaluate((key) => (window as unknown as HarnessWindow).__maws_harness.key(key), id);
+const FIND_CLIPS = 'events/find-clips';
+
+// The list at its top, settled: a new query's current match is then its first (decision 30)
+async function listToTop(page: Page) {
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('[data-transcript-scroller]')!.scrollTop = 0;
+  });
+  await settle(page, 300);
+}
+// ⌘F, as its handler runs it: the bar opens with the caret in its field
+async function openFind(page: Page): Promise<Locator> {
+  await harnessKey(page, 'transcript.find');
+  const bar = findBar(page);
+  await expect(bar, 'the find bar opens').toBeVisible();
+  await expect(findField(bar), 'the caret is in its field').toBeFocused();
+  return bar;
+}
+// A query whose one match is a clipping case: counted 1 / 1, then brought into view through everything that clips it
+async function findOne(page: Page, bar: Locator, query: string, what: string): Promise<CurrentMatch> {
+  await findField(bar).fill(query);
+  await expectFindAt(bar, 1, 1);
+  return expectCurrentInView(page, query, `${what}: "${query}" lies inside every clipping ancestor and the list's band under the bar`);
+}
+// The count's total, whichever match is current
+async function expectFindTotal(bar: Locator, total: number) {
+  await expect(bar.getByRole('status').locator('[aria-hidden="true"]')).toHaveText(new RegExp(`^\\d+ / ${total}$`));
+  await expect(bar.getByRole('status').locator('.sr-only')).toHaveText(new RegExp(`^\\d+ of ${total} results$`));
+}
+const frameOf = (page: Page, kind: string, text: string) => page.locator(`.transcript-row[data-kind="${kind}"]`).filter({ hasText: text });
+const blurAll = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+test('find: ⌘F opens the bar with the caret in its field from the transcript; two letters count and mark nothing, a third counts and marks; no match reads 0; one Hangul character searches', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page); // no blockHumanInput: keys are pressed
+  await loadAll(page, FIND_CLIPS);
+  await listToTop(page);
+
+  // From the page itself (a click on the transcript's bare area leaves the focus on the body: M7's key check)
+  await blurAll(page);
+  let bar = await openFind(page);
+  await findField(bar).press('Escape');
+  await expect(bar).toHaveCount(0);
+  // And from a row that holds the focus
+  const prompt = frameOf(page, 'user', 'Check the quillwork ledger.');
+  await prompt.focus();
+  bar = await openFind(page);
+  const field = findField(bar);
+
+  await field.press('p');
+  await field.press('e');
+  await page.waitForTimeout(600); // past the 250 ms quiet: still nothing
+  await expectFindCount(bar, '', '');
+  expect(await markedTexts(page, 'transcript-find'), 'two Latin letters mark nothing').toEqual([]);
+  expect(await markedTexts(page, 'transcript-find-current')).toEqual([]);
+  await field.press('w');
+  await expectFindAt(bar, 1, 3); // "pewter" in the bubble, the command's output and the message's body
+  await expect.poll(() => markedTexts(page, 'transcript-find-current'), { message: 'the current match is marked' }).toEqual(['pew']);
+  await expect(field, 'typing keeps the keyboard in the field').toBeFocused();
+
+  await field.fill('xylophone');
+  await expectFindAt(bar, 0, 0);
+  await expect.poll(() => markedTexts(page, 'transcript-find'), { message: 'no match marks nothing' }).toEqual([]);
+
+  await field.fill('게'); // one Hangul character is a query (decision 27's minimum)
+  await expectFindTotal(bar, 2);
+  await expect.poll(() => markedTexts(page, 'transcript-find-current')).toEqual(['게']);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find: Enter and ⌘G step on, ⇧Enter and ⇧⌘G back, the count follows and wraps, the field keeps the keyboard; Esc gives the focus back; ⌘G on a closed bar steps on from the match it left', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, FIND_CLIPS);
+  await listToTop(page);
+  const row = frameOf(page, 'user', 'Check the quillwork ledger.');
+  await row.focus();
+  const bar = await openFind(page);
+  const field = findField(bar);
+  await field.fill('marker stone'); // four: turn 2's prompt, twice in its answer, turn 3's bubble
+  await expectFindAt(bar, 1, 4);
+  const steps: [string, () => Promise<unknown>, number][] = [
+    ['Enter', () => field.press('Enter'), 2],
+    ['⌘G', () => harnessKey(page, 'transcript.findNext'), 3],
+    ['Enter', () => field.press('Enter'), 4],
+    ['Enter past the last (wraps)', () => field.press('Enter'), 1],
+    ['⇧Enter before the first (wraps)', () => field.press('Shift+Enter'), 4],
+    ['⇧⌘G', () => harnessKey(page, 'transcript.findPrevious'), 3],
+  ];
+  for (const [name, step, at] of steps) {
+    await step();
+    await expectFindAt(bar, at, 4);
+    await expectCurrentInView(page, 'marker stone', `after ${name}, match ${at}`);
+    await expect(field, `after ${name} the field keeps the keyboard`).toBeFocused();
+  }
+
+  await field.press('Escape');
+  await expect(bar, 'Esc closes the bar').toHaveCount(0);
+  await expect(row, 'Esc gives the focus back to the row that had it before ⌘F').toBeFocused();
+
+  await harnessKey(page, 'transcript.findNext');
+  await expect(findBar(page), '⌘G with the bar closed opens it').toBeVisible();
+  await expect(findField(findBar(page))).toHaveValue('marker stone');
+  await expectFindAt(findBar(page), 4, 4); // on from the third, the one the bar was closed on
+  await expectCurrentInView(page, 'marker stone', '⌘G on a closed bar');
+  await expect(row, '⌘G leaves the keyboard where it was').toBeFocused();
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find: a match is brought into view through what folds it: a finished turn, a closed run, a message’s body, a notice’s detail, a bubble past its fold, a command past its clamp, a pasted block', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, FIND_CLIPS);
+  await listToTop(page);
+  const bar = await openFind(page);
+
+  await findOne(page, bar, 'amber lantern', 'a finished turn’s commentary (the turn opens)');
+  await findOne(page, bar, 'copper flume', 'a call’s line in a closed run (the run opens)');
+  await expect(page.locator('[data-row-id="group:cell:toolu_find_flume"] .transcript-run-line'), 'the run is open').toHaveAttribute('aria-expanded', 'true');
+  await findOne(page, bar, 'silver heron', 'a message’s body (its line opens)');
+  await expect(frameOf(page, 'agent_message', 'Survey note from the field team').locator('.transcript-line-words')).toHaveAttribute('aria-expanded', 'true');
+  await findOne(page, bar, 'granite ledger', 'a notice’s detail (its line opens)');
+  await expect(frameOf(page, 'notice', 'Background sweep finished').locator('.transcript-line-words')).toHaveAttribute('aria-expanded', 'true');
+  await findOne(page, bar, 'violet orchard', 'a bubble past its nineteen-line fold (the bubble opens)');
+  await expect(frameOf(page, 'user', 'violet orchard').getByRole('button', { name: 'Show less' })).toBeVisible();
+  await findOne(page, bar, 'cobalt ridge', 'a command’s output below its two-line clamp (the line opens)');
+  await expect(frameOf(page, 'local_command', 'Notes for this session').locator('.transcript-command-output')).toHaveAttribute('data-open', '');
+  await findOne(page, bar, 'jade turbine', 'a pasted block’s line 32 (its chip opens, its own scroller moves)');
+  const pasted = frameOf(page, 'user', 'Here is the hall log').locator('.transcript-pasted-text');
+  await expect(pasted).toBeVisible();
+  expect(await pasted.evaluate((pre) => pre.scrollTop), 'the pasted block scrolled down to its line').toBeGreaterThan(0);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find: a match is brought into view inside a table’s and a code block’s own scrollers, clear of the code block’s copy control, and in a block not yet rendered far down its row', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, FIND_CLIPS);
+  await listToTop(page);
+  const bar = await openFind(page);
+  const tableScroller = frameOf(page, 'assistant_text', 'The readings by site').locator('[data-streamdown="table-wrapper"] > :last-child');
+  const codeBlock = (text: string) => page.locator('[data-streamdown="code-block"]').filter({ hasText: text });
+
+  await findOne(page, bar, 'teal compass', 'a wide table’s far right column (the table’s scroller moves sideways)');
+  expect(await tableScroller.evaluate((element) => element.scrollLeft), 'the table scrolled sideways').toBeGreaterThan(0);
+  await findOne(page, bar, 'rust beacon', 'a row below the table’s 320 px bound (its scroller moves down)');
+  expect(await tableScroller.evaluate((element) => element.scrollTop), 'the table scrolled down').toBeGreaterThan(0);
+  await findOne(page, bar, 'ivory spindle', 'line 60 of a code block below its 480 px viewport (the block’s scroller moves)');
+  expect(await codeBlock('ivory spindle').evaluate((block) => [block, ...Array.from(block.querySelectorAll('*'))].some((element) => element.scrollTop > 0)), 'the code block’s own viewport scrolled').toBe(true);
+  await findOne(page, bar, 'saffron kite', 'the end of a long wrapped line, where the sticky copy control can stand (R8)');
+  await findOne(page, bar, 'obsidian gate', 'a code block eighty paragraphs down its row (content-visibility: auto until reached)');
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find: in a narrow column, a call’s cut line is drawn whole for its match, and a cut message line is counted once, in its opened body', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, FIND_CLIPS);
+  await paneWidth(page, 420);
+  await listToTop(page);
+  const bar = await openFind(page);
+
+  await findOne(page, bar, 'hazel quarry', 'the end of a call’s line the column cuts');
+  const label = page.locator('[data-row-id="group:cell:toolu_find_drift"] .transcript-cell-label').filter({ hasText: 'hazel quarry' });
+  await expect(label, 'the label holding the current match is drawn whole').toHaveAttribute('data-whole', '');
+
+  const line = frameOf(page, 'agent_message', 'A long note from the survey crew').locator('.transcript-line-words');
+  await findOne(page, bar, 'plum meridian', 'the end of a message whose line the column cuts'); // 1 / 1: the line's own words are not counted
+  await expect(line, 'the message opened').toHaveAttribute('aria-expanded', 'true');
+  expect(await page.evaluate(() => {
+    const range = [...((CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get('transcript-find-current') ?? [])][0];
+    return range?.startContainer.parentElement?.closest('.transcript-line-text') === null;
+  }), 'the current match is marked in the opened body, not in the cut line').toBe(true);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find: stepping on closes what the step before opened, leaves open what the reader toggled meanwhile, and Esc leaves the last open', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, FIND_CLIPS);
+  await listToTop(page);
+  const bar = await openFind(page);
+  const field = findField(bar);
+  const bubble = frameOf(page, 'user', 'violet orchard');
+  const output = frameOf(page, 'local_command', 'Notes for this session').locator('.transcript-command-output');
+  const message = frameOf(page, 'agent_message', 'Survey note from the field team').locator('.transcript-line-words');
+
+  await field.fill('pewter'); // in the bubble (line 24), the command's output (line 6), the message's body
+  await expectFindAt(bar, 1, 3);
+  await expectCurrentInView(page, 'pewter', 'the first, past the bubble’s fold');
+  await expect(bubble.getByRole('button', { name: 'Show less' }), 'find opened the bubble').toBeVisible();
+  // the reader folds the bubble and opens it again: it is theirs now
+  await bubble.getByRole('button', { name: 'Show less' }).click();
+  await bubble.getByRole('button', { name: 'Show more' }).click();
+  await field.focus();
+
+  await field.press('Enter');
+  await expectFindAt(bar, 2, 3);
+  await expectCurrentInView(page, 'pewter', 'the second, below the command’s clamp');
+  await expect(output, 'find opened the command’s output').toHaveAttribute('data-open', '');
+  await expect(bubble.getByRole('button', { name: 'Show less' }), 'the bubble the reader toggled stays open').toBeVisible();
+
+  await field.press('Enter');
+  await expectFindAt(bar, 3, 3);
+  await expectCurrentInView(page, 'pewter', 'the third, in the message’s body');
+  await expect(message, 'find opened the message').toHaveAttribute('aria-expanded', 'true');
+  await expect(output, 'the step on closed the output find had opened').not.toHaveAttribute('data-open', '');
+
+  await field.press('Escape');
+  await expect(bar).toHaveCount(0);
+  await expect(message, 'after Esc the last one stays open').toHaveAttribute('aria-expanded', 'true');
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// ---- the prompt keys (acceptance 23 and 24): over sixty synthetic turns, each prompt's row `user:u<n>`
+
+const PROMPTS = 'synthetic/60';
+const promptRow = (page: Page, n: number) => page.locator(`[data-row-id="user:u${n}"] .transcript-row`);
+// Where a row's frame stands under the list's top edge, in px
+const underTop = (row: Locator) =>
+  row.evaluate((frame) => frame.getBoundingClientRect().top - frame.closest('[data-transcript-scroller]')!.getBoundingClientRect().top);
+// The first prompt after the first row in view, as the list's offset gives it (decision 24's start with no place kept)
+const promptAfterView = (page: Page) =>
+  page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    const top = scroller.getBoundingClientRect().top;
+    const items = Array.from(scroller.querySelectorAll<HTMLElement>('[data-index]')).sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
+    const first = items.findIndex((item) => item.getBoundingClientRect().bottom > top + 0.5);
+    return items.slice(first + 1).find((item) => item.querySelector('.transcript-row[data-kind="user"][data-message]') !== null)?.getAttribute('data-row-id') ?? null;
+  });
+const reducedMotion = (page: Page) => page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+// A prompt the chord brought to the top: 20 px under the list's top, tinted (its bubble's fade), and holding the keyboard
+async function expectLanded(page: Page, n: number, message: string) {
+  const row = promptRow(page, n);
+  if (!(await reducedMotion(page))) {
+    // the tint comes off with its 1.2 s fade, so it is read first
+    await expect(row, `${message}: its bubble is tinted`).toHaveAttribute('data-tint', '');
+    expect(await row.locator('.transcript-user-bubble').evaluate((bubble) => getComputedStyle(bubble).animationName), `${message}: the tint fades`).toBe('transcript-prompt-tint');
+  }
+  await expect.poll(async () => Math.abs((await underTop(row)) - 20), { message: `${message}: prompt ${n} lands 20 px under the pane's top (within a pixel)` }).toBeLessThanOrEqual(1);
+  await expect(row, `${message}: pressed in the transcript, the prompt takes the keyboard`).toBeFocused();
+}
+
+test('prompt keys: ⌥⌘↑ brings the previous prompt to 20 px under the top and tints it, one prompt at a time; ⌥⌘↓ walks down and past the last to the end; ⌥⌘↑ at the first goes to the top; after a wheel the next press starts from the first row in view', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, PROMPTS);
+  await page.evaluate((n) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(n), 30);
+  await settle(page, 300);
+  await blurAll(page); // a click on the bare area leaves the focus on the page itself
+
+  await harnessKey(page, 'transcript.previousPrompt');
+  await expectLanded(page, 29, '⌥⌘↑ from turn 30 at the top');
+  await harnessKey(page, 'transcript.previousPrompt');
+  await expectLanded(page, 28, '⌥⌘↑ again');
+  await harnessKey(page, 'transcript.previousPrompt');
+  await expectLanded(page, 27, '⌥⌘↑ a third time');
+  await harnessKey(page, 'transcript.nextPrompt');
+  await expectLanded(page, 28, '⌥⌘↓ from the prompt last jumped to');
+
+  // a wheel moves the list: the next press starts from the first row in view, not from the prompt last jumped to
+  await page.locator('[data-transcript-scroller]').hover();
+  await page.mouse.wheel(0, 1500);
+  await settle(page, 300);
+  const expected = await promptAfterView(page);
+  expect(expected, 'a prompt follows the first row in view').not.toBeNull();
+  await harnessKey(page, 'transcript.nextPrompt');
+  await expectLanded(page, Number(expected!.replace('user:u', '')), '⌥⌘↓ after a wheel');
+
+  // the last prompts: near the end a prompt lands as high as the list's end lets it; past the last, the list's end
+  await page.evaluate((n) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(n), 60);
+  await settle(page, 300);
+  await harnessKey(page, 'transcript.nextPrompt');
+  await harnessKey(page, 'transcript.nextPrompt');
+  await expect.poll(() => distanceFromEnd(page), { message: '⌥⌘↓ past the last prompt goes to the list’s end' }).toBeLessThanOrEqual(2);
+
+  // the first prompt: from turn 2 at the top, ⌥⌘↑ goes to the first prompt, then to the top of what is loaded
+  await page.evaluate((n) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(n), 2);
+  await settle(page, 300);
+  await harnessKey(page, 'transcript.previousPrompt');
+  await expect(promptRow(page, 1), '⌥⌘↑ from turn 2 reaches the first prompt').toBeFocused();
+  await harnessKey(page, 'transcript.previousPrompt');
+  await expect.poll(() => scrollerTop(page), { message: '⌥⌘↑ at the first loaded prompt goes to the top of what is loaded' }).toBe(0);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('prompt keys: after a chord in the transcript ↓ and ↑ move between messages; after a click on a message they scroll as before; with nothing focused they move no message', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, PROMPTS);
+  await page.evaluate((n) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(n), 30);
+  await settle(page, 300);
+  await blurAll(page);
+  const turn29 = await turnIdOf(page, 29);
+
+  await harnessKey(page, 'transcript.previousPrompt');
+  await expectLanded(page, 29, 'the chord');
+  await page.keyboard.press('ArrowDown');
+  const answer = page.locator(`.transcript-row[data-kind="assistant_text"][data-message][data-turn-id="${turn29}"]`).last();
+  await expect(answer, '↓ moves the focus to the next message, the prompt’s answer').toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(promptRow(page, 29), '↑ moves it back to the prompt').toBeFocused();
+
+  // a message focused by the pointer: the arrows are the list's own scroll keys, as today
+  const clicked = promptRow(page, 28);
+  await mounted(page, clicked);
+  await clicked.locator('.transcript-user-bubble').click();
+  await expect(clicked).toBeFocused();
+  const before = await scrollerTop(page);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await settle(page, 300);
+  await expect(clicked, 'after a click ↓ moves no message').toBeFocused();
+  expect(await scrollerTop(page), 'after a click ↓ scrolls the list as before').toBeGreaterThan(before);
+
+  // nothing focused: the arrows move no message
+  await blurAll(page);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowUp');
+  expect(await page.evaluate(() => document.activeElement === document.body), 'with nothing focused the arrows focus no message').toBe(true);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
 // The streaming caret sits after the last word of the answer, inside its paragraph, not on a line of its own below it.
 test('the streaming caret follows the last word of a one-paragraph answer', async ({ harness }) => {
   const { page } = harness;
@@ -3503,4 +3845,434 @@ test('zoom: at 110 % and 80 % a streaming transcript keeps following while a key
     }
     await zoomTo(s.maws.app, page, 1);
   });
+});
+
+// ---- UX wave U3b, landing 2 (M11): the find bar's own look, and find's measured cost ----------------------------------
+// docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decisions 29, 31 and 32, acceptance 26, Proof 10,
+// 11 and 14. The harness's transcript opts into the transcript keys as a session pane's does, and `key` runs a key's row on
+// it as the app's handler would (a scene's keys never reach the menu). The bar's box, its field's one width, its place
+// under the pager's line, the room it keeps over the list's first row and the two highlights' paint are read once here on
+// a Mac. The five measured scenes (`-g "find, measured"`) read the page's longest task while find works, against the
+// budgets of decision 29, asserted only under MAWS_TRANSCRIPT_PERF=1; without it they assert that the count is right, and
+// each reports the time from the key to the first count (the whole first pass, its chunk's load and the field's 250 ms
+// of quiet included) without asserting it.
+
+const deriveTurn = (page: Page, n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.deriveTurn(turn), n);
+const findBarIn = (page: Page) => page.locator('[data-transcript-find]');
+const findFieldIn = (page: Page) => findBarIn(page).getByRole('textbox', { name: 'Find in session…' });
+// The count as drawn: its numbers, or "Searching…" and '' where the drawn and the spoken text are one
+const drawnCount = (page: Page) => page.evaluate(() => {
+  const status = document.querySelector('[data-transcript-find] [role="status"]');
+  return (status?.querySelector('[aria-hidden="true"]') ?? status)?.textContent ?? null;
+});
+
+// Occurrences of `phrase` (case folded) in the session's top-level text blocks as the harness releases them at load: the
+// synthetic session's last answer streams after the load, and a block still streaming is not counted.
+function releasedTextCount(options: Parameters<typeof synthesise>[0], phrase: string): number {
+  const texts = synthesise(options).flatMap((event) => (event.kind === 'assistant.block.complete' && event.agentId === null && event.block.type === 'text' ? [String((event.block as { text?: unknown }).text).toLowerCase()] : []));
+  return texts.slice(0, -1).reduce((sum, text) => sum + text.split(phrase.toLowerCase()).length - 1, 0);
+}
+
+// The page's longest task from now until the count first shows a number: a message channel pings itself and each gap
+// between two pings bounds the task (and rendering step) that ran between them; only gaps that began before the count was
+// drawn are read, so the jump to the first match that follows the count (a scroll that mounts rows) is not find's pass.
+// `openToCount` is from `start`'s call to the count.
+async function startTaskWatch(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __findWatch?: { gaps: number[]; startedAt: number; countAt: number | null; stop(): void } };
+    w.__findWatch?.stop();
+    const channel = new MessageChannel();
+    let running = true;
+    let last = performance.now();
+    const watch = { gaps: [] as number[], startedAt: last, countAt: null as number | null, stop: () => {
+      running = false;
+      observer.disconnect();
+    } };
+    channel.port1.onmessage = () => {
+      const now = performance.now();
+      if (now - last >= 2) watch.gaps.push(last, now - last); // start, length
+      last = now;
+      if (running) channel.port2.postMessage(0);
+    };
+    const observer = new MutationObserver(() => {
+      if (watch.countAt !== null) return;
+      const status = document.querySelector('[data-transcript-find] [role="status"]');
+      const text = (status?.querySelector('[aria-hidden="true"]') ?? status)?.textContent ?? '';
+      if (/^(\d+ \/ \d+|0)$/.test(text)) watch.countAt = performance.now();
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    channel.port2.postMessage(0);
+    w.__findWatch = watch;
+  });
+}
+async function stopTaskWatch(page: Page, untilCount: boolean): Promise<{ longestMs: number; framesOver: number[]; openToCountMs: number | null }> {
+  return page.evaluate((until) => {
+    const w = window as unknown as { __findWatch?: { gaps: number[]; startedAt: number; countAt: number | null; stop(): void } };
+    const watch = w.__findWatch;
+    if (!watch) throw new Error('no task watch runs');
+    watch.stop();
+    delete w.__findWatch;
+    const edge = until && watch.countAt !== null ? watch.countAt : Number.POSITIVE_INFINITY;
+    let longest = 0;
+    const over: number[] = [];
+    for (let i = 0; i < watch.gaps.length; i += 2) {
+      if (watch.gaps[i] >= edge) break;
+      const gap = watch.gaps[i + 1];
+      longest = Math.max(longest, gap);
+      if (gap >= 16) over.push(Math.round(gap * 10) / 10);
+    }
+    return { longestMs: Math.round(longest * 10) / 10, framesOver: over, openToCountMs: watch.countAt === null ? null : Math.round(watch.countAt - watch.startedAt) };
+  }, untilCount);
+}
+
+// The bar opened by its key, a query typed, and the count awaited: the measured window is the key's press to the count.
+async function openAndCount(page: Page, query: string, total: number): Promise<{ longestMs: number; framesOver: number[]; openToCountMs: number | null }> {
+  await startTaskWatch(page);
+  await harnessKey(page, 'transcript.find');
+  await expect(findFieldIn(page)).toBeFocused();
+  await findFieldIn(page).fill(query);
+  await expect.poll(() => drawnCount(page), { message: `the count reaches ${total} for “${query}”`, timeout: 60_000 }).toMatch(total === 0 ? /^0$/ : new RegExp(`^\\d+ / ${total}$`));
+  return stopTaskWatch(page, true);
+}
+
+function reportMeasured(name: string, report: Record<string, unknown>): void {
+  console.log(`${name}: ${JSON.stringify(report)}`);
+  test.info().annotations.push({ type: name, description: JSON.stringify(report) });
+}
+
+const FRAME_BUDGET_MS = 16; // decision 29: one frame
+const LONG_TASK_BUDGET_MS = 50; // decision 29: the line a browser calls a long task
+const FRAME_PHRASE = 'The frame budget, per interval'; // synthesise's every fifteenth answer, in no other text (no sentence holds a comma)
+const BATCH_PHRASE = 'How a batch reaches the list'; // its every twenty-fifth
+const SYNTH_500 = { turns: 500, seed: 1, streamLast: true } as const;
+
+test('find, measured: the first open of the bar on 500 turns, its first pass within one long task', async ({ harness }) => {
+  test.setTimeout(180_000);
+  const { page } = harness;
+  await harnessReady(page);
+  await load(page, 'synthetic/500');
+  await settle(page);
+  const total = releasedTextCount(SYNTH_500, FRAME_PHRASE);
+  expect(total, 'the synthetic session holds the phrase in every fifteenth answer').toBe(33);
+  const first = await openAndCount(page, FRAME_PHRASE, total);
+  reportMeasured('find, first open (500 turns)', { ...first, budgetMs: LONG_TASK_BUDGET_MS, total });
+  if (MEASURED) expect(first.longestMs, 'the longest task of the first pass, from the key to the count').toBeLessThanOrEqual(LONG_TASK_BUDGET_MS);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find, measured: a keystroke’s scan on 500 turns, over the words the first pass kept', async ({ harness }) => {
+  test.setTimeout(180_000);
+  const { page } = harness;
+  await harnessReady(page);
+  await load(page, 'synthetic/500');
+  await settle(page);
+  await openAndCount(page, FRAME_PHRASE, releasedTextCount(SYNTH_500, FRAME_PHRASE));
+  await settle(page, 500); // the jump to the first match, done
+  const total = releasedTextCount(SYNTH_500, BATCH_PHRASE);
+  expect(total, 'the synthetic session holds the phrase in every twenty-fifth answer but the streamed one').toBe(19);
+  await startTaskWatch(page);
+  await findFieldIn(page).fill(BATCH_PHRASE); // one keystroke's change of the query
+  await expect.poll(() => drawnCount(page), { message: `the count reaches ${total}`, timeout: 30_000 }).toMatch(new RegExp(`^\\d+ / ${total}$`));
+  const scan = await stopTaskWatch(page, true);
+  await expect(findFieldIn(page)).toBeFocused();
+  reportMeasured('find, keystroke scan (500 turns)', { ...scan, budgetMs: FRAME_BUDGET_MS, total });
+  if (MEASURED) expect(scan.longestMs, 'the longest task from the keystroke to the count').toBeLessThanOrEqual(FRAME_BUDGET_MS);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find, measured: one very large turn (2,000 calls) costs find no more than that turn’s own derivation and a frame', async ({ harness }) => {
+  test.setTimeout(240_000);
+  const { page } = harness;
+  await harnessReady(page);
+  await load(page, 'synthetic/60/big-turn');
+  await settle(page);
+  const at = bigUnitAt(60);
+  // the turn's own derivation as the store makes it (with its work open, the unit find's pass derives), the median of three
+  const derivations = [await deriveTurn(page, at), await deriveTurn(page, at), await deriveTurn(page, at)].sort((a, b) => a - b);
+  const deriveMs = Math.round(derivations[1] * 10) / 10;
+  const total = BIG_TURN_CALLS / 10; // "Sweep gauge <k>", every tenth call's line
+  const pass = await openAndCount(page, 'Sweep gauge', total);
+  reportMeasured('find, one very large turn', { ...pass, deriveMs, derivations: derivations.map(round), budgetMs: round(deriveMs + FRAME_BUDGET_MS), total });
+  if (MEASURED) expect(pass.longestMs, 'the longest task of the first pass, against the big turn’s own derivation and a frame').toBeLessThanOrEqual(deriveMs + FRAME_BUDGET_MS);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find, measured: one very large answer (200,000 characters) costs find no more than that row’s first mount and a frame', async ({ harness }) => {
+  test.setTimeout(240_000);
+  const { page } = harness;
+  await harnessReady(page);
+  await load(page, 'synthetic/60/big-answer');
+  await settle(page);
+  const at = bigUnitAt(60);
+  const answerOf = (turn: string) => page.locator(`[data-kind="assistant_text"][data-turn-id="${turn}"]`).last();
+  const turn = await turnIdOf(page, at);
+  // the big answer's first mount, as the list makes it: its turn brought into view, the longest task until it has drawn
+  await expect(answerOf(turn)).toHaveCount(0);
+  await startTaskWatch(page);
+  await page.evaluate((n) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(n), at);
+  await expect(answerOf(turn)).toContainText('North gauge reading 10.', { timeout: 30_000 });
+  const mount = await stopTaskWatch(page, false); // the mount, and what highlighting ran before the row was seen drawn
+  await settle(page, 500);
+  const options = { ...SYNTH_500, turns: 60, bigAnswer: { turn: at, chars: BIG_ANSWER_CHARS } };
+  const total = releasedTextCount(options, 'North gauge');
+  expect(total, 'the big answer holds a marker every tenth section').toBeGreaterThanOrEqual(30);
+  const pass = await openAndCount(page, 'North gauge', total);
+  reportMeasured('find, one very large answer', { ...pass, mountMs: mount.longestMs, budgetMs: round(mount.longestMs + FRAME_BUDGET_MS), total });
+  if (MEASURED) expect(pass.longestMs, 'the longest task of the first pass, against the big answer’s first mount and a frame').toBeLessThanOrEqual(mount.longestMs + FRAME_BUDGET_MS);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// The same stream, read twice from the same place in the list (far above the streamed answer, so neither window draws it):
+// with the bar closed, then open on a query that matches; each window's longest task.
+test('find, measured: an update while the bar is open costs at most a frame beyond the same stream with the bar closed', async ({ harness }) => {
+  test.setTimeout(240_000);
+  const { page } = harness;
+  await harnessReady(page);
+  await load(page, 'synthetic/500');
+  await settle(page);
+  const total = releasedTextCount(SYNTH_500, FRAME_PHRASE);
+  await openAndCount(page, FRAME_PHRASE, total); // the first pass paid before either window
+  await page.keyboard.press('Escape');
+  await expect(findBarIn(page)).toHaveCount(0);
+  const watchFor = async (ms: number) => {
+    await startTaskWatch(page);
+    await page.waitForTimeout(ms);
+    return stopTaskWatch(page, false);
+  };
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(250));
+  await settle(page, 500);
+  await play(page, 1);
+  await expect.poll(async () => (await metrics(page)).batches, { message: 'the stream runs' }).toBeGreaterThan(30);
+  const closed = await watchFor(5_000);
+  const batchesClosed = (await metrics(page)).batches;
+  await harnessKey(page, 'transcript.find');
+  await findFieldIn(page).fill(FRAME_PHRASE);
+  await expect.poll(() => drawnCount(page), { message: 'the reopened bar counts again' }).toMatch(new RegExp(`^\\d+ / ${total}$`));
+  await page.waitForTimeout(1_000); // the jump to the match near the view (the stream keeps the list's height moving, so no settle)
+  const open = await watchFor(5_000);
+  const batchesOpen = (await metrics(page)).batches;
+  expect(batchesOpen, 'the stream ran through the open window').toBeGreaterThan(batchesClosed + 60);
+  await expect.poll(() => drawnCount(page), { message: 'the count holds while the answer streams (a block still streaming is not counted)' }).toMatch(new RegExp(`^\\d+ / ${total}$`));
+  reportMeasured('find, update while open (500 turns, streaming)', { closedMs: closed.longestMs, openMs: open.longestMs, closedOver: closed.framesOver, openOver: open.framesOver, budgetMs: round(closed.longestMs + FRAME_BUDGET_MS), total });
+  if (MEASURED) expect(open.longestMs, 'the longest task while the bar is open, against the same stream’s with it closed and a frame').toBeLessThanOrEqual(closed.longestMs + FRAME_BUDGET_MS);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// The bar's box (card 1's place A as built: 320 by 44, 8 px from the transcript's top and right), its field one width in
+// every state of the count, and, with older pages unread, "Search earlier messages" a row of its own under it; then, with a
+// jump into history in flight, the pager's line across the top and the bar under it, its Stop still taking a press, and
+// the dock taking none where it draws nothing.
+test('find: the bar is 320 by 44 at the transcript’s top right, its field one width in every state, and it stands under the pager’s line', async ({ harness }) => {
+  test.setTimeout(120_000);
+  const { page } = harness;
+  await harnessReady(page);
+  await load(page, 'synthetic/500');
+  await settle(page);
+  // every width the field has while the count changes, with the count's text at each change
+  await page.evaluate(() => {
+    const seen: { count: string; field: number }[] = [];
+    (window as unknown as { __fieldWidths: typeof seen }).__fieldWidths = seen;
+    new MutationObserver(() => {
+      const bar = document.querySelector('[data-transcript-find]');
+      const field = bar?.querySelector('input');
+      if (!field) return;
+      const status = bar!.querySelector('[role="status"]');
+      const count = (status?.querySelector('[aria-hidden="true"]') ?? status)?.textContent ?? '';
+      if (seen.at(-1)?.count !== count) seen.push({ count, field: Math.round(field.getBoundingClientRect().width * 10) / 10 });
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await harnessKey(page, 'transcript.find');
+  const bar = findBarIn(page);
+  await expect(findFieldIn(page)).toBeFocused();
+  const box = await bar.evaluate((element) => {
+    const root = element.closest('.transcript')!.getBoundingClientRect();
+    const own = element.getBoundingClientRect();
+    return { width: own.width, height: own.height, fromTop: own.top - root.top, fromRight: root.right - own.right };
+  });
+  console.log(`find bar box: ${JSON.stringify(box)}`);
+  expectNear(box.width, 320, 'the bar’s width');
+  expectNear(box.height, 44, 'the bar’s height');
+  expectNear(box.fromTop, 8, 'the bar’s distance from the transcript’s top');
+  expectNear(box.fromRight, 8, 'the bar’s distance from the transcript’s right');
+  await findFieldIn(page).fill('ab'); // below the minimum: nothing shown
+  await findFieldIn(page).fill('zqxjv'); // no match: 0
+  await expect.poll(() => drawnCount(page)).toBe('0');
+  await findFieldIn(page).fill(FRAME_PHRASE);
+  await expect.poll(() => drawnCount(page)).toMatch(/^\d+ \/ 33$/);
+  // a one-digit and a two-digit current: stepped until both were drawn (the list at its end starts on the last match)
+  const digits = new Set<number>();
+  for (let n = 0; n < 34 && digits.size < 2; n += 1) {
+    digits.add((await drawnCount(page))!.split(' ')[0].length);
+    if (digits.size < 2) await findFieldIn(page).press('Enter');
+  }
+  expect([...digits].sort(), 'a one-digit and a two-digit current were drawn').toEqual([1, 2]);
+  const widths = await page.evaluate(() => (window as unknown as { __fieldWidths: { count: string; field: number }[] }).__fieldWidths);
+  console.log(`find field widths: ${JSON.stringify(widths)}`);
+  expect(widths.map((seen) => seen.count), 'the states read: none, no result, a count, a two-digit count').toEqual(expect.arrayContaining(['', '0', expect.stringMatching(/^\d \/ 33$/), expect.stringMatching(/^\d\d \/ 33$/)]));
+  expect(new Set(widths.map((seen) => seen.field)).size, `the field keeps one width in every state of the count (${JSON.stringify(widths)})`).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(bar).toHaveCount(0);
+
+  // older pages not loaded: "Search earlier messages" under the field's row; a jump into history in flight: the pager's
+  // line across the top and the bar under it
+  const opened = await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.loadPaged('synthetic/120', 3_000));
+  expect(opened.turns, 'the open draws the newest window only').toBeLessThan(opened.total);
+  await harnessKey(page, 'transcript.find');
+  await findFieldIn(page).fill(FRAME_PHRASE.slice(0, 12));
+  const earlier = bar.getByRole('button', { name: 'Search earlier messages' });
+  await expect(earlier).toBeVisible({ timeout: 15_000 });
+  const withEarlier = await boxOf(bar);
+  expectNear(withEarlier.height, 44 + 28 + 8, 'the bar with its row for earlier messages (28 px and 8 under it)');
+  void page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.reach(2));
+  const line = page.getByTestId('reach');
+  await expect(line).toHaveAttribute('data-phase', 'loading');
+  const lineBox = await boxOf(line);
+  const barBox = await boxOf(bar);
+  expect(barBox.top, `the bar stands under the pager’s line (${lineBox.bottom})`).toBeGreaterThanOrEqual(lineBox.bottom - 0.5);
+  const stop = line.getByRole('button', { name: 'Stop' });
+  const pressed = await stop.evaluate((button) => {
+    const rect = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+  });
+  expect(pressed, 'the pager line’s Stop takes a press with the bar open').toBe(true);
+  const through = await page.evaluate(() => {
+    const dock = document.querySelector('.transcript-top')!.getBoundingClientRect();
+    const bar = document.querySelector('[data-transcript-find]')!.getBoundingClientRect();
+    const hit = document.elementFromPoint(dock.left + 40, bar.top + bar.height / 2);
+    return hit !== null && hit.closest('.transcript-top') === null;
+  });
+  expect(through, 'the dock takes no press beside the bar').toBe(true);
+  await stop.click();
+  await expect(line).toBeHidden();
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// The architect's check of M10's room under the bar (Proof 10): on a list at its first rows, the bar's open keeps room
+// before the first row, so the first row's match is brought out from under the bar, whole.
+test('find: on a list at its first rows the first row’s match comes out whole below the bar', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await load(page, 'synthetic/500');
+  await settle(page);
+  // the first prompt's first sentence: its own words, in the list's first rows
+  const prompt = synthesise(SYNTH_500).find((event) => event.kind === 'user.message');
+  const query = prompt?.kind === 'user.message' && typeof prompt.content === 'string' ? prompt.content.split('\n')[0].slice(0, 40) : '';
+  expect(query.length, 'the first prompt has words to find').toBeGreaterThan(10);
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('[data-transcript-scroller]')!.scrollTop = 0;
+  });
+  await settle(page, 500);
+  expect(await scrollerTop(page), 'the list is at its first rows').toBe(0);
+  const firstRow = await page.locator('[data-transcript-scroller] [data-row-id]').first().getAttribute('data-row-id');
+  await harnessKey(page, 'transcript.find');
+  await findFieldIn(page).fill(query);
+  await expect.poll(() => drawnCount(page)).toMatch(/^1 \/ \d+$/);
+  const match = await expectCurrentInView(page, query, 'the first row’s match is whole below the bar');
+  const barBottom = (await boxOf(findBarIn(page))).bottom;
+  expect(match.rect.top, 'the match is below the bar, not under it').toBeGreaterThanOrEqual(barBottom - 0.5);
+  const holder = await page.evaluate(() => {
+    const range = [...((CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get('transcript-find-current') ?? [])][0];
+    return range?.startContainer.parentElement?.closest('[data-row-id]')?.getAttribute('data-row-id') ?? null;
+  });
+  const rowIds = await page.locator('[data-transcript-scroller] [data-row-id]').evaluateAll((rows) => rows.slice(0, 3).map((row) => row.getAttribute('data-row-id')));
+  expect(rowIds, `the match is in one of the list's first rows (from ${firstRow})`).toContain(holder);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// Decision 31 and M10's lightningcss warning: both `::highlight` rules survive the build, and each paints its token on
+// every ground a mark lands on (an owner's bubble, a call's line, prose, inline code, a code block), light and dark. The
+// current mark's ground is `--find-current`; a plain mark's is `--find-mark` laid over the ground it lands on. Read from a
+// picture of the window: a mark is paint, which no style read shows.
+test('find: both highlights survive the build and paint their tokens on every ground, light and dark', async ({ harness }) => {
+  test.setTimeout(120_000);
+  const { page } = harness;
+  const css = readdirSync(join(REPO_ROOT, 'out/renderer/assets')).filter((name) => name.endsWith('.css')).map((name) => readFileSync(join(REPO_ROOT, 'out/renderer/assets', name), 'utf8')).join('\n');
+  expect(css, 'the built CSS holds the plain mark’s rule').toMatch(/::highlight\(transcript-find\)\s*\{[^}]*background-color:\s*var\(--find-mark\)/);
+  expect(css, 'the built CSS holds the current mark’s rule').toMatch(/::highlight\(transcript-find-current\)\s*\{[^}]*background-color:\s*var\(--find-current\)/);
+  await harnessReady(page);
+  const live = await page.evaluate(() => Array.from(document.styleSheets).flatMap((sheet) => {
+    try {
+      return Array.from(sheet.cssRules).map((rule) => (rule as CSSStyleRule).selectorText ?? '');
+    } catch {
+      return [];
+    }
+  }).filter((selector) => selector.includes('::highlight(')));
+  expect(live, 'the page’s style sheets hold both rules').toEqual(expect.arrayContaining(['::highlight(transcript-find)', '::highlight(transcript-find-current)']));
+
+  await loadAll(page, 'events/find-clips');
+  // every row of the fixture open, so each ground is drawn while another holds the current match
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandAll());
+  await settle(page, 500);
+  const QUERY = 'quillwork';
+  // The share of a rectangle's pixels within 12 of `rgb` on every channel, from a picture of the window at CSS pixels
+  const shareOf = async (rect: { left: number; top: number; width: number; height: number }, rgb: number[]) => {
+    const shot = await page.screenshot({ clip: { x: rect.left, y: rect.top, width: Math.max(1, rect.width), height: Math.max(1, rect.height) }, scale: 'css' });
+    return page.evaluate(async ([base64, colour]) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext('2d')!;
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      let near = 0;
+      for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - colour[0]) <= 12 && Math.abs(data[i + 1] - colour[1]) <= 12 && Math.abs(data[i + 2] - colour[2]) <= 12) near += 1;
+      return near / (data.length / 4);
+    }, [shot.toString('base64'), rgb] as const);
+  };
+  for (const theme of ['light', 'dark'] as const) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await settle(page, 300);
+    await harnessKey(page, 'transcript.find');
+    await findFieldIn(page).fill(QUERY);
+    await expect.poll(() => drawnCount(page)).toMatch(/^\d \/ 5$/);
+    const painted: { ground: string; mark: string; share: number }[] = [];
+    for (let step = 0; step < 5; step += 1) {
+      await expectCurrentInView(page, QUERY, `${theme}: the current match is in view`);
+      // each registered range on screen, with the colour its mark should paint: the token, laid over the ground for a plain one
+      const marks = await page.evaluate(() => {
+        const parse = (value: string) => (value.match(/[\d.]+/g) ?? []).map(Number);
+        const probe = document.createElement('span');
+        document.body.append(probe);
+        const resolve = (token: string) => {
+          probe.style.backgroundColor = `var(${token})`;
+          return parse(getComputedStyle(probe).backgroundColor);
+        };
+        const tokens = { current: resolve('--find-current'), plain: resolve('--find-mark') };
+        probe.remove();
+        const scroller = document.querySelector('[data-transcript-scroller]')!.getBoundingClientRect();
+        const groundOf = (element: Element | null): number[] => {
+          for (let at = element; at !== null; at = at.parentElement) {
+            const colour = parse(getComputedStyle(at).backgroundColor);
+            if (colour.length >= 3 && (colour[3] ?? 1) > 0) return colour.slice(0, 3);
+          }
+          return parse(getComputedStyle(document.body).backgroundColor).slice(0, 3);
+        };
+        const nameOf = (element: Element | null) => (element?.closest('[data-streamdown="code-block"]') ? 'a code block' : element?.closest('code') ? 'inline code' : element?.closest('.transcript-cell-label') ? 'a call’s line' : element?.closest('[data-kind="user"]') ? 'the owner’s bubble' : 'prose');
+        const highlights = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights;
+        return (['transcript-find-current', 'transcript-find'] as const).flatMap((name) => [...(highlights.get(name) ?? [])].flatMap((range) => {
+          const rect = range.getBoundingClientRect();
+          if (rect.width === 0 || rect.top < scroller.top || rect.bottom > scroller.bottom) return [];
+          const element = range.startContainer.parentElement;
+          const ground = groundOf(element);
+          const [r, g, b, a = 1] = name === 'transcript-find' ? tokens.plain : [...tokens.current, 1];
+          const colour = [r, g, b].map((value, i) => Math.round(value * a + ground[i] * (1 - a)));
+          return [{ mark: name === 'transcript-find' ? 'plain' : 'current', ground: nameOf(element), colour, rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height } }];
+        }));
+      });
+      for (const mark of marks) painted.push({ ground: mark.ground, mark: mark.mark, share: Math.round((await shareOf(mark.rect, mark.colour)) * 100) / 100 });
+      await findFieldIn(page).press('Enter');
+    }
+    console.log(`find paint, ${theme}: ${JSON.stringify(painted)}`);
+    for (const ground of ['the owner’s bubble', 'a call’s line', 'prose', 'inline code', 'a code block']) {
+      const current = painted.filter((seen) => seen.ground === ground && seen.mark === 'current');
+      expect(current.length, `${theme}: the current mark was seen on ${ground}`).toBeGreaterThan(0);
+      for (const seen of current) expect(seen.share, `${theme}: the current mark paints --find-current on ${ground}`).toBeGreaterThanOrEqual(0.25);
+    }
+    const plain = painted.filter((seen) => seen.mark === 'plain');
+    expect(new Set(plain.map((seen) => seen.ground)).size, `${theme}: plain marks were seen on several grounds`).toBeGreaterThanOrEqual(3);
+    for (const seen of plain) expect(seen.share, `${theme}: a plain mark paints --find-mark over ${seen.ground}`).toBeGreaterThanOrEqual(0.25);
+    await page.keyboard.press('Escape');
+    await expect(findBarIn(page)).toHaveCount(0);
+  }
+  expect(harness.consoleErrors()).toEqual([]);
 });
