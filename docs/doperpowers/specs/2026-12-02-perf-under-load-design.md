@@ -37,9 +37,10 @@ Landing 1, ahead of #940: the two rulings and the heartbeats.
 - [x] (2026-12-02) M16: spike: what a release costs in seconds and in re-cached prompt. Reviewed clean (`a98eae9b7`..`0b2959fb9`); measured on the mini (Design §3); the real-profile figure and the owner's cache lifetime were read with the owner's OK and went to the owner only. They go to the owner with V1 before M14 is built.
 - [x] (2026-12-02) V1 shown to the owner with M16's costs (the mini's numbers, the real-profile figure, the 1-hour cache) and the refinements; the owner keeps the ruling and the 15 minutes as they are (DL-41). M14 is clear to build.
 - [x] (2026-12-02) M8: browser tabs suspend after ten minutes unseen. Reviewed clean after two fix rounds (`5d3383bb5`..`f9c75189a`); its four browser groups run in Landing 1's whole Mac set (the scroll restore on return is first read there).
-- [ ] M14: engine release after idle time, with the charter entry.
+- [ ] M14: engine release after idle time, with the charter entry. Held out of Landing 1 (DL-43): built and reviewed on `ux-wave/perf-under-load` (`560810da6`..`e77927824`, then its own xhigh panel and fix waves), it lands once a message to a released session resumes it from every source DL-19 names (SSFSKIM/doperpowers#711, then MAWS #974).
 - [x] (2026-12-02) M10: the idle heartbeats. Reviewed clean after two fix rounds (`3ddd1f6ef`..`653891a70`); the budget's total follows the 2% rule too (V3), and is published fresh whenever the verdict or the limit would otherwise disagree with it. Its Mac groups run in Landing 1's whole Mac set.
-- [ ] Landing 1: its visible changes shown to the owner, the xhigh review panel, the whole Mac set, merge.
+- [x] (2026-12-02) Landing 1's xhigh review panel on `8d69f1b1d`..`7ff9200f6` (30 findings): its fixes and a confirming review's, `7ff9200f6`..`18f919f27`; master `06513cafb` merged in at `89d55b6b4`, class 1a green on that tree.
+- [ ] Landing 1 (M0, M17's script, M16, M8, M10): its visible changes shown to the owner, the whole Mac set at `89d55b6b4`, merge.
 
 Landing 2: the instrument's scene and the renderer.
 - [ ] M1: the load scene, the counted scene, the baseline on master with the rulings in, Landing 1's before and after, and the diagnostics.
@@ -420,6 +421,7 @@ The standing record of the decisions this spec rests on. An entry is rewritten i
 | DL-40 | The confirming buildability review's other items: the stub's counts are read per session on request and at teardown, not only at a turn's end; the usage reader is gated by a process-CPU contrast with its poll on and off, not by a wall-time timer around awaited I/O; M4's retention gate is defined wholly from the accelerated replay and a fixed day from the owner's stated load, with M17's counts a cross-check; a flag in a history-dependent window repeats the whole scene; and a reading no head produces yet is recorded as pending with its first producing head, never as zero. | the confirming buildability review's remaining P1s and P2s, each ruled FIX by the UX wave, 2026-12-02 | Each named a reading the first revision could not actually take. |
 | DL-41 | The ruling and its 15 minutes stand after the owner saw what a release costs: no extra cache write (the resumed prefix is identical) and a resume of a few seconds on their own profile, partly hidden by the keystroke's acquisition. | the owner's answer to V1, 2026-12-02, as the UX wave relayed it | M16's numbers reached them before M14 was built, as DL-14 required; the alternatives they were given were 30 minutes and exempting sessions with an open tab. |
 | DL-42 | Who asks `ui_prompt_read` every 30 s is settled from the probe's fixtures, not from a journal of the pinned engine: no ask in 168 surface-attached sessions with no mod (2.1.322, `spikes/protocol-probe/fixtures/uxwave/`, longest `uxwave/u3-tasks-r1.jsonl`), the only asks a test mod's (`pass3/mods-surface-prompt-access.jsonl`). It is a mod's clock. | the executor's reading at M10, accepted by the UX wave, 2026-12-02 | A mod's clock does not depend on the engine's version and Design §5 leaves the ask alone whoever issues it, so a measured-lane run would buy nothing. |
+| DL-43 | Landing 1 lands without M14. M14 as built resumes a released session for one source of the four DL-19 names, the board's waker; a peer's message, a `sminos` wake and a channel mention to a released session are kept by `sminos` and delivered to nobody, so a session waiting on a peer stalls until the person types in it. M14 waits for SSFSKIM/doperpowers#711 (a message to a session MAWS reopens is held, not recorded) and MAWS #974 (MAWS resumes a session `sminos` holds a message for), and lands on its own after them. | the UX wave, 2026-12-02, its recommendation taken as the default while the owner's answer is open; the owner was told | DL-19 is the condition that makes release safe for sessions other things talk to; shipping release with three of four sources stalling would trade memory for lost work, and the other milestones of Landing 1 consume nothing of M14's. |
 
 ## Acceptance
 
@@ -931,4 +933,15 @@ A listener receives the whole validated batch when its declared session matches 
 
 ## Outcomes & Retrospective
 
-Pending: written at each landing and closed at M15.
+Written at each landing and closed at M15.
+
+**Landing 1 (2026-12-02).** What lands: M0, the probe every process can report itself through, off unless switched on; M17's script, `scripts/load-day.mjs`, whose first take is the owner's to run; M16's spike, whose readings Design §3 carries and whose figures from the owner's own profile went to the owner alone; M8, browser tabs suspended after ten minutes placed in no pane; and M10, the idle heartbeats, with the budget's total under the same 2% rule (V3).
+
+What does not: M14, engine release after idle time, is held (DL-43). It was built against a requirement, DL-19, that its own build found unmet outside this repository: only one of the four message sources resumes a released session. The rest of Landing 1 consumes nothing of it.
+
+Against the purpose: Landing 1 removes idle work (M10's heartbeats) and the cost of browser tabs nobody is looking at (M8), and gives every later milestone its instrument (M0) and its real-day reading (M17). The memory a released engine frees waits with M14. What Landing 1 changed in numbers is read retrospectively, as the first thing M1's scene runs (DL-37).
+
+Lessons:
+- A requirement on another system's behaviour is checked when the spec is written, not when the milestone that depends on it is built. DL-19 required four message sources to resume a released session; three did not, which surfaced only at M14's build and held M14 out of the landing.
+- Per-milestone reviews converged clean, and the landing's xhigh panel still found 30 items. A landing-level panel earns its cost; it is not a re-run of the milestone reviews.
+- A measurement read on a loaded laptop is not a measurement: every timing in this landing was read on the mini, and the resume time read on the owner's profile is labelled for what it times (`initializeMs`, a lower bound).
