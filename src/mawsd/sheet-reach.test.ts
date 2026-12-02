@@ -241,6 +241,25 @@ describe('the sink (§S4)', () => {
     expect(existsSync(fileOf())).toBe(false);
   });
 
+  it('withdraws the file from the moment a yield begins, whatever the spine’s state, and writes it again once the yield has lifted and the state is not yielded', async () => {
+    const { sink: made } = sink();
+    made.set({ url: CARDS, projects: [P1] });
+    await tick();
+    made.spineState('releasing'); // a writer still settling
+    made.yielding(true);
+    expect(existsSync(fileOf())).toBe(false);
+    made.set({ url: CARDS, projects: [P1] }); // the endpoint's beat
+    expect(existsSync(fileOf())).toBe(false);
+    made.spineState('yielded');
+    made.yielding(false); // lifted, the state not yet told
+    expect(existsSync(fileOf())).toBe(false);
+    made.spineState('cold');
+    expect(read()).toMatchObject({ projects: [P1] });
+    made.yielding(true);
+    made.yielding(false); // a yield lifted before any state followed it
+    expect(read()).toMatchObject({ projects: [P1] });
+  });
+
   it('withdraws the file while the spine is yielded to an older app, and writes it again when the yield ends; a cold or a refused spine leaves it', async () => {
     const { sink: made, clock } = sink();
     made.set({ url: CARDS, projects: [P1] });

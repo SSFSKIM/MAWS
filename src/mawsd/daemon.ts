@@ -541,6 +541,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       sheetWaiting.spineState(state); // the question sheet's C6.3: the loaded service's inventories, for the count
       sheetReach.spineState(state); // the question sheet's C6.4: no cards registration while yielded to an older app (R6)
     },
+    onYield: (yielding) => sheetReach.yielding(yielding), // C6.4: withdrawn from the yield's first moment, not only at `yielded`
     log,
     // a provisional yield waits as long as a hello may wait for its upstream (the relay's hold)
     timing: { ...(options.helloHoldMs !== undefined && { provisionalYieldMs: options.helloHoldMs }), ...options.spine?.timing },
