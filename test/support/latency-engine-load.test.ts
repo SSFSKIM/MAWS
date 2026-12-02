@@ -276,7 +276,7 @@ describe('the latency stub in load mode', () => {
     expect(await exited(child)).toBe(0);
   });
 
-  it('rewrites its counts on SIGUSR2 mid-directive, to what the plan says it has written by the time played, and SIGUSR2 changes nothing else', { timeout: 20_000 }, async () => {
+  it('rewrites its counts on SIGUSR2 mid-directive, acknowledging the request, to what the plan says it has written by the time played, and SIGUSR2 changes nothing else', { timeout: 20_000 }, async () => {
     const s = scratch();
     const sessionId = randomUUID();
     const { child, out } = start(s, ['--session-id', sessionId]);
@@ -284,9 +284,10 @@ describe('the latency stub in load mode', () => {
     send(child, user);
     await out.next((f) => f.type === 'user' && Array.isArray(f.message.content)); // a tool round in
     const file = countsFile(s, sessionId, child.pid!);
-    const before = readFileSync(file, 'utf8');
+    expect(readCounts(file)).toMatchObject({ ack: null, exited: false });
+    writeFileSync(join(s.counts, 'request'), 'r-1');
     child.kill('SIGUSR2');
-    await expect.poll(() => readFileSync(file, 'utf8'), { timeout: 5_000 }).not.toBe(before);
+    await expect.poll(() => readCounts(file).ack, { timeout: 5_000 }).toBe('r-1'); // the request it answered
     const mid = readCounts(file);
     const [directive] = mid.directives;
     expect(directive).toMatchObject({ profile: 'realistic', seconds: 3, endedAt: null });
@@ -295,13 +296,14 @@ describe('the latency stub in load mode', () => {
     const expected = framesOfDirectives(s.profiles, mid.directives);
     for (const [kind, n] of Object.entries(mid.frames)) expect(Math.abs(n - (expected[kind] ?? 0))).toBeLessThanOrEqual(0.05 * n);
     expect(mid.frames).toEqual(expected); // exactly, in fact
-    expect(mid.transcriptBytes).toBe(statSync(transcriptOf(s, sessionId)).size);
+    expect(mid.transcriptBytes).toBeLessThanOrEqual(statSync(transcriptOf(s, sessionId)).size); // the stub appends on
 
     await out.next(isEnd);
     expect(tally(directiveFrames(out.frames, user.uuid))).toEqual(expectedFrames(s.profiles, 'realistic', 3));
     child.stdin!.end();
     expect(await exited(child)).toBe(0);
     expect(readCounts(file).frames).toEqual(expectedFrames(s.profiles, 'realistic', 3)); // and at exit
+    expect(readCounts(file)).toMatchObject({ ack: 'r-1', exited: true, transcriptBytes: statSync(transcriptOf(s, sessionId)).size });
   });
 
   it('appends a resumed launch’s records to the same transcript, continuing its chain, with a counts file per process', { timeout: 20_000 }, async () => {

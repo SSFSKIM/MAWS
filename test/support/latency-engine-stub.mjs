@@ -58,8 +58,8 @@
 // wrapper switches on and quiets), a resume continuing the chain, and writes each tool round's file (load-profile's
 // toolFileOf) into its folder; a `:noappend` directive writes neither. Its counts file is one per process,
 // `<MAWS_LATENCY_STUB_COUNTS_FILE>/<session id>-<pid>.json` (one wrapper serves every session), written atomically at
-// start, on SIGUSR2 (which does nothing else), at each directive's result and at exit; its fields are
-// load-profile.d.mts's LoadCounts. MAWS_LATENCY_STUB_NO_SAMPLES=1 writes no samples file.
+// start, on SIGUSR2 (which does nothing else; `ack` echoes the token in `<counts>/request`), at each directive's result
+// and at exit (`exited`); its fields are load-profile.d.mts's LoadCounts. MAWS_LATENCY_STUB_NO_SAMPLES=1 writes no samples file.
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -312,6 +312,8 @@ async function startLoad(profilePath) {
     toolWrites: 0,
     images: 0,
     plainTurns: 0,
+    ack: null, // the last request token SIGUSR2 answered
+    exited: false,
   };
   let lastUuid = lastUuidOf(transcript); // a resume continues the chain
   let toolResults = 0; // across directives, for the image's one in `imageEvery`
@@ -320,8 +322,8 @@ async function startLoad(profilePath) {
   const asks = new Set();
 
   const writeCounts = () => {
-    const { frames, directives, prompts, baseBytes, appended, toolWrites, images, plainTurns } = state;
-    const body = { sessionId, pid: process.pid, at: Date.now(), frames, directives, prompts, transcript, transcriptBytes: baseBytes + appended, transcriptAppended: appended, toolWrites, images, plainTurns };
+    const { frames, directives, prompts, baseBytes, appended, toolWrites, images, plainTurns, ack, exited } = state;
+    const body = { sessionId, pid: process.pid, at: Date.now(), frames, directives, prompts, transcript, transcriptBytes: baseBytes + appended, transcriptAppended: appended, toolWrites, images, plainTurns, ack, exited };
     const temp = `${countsFile}.tmp`;
     writeFileSync(temp, JSON.stringify(body));
     renameSync(temp, countsFile);
@@ -444,8 +446,20 @@ async function startLoad(profilePath) {
     return frame;
   }
 
-  process.on('SIGUSR2', writeCounts);
-  process.on('exit', writeCounts);
+  // A reader's request: the token it wrote to `<counts>/request` before the signal, echoed as `ack`, so it knows the
+  // file it reads is this answer and not an earlier write
+  process.on('SIGUSR2', () => {
+    try {
+      state.ack = readFileSync(join(countsDir, 'request'), 'utf8').trim();
+    } catch {
+      state.ack = null;
+    }
+    writeCounts();
+  });
+  process.on('exit', () => {
+    state.exited = true;
+    writeCounts();
+  });
   writeCounts();
 
   return {

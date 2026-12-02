@@ -72,6 +72,8 @@ export interface LoadCounts {
   toolWrites: number;
   images: number;
   plainTurns: number; // other prompts, answered as outside load mode
+  ack: string | null; // the request token (`<counts>/request`) the last SIGUSR2 answered
+  exited: boolean; // written at the process's exit
 }
 
 export function readProfiles(path: string): Profiles;
