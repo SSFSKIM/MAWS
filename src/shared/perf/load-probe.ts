@@ -16,12 +16,13 @@
 // signal: the hosts run with --disable-sigusr1). A CPU profile belongs to the probe that started it: a stop or an expiry
 // ends it, and nothing is written once the probe is gone or past its expiry. The directory is the owner's alone: one the
 // probe makes is 0700, and an existing one is taken only if it is already this user's 0700 directory and not a symlink,
-// else refused untouched. Every file is opened without following a symlink and is 0600, and an artifact is always a new
-// file: profiles name paths.
+// else refused untouched. Every file is opened without following a symlink and is 0600. An artifact is written to a new
+// `<name>.partial` and published under its name only once whole, never over a file already there; a snapshot or
+// profile the probe stops or expires under is deleted, so a reader never meets a part of one.
 //
 // mawsd's line adds, about once a minute, the `machine` field: every MAWS process by role with its physical footprint,
 // and the memory pressure (./footprint.ts reads them; this file schedules and publishes).
-import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync, type Stats } from 'node:fs';
+import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync, type Stats } from 'node:fs';
 import { Session } from 'node:inspector';
 import { isAbsolute, join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
@@ -274,40 +275,66 @@ function serveRequests(probe: Running, { role, profileMs }: Config): void {
   if (probe.capture === null && claim(join(probe.dir, `profile-request-${role}`))) profile(probe, named('cpuprofile'), profileMs);
 }
 
-// A heap snapshot into a new file; the snapshot is taken at once, and its stream stops being written if `probe` stops
-function snapshot(probe: Running, path: string): void {
-  let fd: number;
+// An artifact being written: a new staging file, published whole under `path` or discarded (see the header)
+interface Staged {
+  fd: number;
+  path: string;
+  partial: string;
+  settled: boolean;
+}
+
+function stage(path: string): Staged | null {
+  const partial = `${path}.partial`;
   try {
-    fd = openSync(path, NEW_FILE, 0o600);
+    return { fd: openSync(partial, NEW_FILE, 0o600), path, partial, settled: false };
   } catch {
-    return; // something already at the path: nothing is written
+    return null; // something already at the staging name: nothing is written
   }
-  let closed = false;
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    closeSync(fd);
-  };
+}
+
+// Publishes `staged` under its name if `keep`, by a link, which fails rather than replace a file already there; the
+// staging name is removed either way.
+function settle(staged: Staged, keep: boolean): void {
+  if (staged.settled) return;
+  staged.settled = true;
+  try {
+    closeSync(staged.fd);
+    if (keep) linkSync(staged.partial, staged.path);
+  } catch {
+    // unwritable, or the name taken meanwhile: nothing is published
+  }
+  try {
+    unlinkSync(staged.partial);
+  } catch {
+    // already gone
+  }
+}
+
+// A heap snapshot, taken at once if `probe` is current and published when its stream ends with `probe` still current
+function snapshot(probe: Running, path: string): void {
+  if (!current(probe)) return;
+  const staged = stage(path);
+  if (staged === null) return;
   try {
     const stream = getHeapSnapshot();
+    const abandon = () => {
+      stream.destroy();
+      settle(staged, false);
+    };
     stream.on('data', (chunk: Buffer) => {
-      if (closed) return;
-      if (running !== probe) {
-        stream.destroy();
-        return close();
-      }
+      if (staged.settled) return;
+      if (!current(probe)) return abandon();
       try {
-        writeSync(fd, chunk);
+        writeSync(staged.fd, chunk);
       } catch {
-        stream.destroy();
-        close();
+        abandon();
       }
     });
-    stream.on('end', close);
-    stream.on('error', close);
-    stream.on('close', close);
+    stream.on('end', () => settle(staged, current(probe)));
+    stream.on('error', () => settle(staged, false));
+    stream.on('close', () => settle(staged, false)); // closed without its end: incomplete
   } catch {
-    close();
+    settle(staged, false);
   }
 }
 
@@ -330,17 +357,16 @@ function profile(probe: Running, path: string, length: number): void {
         capture.timer = null;
         if (!live()) return endCapture(probe, capture);
         capture.session.post('Profiler.stop', (stopped, result) => {
-          if (!stopped && live()) {
+          const staged = !stopped && live() ? stage(path) : null;
+          if (staged !== null) {
+            let whole = false;
             try {
-              const fd = openSync(path, NEW_FILE, 0o600);
-              try {
-                writeSync(fd, JSON.stringify(result.profile));
-              } finally {
-                closeSync(fd);
-              }
+              writeSync(staged.fd, JSON.stringify(result.profile));
+              whole = true;
             } catch {
-              // something already at the path, or unwritable: nothing is written
+              // unwritable: nothing is published
             }
+            settle(staged, whole);
           }
           endCapture(probe, capture);
         });

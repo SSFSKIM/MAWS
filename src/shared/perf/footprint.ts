@@ -14,7 +14,7 @@
 // kern.memorystatus_vm_pressure_level` prints the pressure level (1 normal, 2 warning, 4 critical). Neither needs the
 // developer tools, whose absence makes the system's python3 a stub that opens an install dialog on the person's screen.
 // Every listed pid stays in the reading, with `footprintKiB: null` where it was not read, so a failed read never looks
-// like a smaller tree; a reading that read none is `{ unavailable }`.
+// like a smaller tree; when it read none, the processes are `{ unavailable }` and the pressure is kept.
 import { execFile } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync } from 'node:fs';
 import { join } from 'node:path';
@@ -52,7 +52,7 @@ export interface MachineProcess {
   pid: number;
 }
 
-export type MachineReading = { pressure: number | null; processes: (MachineProcess & { footprintKiB: number | null })[] } | { unavailable: string };
+export type MachineReading = { pressure: number | null; processes: (MachineProcess & { footprintKiB: number | null })[] | { unavailable: string } } | { unavailable: string };
 
 const LINE_FILE = /^(main|mawsd|engine-host|pty-host|render-host)-(\d+)\.jsonl$/;
 const TAIL_BYTES = 1 << 20;
@@ -130,8 +130,9 @@ export function machineProcesses(dir: string, isAlive: (pid: number) => boolean 
 /** What `footprint` and `sysctl` printed, as the machine reading: every process kept, null where its pid was not read. */
 export function machineReading(processes: readonly MachineProcess[], footprintText: string, pressureText: string): MachineReading {
   const read = parseFootprint(footprintText);
-  if (read.size === 0) return { unavailable: 'footprint read none of the processes' };
-  return { pressure: parsePressure(pressureText), processes: processes.map(({ role, pid }) => ({ role, pid, footprintKiB: read.has(pid) ? Math.round(read.get(pid)! / 1_024) : null })) };
+  const pressure = parsePressure(pressureText);
+  if (read.size === 0) return { pressure, processes: { unavailable: 'footprint read none of the processes' } };
+  return { pressure, processes: processes.map(({ role, pid }) => ({ role, pid, footprintKiB: read.has(pid) ? Math.round(read.get(pid)! / 1_024) : null })) };
 }
 
 export interface MachineSampler {

@@ -3,6 +3,7 @@
 // field of §A; request files make it write a heap snapshot or a CPU profile; the switch file's expiry stops it; a running
 // process starts on SIGUSR2; the histograms and the per-second rows hold known sequences.
 import { spawn, type ChildProcess } from 'node:child_process';
+import { PassThrough, type Readable } from 'node:stream';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,6 +16,20 @@ const children = vi.hoisted(() => ({ execFile: [] as string[] }));
 vi.mock('node:child_process', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:child_process')>();
   return { ...real, execFile: ((file: string, ...rest: unknown[]) => (children.execFile.push(file), (real.execFile as (...a: unknown[]) => unknown)(file, ...rest))) as typeof real.execFile };
+});
+
+// the heap snapshot's stream: the real one, unless a test hands the probe one it feeds itself
+const heap = vi.hoisted(() => ({ next: null as (() => Readable) | null }));
+vi.mock('node:v8', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:v8')>();
+  return {
+    ...real,
+    getHeapSnapshot: () => {
+      const make = heap.next;
+      heap.next = null;
+      return make === null ? real.getHeapSnapshot() : make();
+    },
+  };
 });
 
 let root: string;
@@ -33,6 +48,7 @@ afterEach(() => {
   vi.useRealTimers();
   rmSync(root, { recursive: true, force: true });
   children.execFile.length = 0;
+  heap.next = null;
 });
 
 const mode = (path: string) => statSync(path).mode & 0o777;
@@ -184,6 +200,8 @@ describe('a started probe', () => {
     expect(names).not.toContain('snapshot-request-pty-host');
     expect(names).not.toContain('profile-request-pty-host');
     expect(names).toContain('snapshot-request-mawsd');
+    expect(names.filter((name) => name.endsWith('.partial'))).toEqual([]); // staged, then published whole
+    expect(JSON.parse(readFileSync(join(out, `pty-host-${process.pid}-1.heapsnapshot`), 'utf8'))).toHaveProperty('snapshot');
     const profileFile = names.find((name) => name.endsWith('.cpuprofile'))!;
     expect(JSON.parse(readFileSync(join(out, profileFile), 'utf8'))).toMatchObject({ nodes: expect.any(Array), startTime: expect.any(Number) });
     // the owner's alone: the directory 0700, every file the probe wrote 0600
@@ -229,6 +247,41 @@ describe('a started probe', () => {
     await vi.waitFor(() => expect(existsSync(join(out, 'snapshot-request-pty-host'))).toBe(false), { timeout: 3_000, interval: 10 }); // served
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(readFileSync(target, 'utf8')).toBe('kept');
+    expect(readdirSync(out).filter((name) => name.endsWith('.partial'))).toEqual([]);
+  });
+
+  it('publishes a snapshot only once it is whole, and never over a file already at its name', async () => {
+    mkdirSync(out, { mode: 0o700 });
+    chmodSync(out, 0o700);
+    const final = join(out, `pty-host-${process.pid}-1.heapsnapshot`);
+    let feed!: PassThrough;
+    heap.next = () => (feed = new PassThrough());
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }) });
+    writeFileSync(join(out, 'snapshot-request-pty-host'), '');
+    await vi.waitFor(() => expect(feed).toBeDefined(), { timeout: 3_000, interval: 10 });
+    feed.write('{"snapshot":');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(existsSync(final)).toBe(false); // under way: only the staging file
+    expect(readdirSync(out)).toContain(`pty-host-${process.pid}-1.heapsnapshot.partial`);
+    writeFileSync(final, 'kept'); // something takes the name meanwhile
+    feed.end('{}}');
+    await vi.waitFor(() => expect(readdirSync(out).filter((name) => name.endsWith('.partial'))).toEqual([]), { timeout: 3_000, interval: 10 });
+    expect(readFileSync(final, 'utf8')).toBe('kept');
+  });
+
+  it('a snapshot the probe stops under, mid-write, leaves no snapshot and no staging file', async () => {
+    let feed!: PassThrough;
+    heap.next = () => (feed = new PassThrough());
+    startLoadProbe('pty-host', { env: env({ MAWS_LOAD_PROBE_DIR: out }) });
+    writeFileSync(join(out, 'snapshot-request-pty-host'), '');
+    await vi.waitFor(() => expect(feed).toBeDefined(), { timeout: 3_000, interval: 10 });
+    feed.write('{"snapshot":');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(readdirSync(out)).toContain(`pty-host-${process.pid}-1.heapsnapshot.partial`);
+    stopLoadProbe();
+    if (!feed.destroyed) feed.end('{}}');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(readdirSync(out).filter((name) => name.includes('.heapsnapshot'))).toEqual([]);
   });
 
   it('a CPU profile under way when the probe stops is ended, and never written', async () => {
@@ -237,7 +290,7 @@ describe('a started probe', () => {
     await vi.waitFor(() => expect(existsSync(join(out, 'profile-request-pty-host'))).toBe(false), { timeout: 3_000, interval: 10 }); // claimed: the capture started
     stopLoadProbe();
     await new Promise((resolve) => setTimeout(resolve, 700));
-    expect(readdirSync(out).filter((name) => name.endsWith('.cpuprofile'))).toEqual([]);
+    expect(readdirSync(out).filter((name) => name.includes('.cpuprofile'))).toEqual([]);
   });
 
   it('a CPU profile that would end past the switch file\'s expiry is never written', async () => {
@@ -247,7 +300,7 @@ describe('a started probe', () => {
     writeFileSync(join(out, 'profile-request-pty-host'), '');
     await vi.waitFor(() => expect(probing()).toBe(false), { timeout: 3_000 });
     await new Promise((resolve) => setTimeout(resolve, 800));
-    expect(readdirSync(out).filter((name) => name.endsWith('.cpuprofile'))).toEqual([]);
+    expect(readdirSync(out).filter((name) => name.includes('.cpuprofile'))).toEqual([]);
   });
 });
 
@@ -285,11 +338,12 @@ describe('mawsd\'s machine reading', () => {
     ]);
   });
 
-  it('keeps every process in the reading, null where its pid was not read, and is unavailable when none was', () => {
+  it('keeps every process in the reading, null where its pid was not read, and only the footprints unavailable when none was', () => {
     const processes = [{ role: 'mawsd', pid: 30 }, { role: 'session-host', pid: 21 }];
     const section = (pid: number, bytes: number) => `x [${pid}]: 64-bit    Footprint: ${bytes} B (16384 bytes per page)\n\nAuxiliary data:\n    phys_footprint: ${bytes} B\n    phys_footprint_peak: ${bytes} B\n`;
     expect(machineReading(processes, section(30, 2_048_000), '1\n')).toEqual({ pressure: 1, processes: [{ role: 'mawsd', pid: 30, footprintKiB: 2_000 }, { role: 'session-host', pid: 21, footprintKiB: null }] });
-    expect(machineReading(processes, '', '1\n')).toEqual({ unavailable: 'footprint read none of the processes' });
+    expect(machineReading(processes, '', '1\n')).toEqual({ pressure: 1, processes: { unavailable: 'footprint read none of the processes' } }); // the pressure kept
+    expect(machineReading(processes, '', '')).toEqual({ pressure: null, processes: { unavailable: 'footprint read none of the processes' } });
     expect(machineReading(processes, section(30, 1_024) + section(21, 4_096), '')).toEqual({ pressure: null, processes: [{ role: 'mawsd', pid: 30, footprintKiB: 1 }, { role: 'session-host', pid: 21, footprintKiB: 4 }] });
   });
 
