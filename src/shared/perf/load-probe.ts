@@ -14,18 +14,22 @@
 // even one that read it just before the removal. A probe past its expiry stops and writes nothing more.
 //
 // While on, every period it appends one line to `<dir>/<role>-<pid>.jsonl` (synchronously: a line is small, and an
-// asynchronous write would be I/O in flight for the idle collector), and serves a request file found then:
-// `<dir>/snapshot-request-<role>` a heap snapshot, `<dir>/profile-request-<role>` 30 s of CPU profile (files, not a
-// signal: the hosts run with --disable-sigusr1). A CPU profile belongs to the probe that started it: a stop or an expiry
-// ends it, and nothing is written once the probe is gone or past its expiry. The directory is the owner's alone: one the
-// probe makes is 0700, and an existing one is taken only if it is already this user's 0700 directory and not a symlink,
-// else refused untouched. Every file is opened without following a symlink and is 0600. An artifact is written to a new
-// `<name>.partial` and published under its name only once whole, never over a file already there; a snapshot or
-// profile the probe stops or expires under is deleted, so a reader never meets a part of one.
+// asynchronous write would be I/O in flight for the idle collector), its `run` numbering this arming within the process
+// (a probe stopped and started again appends to the same file with counters from zero), and serves a request file found
+// then: `<dir>/snapshot-request-<role>` a heap snapshot, `<dir>/profile-request-<role>` 30 s of CPU profile (files, not
+// a signal: the hosts run with --disable-sigusr1). A CPU profile belongs to the probe that started it: a stop or an
+// expiry ends it, and nothing is written once the probe is gone or past its expiry. The directory is the owner's alone:
+// one the probe makes is 0700, and an existing one is taken only if it is already this user's 0700 directory and not a
+// symlink, else refused untouched; on macOS either is refused if it carries an ACL entry. The switch file is read only
+// as this user's own regular file of a few KiB, never through a symlink and never blocking on a named pipe. Every file
+// is opened without following a symlink and is 0600. An artifact is written to a new `<name>.partial` and published
+// under its name only once whole, never over a file already there; a snapshot or profile the probe stops or expires
+// under is deleted, so a reader never meets a part of one.
 //
 // mawsd's line adds, about once a minute, the `machine` field: every MAWS process by role with its physical footprint,
 // and the memory pressure (./footprint.ts reads them; this file schedules and publishes).
-import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, rmdirSync, unlinkSync, writeFileSync, writeSync, type Stats } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, closeSync, constants, existsSync, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, rmdirSync, unlinkSync, writeFileSync, writeSync, type Stats } from 'node:fs';
 import { Session } from 'node:inspector';
 import { isAbsolute, join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
@@ -40,6 +44,7 @@ export const SWITCH_MAX_AHEAD_MS = 26 * 3_600_000;
 export const PROBE_PERIOD_MS = 5_000;
 export const PROFILE_MS = 30_000;
 export const MACHINE_MS = 60_000;
+export const SWITCH_MAX_BYTES = 4_096; // the switch file is a line of JSON: anything longer is not one
 
 export interface LoadProbeOptions {
   env?: Record<string, string | undefined>; // default process.env
@@ -74,6 +79,7 @@ interface Running {
   timer: ReturnType<typeof setInterval>;
   loop: LoopHistogram | null;
   release: () => void;
+  run: number; // this arming's number in the process, on each line: its counters start from zero with it
   served: number; // snapshots and profiles written, numbering the next
   capture: Capture | null; // the CPU profile under way
   machineAt: number; // when mawsd's machine reading last started
@@ -85,6 +91,7 @@ type LoopHistogram = ReturnType<typeof monitorEventLoopDelay>;
 let config: Config | null = null;
 let running: Running | null = null;
 let listening = false;
+let armings = 0; // numbers each arming in this process: a line's `run`
 
 gauge('timers', () => process.getActiveResourcesInfo().filter((resource) => resource === 'Timeout').length);
 lineField('machine', () => {
@@ -147,22 +154,65 @@ function switchHolds(dir: string, until: number | null, now = Date.now()): boole
 
 function readSwitch(profileDir: string | null, now: number): { dir: string; until: number } | null {
   if (profileDir === null) return null;
+  const text = readSwitchText(join(profileDir, SWITCH_FILE));
+  if (text === null) return null;
   let body: unknown;
   try {
-    body = JSON.parse(readFileSync(join(profileDir, SWITCH_FILE), 'utf8'));
+    body = JSON.parse(text);
   } catch {
-    return null; // none, or not JSON
+    return null; // not JSON
   }
   const { dir, until } = (typeof body === 'object' && body !== null ? body : {}) as { dir?: unknown; until?: unknown };
   if (typeof dir !== 'string' || !isAbsolute(dir) || typeof until !== 'number') return null;
   return until > now && until <= now + SWITCH_MAX_AHEAD_MS ? { dir, until } : null;
 }
 
+// The switch file's text, read only as this user's own regular file of at most SWITCH_MAX_BYTES: opened without following
+// a symlink and without blocking (a named pipe there would otherwise hold the process's start until a writer came), and
+// read with a bound. Null for anything else, or none.
+function readSwitchText(path: string): string | null {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch {
+    return null;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || (process.getuid !== undefined && stat.uid !== process.getuid()) || stat.size > SWITCH_MAX_BYTES) return null;
+    const buffer = Buffer.alloc(SWITCH_MAX_BYTES + 1);
+    const read = readSync(fd, buffer, 0, buffer.length, 0);
+    return read > SWITCH_MAX_BYTES ? null : buffer.subarray(0, read).toString('utf8');
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether `ls -lde` lists an ACL on what it shows: a `+` after the mode, or an entry line (`<n>: …`). */
+export function aclListed(lsText: string): boolean {
+  const [head = '', ...entries] = lsText.split('\n');
+  return /^\S{10}\+/.test(head) || entries.some((line) => /^\s*\d+:\s/.test(line));
+}
+
+// macOS: whether `dir` carries an ACL entry (one granting another account a read would pass the 0700 test, and a file
+// made in it could inherit the grant). Node has no reader of ACLs, so `ls` prints them; one it cannot list counts as one.
+// Read only as a probe starts, and only on macOS.
+function hasAcl(dir: string, platform: NodeJS.Platform): boolean {
+  if (platform !== 'darwin') return false;
+  try {
+    return aclListed(execFileSync('/bin/ls', ['-lde', dir], { encoding: 'utf8', env: { LC_ALL: 'C' }, timeout: 5_000 }));
+  } catch {
+    return true;
+  }
+}
+
 // The output directory, the owner's alone. One the probe makes is made 0700. One that exists is taken only as it is: a
 // directory, not a symlink, this user's, and 0700; anything else is refused and left unchanged. Answers whether it was
 // `made` now or `taken` as it was, or null when refused.
-function privateDir(dir: string): 'made' | 'taken' | null {
-  const ours = (stat: Stats) => stat.isDirectory() && (process.getuid === undefined || stat.uid === process.getuid()) && (stat.mode & 0o777) === 0o700;
+function privateDir(dir: string, platform: NodeJS.Platform): 'made' | 'taken' | null {
+  const ours = (stat: Stats) => stat.isDirectory() && (process.getuid === undefined || stat.uid === process.getuid()) && (stat.mode & 0o777) === 0o700 && !hasAcl(dir, platform);
   try {
     return ours(lstatSync(dir)) ? 'taken' : null;
   } catch (error) {
@@ -171,7 +221,9 @@ function privateDir(dir: string): 'made' | 'taken' | null {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700); // the probe's own, made just now: the umask may have narrowed it
-    return ours(lstatSync(dir)) ? 'made' : null;
+    if (ours(lstatSync(dir))) return 'made';
+    rmdirSync(dir); // an ACL it inherited: refused, and taken back
+    return null;
   } catch {
     return null;
   }
@@ -199,8 +251,8 @@ function openLineFile(path: string): number | null {
 }
 
 function start(dir: string, until: number | null, source: Running['source']): void {
-  const { role, periodMs } = config!;
-  const found = privateDir(dir);
+  const { role, periodMs, platform } = config!;
+  const found = privateDir(dir, platform);
   if (found === null) return;
   const path = join(dir, `${role}-${process.pid}.jsonl`);
   const fd = openLineFile(path);
@@ -227,7 +279,7 @@ function start(dir: string, until: number | null, source: Running['source']): vo
   }
   const timer = setInterval(tick, periodMs);
   timer.unref();
-  running = { source, dir, until, fd, timer, loop, release: holdProbe(source === 'file' ? 'ordinal' : 'id'), served: 0, capture: null, machineAt: -Infinity, machine: undefined };
+  running = { source, dir, until, fd, timer, loop, release: holdProbe(source === 'file' ? 'ordinal' : 'id'), run: ++armings, served: 0, capture: null, machineAt: -Infinity, machine: undefined };
 }
 
 function stopRunning(): void {
@@ -261,6 +313,7 @@ function tick(): void {
     at: now,
     role: config.role,
     pid: process.pid,
+    run: probe.run,
     mem: { rss, heapTotal, heapUsed, external, arrayBuffers },
     loop: delay,
     cpu: process.cpuUsage(),
