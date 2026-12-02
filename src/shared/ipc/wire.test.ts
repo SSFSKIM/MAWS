@@ -512,7 +512,7 @@ describe('the protocol-2 link’s lines', () => {
 
 // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, M1): every shape the continued session adds is
 // optional, so what a build before it sends still parses, and what this build sends parses with the new keys.
-describe('the continued session’s shapes (WIRE_MINOR 72)', () => {
+describe('the continued session’s shapes (WIRE_MINOR 73)', () => {
   const X = '4bdcf0aa-38c7-44c1-b663-ae13640302dd';
   const Y = '37b56526-de2c-47fe-8a32-250a2a2166a2';
   const key = { writer: 'maws/m1', seq: 3 };

@@ -25,6 +25,11 @@ export const declineLine = ({ key, task, revision, text, wake }: Fields<'decline
 export const commentLine = ({ key, task, text, wake }: Fields<'comment'>): Line<'comment'> => ({ v: 1, key, act: 'comment', task, text, wake });
 /** The human opened the card drawn from the snapshot `seq`: "Updated" is cleared up to it. */
 export const seenLine = ({ key, task, seq }: Fields<'seen'>): Line<'seen'> => ({ v: 1, key, act: 'seen', task, seq });
+/**
+ * The human's Reopen of a closed task (the set's version 6; B6's W11), with the revision the closed card showed and the
+ * reason (`""` for none); no wake. Sent only where a read on the present connection said the door takes one.
+ */
+export const reopenLine = ({ key, task, revision, text }: Fields<'reopen'>): Line<'reopen'> => ({ v: 1, key, act: 'reopen', task, revision, text });
 
 /**
  * MAWS's waker's `tell` (B3's §20): the door is asked to send the board's notice for `keys`, outcomes of `task`, to
@@ -33,8 +38,8 @@ export const seenLine = ({ key, task, seq }: Fields<'seen'>): Line<'seen'> => ({
 export const tellLine = (key: string, task: string, session: string, keys: readonly string[]): BoardTellLine => ({ v: 1, key, act: 'tell', task, session, keys: [...keys] });
 
 /**
- * The compact text a line is sent as, its members in B1's §3 order whatever order the object holds them in: a surface's
- * four acts, and the waker's `tell`.
+ * The compact text a line is sent as, its members in B1's §3 order (B6's §23 for a reopen) whatever order the object
+ * holds them in: a surface's five acts, and the waker's `tell`.
  */
 export function lineText(line: BoardActLine | BoardTellLine): string {
   switch (line.act) {
@@ -47,6 +52,8 @@ export function lineText(line: BoardActLine | BoardTellLine): string {
       return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, text: line.text, wake: line.wake });
     case 'seen':
       return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, seq: line.seq });
+    case 'reopen':
+      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, revision: line.revision, text: line.text });
   }
 }
 
@@ -60,8 +67,8 @@ function wellFormed(value: unknown): boolean {
 
 /**
  * The line a text is, for the service to read and never to send: null unless the text is exactly the compact
- * serialization of its own parse, its strings are well formed, and its parse is a `done`, a `decline`, a `comment` or a
- * `seen` of the pin's closed shape.
+ * serialization of its own parse, its strings are well formed, and its parse is a `done`, a `decline`, a `comment`, a
+ * `seen` or a `reopen` of the pin's closed shape.
  */
 export function readLine(text: string): BoardActLine | null {
   return readAs(text, BoardActLineSchema);
