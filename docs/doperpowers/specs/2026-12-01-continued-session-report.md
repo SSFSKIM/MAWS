@@ -36,7 +36,7 @@ Branch `ux-wave/continued-session`, from `7b7924038`. No PR was opened by this r
 
 ## Friction routed around
 
-- **The doperpowers checkout was stale.** The local doperpowers main was at 1.70.0 and held a dirty file that was not this work's. I read the skills from a detached worktree of origin/main (1.71.1), which is still at `~/.local/share/maws-ux-wave/bg-move-m0/doperpowers-main`. It can be removed with `git worktree remove`.
+- **The doperpowers checkout was stale.** The local doperpowers main was at 1.70.0 and held a dirty file that was not this work's. I read the skills from a detached worktree of origin/main (1.71.1), in the run's scratch directory outside the repository.
 - **pnpm fails in this worktree**, whose `node_modules` is a symlink. Local focused runs used `./node_modules/.bin/vitest` directly. The gates ran on GitHub Actions.
 - **Electron e2e cannot run on this MacBook.** Every Mac e2e run was relayed through the dispatching session, by full sha and group.
 - **M3's fixes ran while M4 was being built.** They were made in a side worktree, then cherry-picked as `351e981a4`, `00102bf29` and `f7dc1a8a2`. The worktree and its branch were removed afterwards.
