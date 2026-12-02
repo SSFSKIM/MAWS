@@ -33,7 +33,7 @@ To see it working: the `e2e:lane-a` group plays a recorded move against a runnin
 - [x] (2026-12-01) M3 — The transcript across the seam. Reviewed clean after two fix rounds (`ada8b5e7e`, fixes cherry-picked as `351e981a4`..`f7dc1a8a2` from a side worktree while M4 ran). Interfaces as built are under Interfaces and Dependencies.
 - [x] (2026-12-01) M4 — Lane A across the move. Reviewed clean after two fix rounds (`0c4c76e3d`..`b3d9cdaa1`); class 1a green. The rounds closed the send's proof across a resync and a late answer, places held through retries, the `/background` gap before the re-point, controls bound to their engine id, and keys after an undo. Interfaces as built are under Interfaces and Dependencies.
 - [x] (2026-12-02) M5 — The window, and the move end to end. Reviewed clean after four fix rounds (`69bfaaeff`..`47d961911`); class 1a and `e2e:desk-web` green, and on the Mac `e2e:lane-a` 48/48 with its three move cases and `e2e:remote` 35/35 at `47d961911`. Interfaces as built are under Interfaces and Dependencies.
-- [ ] The whole-branch review (doperpowers:review-code, the xhigh panel), and the retrospective.
+- [x] (2026-12-02) The whole-branch review: the xhigh panel's 34 findings (9 fixed in `3fffe8787`..`422decb0f`, the rest shipped with or dismissed, Decision Log 11), then a confirming medium round whose two fixes are `56d3696f5` and `cb79ca441`; the coordinator read the last diff and closed the loop. Master merged for the hand-over. The retrospective is written.
 
 ## Terms
 
@@ -849,4 +849,21 @@ In §19, appended:
 
 ## Outcomes & Retrospective
 
-Pending: written at the finish, after the whole-branch review.
+**Built, 2026-12-02.** An app session now follows its terminal session to the engine's background host on engine 2.1.333. This holds for ← and for `/background`. The session stays one row with its app id, its pane and its transcript. Sends typed during the move, or taken but refused `moved` by the old bridge, reach the successor once and in order. Nothing destructive acts on the session in between. `e2e:lane-a` stages a move in M0's recorded order. It proves A1 to A8 and A15 in a running MAWS, a relaunch included, and passed 48/48 on the Mac at `47d961911`. `e2e:remote` holds A10 and passed 35/35. A9 is proven at the renderer and unit levels. A11 to A14 are proven at the probe, index, host and driver levels. The owner's own check, pressing ← in a real terminal session, has not been made yet.
+
+**What M0 changed.** The design was written before anyone had watched the move on disk, and four of M0's answers reshaped it:
+- `/background` parks nothing; its terminal exits. Decision Log 10 turned that exit into a handoff, read from the tail row. M0 measured the row landing before the record went in every run, so no grace was needed.
+- The fork copies no sidecars, so `earlier` was built rather than left conditional.
+- Y's head can push its root row past the head window. The root is now read past the head.
+- The stream-json engine refuses `/background`, so the move begins only in a terminal.
+
+The rig is committed under `spikes/protocol-probe/bg-move/` and can be run again. Its runs settled questions in minutes that the design had treated as open forks.
+
+**What the reviews found.** Each milestone came back clean after two to four fix rounds. The xhigh panel over the whole branch still found 34 findings, 9 of them serious enough to fix (Decision Log 11). Most of those 9 were about the order in which separately correct parts meet. Three examples:
+- A registry fact that arrives before X's row.
+- A status replayed against a record that a queued summary is about to re-point.
+- A bridge that leaves with its process while sends wait behind it.
+
+Per-milestone review could not see these, because each milestone's own order was right. The confirming round found two more of the same kind, one of them a regression from the fix wave. The lesson for work of this shape: a design whose correctness rests on the order of events from several sources should get a whole-branch order review before its last milestone, not after it.
+
+**What stays.** Nine groups of rare or display-only edges are rows in the tech-debt tracker, dated 2026-12-02. The `ai-title` carry, idle-job retirement and workflow files were never observed. Other machines' viewers are a ticket of their own (Decision Log 8). `WIRE_MINOR` is 73 over master's 72.
