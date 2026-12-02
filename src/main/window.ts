@@ -7,6 +7,7 @@ import type { WindowState } from '@shared/ipc/schema/layout';
 import { buildCsp } from './csp';
 import { appWindows, registerAppWindow } from './windows'; // E2
 import { recordImeTrace } from './ime-trace'; // P2-F S ime-trace, temporary
+import { forwardPageLog } from './page-log'; // the local read again (2026-12-02)
 import { showAppWindow } from './window-show';
 // E2 start
 import { attributeConsole, guardFrames, guardWindowNavigation, isCspExempt } from '../render/policies';
@@ -95,6 +96,7 @@ export function createWindow(theme: ResolvedTheme, placement: WindowState | null
   guardFrames(win.webContents, process.env);
   attributeConsole(win.webContents, emit);
   // E2 end
+  forwardPageLog(win.webContents); // the local read again (2026-12-02): the page's own lines for main.log
 
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   // refused, and on the seam log as a frame's; the dev server's page may reload itself (P4 W2-C)
