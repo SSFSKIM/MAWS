@@ -10,6 +10,7 @@ import { APP, harness, HUB, MANIFEST, newRef, ORG, OTHER_WINDOW, WINDOW, type Ha
 import { updateOffered } from './links';
 import { CANDIDATE_MS, prefillName, RECONCILE_MS, TargetRefused } from './run';
 import { SshTimeout } from '../ssh';
+import { machineFailure } from './types';
 
 vi.mock('electron', () => ({ systemPreferences: { promptTouchID: () => Promise.reject(new Error('no system prompt in the suites')) } }));
 
@@ -112,6 +113,48 @@ describe('§11: the run, step by step', () => {
       expect(g.status().failure).toMatchObject({ reason, step: 'connecting', left: null, ...(origin === undefined ? {} : { values: { origin } }) });
       expect(g.status().failure!.technical, 'Acceptance 14: never empty').not.toBe('');
     }
+  });
+
+  // A15: what the machine prints after an answer was given can carry it back (a login script that echoes it, a sudo
+  // prompt's reply in an error): no failure, Technical details or log line holds an answer given on the run
+  it('an answer given on the run is in no failure, Technical details or log line, whatever the machine printed back', async () => {
+    const SECRET = 'correct-horse-7';
+    const signedIn = async (machine: Parameters<typeof world>[0]['machine'] = {}) => {
+      const h = await world({ machine });
+      h.questions = [{ kind: 'password', origin: { kind: 'host', host: 'build-box', destination: true }, again: false }];
+      const started = await h.run.start(ADD(), WINDOW);
+      await h.until(() => h.run.status()?.prompt !== null, 'the question');
+      h.run.answer({ run: started.ok ? started.run : 0, prompt: h.status().prompt!.id, answer: SECRET });
+      await h.until(() => step(h) === 'ready' || step(h) === 'failed', 'the check');
+      return { h, run: started.ok ? started.run : 0 };
+    };
+    const clean = (h: Harness) => {
+      expect(outward(h).filter((text) => text.includes(SECRET))).toEqual([]);
+      expect(h.logs.length).toBeGreaterThan(0);
+    };
+    // the check's facts, refused with what the machine said
+    const refused = await signedIn({ arch: `armv7l-${SECRET}` });
+    expect(refused.h.status().failure).toMatchObject({ reason: 'unsupported', values: { arch: expect.stringContaining('armv7l-') } });
+    clean(refused.h);
+    // the install's failure text
+    const failing = await signedIn();
+    failing.h.installAnswer = async () => {
+      throw machineFailure('install', {}, `sudo: a password is required\n${SECRET}\n`);
+    };
+    await pressed(failing.h, failing.run);
+    await settled(failing.h);
+    expect(failing.h.status().failure).toMatchObject({ reason: 'install', technical: expect.stringContaining('a password is required') });
+    clean(failing.h);
+    // the upload directory left, under a home the machine reported
+    const left = await signedIn();
+    left.h.installAnswer = async (m) => {
+      Object.assign(m, { wrapper: true, running: true, installed: { state: 'identified', identity: APP } });
+      return { change: 'installed', release: MANIFEST.packs['linux-x64'].release, leftover: `/home/${SECRET}/.local/share/maws/mawsd/upload/x` as never };
+    };
+    await pressed(left.h, left.run);
+    await settled(left.h);
+    expect(left.h.logs.some((line) => line.includes('upload directory'))).toBe(true);
+    clean(left.h);
   });
 
   it('connecting: ssh exits, and the run fails by what it said; a fresh status marks the failed step', async () => {

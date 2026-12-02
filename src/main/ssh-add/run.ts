@@ -12,10 +12,13 @@
 // org. Every continuation of an awaited step applies only while the run is still the current one and still at the step
 // that started it (`at`). Every change of the run goes through `publish`, which emits the whole status.
 //
-// Secrets: the code is a local of `enroll` alone, written to the channel's stdin; an answer to ssh's question goes from
-// `answer` to the helper and is not kept. After the code was written, nothing the machine printed is kept: its output is
-// reduced to bounded fields (enroll-output.ts) and the details are composed from them; a connection failure's text is
-// not kept either, since a channel's stderr is the machine's.
+// Secrets: the code is a local of `enroll` alone, written to the channel's stdin; an answer to ssh's question (a
+// password, a passphrase, a challenge's reply) goes from `answer` to the helper, and is held with the run only to be
+// taken out of every text the run lets out: a failure's values and Technical details, and each log line. What the machine
+// prints after it signed in can carry an answer back (a login script, a sudo reply in an error), and so can a path built
+// from what it reported (the upload directory under its home). After the code was written, nothing the machine printed is
+// kept: its output is reduced to bounded fields (enroll-output.ts) and the details are composed from them; a connection
+// failure's text is not kept either, since a channel's stderr is the machine's.
 //
 // A run that stops after the code says only what it knows and removes nothing (A34): it joins an approval in flight,
 // then classifies the exact candidate by its ref and key against the verified head, read again, and the signer's slot,
@@ -49,6 +52,8 @@ export const RECONCILE_EVERY_MS = 3_000;
 /** A29: the hub shows the candidate within 60 s of the machine's answer, or the run fails `no-key`. */
 export const CANDIDATE_MS = 60_000;
 const POLL_MS = 500;
+/** The shortest answer taken out of what the run says (A15). */
+const SCRUB_MIN = 4;
 const KEYS_MS = 30_000;
 const SYNC_MS = 60_000;
 
@@ -130,6 +135,8 @@ type Run = {
   asks: Ask[];
   /** The last question answered with a cancel, whose origin names a refused host key. */
   refusedOrigin: string | null;
+  /** Each answer given on the run (A15), only to take it out of what the run says (`scrub`); never said or sent. */
+  answers: Set<string>;
   ready: NonNullable<SshAddStatus>['ready'];
   progress: NonNullable<SshAddStatus>['progress'];
   keys: NonNullable<SshAddStatus>['keys'];
@@ -183,7 +190,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   let closed = false;
   /** Every teardown not yet finished: quit joins them all. */
   const teardowns = new Set<Promise<void>>();
-  const log = (run: Run, line: string) => deps.log(`ssh-add: run ${run.id} (${run.purpose} ${run.host}): ${line}`);
+  const log = (run: Run, line: string) => deps.log(scrub(run, `ssh-add: run ${run.id} (${run.purpose} ${run.host}): ${line}`));
 
   // ---- the status ----
 
@@ -256,7 +263,8 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   function fail(run: Run, reason: string, step: StepId, options: { values?: Record<string, string>; technical?: string; left?: Left } = {}): void {
     cancelUnwritten(run);
     refreshUpdateLink(run);
-    run.failure = { reason, step, values: { ...(run.name === null ? {} : { name: run.name }), ...options.values }, technical: technicalOf(reason, step, options.technical), left: options.left ?? null };
+    const values = Object.fromEntries(Object.entries({ ...(run.name === null ? {} : { name: run.name }), ...options.values }).map(([key, value]) => [key, scrub(run, value)]));
+    run.failure = { reason, step, values, technical: scrub(run, technicalOf(reason, step, options.technical)), left: options.left ?? null };
     run.progress = null;
     log(run, `failed: ${reason}${options.left ? ` (left ${options.left})` : ''}`);
     move(run, 'failed');
@@ -307,6 +315,13 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
   }
 
   // ---- the questions ----
+
+  /** A15: `text` with every answer given on the run taken out, the longest first, so one inside another leaves no half of it. */
+  function scrub(run: Run, text: string): string {
+    let out = text;
+    for (const answer of [...run.answers].sort((a, b) => b.length - a.length)) out = out.split(answer).join('[an answer]');
+    return out;
+  }
 
   const ask = (run: Run): SshAsk => (prompt, withdrawn) =>
     new Promise<string | null>((resolve) => {
@@ -870,6 +885,7 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       steps,
       asks: [],
       refusedOrigin: null,
+      answers: new Set(),
       ready: null,
       progress: null,
       keys: null,
@@ -972,6 +988,10 @@ export function createSshAddRun(deps: SshAddDeps): SshAddRun {
       const asked = run.asks.find((a) => a.id === prompt);
       if (asked === undefined) return;
       if (answer === null && asked.prompt.kind === 'host-key' && asked.prompt.origin.kind === 'host') run.refusedOrigin = asked.prompt.origin.host;
+      // an answer that cannot be told from ordinary words (a reply of a few characters) would take those words out of every
+      // text, so only one of SCRUB_MIN characters or more is held; a password or passphrase that short is no secret
+      const secret = asked.prompt.kind === 'password' || asked.prompt.kind === 'passphrase' || asked.prompt.kind === 'challenge';
+      if (secret && answer !== null && answer.length >= SCRUB_MIN) run.answers.add(answer);
       asked.resolve(answer);
     },
     approve({ run: id }) {
