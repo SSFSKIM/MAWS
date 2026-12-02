@@ -1954,6 +1954,39 @@ describe('across the move', () => {
       expect(h.state()?.deliveries[0]).toMatchObject({ key: key(1), state: 'unconfirmed' });
     });
 
+    // round 2, item 2: the move said by a `deliver` answer alone, the stream silent, then the bridge gone
+    it('keeps a bridge whose deliver answer said moved, gone before its stream said anything, until the re-point', async () => {
+      const { old, h } = await liveOld(5000, { answerMs: 8000 });
+      old.move({}, { announce: false });
+      void h.driver.send(APP, 'A'); // answered moved: the lane waits for the re-point
+      await expect.poll(() => delivers(old), { timeout: 3000 }).toHaveLength(1);
+      const from = h.changes.length;
+      await old.close();
+      await new Promise((r) => setTimeout(r, 400));
+      expect(h.changes.slice(from).some((c) => c.state === null)).toBe(false);
+      expect(h.state()?.deliveries.map((d) => d.state)).toEqual(['queued']);
+      const next = await successor();
+      repoint(h);
+      await expect.poll(() => delivers(next).map((d) => d.text), { timeout: 3000 }).toEqual(['A']);
+    });
+
+    // round 2, item 3: a successor ready by `/status` whose stream's snapshot never comes is not live
+    it('keeps a successor whose snapshot has not come starting past the window, taking no send, until it does', async () => {
+      const { h } = await liveOld(500, { answerMs: 8000 });
+      const next = await successor();
+      next.holdStreams(true);
+      repoint(h, worker);
+      const a = h.driver.send(APP, 'A');
+      expect(await a).toMatchObject({ state: 'refused', code: 'no-bridge' });
+      await expect.poll(() => h.state()?.moving, { timeout: 3000 }).toBeUndefined();
+      expect(h.state()).toMatchObject({ bridge: 'starting', reason: 'the session’s bridge is starting' });
+      expect(await h.driver.send(APP, 'B')).toEqual({ key: null, state: 'refused', reason: 'the session’s bridge is starting', code: 'no-bridge' });
+      next.holdStreams(false);
+      await expect.poll(() => h.state()?.bridge, { timeout: 3000 }).toBe('live');
+      expect(await h.driver.send(APP, 'C')).toMatchObject({ state: 'entered' });
+      expect(delivers(next).map((d) => d.text)).toEqual(['C']);
+    });
+
     // item 4: the window ends with no successor bridge; what waited is published refused before the state goes
     it('publishes the refusals of what waited before the state of a successor that never answered goes', async () => {
       const { old, h } = await liveOld(500, { answerMs: 8000 });

@@ -201,7 +201,6 @@ interface Session {
   previous: DeliveryLane | null; // board 940: the old session's lane, whose entries are reported until they expire
   move: { timer: NodeJS.Timeout; drain: EventStream | null } | null; // board 940: from the re-point to its window's end
   moving: boolean; // board 940: from the re-point until the successor's bridge is live, within the window
-  movedAt: number | null; // board 940: when its bridge first said the session moved (its fold's word)
   movedProbe: NodeJS.Timeout | null; // board 940: the probe at the end of a moved bridge's grace, once it went away
   watches: Map<string, Watch>;
   modelChain: Promise<unknown>;
@@ -216,6 +215,7 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 const refused = (code: string, message: string): ControlResult => ({ state: 'refused', code, message });
 // Board 940: where a moved session continues, as its bridge names it (sminos's `movedReason`): the alias and short id
 // Board 940: a control admitted under one engine session whose post would now go to its successor's bridge (M4 review, 5)
+const STARTING_REASON = 'the session’s bridge is starting';
 const RETARGETED = 'the session moved to the background before this was sent; nothing was sent';
 const movedName = (m: Moved): string | null => (m.successor === null ? null : m.alias !== null ? `${m.alias} (${m.successor.slice(0, 8)})` : m.successor.slice(0, 8));
 
@@ -404,11 +404,13 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
 
   // Board 940 (M4 review, 3): a bridge that said its session moved and then went away is held as it was for the move's
   // window from its word, so its lane keeps waiting for the re-point (nothing dropped) and the state keeps its notice;
-  // `/background` ends the terminal's process, and its bridge with it, about a second before the index re-points. Probed
-  // again at the window's end, when its going is read as any bridge's.
+  // `/background` ends the terminal's process, and its bridge with it, about a second before the index re-points. The
+  // word is the lane's wait for a re-point, whichever connection said it: the stream, or a `deliver` answered `moved`.
+  // Probed again at the window's end, when its going is read as any bridge's.
   function movedGrace(s: Session): boolean {
-    if (s.fold.moved() === null || s.movedAt === null) return false;
-    const left = s.movedAt + timing.moveWindowMs - Date.now();
+    const since = s.lane.awaitingSince;
+    if (since === null) return false;
+    const left = since + timing.moveWindowMs - Date.now();
     if (left <= 0) return false;
     closeState(s);
     if (s.movedProbe === null) {
@@ -419,6 +421,13 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       s.movedProbe.unref();
     }
     return true;
+  }
+
+  // Board 940 (M4 review round 2, 3): a successor whose lane is still gated is not live, though its `/status` says so,
+  // until the check that opens the gate passes (its state stream's snapshot in): it takes no send it could not post.
+  function ready(s: Session): BridgeState {
+    if (s.bridge === null) return { bridge: 'none', reason: NO_BRIDGE };
+    return s.bridge.bridge === 'live' && s.lane.isGated ? { bridge: 'starting', reason: STARTING_REASON } : s.bridge;
   }
 
   // Board 940: the bridge is live and its state stream's snapshot in, so a successor's lane may post, and a move is over.
@@ -491,10 +500,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
           } else if (line.type === 'agent') s.agents.event(line);
           else if (s.fold.event(line)) dirty = true;
         }
-        if (!movedBefore && s.fold.moved() !== null) {
-          s.movedAt = Date.now();
-          s.lane.awaitMove(); // board 940: nothing more is posted to a bridge that moved
-        }
+        if (!movedBefore && s.fold.moved() !== null) s.lane.awaitMove(); // board 940: nothing more is posted to a bridge that moved
         if (s.agents.version !== agentsBefore || originOf(s) !== originBefore) s.follow?.bridgeChanged();
         if (dirty) changed(s);
         else if (JSON.stringify(s.fold.mainTool()) !== toolBefore) tell(s);
@@ -553,7 +559,6 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     s.status = null;
     s.bridge = null;
     s.fold = new SessionFold(engine);
-    s.movedAt = null;
     if (s.movedProbe) clearTimeout(s.movedProbe);
     s.movedProbe = null;
     s.snapshotted = false;
@@ -762,8 +767,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     return {
       appSessionId: s.appId,
       engineSessionId: s.engine,
-      bridge: moved !== null ? 'none' : s.bridge.bridge,
-      reason: moved !== null ? MOVED_REASON(movedName(moved)) : s.bridge.reason,
+      ...(moved !== null ? { bridge: 'none' as const, reason: MOVED_REASON(movedName(moved)) } : ready(s)),
       launch: typeof s.status.launch === 'string' ? s.status.launch : null,
       sminos,
       ops: strings(capabilities?.ops),
@@ -811,7 +815,6 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       previous: null,
       move: null,
       moving: false,
-      movedAt: null,
       movedProbe: null,
       watches: new Map(),
       modelChain: Promise.resolve(),
@@ -891,7 +894,8 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     if (s.bridge === null) return { code: 'no-bridge', message: NO_BRIDGE };
     const moved = s.fold.moved();
     if (moved !== null) return { code: 'moved', message: MOVED_REASON(movedName(moved)) };
-    if (s.bridge.bridge !== 'live') return { code: 'no-bridge', message: s.bridge.reason ?? NO_BRIDGE };
+    const bridge = ready(s);
+    if (bridge.bridge !== 'live') return { code: 'no-bridge', message: bridge.reason ?? NO_BRIDGE };
     return null;
   }
 
@@ -968,6 +972,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     } catch {
       return { outcome: 'refused', code: 'no-bridge', message: 'the session’s bridge did not answer; nothing was sent' };
     }
+    if (s.engine !== engine) return { outcome: 'refused', code: 'moved', message: RETARGETED }; // re-pointed during the read
     if (current.status === 410 || current.status === 404) return settledAnswer(s, request, current);
     if (current.status !== 200 || current.body === null) return { outcome: 'refused', code: 'failed', message: `the bridge answered ${current.status} for the request` };
     const controls = (record(record(s.status?.capabilities)?.controls) ?? {}) as Record<string, { available: boolean; reason?: string }>;

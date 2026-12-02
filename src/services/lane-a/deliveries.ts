@@ -146,6 +146,7 @@ export class DeliveryLane {
   private down = false; // the state stream ended, and its fresh snapshot has not come yet
   // Board 940: the bridge said moved and no re-point has come yet (its window's timer); the lane posts nothing meanwhile
   private awaiting: NodeJS.Timeout | null = null;
+  private awaitStart: number | null = null; // when that wait began
   private handedOff = false; // the successor's lane took this one's places: nothing more is posted here
   private successor: DeliveryLane | null = null; // told each time a send whose place it holds changes
   private gated: boolean; // a successor's lane, before its bridge is live: it takes sends and posts none
@@ -206,6 +207,16 @@ export class DeliveryLane {
     else if (outcome === 'refused') this.settle(send, 'refused', { reason: reason ?? 'the session refused it', ...(code !== undefined && { code }) });
   }
 
+  /** Board 940: since when the lane has waited for a re-point (a bridge said moved, by any connection); null while not. */
+  get awaitingSince(): number | null {
+    return this.awaitStart;
+  }
+
+  /** Board 940: a successor's lane whose bridge has not yet passed the check that opens it. */
+  get isGated(): boolean {
+    return this.gated;
+  }
+
   /** Whether a send of this lane has not settled (board 940: the drain is closed once none has). */
   get unsettled(): boolean {
     return this.sends.some((s) => !FINAL.has(s.state));
@@ -215,8 +226,10 @@ export class DeliveryLane {
   // re-point, then settles as what MAWS knows of it says.
   awaitMove(): void {
     if (this.awaiting !== null || this.handedOff || this.closed) return;
+    this.awaitStart = Date.now();
     this.awaiting = setTimeout(() => {
       this.awaiting = null;
+      this.awaitStart = null;
       for (const s of this.sends) {
         if (FINAL.has(s.state) || this.conditionOf(s) === 'held') continue;
         this.settle(s, 'refused', { reason: s.moved?.words ?? MOVED_WORDS, code: 'moved' });
@@ -233,6 +246,7 @@ export class DeliveryLane {
     const { seqs, writer, session } = this.options;
     if (old.awaiting) clearTimeout(old.awaiting);
     old.awaiting = null;
+    old.awaitStart = null;
     old.handedOff = true;
     old.successor = this;
     seqs.seed(session, seqs.last(old.options.session));
@@ -331,6 +345,7 @@ export class DeliveryLane {
     this.closed = true;
     if (this.awaiting) clearTimeout(this.awaiting);
     this.awaiting = null;
+    this.awaitStart = null;
     for (const s of [...this.sends]) if (s.place !== null) this.burn(s); // the old lane settles its own sends
     this.dropQueued(reason);
     for (const s of this.sends) {
@@ -445,7 +460,7 @@ export class DeliveryLane {
       }
       if (posted.status === 200 && body.ok === true) {
         if (result.duplicate === true && attempt === 0) this.settle(send, 'refused', { reason: 'the bridge had already taken this key' });
-        else if (send.lost === 'resnapped') this.settle(send, 'unconfirmed', { reason: LOST_REASON });
+        else if (send.lost === 'resnapped' && send.moved === null) this.settle(send, 'unconfirmed', { reason: LOST_REASON }); // board 940: a keyed `moved` outranks the resync
         else if (send.state === 'queued') {
           send.state = 'submitted';
           this.options.changed();

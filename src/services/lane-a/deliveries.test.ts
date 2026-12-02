@@ -477,6 +477,25 @@ describe('the lane across the move', () => {
     expect(old.entries()[0]).toMatchObject({ state: 'refused', code: 'moved', resentAs: key(2) });
   });
 
+  // M4 review round 2, item 1: the keyed `moved` arrives while the post is still out, the stream is lost and resnapped,
+  // and the post's answer comes last: the proof still stands.
+  it('keeps a key named refused as the move before its post answered, across a resync, against the late answer', async () => {
+    const first = deferred<PostResult>();
+    const { old, posted, repoint } = lanes(() => first.promise);
+    void old.send('A');
+    await expect.poll(() => old.entries()[0]?.state).toBe('queued');
+    old.fate(key(1), 'refused', undefined, WORDS, 'moved');
+    old.streamLost();
+    old.snapshotArrived();
+    first.resolve(submitted); // the original answer, last
+    await new Promise((r) => setTimeout(r, 30));
+    expect(old.entries()[0]?.state).not.toBe('unconfirmed');
+    const next = repoint();
+    next.openGate();
+    await expect.poll(() => posted.map((p) => [p.seq, p.text])).toEqual([[2, 'A']]);
+    expect(old.entries()[0]).toMatchObject({ state: 'refused', code: 'moved', resentAs: key(2) });
+  });
+
   // M4 review, item 2: a retry still out at the re-point, whatever it is answered, settles nothing: an earlier copy may
   // have entered. Only the key's fate, or the drain's or the window's end, does.
   it('lets no answer to a retry out at the re-point release its place', async () => {
