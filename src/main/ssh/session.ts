@@ -106,7 +106,12 @@ export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshA
     const isWithdrawn = new Promise<undefined>((resolve) => withdrawn.signal.addEventListener('abort', () => resolve(undefined), { once: true }));
     try {
       if (prompt.kind === 'notice') {
-        void ask(prompt, withdrawn.signal).catch(() => undefined);
+        // a notice is never answered; its Cancel (null) ends the opening, so a security key touched afterwards signs
+        // in nothing. It stays until its helper goes (ssh ends it once the key was touched).
+        void ask(prompt, withdrawn.signal).then(
+          (answer) => answer === null && !withdrawn.signal.aborted && stop(failure('cancelled', '')),
+          () => undefined,
+        );
         await isWithdrawn;
         return;
       }

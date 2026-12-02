@@ -323,6 +323,14 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     await session.close();
   });
 
+  it('ends the opening `cancelled` when a security key’s notice is cancelled: a touch afterwards signs in nothing', async () => {
+    const { deps, leftovers, alive } = rig({ evaluation: evaluation(), questions: [{ notice: 'Confirm user presence for key ED25519-SK SHA256:x', forMs: 5_000 }] });
+    const opening = openSshSession(BUILD_BOX, deps, async (prompt) => (prompt.kind === 'notice' ? null : 'yes'), never);
+    await expect(within(4_000, opening)).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(leftovers()).toEqual([]);
+    expect(alive()).toEqual([]);
+  });
+
   it('stops while the master connects: rejected `cancelled`, no process, no socket, no directory (A33)', async () => {
     const { deps, leftovers, alive, entries } = rig({ evaluation: evaluation(), master: { hang: true } });
     const stop = new AbortController();
