@@ -44,7 +44,7 @@ import {
 import { FakeSminos } from '../endpoint/rl10/fake-sminos';
 import { helloFrame, projectFrames, restatedFrame } from '../support/sminos-frames';
 import { pinnedCommit } from '../support/board-live';
-import { ACK_MS, actAfter, assertScratch, cardIds, cardOf, enrolMachine, FAKE_TAILNET, footOf, freePort, INSTRUMENT, pairPhone, Phone, PHONE, round, SHEET_DONE_MS, sheetOf, sleep, startOrg, visible, type Org } from './support/cards-phone';
+import { ACK_MS, actAfter, assertScratch, cardIds, cardOf, enrolMachine, FAKE_TAILNET, footOf, freePort, INSTRUMENT, pairPhone, Phone, PHONE, round, SHEET_DONE_MS, sleep, startOrg, type Org } from './support/cards-phone';
 import { endTrees, processesUnder, processTable, selfOf, treeOf } from './support/process-tree';
 import { SshHop } from './support/ssh-hop';
 
@@ -390,8 +390,6 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         await cardOf(p, 'q1').getByLabel('Your answer to q1').fill(ANSWER);
         const since = await p.evaluate(() => performance.now());
         guard('step 4’s answer');
-        // the receipt is watched from before the press: it may stand only until the delivery replaces it
-        const receipt = visible(sheetOf(p).getByText(/^Accepted\./), TURN_MS).then(() => true, () => false);
         await footOf(p).getByRole('button', { name: 'Send 1 answer' }).click();
         const act = await actAfter(phone, since);
         expect(await phone.gestures(), 'one gesture for the Send').toBe(gestures + 1);
@@ -399,8 +397,14 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         expect(inbox.by, 'the inbox’s line reads by desk').toBe('desk');
         expect(act.done.outcome?.results?.find((r) => r.key === inbox.key)?.state, 'the door applied it').toBe('applied');
         await until('the answer delivered', TURN_MS, () => recordOf(sid).closed.q1?.deliveredAt !== undefined, () => terminals.pane('reached'));
-        const sawAccepted = await receipt;
-        expect(sawAccepted, 'the card read accepted').toBe(true);
+        // the card read accepted: its receipt entered the page after the press and no later than the delivery (the page's
+        // own record of it, which a receipt drawn for an instant still leaves; INSTRUMENT's `receipts`)
+        const origin = await p.evaluate(() => performance.timeOrigin);
+        const receipts = (await phone.marks()).receipts.filter((at) => at >= since);
+        expect(receipts.length, 'the card read accepted after the press').toBeGreaterThanOrEqual(1);
+        const deliveredAt = Date.parse(recordOf(sid).closed.q1!.deliveredAt!);
+        const receiptAt = origin + receipts[0]!;
+        expect(receiptAt, 'no later than the delivery').toBeLessThanOrEqual(deliveredAt);
         await idle(scratch, sid);
         const carrying = envelopes(rowsOf(sid)).filter((e) => e.blocks.some((b) => b.keys.includes(String(inbox.key))));
         expect(carrying, 'one envelope carries the answer').toHaveLength(1);
@@ -411,7 +415,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         await closePane('reached', reached.pid);
         return {
           device, choice: reached.choice.replace(cards!.name, '<cards>'), result: call.result, line: '1 open question · <hub>/cards/<ref>/s/<session>', pushes: 1, h2: h2?.includes('rl2.sheet-cards') ? 'lists rl2.sheet-cards' : h2,
-          ack: act.ack.state, ackMs: asRun.putAck, doneMs: asRun.putDone, entry: act.done.outcome, by: inbox.by, sawAccepted, envelope: carrying[0]!.kind, reply: next.slice(0, 300),
+          ack: act.ack.state, ackMs: asRun.putAck, doneMs: asRun.putDone, entry: act.done.outcome, by: inbox.by, receipt: { afterPressMs: round(receipts[0]! - since), beforeDeliveryMs: round(deliveredAt - receiptAt) }, envelope: carrying[0]!.kind, reply: next.slice(0, 300),
         };
       }, { model: true });
 

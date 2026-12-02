@@ -24,9 +24,23 @@ export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, ha
 // What the page itself saw, kept in the page by an init script: each call of the passkey (the gesture's moment) and
 // every message the page parsed that the rig times or counts (the channel's `ack`, `done`, a call's `result`, a query's
 // `queried`, the endpoint's `h2`), each with performance.now(). The channel's frames are sealed end to end, so the
-// page's own parse of them is where they are seen as they arrive; nothing of the app is changed.
+// page's own parse of them is where they are seen as they arrive; nothing of the app is changed. And `receipts`: the
+// moment each text beginning "Accepted." (an outcome card's receipt) entered the document, seen by a MutationObserver,
+// so a receipt that stands only until the delivery replaces it is caught however briefly it is drawn (C6.4's step 4).
 export const INSTRUMENT = `(() => {
-  const marks = (window.__c63 = { gestures: [], messages: [] });
+  const marks = (window.__c63 = { gestures: [], messages: [], receipts: [] });
+  const accepted = (text) => typeof text === 'string' && text.trimStart().startsWith('Accepted.');
+  const holds = (node) => {
+    if (node.nodeType === 3) return accepted(node.data);
+    if (node.nodeType !== 1) return false;
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) if (accepted(text.data)) return true;
+    return false;
+  };
+  new MutationObserver((records) => {
+    const at = performance.now();
+    if (records.some((r) => (r.type === 'characterData' ? accepted(r.target.data) : Array.from(r.addedNodes).some(holds)))) marks.receipts.push(at);
+  }).observe(document, { subtree: true, childList: true, characterData: true });
   const parse = JSON.parse;
   JSON.parse = function (text, reviver) {
     const value = parse.call(this, text, reviver);
@@ -47,7 +61,7 @@ export const INSTRUMENT = `(() => {
   }
 })();`;
 export type Mark = { t: string; at: number; opId: string | null; id: string | null; state: string | null; reason: string | null; outcome?: { state: string | null; ok: boolean | null; results?: { key: string; state: string }[] }; kind?: string | null; capabilities?: string[] };
-export type Marks = { gestures: number[]; messages: Mark[] };
+export type Marks = { gestures: number[]; messages: Mark[]; receipts: number[] };
 
 export const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 export const round = (ms: number) => Number(ms.toFixed(1));
