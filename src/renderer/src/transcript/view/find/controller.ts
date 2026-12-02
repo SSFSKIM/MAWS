@@ -72,10 +72,11 @@ export interface FindDeps {
   clock: PassClock; // performance.now and a macrotask in the app; stepped by hand in tests
   /** The next frame (the jump scrolls and the row is drawn in it). */
   frame(): Promise<void>;
-  /** Brings the current match's range into view through what clips it (M10's `revealMatch`); a clip it opens, it opens
-   *  through `open`, so the match holds it and the next one closes it. `stale` says find moved on since (a keystroke, a
-   *  step, the bar's close): the reveal then waits for no frame more and scrolls nothing. */
-  reveal(range: Range, open: (disclosure: string) => void, stale: () => boolean): Promise<void>;
+  /** Brings the current match into view through what clips it (M10's `revealMatch`), its range read from `resolve` at
+   *  each of its passes (a drawing can be replaced between frames); a clip it opens, it opens through `open`, so the
+   *  match holds it and the next one closes it. `stale` says find moved on since (a keystroke, a step, the bar's close):
+   *  the reveal then waits for no frame more and scrolls nothing. */
+  reveal(resolve: () => Range | null, open: (disclosure: string) => void, stale: () => boolean): Promise<void>;
 }
 
 // One match, where it is in the session: its row, which part and which of that part's matches, its words' offsets, what
@@ -146,6 +147,10 @@ export function createFindController(deps: FindDeps): FindController {
   let assembledFrom: { entry: TranscriptEntry | undefined; search: Search; epoch: number } | null = null; // what it was counted over
   let current = -1;
   let pendingStep: -1 | 1 | null = null;
+  // the current match when the bar last closed, by row, part and place among the part's matches: a step on a closed bar
+  // steps from it (M10's fix wave); `resume` is it while that step's first count is awaited
+  let left: { row: RowId; scope: string; nth: number } | null = null;
+  let resume: { row: RowId; scope: string; nth: number } | null = null;
   let views = new Map<RowId, readonly FindMatch[]>();
   let hold: Held[] = [];
   let going = 0;
@@ -391,9 +396,14 @@ export function createFindController(deps: FindDeps): FindController {
     assembled = null;
     let go = fresh;
     if (fresh) {
-      current = byView(result);
-      if (pendingStep === -1 && current >= 0) current = (current - 1 + result.matches.length) % result.matches.length;
+      const from = resume === null ? -1 : result.matches.findIndex((match) => match.row === resume!.row && match.scope === resume!.scope && match.nth === resume!.nth);
+      if (from >= 0 && pendingStep !== null) current = (from + pendingStep + result.matches.length) % result.matches.length;
+      else {
+        current = byView(result);
+        if (pendingStep === -1 && current >= 0) current = (current - 1 + result.matches.length) % result.matches.length;
+      }
       pendingStep = null;
+      resume = null;
     } else ({ index: current, replaced: go } = keepCurrent(before, current, result));
     if (walk?.counting) return settleWalk(go);
     finish(go);
@@ -501,14 +511,17 @@ export function createFindController(deps: FindDeps): FindController {
       for (const key of after.ui.openStretches ?? []) if (!folds.stretches.has(key)) hold.push({ kind: 'stretch', key, turns: new Set(match.turnId === null ? [] : [match.turnId]) });
     }
     const stale = () => seq !== going || !opened;
+    // the match's range in the mounted row as it is drawn now
+    const resolve = () => {
+      const element = deps.mounted(match.row);
+      const scope = element === null ? null : scopeIn(element, match.scope);
+      return (scope === null ? undefined : rangesIn(scope, folded)[match.nth]) ?? null;
+    };
     for (let tries = 0; tries < REVEAL_FRAMES; tries += 1) {
       await deps.frame();
       if (stale()) return;
-      const element = deps.mounted(match.row);
-      const scope = element === null ? null : scopeIn(element, match.scope);
-      const range = scope === null ? undefined : rangesIn(scope, folded)[match.nth];
-      if (range !== undefined) {
-        await deps.reveal(range, (id) => {
+      if (resolve() !== null) {
+        await deps.reveal(resolve, (id) => {
           if (!stale()) openHeld(id);
         }, stale);
         return;
@@ -634,6 +647,9 @@ export function createFindController(deps: FindDeps): FindController {
     close() {
       if (!opened) return;
       lastQuery = query;
+      const at = counted?.matches[current];
+      if (at !== undefined) left = { row: at.row, scope: at.scope, nth: at.nth };
+      else if (resume === null) left = null; // closed again before a resumed step's count: it still steps from there
       opened = false;
       generation += 1;
       for (const stop of unsubscribe) stop();
@@ -648,6 +664,7 @@ export function createFindController(deps: FindDeps): FindController {
       assembled = null;
       current = -1;
       pendingStep = null;
+      resume = null;
       publishViews();
       emit();
     },
@@ -661,6 +678,7 @@ export function createFindController(deps: FindDeps): FindController {
       generation += 1;
       going += 1;
       pendingStep = null;
+      resume = null;
       active = null;
       counted = null;
       assembled = null;
@@ -676,6 +694,7 @@ export function createFindController(deps: FindDeps): FindController {
         query = lastQuery;
         pendingStep = direction;
         apply();
+        resume = left; // this query's first count steps from the match the bar left
         return;
       }
       if (quiet !== null) {

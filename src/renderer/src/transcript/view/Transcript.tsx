@@ -120,8 +120,9 @@ export interface TranscriptListHandle {
   band(): { top: number; bottom: number; left: number; right: number };
   setTopInset(px: number): void;
   // UX wave U3b, landing 2 (M10; Interfaces §G): the list's own step of a find reveal: a rectangle (viewport coordinates)
-  // not wholly inside the band is brought a third down it; it opens nothing and scrolls nothing nested
-  reveal(rect: { top: number; bottom: number }): void;
+  // not wholly inside the band is brought a third down it; one that `avoid` covers (a sticky box that stays where it is
+  // as the list moves) is brought a third down the band under it. It opens nothing and scrolls nothing nested
+  reveal(rect: { top: number; bottom: number }, avoid?: { top: number; bottom: number }): void;
 }
 
 export interface TranscriptListProps {
@@ -187,6 +188,11 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   const topInset = useRef(0);
   const startGap = useRef(0);
   const [paddingStart, setPaddingStart] = useState(0); // the same sum, for the options each render gives
+  // UX wave U3b, landing 2 (M10's fix wave): while an overlay covers the pane's top (the find bar), the list's start
+  // keeps that much room before its first row, so a match in the first rows can be brought out from under it; the
+  // offset moves with the room, so nothing the reader sees moves as the bar opens or closes. None while nothing covers it.
+  const [clearance, setClearance] = useState(0);
+  const shift = useRef(0);
   // P2-C start (2026-10-09): the geometry as the follow rule last knew it. The end can move before a queued native
   // scroll event arrives; reaching the end observed before that movement still means the reader returned to latest.
   const known = useRef({ offset: 0, end: 0 });
@@ -264,6 +270,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     // needs real above-reader compensation, but must never replay growth below the reader. The list owns end-follow.
     scrollEndThreshold: -1,
     scrollPaddingStart: paddingStart, // UX wave U3b, landing 2 (M7): set at once by the handle below
+    paddingStart: clearance, // UX wave U3b, landing 2 (M10's fix wave)
     // Anchoring and explicit row jumps remain the virtualiser's; remember their clamped DOM offset immediately.
     scrollToFn: (offset, options, instance) => {
       readScroll(instance.getTotalSize());
@@ -506,6 +513,14 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     return () => observer.disconnect();
   }, [pinEnd, readScroll, virtualizer]);
 
+  // UX wave U3b, landing 2 (M10's fix wave): the room at the start drawn, the offset moves by what it changed
+  useLayoutEffect(() => {
+    const by = shift.current;
+    shift.current = 0;
+    const element = scrollRef.current;
+    if (by !== 0 && element) virtualizer.scrollToOffset(Math.max(0, element.scrollTop + by), { behavior: 'instant' });
+  }, [clearance, virtualizer]);
+
   // UX wave U3b, landing 2 (M7): the padding takes effect at once, since the handle's callers scroll before a render
   const padStart = () => {
     const padding = topInset.current + startGap.current;
@@ -559,15 +574,20 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       return rect ? { top: rect.top + topInset.current, bottom: rect.bottom, left: rect.left, right: rect.right } : { top: 0, bottom: 0, left: 0, right: 0 };
     },
     setTopInset: (px) => {
+      shift.current += px - topInset.current;
       topInset.current = px;
       padStart();
+      virtualizer.options.paddingStart = px;
+      setClearance(px);
     },
-    reveal: (rect) => {
+    reveal: (rect, avoid) => {
       const element = scrollRef.current;
       if (!element) return;
       const view = element.getBoundingClientRect();
-      const top = view.top + topInset.current;
-      if (rect.top >= top && rect.bottom <= view.bottom) return;
+      // the band, under what still covers the match where it covers it (it stays where it is as the list moves)
+      const covered = avoid !== undefined && avoid.top < rect.bottom && avoid.bottom > rect.top;
+      const top = Math.max(view.top + topInset.current, covered ? avoid.bottom : -Infinity);
+      if (!covered && rect.top >= top && rect.bottom <= view.bottom) return;
       dropAnchor();
       moved();
       remember();

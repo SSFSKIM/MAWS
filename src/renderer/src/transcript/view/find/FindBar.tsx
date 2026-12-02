@@ -121,7 +121,15 @@ function OpenBar({ controller, focusRequest, takeFocus, list, onClose, state }: 
       ) : (
         state.earlier && state.phase === 'ready' && (
           <div className="transcript-find-more">
-            <button type="button" className="transcript-find-earlier" onClick={() => controller.searchEarlier()}>
+            <button
+              type="button"
+              className="transcript-find-earlier"
+              onClick={() => {
+                // the words take the button's place: the keyboard goes to the field, where Esc still reaches the bar
+                field.current?.focus();
+                controller.searchEarlier();
+              }}
+            >
               {FIND.earlier}
             </button>
           </div>

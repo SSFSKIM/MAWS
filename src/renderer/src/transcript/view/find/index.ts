@@ -24,9 +24,9 @@ export function mountFind(deps: Omit<FindDeps, 'clock' | 'frame' | 'reveal'>, re
     ...deps,
     clock: CLOCK,
     frame: nextFrame,
-    reveal: async (range, open, stale) => {
+    reveal: async (resolve, open, stale) => {
       const list = deps.list();
-      if (list !== null) await revealMatch(range, { list, disclosures: { isOpen: deps.disclosures.isOpen, open }, frame: nextFrame, stale });
+      if (list !== null) await revealMatch(resolve, { list, disclosures: { isOpen: deps.disclosures.isOpen, open }, frame: nextFrame, stale });
     },
   });
   return {

@@ -24,7 +24,11 @@ export function registerRowMarks(row: Element, matches: readonly FindMatch[], fo
   if (matches.length === 0) return () => {};
   // a scope's matches in the order of their words, which is the order of its ranges
   const byScope = new Map<string, FindMatch[]>();
-  for (const match of matches) byScope.set(match.scope, [...(byScope.get(match.scope) ?? []), match]);
+  for (const match of matches) {
+    const list = byScope.get(match.scope);
+    if (list === undefined) byScope.set(match.scope, [match]);
+    else list.push(match);
+  }
   for (const list of byScope.values()) list.sort((a, b) => a.start - b.start);
   let placed: [MarkName, Range][] = [];
   const unplace = () => {
