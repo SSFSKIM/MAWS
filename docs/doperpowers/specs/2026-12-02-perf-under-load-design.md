@@ -32,6 +32,7 @@ Landing 1, ahead of #940: the two rulings and the heartbeats.
 - [x] (2026-12-01) Execution started: `origin/master` at `a90011e55` merged into the branch (`0925e6508`); master's `WIRE_MINOR` is 72 there. Electron e2e and every measurement run on the Mac mini through the UX wave's session, never on the author's laptop.
 - [ ] Outside-only footprint snapshots of the owner's installed build over a working day, by the UX wave's session, now. They are M17's fallback "before"; the values go to the owner only.
 - [x] (2026-12-01) M0: the probe: every process can report itself. Reviewed clean after three fix rounds (`e6596c00b`..`48369a88b`); class 1a green. Its Mac groups passed with the probe off at `08f297b1c`, before the review's fixes (`e2e:supervisor-daemon` 30/30, `e2e:layout` 27/27); the revised probe runs them again in Landing 1's whole Mac set.
+- [x] (2026-12-02) M17's script, `scripts/load-day.mjs` (`start`, `outside`, `summarize`), reviewed clean after five rounds (`33d311586`..`18d94be84`).
 - [ ] M17: the real-day reading, first take (with the owner's OK at that time). It gates nothing: M16 and M14 do not wait for it.
 - [x] (2026-12-02) M16: spike: what a release costs in seconds and in re-cached prompt. Reviewed clean (`a98eae9b7`..`0b2959fb9`); measured on the mini (Design §3); the real-profile figure and the owner's cache lifetime were read with the owner's OK and went to the owner only. They go to the owner with V1 before M14 is built.
 - [ ] M8: browser tabs suspend after ten minutes unseen.
