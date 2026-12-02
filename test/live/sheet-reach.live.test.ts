@@ -281,7 +281,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         expect(cards.projects, 'no project while none is relayed').toEqual([]);
         expect(cards.pid, 'written by the daemon').toBe(daemon.pid);
         const welcome = lineOf(/ \[endpoint\] endpoint: connected to the hub \(generation \d+\)$/);
-        const written = lineOf(new RegExp(` \\[sheet reach\\] the cards registration: written as ${cards.name}, naming 0 project\\(s\\), at each judgment$`));
+        const written = lineOf(new RegExp(` \\[sheet reach\\] the cards registration: written as ${cards.name}, at each judgment$`));
         expect(welcome && written, 'the welcome and the first write in the daemon’s log').toBeTruthy();
         asRun.welcomeToFile = timeOf(written!) - timeOf(welcome!);
         expect(asRun.welcomeToFile, 'within a beat of the welcome').toBeLessThanOrEqual(REACH_BEAT_MS);
@@ -329,10 +329,11 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         const sentAt = Date.now();
         for (const frame of projectFrames(projectR, MACHINE, [scratch.work])) fake.send(frame);
         fake.send(restatedFrame());
-        const naming = new RegExp(` \\[sheet reach\\] the cards registration: written as ${cards!.name}, naming 1 project\\(s\\), at each judgment$`);
-        const written = await until('the cards registration naming R', REACH_BEAT_MS, () => lineOf(naming, logFrom), () => daemon.log().slice(logFrom));
-        asRun.helloToFile = timeOf(written) - sentAt;
-        const listed = surfacesBy(newSminos).find((x) => x.name === cards!.name);
+        // the file is written at the hello; the daemon logs the count once it has settled (SHEET_REACH_COUNT_SETTLE_MS), so the log is read after
+        const listed = await until('the cards registration naming R', REACH_BEAT_MS, () => surfacesBy(newSminos).find((x) => x.name === cards!.name && x.projects.length === 1) ?? null, () => daemon.log().slice(logFrom));
+        asRun.helloToFile = Date.now() - sentAt;
+        const naming = new RegExp(` \\[sheet reach\\] the cards registration: naming 1 project\\(s\\)$`);
+        await until('the settled count in the daemon’s log', REACH_BEAT_MS, () => lineOf(naming, logFrom), () => daemon.log().slice(logFrom));
         expect(listed?.projects, 'R’s id, and no other').toEqual([projectR]);
         expect(listed?.alive).toBe(true);
         expect(asRun.helloToFile, 'well inside one beat').toBeLessThan(REACH_BEAT_MS);
