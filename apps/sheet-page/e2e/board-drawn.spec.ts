@@ -910,7 +910,7 @@ test.describe('Reopen on the closed card (B6: F.g; K26 to K28)', () => {
       await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
     });
 
-    test('Reopen is offered only where a read of the present connection says the door takes it; a reopen pressed before a restart and not answered goes again as its bytes (W19)', async ({ page, board, playSet }) => {
+    test('Reopen is offered only where a read of the present connection says the door takes it; a reopen pressed before a restart and not answered is held until one does, then goes again as its bytes (W19, X2)', async ({ page, board, playSet }) => {
       test.setTimeout(150_000);
       await page.setViewportSize({ width: 1280, height: 860 });
       await open(page, board, '/tasks/t2');
@@ -945,7 +945,8 @@ test.describe('Reopen on the closed card (B6: F.g; K26 to K28)', () => {
       await expect(press(page, 't2', 'Reopen')).toBeVisible({ timeout: 10_000 });
       expect(reopens, 'no request carried a reopen while none was offered').toEqual([]);
 
-      // a reopen pressed and never answered; the daemon restarted, the new connection's first read held: it goes again
+      // a reopen pressed and never answered; the daemon restarted, the new connection's first read held: Send again sends
+      // nothing to a door not known to take it, the line kept under its key; the read released on 6, it goes again as it was
       board.board.stage('reopen-a-declined');
       board.board.fail(1);
       await press(page, 't2', 'Reopen').click();
@@ -959,11 +960,17 @@ test.describe('Reopen on the closed card (B6: F.g; K26 to K28)', () => {
       await expect(reasonField(page, 't2'), 'the retry stands alone, the door not known on this connection').toHaveCount(0);
       await expect(press(page, 't2', 'Reopen')).toHaveCount(0);
       await press(page, 't2', 'Send again').click();
+      await expect(card(page, 't2').locator('[data-task-not-sent]'), 'answered by the host, not the door').toContainText('Reading the board again before a Reopen can be sent.', { timeout: 10_000 });
+      expect(board.board.acts(), 'no call reached the door').toHaveLength(1);
+      expect(reopens, 'no request carried it').toHaveLength(1);
+      const sixAgain = boardRead(page, atSix, 20_000);
+      await reads.release();
+      await sixAgain;
+      await press(page, 't2', 'Send again').click();
       await expect.poll(() => board.board.acts().length).toBe(2);
       const [first, second] = board.board.acts();
-      expect(second!.stdin).toBe(first!.stdin);
+      expect(second!.stdin, 'the same line, byte for byte, under its key').toBe(first!.stdin);
       expect(reopens).toHaveLength(2);
-      await reads.release();
       await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
     });
   });

@@ -836,3 +836,12 @@ export function reopenEvidence(writers: ReturnType<typeof writerAliases>, before
   const shown = { before: read(before), after: read(after), ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
   return writers.text(JSON.stringify(shown, null, 2));
 }
+
+/**
+ * The run's soft checks that failed (Playwright's `test.info().errors` while the steps ran) as the run's failure, or null:
+ * a soft check lets the later steps gather their evidence, and the recorded verdict (`accepted`, `dryPassed`) is still red.
+ */
+export function softFailure(errors: readonly { message?: string }[]): Error | null {
+  if (errors.length === 0) return null;
+  return new Error(`${errors.length} soft check${errors.length === 1 ? '' : 's'} failed: ${errors.map((e) => e.message?.split('\n')[0] ?? '(no message)').join('; ')}`);
+}

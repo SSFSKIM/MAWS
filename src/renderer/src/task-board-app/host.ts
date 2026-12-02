@@ -12,8 +12,9 @@
 // it sent when its link closed among them, may have reached the door, and keeps the line.
 // Whether MAWS wakes a MAWS-run session is read from the board's state each time it is asked, and whether the door takes
 // a reopen from the store's reads (`takesReopen`, the Task Board's B6 §28, W19) likewise. A reopen line is gated by that
-// and not by `current`: a new one goes out only while a snapshot read of the link's present generation says the door
-// takes it, and one let go before goes again as it was, as any line does. A link opens in the
+// and not by `current`: new or let go before, it goes out only while a snapshot read of the link's present generation
+// says the door takes it (X2: an older door refuses the whole call, and the line's verdict would be lost); one held so
+// stays as it was under its key and goes again once that is so. A link opens in the
 // system's browser, as a transcript's does; only an http or https one reaches it.
 //
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
@@ -67,7 +68,9 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     newKey: () => crypto.randomUUID(),
     async act(line) {
       const before = unanswered.get(line.key);
-      if (before === undefined && line.act === 'reopen' && !store.takesReopen()) return { ok: false, why: 'failed', message: BOARD_WORDS.reopenNotRead };
+      // a reopen, new or let go before, goes only to a door known on this link to take it (X2); held, a line let go before
+      // stays under its key as it was, and goes again once the door is known to take it
+      if ((before?.line ?? line).act === 'reopen' && !store.takesReopen()) return { ok: false, why: 'failed', message: BOARD_WORDS.reopenNotRead };
       if (before === undefined && line.act !== 'reopen' && !store.current(line.task)) return { ok: false, why: 'failed', message: TASKS.notRead };
       const going = before ?? { line, out: 0, reached: false };
       unanswered.set(going.line.key, going);

@@ -58,7 +58,7 @@
 // environment is its first launcher's, the door's, and the woken session takes its route from it: the door's and the
 // daemon's environments are checked before the wake (doorEnvProblems), the daemon's again after it.
 import { randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, loadavg } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
@@ -69,7 +69,7 @@ import { machineNames, publicText } from '../../../test/support/board-app-live';
 import { relayDown } from '../../../test/support/board-live-relay';
 import {
   bashCallsFrom, boundFrom, commandProblems, CREDENTIAL_KEYS, rowsDiagnostic, daemonEntryChanges, daemonLogNames, doneNoticeProblems, engineDaemonEntry, pinnedModelProblems, preWakeDaemonProblems, firstMessageFrom, hookContextFrom, inertProblems, isNoticeTo, LAST_STEP, modelCalls, newEvents, outcomeProblems, reopenMadeProblems, sendingsOf, spendBreach, taskLine, tasksNotices, textsOf, type BoardLiveConfig, type LogEvent,
-  cardTimesOf, latencyVerdict, logControlProblems, reopenEvidence, showHistoryProblem, withdrawnThenReopenedProblem, writerAliases,
+  cardTimesOf, latencyVerdict, logControlProblems, reopenEvidence, showHistoryProblem, softFailure, withdrawnThenReopenedProblem, writerAliases,
 } from '../../../test/support/board-live';
 import { machineLoad } from '../../../test/support/latency-budget';
 import { end, exited, quiesce, removal, sweep, takeWoken, type Held } from '../../../test/support/board-live-lifecycle';
@@ -77,7 +77,7 @@ import { holdsNotice, isNotice } from '../../../test/support/task-notice';
 import { PAIRING } from '../src/copy';
 import {
   BOARD_BARRIER, boardConfig, boardSminos, daemonLogOf, wokenSessionProblems, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, chatSince, chromiumMissing, launchBrowser, logFileEvents, membersOf, openTasks, PERMISSION_MODE, processOps, registrations, ROTATED, rowsOf, sessionsOf, SetupFault,
-  hookMember, logControl, readerSetOk, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
+  gitEnv, hookMember, logControl, readerSetOk, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, storeBytes, storeStamp, taskOf, writeBoardScratch, type BoardScratch, type StoreTask,
 } from './board-live';
 import { Daemon, haltWaitsWhen, idle, ping, presences, refuseOnceHalted, removeScratch, Terminals, until } from './live';
 import { observe } from './observe';
@@ -94,7 +94,9 @@ const TYPED = { comment: 'Which account should I use?', stale: 'Rotated on the o
 // B6's steps (12 to 19): their asker, a session id of the rig's own that the plugin's start hooks make a member, the
 // tasks it assigns, the one word only the optional task's body holds, its tag, and what the person and the shell type
 const B6_ASKER = '5eed0000-0000-4000-8000-0000000000b6';
-const B6_TITLES = { blocking: 'Sign the harbour lease', tagged: 'Renew the ferry pass', optional: 'Order a proof', second: 'Book the hull survey' };
+const B6_TITLES = { blocking: 'Sign the harbour lease', tagged: 'Renew the ferry pass', optional: 'Order a proof', second: 'Book the hull survey', elsewhere: 'Moor the second ferry' };
+// the asker of the one task in a project of its own, which only the project filter tells apart from the tagged one
+const B6_ELSEWHERE = '5eed0000-0000-4000-8000-0000000000b7';
 const B6_REVISED = 'Renew the ferry pass for the winter';
 const B6_TAG = 'ferry';
 const B6_WORD = 'lithograph';
@@ -830,6 +832,13 @@ test('the board live: a terminal session assigns the human tasks and is answered
     let b6Done = '';
     // what a step could not prove because S is no member (step 12): named in each such step's evidence, never passed over
     let b6NoMember: string | null = null;
+    // the one task of a project of its own (needed, tagged, made last), which only the project filter hides, and the
+    // projects apart; where they are not (step 12), the project filter is named unproved
+    let b6Elsewhere = '';
+    let b6Project = '';
+    let b6NoProject: string | null = null;
+    /** The Open tab's tasks once every B6 task is open: S's four and the other project's one. */
+    const openB6 = () => [...Object.values(b6), b6Elsewhere].sort();
     // the two seconds of B6's steps, each timed from a press or a command's return and judged through the load-aware
     // budget (latencyVerdict) on the machine as it was when B6's steps began; each wait runs long enough that the bound,
     // not the wait, is what fails
@@ -868,7 +877,13 @@ test('the board live: a terminal session assigns the human tasks and is answered
       b6Since = new Date(Date.now() - 1_000).toISOString();
       const { set } = await readerSetOk(scratch);
       const member = await hookMember(scratch, dirname(dirname(scratch.sminos)), B6_ASKER);
-      put('12-member.json', JSON.stringify({ hooks: member.hooks.map((h) => ({ command: h.command, status: h.status })), member: member.member, after: member.after }, null, 2));
+      // the second asker, a member of a project of its own: a directory beside the scratch's project, inside the scratch
+      const elsewhere = join(dirname(scratch.work), 'elsewhere');
+      mkdirSync(elsewhere);
+      execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', '-q', elsewhere], { env: gitEnv(scratch.home) });
+      const second = await hookMember(scratch, dirname(dirname(scratch.sminos)), B6_ELSEWHERE, elsewhere);
+      const hooked = (m: typeof member) => ({ hooks: m.hooks.map((h) => ({ command: h.command, status: h.status })), member: m.member, after: m.after });
+      put('12-member.json', JSON.stringify({ S: hooked(member), elsewhere: hooked(second) }, null, 2));
       // S a stopped member before its first task is assigned, as the hooks and the stand-in's end left it; read again once
       // its tasks stand assigned, below
       expect.soft(await stoppedMemberProblem(scratch, B6_ASKER), 'S a stopped member before its first task').toBeNull();
@@ -881,16 +896,25 @@ test('the board live: a terminal session assigns the human tasks and is answered
       b6.tagged = await assign(['--class', 'needed', '--title', B6_TITLES.tagged, '--tag', B6_TAG]);
       b6.optional = await assign(['--class', 'optional', '--title', B6_TITLES.optional, '--body-file', '-'], `Ask the printer for the ${B6_WORD} proof.\n`);
       b6.second = await assign(['--class', 'needed', '--title', B6_TITLES.second]);
+      refuseOnceHalted('a command of the rig’s shell');
+      const fromElsewhere = await boardSminos({ ...scratch, work: elsewhere }, ['task', 'assign', '--class', 'needed', '--title', B6_TITLES.elsewhere, '--tag', B6_TAG], { CLAUDE_CODE_SESSION_ID: B6_ELSEWHERE });
+      expect(fromElsewhere.status, fromElsewhere.stderr).toBe(0);
+      b6Elsewhere = /^(t[0-9]+) /.exec(fromElsewhere.stdout)![1]!;
       const tasks = await openTasks(scratch);
       for (const id of Object.values(b6)) expect(tasks.find((t) => t.id === id)?.target.session, `${id} asked by S`).toBe(B6_ASKER);
+      // a task's project is its asker's membership's: the project filter is witnessed only where both askers have one, apart
+      b6Project = tasks.find((t) => t.id === b6.blocking)?.project_name ?? '';
+      const elsewhereProject = tasks.find((t) => t.id === b6Elsewhere)?.project_name ?? '';
+      b6NoProject = b6Project === '' || elsewhereProject === '' || elsewhereProject === b6Project ? `the askers’ projects, “${b6Project}” and “${elsewhereProject}”, are not two names a filter tells apart` : null;
+      expect.soft(b6NoProject, 'two projects a filter tells apart').toBeNull();
       // S a stopped member as its tasks stand assigned, so a human's act on them waits for its next start. Where it is
       // none, the run says so (a file of its own, the evidence, a soft failure: the run ends red) and goes on, so the
       // outcome keys and sending records are still proved; what needs a member is named unproved where it is read
       b6NoMember = await stoppedMemberProblem(scratch, B6_ASKER);
-      if (b6NoMember !== null) put('12-NO-MEMBER.txt', `${b6NoMember}: the log’s half of step 17 reads a log no notice to S could reach, and is unproved\n`);
+      if (b6NoMember !== null) put('12-NO-MEMBER.txt', `${b6NoMember}: the project filter and the log’s half of step 17 are unproved\n`);
       expect.soft(b6NoMember, 'S a stopped member of the scratch project').toBeNull();
       put('12-list.txt', (await shell(['task', 'list'])).stdout);
-      return { set, member: member.member, after: member.after, hooks: member.hooks.map((h) => h.status), ...(b6NoMember !== null && { noMember: b6NoMember }), ids: b6, targets: tasks.map((t) => ({ id: t.id, state: t.target.state })) };
+      return { set, member: member.member, after: member.after, hooks: member.hooks.map((h) => h.status), ...(b6NoMember !== null && { noMember: b6NoMember }), ...(b6NoProject !== null && { noProject: b6NoProject }), ids: { ...b6, elsewhere: b6Elsewhere }, targets: tasks.map((t) => ({ id: t.id, state: t.target.state })) };
     }, { b6Step: true });
 
     // ---- 13 (B6's 2): each row's creation; a revise from the shell drawn within two seconds; the card's head in full --
@@ -898,7 +922,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await page.setViewportSize({ width: 1280, height: 860 });
       await page.goto(board);
       await expect(page.locator('[data-task-list]')).toBeVisible({ timeout: 30_000 });
-      await expect.poll(groupsOf, { timeout: 15_000 }).toEqual([['blocking', [b6.blocking]], ['needed', [b6.tagged, b6.second].sort()], ['optional', [b6.optional]]]);
+      await expect.poll(groupsOf, { timeout: 15_000 }).toEqual([['blocking', [b6.blocking]], ['needed', [b6.tagged, b6.second, b6Elsewhere].sort()], ['optional', [b6.optional]]]);
       for (const id of Object.values(b6)) await expect(row(page, id).locator('[data-task-age]')).toHaveText(/^created (now|\d+m)$/);
       await expect(page.locator('[data-task-changed]'), 'no task changed since it was created').toHaveCount(0);
       const revised = await shell(['task', 'revise', b6.tagged, '--title', B6_REVISED], as6);
@@ -930,24 +954,32 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await searchField().fill(B6_WORD);
       await expect.poll(rowIds, { timeout: 15_000 }).toEqual([b6.optional]);
       const hidden = page.locator('[data-task-hidden]');
-      await expect(hidden).toContainText(BOARD_WORDS.shownOf(1, 4));
+      await expect(hidden).toContainText(BOARD_WORDS.shownOf(1, 5));
       await expect(hidden.locator('[data-task-hidden-blocking]')).toContainText(BOARD_WORDS.blockingHidden(1));
       await picture(page, '14-search');
       const line = (await hidden.textContent())!;
       await hidden.getByRole('button', { name: BOARD_WORDS.showAll }).click();
-      await expect.poll(rowIds).toEqual(Object.values(b6).sort());
+      await expect.poll(rowIds).toEqual(openB6());
       await expect(searchField()).toHaveValue('');
       return { line };
     }, { b6Step: true });
 
-    // ---- 15 (B6's 4): a class, a tag and a sort chosen; reloaded: the class and the sort kept, the tag and the search not
+    // ---- 15 (B6's 4): a project, a class, a tag and a sort chosen, each seen to hide or order a row; reloaded: the class
+    // and the sort kept, the project, the tag and the search not (W17). Where the askers' projects are not apart (step
+    // 12), the project is not chosen and is named unproved
     await step(15, 'b6-kept', async () => {
+      const project = b6NoProject === null;
+      if (project) {
+        await chooseView('project', b6Project);
+        await expect.poll(rowIds, { message: 'the project hides the other project’s task' }).toEqual(Object.values(b6).sort());
+      }
+      const beside = project ? [] : [b6Elsewhere]; // the newest, made last
       await chooseView('class', BOARD_WORDS.classes.needed);
-      await expect.poll(rowIds).toEqual([b6.tagged, b6.second].sort());
+      await expect.poll(rowIds).toEqual([b6.tagged, b6.second, ...beside].sort());
       await chooseView('sort', BOARD_WORDS.sorts.newest);
-      await expect.poll(rowOrder, { message: 'Newest: the later created first, as drawn' }).toEqual([b6.second, b6.tagged]);
+      await expect.poll(rowOrder, { message: 'Newest: the later created first, as drawn' }).toEqual([...beside, b6.second, b6.tagged]);
       await chooseView('tag', B6_TAG);
-      await expect.poll(rowIds).toEqual([b6.tagged]);
+      await expect.poll(rowOrder, { message: 'the tag hides the untagged task' }).toEqual([...beside, b6.tagged]);
       // a search typed before the reload, so the reload is seen to drop it
       await searchField().fill(B6_WORD);
       await expect.poll(rowIds, { message: 'the search hides the one row left' }).toEqual([]);
@@ -955,18 +987,20 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await expect(page.locator('[data-task-list]')).toBeVisible({ timeout: 30_000 });
       await expect(control('class')).toHaveText(BOARD_WORDS.classes.needed, { timeout: 15_000 });
       await expect(control('sort')).toHaveText(BOARD_WORDS.sort(BOARD_WORDS.sorts.newest));
+      await expect(control('project'), 'a project lasts for the tab’s life alone (W17)').toHaveText(BOARD_WORDS.project);
       await expect(control('tag'), 'a tag lasts for the tab’s life alone').toHaveText(BOARD_WORDS.tag);
       await expect(searchField()).toHaveValue('');
-      await expect.poll(rowOrder, { message: 'the class and Newest kept, the tag and the search not' }).toEqual([b6.second, b6.tagged]);
+      await expect.poll(rowOrder, { message: 'the class and Newest kept, the project, the tag and the search not' }).toEqual([b6Elsewhere, b6.second, b6.tagged]);
       const kept = await page.evaluate(() => localStorage.getItem('maws.sheet.board-view'));
       put('15-kept.json', `${kept}\n`);
       expect(JSON.parse(kept ?? 'null'), 'the stored value: a version, two sorts and two classes').toEqual({ version: 1, open: { class: 'needed', sort: 'newest' }, closed: { class: null, sort: 'closed' } });
-      for (const sent of [B6_TAG, B6_WORD, ...Object.values(b6), ...Object.values(B6_TITLES)]) expect(kept, `the stored value holds no ${sent}`).not.toContain(sent);
+      const projects = (await openTasks(scratch)).map((t) => t.project_name ?? '').filter((name) => name !== '');
+      for (const sent of [B6_TAG, B6_WORD, ...projects, ...Object.values(b6), b6Elsewhere, ...Object.values(B6_TITLES)]) expect(kept, `the stored value holds no ${sent}`).not.toContain(sent);
       await picture(page, '15-kept');
       await page.locator('[data-task-hidden]').getByRole('button', { name: BOARD_WORDS.showAll }).click();
       await chooseView('sort', BOARD_WORDS.sorts.board);
-      await expect.poll(rowIds).toEqual(Object.values(b6).sort());
-      return { kept };
+      await expect.poll(rowIds).toEqual(openB6());
+      return { kept, ...(!project && { projectFilter: `unproved: ${b6NoProject}` }) };
     }, { b6Step: true });
 
     // ---- 16 (B6's 5): a Done from the page; a decline, a withdrawal and a done from the shell; each closed card's Reopen
@@ -1102,7 +1136,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       await page.locator('[data-task-hidden]').getByRole('button', { name: BOARD_WORDS.showAll }).click();
       await page.setViewportSize({ width: 480, height: 900 });
       await page.goto(board);
-      await expect.poll(rowIds, { timeout: 30_000 }).toEqual(Object.values(b6).sort());
+      await expect.poll(rowIds, { timeout: 30_000 }).toEqual(openB6());
       await picture(page, '19c-480-list');
       await page.goto(`${board}/${b6.blocking}`);
       await expect(card(page, b6.blocking).locator('[data-task-times]')).toBeVisible({ timeout: 30_000 });
@@ -1118,6 +1152,8 @@ test('the board live: a terminal session assigns the human tasks and is answered
     const faults = await teardown(made, cfg, record, active);
     // the fence stays latched for the rest of this worker: a continuation that never settled starts nothing after the cleanup
     if (failure === null && faults.length > 0) failure = new Error(`the teardown failed: ${faults.join('; ')}`);
+    // a soft check that failed (S's membership, the askers' projects) let the later steps run; the verdict is still red
+    if (failure === null) failure = softFailure(test.info().errors);
   }
   // M5's proof is the whole run: a partial one says so and is no acceptance. A dry run passes its own job when its
   // checks hold, and is never an acceptance whatever it shows

@@ -9,8 +9,9 @@
 // revocation, never at an ordinary reconnect): a line answered, or kept under another pairing, is a new line again.
 // Whether MAWS wakes a MAWS-run session is read from the board's last read each time it is asked, and whether the door
 // takes a reopen from the board's store (`takesReopen`, the Task Board's B6 §28, W19) likewise. A reopen line is gated by
-// that and not by `current`: a new one goes out only while a snapshot read of the present connection says the door takes
-// it, and one let go before goes again as it was, as any line does. A key is a UUID in
+// that and not by `current`: new or let go before, it goes out only while a snapshot read of the present connection says
+// the door takes it (X2: an older door refuses the whole call, and the line's verdict would be lost); one held so stays
+// as it was under its key and goes again once that is so. A key is a UUID in
 // lower case from getRandomValues, which a page that is no secure context has (T21). A link opens in a new tab that has
 // no opener.
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
@@ -52,9 +53,11 @@ export function pageBoardHost(deps: {
         under = deps.pairing();
       }
       const before = unanswered.get(line.key);
-      if (before === undefined && line.act === 'reopen' && !deps.takesReopen()) return { ok: false, why: 'failed', message: BOARD_WORDS.reopenNotRead };
-      if (before === undefined && line.act !== 'reopen' && !deps.current(line.task)) return { ok: false, why: 'failed', message: BOARD.notRead };
       const going = before ?? line;
+      // a reopen, new or let go before, goes only to a door known on this connection to take it (X2); held, a line let go
+      // before stays under its key as it was, and goes again once the door is known to take it
+      if (going.act === 'reopen' && !deps.takesReopen()) return { ok: false, why: 'failed', message: BOARD_WORDS.reopenNotRead };
+      if (before === undefined && line.act !== 'reopen' && !deps.current(line.task)) return { ok: false, why: 'failed', message: BOARD.notRead };
       unanswered.set(going.key, going);
       const result = await deps.api.act([going]);
       if (settled(going.key, result) && unanswered.get(going.key) === going) unanswered.delete(going.key);

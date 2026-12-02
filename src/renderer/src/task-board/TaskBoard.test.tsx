@@ -622,7 +622,8 @@ describe('Reopen on a closed card (B6: K26 to K28; W19)', () => {
     expect(cardOf('t8').querySelector('[data-task-not-sent]')!.textContent).toContain('The answer to what you sent was not received. MAWS did not answer.');
     expect(within(cardOf('t8')).queryByRole('button', { name: 'Reopen' })).toBeNull();
     expect(within(cardOf('t8')).queryByLabelText('Your reason to reopen t8'), 'the retry stands alone').toBeNull();
-    // the host no longer knows the door takes one (a reconnect, an older door): the retry still stands, and goes as it was
+    // the host no longer knows the door takes one (a reconnect, an older door): the retry still stands, and the card hands
+    // the host the same line; whether it goes out is the host's (§28: held until the door is known to take it)
     (host as { takesReopen: boolean }).takesReopen = false;
     rerender(<Surface host={host} board={snapshot([T8, ...TASKS], 3, 6)} chosen="t8" />);
     expect(within(cardOf('t8')).queryByLabelText('Your reason to reopen t8')).toBeNull();
