@@ -69,12 +69,33 @@ export function aboveLastCompaction(rows: readonly Row[], index: number): boolea
   return compactionsCrossed(rows, index).length > 0;
 }
 
-// The rows of the live branch: those of `discarded` turns (a rewound branch, drawn muted while its rewind is revealed)
-// are read as if they were not in the list (the branch panel's finding 1)
-function liveBranch(rows: readonly Row[], discarded: readonly TurnId[]): readonly Row[] {
-  if (discarded.length === 0) return rows;
-  const gone = new Set(discarded);
-  return rows.filter((row) => row.turnId === null || !gone.has(row.turnId));
+/**
+ * What a rewound (discarded) branch draws, while its rewind is revealed: its turns' rows, and the boundaries that landed
+ * between its turns, which the store keeps as loose events placed after one of those turns and the view draws with no
+ * turn of their own. The placement and Edit's rule read both as if they were not in the list (the branch panel's finding
+ * 1; M7a's review, finding 1), so revealing an old branch never moves an action row or an Edit on the live one.
+ */
+export interface DiscardedBranch {
+  turns: readonly TurnId[];
+  boundaries: ReadonlySet<RowId>;
+}
+const NO_BOUNDARIES: ReadonlySet<RowId> = new Set();
+const NO_BRANCH: DiscardedBranch = { turns: [], boundaries: NO_BOUNDARIES };
+
+/** The store's rewound branches as the placement reads them: their turns, and the boundary rows placed after one of them. */
+export function discardedBranchOf(state: Pick<TranscriptState, 'hidden' | 'loose' | 'placement'> | undefined): DiscardedBranch {
+  const turns = state?.hidden?.turns ?? [];
+  if (state === undefined || turns.length === 0) return NO_BRANCH;
+  return { turns, boundaries: NO_BOUNDARIES }; // RED: the boundaries between its turns are not read yet
+}
+
+// The rows of the live branch: those of a discarded branch (a rewound branch, drawn muted while its rewind is revealed)
+// are read as if they were not in the list. A bare list of turns is a branch with no boundaries between them.
+function liveBranch(rows: readonly Row[], discarded: readonly TurnId[] | DiscardedBranch): readonly Row[] {
+  const { turns, boundaries } = 'turns' in discarded ? discarded : { turns: discarded, boundaries: NO_BOUNDARIES };
+  if (turns.length === 0 && boundaries.size === 0) return rows;
+  const gone = new Set(turns);
+  return rows.filter((row) => (row.turnId === null ? !boundaries.has(row.id) : !gone.has(row.turnId)));
 }
 
 const BOUNDARY = 'boundary:';
@@ -88,7 +109,7 @@ const launchOfBoundary = (id: RowId): string | null => liveEventIdOf(id.slice(BO
  * below every compaction has no entry. Read over the rows before the view's own fold, so a closed stretch of the to-human
  * view never hides a boundary, and on the live branch only, as `answerActionsOf` reads it.
  */
-export function compactionLaunchesOf(allRows: readonly Row[], discarded: readonly TurnId[] = []): Map<RowId, readonly (string | null)[]> {
+export function compactionLaunchesOf(allRows: readonly Row[], discarded: readonly TurnId[] | DiscardedBranch = NO_BRANCH): Map<RowId, readonly (string | null)[]> {
   const rows = liveBranch(allRows, discarded);
   const out = new Map<RowId, readonly (string | null)[]>();
   if (compactions(rows).length === 0) return out;
@@ -119,14 +140,15 @@ export function editCrossing(launches: readonly (string | null)[], running: stri
  * that boundary keeps Fork only against a typed `/compact` bubble (`aboveLastCompaction`'s one exception); the prompt that
  * set off an automatic compaction is written before it, and the answer before that prompt draws none (ruled, M3-4).
  *
- * The branch panel's finding 1: the rows of `discarded` turns (a rewound branch, drawn muted while its rewind is
- * revealed) are read as if they were not in the list: they get no action row and are never a target.
+ * The branch panel's finding 1: the rows of a `discarded` branch (a rewound branch, drawn muted while its rewind is
+ * revealed: its turns, and the boundaries between them) are read as if they were not in the list: they get no action
+ * row, are never a target, and a boundary of theirs takes no Fork from a live answer.
  *
  * Statement 13: in U2b's to-human view a turn's answer blocks can be folded under a closed stretch whose head text is
  * drawn; given the rows before the view's fold (`unfolded`), a closed head text of a turn that has an answer block there
  * is placed as an answer block is. Without them no head text is.
  */
-export function answerActionsOf(allRows: readonly Row[], discarded: readonly TurnId[] = [], unfolded?: readonly Row[]): Map<RowId, AnswerAction> {
+export function answerActionsOf(allRows: readonly Row[], discarded: readonly TurnId[] | DiscardedBranch = NO_BRANCH, unfolded?: readonly Row[]): Map<RowId, AnswerAction> {
   const rows = liveBranch(allRows, discarded);
   const answered = new Set<TurnId>();
   for (const row of unfolded ?? []) if (isAnswer(row)) answered.add(row.turnId);

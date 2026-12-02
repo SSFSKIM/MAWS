@@ -64,11 +64,27 @@ const sourceOf = (events: SessionEvent[]): TranscriptSource => ({ key: at(`app-e
 const useStatus = create<{ launchId: string; process: 'ready' | 'exiting' | 'exited' } | null>(() => null);
 const useRunningLaunch = vi.fn((appSessionId: AppSessionId) => (void appSessionId, useStatus((status) => (status === null || status.process !== 'ready' ? null : status.launchId))));
 
-async function mount(actions: Partial<TranscriptActions>) {
-  const source = sourceOf(twoProcesses());
+// M7a's review, finding 1: a compaction an earlier launch made between turns, then a rewind that hid the turn before it
+function rewoundOverCompaction(): SessionEvent[] {
+  const b = builder();
+  for (const [u, words] of [['u0', 'Count the gauges.'], ['u1', 'Survey the north field.'], ['u2', 'Recheck the low gauges.']] as const) {
+    b.turn(u, words);
+    b.text(`m-${u}`, 0, `Done with ${u}.`);
+    b.end([u]);
+  }
+  b.emit('boundary.compaction', COMPACTED, { id: 'app-edit:L0:30:0' });
+  b.emit('boundary.rewind', { targetMessageUuid: 'u2' as never, precedingAssistantUuid: null, prefillText: 'Recheck the low gauges.' }, { id: 'app-edit:L1:4:0' });
+  b.turn('u3', 'Order parts for the rest.');
+  b.text('m-u3', 0, 'Ordered five.');
+  b.end(['u3']);
+  return b.events;
+}
+
+async function mount(actions: Partial<TranscriptActions>, events = twoProcesses(), messages = 3) {
+  const source = sourceOf(events);
   render(<Transcript source={source} variant="session" actions={actions} />);
   await waitFor(() => expect(useTranscriptStore.getState().entries[source.key!]?.phase).toBe('live'));
-  await waitFor(() => expect(screen.getAllByRole('region', { name: 'Your message' })).toHaveLength(3));
+  await waitFor(() => expect(screen.getAllByRole('region', { name: 'Your message' })).toHaveLength(messages));
   return source.key!;
 }
 
@@ -110,6 +126,16 @@ describe('Edit above a compaction, in a mounted transcript', () => {
     useStatus.setState(null, true); // no status in this window
     await mount({ ...spyActions(), useRunningLaunch });
     expect(edits()).toEqual([['Survey the north field.', false], ['Recheck the low gauges.', false], ['Order parts for the rest.', true]]);
+  });
+
+  it('does not change on the live branch when the reader reveals a rewound branch that holds a compaction', async () => {
+    useStatus.setState({ launchId: 'L1', process: 'ready' }, true);
+    const key = await mount({ ...spyActions(), useRunningLaunch }, rewoundOverCompaction());
+    const live = [['Count the gauges.', true], ['Survey the north field.', true], ['Order parts for the rest.', true]];
+    expect(edits()).toEqual(live);
+    act(() => useTranscriptStore.getState().toggleBoundary(key, 'boundary:app-edit:L1:4:0' as RowId));
+    await waitFor(() => expect(screen.getAllByRole('region', { name: 'Your message' })).toHaveLength(4)); // the branch's message, drawn muted
+    expect(edits().filter(([words]) => words !== 'Recheck the low gauges.')).toEqual(live);
   });
 
   it('a mount whose actions give no launch (the desk) draws no Edit above any compaction and today’s Edit below', async () => {

@@ -6,9 +6,9 @@ import type { MessageUuid } from '@shared/graph/ids';
 import { describe, expect, it } from 'vitest';
 import { loadJournal } from '../../../../../test/support/fixtures';
 import { journalToEvents } from '../dev/journal';
-import { aboveLastCompaction, answerActionsOf, answerMarkdownOf, compactionLaunchesOf, compactionsCrossed, editCrossing } from './answer-actions';
+import { aboveLastCompaction, answerActionsOf, answerMarkdownOf, compactionLaunchesOf, compactionsCrossed, discardedBranchOf, editCrossing } from './answer-actions';
 import { rowsOf } from './derive';
-import { turnId as turnIdOf } from './keys';
+import { rowId as rowIdOf, turnId as turnIdOf } from './keys';
 import { applyEvents, createState, withUi } from './reduce';
 import type { Row, RowId, TurnId } from './rows';
 import { builder, uuid } from './test-events';
@@ -285,5 +285,46 @@ describe('Edit above a compaction', () => {
     const crossed = compactionLaunchesOf(rows);
     expect([...crossed].map(([id, made]) => [String(id), editCrossing(made, 'L1')])).toEqual([['user:1', false], ['user:2', true]]);
     expect(crossed.has('user:3' as RowId)).toBe(false); // below the last boundary: today's Edit
+  });
+});
+
+// M7a's review, finding 1: a compaction that landed between two turns of a branch a rewind later hid is a loose event,
+// placed after the turn before it, and drawn with no turn of its own when the reader reveals the branch. Revealing it
+// moves neither an Edit nor a Fork on the live branch: the engine's conversation after the rewind holds no such boundary.
+describe('a compaction between the turns of a rewound branch', () => {
+  function rewoundOverCompaction() {
+    const b = builder();
+    for (const [u, words] of [['u0', 'Count the gauges.'], ['u1', 'Survey the north field.'], ['u2', 'Recheck the low gauges.']] as const) {
+      b.turn(u, words);
+      b.text(`m-${u}`, 0, `Done with ${u}.`);
+      b.end([u]);
+    }
+    b.emit('boundary.compaction', { trigger: 'manual', preTokens: 18_000, postTokens: 3_000, logicalParentUuid: null, historical: false }, { id: 'app-1:L0:30:0' });
+    b.emit('boundary.rewind', { targetMessageUuid: uuid('u2'), precedingAssistantUuid: null, prefillText: 'Recheck the low gauges.' }, { id: 'app-1:L1:4:0' });
+    b.turn('u3', 'Order parts for the rest.');
+    b.text('m-u3', 0, 'Ordered five.');
+    b.end(['u3']);
+    const state = applyEvents(createState(null, null), b.events);
+    const rewind = rowIdOf.boundary('app-1:L1:4:0' as never);
+    const revealed = withUi(state, { ...state.ui, revealedBoundaries: new Set([rewind]), version: state.ui.version + 1, global: state.ui.global + 1 });
+    return { state, hidden: rowsOf(state), revealed: rowsOf(revealed) };
+  }
+
+  it('the recording’s shape: the boundary is drawn, with no turn, only while the branch is revealed', () => {
+    const { state, hidden, revealed } = rewoundOverCompaction();
+    const isCompaction = (row: Row) => row.kind === 'boundary' && row.boundaryKind === 'compaction';
+    expect(state.hidden?.turns).toEqual([turnIdOf.ofMessage(uuid('u2'))]);
+    expect(hidden.some(isCompaction)).toBe(false);
+    expect(revealed.find(isCompaction)?.turnId).toBeNull();
+    expect(discardedBranchOf(state).boundaries).toEqual(new Set([rowIdOf.boundary('app-1:L0:30:0' as never)]));
+  });
+
+  it('gives no live message a crossing, and no live answer another Fork, revealed or not', () => {
+    const { state, hidden, revealed } = rewoundOverCompaction();
+    const discarded = discardedBranchOf(state);
+    expect([...answerActionsOf(revealed, discarded).values()].map((entry) => entry.fork)).toEqual([true, true, true]); // Fork: the same hole, the same reading
+    expect([...answerActionsOf(revealed, discarded).values()]).toEqual([...answerActionsOf(hidden, discarded).values()]);
+    expect(compactionLaunchesOf(revealed, discarded)).toEqual(compactionLaunchesOf(hidden, discarded));
+    expect([...compactionLaunchesOf(revealed, discarded)]).toEqual([]);
   });
 });

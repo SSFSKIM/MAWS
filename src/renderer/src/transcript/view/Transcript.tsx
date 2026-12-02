@@ -20,7 +20,7 @@ import { NamedGlyph } from '../../ui/glyph'; // ticket 815
 import { Tip } from '../../ui/tip'; // ticket 815
 import { TouchFact } from '../../ui/touch-fact'; // ticket 815
 import { restingRows, withPlacedRows, withQueueTail } from '../model/derive';
-import { answerActionsOf, compactionLaunchesOf } from '../model/answer-actions'; // UX wave U3b
+import { answerActionsOf, compactionLaunchesOf, discardedBranchOf } from '../model/answer-actions'; // UX wave U3b
 import { compactingRow } from './compacting'; // UX wave U3b (M4)
 import type { CellId, Row, RowId, RowKind, TurnId } from '../model/rows';
 import type { TranscriptSource } from '../source/types';
@@ -37,7 +37,8 @@ import { useBrowserActivityAttachment } from './rows/BrowserActivity'; // E13
 import { listBrowserActivity } from '../../tools/browser/agent/activity'; // E13
 import { withBrowserActivityRows, type BrowserActivityAttachment } from '../model/browser-activity'; // E13
 import type { TranscriptState } from '../model/reduce';
-import type { AppSessionId } from '@shared/graph/ids'; // E13
+import type { AppSessionId, EventId } from '@shared/graph/ids'; // E13; UX wave U3b: EventId
+import type { SessionEvent } from '@shared/graph/events'; // UX wave U3b
 import { useSessions } from '../../stores/sessions'; // UX wave U6b-4c (the branch panel)
 import type { SheetSessionKnown } from '../../stores/sheet'; // the question sheet's C6.2
 import { holdsMessage, liveMarkedRowIds, liveMarksOf, mirrorRows, mirrorsView } from '../../owner/view/mirror'; // UX wave U2b
@@ -597,7 +598,8 @@ export interface TranscriptProps {
 }
 
 const NO_ROWS: Row[] = [];
-const NO_TURNS: readonly TurnId[] = []; // UX wave U3b: no rewound branch
+const NO_EVENTS: SessionEvent[] = []; // UX wave U3b: no loose event, and no placement of one
+const NO_PLACEMENT: Map<EventId, TurnId | null> = new Map();
 const CHILD = 'child' as AgentId; // a child transcript's state treats its events as top-level (Derivation, *Child traffic*)
 
 // The store key of a source: its own (`ipcSource` names the app session and agent), else one per source object.
@@ -755,7 +757,11 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // change of the list and published to the rows through this mount's store; a rewound branch's rows are skipped, revealed
   // or not (the branch panel's finding 1); in the to-human view, told the rows before its fold, so a closed stretch's head
   // text carries its turn's folded answer (statement 13)
-  const discarded = useTranscriptStore((state) => state.entries[storeKey]?.state.hidden?.turns ?? NO_TURNS);
+  // (M7a's review, finding 1): and the boundaries that landed between a rewound branch's turns, drawn with no turn of
+  // their own, by the store's placement of them; read when the branch or the loose events change
+  const hidden = useTranscriptStore((state) => state.entries[storeKey]?.state.hidden ?? null);
+  const loose = useTranscriptStore((state) => state.entries[storeKey]?.state.loose ?? NO_EVENTS);
+  const discarded = useMemo(() => discardedBranchOf({ hidden, loose, placement: useTranscriptStore.getState().entries[storeKey]?.state.placement ?? NO_PLACEMENT }), [hidden, loose, storeKey]);
   const placement = useMemo(() => answerActionsOf(rows, discarded, mirrored ? queued : undefined), [rows, discarded, mirrored, queued]);
   const [answerActions] = useState(() => new AnswerActionsStore());
   useLayoutEffect(() => answerActions.publish(placement), [answerActions, placement]);
