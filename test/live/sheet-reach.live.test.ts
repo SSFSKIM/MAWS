@@ -25,8 +25,9 @@
 //     MAWS_LIVE=1 pnpm vitest run --project live test/live/sheet-reach.live.test.ts
 //
 // Each step asserts what Concrete Steps names and writes a line of steps.jsonl under SHEET_LIVE_OUT with its evidence and
-// the spend so far; `as-run.json` there holds the table's times. The run stops before any step that spends once the
-// spend has passed 85% of SHEET_LIVE_BUDGET. Every directory a run touches is under /tmp and outside the account's home,
+// the spend so far; `as-run.json` there holds the table's times. It refuses a model other than Haiku, a gateway off this
+// Mac's loopback and a SHEET_LIVE_UNTIL that is not a step before anything starts, and stops before any step that spends
+// once the spend has passed 85% of SHEET_LIVE_BUDGET. Every directory a run touches is under /tmp and outside the account's home,
 // asserted before anything starts. The teardown ends each engine's whole process tree, the panes, the hop's `sshd`, the
 // daemon and the hub, and step 10 asserts that nothing runs under the scratch root after it.
 import { randomUUID } from 'node:crypto';
@@ -37,21 +38,27 @@ import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext } from '@playwright/test';
 import { describe, expect, it } from 'vitest';
 import {
-  envelopes, hasRecord, idle, inboxLines, liveConfig, messagesAfter, presences, removeScratch, ROOT, settle, sheetCalls, sminos, spendOf, Terminals, textOf, transcriptRows, until, writeScratch, Daemon,
+  envelopes, hasRecord, idle, inboxLines, liveConfig, messagesAfter, presences, processIdentity, removeScratch, ROOT, settle, sheetCalls, sminos, spendOf, Terminals, textOf, transcriptRows, until, writeScratch, Daemon,
   type LiveConfig, type Scratch, type TranscriptRow,
 } from '../../apps/sheet-page/e2e/live';
 import { FakeSminos } from '../endpoint/rl10/fake-sminos';
 import { helloFrame, projectFrames, restatedFrame } from '../support/sminos-frames';
 import { pinnedCommit } from '../support/board-live';
-import { ACK_MS, actAfter, assertScratch, cardIds, cardOf, enrolMachine, FAKE_TAILNET, footOf, freePort, INSTRUMENT, pairPhone, Phone, PHONE, round, SHEET_DONE_MS, sheetOf, sleep, startOrg, type Org } from './support/cards-phone';
-import { endTrees, processesUnder } from './support/process-tree';
+import { ACK_MS, actAfter, assertScratch, cardIds, cardOf, enrolMachine, FAKE_TAILNET, footOf, freePort, INSTRUMENT, pairPhone, Phone, PHONE, round, SHEET_DONE_MS, sheetOf, sleep, startOrg, visible, type Org } from './support/cards-phone';
+import { endTrees, processesUnder, processTable, selfOf, treeOf } from './support/process-tree';
 import { SshHop } from './support/ssh-hop';
 
 const TURN_MS = 300_000; // one model turn under a loaded machine
 const MACHINE = 'reach-live'; // the enrolled name, and the machine sminos's frames name
 const SHEET_TOOL = 'mcp__sminos__AskUserQuestion';
 const REACH_BEAT_MS = 10_000; // src/endpoint/sheet-reach.ts's SHEET_REACH_BEAT_MS
-const LINK_BOUND_MS = 30_000; // X4's liveness bound
+const LINK_BOUND_MS = 30_000; // X4's liveness bound: the As run table's
+const SAME_SECOND_MS = 1_000; // Concrete Step 9: the list reads the file absent within the second of the link's end
+const R14_FALLBACK = 'R14’s fallback is the system sshd with an agent forwarded by whoever starts the rig (ssh -A); where that cannot be had, the run is blocked on the owner';
+// the dialog's own option rows as the engine draws them (`❯ 1. Red`, `2. Blue`), not the echoed prompt
+const OPTION_RED = /^\s*(?:❯\s*)?1\.\s+Red\b/m;
+const OPTION_BLUE = /^\s*(?:❯\s*)?2\.\s+Blue\b/m;
+const CANCELLED = /doesn't want to proceed with this tool use|tool use was rejected/;
 const REPEAT = 'When answers from the human’s question sheet reach you later, reply by repeating each one: its question id and the human’s text word for word. Do not read any file an answer points to. ';
 const ASK_ONE = `Call the tool ${SHEET_TOOL} exactly once, with exactly this JSON as its input: ${JSON.stringify({ ask: [{ question: 'Should the importer skip a route whose CSV is empty?', options: [{ label: 'Skip it' }, { label: 'Fail loudly' }] }] })} . Then reply with only the first line of the tool's result.`;
 const ASK_TODAY = 'Ask me with your question tool, with async set to false so that you wait for my answer, which colour I prefer, Red or Blue.';
@@ -64,7 +71,7 @@ const TODAY_RAISED = '$.tool.call (sminos): AskUserQuestion (questions)';
 type Surface = { v: number; name: string; pid: number; url: string; reach: string; heartbeatAt: string; alive: boolean; projects?: string[] };
 
 /** The calls of any question tool (the sheet's, or today's under its own name), with their results' text. */
-function askCalls(rows: TranscriptRow[]): { name: string; input: Record<string, unknown>; result: string | null }[] {
+function askCalls(rows: TranscriptRow[]): { id: string; name: string; input: Record<string, unknown>; result: string | null }[] {
   const results = new Map<string, string>();
   const uses: { id: string; name: string; input: Record<string, unknown> }[] = [];
   for (const row of rows) {
@@ -73,7 +80,7 @@ function askCalls(rows: TranscriptRow[]): { name: string; input: Record<string, 
       else if (block.type === 'tool_result') results.set(String(block.tool_use_id), textOf(block.content));
     }
   }
-  return uses.map((use) => ({ name: use.name, input: use.input, result: results.get(use.id) ?? null }));
+  return uses.map((use) => ({ id: use.id, name: use.name, input: use.input, result: results.get(use.id) ?? null }));
 }
 
 /** A line's own time, as the daemon's log prefixes it. */
@@ -84,7 +91,15 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
     const rt: { browser: Browser | null; context: BrowserContext | null; phone: Phone | null; fake: FakeSminos | null; org: Org | null; daemon: Daemon | null; terminals: Terminals | null; hop: SshHop | null } = {
       browser: null, context: null, phone: null, fake: null, org: null, daemon: null, terminals: null, hop: null,
     };
-    const roots = new Set<number>(); // every engine and the daemon: the teardown ends each one's whole tree
+    // every engine and the daemon, each with its identity (`ps`'s start time and command) when it was added: the teardown
+    // ends the tree of a root only while the same process holds its pid, and a pane's engine leaves once its pane closed
+    const roots = new Map<number, string>();
+    const addRoot = (pid: number) => {
+      const identity = processIdentity(pid);
+      if (identity !== null) roots.set(pid, identity);
+    };
+    // the hop's sshd and its session children, read just before the teardown ends anything: its proof that none outlived it
+    const hopTree = new Map<number, string>();
     let failure: unknown = null;
     let cfg: LiveConfig | null = null;
     let s: Scratch | null = null;
@@ -95,6 +110,17 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
       // what is left of C6.4's cap for all its live work (US$0.25, R15, every attempt included), said by whoever runs it
       const budget = Number(process.env.SHEET_LIVE_BUDGET);
       if (!(budget > 0 && budget <= 0.25)) throw new Error(`SHEET_LIVE_BUDGET names what is left of the cap: above 0 and at most 0.25, not ${process.env.SHEET_LIVE_BUDGET}`);
+      // before anything spends: the model the cap was priced for, the gateway on this Mac's loopback, a cutoff that is a step
+      if (cfg.model !== 'haiku') throw new Error(`SHEET_LIVE_MODEL is haiku (R15), not ${cfg.model}`);
+      const gatewayHost = (() => {
+        try {
+          return new URL(cfg.gateway.ANTHROPIC_BASE_URL ?? '').hostname;
+        } catch {
+          return null;
+        }
+      })();
+      if (gatewayHost === null || !['127.0.0.1', 'localhost', '[::1]'].includes(gatewayHost)) throw new Error(`ANTHROPIC_BASE_URL names the gateway on this Mac's loopback (R15), not ${gatewayHost === null ? 'nothing parseable' : gatewayHost}`);
+      if (process.env.SHEET_LIVE_UNTIL !== undefined && !/^(?:[0-9]|10)$/.test(process.env.SHEET_LIVE_UNTIL)) throw new Error(`SHEET_LIVE_UNTIL names the last step, 0 to 10, not ${JSON.stringify(process.env.SHEET_LIVE_UNTIL)}`);
       const NEW = cfg.doperpowers;
       const OLD = process.env.SHEET_LIVE_DOPERPOWERS_OLD ?? '';
       if (!existsSync(join(OLD, 'sminos/bin/sminos')) || !existsSync(join(OLD, 'sminos/.claude-plugin'))) throw new Error('SHEET_LIVE_DOPERPOWERS_OLD names a doperpowers checkout at the first parent of M1’s merge commit');
@@ -150,7 +176,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
           throw error;
         }
       };
-      log('0-admission', { head, budget, until: config.until, doperpowers: { new: commitOf(NEW, 'HEAD'), old: commitOf(OLD, 'HEAD') } });
+      log('0-admission', { head, budget, until: config.until, model: config.model, gateway: gatewayHost, doperpowers: { new: commitOf(NEW, 'HEAD'), old: commitOf(OLD, 'HEAD') } });
 
       // ---- what the steps share ------------------------------------------------------------------------------------------
       const surfacesBy = (bin: string): Surface[] => {
@@ -179,11 +205,15 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
       const closePane = async (name: string, pid: number) => {
         terminals.close(name);
         await until(`${name}'s engine gone`, 30_000, () => !presences(scratch).some((p) => p.pid === pid));
+        // its tree ended now, while its identity is the engine's: a pid kept past this is no longer a root
+        const identity = roots.get(pid);
+        if (identity !== undefined && processIdentity(pid) === identity) await endTrees([pid]);
+        roots.delete(pid);
       };
       /** `name` started in `cwd`, through the hop when `ssh`: its session, its pid and its choice. */
       const session = async (name: string, { cwd = scratch.work, ssh, args = [], env, plugin }: { cwd?: string; ssh: boolean; args?: string[]; env?: Record<string, string>; plugin?: string }) => {
         const opened = await terminals.open(name, args, { cwd, debugFile: debugOf(name), ...(env && { env }), ...(plugin && { plugin }), ...(ssh && { hop: rt.hop!.pane }) });
-        roots.add(opened.pid);
+        addRoot(opened.pid);
         return { ...opened, choice: await choiceOf(name) };
       };
       const lineOf = (pattern: RegExp, from = 0) => daemon.log().slice(from).split('\n').find((l) => pattern.test(l)) ?? null;
@@ -204,20 +234,23 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
       // ---- 0. the hop alone: a pane through it sees SSH_CONNECTION and a terminal on its standard input ----------------
       await step('0', 'hop', async () => {
         const port = Number(process.env.SHEET_LIVE_SSH_PORT ?? (await freePort()));
-        const hop = (rt.hop = await SshHop.start(join(scratch.root, 'hop'), port, userInfo().username, scratch.home).catch((error: unknown) => {
-          throw new Error(`the rig's sshd cannot give a terminal here: R14's fallback is the system sshd with an agent forwarded by whoever starts the rig (ssh -A), else the run is blocked on the owner. ${String(error)}`);
-        }));
-        const seen = await terminals.openInert('hop', join(scratch.root, 'hop-inert.txt'), { hop: hop.pane });
-        const sshConnection = new RegExp(`^127\\.0\\.0\\.1 [0-9]+ 127\\.0\\.0\\.1 ${port}$`);
-        expect(seen.ssh_connection, 'SSH_CONNECTION as the hop’s sshd set it').toMatch(sshConnection);
-        expect(seen.stdin_tty, 'the standard input is a terminal').toBe('yes');
-        expect(seen.ssh_tty, 'SSH_TTY names it').toMatch(/^\/dev\/tty/);
-        expect(seen.home, 'the env file’s HOME').toBe(scratch.home);
-        expect(seen.pwd, 'in the project').toBe(scratch.work);
-        terminals.close('hop');
-        const accepted = hop.log().split('\n').filter((l) => l.startsWith('Accepted publickey for ')).length;
-        expect(accepted, 'one login, by the scratch key').toBe(1);
-        return { sshConnection: '127.0.0.1 <port> 127.0.0.1 <hop port>', stdinTty: seen.stdin_tty, sshTty: (seen.ssh_tty ?? '').replace(/[0-9]+$/, '<n>'), logins: accepted };
+        // a hop that does not start, or does not log in, or gives no terminal: each names R14's fallback
+        try {
+          const hop = (rt.hop = await SshHop.start(join(scratch.root, 'hop'), port, userInfo().username, scratch.home));
+          const seen = await terminals.openInert('hop', join(scratch.root, 'hop-inert.txt'), { hop: hop.pane });
+          const sshConnection = new RegExp(`^127\\.0\\.0\\.1 [0-9]+ 127\\.0\\.0\\.1 ${port}$`);
+          expect(seen.ssh_connection, 'SSH_CONNECTION as the hop’s sshd set it').toMatch(sshConnection);
+          expect(seen.stdin_tty, 'the standard input is a terminal').toBe('yes');
+          expect(seen.ssh_tty, 'SSH_TTY names it').toMatch(/^\/dev\/tty/);
+          expect(seen.home, 'the env file’s HOME').toBe(scratch.home);
+          expect(seen.pwd, 'in the project').toBe(scratch.work);
+          terminals.close('hop');
+          const accepted = hop.log().split('\n').filter((l) => l.startsWith('Accepted publickey for ')).length;
+          expect(accepted, 'one login, by the scratch key').toBe(1);
+          return { sshConnection: '127.0.0.1 <port> 127.0.0.1 <hop port>', stdinTty: seen.stdin_tty, sshTty: (seen.ssh_tty ?? '').replace(/[0-9]+$/, '<n>'), logins: accepted };
+        } catch (error) {
+          throw new Error(`the rig's sshd cannot give a terminal here: ${R14_FALLBACK}. ${String(error)}`);
+        }
       });
 
       // ---- 1. the hub, the daemon enrolled and listed: both registrations alive within a beat of the welcome ------------
@@ -227,7 +260,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         const org = (rt.org = await startOrg('c64-reach'));
         const daemonEnv = { MAWS_ENDPOINT_DIRECT: '1', MAWS_ENDPOINT_PORT: String(await freePort()), NODE_OPTIONS: `--require ${preload}`, MAWS_SPINE_QUIET_MS: '5000', MAWS_MACHINE_NAME: MACHINE };
         await daemon.start(daemonEnv);
-        roots.add(daemon.pid!);
+        addRoot(daemon.pid!);
         const endpoint = await enrolMachine(org, daemon, MACHINE);
         ref = endpoint.ref;
         const both = await until('the page and the cards registrations alive', 30_000, () => {
@@ -352,28 +385,28 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         await cardOf(p, 'q1').getByLabel('Your answer to q1').fill(ANSWER);
         const since = await p.evaluate(() => performance.now());
         guard('step 4’s answer');
+        // the receipt is watched from before the press: it may stand only until the delivery replaces it
+        const receipt = visible(sheetOf(p).getByText(/^Accepted\./), TURN_MS).then(() => true, () => false);
         await footOf(p).getByRole('button', { name: 'Send 1 answer' }).click();
         const act = await actAfter(phone, since);
         expect(await phone.gestures(), 'one gesture for the Send').toBe(gestures + 1);
         const inbox = await until('the line at the door', 60_000, () => inboxLines(scratch, sid).find((l) => l.kind === 'answer' && l.id === 'q1') ?? null);
         expect(inbox.by, 'the inbox’s line reads by desk').toBe('desk');
         expect(act.done.outcome?.results?.find((r) => r.key === inbox.key)?.state, 'the door applied it').toBe('applied');
-        let sawAccepted = false;
-        await until('the answer delivered', TURN_MS, async () => {
-          sawAccepted ||= (await sheetOf(p).getByText(/^Accepted\./).count()) > 0;
-          return recordOf(sid).closed.q1?.deliveredAt !== undefined;
-        }, () => terminals.pane('reached'));
+        await until('the answer delivered', TURN_MS, () => recordOf(sid).closed.q1?.deliveredAt !== undefined, () => terminals.pane('reached'));
+        const sawAccepted = await receipt;
+        expect(sawAccepted, 'the card read accepted').toBe(true);
         await idle(scratch, sid);
         const carrying = envelopes(rowsOf(sid)).filter((e) => e.blocks.some((b) => b.keys.includes(String(inbox.key))));
         expect(carrying, 'one envelope carries the answer').toHaveLength(1);
-        const quoting = messagesAfter(rowsOf(sid), carrying[0]!.index).filter((m) => m.includes(ANSWER));
-        expect(quoting.length, 'the agent’s next message quotes the answer').toBeGreaterThanOrEqual(1);
+        const next = messagesAfter(rowsOf(sid), carrying[0]!.index)[0] ?? '';
+        expect(next, 'the agent’s first text after the delivery quotes the answer').toContain(ANSWER);
         asRun.putAck = round(act.ackMs);
         asRun.putDone = round(act.doneMs);
         await closePane('reached', reached.pid);
         return {
           device, choice: reached.choice.replace(cards!.name, '<cards>'), result: call.result, line: '1 open question · <hub>/cards/<ref>/s/<session>', pushes: 1, h2: h2?.includes('rl2.sheet-cards') ? 'lists rl2.sheet-cards' : h2,
-          ack: act.ack.state, ackMs: asRun.putAck, doneMs: asRun.putDone, entry: act.done.outcome, by: inbox.by, sawAccepted, envelope: carrying[0]!.kind, reply: quoting[0]!.slice(0, 300),
+          ack: act.ack.state, ackMs: asRun.putAck, doneMs: asRun.putDone, entry: act.done.outcome, by: inbox.by, sawAccepted, envelope: carrying[0]!.kind, reply: next.slice(0, 300),
         };
       }, { model: true });
 
@@ -383,10 +416,17 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         expect(unrelayed.choice).toBe("sheet: today: no alive remote surface names this session's project");
         guard('step 5’s ask');
         await terminals.say('unrelayed', ASK_TODAY);
-        await until('today’s dialog in the pane', TURN_MS, () => readFileSync(debugOf('unrelayed'), 'utf8').includes(TODAY_RAISED) && /Red/.test(terminals.pane('unrelayed')) && /Blue/.test(terminals.pane('unrelayed')), () => terminals.pane('unrelayed'));
-        const drawn = terminals.pane('unrelayed').split('\n').filter((l) => /Red|Blue/.test(l)).map((l) => l.trim()).slice(0, 4);
+        // the dialog up: the engine's raise in the debug file, its two options drawn as options, and its call pending
+        const up = await until('today’s dialog in the pane', TURN_MS, () => {
+          const pane = terminals.pane('unrelayed');
+          const pending = askCalls(rowsOf(unrelayed.sid)).filter((c) => c.result === null);
+          return readFileSync(debugOf('unrelayed'), 'utf8').includes(TODAY_RAISED) && OPTION_RED.test(pane) && OPTION_BLUE.test(pane) && pending.length === 1 ? { pane, call: pending[0]! } : null;
+        }, () => terminals.pane('unrelayed'));
+        const drawn = up.pane.split('\n').filter((l) => OPTION_RED.test(l) || OPTION_BLUE.test(l)).map((l) => l.trim());
         terminals.keys('unrelayed', 'Escape');
-        const answered = await until('the question tool’s call answered', 120_000, () => askCalls(rowsOf(unrelayed.sid)).find((c) => c.result !== null) ?? null, () => terminals.pane('unrelayed'));
+        // the same call's result, and it is the cancellation
+        const answered = await until('the dialog’s call answered', 120_000, () => askCalls(rowsOf(unrelayed.sid)).find((c) => c.id === up.call.id && c.result !== null) ?? null, () => terminals.pane('unrelayed'));
+        expect(answered.result, 'the call cancelled by the Escape').toMatch(CANCELLED);
         await idle(scratch, unrelayed.sid);
         expect(hasRecord(scratch, unrelayed.sid), 'no sheet record').toBe(false);
         await closePane('unrelayed', unrelayed.pid);
@@ -452,12 +492,12 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         await org.stop();
         const ended = await until('the link’s end in the daemon’s log', 60_000, () => lineOf(/ \[endpoint\] endpoint: the hub connection .*; (connecting again|stopped)/, logFrom), () => daemon.log().slice(logFrom));
         const removed = await until('the removal in the daemon’s log', LINK_BOUND_MS, () => lineOf(new RegExp(` \\[sheet reach\\] the cards registration: removed \\(${cards!.name}\\)$`), logFrom), () => daemon.log().slice(logFrom));
-        const goneAt = await until('the cards registration absent', LINK_BOUND_MS, () => (!surfacesBy(newSminos).some((x) => x.name === cards!.name) ? Date.now() : null));
+        const goneAt = await until('the cards registration absent', LINK_BOUND_MS, () => (!surfacesBy(newSminos).some((x) => x.name === cards!.name) ? Date.now() : null)); // waited past the second only to report how late
         const left = surfacesBy(newSminos);
         expect(left.find((x) => x.name === page!.name)?.alive, 'the page registration still alive').toBe(true);
         asRun.linkEndToGone = timeOf(removed) - timeOf(ended);
         expect(Math.abs(asRun.linkEndToGone), 'removed in the step the link ended').toBeLessThan(1_000);
-        expect(goneAt - timeOf(ended), 'absent from the list within the second').toBeLessThan(LINK_BOUND_MS);
+        expect(goneAt - timeOf(ended), 'absent from the list within the second of the link’s end').toBeLessThan(SAME_SECOND_MS);
         const after = await session('after', { ssh: true });
         expect(after.choice).toBe('sheet: today: no remote surface is alive');
         await closePane('after', after.pid);
@@ -492,10 +532,17 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
       const ended: { pid: number; command: string }[] = [];
       await attempt('the browser', () => rt.browser?.close());
       await attempt('the fake sminos', () => rt.fake?.close());
+      await attempt('the hop’s tree, read', () => {
+        const pid = rt.hop?.pid;
+        if (typeof pid !== 'number') return;
+        for (const member of treeOf(processTable(), [pid], selfOf())) {
+          const identity = processIdentity(member);
+          if (identity !== null) hopTree.set(member, identity);
+        }
+      });
       await attempt('the process trees', async () => {
-        const daemonPid = rt.daemon?.pid;
-        if (typeof daemonPid === 'number') roots.add(daemonPid);
-        ended.push(...(await endTrees([...roots])));
+        // only roots whose pid still holds the process added: a pid freed and reused is no one's to end
+        ended.push(...(await endTrees([...roots].filter(([pid, identity]) => processIdentity(pid) === identity).map(([pid]) => pid))));
       });
       await attempt('the terminals', () => rt.terminals?.closeAll());
       await attempt('the hop', () => rt.hop?.stop());
@@ -518,10 +565,20 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
           }
           failed.push(`step 10: ${left.length} process(es) still ran under the scratch after the teardown: ${left.map((p) => p.command.replaceAll(root, '<scratch>')).join(' | ')}`);
         }
+        // the hop's sshd and its session children, which name no scratch path: none outlives the teardown
+        const hopLeft = [...hopTree].filter(([pid, identity]) => processIdentity(pid) === identity).map(([pid]) => pid);
+        for (const pid of hopLeft) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // gone
+          }
+        }
+        if (hopLeft.length > 0) failed.push(`step 10: ${hopLeft.length} process(es) of the hop’s sshd outlived the teardown`);
         const surfacesDir = join(s.sminosHome, 'sheet', 'surfaces');
         const registrations = existsSync(surfacesDir) ? readdirSync(surfacesDir).filter((f) => f.endsWith('.json')) : [];
         if (registrations.length > 0) failed.push(`step 10: the stopped daemon left ${registrations.length} registration(s)`);
-        appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step: '10-stopped', ok: left.length === 0 && registrations.length === 0, left: left.length, registrations: registrations.length, ended: ended.map((p) => p.command.replaceAll(root, '<scratch>').slice(0, 160)) })}\n`);
+        appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step: '10-stopped', ok: left.length === 0 && registrations.length === 0 && hopLeft.length === 0, left: left.length, registrations: registrations.length, hop: { read: hopTree.size, left: hopLeft.length }, ended: ended.map((p) => p.command.replaceAll(root, '<scratch>').slice(0, 160)) })}\n`);
       }
       if (s) {
         const scratch = s;

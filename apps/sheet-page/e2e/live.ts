@@ -291,6 +291,7 @@ export class Terminals {
   /** A pane that starts from the env file alone (`env -i`, no startup file) in the project, then execs `command`. */
   private launch(name: string, command: string, options: PaneOptions = {}): void {
     refuseOnceHalted(`the terminal ${name}`);
+    for (const name of Object.keys(options.env ?? {})) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`the pane ${name === '' ? 'refuses an empty name' : `refuses ${JSON.stringify(name)}`}: an export's name is a shell identifier`);
     const exports = Object.entries(options.env ?? {}).map(([k, v]) => `export ${k}=${quote(v)}; `).join('');
     const inner = `set -e; . ${quote(this.s.envFile)}; ${exports}cd ${quote(options.cwd ?? this.s.work)}; exec ${command}`;
     const argv = options.hop?.(inner) ?? ['/usr/bin/env', '-i', '/bin/bash', '--noprofile', '--norc', '-c', inner];
