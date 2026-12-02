@@ -196,6 +196,7 @@ function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presen
       compacting={compacting}
       summaries={summaries}
       sheetSession={sheetSession}
+      navigationKeys={agentId === undefined} // UX wave U3b, landing 2 (M7): a session pane's keys, never a child's
     />
   );
 }
