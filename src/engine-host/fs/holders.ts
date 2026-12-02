@@ -227,15 +227,15 @@ export class HolderRegistry {
   }
 
   // Board 940 (§4): whether a process runs `sessionId` itself now: a live record of it (MAWS's own included) or a holder
-  // (custody on it included). A held pair from it is not its own running: that is its successor's (`successorOf`).
+  // (custody on it included). A held pair from it is not its own running: that is its successor's (`successorsOf`).
   runs(sessionId: SessionId): boolean {
     return this.liveCount(sessionId) > 0 || this.held.has(sessionId);
   }
 
-  // Board 940 (§4): the successor of `sessionId`'s pair, while the registry holds the pair; else null.
-  successorOf(sessionId: SessionId): SessionId | null {
-    for (const pair of this.pairs.values()) if (pair.sessionId === sessionId) return pair.successor;
-    return null;
+  // Board 940 (§4): the successors of `sessionId`'s pairs the registry holds (one per move still held, so more than one
+  // when it moved again while an earlier successor still runs).
+  successorsOf(sessionId: SessionId): SessionId[] {
+    return [...this.pairs.values()].filter((pair) => pair.sessionId === sessionId).map((pair) => pair.successor);
   }
 
   // Every session with a live foreign holder.

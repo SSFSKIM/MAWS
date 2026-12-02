@@ -424,23 +424,23 @@ describe('a session moving to the background host', () => {
     });
 
     // board 940, M3 (§4): what a follower asks before it supplies an exit. A session's own running (`runs`) is apart
-    // from the successor its held pair lends it (`successorOf`), which a resume of the old session ends (the review of M3)
-    it('runs and successorOf: X runs on its own record alone; its pair names Y while held; Y runs in custody or by its worker', async () => {
+    // from the successor its held pair lends it (`successorsOf`), which a resume of the old session ends (the review of M3)
+    it('runs and successorsOf: X runs on its own record alone; its pair names Y while held; Y runs in custody or by its worker', async () => {
       const { holders, terminalPid } = await parkedAt();
-      expect([holders.runs(X), holders.runs(Y), holders.successorOf(X)]).toEqual([true, false, null]); // the terminal's own record
+      expect([holders.runs(X), holders.runs(Y), holders.successorsOf(X)]).toEqual([true, false, []]); // the terminal's own record
       await fixture.addJob(J, job);
       await holders.jobChanged(J);
       await fixture.addRegistryRecord(terminalPid, parked);
       await holders.refresh();
       expect(holders.holderOf(X)).toEqual({ kind: 'none' });
-      expect([holders.runs(X), holders.runs(Y), holders.successorOf(X)]).toEqual([false, true, Y]); // the pair held, Y in custody
+      expect([holders.runs(X), holders.runs(Y), holders.successorsOf(X)]).toEqual([false, true, [Y]]); // the pair held, Y in custody
       const workerPid = live();
       await fixture.addRegistryRecord(workerPid, worker);
       await holders.refresh();
-      expect([holders.runs(X), holders.runs(Y), holders.successorOf(X)]).toEqual([false, true, Y]);
+      expect([holders.runs(X), holders.runs(Y), holders.successorsOf(X)]).toEqual([false, true, [Y]]);
       await fixture.removeRegistryRecord(workerPid);
       await holders.refresh();
-      expect([holders.runs(X), holders.runs(Y), holders.successorOf(X)]).toEqual([false, false, null]);
+      expect([holders.runs(X), holders.runs(Y), holders.successorsOf(X)]).toEqual([false, false, []]);
     });
 
     it('runs: X while nothing names Y yet (custody on X)', async () => {

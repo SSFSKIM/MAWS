@@ -696,13 +696,13 @@ export class FsService {
     return { runs };
   }
 
-  // Board 940: the folder of `sessionId`'s chain a run is read from: the newest that holds it (its snapshot, or its
-  // journal's directory, as `WorkflowReader.list` finds runs), as `workflowList` takes it; null when none does.
+  // Board 940: the folder of `sessionId`'s chain a run is read from: the newest that holds it (by `WorkflowReader.list`'s
+  // rule, `has`), as `workflowList` takes it; null when none does.
   private async runFolder(sessionId: SessionId, runId: string): Promise<string | null> {
     for (const id of this.folderChain(sessionId)) {
       const dir = this.sessionDir(id);
       if (dir === null) continue;
-      if ((await present(join(dir, 'workflows', `${runId}.json`))) || (await present(join(dir, 'subagents', 'workflows', runId)))) return dir;
+      if (await this.workflowReader.has(dir, runId)) return dir;
     }
     return null;
   }
@@ -806,16 +806,15 @@ export class FsService {
   // Board 940 start (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §4)
 
   // Whether the conversation a follower of `sessionId` reads, bound under `appSessionId`, is run now (ChainFollower's
-  // `runs`): a process of the session itself (a live record, a holder, custody on it); else, unless the transcript was
-  // written past its `continued-in` row (`resumed`: it ran again on its own, and its running is its own alone, §4), its
-  // successor's running, lent by the registry's held pair, by the binding's `runsAs` (between a continuation and the
-  // successor's first write), or by the successor the transcript's last word names.
+  // `runs`): a process of the session itself (a live record, a holder, custody on it); else a successor's running, lent
+  // by a pair the registry holds, by the binding's `runsAs` (between a continuation and the successor's first write), or
+  // by the successor the transcript's last word names; never by a successor the transcript was written past
+  // (`diverged`: the session ran again on its own after that move, §4), while a later move's successor still lends.
   private conversationRun(appSessionId: AppSessionId, sessionId: SessionId, word: LastWord): boolean {
     if (this.holders.runs(sessionId)) return true;
-    if (word.resumed) return false;
     const runsAs = this.bindings.sessionIdOf(appSessionId) === sessionId ? this.bindings.chainOf(appSessionId).runsAs : null;
-    const carries = (id: SessionId) => this.holders.runs(id) || this.holders.successorOf(id) !== null; // a second move held too
-    return [this.holders.successorOf(sessionId), runsAs, word.successor].some((id) => id !== null && id !== sessionId && carries(id));
+    const carries = (id: SessionId) => this.holders.runs(id) || this.holders.successorsOf(id).length > 0; // a second move held too
+    return [...this.holders.successorsOf(sessionId), runsAs, word.successor].some((id) => id !== null && id !== sessionId && !word.diverged.has(id) && carries(id));
   }
 
   // Whether a change of `sessionId`'s holder concerns a session follower of another transcript: one bound to run as it,
@@ -1622,17 +1621,6 @@ const AGENT_SIDECAR = /^subagents\/(?:.+\/)?agent-[^/]+\.(?:jsonl|meta\.json)$/;
 // incremental pass left alone is the same object in both lists, so only the entries it read again are compared.
 function sameAgentSet(before: readonly SubagentEntry[], after: readonly SubagentEntry[]): boolean {
   return before.length === after.length && before.every((agent, i) => agent === after[i] || agentKey(agent) === agentKey(after[i]));
-}
-
-// Board 940: whether a path exists; a failure other than its absence is thrown.
-async function present(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch (error) {
-    if (isMissing(error)) return false;
-    throw error;
-  }
 }
 
 // Board 940: agent lists of a folder chain, newest folder first, as one list in which each agent appears once.

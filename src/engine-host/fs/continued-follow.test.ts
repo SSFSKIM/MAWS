@@ -54,7 +54,7 @@ describe('a follower counts its conversation as run while its successor is', () 
       },
     });
     await follower.start();
-    expect(asked.at(-1)).toEqual({ successor: Y, resumed: false }); // bookkeeping rows after the row do not take it back
+    expect(asked.at(-1)).toEqual({ successor: Y, diverged: new Set() }); // bookkeeping rows after the row do not take it back
     expect(follower.successor()).toBe(Y);
     expect(out.exits()).toEqual([]);
     run.successor = false;
@@ -75,7 +75,7 @@ describe('a follower counts its conversation as run while its successor is', () 
       },
     });
     await follower.start();
-    expect(asked).toEqual([{ successor: null, resumed: true }]);
+    expect(asked).toEqual([{ successor: null, diverged: new Set([Y]) }]);
     expect(follower.successor()).toBeNull();
     expect(out.exits()).toHaveLength(1);
   });
@@ -287,6 +287,47 @@ describe('the engine host across a move', { timeout: 30_000 }, () => {
     await read(service);
     await expect.poll(() => exits().length, { timeout: 5_000 }).toBe(1);
     expect(holderOfY()).toBe(true); // Y's worker and the parked terminal still live
+  });
+
+  // The second review of M3: a divergence is a fact about one edge. X resumed past its row to Y, then moved again (←)
+  // from that resumed process: the registry holds the pair X → Z before X writes its new row (M0's order), and Z's
+  // running is X's conversation's, while Y's, still held, is not.
+  it('an old session resumed past its row to Y, then moved again before its new row: no exit while Z runs; Z gone, one, though Y runs', async () => {
+    const Z = '5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f' as SessionId;
+    const path = await fixture.addTranscript('/work/demo', X, RUNNING);
+    const terminalPid = live();
+    await fixture.addRegistryRecord(terminalPid, { sessionId: X, ...terminal });
+    const service = await start();
+    await followed(service);
+    await fixture.appendLines(path, [continuedIn(X, Y).trimEnd(), costState.trimEnd()]);
+    await fixture.addJob(J, jobOf(Y));
+    await fixture.addRegistryRecord(terminalPid, { sessionId: X, ...terminal, parkedJobId: J }); // ←
+    await fixture.addRegistryRecord(live(), workerOf(Y));
+    await read(service);
+    // `claude --resume X` in another terminal: a turn written past the row
+    await fixture.appendLines(path, [
+      row({ type: 'user', uuid: 'u7', parentUuid: 'r1', timestamp: at(7), message: { role: 'user', content: 'Resumed here.' } }).trimEnd(),
+      row({ type: 'assistant', uuid: 'a7', parentUuid: 'u7', timestamp: at(8), message: { id: 'm7', role: 'assistant', model: 'example-model', content: [{ type: 'text', text: 'On my own now.' }] } }).trimEnd(),
+      row({ type: 'system', subtype: 'turn_duration', uuid: 'd7', parentUuid: 'a7', durationMs: 5, timestamp: at(9) }).trimEnd(),
+    ]);
+    const resumedPid = live();
+    await fixture.addRegistryRecord(resumedPid, { sessionId: X, ...terminal });
+    await read(service);
+    await expect.poll(() => sessionEvents().some((e) => e.id === 'd7'), { timeout: 5_000 }).toBe(true);
+    // ← again from the resumed process: parked on Z's job, Z's worker registered, X's row naming Z not yet written
+    await fixture.addJob(Z.slice(0, 8), jobOf(Z));
+    await fixture.addRegistryRecord(resumedPid, { sessionId: X, ...terminal, parkedJobId: Z.slice(0, 8) });
+    const zPid = live();
+    await fixture.addRegistryRecord(zPid, workerOf(Z));
+    await read(service);
+    await expect.poll(() => told('fs.continued').some((c) => c.sessionId === X && c.successor === Z), { timeout: 5_000 }).toBe(true);
+    await pause(300);
+    expect(exits()).toEqual([]);
+    // Z's worker stops: what still runs is Y, the edge X left
+    await end(zPid);
+    await read(service);
+    await expect.poll(() => exits().length, { timeout: 5_000 }).toBe(1);
+    expect(holderOfY()).toBe(true);
   });
 
   describe('a handoff the transcript alone shows', () => {
