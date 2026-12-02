@@ -886,7 +886,9 @@ export class EngineSession {
 
   // The work under the engine as the table's last tree read counted it.
   noteDescendants(read: number | 'unreadable'): void {
-    this.descendants = read === 'unreadable' ? null : read;
+    const descendants = read === 'unreadable' ? null : read;
+    if (descendants === this.descendants) return; // perf-under-load M10: a read that moved nothing builds no status
+    this.descendants = descendants;
     this.tracker.descendantsRead(read !== 'unreadable');
     this.touch();
   }
@@ -1068,10 +1070,15 @@ export class EngineSession {
     return this.transport?.pid ?? null;
   }
 
+  // perf-under-load M10: the status moves only when the sample is news (session-status.ts `memoryMoved`)
   recordMemory(sample: EngineSessionStatus['memory']): void {
     if (this.processState === 'exited') return;
-    this.tracker.recordMemory(sample);
-    this.touch();
+    if (this.tracker.recordMemory(sample)) this.touch();
+  }
+
+  // perf-under-load M10: the latest sample, published or not, which the budget's evaluation reads
+  memorySample(): EngineSessionStatus['memory'] {
+    return { ...this.tracker.sampledMemory };
   }
 
   // E11: whether the broker retired this request id (its tombstone), so the stream keeps no event for its re-delivery.

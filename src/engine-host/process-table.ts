@@ -2,7 +2,9 @@
 // `appSessionId`. A row is a reservation: taken when a launch is accepted and released only when the OS reports the
 // exit (the session reads `exited`), never at an error, so a retry after a failed handshake cannot start a second
 // writer on one engine session while the first is still dying. The table forwards every session's status to its
-// listeners, samples memory for all live processes with one `ps` every 10 s, and ends them all on shutdown. What would
+// listeners, samples memory for all live processes every 10 s (one `ps` of every process's pid, parent and RSS, then one
+// of the live engines' trees alone; perf-under-load M10, which also publishes a sample only once it is news, Design §5
+// of docs/doperpowers/specs/2026-12-02-perf-under-load-design.md), and ends them all on shutdown. What would
 // keep a process alive is each status's `keepAlive` (C12: the budget's hard reasons, budget.ts). An exited row stays
 // (its status and events still answer) until the id is relaunched, which replaces it, or archived, which releases it.
 //
@@ -47,7 +49,6 @@
 // signals; a budget reap that ends without a signal clears `releasing`, so the next evaluation may pick another. The
 // memory sample's `ps` reads that tree too, each live row's count of work under its engine kept in its status
 // (`work.descendants`), and a child of the engine the row cannot yet name asks its `mcp_status` once.
-import { execFile } from 'node:child_process';
 import { countSpawn, probing } from '@shared/perf/load-probe'; // perf-under-load M0
 import { totalmem } from 'node:os';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -58,8 +59,9 @@ import { defaultBudgetKiB, evaluate, EXITED_ROWS_MAX, type BudgetPolicy, type Bu
 import { IdleRelease, type IdleReleasePolicy } from './idle-release'; // P5 O2 M2
 import type { LiveRow } from './live-ledger'; // E10
 import type { EngineSession } from './session';
+import { memoryMoved } from './session-status'; // perf-under-load M10
 import { isAlive as pidAlive, procStartOf as psProcStart } from './supervisor-files'; // E10; P5 O16 panel fix wave 1 follow-up: isAlive
-import { Infrastructure, parseTree, PS_TREE_ARGS, PS_TREE_ENV, readTreeSync, type Registered } from './holder/descendants'; // O16 M5
+import { Infrastructure, parseTree, readSessionTrees, readTreeSync, runPs, type Registered } from './holder/descendants'; // O16 M5; perf-under-load M10: readSessionTrees, runPs
 import type { Gate, GateChannel } from './holder/gate'; // O16 M5
 import { Reap, type ReapReason } from './holder/reap'; // O16 M5
 import { processState, stopUnresolved, type HeldStopOutcome, type ProcStartKey } from './holder/stop-held'; // P5 O16 panel fix wave 1; follow-up: ProcStartKey (pid and procStart); re-verification: processState
@@ -100,12 +102,8 @@ export function parsePsTree(output: string): { sample(pid: number): { rssKiB: nu
 const signatureOf = (state: BudgetState): string => JSON.stringify({ ...state, sampledAt: null });
 
 // O16 M5: with each process's state, start time and command line, which the descendant veto reads (parsePsTree reads the
-// first three)
-const runPs = (): Promise<string> => {
-  const started = probing() ? performance.now() : null; // perf-under-load M0: measured only while the probe is on, from before the spawn
-  const read = new Promise<string>((resolve, reject) => execFile('/bin/ps', PS_TREE_ARGS, { env: PS_TREE_ENV, timeout: 5_000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => (error ? reject(error) : resolve(stdout))));
-  return started === null ? read : read.finally(() => countSpawn('ps', performance.now() - started));
-};
+// first three). perf-under-load M10: for the live engines' trees alone (holder/descendants.ts `readSessionTrees`).
+const samplePs = (roots: readonly number[]): Promise<string> => readSessionTrees(roots, runPs);
 // perf-under-load M0: the table's synchronous reads of ps (the reap's tree, a process's start time), counted as spawns
 const countedPs = <T>(read: () => T): T => {
   if (!probing()) return read();
@@ -143,7 +141,7 @@ export type HiddenDue = 'idle' | 'budget' | 'handover' | 'exited';
 export class ProcessTable {
   private readonly rows = new Map<AppSessionId, EngineSession>();
   private readonly listeners = new Set<(status: EngineSessionStatus) => void>();
-  private readonly ps: () => Promise<string>;
+  private readonly ps: (roots: readonly number[]) => Promise<string>; // perf-under-load M10: the live engines' pids
   private readonly sampleMs: number;
   private sampler: ReturnType<typeof setInterval> | null = null;
   private sampling = false;
@@ -204,8 +202,8 @@ export class ProcessTable {
 
   // O16 M5: `gate`, the engine host's (absent: no observer, ever); `psSync`, the reap's step's tree read (by default `ps`
   // itself, or, when a test injects the sampler's `ps`, that sampler's last output: the test's process world)
-  constructor(opts: { ps?: () => Promise<string>; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */ } = {}) {
-    this.ps = opts.ps ?? runPs;
+  constructor(opts: { ps?: (roots: readonly number[]) => Promise<string>; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */ } = {}) {
+    this.ps = opts.ps ?? samplePs;
     this.gate = opts.gate ?? null; // O16 M5
     this.psSync = opts.psSync ?? (opts.ps ? () => this.lastPs : () => countedPs(readTreeSync)); // O16 M5; perf-under-load M0: counted
     this.procStartOf = opts.procStartOf ?? ((pid) => countedPs(() => psProcStart(pid))); // E10; perf-under-load M0: counted
@@ -788,16 +786,17 @@ export class ProcessTable {
     this.sampler = null;
   }
 
-  // One `ps` for every live process (never one per process); a sample never overlaps the previous one. C12: the budget
-  // is evaluated right after the sample is recorded, in the same synchronous step (a sample with no process to measure
-  // still evaluates, so the state follows the last exit); a failed `ps` evaluates nothing.
+  // One read for every live process (never one per process; perf-under-load M10: its two `ps`); a sample never overlaps
+  // the previous one. C12: the budget is evaluated right after the sample is recorded, in the same synchronous step (a
+  // sample with no process to measure still evaluates, so the state follows the last exit); a failed `ps` evaluates
+  // nothing.
   async sampleMemory(): Promise<void> {
     if (this.sampling) return;
     const live = [...this.rows.values()].filter((s) => s.pid !== null && s.status().process !== 'exited'); // ticket 851: hidden rows too
     this.sampling = true;
     try {
       const read = ++this.reads; // O16 M5: numbered before its ps, which a step's read may overtake
-      const output = live.length > 0 ? await this.ps() : null;
+      const output = live.length > 0 ? await this.ps(live.map((session) => session.pid!)) : null;
       const tree = output === null ? null : parsePsTree(output);
       const processes = output === null ? null : parseTree(output); // O16 M5
       if (output !== null) this.lastPs = output; // O16 M5
@@ -859,7 +858,8 @@ export class ProcessTable {
   private evaluateBudget(sample: boolean): void {
     this.browserCheck(); // P5 O17 M7 landing fix wave: a dead producer's holds settled before the rows are read
     const sessions = [...this.rows.values()]; // ticket 851: hidden rows too (their memory counts; the verdict takes one first)
-    const statuses = sessions.map((session) => session.status());
+    // perf-under-load M10: each row's latest sample, which its status publishes only once it is news
+    const statuses = sessions.map((session) => ({ ...session.status(), memory: session.memorySample() }));
     const quiet = new Set<AppSessionId>();
     sessions.forEach((session, i) => {
       const status = statuses[i]!;
@@ -886,10 +886,13 @@ export class ProcessTable {
     this.publishBudget(verdict, verdict.release !== null);
   }
 
+  // perf-under-load M10: the total, like a row's memory, is published once it moved by 2% or more of the last published
+  // one (session-status.ts `memoryMoved`), or with a release; any other change publishes it with the total it had
   private publishBudget(verdict: BudgetVerdict, force: boolean): void {
+    const totalKiB = force || memoryMoved(this.budget.totalKiB, verdict.totalKiB) ? verdict.totalKiB : this.budget.totalKiB;
     this.budget = {
       enabled: this.policy.enabled, // W7
-      limitKiB: verdict.limitKiB, totalKiB: verdict.totalKiB, sampledAt: this.sampledAt, over: verdict.over, overWithoutCandidate: verdict.overWithoutCandidate,
+      limitKiB: verdict.limitKiB, totalKiB, sampledAt: this.sampledAt, over: verdict.over, overWithoutCandidate: verdict.overWithoutCandidate,
       candidates: verdict.candidates, settling: verdict.settling, releasing: this.releasing?.status().appSessionId ?? null, blocked: verdict.blocked, lastRelease: this.lastRelease,
     };
     this.emitBudget(force);

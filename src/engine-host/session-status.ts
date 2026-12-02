@@ -17,6 +17,16 @@ import { CHECKED_CALL_CAPABILITY, isTellPlugin, isTellServer } from '@shared/maw
 
 export const HELD_PEER_MESSAGE_TTL_MS = 5 * 60_000;
 
+// perf-under-load M10 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §5): a memory sample is news
+// only when its tree moved by this fraction or more of the last published value, or became readable or unreadable. The
+// sample's time moving alone is never news. Compared with the last published value, not the last sample, so a slow drift
+// is published once it adds up. The process table's budget total follows the same rule.
+export const MEMORY_NEWS_FRACTION = 0.02;
+export function memoryMoved(published: number | null, sampled: number | null): boolean {
+  if (published === null || sampled === null) return published !== sampled;
+  return sampled !== published && Math.abs(sampled - published) >= published * MEMORY_NEWS_FRACTION;
+}
+
 export interface Catalog { commands: unknown[]; agents: unknown[]; skills: unknown[]; terminalSlashCommands: unknown[]; revision: number }
 
 type Frame = Record<string, unknown> & { type?: unknown; subtype?: unknown };
@@ -84,7 +94,8 @@ export class SessionStatusTracker {
   backgroundTasks: EngineSessionStatus['backgroundTasks'] = [];
   heldPeerMessages: EngineSessionStatus['heldPeerMessages'] = [];
   published: EngineSessionStatus['published'] = undefined; // P5 E312: the last code_change_published
-  memory: EngineSessionStatus['memory'] = { rssKiB: null, treeRssKiB: null, sampledAt: null };
+  memory: EngineSessionStatus['memory'] = { rssKiB: null, treeRssKiB: null, sampledAt: null }; // the published sample (M10)
+  sampledMemory: EngineSessionStatus['memory'] = { rssKiB: null, treeRssKiB: null, sampledAt: null }; // perf-under-load M10: the latest
   peakTreeRssKiB: number | null = null;
   private catalogState: Catalog = { commands: [], agents: [], skills: [], terminalSlashCommands: [], revision: 0 };
   private modeKnown = false;
@@ -315,9 +326,14 @@ export class SessionStatusTracker {
     this.tell = this.tellServer && this.checkedCall;
   }
 
-  recordMemory(sample: EngineSessionStatus['memory']): void {
-    this.memory = { ...sample };
+  // perf-under-load M10: every sample is kept (the budget reads the latest, the peak all of them); true when it is also
+  // the status's, the first sample's or one `memoryMoved` calls news
+  recordMemory(sample: EngineSessionStatus['memory']): boolean {
+    this.sampledMemory = { ...sample };
     if (sample.treeRssKiB !== null) this.peakTreeRssKiB = Math.max(this.peakTreeRssKiB ?? 0, sample.treeRssKiB);
+    if (this.memory.sampledAt !== null && !memoryMoved(this.memory.treeRssKiB, sample.treeRssKiB)) return false;
+    this.memory = { ...sample };
+    return true;
   }
 
   // At the exit: a dead process can release no held peer message, so the exited status lists none (M5 review).

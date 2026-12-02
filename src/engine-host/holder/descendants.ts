@@ -28,16 +28,59 @@
 // Bash wrappers, which no registration names and the count rule never binds. A zombie (`stat` Z) holds nothing and is
 // never counted. Nothing is ever exempted by its name, its group or its start time alone.
 //
-// One read serves the table's memory sample and the reap's step: `ps -axo pid=,ppid=,rss=,stat=,lstart=,command=` under
-// the C locale and UTC (`lstart` as `procStartOf` reads it), whose first three columns are the sampler's (process-table.ts
-// `parsePsTree` reads those alone).
-import { execFileSync } from 'node:child_process';
+// The reads: `pid=,ppid=,rss=,stat=,lstart=,command=` under the C locale and UTC (`lstart` as `procStartOf` reads it),
+// whose first three columns are the sampler's (process-table.ts `parsePsTree` reads those alone). The reap's step reads
+// every process so at once (`readTreeSync`). perf-under-load M10 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md,
+// Design §5): the table's 10 s sample reads twice, `pid=,ppid=,rss=` for every process and then the six columns for the
+// session trees' pids alone (`readSessionTrees`), since every process's arguments are what a machine-wide `ps` spends.
+import { execFile, execFileSync } from 'node:child_process';
 import { accessSync, closeSync, constants, openSync, readSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import type { InfrastructureRecord } from '@shared/engine/session-state-store';
+import { countSpawn, probing } from '@shared/perf/load-probe'; // perf-under-load M10: the sample's reads, counted by form
 
-export const PS_TREE_ARGS = ['-axo', 'pid=,ppid=,rss=,stat=,lstart=,command='] as const;
+const TREE_COLUMNS = 'pid=,ppid=,rss=,stat=,lstart=,command=';
+export const PS_TREE_ARGS = ['-axo', TREE_COLUMNS] as const;
 export const PS_TREE_ENV = { LC_ALL: 'C', TZ: 'UTC' } as const; // `lstart` comparable with procStartOf's
+export const PS_SAMPLE_ARGS = ['-axo', 'pid=,ppid=,rss='] as const; // perf-under-load M10: the sample's first read
+
+// perf-under-load M10: one `ps`, by the form it reads (`all`, every process; `trees`, the listed pids), counted by the
+// probe (M0) per form. A `trees` read whose pids have all exited since the first answers an empty listing: `ps -p` exits 1
+// with nothing on either stream when it matched no process.
+export type PsForm = 'all' | 'trees';
+export function runPs(args: readonly string[], form: PsForm): Promise<string> {
+  const started = probing() ? performance.now() : null; // measured only while the probe is on, from before the spawn
+  const read = new Promise<string>((resolve, reject) => execFile('/bin/ps', args, { env: PS_TREE_ENV, timeout: 5_000, maxBuffer: 64 * 1024 * 1024 }, (error, stdout, stderr) => {
+    if (error === null) resolve(stdout);
+    else if (form === 'trees' && error.code === 1 && stdout === '' && stderr === '') resolve('');
+    else reject(error);
+  }));
+  return started === null ? read : read.finally(() => countSpawn('ps', performance.now() - started, form));
+}
+
+// perf-under-load M10: the sample's read. Every process's pid, parent and RSS first; then, for the trees under `roots`
+// (each root with all its descendants), the six columns, answered in the form `PS_TREE_ARGS` reads, restricted to those
+// pids. Roots the first read does not list ask nothing more. A process born between the two reads is in the next sample.
+export async function readSessionTrees(roots: readonly number[], run: (args: readonly string[], form: PsForm) => Promise<string>): Promise<string> {
+  const children = new Map<number, number[]>();
+  const listed = new Set<number>();
+  for (const line of (await run(PS_SAMPLE_ARGS, 'all')).split('\n')) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
+    listed.add(pid!);
+    children.set(ppid!, [...(children.get(ppid!) ?? []), pid!]);
+  }
+  const pids = new Set<number>();
+  const stack = roots.filter((root) => listed.has(root));
+  while (stack.length > 0) {
+    const pid = stack.pop()!;
+    if (pids.has(pid)) continue;
+    pids.add(pid);
+    stack.push(...(children.get(pid) ?? []));
+  }
+  if (pids.size === 0) return '';
+  return run(['-o', TREE_COLUMNS, '-p', [...pids].sort((a, b) => a - b).join(',')], 'trees');
+}
 
 export interface TreeProcess { pid: number; ppid: number; stat: string; start: string; command: string }
 export type ProcessTree = ReadonlyMap<number, TreeProcess>;

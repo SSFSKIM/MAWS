@@ -18,6 +18,7 @@ import { HandoverDrain } from './handover'; // P5 O16 M3b fix wave 1
 import type { LiveRow } from './live-ledger'; // E10
 // C12 start
 import { readFileSync } from 'node:fs';
+import { collectCounts } from '@shared/perf/load-probe'; // perf-under-load M10: M0's count of publications
 import { join } from 'node:path';
 import type { BudgetState } from '@shared/ipc/schema/engine';
 // C12 end
@@ -120,6 +121,104 @@ describe('memory sampling', () => {
     a.transport.exit(0);
     await vi.advanceTimersByTimeAsync(0);
     expect(a.journal.rows.at(-1)!.frame).toMatchObject({ event: 'exit', peakTreeRssKiB: 1700 });
+  });
+});
+
+// perf-under-load M10 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §5; Acceptance 3): a memory
+// sample publishes a status only when the tree moved by 2% or more since the last published value
+describe('the idle heartbeats (perf-under-load M10)', () => {
+  const tree = (kib: number | null) => (kib === null ? '' : `  100     1   ${kib}\n`); // null: the pid gone from the listing
+  const idleFrame = { type: 'system', subtype: 'session_state_changed', state: 'idle', uuid: 'idle-a', session_id: 's' };
+
+  async function sampled(opts: { limitKiB?: number } = {}) {
+    let kib: number | null = 1000;
+    const table = new ProcessTable({ ps: async () => tree(kib) });
+    const a = scriptedSession({ spec: { appSessionId: 'app-a' as AppSessionId }, transport: { pid: 100 }, responder: handshakeResponder({ end_session: () => null }) });
+    table.reserve('app-a' as AppSessionId, () => a.session);
+    await a.session.start();
+    a.transport.push(idleFrame);
+    await flush();
+    if (opts.limitKiB !== undefined) table.configure({ enabled: true, limitKiB: opts.limitKiB, statefulMcpServers: [] });
+    await table.sampleMemory(); // the first sample is always news
+    await table.sampleMemory(); // and the second makes the row quiet, a change of the budget's candidates
+    const statuses: EngineSessionStatus[] = [];
+    table.onChange((status) => statuses.push(status));
+    const budgets: BudgetState[] = [];
+    table.onBudget((state) => budgets.push(state));
+    const sample = async (next: number | null) => {
+      kib = next;
+      await table.sampleMemory();
+    };
+    return { table, a, statuses, budgets, sample };
+  }
+
+  let stopCounting: (() => unknown) | null = null;
+  afterEach(() => {
+    stopCounting?.();
+    stopCounting = null;
+  });
+
+  it('sixty samples that each move the tree by under 2% of the last published value publish no status, and one at 2% does', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T10:00:00.000Z'));
+    const { a, statuses, budgets, sample } = await sampled();
+    const published = a.session.status().memory;
+    expect(published).toEqual({ rssKiB: 1000, treeRssKiB: 1000, sampledAt: '2026-12-02T10:00:00.000Z' });
+    const collect = collectCounts();
+    stopCounting = collect;
+    for (let i = 0; i < 60; i += 1) {
+      vi.setSystemTime(new Date(Date.parse('2026-12-02T10:00:00.000Z') + (i + 1) * 10_000));
+      await sample(i % 2 === 0 ? 1019 : 981); // within 2% of 1000 either way; the sample's time moves every time
+    }
+    expect(statuses).toEqual([]);
+    expect(budgets).toEqual([]); // the budget's total follows the same rule
+    expect(collect()['status.out#app-a']).toBeUndefined(); // the probe's count of publications (M0)
+    expect(a.session.status().memory).toEqual(published); // Session info's figure and its time stand
+    vi.setSystemTime(new Date('2026-12-02T10:11:00.000Z'));
+    await sample(1020);
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]!.memory).toEqual({ rssKiB: 1020, treeRssKiB: 1020, sampledAt: '2026-12-02T10:11:00.000Z' });
+    expect(budgets.map((state) => state.totalKiB)).toEqual([1020]);
+    await sample(1001); // under 2% below 1020, the new published value
+    expect(statuses).toHaveLength(1);
+    await sample(999); // 2% below 1020 is 999.6: this moved by more
+    expect(statuses).toHaveLength(2);
+  });
+
+  it('compares with the last published value, not the last sample: a slow drift is published once it adds up to 2%', async () => {
+    const { statuses, sample } = await sampled();
+    for (const kib of [1004, 1008, 1012, 1016]) await sample(kib);
+    expect(statuses).toEqual([]);
+    await sample(1020);
+    expect(statuses.map((status) => status.memory.treeRssKiB)).toEqual([1020]);
+  });
+
+  it('a status change of any other field publishes at once, with the published memory', async () => {
+    const { a, statuses, sample } = await sampled();
+    await sample(1010);
+    a.transport.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't1', task_type: 'local_bash', description: 'sleep 900' }], uuid: 'bg', session_id: 's' });
+    await flush();
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]).toMatchObject({ keepAlive: ['background_tasks'], memory: { treeRssKiB: 1000 } });
+  });
+
+  it('a tree that stops reading (null) or starts reading again is published', async () => {
+    const { statuses, sample } = await sampled();
+    await sample(null);
+    expect(statuses.map((status) => status.memory.treeRssKiB)).toEqual([null]);
+    await sample(null);
+    expect(statuses).toHaveLength(1);
+    await sample(1000);
+    expect(statuses.map((status) => status.memory.treeRssKiB)).toEqual([null, 1000]);
+  });
+
+  it('the budget still reads every sample: a total under 2% above the published one that crosses the limit is over, and releases', async () => {
+    const { a, budgets, sample } = await sampled({ limitKiB: 1010 });
+    expect(a.session.status().memory.treeRssKiB).toBe(1000);
+    await sample(1015); // under 2% from the published 1000, but over the limit
+    expect(a.session.status().memory.treeRssKiB).toBe(1000); // no status for it
+    expect(budgets.at(-1)).toMatchObject({ over: true });
+    expect(a.session.lifecycle).toBe('exiting'); // quiet since the previous sample: the budget released it
   });
 });
 
