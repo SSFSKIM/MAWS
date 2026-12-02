@@ -74,6 +74,12 @@ export function CellLabel({ cell }: { cell: Cell }) {
   return <CodeText text={label} />;
 }
 
+export interface LinePiece { text: string; as: 'plain' | 'code' | 'verb' | 'target' | 'reason' }
+/** Stub for the tests-first commit. */
+export function cellLineWords(_cell: Cell, _peers: readonly string[], _drawn: { waiting: boolean; label?: string }): { text: string; pieces: readonly LinePiece[] } {
+  return { text: '', pieces: [] };
+}
+
 // UX wave U1b (Interfaces §D "A call that waits"; the architect's ruling A3): a call the session's list names with a
 // permission prompt, whose delivery is not closed as answered elsewhere (decision 8a), reads "Waiting for approval: …"
 // as its run's line does, its glyph and label in the warning tone (transcript.css, `data-waiting`), with no line counts.

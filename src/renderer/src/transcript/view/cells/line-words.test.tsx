@@ -49,7 +49,7 @@ describe('a call’s line, worded once (decision 27)', () => {
 
   it('a failed call’s reason follows its label, apart', () => {
     const line = words(cell({ status: 'error', error: 'exit code 1' }));
-    expect(line.text).toBe(`${shellLabel(cell({ status: 'error' }))} exit code 1`);
+    expect(line.text).toBe(`${shellLabel(cell({ status: 'error' })).replaceAll('`', '')} exit code 1`);
     expect(line.pieces.slice(-2)).toEqual([{ text: ' ', as: 'plain' }, { text: 'exit code 1', as: 'reason' }]);
   });
 
