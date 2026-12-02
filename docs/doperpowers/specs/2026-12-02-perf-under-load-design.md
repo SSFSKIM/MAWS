@@ -31,7 +31,7 @@ How to see it working, in three ways. Counts that do not move between runs (Reac
 Landing 1, ahead of #940: the two rulings and the heartbeats.
 - [x] (2026-12-01) Execution started: `origin/master` at `a90011e55` merged into the branch (`0925e6508`); master's `WIRE_MINOR` is 72 there. Electron e2e and every measurement run on the Mac mini through the UX wave's session, never on the author's laptop.
 - [ ] Outside-only footprint snapshots of the owner's installed build over a working day, by the UX wave's session, now. They are M17's fallback "before"; the values go to the owner only.
-- [x] (2026-12-01) M0: the probe: every process can report itself. Reviewed clean after three fix rounds (`e6596c00b`..`48369a88b`); class 1a green. Its Mac groups (`e2e:supervisor-daemon`, `e2e:layout`) were queued at `08f297b1c` and run again in Landing 1's whole Mac set.
+- [x] (2026-12-01) M0: the probe: every process can report itself. Reviewed clean after three fix rounds (`e6596c00b`..`48369a88b`); class 1a green. Its Mac groups passed with the probe off at `08f297b1c`, before the review's fixes (`e2e:supervisor-daemon` 30/30, `e2e:layout` 27/27); the revised probe runs them again in Landing 1's whole Mac set.
 - [ ] M17: the real-day reading, first take (with the owner's OK at that time). It gates nothing: M16 and M14 do not wait for it.
 - [ ] M16: spike: what a release costs in seconds and in re-cached prompt. Its numbers go to the owner with V1 before M14 is built.
 - [ ] M8: browser tabs suspend after ten minutes unseen.
