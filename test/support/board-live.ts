@@ -23,8 +23,8 @@ export const RELAY_TOKEN = 'claudeusage-local-gateway';
 export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
 export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
-/** The run's last step: a run that stops before it (BOARD_LIVE_UNTIL) is partial, and no acceptance. */
-export const LAST_STEP = 11;
+/** The run's last step: a run that stops before it (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, the dry run's alone. */
+export const LAST_STEP = 19;
 /** The model every session of the run uses: Haiku, pinned, with no variable that names another. */
 export const PINNED_MODEL = 'haiku';
 
@@ -624,5 +624,93 @@ export function outcomeProblems(outcome: Outcome | undefined, want: { key: strin
     for (const [key, value] of Object.entries(expected)) if (send[key] !== value) problems.push(`${want.key}'s send has ${key} ${JSON.stringify(send[key])}, not ${JSON.stringify(value)}`);
     if (!WOKEN_ANSWERS.includes(String(send.answer))) problems.push(`${want.key}'s send was answered ${JSON.stringify(send.answer)}, not a wake (${WOKEN_ANSWERS.join(' or ')})`);
   }
+  return problems;
+}
+
+// ---- B6's steps (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6) -------------------------
+/**
+ * The set's version from which the B6 steps run: the board's SET_REOPENS (src/shared/task-board/model.ts, held equal by
+ * the test). A later set keeps every field and line of 6, so the check is "6 or more" everywhere.
+ */
+export const SET_B6 = 6;
+
+/** Why the installed command's reader (`sminos task list --json`'s output) is no set the B6 steps can run on; null when it is. */
+export function readerSetProblem(stdout: string): string | null {
+  let read: unknown;
+  try {
+    read = JSON.parse(stdout);
+  } catch {
+    return `the installed reader's answer is not JSON: ${JSON.stringify(stdout.slice(0, 200))}`;
+  }
+  const set = (read as { set?: unknown } | null)?.set;
+  if (typeof set !== 'number' || !Number.isInteger(set)) return 'the installed reader gives no set: it is older than the set’s version 6';
+  return set >= SET_B6 ? null : `the installed reader gives set ${set}, older than the set’s version ${SET_B6}`;
+}
+
+/**
+ * The command hooks a plugin's hooks.json gives a SessionStart from `source`, in order: each entry whose matcher, a
+ * pattern read whole as the engine reads it, matches the source (no matcher, "" and "*" match every source), and each
+ * hook of it whose type is `command`.
+ */
+export function startHookCommands(hooks: unknown, source: string): string[] {
+  const entries = (hooks as { hooks?: { SessionStart?: unknown } } | null)?.hooks?.SessionStart;
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((entry: unknown) => {
+    const { matcher, hooks: list } = (entry ?? {}) as { matcher?: unknown; hooks?: unknown };
+    const pattern = typeof matcher === 'string' ? matcher : '';
+    if (pattern !== '' && pattern !== '*' && !new RegExp(`^(?:${pattern})$`).test(source)) return [];
+    return (Array.isArray(list) ? list : []).flatMap((hook: unknown) => {
+      const { type, command } = (hook ?? {}) as { type?: unknown; command?: unknown };
+      return type === 'command' && typeof command === 'string' ? [command] : [];
+    });
+  });
+}
+
+/**
+ * The engine's record of a running session, the fields sminos reads of what the engine writes under
+ * `<config>/sessions/<pid>.json`: the rig stands in for it, so the plugin's start hooks find the session as an engine's.
+ */
+export function standInRecord(o: { pid: number; session: string; cwd: string; startedAt: number }): Record<string, unknown> {
+  return { pid: o.pid, sessionId: o.session, cwd: o.cwd, startedAt: o.startedAt, kind: 'interactive', entrypoint: 'cli', status: 'idle' };
+}
+
+/** What the engine hands a SessionStart hook on its standard input. */
+export function startPayload(o: { session: string; transcript: string; cwd: string; source: string }): string {
+  return JSON.stringify({ session_id: o.session, transcript_path: o.transcript, cwd: o.cwd, hook_event_name: 'SessionStart', source: o.source });
+}
+
+/** A task as `sminos task show --json` reads it, as far as what was sent for its outcomes. */
+export interface SendingTask {
+  id: string;
+  outcomes?: { key: string; send?: unknown; shown?: unknown; retold?: unknown }[];
+}
+/** Each task's outcomes by key, each with what was sent for it (its send, its showing and its retelling, as JSON). */
+export type Sendings = Record<string, Record<string, string>>;
+
+export function sendingsOf(tasks: SendingTask[]): Sendings {
+  return Object.fromEntries(tasks.map((t) => [t.id, Object.fromEntries((t.outcomes ?? []).map((o) => [o.key, JSON.stringify({ send: o.send ?? null, shown: o.shown ?? null, retold: o.retold ?? null })]))]));
+}
+
+/** The board's notices in a project's log: `human` events marked `notice: "tasks"`, whoever they are to. */
+export const tasksNotices = (events: LogEvent[]): LogEvent[] => events.filter((e) => e.kind === 'human' && e.notice === 'tasks');
+
+/**
+ * What a reopen made that it must not (the composite's A13, by outcome and message, never by equal output): an outcome
+ * key a task did not have, one it no longer has, an outcome whose send, showing or retelling moved, and a `tasks`
+ * notice, by writer and seq, the log did not hold. [] for none.
+ */
+export function reopenMadeProblems(before: { sendings: Sendings; log: LogEvent[] }, after: { sendings: Sendings; log: LogEvent[] }): string[] {
+  const problems: string[] = [];
+  for (const [task, outcomes] of Object.entries(before.sendings)) {
+    for (const [key, sent] of Object.entries(outcomes)) {
+      const now = after.sendings[task]?.[key];
+      if (now === undefined) problems.push(`${task} no longer has its outcome ${key}`);
+      else if (now !== sent) problems.push(`${key}: what was sent for it moved, from ${sent} to ${now}`);
+    }
+  }
+  for (const [task, outcomes] of Object.entries(after.sendings)) {
+    for (const key of Object.keys(outcomes)) if (before.sendings[task]?.[key] === undefined) problems.push(`${task} has an outcome it did not have: ${key}`);
+  }
+  for (const e of newEvents(tasksNotices(before.log), tasksNotices(after.log))) problems.push(`the log holds a tasks notice it did not hold: ${eventId(e)}`);
   return problems;
 }

@@ -1035,3 +1035,166 @@ test.describe('Reopen over a sminos older than the set’s version 6 (B6: F.h; W
     expect(board.board.acts().filter((call) => call.stdin.includes('reopen'))).toEqual([]);
   });
 });
+
+// The Task Board's B6, M6 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6's Decisions; F.j):
+// pictures of the built board for the owner's eye, each wide (1280 px: the list at its 340 px beside the card) and narrow
+// (480 px: the list alone, a card in its place). The toolbar with a filter chosen and the sort's menu open, and with long
+// chosen values; the rows with their times and what a view hides; a card's head with both times; a closed card with a
+// reason typed and the reopened card's history; a board over an older sminos. Each is written under the suite's output
+// directory, in `b6-pictures/`, which the gate keeps with the run's reports (gate.yml's e2e upload, under --evidence or a
+// failure); none is committed. What a picture shows is asserted before it is taken, so none is of a board that did not
+// draw it.
+async function picture(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: join(test.info().project.outputDir, 'b6-pictures', `page-${name}.png`), animations: 'disabled', caret: 'hide' });
+}
+
+/** The toolbar's controls stand on one row: every one of them crosses the same horizontal line (K19). */
+async function oneRow(page: Page): Promise<void> {
+  const boxes = await toolbar(page).locator('input, button').evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => ({ top: r.top, bottom: r.bottom })));
+  expect(boxes, 'the search and the four controls').toHaveLength(5);
+  expect(Math.max(...boxes.map((b) => b.top)), 'one row').toBeLessThan(Math.min(...boxes.map((b) => b.bottom)));
+}
+
+test.describe('the pictures for the owner (B6, M6; F.j)', () => {
+  const WIDE = { width: 1280, height: 860 };
+  const NARROW = { width: 480, height: 900 };
+  const allTasks = (page: Page) => page.getByRole(BAR).getByRole('link', { name: 'All tasks' });
+
+  test.describe('the toolbar, the rows and a card’s head', () => {
+    test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('a filter chosen and the sort’s menu open; the rows with their times and what the view hides; a card’s head with both times', async ({ page, board }) => {
+      seedFive(board);
+      await page.setViewportSize(WIDE);
+      await open(page, board);
+      await expect.poll(() => rowIds(page)).toHaveLength(5);
+      await choose(page, 'class', 'Needed');
+      await expect(page.locator('[data-task-hidden]')).toHaveText('2 of 5 shown□2 blocking hiddenShow all');
+      await row(page, 't4').click();
+      await expect(row(page, 't4').locator('[data-task-changed]')).toHaveText(/^updated \d+m$/);
+      await expect(row(page, 't2').locator('[data-task-age]')).toHaveText('created 3h');
+      await expect(card(page, 't4').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL} · Updated ${FULL}$`));
+      await control(page, 'sort').click();
+      await expect(page.getByRole('menu')).toBeVisible();
+      await picture(page, '1-wide-toolbar-filter-and-sort-menu');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      await picture(page, '2-wide-rows-times-hidden-and-card-head');
+
+      // narrow: the chosen card in the list's place, then the list alone, its view as the tab left it
+      await page.setViewportSize(NARROW);
+      await expect(row(page, 't2')).toHaveCount(0);
+      await expect(card(page, 't4').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL} · Updated ${FULL}$`));
+      await picture(page, '3-narrow-card-head');
+      await allTasks(page).click();
+      await expect(page).toHaveURL(/\/tasks$/);
+      await expect(page.locator('[data-task-hidden]')).toHaveText('2 of 5 shown□2 blocking hiddenShow all');
+      await oneRow(page);
+      await control(page, 'sort').click();
+      await expect(page.getByRole('menu')).toBeVisible();
+      await picture(page, '1-narrow-toolbar-filter-and-sort-menu');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      await picture(page, '2-narrow-rows-times-and-hidden');
+    });
+  });
+
+  test.describe('long chosen values', () => {
+    const LONG = { project: 'harbour-office-north-quayside', tag: 'quarterly-compliance-review' };
+    test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: { state: 'running', project_name: 'harbour-office-north-quayside' } } } });
+
+    test('the toolbar at the list’s 340 px with a long project, a long tag and the longest sort chosen, still one row (K19)', async ({ page, board }) => {
+      seedFive(board);
+      changeStore(board, (tasks) => void Object.assign(tasks.t4!, { tags: [LONG.tag] }));
+      await page.setViewportSize(WIDE);
+      await open(page, board);
+      await expect.poll(() => rowIds(page)).toHaveLength(5);
+      await choose(page, 'project', LONG.project);
+      await choose(page, 'class', 'Needed');
+      await choose(page, 'tag', LONG.tag);
+      await choose(page, 'sort', 'Recently updated');
+      await expect.poll(() => rowIds(page)).toEqual(['t4']);
+      await expect(control(page, 'project')).toHaveAccessibleName(`Project: ${LONG.project}`);
+      await expect(control(page, 'tag')).toHaveAccessibleName(`Tag: ${LONG.tag}`);
+      await oneRow(page);
+      await row(page, 't4').click();
+      await expect(card(page, 't4').locator('[data-task-times]')).toBeVisible();
+      await picture(page, '4-wide-340px-long-chosen-values');
+      await page.setViewportSize(NARROW);
+      await allTasks(page).click();
+      await expect.poll(() => rowIds(page)).toEqual(['t4']);
+      await oneRow(page);
+      await picture(page, '4-narrow-long-chosen-values');
+    });
+  });
+
+  test.describe('a done task reopened', () => {
+    test.use({ boardOptions: { targets: { [ASKER]: RUNNING } } });
+
+    test('its closed card with a reason typed, and its card once reopened, the reopen in its history', async ({ page, board }) => {
+      // the pin's `reopen-a-done` before its step, t1 seen (as the Reopen cases above)
+      seedChanged(board, (tasks) => void Object.assign(tasks.t1!, { seenSeq: tasks.t1!.agentSeq }), 'reopen-a-done');
+      await page.setViewportSize(WIDE);
+      await open(page, board);
+      await page.getByRole('tab', { name: 'Closed' }).click();
+      await row(page, 't1').click();
+      await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible({ timeout: 10_000 });
+      await reasonField(page, 't1').fill('the console still asks for a login');
+      await picture(page, '5-wide-closed-card-reason-typed');
+      await page.setViewportSize(NARROW);
+      await expect(reasonField(page, 't1')).toHaveValue('the console still asks for a login');
+      await picture(page, '5-narrow-closed-card-reason-typed');
+      await page.setViewportSize(WIDE);
+      board.board.stage('reopen-a-done');
+      await press(page, 't1', 'Reopen').click();
+      await expect(press(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
+      await expect(card(page, 't1').locator('[data-task-event]').last()).toContainText('the console still asks for a login');
+      await picture(page, '6-wide-reopened-card-history');
+      await page.setViewportSize(NARROW);
+      await expect(press(page, 't1', 'Done')).toBeVisible();
+      await picture(page, '6-narrow-reopened-card-history');
+    });
+  });
+
+  test.describe('a withdrawn task reopened', () => {
+    test.use({ boardOptions: { store: 'reopen-a-withdrawn', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('its card once reopened: the withdrawal with its reason, then the reopen with its own', async ({ page, board }) => {
+      await page.setViewportSize(WIDE);
+      await open(page, board, '/tasks/t2');
+      await expect(card(page, 't2').locator('[data-task-closing="withdrawn"]')).toBeVisible({ timeout: 10_000 });
+      board.board.stage('reopen-a-withdrawn');
+      await reasonField(page, 't2').fill('it is needed after all'); // the pin's step carries this reason
+      await press(page, 't2', 'Reopen').click();
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
+      await expect(card(page, 't2').locator('[data-task-event]')).toHaveCount(2);
+      await picture(page, '7-wide-reopened-withdrawn-history');
+      await page.setViewportSize(NARROW);
+      await expect(card(page, 't2').locator('[data-task-event="withdrawn"]')).toBeVisible();
+      await picture(page, '7-narrow-reopened-withdrawn-history');
+    });
+  });
+
+  test.describe('over a sminos older than the set’s version 6', () => {
+    test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } }, boardSet: 5 });
+
+    test('no row says when it changed, and a card’s head says when it was created alone', async ({ page, board }) => {
+      seedChanged(board, (tasks) => {
+        Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE), reopens: [{ seq: 2, at: ago(6 * MINUTE), text: 'the console still asks for a login', was: { how: 'done', seq: 1, at: ago(60 * MINUTE), text: 'logged in' } }] });
+        Object.assign(tasks.t2!, { createdAt: ago(180 * MINUTE), updatedAt: ago(30 * MINUTE) });
+      });
+      await page.setViewportSize(WIDE);
+      await open(page, board);
+      await row(page, 't2').click();
+      await expect(card(page, 't2').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL}$`), { timeout: 10_000 });
+      await expect(page.locator('[data-task-changed]')).toHaveCount(0);
+      await picture(page, '8-wide-older-sminos');
+      await page.setViewportSize(NARROW);
+      await expect(card(page, 't2').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL}$`));
+      await picture(page, '8-narrow-older-sminos-card');
+      await allTasks(page).click();
+      await expect(row(page, 't1')).toBeVisible();
+      await picture(page, '8-narrow-older-sminos-list');
+    });
+  });
+});

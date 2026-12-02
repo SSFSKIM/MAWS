@@ -112,7 +112,7 @@ describe('the run’s variables', () => {
     [{ BOARD_LIVE_BUDGET: '0' }, /positive/],
     [{ BOARD_LIVE_BUDGET: 'lots' }, /positive/],
     [{ BOARD_LIVE_UNTIL: '2.5' }, /whole number/],
-    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 11/],
+    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 19/],
     [{ BOARD_LIVE_OUT: '/home/someone/evidence' }, /test-results\/ \(ignored by git\) or a temporary directory/],
     [{ BOARD_LIVE_OUT: 'docs/evidence' }, /test-results/],
     [{ BOARD_LIVE_OUT: '/tmp' }, /test-results/],

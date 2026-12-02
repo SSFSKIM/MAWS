@@ -22,7 +22,7 @@
 // variable has a default (test/support/board-app-live.ts, BoardAppConfig): BOARD_APP_DOPERPOWERS (the git source cloned,
 // the public repository), BOARD_APP_DOPERPOWERS_REF (main), BOARD_APP_OUT (test-results/board-app-live, a new
 // directory), BOARD_APP_CLAUDE (`claude` on PATH, else ~/.local/bin/claude), BOARD_APP_BUDGET (US$1.00), BOARD_APP_UNTIL
-// (8, the last step; a run that stops before it says it is partial and fails). The model is Haiku, pinned. MAWS reaches
+// (14, the last step; a run that stops before it says it is partial and fails). The model is Haiku, pinned. MAWS reaches
 // it on its gateway route through a model stand-in of the run's (e2e/support/model-stub.ts, the sheet's C5 run's), the
 // only base URL the engine's wrapper lets a launch carry; in a paid run it forwards every request to ClaudeUsage's relay
 // under Haiku and refuses any whose bound would pass the cap, the relay looked at first, from this process. No file
@@ -36,7 +36,10 @@
 // under BOARD_APP_OUT its pictures and a line of steps.jsonl with its evidence and the spend so far: never a note's
 // text, a credential, a path under a home or a version of the runner's software (publicText). The run stops at the
 // first step that fails; at step 0, or at step 6 if the started session cannot be shown to have run inside the scratch,
-// that is a fault of the setup and says so. The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
+// that is a fault of the setup and says so. The Task Board's B6 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-
+// reopen-sort.md, M6) adds steps 9 to 14, which need no model and are the dry run's alone, their whole proof: the times,
+// the toolbar, the view kept across a launch and Reopen in the built app against the installed plugin's door, their
+// asker a session the plugin's own start hooks made a member. The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
 // hosts, sweeps every process that carries the scratch's marks, and removes the scratch only when a scan shows none left.
 // The engine daemon's directory outside the scratch (/tmp/cc-daemon-<uid>) is listed before and after: nothing of this
 // run should start one, so a new entry of the scratch's name is a fault, removed only once the run's last step settled,
@@ -53,10 +56,10 @@ import { RELAY_URL } from '../src/engine-host/relay-url';
 import { BOARD_WORDS } from '../src/renderer/src/task-board/copy';
 import { TASKS } from '../src/renderer/src/task-board-app/copy';
 import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, deliveredBy, childSnapshot, doorActs, dryReply, machineNames, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf, type BoardAppConfig, type DoorAct } from '../test/support/board-app-live';
-import { bashCallsFrom, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, modelCalls, newEvents, rowsDiagnostic, spendBreach, textsOf, type Row } from '../test/support/board-live';
+import { bashCallsFrom, boundFrom, commandProblems, daemonEntryChanges, engineDaemonEntry, firstMessageFrom, hookContextFrom, isNoticeTo, modelCalls, newEvents, reopenMadeProblems, rowsDiagnostic, sendingsOf, spendBreach, tasksNotices, textsOf, type Row } from '../test/support/board-live';
 import { holdsNotice, isNotice, type NoticeWant } from '../test/support/task-notice';
 import { marked, processOps, removal, sweep, type Held } from '../test/support/board-live-lifecycle';
-import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, logFileEvents, membersOf, openTasks, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, taskOf, type StoreTask } from '../test/support/board-live-run';
+import { boardSminos, chatSince, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, hookMember, logFileEvents, membersOf, openTasks, readerSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, taskOf, type StoreTask } from '../test/support/board-live-run';
 import { relayDown } from '../test/support/board-live-relay';
 import { haltWaitsWhen, refuseOnceHalted, until } from '../test/support/live-waits';
 import { appConfig, bridgeOf, engineProcessOf, engineWant, holderDeliveries, launchApp, removeDoorRecords, scratchDaemonLock, scratchDaemonWords, setSminosPlugin, startScratchDaemon, writeAppScratch, doorCalls, PERMISSION_MODE, type AppScratch } from './support/board-app-live';
@@ -81,6 +84,13 @@ const MODEL_PRICE = { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.0
 const TITLES = { console: 'Log in to the console', rotate: 'Rotate the key', billing: 'Confirm the billing address', domain: 'Renew the domain', lease: 'Sign the lease' };
 const TYPED = { billing: 'Confirmed the billing address on the portal.', done: 'logged in with account B', domain: 'Renewed it for a year.', lease: 'Signed and scanned.' };
 const TASK_FOR_YOU = 'Task for you'; // the board item's heading (§19's BOARD_HEADING)
+// B6's steps (9 to 14): their asker, a session id of the rig's own that the plugin's start hooks make a member, the tasks
+// it assigns, its tag, and what the person and the shell type
+const B6_ASKER = '5eed0000-0000-4000-8000-0000000000b6';
+const B6_TITLES = { blocking: 'Sign the harbour lease', tagged: 'Renew the ferry pass', optional: 'Order a proof' };
+const B6_REVISED = 'Renew the ferry pass for the winter';
+const B6_TAG = 'ferry';
+const B6_TYPED = { done: 'Signed and scanned.', decline: 'The pass is not mine to renew.', withdraw: 'No longer needed.', reopen: 'The scan is unreadable.' };
 // A Done's notice as the run looks for it: the second form (the set's version 6, B6), its note the human's words
 // a Done's notice as the run expects it: to the session that assigned the task itself (S1's, S2's), the asker's clause
 const doneOf = (task: string, note: string): NoticeWant => ({ kind: 'done', task, words: note, clause: 'asker', agent: null });
@@ -195,9 +205,14 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
     // `model`: the step asks a session for a turn, so the spend's cap is looked at before it
     let stepAt = new Date().toISOString(); // the running step's start, less a second
     let stepTimeline: (() => unknown) | null = null; // step 6's timeline of the launch, the tells and sminos's reading of the target
-    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false }: { model?: boolean } = {}) => {
+    // `b6Step`: one of the Task Board's B6 steps (9 to 14), the dry run's alone (M6's Decisions): the paid run's acceptance is B3's
+    const step = async (n: number, name: string, body: () => Promise<Record<string, unknown>>, { model = false, b6Step = false }: { model?: boolean; b6Step?: boolean } = {}) => {
       if (n > config.until) return false;
       const label = `${n}-${name}`;
+      if (!dry && b6Step) {
+        log(label, { skipped: 'B6’s steps are the dry run’s: they need no model, and the paid run’s acceptance is B3’s' });
+        return false;
+      }
       try {
         if (model && made.guard) {
           const why = made.guard.check();
@@ -469,6 +484,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       const script = hold.around(answer);
       made.stub = await startModelStub('OK', dry ? { script } : { script, forward: { url: RELAY_URL, model: MODEL_ID, price: MODEL_PRICE, capUsd: config.budget } });
       const scratch = (made.s = writeAppScratch(config, made.stub.url));
+      // the installed command at the set's version 6 or later (B6's M6): an older one stops the run here
+      const { set } = await readerSetOk(scratch);
       if (made.daemonBefore.includes(engineDaemonEntry(scratch.config))) throw new SetupFault(`${ENGINE_DAEMON_DIR}/${engineDaemonEntry(scratch.config)} was there before the run: what is in it could not be told the run’s`);
       const guard = (made.guard = new SpendGuard(scratch, config.budget, (why, killed) => {
         record({ step: 'spend-cap', why, killed: killed ?? 'the scan failed' });
@@ -529,7 +546,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       }).catch(() => []);
       return {
         model: dry ? 'scripted by the stand-in, with no forward target (DRY)' : config.model,
-        commit: scratch.commit, commandDirs: scratch.commandDirs.sminos.length, processes, state, doorEnv, permissionMode: PERMISSION_MODE, engineDaemon: engineDaemonEntry(scratch.config),
+        commit: scratch.commit, set, commandDirs: scratch.commandDirs.sminos.length, processes, state, doorEnv, permissionMode: PERMISSION_MODE, engineDaemon: engineDaemonEntry(scratch.config),
         sminosDaemon: { pid: made.sminosDaemon!.pid, words: made.sminosDaemon!.command }, session: s1.sid, pid, plugins: listed.skills, member: { alias: member.alias, state: member.state, engine: member.engine?.kind ?? null }, bridge: true, found: found.length,
         starts: starts.map((c) => ({ hook: c.hook, text: c.text.slice(0, 300) })),
         ...(dry && { branch: 'DRY: the relay not looked at, and the stand-in given no forward target' }),
@@ -959,6 +976,218 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(launches(sess), 'no start of S1, from the press on').toBe(before.launches);
       return { off, processes, on, t5 };
     }, { model: true });
+
+    // ---- 9 to 14: the Task Board's B6 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6's
+    // Concrete Steps, the app's 1 to 6), the dry run's alone: the times, the toolbar, the view kept across a launch and
+    // Reopen in the built app against the installed plugin's door, with no model. S is a session the rig made a member of
+    // the scratch project by the plugin's own start hooks, its engine stood in for and gone (hookMember), so a human's act
+    // on its tasks waits for its next start; its agent's acts are run from the rig's shell as S. What a reopen did not
+    // make is read by outcome key, what was sent for each outcome (`task show --json`, which writes nothing) and the
+    // `tasks` notices of the project's log by writer and seq. B3's tasks are all closed by now; the Open tab is B6's.
+    const as6 = { CLAUDE_CODE_SESSION_ID: B6_ASKER };
+    const b6 = { blocking: '', tagged: '', optional: '' };
+    let b6Since = '';
+    let b6Done = '';
+    let b6Project = '';
+    const shell = async (args: string[], extra: Record<string, string> = {}, input?: string) => {
+      refuseOnceHalted('a command of the rig’s shell');
+      return boardSminos(scratch, args, extra, input);
+    };
+    const toolbar = () => boardPage(page()).locator('[data-task-toolbar]');
+    const view = (name: 'project' | 'class' | 'tag' | 'sort') => toolbar().locator(`[data-task-view="${name}"]`);
+    const chooseView = async (name: 'project' | 'class' | 'tag' | 'sort', item: string) => {
+      await view(name).click();
+      await page().getByRole('menuitemradio', { name: item, exact: true }).click();
+      await expect(page().getByRole('menu')).toHaveCount(0);
+    };
+    const searchField = () => toolbar().getByRole('searchbox', { name: BOARD_WORDS.searchName });
+    const rowIds = () => boardPage(page()).locator('[data-task-row]').evaluateAll((all) => all.map((e) => e.getAttribute('data-task-row')).sort());
+    const openIds = async () => (await openTasks(scratch)).map((t) => t.id).sort();
+    const openTab = () => boardPage(page()).getByRole('tab', { name: new RegExp(`^${BOARD_WORDS.open}`) });
+    const closedTab = () => boardPage(page()).getByRole('tab', { name: BOARD_WORDS.closed });
+    /** A row of the tab shown pressed, and its card drawn. */
+    const pick = async (id: string) => {
+      await taskRow(page(), id).getByRole('button').first().click();
+      await expect(taskCard(page(), id)).toBeVisible({ timeout: 15_000 });
+    };
+    /** Every task the store holds, each read whole by `task show --json`: what a reopen must leave as it was. */
+    const allShown = async () => Promise.all((await sminosJson<{ tasks: { id: string }[] }>(scratch, ['task', 'list', '--all', '--json'])).tasks.map((t) => taskOf(scratch, t.id)));
+
+    // ---- 9 (B6's 1): the installed reader at 6 or more; S a member; three tasks assigned from the rig's shell as S ---
+    await step(9, 'b6-assigned', async () => {
+      b6Since = new Date(Date.now() - 1_000).toISOString();
+      const { set } = await readerSetOk(scratch);
+      const member = await hookMember(scratch, scratch.sminosPlugin, B6_ASKER);
+      writeFileSync(join(config.out, '9-member.json'), publicText(JSON.stringify({ hooks: member.hooks.map((h) => ({ command: h.command, status: h.status })), member: member.member, after: member.after }, null, 2), hide));
+      // no member: said here and in a file of its own, and the steps' proof is of outcome keys and sending records alone
+      const noMember = member.member === null ? 'S is no member of the scratch project after the plugin’s own start hooks ran with its engine stood in for: the log’s half of step 13 reads a log no notice to S could reach, and stands on M1’s tests' : null;
+      if (noMember !== null) writeFileSync(join(config.out, '9-NO-MEMBER.txt'), `${noMember}\n`);
+      const assign = async (args: string[], input?: string) => {
+        const r = await shell(['task', 'assign', ...args], as6, input);
+        expect(r.status, r.stderr).toBe(0);
+        return /^(t[0-9]+) /.exec(r.stdout)![1]!;
+      };
+      b6.blocking = await assign(['--class', 'blocking', '--title', B6_TITLES.blocking]);
+      b6.tagged = await assign(['--class', 'needed', '--title', B6_TITLES.tagged, '--tag', B6_TAG]);
+      b6.optional = await assign(['--class', 'optional', '--title', B6_TITLES.optional]);
+      const tasks = await openTasks(scratch);
+      for (const id of Object.values(b6)) expect(tasks.find((t) => t.id === id)?.target.session, `${id} asked by S`).toBe(B6_ASKER);
+      b6Project = tasks.find((t) => t.id === b6.blocking)?.project_name ?? '';
+      expect(b6Project, 'the tasks’ project has a name a filter can take').not.toBe('');
+      return { set, member: member.member, after: member.after, hooks: member.hooks.map((h) => h.status), ...(noMember !== null && { noMember }), ids: b6, targets: tasks.map((t) => ({ id: t.id, state: t.target.state, runner: t.target.runner })) };
+    }, { b6Step: true });
+
+    // ---- 10 (B6's 2): each row's creation; a revise from the shell drawn within two seconds; the card's head in full --
+    await step(10, 'b6-times', async () => {
+      await openBoard();
+      await openTab().click();
+      for (const [id, cls] of [[b6.blocking, 'blocking'], [b6.tagged, 'needed'], [b6.optional, 'optional']] as const) {
+        await expect(boardPage(page()).locator(`[data-task-group="${cls}"] [data-task-row="${id}"]`), `${id} under its heading`).toHaveCount(1, { timeout: 15_000 });
+        await expect(taskRow(page(), id).locator('[data-task-age]')).toHaveText(/^created (now|\d+m)$/);
+        await expect(taskRow(page(), id).locator('[data-task-changed]'), `${id} unchanged since it was created`).toHaveCount(0);
+      }
+      const revised = await shell(['task', 'revise', b6.tagged, '--title', B6_REVISED], as6);
+      expect(revised.status, revised.stderr).toBe(0);
+      const drawn = boundFrom(Date.now(), 2_000); // the command's return
+      await expect(taskRow(page(), b6.tagged).locator('[data-task-changed], .transcript-badge')).toHaveText(/^(updated|Updated) (now|\d+m)$/, { timeout: drawn.left() });
+      const drawnMs = drawn.elapsed();
+      expect(drawnMs, 'the revise drawn within two seconds of the command’s return').toBeLessThanOrEqual(2_000);
+      const heads: Record<string, string> = {};
+      for (const id of [b6.tagged, b6.blocking]) {
+        await choose(id);
+        const times = taskCard(page(), id).locator('[data-task-times]');
+        await expect(times).toHaveText(/^Created .+ · Updated .+$/, { timeout: 15_000 });
+        heads[id] = (await times.textContent())!;
+      }
+      await picture('10-times');
+      return { drawnMs, heads };
+    }, { b6Step: true });
+
+    // ---- 11 (B6's 3): a project, a class, a tag and a sort chosen; the app quit and launched: all four kept, no search --
+    await step(11, 'b6-kept', async () => {
+      await openTab().click();
+      await chooseView('project', b6Project);
+      await chooseView('class', BOARD_WORDS.classes.needed);
+      await chooseView('tag', B6_TAG);
+      await chooseView('sort', BOARD_WORDS.sorts.newest);
+      await expect.poll(rowIds, { timeout: 15_000 }).toEqual([b6.tagged]);
+      const kept = await until('the view kept under taskBoard.view', 15_000, async () => {
+        const stored = value(await invoke(page(), 'layout.get', { key: 'taskBoard.view' })).value as { open?: { sort?: string } } | null;
+        return stored?.open?.sort === 'newest' ? stored : null;
+      });
+      await picture('11a-chosen');
+      await relaunch(scratch, '1');
+      appProcesses(scratch, '1');
+      await boardReady(true);
+      await openBoard();
+      await expect(view('sort')).toHaveText(BOARD_WORDS.sort(BOARD_WORDS.sorts.newest), { timeout: 30_000 });
+      await expect(view('project')).toHaveText(b6Project);
+      await expect(view('class')).toHaveText(BOARD_WORDS.classes.needed);
+      await expect(view('tag')).toHaveText(B6_TAG);
+      await expect(searchField()).toHaveValue('');
+      await expect.poll(rowIds, { timeout: 15_000 }).toEqual([b6.tagged]);
+      await picture('11b-relaunched');
+      await boardPage(page()).locator('[data-task-hidden]').getByRole('button', { name: BOARD_WORDS.showAll }).click();
+      await chooseView('sort', BOARD_WORDS.sorts.board);
+      await expect.poll(rowIds).toEqual(await openIds());
+      return { kept };
+    }, { b6Step: true });
+
+    // ---- 12 (B6's 4): Done and Decline from their cards; the optional task withdrawn from the shell as S -------------
+    await step(12, 'b6-closed', async () => {
+      await choose(b6.blocking);
+      await noteField(page(), b6.blocking).fill(B6_TYPED.done);
+      // the asker is stopped: a box ticked for its wake is cleared, so the act asks for none and nothing starts
+      const box = taskCard(page(), b6.blocking).getByRole('checkbox');
+      if ((await box.count()) > 0 && (await box.isChecked())) await box.click();
+      const done = await press(b6.blocking, BOARD_WORDS.done);
+      expect(done.map(actEvidence), 'one line, the Done').toMatchObject([{ act: 'done', task: b6.blocking }]);
+      expect(done[0]!.wake === true, 'no wake asked').toBe(false);
+      const doneVerdict = await verdict(done[0]!);
+      expect(doneVerdict, 'applied, told at the next start').toMatchObject({ verdict: 'applied', told: 'next-start' });
+      b6Done = doneVerdict.outcome!;
+      await choose(b6.tagged);
+      await noteField(page(), b6.tagged).fill(B6_TYPED.decline);
+      const declined = await press(b6.tagged, BOARD_WORDS.decline);
+      expect(declined.map(actEvidence), 'one line, the Decline').toMatchObject([{ act: 'decline', task: b6.tagged }]);
+      expect(await verdict(declined[0]!), 'applied').toMatchObject({ verdict: 'applied' });
+      const withdrawn = await shell(['task', 'withdraw', b6.optional, '--reason', B6_TYPED.withdraw], as6);
+      expect(withdrawn.status, withdrawn.stderr).toBe(0);
+      await closedTab().click();
+      for (const id of Object.values(b6)) {
+        await pick(id);
+        await expect(cardButton(page(), id, BOARD_WORDS.reopen), `${id}’s closed card offers Reopen`).toBeVisible({ timeout: 15_000 });
+      }
+      expect((await waitingKeys()).map((w) => w.key), 'the Done waits for S').toContain(b6Done);
+      expect((await outcomeOf(b6.blocking, b6Done))?.shown ?? null, 'and is shown to no one').toBeNull();
+      await picture('12-closed');
+      return { done: done.map(actEvidence), doneVerdict, declined: declined.map(actEvidence) };
+    }, { b6Step: true });
+
+    // ---- 13 (B6's 5): Reopen on the three closed cards, the first with a reason; what the reopens did not make -------
+    await step(13, 'b6-reopen', async () => {
+      const before = { sendings: sendingsOf(await allShown()), log: await chatSince(scratch, b6Since) };
+      const reopened: Record<string, unknown>[] = [];
+      for (const [id, reason] of [[b6.blocking, B6_TYPED.reopen], [b6.tagged, ''], [b6.optional, '']] as const) {
+        const revision = (await taskOf(scratch, id)).revision;
+        const open = (await openTasks(scratch)).length;
+        await closedTab().click();
+        await pick(id);
+        if (reason !== '') await taskCard(page(), id).getByLabel(BOARD_WORDS.reopenFieldName(id), { exact: true }).fill(reason);
+        const bound = boundFrom(Date.now(), 2_000); // just before the press
+        const sent = await press(id, BOARD_WORDS.reopen);
+        expect(sent.map(actEvidence), 'one line, the Reopen at the card’s revision').toMatchObject([{ act: 'reopen', task: id, revision }]);
+        await expect(openTab(), `${id} under Open`).toHaveText(`${BOARD_WORDS.open}${open + 1}`, { timeout: bound.left() });
+        const underOpenMs = bound.elapsed();
+        expect(underOpenMs, `${id} under Open within two seconds`).toBeLessThanOrEqual(2_000);
+        expect(await verdict(sent[0]!), 'applied').toMatchObject({ verdict: 'applied' });
+        await expect(cardButton(page(), id, BOARD_WORDS.done), 'the open card, once read').toBeVisible({ timeout: 15_000 });
+        const events = taskCard(page(), id).locator('[data-task-event]');
+        await expect(events.last()).toContainText(BOARD_WORDS.acted.reopen);
+        if (reason !== '') await expect(events.last()).toContainText(reason);
+        if (id === b6.optional) {
+          const kinds = await events.evaluateAll((all) => all.map((e) => e.getAttribute('data-task-event')));
+          expect(kinds.indexOf('withdrawn'), 'the withdrawal before the reopen').toBe(kinds.length - 2);
+        }
+        const shown = await taskOf(scratch, id);
+        expect({ state: shown.state, revision: shown.revision }).toEqual({ state: 'open', revision: revision + 1 });
+        reopened.push({ id, underOpenMs, revision: shown.revision });
+      }
+      const after = { sendings: sendingsOf(await allShown()), log: await chatSince(scratch, b6Since) };
+      writeFileSync(join(config.out, '13-sendings.json'), publicText(JSON.stringify({ before, after }, null, 2), hide));
+      expect(reopenMadeProblems(before, after), 'no new outcome key, no sending record moved, no new tasks notice').toEqual([]);
+      expect((await waitingKeys()).map((w) => w.key), 'the Done still waits for S under its key').toContain(b6Done);
+      await picture('13-reopened');
+      return { reopened, notices: tasksNotices(after.log).length, outcomes: Object.values(after.sendings).reduce((n, o) => n + Object.keys(o).length, 0) };
+    }, { b6Step: true });
+
+    // ---- 14 (B6's 6): the app's pictures of the board the steps left, wide and narrow --------------------------------
+    await step(14, 'b6-pictures', async () => {
+      await wide();
+      await openBoard();
+      await openTab().click();
+      await choose(b6.optional);
+      await expect(taskCard(page(), b6.optional).locator('[data-task-event="withdrawn"]')).toBeVisible({ timeout: 15_000 });
+      await picture('14a-1440-list-and-reopened-card');
+      await chooseView('class', BOARD_WORDS.classes.needed);
+      await view('sort').click();
+      await expect(page().getByRole('menu')).toBeVisible();
+      await picture('14b-1440-toolbar-sort-menu');
+      await page().keyboard.press('Escape');
+      await boardPage(page()).locator('[data-task-hidden]').getByRole('button', { name: BOARD_WORDS.showAll }).click();
+      // narrow: the board's own width under 900 px beside the sidebar, the list standing alone, then a card in its place
+      await made.maws!.app.evaluate(({ BrowserWindow }) => void BrowserWindow.getAllWindows().forEach((window) => window.setSize(1000, 900)));
+      // the board left and opened again from its row: the list, no task chosen
+      await backToTabs(page());
+      await openBoard();
+      await expect.poll(rowIds, { timeout: 15_000 }).toEqual(await openIds());
+      await expect(boardPage(page()).locator('[data-task-card]')).toHaveCount(0);
+      await picture('14c-1000-list');
+      await pick(b6.blocking);
+      await picture('14d-1000-reopened-card');
+      await wide();
+      return { pictures: 4 };
+    }, { b6Step: true });
     // every step ran and passed, each containment check among them held; a partial run's later steps never ran, so it
     // proves nothing and leaves the shared entry
     made.contained = !config.partial;

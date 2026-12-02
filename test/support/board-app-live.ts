@@ -7,8 +7,11 @@ import { commandOf } from './board-live-lifecycle';
 import { DOPERPOWERS_SOURCE, engineOf, envHas, envValue, freshEvidence, PINNED_MODEL, RELAY_TOKEN, type ConfigDeps, type Row } from './board-live';
 import { readNotice } from './task-notice';
 
-/** The rig's last step that a run may stop after (BOARD_APP_UNTIL): Concrete Steps' M5 list to step 8, the switch. */
-export const APP_LAST_STEP = 8;
+/**
+ * The rig's last step that a run may stop after (BOARD_APP_UNTIL): Concrete Steps' M5 list to step 8, the switch, then
+ * the Task Board's B6 steps 9 to 14, the dry run's alone (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6).
+ */
+export const APP_LAST_STEP = 14;
 /** The variable of a dry run, which spends nothing: never `MAWS_*LIVE*`, which the gate tool refuses without --live. */
 export const APP_DRY = 'BOARD_APP_DRY';
 

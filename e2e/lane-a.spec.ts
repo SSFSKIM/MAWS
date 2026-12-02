@@ -2620,6 +2620,165 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
+  // The Task Board's B6, M6 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6's Decisions; F.j):
+  // the app's pictures of the built board for the owner's eye, each wide (a 1440 px window: the list at its 340 px beside
+  // the card) and narrow (a 1000 px window: the board under its 900 px beside the sidebar, the list alone and a card in its
+  // place). The toolbar with a filter chosen and the sort's menu open, and with long chosen values; the rows with their
+  // times and what a view hides; a card's head with both times; a closed card with a reason typed and the reopened card's
+  // history; a board over an older sminos. Each is written under the run's output directory, in `b6-pictures/`, which the
+  // gate keeps with the run's reports (gate.yml's e2e upload, under --evidence or a failure); none is committed. What a
+  // picture shows is asserted before it is taken.
+  const b6Picture = async (page: Page, name: string) => void (await page.screenshot({ path: join(test.info().project.outputDir, 'b6-pictures', `app-${name}.png`), animations: 'disabled', caret: 'hide' }));
+  const narrowWindows = (c: Case) => c.maws.app.evaluate(({ BrowserWindow }) => void BrowserWindow.getAllWindows().forEach((window) => window.setSize(1000, 900)));
+  /** The toolbar's controls stand on one row: every one of them crosses the same horizontal line (K19). */
+  async function toolbarOneRow(page: Page): Promise<void> {
+    const boxes = await boardToolbar(page).locator('input, button').evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => ({ top: r.top, bottom: r.bottom })));
+    expect(boxes, 'the search and the four controls').toHaveLength(5);
+    expect(Math.max(...boxes.map((b) => b.top)), 'one row').toBeLessThan(Math.min(...boxes.map((b) => b.bottom)));
+  }
+  /** The board left and opened again from its row: the list, no task chosen. */
+  async function listAlone(page: Page): Promise<void> {
+    await backToTabs(page);
+    await openBoard(page);
+    await expect(boardPage(page).locator('[data-task-card]')).toHaveCount(0);
+  }
+
+  test('the Task Board’s pictures for the owner: the toolbar with a filter and the sort’s menu, the rows with their times and what the view hides, a card’s head, and long chosen values at the list’s 340 px, wide and narrow (B6: F.j)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current' }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    seedBoard(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await expect(taskRow(page, 't3')).toBeVisible({ timeout: 10_000 });
+    await chooseView(page, 'class', 'Needed');
+    await expect.poll(() => boardRowIds(page)).toEqual(['t3', 't2']);
+    await expect(boardPage(page).locator('[data-task-hidden]')).toHaveText('2 of 4 shown□2 blocking hiddenShow all');
+    await taskRow(page, 't3').getByRole('button').first().click();
+    await expect(taskRow(page, 't3').locator('[data-task-changed]')).toHaveText(/^updated \d+m$/);
+    await expect(taskCard(page, 't3').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL_TIME} · Updated ${FULL_TIME}$`), { timeout: 10_000 });
+    await viewControl(page, 'sort').click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    await b6Picture(page, '1-wide-toolbar-filter-and-sort-menu');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await b6Picture(page, '2-wide-rows-times-hidden-and-card-head');
+
+    // narrow: the chosen card in the list's place, then the list alone with the view as left
+    await narrowWindows(c);
+    await expect(boardPage(page).locator('[data-task-board]')).not.toHaveAttribute('data-task-board', 'wide', { timeout: 10_000 });
+    await expect(taskCard(page, 't3').locator('[data-task-times]')).toBeVisible();
+    await b6Picture(page, '3-narrow-card-head');
+    await listAlone(page);
+    await expect.poll(() => boardRowIds(page)).toEqual(['t3', 't2']);
+    await toolbarOneRow(page);
+    await viewControl(page, 'sort').click();
+    await expect(page.getByRole('menu')).toBeVisible();
+    await b6Picture(page, '1-narrow-toolbar-filter-and-sort-menu');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await b6Picture(page, '2-narrow-rows-times-and-hidden');
+
+    // long chosen values: the harbour asker's project and t3's tag given long names, chosen with the longest sort
+    const LONG = { project: 'harbour-office-north-quayside', tag: 'quarterly-compliance-review' };
+    board.targets(BOARD_RUNNING, { [HARBOUR_ASKER]: { state: 'running', project_name: LONG.project } });
+    const store = JSON.parse(board.bytes()) as { seq: number; tasks: Record<string, Record<string, unknown>> };
+    Object.assign(store.tasks.t3!, { tags: [LONG.tag] });
+    store.seq += 1;
+    board.put(JSON.stringify(store, null, 1));
+    await wideWindows(c);
+    await expect(taskRow(page, 't3')).toContainText(LONG.project, { timeout: 10_000 });
+    await chooseView(page, 'project', LONG.project);
+    await chooseView(page, 'tag', LONG.tag);
+    await chooseView(page, 'sort', 'Recently updated');
+    await expect.poll(() => boardRowIds(page)).toEqual(['t3']);
+    await expect(viewControl(page, 'project')).toHaveAccessibleName(`Project: ${LONG.project}`);
+    await expect(viewControl(page, 'tag')).toHaveAccessibleName(`Tag: ${LONG.tag}`);
+    await toolbarOneRow(page);
+    await taskRow(page, 't3').getByRole('button').first().click();
+    await expect(taskCard(page, 't3')).toBeVisible({ timeout: 10_000 });
+    await b6Picture(page, '4-wide-340px-long-chosen-values');
+    await narrowWindows(c);
+    await listAlone(page);
+    await expect.poll(() => boardRowIds(page)).toEqual(['t3']);
+    await toolbarOneRow(page);
+    await b6Picture(page, '4-narrow-long-chosen-values');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s pictures for the owner: a closed card with a reason typed, and the card once reopened, a done task’s and a withdrawn one’s, wide and narrow (B6: F.j)', async () => {
+    test.setTimeout(180_000);
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'reopen-a-done' }) });
+    const { page } = c;
+    const board = boardOf(c);
+    // t1 seen, as the Reopen cases above
+    board.changed('reopen-a-done', 'before', 4, (tasks) => void Object.assign(tasks.t1!, { seenSeq: tasks.t1!.agentSeq }));
+    await wideWindows(c);
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
+    await taskRow(page, 't1').getByRole('button').first().click();
+    await expect(taskCard(page, 't1').locator('[data-task-closing="done"]')).toBeVisible({ timeout: 10_000 });
+    await reasonOf(page, 't1').fill('the console still asks for a login');
+    await b6Picture(page, '5-wide-closed-card-reason-typed');
+    await narrowWindows(c);
+    await expect(reasonOf(page, 't1')).toHaveValue('the console still asks for a login');
+    await b6Picture(page, '5-narrow-closed-card-reason-typed');
+    await wideWindows(c);
+    board.stageOn('reopen-a-done', 't1');
+    await cardButton(page, 't1', 'Reopen').click();
+    await expect(cardButton(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
+    await expect(taskCard(page, 't1').locator('[data-task-event]').last()).toContainText('the console still asks for a login');
+    await b6Picture(page, '6-wide-reopened-card-history');
+    await narrowWindows(c);
+    await expect(cardButton(page, 't1', 'Done')).toBeVisible();
+    await b6Picture(page, '6-narrow-reopened-card-history');
+
+    // a withdrawn task: the pin's `reopen-a-withdrawn`, its history the withdrawal with its reason, then the reopen; its
+    // `seq` moved on past the store's, as every write moves it, so no read of the board takes it for an older one
+    board.changed('reopen-a-withdrawn', 'before', (JSON.parse(board.bytes()) as { seq: number }).seq + 1, () => undefined);
+    await wideWindows(c);
+    await listAlone(page);
+    await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
+    await taskRow(page, 't2').getByRole('button').first().click();
+    await expect(taskCard(page, 't2').locator('[data-task-closing="withdrawn"]')).toBeVisible({ timeout: 10_000 });
+    board.stageOn('reopen-a-withdrawn', 't2');
+    await reasonOf(page, 't2').fill('it is needed after all'); // the pin's step carries this reason
+    await cardButton(page, 't2', 'Reopen').click();
+    await expect(cardButton(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
+    await expect(taskCard(page, 't2').locator('[data-task-event]')).toHaveCount(2);
+    await b6Picture(page, '7-wide-reopened-withdrawn-history');
+    await narrowWindows(c);
+    await expect(taskCard(page, 't2').locator('[data-task-event="withdrawn"]')).toBeVisible();
+    await b6Picture(page, '7-narrow-reopened-withdrawn-history');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the Task Board’s pictures for the owner: a board over a sminos older than the set’s version 6, wide and narrow (B6: F.j)', async () => {
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current', set: 5 }) });
+    const { page } = c;
+    await wideWindows(c);
+    boardOf(c).changed('done-current', 'before', 4, (tasks) => {
+      Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE), reopens: [{ seq: 2, at: ago(6 * MINUTE), text: 'the console still asks for a login', was: { how: 'done', seq: 1, at: ago(60 * MINUTE), text: 'logged in' } }] });
+      Object.assign(tasks.t2!, { createdAt: ago(180 * MINUTE), updatedAt: ago(30 * MINUTE) });
+    });
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't2').getByRole('button').first().click();
+    await expect(taskCard(page, 't2').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL_TIME}$`), { timeout: 10_000 });
+    await expect(boardPage(page).locator('[data-task-changed]')).toHaveCount(0);
+    await b6Picture(page, '8-wide-older-sminos');
+    await narrowWindows(c);
+    await expect(taskCard(page, 't2').locator('[data-task-times]')).toBeVisible();
+    await b6Picture(page, '8-narrow-older-sminos-card');
+    await listAlone(page);
+    await expect(taskRow(page, 't1')).toBeVisible();
+    await b6Picture(page, '8-narrow-older-sminos-list');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
   // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md, M3's Proves; C.i, Q8 to Q13,
   // N4 to N11): the task's mark on the session the task's target names, the case's session given the pin's asker's id as
   // its engine id, so the stand-in's targets move its state. What the spine holds is read with `attention.list` (bare ids,
