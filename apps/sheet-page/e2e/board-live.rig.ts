@@ -844,9 +844,11 @@ test('the board live: a terminal session assigns the human tasks and is answered
       const { set } = await readerSetOk(scratch);
       const member = await hookMember(scratch, dirname(dirname(scratch.sminos)), B6_ASKER);
       writeFileSync(join(config.out, '12-member.json'), JSON.stringify({ hooks: member.hooks.map((h) => ({ command: h.command, status: h.status })), member: member.member, after: member.after }, null, 2));
-      // no member: said here and in a file of its own, and the steps' proof is of outcome keys and sending records alone
+      // no member: said here, in a file of its own and as a soft failure, so the run ends red while the later steps still prove what
+      // they can (outcome keys and sending records); the log's half of the reopen step is empty without a member
       const noMember = member.member === null ? 'S is no member of the scratch project after the plugin’s own start hooks ran with its engine stood in for: the log’s half of step 17 reads a log no notice to S could reach, and stands on M1’s tests' : null;
       if (noMember !== null) writeFileSync(join(config.out, '12-NO-MEMBER.txt'), `${noMember}\n`);
+      expect.soft(member.member, noMember ?? '').not.toBeNull();
       const assign = async (args: string[], input?: string) => {
         const r = await shell(['task', 'assign', ...args], as6, input);
         expect(r.status, r.stderr).toBe(0);
