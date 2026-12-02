@@ -9,10 +9,14 @@
 // default route, in `machine-route.json` beside it, under the same writer and the same refusal.
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, D4 and Interfaces §G): and the machine's default set
 // of MAWS's tools, in `machine-session-defaults.json` beside it, under the same writer and the same refusal.
+// Perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17): the
+// file's migrations (MACHINE_SETTINGS_MIGRATIONS) run at open, rewriting it at version 1 when one changes it, and
+// `machine-migrations.json` beside it marks them applied when this build writes a value one would change.
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { LegacyRoute, Route } from '@shared/engine/route';
-import { MACHINE_ROUTE_VERSION, MACHINE_SESSION_DEFAULTS_VERSION, MachineRouteSchema, MachineSessionDefaultsSchema, MachineSettingsSchema, type MachineRoute, type MachineSessionDefaults, type MachineSettings } from '@shared/ipc/schema/settings';
-import { applyMachinePatch, legacyDefaultRoute, machineSettingsDefaults, migrateMachineRoute, migrateMachineSessionDefaults, migrateMachineSettings, resolveDefaultRoute, resolveMawsTools } from '@shared/settings/defaults';
+import { MACHINE_MIGRATIONS_VERSION, MACHINE_ROUTE_VERSION, MACHINE_SESSION_DEFAULTS_VERSION, MachineMigrationsSchema, MachineRouteSchema, MachineSessionDefaultsSchema, MachineSettingsSchema, type MachineMigrations, type MachineRoute, type MachineSessionDefaults, type MachineSettings } from '@shared/ipc/schema/settings';
+import { applyMachinePatch, legacyDefaultRoute, MACHINE_SETTINGS_MIGRATIONS, machineSettingsDefaults, migrateMachineMigrations, migrateMachineRoute, migrateMachineSessionDefaults, migrateMachineSettings, migrateMachineSettingsFrom, resolveDefaultRoute, resolveMawsTools } from '@shared/settings/defaults';
 import { openSettingsFile, type SettingsFileRules, type SettingsFileStore } from '@shared/settings/file-store';
 import { SETTINGS_FILES } from '@shared/settings/paths';
 import type { MachineSettingsService } from '@shared/spine/machine-settings';
@@ -39,6 +43,14 @@ export const machineSessionDefaultsRules: SettingsFileRules<MachineSessionDefaul
   validate: (value) => MachineSessionDefaultsSchema.parse(value),
 };
 
+// Perf-under-load M14: null while the file is absent (no migration marked); a file this build cannot read stops the
+// migrations, since it may mark more than this build knows
+export const machineMigrationsRules: SettingsFileRules<MachineMigrations | null> = {
+  read: (raw) => ({ value: migrateMachineMigrations(raw) }),
+  defaults: () => null,
+  validate: (value) => MachineMigrationsSchema.parse(value),
+};
+
 export interface MachineSettingsOptions {
   refused: string | null;
   unsplit?: MachineSettings | null;
@@ -56,6 +68,7 @@ export function startMachineSettings(file: string, { refused, unsplit = null, le
   const store = openSettingsFile(file, rules, { refused });
   const routeStore = openSettingsFile(join(dirname(file), SETTINGS_FILES.route), machineRouteRules, { refused });
   const sessionDefaults = openSettingsFile(join(dirname(file), SETTINGS_FILES.sessionDefaults), machineSessionDefaultsRules, { refused }); // board ticket 421
+  const migrations = migrateAtOpen(file, store, refused); // perf-under-load M14
   const listeners = new Set<(state: MachineSettings) => void>();
   const tell = () => {
     for (const listener of listeners) listener(store.value);
@@ -69,7 +82,11 @@ export function startMachineSettings(file: string, { refused, unsplit = null, le
     // form re-saved whole) chooses nothing, so the resolved default stands
     update: async (patch) => {
       const legacy = patch.gateway?.defaultRoute;
-      choose(store, routeStore, (current) => ({ next: applyMachinePatch(current, patch), route: legacy !== undefined && legacy !== current.gateway.defaultRoute ? legacy : null }));
+      choose(store, routeStore, (current) => {
+        const next = applyMachinePatch(current, patch);
+        migrations.written(next); // perf-under-load M14
+        return { next, route: legacy !== undefined && legacy !== current.gateway.defaultRoute ? legacy : null };
+      });
       return tell();
     },
     onChange: (listener) => {
@@ -91,6 +108,31 @@ export function startMachineSettings(file: string, { refused, unsplit = null, le
       sessionDefaults.update((current) => ({ ...current, version: MACHINE_SESSION_DEFAULTS_VERSION, mawsTools: set }));
       tell();
       return resolveMawsTools(sessionDefaults.value);
+    },
+  };
+}
+
+// Perf-under-load M14: the migrations not yet applied run on the file at open, and a file one changes is rewritten (each
+// migration is a fixed point, so a migrated file needs no mark). `written` is told every value this build is about to
+// write: one a pending migration would change is the person's own (this build's defaults never are), so the migrations
+// are marked applied first and it is never migrated. Nothing runs in a run refused the machine's files, or over a
+// `machine-migrations.json` this build cannot read; a write that fails is logged and tried again at the next start.
+function migrateAtOpen(file: string, store: SettingsFileStore<MachineSettings>, refused: string | null): { written(next: MachineSettings): void } {
+  const markFile = join(dirname(file), SETTINGS_FILES.migrations);
+  const marks = openSettingsFile(markFile, machineMigrationsRules, { refused });
+  const readable = marks.value !== null || !existsSync(markFile);
+  const applied = () => marks.value?.applied ?? 0;
+  if (refused === null && readable && existsSync(file) && migrateMachineSettingsFrom(store.value, applied()) !== store.value) {
+    try {
+      store.update((current) => migrateMachineSettingsFrom(current, applied()));
+    } catch (error) {
+      console.warn(`[settings] cannot migrate ${file}; the migration is tried again at the next start`, error);
+    }
+  }
+  return {
+    written: (next) => {
+      if (!readable || migrateMachineSettingsFrom(next, applied()) === next) return;
+      marks.update((current) => ({ ...current, version: MACHINE_MIGRATIONS_VERSION, applied: MACHINE_SETTINGS_MIGRATIONS.length }));
     },
   };
 }

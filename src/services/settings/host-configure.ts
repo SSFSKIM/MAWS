@@ -1,7 +1,7 @@
 // Main keeps the supervisor's idle time equal to `settings.supervisor.idleExitMinutes` (E10 execution document, §Design 1
 // "Idle exit, and idle rows"; Interfaces "X2 additions"): `host.configure` goes to the engine host whenever it is ready
 // (the idle time is process state, and a supervisor main reconnects to may have been started by another app run) and
-// whenever the setting changes while it is. A supervisor never told keeps its own default of 10 minutes. Under the e2e
+// whenever the setting changes while it is. A supervisor never told keeps its own default of 15 minutes (perf-under-load M14). Under the e2e
 // harness MAWS_E2E_SUPERVISOR_IDLE_MS takes the setting's place, so a test sees an idle exit in seconds.
 import type { CommandInput, CommandResult, HostState } from '@shared/ipc/schema';
 import type { MachineSettings } from '@shared/ipc/schema/settings';

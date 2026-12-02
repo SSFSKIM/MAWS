@@ -366,7 +366,7 @@ describe('settings migrate v1 and v2 to v3', () => {
     writeFileSync(file, JSON.stringify(v9));
     const migrated = { ...v3('dark'), voice: { locale: 'en-GB' }, usage: { nearLimitPercent: 80 } };
     expect(open().settings).toEqual(migrated);
-    expect(migrated.supervisor).toEqual({ idleExitMinutes: 10, keepRunningDefault: true, shape: 'daemon' }); // P5 O2 M7: then to 20
+    expect(migrated.supervisor).toEqual({ idleExitMinutes: 15, keepRunningDefault: true, shape: 'daemon' }); // P5 O2 M7: then to 20; perf-under-load M14: the default, 15
     expect(onDisk()).toEqual(migrated);
     expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\(version 9\) into machine-settings\.json \(version 1\) and the client file \(version 21\)$/));
     log.mockClear();

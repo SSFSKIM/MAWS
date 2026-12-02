@@ -16,6 +16,7 @@ import {
   CLIENT_SETTINGS_VERSION,
   ClientSettingsSchema,
   MACHINE_SETTINGS_VERSION,
+  MachineMigrationsSchema,
   MachineRouteSchema,
   MachineSessionDefaultsSchema,
   MachineSettingsSchema,
@@ -23,6 +24,7 @@ import {
   SupervisorSettingsSchema,
   ThemeSettingSchema,
   type ClientSettings,
+  type MachineMigrations,
   type MachineRoute,
   type MachineSessionDefaults,
   type MachineSettings,
@@ -45,7 +47,7 @@ export const SETTINGS_DEFAULTS_V21: Settings = {
   appearance: { monoFont: null, transcriptWidth: 768 /* W2 */ },
   permissions: { autoFallback: 'acceptEdits' }, // W3: the owner's ruling of 2026-10-01 (charter D-18)
   voice: { locale: null }, // E9: the system locale
-  supervisor: { idleExitMinutes: 10, keepRunningDefault: true, shape: 'daemon' }, // E10: ruled by A-29 (residue 10 and 11); P5 O2 M7: the machine daemon
+  supervisor: { idleExitMinutes: 15, keepRunningDefault: true, shape: 'daemon' }, // E10: ruled by A-29 (residue 10 and 11); P5 O2 M7: the machine daemon; perf-under-load M14 (DL-17): 15 minutes, migrated from 10 by MACHINE_SETTINGS_MIGRATIONS' 1
   browser: { profile: null, searchUrl: 'https://www.google.com/search?q=%s', linkTarget: 'in-app', bookmarksBar: 'shown' }, // E4a: the default partition; Google (Decision Log 10); new-window links in the app (Decision Log 11); cua #90: the bookmarks bar shown
   mods: { toHuman: { enabled: true } }, // P2-C: the to-human lane on (the P2-C document, §9)
   artifacts: { defaultDesignSystem: null, spaceDesignSystems: {}, commentsView: 'expand' /* P4-B1: Docs' default, the cards in the margin */ }, // P3-D: the house system, no Space defaults (D9)
@@ -341,6 +343,27 @@ export function migrateClientSettings(input: unknown): ClientSettings {
 // `machine-settings.json`: version 1 is validated and returned; anything else throws.
 export function migrateMachineSettings(input: unknown): MachineSettings {
   return MachineSettingsSchema.parse(input);
+}
+
+// Performance under load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17):
+// the machine file's migrations, in order, beside its version, which stays 1 (a changed literal is a wire major, P5 O7
+// M9; numbers allocated as X15 says, in the P1 interface ledger's §4). Each is a fixed point once run (a migrated file
+// migrates to itself), since a file migrated at open is not marked; `machine-migrations.json` marks them applied only
+// when this build writes a value one would change (src/services/settings/machine.ts). A released entry is never edited.
+export const MACHINE_SETTINGS_MIGRATIONS: readonly ((machine: MachineSettings) => MachineSettings)[] = [
+  // 1 (perf-under-load M14): the idle time's old default, 10, becomes the new one, 15; any other value, never included,
+  // is the person's and kept (a deliberate 10 gets 15, which nothing can tell apart)
+  (machine) => (machine.supervisor.idleExitMinutes === 10 ? { ...machine, supervisor: { ...machine.supervisor, idleExitMinutes: 15 } } : machine),
+];
+
+// The machine file's value after the migrations from `applied` on (none when a later build applied more).
+export function migrateMachineSettingsFrom(machine: MachineSettings, applied: number): MachineSettings {
+  return MACHINE_SETTINGS_MIGRATIONS.slice(applied).reduce((value, migrate) => migrate(value), machine);
+}
+
+// `machine-migrations.json`: version 1 is validated and returned with any key a later build added; anything else throws.
+export function migrateMachineMigrations(input: unknown): MachineMigrations {
+  return MachineMigrationsSchema.parse(input);
 }
 
 // P5 O7 M9 (M9 "The default, without a v2"): `machine-route.json`: version 1 is validated and returned; anything else

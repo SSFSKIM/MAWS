@@ -236,3 +236,70 @@ describe("the machine's default set of MAWS's tools on disk (board ticket 421)",
     expect(existsSync(defaultsFile())).toBe(false);
   });
 });
+
+// Performance under load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17):
+// the idle time's old default, 10, becomes 15 in the machine file at open, which stays at version 1 for an older build;
+// a 10 the person sets in this build is marked in `machine-migrations.json` and kept
+describe("the idle time's migration on disk (perf-under-load M14)", () => {
+  const migrationsFile = () => join(profile, SETTINGS_FILES.migrations);
+  const machineFileIdle = (idleExitMinutes: number | null) => writeFileSync(paths.machine, JSON.stringify({ ...machineSettingsDefaults(), supervisor: { idleExitMinutes } }));
+  const onDisk = () => JSON.parse(bytes(paths.machine)) as ReturnType<typeof machineSettingsDefaults>;
+
+  it('turns an earlier build’s 10 into 15 at open, at version 1 an older build still reads, writing no other file', () => {
+    machineFileIdle(10);
+    expect(open().state().supervisor.idleExitMinutes).toBe(15);
+    expect(onDisk()).toEqual({ ...machineSettingsDefaults(), supervisor: { idleExitMinutes: 15 } });
+    expect(olderBuildReads(bytes(paths.machine))).toBe(true);
+    expect(readdirSync(profile)).toEqual([SETTINGS_FILES.machine]);
+    expect(open().state().supervisor.idleExitMinutes).toBe(15);
+  });
+
+  it.each([7, 30, null])('keeps a stored %s and rewrites nothing', (stored) => {
+    machineFileIdle(stored);
+    const before = bytes(paths.machine);
+    expect(open().state().supervisor.idleExitMinutes).toBe(stored);
+    expect(bytes(paths.machine)).toBe(before);
+    expect(readdirSync(profile)).toEqual([SETTINGS_FILES.machine]);
+  });
+
+  it('keeps a 10 the person sets in this build across a reopen, marking the migration applied', async () => {
+    machineFileIdle(10);
+    const machine = open();
+    await machine.update({ supervisor: { idleExitMinutes: 10 } });
+    expect(JSON.parse(bytes(migrationsFile()))).toEqual({ version: 1, applied: 1 });
+    expect(open().state().supervisor.idleExitMinutes).toBe(10);
+    expect(onDisk().supervisor.idleExitMinutes).toBe(10);
+  });
+
+  it('marks nothing for a set of any other value', async () => {
+    const machine = open();
+    await machine.update({ supervisor: { idleExitMinutes: 20 } });
+    await machine.update({ gateway: { offerDirect: false } });
+    expect(existsSync(migrationsFile())).toBe(false);
+    expect(open().state().supervisor.idleExitMinutes).toBe(20);
+  });
+
+  it('turns the 10 of a unified profile split by splitSettingsFiles into 15', () => {
+    writeFileSync(paths.client, JSON.stringify({ ...SETTINGS_DEFAULTS_V21, version: 20, supervisor: { idleExitMinutes: 10, keepRunningDefault: true, shape: 'daemon' } }));
+    const split = splitSettingsFiles(paths, undefined, () => {});
+    expect(split.outcome).toBe('split');
+    expect(startMachineSettings(paths.machine, { refused: split.machineRefused, unsplit: split.unsplit }).state().supervisor.idleExitMinutes).toBe(15);
+    expect(onDisk().supervisor.idleExitMinutes).toBe(15);
+  });
+
+  it('migrates nothing in a run that may not write the machine’s files', () => {
+    machineFileIdle(10);
+    const before = bytes(paths.machine);
+    expect(open({ refused: 'spine.lock is held by pid 4242' }).state().supervisor.idleExitMinutes).toBe(10);
+    expect(bytes(paths.machine)).toBe(before);
+  });
+
+  it('migrates nothing over a machine-migrations.json this build cannot read', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    machineFileIdle(10);
+    writeFileSync(migrationsFile(), JSON.stringify({ version: 2, applied: 4 }));
+    expect(open().state().supervisor.idleExitMinutes).toBe(10);
+    expect(onDisk().supervisor.idleExitMinutes).toBe(10);
+    expect(warn).toHaveBeenCalledOnce();
+  });
+});
