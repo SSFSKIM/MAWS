@@ -20,6 +20,10 @@ export interface LoadWindow {
   name: WindowName;
   seconds: number;
 }
+/** A window a run plays: recorded, or played only to age the scene as the whole scene would have by then. */
+export interface PlannedWindow extends LoadWindow {
+  record: boolean;
+}
 
 // Design §1's table. `floor` runs before the load is built, `settle` right after it.
 export const MEASURED_WINDOWS: readonly LoadWindow[] = [
@@ -45,13 +49,20 @@ export const COUNTED_WINDOWS: readonly LoadWindow[] = [
   { name: 'stream.window-hidden', seconds: 60 },
 ];
 
-/** The windows a run plays: all of its scene's, or those `only` (MAWS_LOAD_WINDOWS, a comma list) names, in the scene's order. */
-export function windowPlan(mode: 'measured' | 'counted', only = ''): LoadWindow[] {
+/**
+ * The windows a run plays: all of its scene's, recorded; or, for a repeat, those `only` (MAWS_LOAD_WINDOWS, a comma
+ * list) names recorded, and every window of the built scene before the last of them played unrecorded, so the repeat's
+ * windows see the scene aged as the whole scene's did (an engine released, a hidden tab suspended after so long). The
+ * `floor` runs before the load is built and ages nothing of it, so it is played only when named.
+ */
+export function windowPlan(mode: 'measured' | 'counted', only = ''): PlannedWindow[] {
   const all = mode === 'measured' ? MEASURED_WINDOWS : COUNTED_WINDOWS;
   const named = only.split(',').map((name) => name.trim()).filter(Boolean);
   const unknown = named.filter((name) => !all.some((w) => w.name === name));
   if (unknown.length > 0) throw new Error(`MAWS_LOAD_WINDOWS names ${unknown.join(', ')}, not a window of the ${mode} scene (${all.map((w) => w.name).join(', ')})`);
-  return named.length === 0 ? [...all] : all.filter((w) => named.includes(w.name));
+  if (named.length === 0) return all.map((w) => ({ ...w, record: true }));
+  const last = Math.max(...named.map((name) => all.findIndex((w) => w.name === name)));
+  return all.slice(0, last + 1).filter((w) => named.includes(w.name) || w.name !== 'floor').map((w) => ({ ...w, record: named.includes(w.name) }));
 }
 
 // ---- the summary's contract (Interfaces §B) --------------------------------------------------------------------------
@@ -198,13 +209,14 @@ export interface ProbeLine {
  * before `from` (from zero when the run began inside) to its last line at or before `to`; `seconds`, the span the
  * window's lines cover. A run is a process's arming of its probe: its counters start from zero with it.
  */
-export function probeDelta(lines: readonly ProbeLine[], from: number, to: number): { counters: Record<string, number>; seconds: number } {
+export function probeDelta(lines: readonly ProbeLine[], from: number, to: number): { counters: Record<string, number>; bytes: Record<string, number>; seconds: number } {
   const runs = new Map<string, ProbeLine[]>();
   for (const line of lines) {
     const key = `${line.role}\u0000${line.pid}\u0000${line.run}`;
     runs.set(key, [...(runs.get(key) ?? []), line]);
   }
   const counters: Record<string, number> = {};
+  const bytes: Record<string, number> = {};
   let span = 0;
   for (const own of runs.values()) {
     own.sort((x, y) => x.at - y.at);
@@ -212,12 +224,22 @@ export function probeDelta(lines: readonly ProbeLine[], from: number, to: number
     if (!end || end.at <= from) continue;
     const start = own.filter((l) => l.at <= from).at(-1);
     span = Math.max(span, end.at - (start?.at ?? from));
-    for (const [name, { n }] of Object.entries(end.counters)) {
+    for (const [name, { n, bytes: b }] of Object.entries(end.counters)) {
+      const key = `${end.role}:${name}`;
       const moved = n - (start?.counters[name]?.n ?? 0);
-      if (moved !== 0) counters[`${end.role}:${name}`] = (counters[`${end.role}:${name}`] ?? 0) + moved;
+      if (moved !== 0) counters[key] = (counters[key] ?? 0) + moved;
+      if (b !== null) bytes[key] = (bytes[key] ?? 0) + b - (start?.counters[name]?.bytes ?? 0);
     }
   }
-  return { counters, seconds: span / 1_000 };
+  return { counters, bytes, seconds: span / 1_000 };
+}
+
+// The roles whose probe every counted reading depends on: the hops H1 to H3, the statuses, the spawns and listings.
+export const PROBE_ROLES = ['main', 'mawsd', 'engine-host'] as const;
+
+/** The roles of `required` whose probe wrote no line inside (from, to]: what they counted there is unknown, not zero. */
+export function probeGaps(lines: readonly ProbeLine[], from: number, to: number, required: readonly string[] = PROBE_ROLES): string[] {
+  return required.filter((role) => !lines.some((l) => l.role === role && l.at > from && l.at <= to));
 }
 
 // ---- the counted readings ------------------------------------------------------------------------------------------
@@ -238,8 +260,17 @@ const counterName = (qualified: string) => qualified.slice(qualified.indexOf(':'
  * the attributed timers in ms per second; and the readings LOAD_COUNT_BUDGET holds (Acceptance 3, 4 and 5).
  * `roots` is the number of checkouts a visible consumer holds.
  */
-export function countReadings(input: { counters: Record<string, number>; renderer: Record<string, number>; seconds: number; sessions: SceneSessions; roots: number }): { metrics: Record<string, Metric>; readings: Record<string, number | null> } {
-  const { counters, renderer, seconds, sessions, roots } = input;
+export function countReadings(input: {
+  counters: Record<string, number>;
+  bytes: Record<string, number>; // what the counters carried, as probeDelta keys them
+  renderer: Record<string, number> | null; // null: the build has no page probe
+  seconds: number;
+  sessions: SceneSessions;
+  idle: readonly string[]; // the sessions idle throughout this window, a streamer among them before its stream
+  gaps: readonly string[]; // probeGaps: a role missing here leaves every reading unknown
+  roots: number;
+}): { metrics: Record<string, Metric>; readings: Record<string, number | null> } {
+  const { counters, bytes, renderer, seconds, sessions, idle, gaps, roots } = input;
   const metrics: Record<string, Metric> = {};
   const perSecond = (n: number) => round(n / seconds);
   const perMinute = (n: number) => round((n * 60) / seconds);
@@ -249,13 +280,15 @@ export function countReadings(input: { counters: Record<string, number>; rendere
   for (const session of sessions.live) {
     metrics[`h0.frames#${session}`] = { value: perSecond(frames(session)), unit: '/s' };
     for (const [id, [role, prefix]] of Object.entries(batches)) metrics[`${id}.batches#${session}`] = { value: perSecond(hop(role, prefix, session)), unit: '/s' };
+    // bytes at H1 and H2 only: main counts messages and events, not bytes (Design §1, P-msgs)
+    for (const id of ['h1', 'h2'] as const) metrics[`${id}.bytes#${session}`] = { value: perSecond(bytes[`${batches[id][0]}:${batches[id][1]}#${session}`] ?? 0), unit: 'B/s' };
     metrics[`status.out#${session}`] = { value: hop('engine-host', 'status.out', session), unit: 'count' };
   }
-  const page = (name: string) => renderer[name] ?? 0;
-  metrics['h4.payloads'] = { value: perSecond(page('ipc.in.session.eventBatch')), unit: '/s' };
-  metrics['h4.validations'] = { value: perSecond(page('ipc.validate.session.eventBatch')), unit: '/s' };
-  metrics['h4.listeners'] = { value: perSecond(page('ipc.listener.session.eventBatch')), unit: '/s' };
-  metrics['h4.prescans'] = { value: 'ipc.prescan.session.eventBatch' in renderer ? perSecond(page('ipc.prescan.session.eventBatch')) : null, unit: '/s' }; // M3 adds the pre-scan
+  const page = (name: string) => (renderer === null ? null : perSecond(renderer[name] ?? 0));
+  metrics['h4.payloads'] = { value: page('ipc.in.session.eventBatch'), unit: '/s' };
+  metrics['h4.validations'] = { value: page('ipc.validate.session.eventBatch'), unit: '/s' };
+  metrics['h4.listeners'] = { value: page('ipc.listener.session.eventBatch'), unit: '/s' };
+  metrics['h4.prescans'] = { value: renderer !== null && 'ipc.prescan.session.eventBatch' in renderer ? page('ipc.prescan.session.eventBatch') : null, unit: '/s' }; // M3 adds the pre-scan
   // spawns, listings and reads, every role together
   const byName = new Map<string, number>();
   for (const [qualified, n] of Object.entries(counters)) byName.set(counterName(qualified), (byName.get(counterName(qualified)) ?? 0) + n);
@@ -264,7 +297,7 @@ export function countReadings(input: { counters: Record<string, number>; rendere
     if (name === 'files.list' || name === 'usage.readdir') metrics[name] = { value: perMinute(n), unit: '/min' };
   }
   for (const [qualified, n] of Object.entries(counters)) if (counterName(qualified).startsWith('time.')) metrics[qualified] = { value: perSecond(n), unit: 'ms/s' };
-  for (const [name, n] of Object.entries(renderer)) if (name.startsWith('time.')) metrics[`renderer:${name}`] = { value: perSecond(n), unit: 'ms/s' };
+  for (const [name, n] of Object.entries(renderer ?? {})) if (name.startsWith('time.')) metrics[`renderer:${name}`] = { value: perSecond(n), unit: 'ms/s' };
 
   // the unshown sessions' batches as a share of the shown session's, on each batched hop, the worst unshown session
   const share = (role: string, prefix: string) => {
@@ -274,7 +307,7 @@ export function countReadings(input: { counters: Record<string, number>; rendere
   };
   const gitForms = [...byName].filter(([name]) => name.startsWith('spawn.git.') && name !== 'spawn.git.ms' && !name.endsWith('.ms'));
   const readings: Record<string, number | null> = {
-    'status.out.unchanged': sessions.live.filter((s) => !sessions.streaming.includes(s)).reduce((sum, s) => sum + hop('engine-host', 'status.out', s), 0),
+    'status.out.unchanged': idle.reduce((sum, s) => sum + hop('engine-host', 'status.out', s), 0),
     'h1.unshown-share': share(...batches.h1),
     'h2.unshown-share': share(...batches.h2),
     'h3.unshown-share': share(...batches.h3),
@@ -282,16 +315,18 @@ export function countReadings(input: { counters: Record<string, number>; rendere
     'spawn.git.status': perMinute(gitForms.filter(([name]) => name === 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
     'spawn.git.other': perMinute(gitForms.filter(([name]) => name !== 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
   };
+  if (gaps.length > 0) for (const key of Object.keys(readings)) readings[key] = null; // unknown, never zero
   return { metrics, readings };
 }
 
 /**
  * H0's parity over a whole run (Acceptance 4): the streaming sessions whose stream rows the engine host received
- * (`frames.in.stream_event#<session>` at its last line, the streams over) differ from what their stubs wrote by more than
- * 1%. Read over the run, since the probe's lines and the stubs' counts are taken at different moments of a window's edge.
+ * (`frames.in.stream_event#<session>` at its last line, read once every directive has ended and a probe line has followed)
+ * differ at all from what their stubs wrote. Read over the run, since the probe's lines and the stubs' counts are taken at
+ * different moments of a window's edge; the host drained, the counts are exact.
  */
 export function h0Unmatched(received: Record<string, number>, written: Record<string, number>, streaming: readonly string[]): number {
-  return streaming.filter((s) => Math.abs((received[s] ?? 0) - (written[s] ?? 0)) > Math.max(1, (written[s] ?? 0) * 0.01)).length;
+  return streaming.filter((s) => (received[s] ?? 0) !== (written[s] ?? 0)).length;
 }
 
 // ---- the counted budget --------------------------------------------------------------------------------------------
@@ -366,6 +401,39 @@ export interface StubCounts {
   prompts: { asked: number; answered: number };
   transcriptBytes: number;
   toolWrites: number;
+  ack: string | null; // the request token the last SIGUSR2 answered
+  exited: boolean; // written at the process's exit
+}
+
+// ---- asking the stubs for their counts -----------------------------------------------------------------------------
+
+/** `ps -o etime=`'s elapsed time ([[dd-]hh:]mm:ss) in seconds, or null when it is not one. */
+export function etimeSeconds(etime: string): number | null {
+  const m = /^\s*(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)\s*$/.exec(etime);
+  if (!m) return null;
+  const [, d = '0', h = '0', min, sec] = m;
+  return ((Number(d) * 24 + Number(h)) * 60 + Number(min)) * 60 + Number(sec);
+}
+
+/**
+ * Which stub processes a counts request goes to. A process the starts file lists is asked (signalled) only when ps shows
+ * a stub's command at that pid with an elapsed time that agrees with its recorded start (within 2 s), so a pid since
+ * reused by another process is never signalled; one whose counts say it exited is read as written at its exit; any other
+ * is missing, its last counts no reading of it.
+ */
+export function stubRequestPlan(starts: readonly { pid: number; at: number }[], ps: (pid: number) => { etime: string; command: string } | null, exited: (pid: number) => boolean, now: number): { ask: number[]; read: number[]; missing: number[] } {
+  const plan = { ask: [] as number[], read: [] as number[], missing: [] as number[] };
+  for (const { pid, at } of starts) {
+    if (exited(pid)) {
+      plan.read.push(pid);
+      continue;
+    }
+    const seen = ps(pid);
+    const elapsed = seen === null ? null : etimeSeconds(seen.etime);
+    const same = seen !== null && seen.command.includes('latency-engine-stub') && elapsed !== null && Math.abs(now - elapsed * 1_000 - at) <= 2_000;
+    (same ? plan.ask : plan.missing).push(pid);
+  }
+  return plan;
 }
 
 const check = (name: string, problems: string[]): Validity => ({ check: name, ok: problems.length === 0, detail: problems.join('; ') });
@@ -375,33 +443,78 @@ const sumFrames = (counts: readonly StubCounts[]) => {
   return out;
 };
 
-/** Each streaming session's stub emitted the profile's frame mix (each kind within 5%) and completed every directive given. */
-export function frameMixCheck(sessions: readonly { id: string; counts: readonly StubCounts[]; given: number }[], expected: (directive: StubDirective) => Record<string, number>): Validity {
-  const problems: string[] = [];
-  for (const { id, counts, given } of sessions) {
-    const directives = counts.flatMap((c) => c.directives);
-    const done = directives.filter((d) => d.endedAt !== null).length;
-    if (done < given) problems.push(`${id} completed ${done} of ${given} directives`);
-    const want: Record<string, number> = {};
-    for (const d of directives) for (const [kind, n] of Object.entries(expected(d))) want[kind] = (want[kind] ?? 0) + n;
-    const got = sumFrames(counts);
-    for (const kind of new Set([...Object.keys(want), ...Object.keys(got)])) {
-      const w = want[kind] ?? 0;
-      const g = got[kind] ?? 0;
-      if (Math.abs(g - w) > Math.max(1, w * 0.05)) problems.push(`${id} ${kind} ${g} of ${w}`);
-    }
-  }
-  return check('frame mix', problems);
+/**
+ * A build that has the probe (the tested arm, and any base that carries it) proves it in every window it played: each
+ * role PROBE_ROLES names wrote a line inside it (`gaps`, probeGaps'), and the page's probe answered. What it would have
+ * counted is otherwise unknown, and a count must never read an absent source as zero.
+ */
+export function probeCheck(windows: readonly { name: string; gaps: readonly string[] }[], page: boolean): Validity {
+  const problems = windows.flatMap((w) => w.gaps.map((role) => `no ${role} line in ${w.name}`));
+  if (!page) problems.push('the page has no probe');
+  return check('probe', problems);
 }
 
-/** Each live session's stub asked `ui_prompt_read` every 30 s of its life and was answered each time but the ask in flight. */
-export function promptAskCheck(sessions: readonly { id: string; counts: readonly StubCounts[]; liveSeconds: number }[]): Validity {
+/** A directive the scene sent: what it asked the stub to play, and for how long. */
+export interface SentDirective {
+  profile: string;
+  seconds: number;
+}
+
+/**
+ * A window's streams (Design §1's frame mix, window by window): each streaming session's stub played exactly the
+ * directives the scene sent it in the window, each the profile and length sent and played to its end, and the frames it
+ * emitted between the window's two edges are, kind by kind, within 5% of what the profile gives for them. `before` and
+ * `after` are the session's counts files at the window's edges; a process that starts inside (a resume) counts from zero.
+ */
+export function windowStreamCheck(window: string, sessions: readonly { id: string; sent: readonly SentDirective[]; before: readonly StubCounts[]; after: readonly StubCounts[] }[], expected: (directive: StubDirective) => Record<string, number>): Validity {
+  const problems: string[] = [];
+  for (const { id, sent, before, after } of sessions) {
+    const at = `${id} in ${window}`;
+    if (after.length === 0) {
+      problems.push(`${at}: no counts`);
+      continue;
+    }
+    const seen = new Set(before.flatMap((c) => c.directives.map((d) => `${c.pid}:${d.startedAt}`)));
+    const played = after.flatMap((c) => c.directives.filter((d) => !seen.has(`${c.pid}:${d.startedAt}`))).sort((x, y) => x.startedAt - y.startedAt);
+    if (played.length !== sent.length) problems.push(`${at}: played ${played.length} directives of ${sent.length} sent`);
+    played.forEach((d, i) => {
+      const want = sent[i];
+      if (want && (d.profile !== want.profile || d.seconds !== want.seconds)) problems.push(`${at}: played load:${d.profile}:${d.seconds} for load:${want.profile}:${want.seconds}`);
+      else if (d.endedAt === null) problems.push(`${at}: load:${d.profile}:${d.seconds} did not end (${d.playedSeconds} s played)`);
+    });
+    const want: Record<string, number> = {};
+    for (const d of played) for (const [kind, n] of Object.entries(expected(d))) want[kind] = (want[kind] ?? 0) + n;
+    const was = sumFrames(before.filter((c) => after.some((a) => a.pid === c.pid)));
+    const now = sumFrames(after);
+    for (const kind of new Set([...Object.keys(want), ...Object.keys(now)])) {
+      const w = want[kind] ?? 0;
+      const g = (now[kind] ?? 0) - (was[kind] ?? 0);
+      if (Math.abs(g - w) > Math.max(1, w * 0.05)) problems.push(`${at}: ${kind} ${g} of ${w}`);
+    }
+  }
+  return check('streams', problems);
+}
+
+/**
+ * Each live session's stub asked `ui_prompt_read` every 30 s of its life (one fewer for the attach after the start) and,
+ * the asks drained before the verdict, was answered every time. A session with no counts file, or no recorded start
+ * (`liveSeconds` null), is said: its life is unknown, never zero.
+ */
+export function promptAskCheck(sessions: readonly { id: string; counts: readonly StubCounts[]; liveSeconds: number | null }[]): Validity {
   const problems: string[] = [];
   for (const { id, counts, liveSeconds } of sessions) {
+    if (counts.length === 0) {
+      problems.push(`${id} has no counts`);
+      continue;
+    }
+    if (liveSeconds === null) {
+      problems.push(`${id} has no recorded start`);
+      continue;
+    }
     const asked = counts.reduce((sum, c) => sum + c.prompts.asked, 0);
     const answered = counts.reduce((sum, c) => sum + c.prompts.answered, 0);
     if (asked < Math.floor(liveSeconds / 30) - 1) problems.push(`${id} asked ${asked} in ${liveSeconds} s`);
-    if (answered < asked - 1) problems.push(`${id} answered ${answered} of ${asked}`);
+    if (answered !== asked) problems.push(`${id} answered ${answered} of ${asked}`);
   }
   return check('prompt asks', problems);
 }
@@ -438,9 +551,10 @@ export interface SurfaceFacts {
   channelRows: number;
   boardTasks: number;
   browserTabs: number;
-  placedBrowserTabs: number;
+  placedBrowserTabs: number; // of the six, those main shows placed: visible, attached and owned by a pane
+  placedIntended: boolean; // the one placed is the page the scene placed
 }
-export const SCENE_SURFACES: SurfaceFacts = { expandedDirectories: 3, fileTabs: 2, reviewFiles: 1, sideThread: true, channelRows: 1, boardTasks: 50, browserTabs: 6, placedBrowserTabs: 1 };
+export const SCENE_SURFACES: SurfaceFacts = { expandedDirectories: 3, fileTabs: 2, reviewFiles: 1, sideThread: true, channelRows: 1, boardTasks: 50, browserTabs: 6, placedBrowserTabs: 1, placedIntended: true };
 
 /** The surfaces were loaded at setup (Design §1). */
 export function surfacesCheck(facts: SurfaceFacts): Validity {
@@ -453,11 +567,13 @@ export function surfacesCheck(facts: SurfaceFacts): Validity {
   if (facts.boardTasks !== SCENE_SURFACES.boardTasks) problems.push(`the board shows ${facts.boardTasks} tasks of ${SCENE_SURFACES.boardTasks}`);
   if (facts.browserTabs !== SCENE_SURFACES.browserTabs) problems.push(`${facts.browserTabs} browser tabs loaded of ${SCENE_SURFACES.browserTabs}`);
   if (facts.placedBrowserTabs !== SCENE_SURFACES.placedBrowserTabs) problems.push(`${facts.placedBrowserTabs} browser tabs placed of ${SCENE_SURFACES.placedBrowserTabs}`);
+  else if (!facts.placedIntended) problems.push('the placed browser tab is not the page placed at setup');
   return check('surfaces', problems);
 }
 
-/** The burst painted: the fence's last line is in the shown transcript's DOM when `stream.burst` ends. */
-export const burstCheck = (painted: boolean): Validity => check('burst painted', painted ? [] : ['the fence’s last line is not in the shown transcript']);
+/** The burst painted: the fence's last line is in the shown session's transcript view when `stream.burst` ends, and its transcript file holds it. */
+export const burstCheck = (burst: { painted: boolean; written: boolean }): Validity =>
+  check('burst painted', [...(burst.painted ? [] : ['the fence’s last line is not in the shown session’s transcript view']), ...(burst.written ? [] : ['the fence’s last line is not in the shown session’s transcript file'])]);
 
 /** An arm's windows with their validity: every window void when a check failed, and a window past the load limit void alone. */
 export function armWindows(windows: Record<string, { metrics: Record<string, Metric>; load: string | null }>, validity: readonly Validity[]): Record<string, WindowSummary> {

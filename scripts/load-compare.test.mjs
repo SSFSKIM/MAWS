@@ -97,9 +97,11 @@ test('a flagged row names the group that repeats it; a void window says why; an 
   assert.match(lines(unavailable)[1], /n\/a +n\/a +70 .*unavailable$/);
 });
 
-test('a single run prints its readings with no verdict', () => {
+test('a single run prints its readings with no verdict, and a void window with its reason', () => {
   const summary = summaryOf([arm('head', 0, { stream: window({ 'cpu.renderer': [7.9, 's/min'] }) })]);
   assert.deepEqual(lines(summary), [`load-compare  single run  head ${'c'.repeat(8)}  variant 10x5 profile 1 harness`, 'P-stream  stream                renderer      s/min     7.90']);
+  const voided = summaryOf([arm('head', 0, { stream: { ...window({ 'cpu.renderer': [7.9, 's/min'] }), valid: false, void: ['load 6.1 (30 s pair 5.2)'] } })]);
+  assert.equal(lines(voided)[1], 'P-stream  stream                renderer      s/min     7.90  void  load 6.1 (30 s pair 5.2)');
 });
 
 test('the command prints the table and exits 0 whatever the verdicts; an unreadable summary exits 2', () => {

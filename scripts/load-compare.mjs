@@ -97,7 +97,7 @@ export function compare(summary) {
         const read = (arm) => arm?.windows[name]?.metrics[metric]?.value ?? null;
         const row = { id, window: name, metric, process: processOf(metric), unit, a1: read(first), a2: read(last), b: read(head) };
         if (single) {
-          rows.push(row);
+          rows.push(at.valid === false ? { ...row, reasons: at.void.length > 0 ? at.void : ['invalid'] } : row);
           continue;
         }
         const reasons = arms.flatMap((arm, i) => {
@@ -134,7 +134,7 @@ export function lines(summary) {
   for (const row of compare(summary)) {
     const lead = `${row.id.padEnd(10)}${row.window.padEnd(22)}${row.process.padEnd(14)}${row.unit.padEnd(6)}`;
     if (!('verdict' in row)) {
-      out.push(`${lead}${number(row.b, row.unit).padStart(8)}`);
+      out.push(`${lead}${number(row.b, row.unit).padStart(8)}${row.reasons ? `  void  ${row.reasons.join('; ')}` : ''}`);
       continue;
     }
     const cells = [row.a1, row.a2, row.b].map((v) => number(v, row.unit).padStart(9)).join('');

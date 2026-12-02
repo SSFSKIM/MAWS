@@ -8,8 +8,10 @@
 //   e2e:load          the measured scene once (about 28 minutes), recording the sampled metrics; asserts validity only.
 //   e2e:load-stress   the same at 20 sessions and 10 tabs (Landing 3).
 //   e2e:load-ab       base, tested, base over the whole measured scene, the base the peer build (MAWS_E2E_PEER_ROOT,
-//                     built from the commit `--peer-exact` names); -idle and -stream over `settle` and the idle or the
-//                     stream windows, to repeat a flagged window.
+//                     built from the commit `--peer-exact` names), the tested arm the pinned product's own build when one
+//                     is pinned (LOAD_HEAD_PRODUCT); -idle and -stream record `settle` and the idle or the stream windows,
+//                     to repeat a flagged window, playing the windows before them unrecorded so the scene has aged as it
+//                     had in the whole scene.
 //   e2e:load-diag     the diagnostics, replays outside every compared window (e2e/support/load-diag.ts).
 //
 // Output (test-results/load/): samples.jsonl, summary.json (the contract of Interfaces §B), counts.json (the counted
@@ -27,22 +29,20 @@ import { lines } from '../scripts/load-compare.mjs';
 import { LOAD_BASELINE, baselineSpreads, budgetCheck, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-scene';
-import { gitHere, headCommit, loadConfig, makeCheckout, removeCheckout, resetCheckout } from './support/load-scratch';
+import { gitIn, headCommit, loadConfig, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
-import { execFileSync } from 'node:child_process';
 
 const config = loadConfig();
 const counted = process.env.MAWS_LOAD_COUNTS === '1';
 const measured = process.env.MAWS_LOAD_PERF === '1';
 const diag = process.env.MAWS_LOAD_DIAG === '1';
-const armMinutes = config.windows.reduce((sum, w) => sum + w.seconds, 0) / 60 + 8; // the windows and the load's setup
-test.describe.configure({ timeout: (diag ? 90 : armMinutes * (config.ab ? 3 : 1) + 10) * 60_000 });
+const armMinutes = config.windows.reduce((sum, w) => sum + w.seconds, 0) / 60 + 8; // the windows played and the load's setup
+const productMinutes = config.ab && config.headProduct !== null ? 20 : 0; // the pinned product's own build
+test.describe.configure({ timeout: (diag ? 90 : armMinutes * (config.ab ? 3 : 1) + productMinutes + 10) * 60_000 });
 
 test('the load scene: every arm proves its workload, then its numbers', async () => {
   test.skip(!counted && !measured, 'the load scene runs under pnpm e2e:load-counts (MAWS_LOAD_COUNTS=1) or a measured group (MAWS_LOAD_PERF=1)');
   if (config.ab && config.peerRoot === null) throw new Error('an A/B/A needs the peer build (MAWS_E2E_PEER_ROOT): run it through scripts/ci-gate.sh with --peer-exact <base>');
-  const refusal = config.ab ? productRefusal(config.headProduct ?? undefined, gitHere) : null;
-  if (refusal !== null) throw new Error(refusal);
 
   const out = join(test.info().project.outputDir, 'load');
   mkdirSync(out, { recursive: true });
@@ -50,17 +50,21 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
   const checkout = makeCheckout(root);
   const pages = await startLoadPages();
   const driver = headCommit();
-  const builds: { build: Arm['build']; root?: string; product: string }[] = config.ab
-    ? [
-        { build: 'base', root: config.peerRoot!, product: execFileSync('git', ['-C', config.peerRoot!, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() },
-        { build: 'head', product: config.headProduct ?? driver },
-        { build: 'base', root: config.peerRoot!, product: execFileSync('git', ['-C', config.peerRoot!, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() },
-      ]
-    : [{ build: 'head', product: config.headProduct ?? driver }];
+  // A pinned product (Landing 1's retrospective comparison, Design §1): the tested arm runs that commit's own build,
+  // apart from the driver, so the product is exactly the pinned one whatever the driver's own src/ holds.
+  const pinned = config.ab ? config.headProduct : null;
+  const productRoot = pinned === null ? null : join(root, 'product');
   const arms: Arm[] = [];
   const host: LoadSummary['host'] = [];
   const counts: Record<string, Record<string, number | null>>[] = [];
   try {
+    if (pinned !== null) {
+      const refusal = prepareProduct(pinned, productRoot!) ?? productRefusal(pinned, gitIn(productRoot!));
+      if (refusal !== null) throw new Error(refusal);
+    }
+    const base = () => ({ build: 'base' as const, root: config.peerRoot!, product: headCommit(config.peerRoot!) });
+    const head = { build: 'head' as const, ...(productRoot === null ? {} : { root: productRoot }), product: pinned ?? driver };
+    const builds: { build: Arm['build']; root?: string; product: string }[] = config.ab ? [base(), head, base()] : [head];
     for (const [order, b] of builds.entries()) {
       if (order > 0) resetCheckout(checkout);
       const result = await runArm({ config, order, build: b.build, product: b.product, driver, buildRoot: b.root, root, checkout, pages, out });
@@ -71,6 +75,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
   } finally {
     await pages.close();
     removeCheckout(checkout);
+    if (productRoot !== null) removeProduct(productRoot);
     rmSync(root, { recursive: true, force: true });
   }
 

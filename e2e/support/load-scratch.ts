@@ -5,12 +5,12 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LOAD_HEAD_PRODUCT, windowPlan, type LoadWindow, type ProbeLine, type StubCounts } from '../../test/support/load';
+import { LOAD_HEAD_PRODUCT, windowPlan, type PlannedWindow, type ProbeLine, type StubCounts } from '../../test/support/load';
 import { REPO_ROOT } from './launch';
 
 export interface LoadConfig {
   mode: 'counted' | 'measured' | 'diag';
-  windows: LoadWindow[];
+  windows: PlannedWindow[];
   sessions: number; // live sessions on the stub engine
   tabs: number; // of them, in tabs
   ab: boolean; // base, tested, base over the peer build
@@ -110,10 +110,49 @@ export function stubCounts(dir: string): Map<string, StubCounts[]> {
 /** The commit HEAD is, in full. */
 export const headCommit = (cwd: string = REPO_ROOT): string => execFileSync('git', ['-C', cwd, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 
-/** Runs git in this checkout, for productRefusal: the pinned commit fetched first when a shallow checkout lacks it. */
-export function gitHere(args: readonly string[]): { status: number | null; stderr: string } {
-  const pinned = args[2];
-  if (pinned && spawnSync('git', ['-C', REPO_ROOT, 'cat-file', '-e', `${pinned}^{commit}`]).status !== 0) spawnSync('git', ['-C', REPO_ROOT, 'fetch', '--quiet', '--depth=1', '--no-tags', 'origin', pinned], { stdio: 'ignore' });
-  const run = spawnSync('git', ['-C', REPO_ROOT, ...args], { encoding: 'utf8' });
-  return { status: run.status, stderr: run.stderr };
+/** Runs git in a checkout (the product's build), for productRefusal: the pinned commit fetched first when a shallow checkout lacks it. */
+export const gitIn =
+  (cwd: string) =>
+  (args: readonly string[]): { status: number | null; stderr: string } => {
+    const pinned = args[2];
+    if (pinned && spawnSync('git', ['-C', cwd, 'cat-file', '-e', `${pinned}^{commit}`]).status !== 0) spawnSync('git', ['-C', cwd, 'fetch', '--quiet', '--depth=1', '--no-tags', 'origin', pinned], { stdio: 'ignore' });
+    const run = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' });
+    return { status: run.status, stderr: run.stderr };
+  };
+
+/** The stub engines' counts files in `dir`, by process. */
+export function stubCountsByPid(dir: string): Map<number, StubCounts> {
+  return new Map([...stubCounts(dir).values()].flat().map((c) => [c.pid, c]));
 }
+
+/** The stub processes the starts file lists (one line per start but a `--version` probe): pid and start time, in ms. */
+export function stubStarts(file: string): { pid: number; at: number; sessionId: string | null }[] {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { pid: number; at: number; sessionId: string | null });
+}
+
+/** ps's reading of each pid still running: its elapsed time and command. */
+export function psOf(pids: readonly number[]): Map<number, { etime: string; command: string }> {
+  const out = new Map<number, { etime: string; command: string }>();
+  if (pids.length === 0) return out;
+  const { stdout } = spawnSync('ps', ['-ww', '-o', 'pid=,etime=,command=', '-p', pids.join(',')], { encoding: 'utf8' });
+  for (const line of stdout.split('\n')) {
+    const m = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+    if (m) out.set(Number(m[1]), { etime: m[2]!, command: m[3]! });
+  }
+  return out;
+}
+
+/**
+ * The pinned product's own build (Design §1, Landing 1's retrospective comparison): the tested arm runs the product commit
+ * exactly, apart from the driver whose scene drives it. Built as the gate builds a peer (.github/scripts/gate-peer.sh
+ * prepare, the harness variant), in a worktree at `dir`; answers why it is refused when the build is not that commit.
+ */
+export function prepareProduct(commit: string, dir: string): string | null {
+  execFileSync('bash', [join(REPO_ROOT, '.github', 'scripts', 'gate-peer.sh'), 'prepare', commit, dir, 'harness'], { cwd: REPO_ROOT, stdio: 'inherit' });
+  const head = execFileSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  return head === commit ? null : `the product build at ${dir} is ${head}, not the pinned product ${commit}`;
+}
+
+/** The product's worktree removed and its registration pruned. */
+export const removeProduct = removeCheckout;

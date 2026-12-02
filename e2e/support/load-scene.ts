@@ -14,7 +14,7 @@
 // The idle time is left at its default (15 minutes): in the measured scene the sessions that never stream are released
 // about 15 minutes after setup, which is Landing 1's behaviour and what its comparison is to show; the counted scene ends
 // before then. Copy and names here are the scene's own; nothing is read from a real profile.
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
@@ -28,19 +28,23 @@ import {
   armWindows,
   burstCheck,
   countReadings,
-  frameMixCheck,
   h0Unmatched,
   loadVoid,
+  probeCheck,
   probeDelta,
+  probeGaps,
   promptAskCheck,
   shownCheck,
+  stubRequestPlan,
   surfacesCheck,
   transcriptCheck,
   windowMetrics,
+  windowStreamCheck,
   type Arm,
-  type LoadWindow,
   type Metric,
+  type PlannedWindow,
   type SceneSessions,
+  type SentDirective,
   type StubCounts,
   type SurfaceFacts,
   type Validity,
@@ -56,7 +60,7 @@ import type { LoadPages } from './load-pages';
 import { LOAD_PAGES, PLACED_PAGE } from './load-pages';
 import { median, p95, pageReader, type PageReader } from './load-page';
 import { startSampler } from './load-sampler';
-import { probeLines, stubCounts, type LoadConfig } from './load-scratch';
+import { probeLines, psOf, stubCounts, stubCountsByPid, stubStarts, type LoadConfig } from './load-scratch';
 import { killScratchProcesses } from './processes';
 import { backToTabs, mainTabById, openSurface, sideColumn, surface } from './shell';
 import { sidebarRow } from './sidebar';
@@ -92,15 +96,21 @@ export interface Scene {
   sessions: SceneSession[];
   facts: SurfaceFacts;
   label: { window: string | null };
-  sampler: ReturnType<typeof startSampler>;
+  measured: boolean; // false in the counted scene, which takes no sampled reading (Design §1: counters only)
+  sampler: Sampler | null; // the outside readings, measured scenes only
   /** A `load:` directive to a session. */
   direct(session: SceneSession, text: string): Promise<void>;
-  /** Every live stub's counts rewritten (SIGUSR2), then read. */
+  /**
+   * Every stub's counts, by engine session id, each answering this request: a live stub (ps shows it, started when it
+   * said) is signalled and its acknowledgment awaited; one that exited is read as written at its exit. Throws when a stub
+   * is gone without its exit counts or does not answer: its last counts would be no reading of it.
+   */
   stubs(): Promise<Map<string, StubCounts[]>>;
   /** The scene's processes ended and its profile's daemons' sockets removed; a survivor is answered, not thrown. */
   close(): Promise<unknown>;
 }
 
+export type Sampler = ReturnType<typeof startSampler>;
 const shown = (s: Scene) => s.sessions.find((x) => x.role === 'shown')!;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
@@ -208,13 +218,15 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
   });
   const { page, app } = maws;
   const label = { window: null as string | null };
-  const sampler = startSampler({ app: () => app, root: dir, file: o.samples, arm: o.arm, current: () => label.window });
+  const measured = o.config.mode !== 'counted';
+  const sampler = measured ? startSampler({ app: () => app, root: dir, file: o.samples, arm: o.arm, current: () => label.window }) : null;
   const board = setInterval(() => putBoard(boardHome, Math.floor(Date.now() / 60_000)), 60_000); // the store's stamp moved every 60 s
-  const reader = await pageReader(page);
+  const reader = await pageReader(page, { sampled: measured });
+  let requests = 0;
 
   const close = async (): Promise<unknown> => {
     clearInterval(board);
-    sampler.stop();
+    sampler?.stop();
     await reader.detach();
     const lockAt = (path: string) => {
       try {
@@ -247,31 +259,38 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
     countsDir,
     startsFile,
     sessions: [],
-    facts: { expandedDirectories: 0, fileTabs: 0, reviewFiles: 0, sideThread: false, channelRows: 0, boardTasks: 0, browserTabs: 0, placedBrowserTabs: 0 },
+    facts: { expandedDirectories: 0, fileTabs: 0, reviewFiles: 0, sideThread: false, channelRows: 0, boardTasks: 0, browserTabs: 0, placedBrowserTabs: 0, placedIntended: false },
     label,
+    measured,
     sampler,
     direct: async (session, text) => {
       value(await invoke(page, 'session.send', { appSessionId: session.id, content: text }));
       session.directives += 1;
     },
     stubs: async () => {
-      const before = new Map(readdirSync(countsDir).map((name) => [name, statSync(join(countsDir, name)).mtimeMs]));
-      const pids = new Set(readFileSync(startsFile, 'utf8').split('\n').filter(Boolean).map((line) => (JSON.parse(line) as { pid: number }).pid));
-      const live = [...pids].filter((pid) => {
+      const token = `r-${(requests += 1)}`;
+      writeFileSync(join(countsDir, 'request.next'), token);
+      renameSync(join(countsDir, 'request.next'), join(countsDir, 'request'));
+      const starts = stubStarts(startsFile);
+      const written = stubCountsByPid(countsDir);
+      const ps = psOf(starts.map((x) => x.pid));
+      const plan = stubRequestPlan(starts, (pid) => ps.get(pid) ?? null, (pid) => written.get(pid)?.exited === true, Date.now());
+      if (plan.missing.length > 0) throw new Error(`stub processes ${plan.missing.join(', ')} are gone without their exit counts, or their pids are another process's`);
+      for (const pid of plan.ask) {
         try {
           process.kill(pid, 'SIGUSR2');
-          return true;
         } catch {
-          return false; // exited: its counts were written at its exit
+          // exited since ps read it: its exit writes its counts, which the wait below accepts
         }
-      });
-      const deadline = Date.now() + 3 * SEC;
-      while (Date.now() < deadline) {
-        const moved = readdirSync(countsDir).filter((name) => statSync(join(countsDir, name)).mtimeMs !== before.get(name)).length;
-        if (moved >= live.length) break;
+      }
+      const deadline = Date.now() + 10 * SEC;
+      for (;;) {
+        const now = stubCountsByPid(countsDir);
+        const waiting = plan.ask.filter((pid) => !(now.get(pid)?.ack === token || now.get(pid)?.exited === true));
+        if (waiting.length === 0) return stubCounts(countsDir);
+        if (Date.now() > deadline) throw new Error(`stub processes ${waiting.join(', ')} did not answer counts request ${token}`);
         await sleep(100);
       }
-      return stubCounts(countsDir);
     },
     close,
   };
@@ -424,12 +443,23 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
     }, { timeout: 60 * SEC, message: 'the six pages loaded' })
     .toBe(true);
   const listed = value(await invoke(page, 'browser.tabs.list', { appSessionId: host }));
-  scene.facts.browserTabs = listed.tabs.filter((t) => t.url.startsWith(o.pages.origin) && !t.suspended).length;
-  const placedId = listed.selected[host];
-  scene.facts.placedBrowserTabs = (await scene.app.evaluate((_electron, tabId) => {
-    const browser = (globalThis as { __maws_browser?: { tab(id: string): { placed?: boolean } | null } }).__maws_browser;
-    return tabId !== null && tabId !== undefined && browser?.tab(tabId)?.placed === true ? 1 : 0;
-  }, placedId ?? null)) as number;
+  const ours = listed.tabs.filter((t) => t.url.startsWith(o.pages.origin));
+  scene.facts.browserTabs = ours.filter((t) => !t.suspended).length;
+  const intended = ours.find((t) => t.url === o.pages.url(PLACED_PAGE))?.tabId ?? null;
+  // placed, as main holds it (src/main/browser/inspect.ts): the view visible, attached to its window and owned by a pane;
+  // of the six, exactly the one the scene placed
+  const placedNow = () =>
+    scene.app.evaluate((_electron, ids) => {
+      const browser = (globalThis as { __maws_browser?: { tab(id: string): { visible: boolean; attached: boolean; owner: unknown } | null } }).__maws_browser;
+      return ids.filter((id: string) => {
+        const t = browser?.tab(id);
+        return t !== null && t !== undefined && t.visible && t.attached && t.owner !== null;
+      });
+    }, ours.map((t) => t.tabId));
+  await expect.poll(placedNow, { timeout: 30 * SEC, message: 'one browser tab placed' }).toHaveLength(1);
+  const placed = await placedNow();
+  scene.facts.placedBrowserTabs = placed.length;
+  scene.facts.placedIntended = placed.length === 1 && placed[0] === intended;
   await page.mouse.move(700, 20);
 }
 
@@ -448,26 +478,44 @@ export const engineIdOf = async (page: Page, id: AppSessionId): Promise<string> 
 
 interface WindowRun {
   name: string;
-  from: number;
-  to: number;
-  heapMiB: number;
-  longTasks: { count: number; ms: number };
+  record: boolean; // false: played only to age the scene for a repeat's later windows
+  from: number; // the clock's start: the window's own state set and, in a stream window, every directive observed started
+  to: number; // the clock's end
+  heapMiB: number | null; // sampled readings: the measured scene's only
+  longTasks: { count: number; ms: number } | null;
   frames: number[];
   switches: number[];
   renderer: Record<string, number> | null; // the page probe's counts over the window
+  idle: string[]; // the sessions idle throughout it
+  streams: { id: string; sent: SentDirective[]; before: StubCounts[]; after: StubCounts[] }[]; // each streamer's counts at the edges
+}
+
+interface WindowHooks {
+  shownReadings: { at: number; shown: string[] }[];
+  switchSpans: { from: number; to: number }[];
+  streamFrom: { at: number | null };
+  transcriptBefore: Map<string, number>;
+  burst: { painted: boolean; written: boolean } | null;
 }
 
 const STREAM_WINDOWS = new Set(['stream', 'stream.burst', 'stream.board', 'stream.window-hidden']);
 
-/** Plays `windows` on a built scene: their actions, and every edge's readings. */
-export async function playWindows(scene: Scene, windows: readonly LoadWindow[], hooks: { shownReadings: { at: number; shown: string[] }[]; switchSpans: { from: number; to: number }[]; streamFrom: { at: number | null }; transcriptBefore: Map<string, number>; painted: { value: boolean | null } }): Promise<WindowRun[]> {
+const directivesOf = (counts: Map<string, StubCounts[]>, s: SceneSession) => (counts.get(engineIds.get(s.id)!) ?? []).flatMap((c) => c.directives);
+
+/**
+ * Plays `windows` on a built scene. Each window's own state is set before its clock starts; in a stream window each of
+ * the three streamers is sent a directive the window's length (the shown session the window's profile, the two unshown
+ * `realistic`), and the clock starts once the stubs say all three have started, so no window inherits a turn queued
+ * behind another. At the clock's end the edge is read, then each directive's close is awaited (a round under way
+ * finishes, then the result) and the stubs' counts read again, so the window's frames are checked against what was sent.
+ */
+export async function playWindows(scene: Scene, windows: readonly PlannedWindow[], hooks: WindowHooks): Promise<WindowRun[]> {
   const { page, app } = scene;
   const runs: WindowRun[] = [];
   const s = (role: SceneSession['role']) => scene.sessions.find((x) => x.role === role)!;
   const win = await app.browserWindow(page);
-  const span = (from: string) => windows.filter((w) => STREAM_WINDOWS.has(w.name) && windows.indexOf(w) >= windows.findIndex((x) => x.name === from)).reduce((sum, w) => sum + w.seconds, 0);
   let counters = await scene.reader.counters();
-  await scene.reader.longTasks();
+  if (scene.measured) await scene.reader.longTasks();
 
   // which session is drawn now: the active tab's while the document is visible
   const sessionOfTab = new Map(scene.sessions.map((x) => [`session:${x.address}`, x.id as string]));
@@ -481,34 +529,21 @@ export async function playWindows(scene: Scene, windows: readonly LoadWindow[], 
         await sleep(SEC - (Date.now() - at));
       }
     })();
+  // a tab switch: timed click to paint in the measured scene, a plain click in the counted one
+  const switchTo = async (target: SceneSession): Promise<number | null> => {
+    const tab = mainTabById(page, `session:${target.address}`);
+    const done = `[data-region="main"] [data-composer="${target.address}"]`;
+    if (scene.measured) return scene.reader.clickToPaint(tab, done);
+    await tab.click();
+    await expect(page.locator(done)).toBeVisible({ timeout: 10 * SEC });
+    return null;
+  };
 
   for (const w of windows) {
-    scene.label.window = w.name;
-    await scene.sampler.now();
-    const from = Date.now();
-    const end = from + w.seconds * SEC;
-    const frames: number[] = [];
-    const switches: number[] = [];
+    scene.label.window = w.record ? w.name : null;
+    // the window's own state, before its clock
     if (w.name === 'floor') await hidePanels(page);
     if (w.name === 'idle.panel-hidden') await sideColumn(page).getByRole('button', { name: 'Hide side column', exact: true }).click();
-    if (STREAM_WINDOWS.has(w.name) && hooks.streamFrom.at === null) {
-      // the streams start with the first stream window: the shown session plays each window's profile in turn, the two
-      // unshown ones `realistic` across them all
-      hooks.streamFrom.at = from;
-      for (const x of [s('shown'), s('background'), s('untabbed')]) hooks.transcriptBefore.set(x.id, transcriptBytes(scene, x));
-      const rest = span(w.name);
-      for (const x of [s('background'), s('untabbed')]) await scene.direct(x, `load:realistic:${rest}`);
-      const lead = windows.slice(windows.indexOf(w)).filter((x) => STREAM_WINDOWS.has(x.name));
-      let pending = 0;
-      for (const x of lead) {
-        if (x.name === 'stream.burst') {
-          if (pending > 0) await scene.direct(s('shown'), `load:realistic:${pending}`);
-          await scene.direct(s('shown'), `load:burst:${x.seconds}`);
-          pending = 0;
-        } else pending += x.seconds;
-      }
-      if (pending > 0) await scene.direct(s('shown'), `load:realistic:${pending}`);
-    }
     if (w.name === 'stream.board') {
       await page.locator('[data-region="sidebar"] [data-tasks-row]').click();
       await expect(page.locator('[data-region="page"][data-destination="taskBoard"] [data-task-list]')).toBeVisible({ timeout: 30 * SEC });
@@ -517,34 +552,89 @@ export async function playWindows(scene: Scene, windows: readonly LoadWindow[], 
       await win.evaluate((bw) => bw.hide());
       await expect.poll(() => win.evaluate((bw) => bw.isVisible())).toBe(false);
     }
-    const watching = STREAM_WINDOWS.has(w.name) ? watchShown(end) : Promise.resolve();
+
+    const streamers = STREAM_WINDOWS.has(w.name) ? [{ x: s('shown'), profile: w.name === 'stream.burst' ? 'burst' : 'realistic' }, { x: s('background'), profile: 'realistic' }, { x: s('untabbed'), profile: 'realistic' }] : [];
+    const before = await scene.stubs();
+    let from = Date.now();
+    if (streamers.length > 0) {
+      if (hooks.transcriptBefore.size === 0) for (const { x } of streamers) hooks.transcriptBefore.set(x.id, transcriptBytes(scene, x));
+      for (const { x, profile } of streamers) await scene.direct(x, `load:${profile}:${w.seconds}`);
+      const startedBy = Date.now() + 30 * SEC;
+      const started = (now: Map<string, StubCounts[]>) => streamers.map(({ x }) => directivesOf(now, x).filter((d) => !directivesOf(before, x).some((b) => b.startedAt === d.startedAt)).at(0)?.startedAt ?? null);
+      for (;;) {
+        const at = started(await scene.stubs());
+        if (at.every((t) => t !== null)) {
+          from = Math.max(...(at as number[]));
+          break;
+        }
+        if (Date.now() > startedBy) throw new Error(`the ${w.name} window's directives did not start: ${streamers.filter((_, i) => at[i] === null).map(({ x }) => x.role).join(', ')}`);
+        await sleep(250);
+      }
+      hooks.streamFrom.at ??= from;
+    }
+    await scene.sampler?.now();
+    const end = from + w.seconds * SEC;
+    const frames: number[] = [];
+    const switches: number[] = [];
+    const watching = streamers.length > 0 ? watchShown(end) : Promise.resolve();
     if (w.name === 'stream') {
-      // 10 s of frames, then a switch to the idle tab and back every 60 s
-      await sleep(15 * SEC);
-      frames.push(...(await scene.reader.frames(10 * SEC)));
+      // 10 s of frames (measured), then a switch to the idle tab and back every 60 s
+      if (scene.measured) {
+        await sleep(15 * SEC);
+        frames.push(...(await scene.reader.frames(10 * SEC)));
+      }
       const idleTab = scene.sessions.find((x) => x.tab && x.role === 'idle') ?? scene.sessions.find((x) => x.tab && x.role === 'resumed')!;
       for (let at = from + 30 * SEC; at + 10 * SEC < end; at += 60 * SEC) {
         await sleep(at - Date.now());
         const started = Date.now();
-        switches.push(await scene.reader.clickToPaint(mainTabById(page, `session:${idleTab.address}`), `[data-region="main"] [data-composer="${idleTab.address}"]`));
-        switches.push(await scene.reader.clickToPaint(mainTabById(page, `session:${shown(scene).address}`), `[data-region="main"] [data-composer="${shown(scene).address}"]`));
+        for (const target of [idleTab, s('shown')]) {
+          const ms = await switchTo(target);
+          if (ms !== null) switches.push(ms);
+        }
         hooks.switchSpans.push({ from: started - 200, to: Date.now() + 200 });
         await page.mouse.move(700, 20);
       }
     }
-    if (w.name === 'stream.burst') frames.push(...(await scene.reader.frames(Math.max(1, w.seconds - 3) * SEC)));
+    if (w.name === 'stream.burst' && scene.measured) frames.push(...(await scene.reader.frames(Math.max(1, w.seconds - 3) * SEC)));
     await sleep(end - Date.now());
     await watching;
-    if (w.name === 'stream.burst') hooks.painted.value = await page.locator('[data-region="main"]').evaluate((main, line) => (main.textContent ?? '').includes(line), BURST_FENCE_LAST_LINE);
     const to = Date.now();
-    // the edge: the window's last sample, the page's counts and long tasks, a forced GC and the heap after it
-    await scene.sampler.now();
+    // the edge: the window's last sample and the page's counts; measured, its long tasks and the heap after a forced GC
+    await scene.sampler?.now();
     const now = await scene.reader.counters();
     const renderer = now === null ? null : Object.fromEntries(Object.entries(now).map(([k, n]) => [k, n - (counters?.[k] ?? 0)]));
     counters = now;
-    const longTasks = await scene.reader.longTasks();
-    const heapMiB = await scene.reader.heapAfterGc();
-    runs.push({ name: w.name, from, to, heapMiB, longTasks, frames, switches, renderer });
+    const longTasks = scene.measured ? await scene.reader.longTasks() : null;
+    const heapMiB = scene.measured ? await scene.reader.heapAfterGc() : null;
+
+    // each directive's close, then the stubs' counts at this edge
+    let after = await scene.stubs();
+    if (streamers.length > 0) {
+      const closedBy = Date.now() + 60 * SEC;
+      const open = (counts: Map<string, StubCounts[]>) => streamers.some(({ x }) => directivesOf(counts, x).some((d) => d.endedAt === null));
+      while (open(after) && Date.now() < closedBy) {
+        await sleep(500);
+        after = await scene.stubs();
+      }
+    }
+    if (w.name === 'stream.burst') hooks.burst = await burstSeen(scene, s('shown'));
+    const streaming = new Set(streamers.map(({ x }) => x.id as string));
+    runs.push({
+      name: w.name,
+      record: w.record,
+      from,
+      to,
+      heapMiB,
+      longTasks,
+      frames,
+      switches,
+      renderer,
+      idle: scene.sessions.map((x) => x.id as string).filter((id) => !streaming.has(id)),
+      streams: streamers.map(({ x, profile }) => {
+        const engine = engineIds.get(x.id)!;
+        return { id: x.id, sent: [{ profile, seconds: w.seconds }], before: before.get(engine) ?? [], after: after.get(engine) ?? [] };
+      }),
+    });
     // undo what the window did
     if (w.name === 'idle.panel-hidden') await openSurface(page, 'Browser');
     if (w.name === 'stream.board') await backToTabs(page);
@@ -555,6 +645,46 @@ export async function playWindows(scene: Scene, windows: readonly LoadWindow[], 
   }
   scene.label.window = null;
   return runs;
+}
+
+/**
+ * The burst's last line where the person would see it and where the engine wrote it: in the shown session's own
+ * transcript view (the scroller beside its composer, within 5 s of the burst's close, which follows its last delta) and
+ * in its transcript file's tail.
+ */
+async function burstSeen(scene: Scene, s: SceneSession): Promise<{ painted: boolean; written: boolean }> {
+  const inView = () =>
+    scene.page.evaluate(
+      ([address, line]) => {
+        const composer = document.querySelector(`[data-region="main"] [data-composer="${address}"]`);
+        for (let el = composer?.parentElement ?? null; el; el = el.parentElement) {
+          const scroller = el.querySelector('[data-transcript-scroller]');
+          if (scroller) return (scroller.textContent ?? '').includes(line);
+        }
+        return false;
+      },
+      [s.address, BURST_FENCE_LAST_LINE] as const,
+    );
+  const by = Date.now() + 5 * SEC;
+  let painted = await inView();
+  while (!painted && Date.now() < by) {
+    await sleep(250);
+    painted = await inView();
+  }
+  const path = transcriptPathOf(scene, s);
+  let written = false;
+  if (path !== null && existsSync(path)) {
+    const size = statSync(path).size;
+    const fd = openSync(path, 'r');
+    try {
+      const tail = Buffer.alloc(Math.min(size, 4 * 1_048_576));
+      readSync(fd, tail, 0, tail.length, size - tail.length);
+      written = tail.toString('utf8').includes(BURST_FENCE_LAST_LINE);
+    } finally {
+      closeSync(fd);
+    }
+  }
+  return { painted, written };
 }
 
 async function hidePanels(page: Page): Promise<void> {
@@ -613,57 +743,61 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
   let leftover: unknown;
   let result: ArmResult;
   try {
-    const hooks = { shownReadings: [] as { at: number; shown: string[] }[], switchSpans: [] as { from: number; to: number }[], streamFrom: { at: null as number | null }, transcriptBefore: new Map<string, number>(), painted: { value: null as boolean | null } };
+    const hooks: WindowHooks = { shownReadings: [], switchSpans: [], streamFrom: { at: null }, transcriptBefore: new Map(), burst: null };
     const started = Date.now();
-    const floor = o.config.windows.filter((w) => w.name === 'floor');
-    const runs = await playWindows(scene, floor, hooks);
+    const runs = await playWindows(scene, o.config.windows.filter((w) => w.name === 'floor'), hooks);
     await buildLoad(scene, o);
     for (const s of scene.sessions) engineIds.set(s.id, await engineIdOf(scene.page, s.id));
     runs.push(...(await playWindows(scene, o.config.windows.filter((w) => w.name !== 'floor'), hooks)));
 
-    // the streams are over: each streaming directive's closing written (a round under way finishes, then the result),
-    // a probe period and a margin, then the stubs' last counts and the host's last line
-    const closing = Date.now() + 30 * SEC;
-    const ended = (all: Map<string, StubCounts[]>) => scene.sessions.every((x) => (all.get(engineIds.get(x.id)!) ?? []).flatMap((c) => c.directives).every((d) => d.endedAt !== null));
-    while (Date.now() < closing && !ended(await scene.stubs())) await sleep(SEC);
+    // the prompt asks drained (each answered), a probe period past the streams' last frame, then the stubs' last counts
+    // and the host's last line
+    const countsOf = (all: Map<string, StubCounts[]>, x: SceneSession) => all.get(engineIds.get(x.id)!) ?? [];
+    const drained = (all: Map<string, StubCounts[]>) => scene.sessions.every((x) => countsOf(all, x).reduce((n, c) => n + c.prompts.asked - c.prompts.answered, 0) === 0);
+    const drainBy = Date.now() + 15 * SEC;
+    while (!drained(await scene.stubs()) && Date.now() < drainBy) await sleep(500);
     await sleep(probeMs * 2 + 2 * SEC);
     const counts = await scene.stubs();
     const lines = probeLines(scene.probeDir);
-    const probe = lines.length > 0;
+    const probe = o.build === 'head' || lines.length > 0; // the tested build has the probe; a base before it has none
     const streaming = ['shown', 'background', 'untabbed'].map((role) => scene.sessions.find((x) => x.role === role)!);
     const sessions: SceneSessions = { shown: streaming[0]!.id, unshown: [streaming[1]!.id, streaming[2]!.id], streaming: streaming.map((x) => x.id), live: scene.sessions.map((x) => x.id) };
 
-    // validity: what the outside can see on any build
+    // validity: what the outside can see on any build, and on a build with the probe, the probe's own sources
     const profiles = readProfiles(join(TEST_FIXTURE_DIR, PROFILE_FIXTURE));
     const expected = (d: StubCounts['directives'][number]) => expectedFrames(profiles, d.profile, d.endedAt === null ? d.playedSeconds : d.seconds, { complete: d.endedAt !== null });
-    const starts = new Map(readFileSync(scene.startsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { pid: number; at: number }).map((x) => [x.pid, x.at]));
-    const liveSeconds = (list: readonly StubCounts[]) => list.reduce((sum, c) => sum + Math.max(0, (c.at - (starts.get(c.pid) ?? c.at)) / SEC), 0);
+    const starts = new Map(stubStarts(scene.startsFile).map((x) => [x.pid, x.at]));
+    const liveSeconds = (list: readonly StubCounts[]): number | null => (list.some((c) => !starts.has(c.pid)) ? null : Math.round(list.reduce((sum, c) => sum + Math.max(0, c.at - starts.get(c.pid)!) / SEC, 0)));
     const validity: Validity[] = [surfacesCheck(scene.facts)];
+    for (const run of runs.filter((r) => r.streams.length > 0)) validity.push({ ...windowStreamCheck(run.name, run.streams, expected), check: `streams in ${run.name}` });
     if (hooks.streamFrom.at !== null) {
-      validity.push(frameMixCheck(streaming.map((x) => ({ id: x.id, counts: counts.get(engineIds.get(x.id)!) ?? [], given: x.directives })), expected));
       const indexedAt = Date.now() + 15 * SEC;
       const facts = () => streaming.map((x) => ({ id: x.id, before: hooks.transcriptBefore.get(x.id) ?? 0, after: transcriptBytes(scene, x), indexed: indexedBytes(scene, x) }));
       while (Date.now() < indexedAt && facts().some((f) => f.indexed === null || f.indexed < f.after)) await sleep(500);
       validity.push(transcriptCheck(facts()));
       const stream = runs.find((r) => r.name === 'stream');
       if (stream) validity.push(shownCheck(hooks.shownReadings, { shown: sessions.shown, unshown: sessions.unshown, from: stream.from, to: stream.to, switches: hooks.switchSpans }));
-      if (runs.some((r) => r.name === 'stream.burst')) validity.push(burstCheck(hooks.painted.value === true));
+      if (runs.some((r) => r.name === 'stream.burst')) validity.push(burstCheck(hooks.burst ?? { painted: false, written: false }));
     }
-    validity.push(promptAskCheck(scene.sessions.map((x) => ({ id: x.id, counts: counts.get(engineIds.get(x.id)!) ?? [], liveSeconds: Math.round(liveSeconds(counts.get(engineIds.get(x.id)!) ?? [])) }))));
+    validity.push(promptAskCheck(scene.sessions.map((x) => ({ id: x.id, counts: countsOf(counts, x), liveSeconds: liveSeconds(countsOf(counts, x)) }))));
+    const recorded = runs.filter((r) => r.record);
+    if (probe) validity.push(probeCheck(recorded.map((r) => ({ name: r.name, gaps: probeGaps(lines, r.from, r.to) })), recorded.every((r) => r.renderer !== null)));
 
     // the numbers, window by window
     const readings: Record<string, Record<string, number | null>> = {};
     const windows: Record<string, { metrics: Record<string, Metric>; load: string | null }> = {};
-    for (const run of runs) {
-      const metrics: Record<string, Metric> = { ...windowMetrics(scene.sampler.samples.filter((x) => x.window === run.name || (x.at >= run.from && x.at <= run.to))) };
-      metrics['heap.renderer'] = { value: Math.round(run.heapMiB * 100) / 100, unit: 'MiB' };
-      metrics['longtasks.count'] = { value: run.longTasks.count, unit: 'count' };
-      metrics['longtasks.ms'] = { value: Math.round(run.longTasks.ms), unit: 'ms' };
+    for (const run of recorded) {
+      const metrics: Record<string, Metric> = scene.sampler ? { ...windowMetrics(scene.sampler.samples.filter((x) => x.window === run.name || (x.at >= run.from && x.at <= run.to))) } : {};
+      if (run.heapMiB !== null) metrics['heap.renderer'] = { value: Math.round(run.heapMiB * 100) / 100, unit: 'MiB' };
+      if (run.longTasks !== null) {
+        metrics['longtasks.count'] = { value: run.longTasks.count, unit: 'count' };
+        metrics['longtasks.ms'] = { value: Math.round(run.longTasks.ms), unit: 'ms' };
+      }
       if (run.frames.length > 0) metrics['frame.p95'] = { value: p95(run.frames), unit: 'ms' };
       if (run.switches.length > 0) metrics['switch.median'] = { value: median(run.switches), unit: 'ms' };
       if (probe) {
         const delta = probeDelta(lines, run.from, run.to);
-        const counted = countReadings({ counters: delta.counters, renderer: run.renderer ?? {}, seconds: delta.seconds || (run.to - run.from) / SEC, sessions, roots: 1 });
+        const counted = countReadings({ counters: delta.counters, bytes: delta.bytes, renderer: run.renderer, seconds: delta.seconds || (run.to - run.from) / SEC, sessions, idle: run.idle, gaps: probeGaps(lines, run.from, run.to), roots: 1 });
         Object.assign(metrics, counted.metrics);
         readings[run.name] = counted.readings;
         for (const role of new Set(lines.map((l) => l.role))) {
@@ -673,19 +807,19 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
           metrics[`loop.p99.${role}`] = { value: Math.max(...own.map((l) => l.loop.p99)), unit: 'ms' };
         }
       }
-      windows[run.name] = { metrics, load: loadVoid(scene.sampler.host, run.from, run.to) };
+      windows[run.name] = { metrics, load: scene.sampler ? loadVoid(scene.sampler.host, run.from, run.to) : null };
     }
-    if (probe && hooks.streamFrom.at !== null) {
-      // H0 over the run: the host's stream rows by session at its last line, against what each stub wrote
+    if (probe && hooks.streamFrom.at !== null && readings.stream) {
+      // H0 over the run, the host drained: its stream rows by session at its last line, against what each stub wrote
       const received: Record<string, number> = {};
       const end = probeDelta(lines, started - 1, Date.now());
       for (const x of streaming) received[x.id] = end.counters[`engine-host:frames.in.stream_event#${x.id}`] ?? 0;
       const written: Record<string, number> = {};
-      for (const x of streaming) written[x.id] = (counts.get(engineIds.get(x.id)!) ?? []).reduce((sum, c) => sum + Object.entries(c.frames).filter(([kind]) => kind.startsWith('stream_event:')).reduce((t, [, n]) => t + n, 0), 0);
-      readings.stream = { ...readings.stream, 'h0.unmatched': h0Unmatched(received, written, sessions.streaming) };
+      for (const x of streaming) written[x.id] = countsOf(counts, x).reduce((sum, c) => sum + Object.entries(c.frames).filter(([kind]) => kind.startsWith('stream_event:')).reduce((t, [, n]) => t + n, 0), 0);
+      readings.stream = { ...readings.stream, 'h0.unmatched': probeGaps(lines, started - 1, Date.now(), ['engine-host']).length > 0 ? null : h0Unmatched(received, written, sessions.streaming) };
     }
     const arm: Arm = { build: o.build, product: o.product, driver: o.driver, order: o.order, probe, validity, windows: armWindows(windows, validity) };
-    result = { arm, host: scene.sampler.host, readings };
+    result = { arm, host: scene.sampler?.host ?? [], readings };
   } finally {
     leftover = await scene.close();
   }

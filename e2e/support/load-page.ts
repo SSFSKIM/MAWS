@@ -2,7 +2,9 @@
 // Design §1): a forced GC and the heap after it at every window's edge (the DevTools protocol, so a build without the
 // probe is read the same way), the page's own probe counters (M0's `window.__maws_loadProbe`, read in the page's world,
 // absent on a base build), long tasks throughout, frame intervals only while asked (the frame loop's own cost would spoil
-// an idle window), and a tab switch's click to paint.
+// an idle window), and a tab switch's click to paint. The counted scene reads the page's counters alone (Design §1: it
+// "reads counters only"), so a reader made with `sampled: false` enables no heap profiler and observes no long tasks, and
+// its sampled reads refuse.
 import type { CDPSession, Locator, Page } from '@playwright/test';
 import type { Counters } from '@shared/perf/counters';
 
@@ -20,7 +22,19 @@ export interface PageReader {
   detach(): Promise<void>;
 }
 
-export async function pageReader(page: Page): Promise<PageReader> {
+export async function pageReader(page: Page, o: { sampled: boolean }): Promise<PageReader> {
+  const counters = async () =>
+    page.evaluate(() => {
+      const probe = (window as unknown as { __maws_loadProbe?: { read(): { counters: Counters } } }).__maws_loadProbe;
+      if (!probe) return null;
+      return Object.fromEntries(Object.entries(probe.read().counters).map(([name, { n }]) => [name, n]));
+    });
+  if (!o.sampled) {
+    const refuse = async (): Promise<never> => {
+      throw new Error('the counted scene takes no sampled reading');
+    };
+    return { heapAfterGc: refuse, counters, longTasks: refuse, frames: refuse, clickToPaint: refuse, detach: async () => {} };
+  }
   const cdp: CDPSession = await page.context().newCDPSession(page);
   await cdp.send('HeapProfiler.enable');
   await page.evaluate(() => {
@@ -42,13 +56,7 @@ export async function pageReader(page: Page): Promise<PageReader> {
       const { usedSize } = (await cdp.send('Runtime.getHeapUsage')) as { usedSize: number };
       return usedSize / 1_048_576;
     },
-    async counters() {
-      return page.evaluate(() => {
-        const probe = (window as unknown as { __maws_loadProbe?: { read(): { counters: Counters } } }).__maws_loadProbe;
-        if (!probe) return null;
-        return Object.fromEntries(Object.entries(probe.read().counters).map(([name, { n }]) => [name, n]));
-      });
-    },
+    counters,
     async longTasks() {
       const now = await page.evaluate(() => ({ ...(window as unknown as { __loadLongTasks: { count: number; ms: number } }).__loadLongTasks }));
       const moved = { count: now.count - seen.count, ms: now.ms - seen.ms };
