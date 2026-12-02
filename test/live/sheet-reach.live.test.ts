@@ -249,7 +249,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
           expect(accepted, 'one login, by the scratch key').toBe(1);
           return { sshConnection: '127.0.0.1 <port> 127.0.0.1 <hop port>', stdinTty: seen.stdin_tty, sshTty: (seen.ssh_tty ?? '').replace(/[0-9]+$/, '<n>'), logins: accepted };
         } catch (error) {
-          throw new Error(`the rig's sshd cannot give a terminal here: ${R14_FALLBACK}. ${String(error)}`);
+          throw new Error(`the rig's sshd cannot give a terminal here: ${R14_FALLBACK}. ${String(error)}`, { cause: error });
         }
       });
 
@@ -416,21 +416,25 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('reach, and a session under SSH, 
         expect(unrelayed.choice).toBe("sheet: today: no alive remote surface names this session's project");
         guard('step 5’s ask');
         await terminals.say('unrelayed', ASK_TODAY);
-        // the dialog up: the engine's raise in the debug file, its two options drawn as options, and its call pending
+        // the dialog up: the engine's raise in the debug file and its two options drawn as options (the engine writes the
+        // call to the transcript only with its result, so the pane's own question names the call)
         const up = await until('today’s dialog in the pane', TURN_MS, () => {
           const pane = terminals.pane('unrelayed');
-          const pending = askCalls(rowsOf(unrelayed.sid)).filter((c) => c.result === null);
-          return readFileSync(debugOf('unrelayed'), 'utf8').includes(TODAY_RAISED) && OPTION_RED.test(pane) && OPTION_BLUE.test(pane) && pending.length === 1 ? { pane, call: pending[0]! } : null;
+          return readFileSync(debugOf('unrelayed'), 'utf8').includes(TODAY_RAISED) && OPTION_RED.test(pane) && OPTION_BLUE.test(pane) ? pane : null;
         }, () => terminals.pane('unrelayed'));
-        const drawn = up.pane.split('\n').filter((l) => OPTION_RED.test(l) || OPTION_BLUE.test(l)).map((l) => l.trim());
+        const drawn = up.split('\n').filter((l) => OPTION_RED.test(l) || OPTION_BLUE.test(l)).map((l) => l.trim());
+        const asking = (c: ReturnType<typeof askCalls>[number]) =>
+          (Array.isArray(c.input.questions) ? (c.input.questions as { question?: unknown }[]) : []).some((q) => typeof q.question === 'string' && q.question.trim() !== '' && up.includes(q.question.trim()));
+        expect(askCalls(rowsOf(unrelayed.sid)).filter((c) => asking(c) && c.result !== null), 'the dialog’s call not answered before the Escape').toEqual([]);
         terminals.keys('unrelayed', 'Escape');
-        // the same call's result, and it is the cancellation
-        const answered = await until('the dialog’s call answered', 120_000, () => askCalls(rowsOf(unrelayed.sid)).find((c) => c.id === up.call.id && c.result !== null) ?? null, () => terminals.pane('unrelayed'));
+        // the call whose question the dialog drew, answered once, and that answer the cancellation
+        const answered = await until('the dialog’s call answered', 120_000, () => askCalls(rowsOf(unrelayed.sid)).find((c) => asking(c) && c.result !== null) ?? null, () => terminals.pane('unrelayed'));
+        expect(askCalls(rowsOf(unrelayed.sid)).filter(asking), 'one call drew the dialog').toHaveLength(1);
         expect(answered.result, 'the call cancelled by the Escape').toMatch(CANCELLED);
         await idle(scratch, unrelayed.sid);
         expect(hasRecord(scratch, unrelayed.sid), 'no sheet record').toBe(false);
         await closePane('unrelayed', unrelayed.pid);
-        return { choice: unrelayed.choice, dialog: drawn, tool: answered.name, input: Object.keys(answered.input), result: answered.result?.slice(0, 200) };
+        return { choice: unrelayed.choice, dialog: drawn, tool: answered.name, question: (answered.input.questions as { question: string }[])[0]?.question ?? null, result: answered.result?.slice(0, 200) };
       }, { model: true });
 
       // ---- 6. private: started at the Mac with the setting off, made private by sminos, resumed through the hop ----------
