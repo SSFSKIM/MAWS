@@ -18,7 +18,8 @@ import { liveMarkedRowIds, mirrorRows } from '../../../owner/view/mirror';
 import { itemFor, type RequestEvent } from '../../../request-card/test-requests';
 import { useAttention } from '../../../stores/attention';
 import { createTranscriptStore } from '../../../stores/transcript';
-import { turnDerivations } from '../../model/derive';
+import { queueOnly, turnDerivations } from '../../model/derive';
+import { matchesIn } from '../../model/find';
 import { rowId, turnId } from '../../model/keys';
 import type { Row, RowId } from '../../model/rows';
 import { api, BASH_RESULT, builder, request, tool, uuid, type Builder } from '../../model/test-events';
@@ -117,6 +118,7 @@ interface Options {
   frame?: () => Promise<void>;
   drawn?: (store: ReturnType<typeof createTranscriptStore>) => readonly Row[];
   reveal?: (range: Range, open: (disclosure: string) => void, stale: () => boolean, resolve: () => Range | null) => void | Promise<void>;
+  queueOnly?: (row: Row) => boolean;
 }
 
 async function harness(events: SessionEvent[], options: Options = {}) {
@@ -166,6 +168,7 @@ async function harness(events: SessionEvent[], options: Options = {}) {
     drawn: () => options.drawn?.(store) ?? store.getState().entries[KEY].rows,
     mounted: (row) => elements.get(row) ?? null,
     pages: () => options.pages ?? null,
+    queueOnly: options.queueOnly ?? (() => false),
     clock: options.clock ?? { now: () => 0, yield: () => Promise.resolve() },
     frame: options.frame ?? (() => Promise.resolve()),
     reveal: async (resolve, openClip, stale) => {
@@ -362,6 +365,50 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
   });
 });
 
+describe('what is not the transcript’s, and what is very large (the panel’s sweep#3 and scalpel-4#1)', () => {
+  it('a prompt the composer’s stack draws while it is unread is not counted, and is once it runs', async () => {
+    const b = builder();
+    answered(b, 'u1', 'The gauge reads north.', 'm1');
+    b.turn('u2', 'count the gauges slowly');
+    b.emit('user.message', { messageUuid: uuid('s1'), content: 'and the spare gauge', isReplay: false, isSynthetic: false, origin: 'human', bash: null });
+    const { controller, rows, fake } = await harness(b.events, { queueOnly: (row) => queueOnly(row, new Set(), 'stacked') });
+    const waiting = rows().find((row) => row.kind === 'user' && row.messageUuid === uuid('s1'));
+    expect(waiting, 'the stack draws it: the transcript does not').toMatchObject({ unread: true });
+    controller.open();
+    await search(controller, 'gauge');
+    expect(counted(controller)).toMatchObject({ total: 2 });
+    expect(controller.matchesOf(waiting!.id)).toEqual([]);
+    const at = b.events.length;
+    b.end(['u2']);
+    b.emit('turn.started', { userMessageUuid: uuid('s1'), origin: 'human' });
+    fake.push(b.events.slice(at));
+    await vi.advanceTimersByTimeAsync(RECOUNT_MS);
+    expect(counted(controller), 'it runs: the transcript draws it').toMatchObject({ total: 3 });
+  });
+
+  it('scans a pasted block of 100,000 characters past ASCII in several tasks, with the matches one scan finds', async () => {
+    const paste = Array.from({ length: 7000 }, (_, i) => (i % 700 === 0 ? 'a gauge — here' : 'filler words —')).join('\n');
+    expect(paste.length).toBeGreaterThan(100_000);
+    const b = builder();
+    b.turn('u1', `Look at this\n<pasted_content id="0001">\n${paste}\n</pasted_content id="0001">\nthanks`);
+    b.text('m1', 0, 'Seen.');
+    b.end(['u1']);
+    let now = 0;
+    let tasks = 0;
+    const clock: PassClock = { now: () => (now += 8), yield: () => ((tasks += 1), Promise.resolve()) }; // each unit fills its task
+    const { controller, rows } = await harness(b.events, { clock });
+    controller.open();
+    await vi.advanceTimersByTimeAsync(0); // the pass of the bar’s opening, which reads and keeps the words
+    tasks = 0;
+    await search(controller, 'gauge');
+    const prompt = rows().find((row) => row.kind === 'user')!;
+    const one = matchesIn(paste, 'gauge');
+    expect(counted(controller)).toEqual({ total: one.length, current: 1, phase: 'ready' });
+    expect(controller.matchesOf(prompt.id).map(({ scope, start, end }) => ({ scope, start, end }))).toEqual(one.map(({ start, end }) => ({ scope: 'pasted:1', start, end })));
+    expect(tasks, 'the block’s scan yields between its slices').toBeGreaterThan(10);
+  });
+});
+
 describe('what a match opens, and what the next one closes (decision 28; acceptance 18, the controller’s half)', () => {
   function twoWorkedTurns() {
     const b = builder();
@@ -450,6 +497,25 @@ describe('what a match opens, and what the next one closes (decision 28; accepta
     expect(log.filter((line) => line.startsWith('close')), 'the line is the reader’s now').toEqual([]);
     expect(disclosures.isOpen(`line:${notice.id}`)).toBe(true);
   });
+
+  it('closes a pasted block it opened when the next match, in the same prompt, is not under it (the panel’s scalpel-2#4)', async () => {
+    const b = builder();
+    b.turn('u1', 'first gauge\n<pasted_content id="0001">\nalpha gauge\n</pasted_content id="0001">\nmid\n<pasted_content id="0002">\nbeta gauge\n</pasted_content id="0002">\nlast gauge');
+    b.text('m1', 0, 'Seen.');
+    b.end(['u1']);
+    const { controller, disclosures, rows } = await harness(b.events);
+    const prompt = rows().find((row) => row.kind === 'user')!.id;
+    const blocks = () => [1, 2].filter((n) => disclosures.isOpen(`pasted:${prompt}:${n}`));
+    controller.open();
+    await search(controller, 'gauge');
+    expect(counted(controller)).toMatchObject({ total: 4, current: 1 });
+    const opened: number[][] = [];
+    for (let i = 0; i < 3; i += 1) {
+      controller.step(1);
+      opened.push(blocks());
+    }
+    expect(opened, 'the first block, then the second alone, then neither').toEqual([[1], [2], []]);
+  });
 });
 
 describe('the to-human view’s closed stretches (decision 28, on a master that holds U2b)', () => {
@@ -509,6 +575,30 @@ describe('the to-human view’s closed stretches (decision 28, on a master that 
     controller.step(1);
     await vi.advanceTimersByTimeAsync(0);
     expect(ui().openStretches, 'the next match closes it and opens its own').toEqual(new Set([text('h-u2')]));
+  });
+
+  it('a closed head with the words in its message and outside it: the match in its message opens nothing, the other opens the stretch, and no step draws the head (the panel’s scalpel-4#5)', async () => {
+    const b = builder();
+    b.turn('u1', 'prompt u1');
+    b.text('h-u1', 0, '<essential>Mind the gauge.</essential> Checking the gauge.');
+    b.toolUse('t-u1', 'Bash', { command: 'ls' }, 'h-u1', 1);
+    b.result('t-u1', 'ok', { structured: BASH_RESULT('ok') });
+    b.text('a-u1', 0, 'Unmarked answer.');
+    b.end(['u1']);
+    const { controller, store, ui, log } = await harness(b.events, { drawn });
+    store.getState().setToHumanView(KEY, { lane: true, tailMessage: false });
+    controller.open();
+    await search(controller, 'gauge');
+    expect(counted(controller)).toMatchObject({ total: 2, current: 1 });
+    expect(log.filter((line) => line.startsWith('toggle stretch')), 'the first match is the message’s, in sight').toEqual([]);
+    expect(ui().openStretches).toEqual(new Set());
+    reads.mockClear();
+    controller.step(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ui().openStretches, 'the second is outside the message').toEqual(new Set([text('h-u1')]));
+    controller.step(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads, 'a step draws nothing').not.toHaveBeenCalled();
   });
 });
 
@@ -866,5 +956,28 @@ describe('earlier messages (decision 33; acceptance 20 and 21)', () => {
     await land(fake, pager, findings, true);
     expect(controller.state()).toMatchObject({ phase: 'ready', total: 4, current: 2 });
     expect(currentRow(controller, [text('m1'), text('m2'), text('m5'), text('m7')])).toBe(text('m2'));
+  });
+
+  it('a window that starts mid-turn: the page that brings the turn’s start rebuilds its run, and a known match in it is not the page’s (the panel’s scalpel-3#3)', async () => {
+    const pager = testPager();
+    const b = builder();
+    b.turn('u1', 'prompt u1');
+    for (const [id, command] of [['t1', 'ls alpha'], ['t2', 'ls gauge'], ['t3', 'ls beta']]) {
+      b.toolUse(id, 'Bash', { command }, `w-${id}`, 0);
+      b.result(id, 'ok', { structured: BASH_RESULT('ok') });
+    }
+    b.text('m1', 0, 'Done.');
+    b.end(['u1']);
+    const cut = b.events.findIndex((event) => (event as unknown as { block?: { id?: string } }).block?.id === 't2'); // the window starts at t2's call
+    const { controller, fake, rows } = await harness(b.events.slice(cut), { pages: pager.controller });
+    const before = rows().map((row) => row.id);
+    controller.open();
+    await search(controller, 'gauge');
+    expect(counted(controller)).toEqual({ total: 1, current: 1, phase: 'ready' });
+    controller.searchEarlier();
+    await land(fake, pager, b.events.slice(0, cut), true);
+    expect(rows().map((row) => row.id), 'the page renamed the window’s first rows').not.toEqual(expect.arrayContaining(before));
+    expect(pager.asks, 'nothing the page brought matched: the next page is asked').toBe(2);
+    expect(controller.state()).toMatchObject({ phase: 'walking', total: 1, current: 1 });
   });
 });

@@ -206,6 +206,21 @@ describe('the find bar', () => {
     expect(reopened).toEqual([3, 4, 1, 4, 3]);
   });
 
+  it('Esc closes a bar that ⌘G reopened while a message row held the keyboard, and the keyboard stays on the row (the panel’s scalpel-2#6)', async () => {
+    const { find, pane } = await mounted();
+    await opened(find);
+    await typed('gauge');
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    const row = await waitFor(() => pane.querySelector<HTMLElement>('.transcript-row[data-message]')!);
+    row.focus();
+    act(() => find.step(1));
+    await waitFor(() => expect(shown()).toMatch(/ \/ 4$/));
+    expect(document.activeElement).toBe(row);
+    fireEvent.keyDown(row, { key: 'Escape' });
+    expect(bar()).toBeNull();
+    expect(document.activeElement).toBe(row);
+  });
+
   it('the close button closes it too', async () => {
     const { find, composer } = await mounted();
     composer.focus();
@@ -260,6 +275,20 @@ describe('the find bar', () => {
       expect(bar()).not.toBeNull();
       expect(bar()!.textContent).not.toContain('Searching earlier messages…');
       fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      expect(bar()).toBeNull();
+    });
+
+    it('Esc from a message row first stops the search of earlier messages, then closes the bar (the panel’s scalpel-2#6)', async () => {
+      const { find, pane } = await mounted({ older: true });
+      await opened(find);
+      await typed('gauge');
+      fireEvent.click([...bar()!.querySelectorAll('button')].find((b) => b.textContent === 'Search earlier messages')!);
+      const row = pane.querySelector<HTMLElement>('.transcript-row[data-message]')!;
+      row.focus();
+      fireEvent.keyDown(row, { key: 'Escape' });
+      expect(bar()).not.toBeNull();
+      expect(bar()!.textContent).not.toContain('Searching earlier messages…');
+      fireEvent.keyDown(row, { key: 'Escape' });
       expect(bar()).toBeNull();
     });
   });

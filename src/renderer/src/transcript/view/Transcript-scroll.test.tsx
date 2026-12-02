@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Row, RowId } from '../model/rows';
 import { TranscriptList, type TranscriptListHandle } from './Transcript';
 import { compactingRow } from './compacting'; // UX wave U3b (M4)
+import { LIST_COMMANDED } from '../../lane-a/view/reader-intent';
 
 afterEach(() => {
   cleanup();
@@ -902,6 +903,19 @@ describe('what the list tells moved it', () => {
     expect(s.moved).toHaveBeenCalledTimes(1);
     act(() => s.handle.current!.scrollToEnd());
     expect(s.moved).toHaveBeenCalledTimes(2);
+  });
+
+  it('the handle’s commands that move it tell its scroller, so a place held through an older page gives way (the panel’s scalpel-3#2)', async () => {
+    const s = await scene();
+    vi.spyOn(s.scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 200));
+    const told = vi.fn();
+    s.scroller.addEventListener(LIST_COMMANDED, told);
+    act(() => s.handle.current!.scrollToIndex(3, 'center'));
+    act(() => s.handle.current!.reveal({ top: 50, bottom: 70 })); // inside the band: no move
+    expect(told).toHaveBeenCalledTimes(1);
+    act(() => s.handle.current!.reveal({ top: -400, bottom: -380 }));
+    act(() => s.handle.current!.scrollToEnd());
+    expect(told).toHaveBeenCalledTimes(3);
   });
 
   it('not the virtualiser re-aiming as rows measure, a following list keeping the end, or a key’s window over them', async () => {

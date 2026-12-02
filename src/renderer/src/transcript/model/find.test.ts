@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Cell, CellId, Row, RowId, TurnId } from './rows';
 import { messageWhole } from './rows';
-import { BREAK, findPartsOf, fold, matchesIn, searchable, type CallLineOf } from './find';
+import { BREAK, findPartsOf, fold, matchesIn, matchesInSlices, searchable, type CallLineOf } from './find';
 
 const at = '2026-12-02T10:00:00.000Z';
 const base = (id: string) => ({ id: id as RowId, turnId: 't1' as TurnId, at });
@@ -116,6 +116,41 @@ describe('the matches of a folded query (Interfaces §J)', () => {
     expect(matches(`first${BREAK}second`, 'second')).toEqual(['second']);
     expect(matches('one\ntwo', 'one\ntwo')).toEqual(['one\ntwo']);
     expect(BREAK).not.toBe('\n');
+  });
+});
+
+describe('the matches of a folded query, in slices (decision 29; the panel’s scalpel-4#1)', () => {
+  // Runs the slices to their end, counting them
+  function sliced(words: string, query: string, slice: number): { found: { start: number; end: number }[]; slices: number } {
+    const steps = matchesInSlices(words, fold(query).folded, slice);
+    let slices = 1;
+    for (let step = steps.next(); ; step = steps.next()) {
+      if (step.done) return { found: step.value, slices };
+      slices += 1;
+    }
+  }
+
+  it('finds what one scan finds, whatever the slice, a match across a slice’s edge included', () => {
+    const texts = [
+      'Gauge gauge GAUGE gauge',
+      'aaaaaaaaa',
+      'un café noir, un café noir — café',
+      'Straße STRASSE strasse ß',
+      'İstanbul istanbul stan',
+      `one${BREAK}gauge two gauge\r\ngauge`,
+      'flag 🇫🇷🇩🇪 and 👩‍👩‍👧 gauge 👩‍👩‍👧 gauge',
+    ];
+    for (const words of texts)
+      for (const query of ['gauge', 'aa', 'café', 'strasse', 'stan', 'ss', '🇩🇪', '👩‍👩‍👧 gauge', 'gauge\r\ngauge'])
+        for (const slice of [1, 2, 3, 5, 8, 1000]) expect(sliced(words, query, slice).found, `${words} / ${query} / ${slice}`).toEqual(matchesIn(words, fold(query).folded));
+  });
+
+  it('scans a long text with characters past ASCII in many slices, and finds every match', () => {
+    const words = Array.from({ length: 2000 }, (_, i) => (i % 97 === 0 ? 'a gauge — here' : 'filler — words')).join('\n');
+    const { found, slices } = sliced(words, 'gauge', 4096);
+    expect(found).toEqual(matchesIn(words, 'gauge'));
+    expect(found).toHaveLength(21);
+    expect(slices).toBeGreaterThanOrEqual(Math.floor(words.length / 4096));
   });
 });
 

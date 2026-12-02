@@ -20,6 +20,7 @@ function world(html: string) {
   const boxes = new Map<Element, Box>();
   const views = new Map<Element, { view: Box; x: boolean; y: boolean }>();
   const truncated = new Set<Element>(); // cut sideways by an ellipsis
+  const fades = new Map<Element, number>(); // the share of a fold's box its fade hides, at its bottom
   const offsets = new Map<Element, { x: number; y: number }>();
   const open = new Set<string>();
   let base: Box | null = null;
@@ -38,6 +39,7 @@ function world(html: string) {
     box: (element) => boxes.get(element) ?? null,
     scroller: (element) => views.get(element) ?? null,
     truncated: (element) => truncated.has(element),
+    faded: (element) => fades.get(element) ?? 0,
     scrollBy: (element, axis, px) => {
       const offset = offsets.get(element) ?? { x: 0, y: 0 };
       offset[axis] += px;
@@ -55,7 +57,7 @@ function world(html: string) {
     scrollElement: scroller as HTMLDivElement,
     reveal: (rect: { top: number; bottom: number }, avoid?: { top: number; bottom: number }) => log.push(`list ${rect.top}..${rect.bottom}${avoid ? ` clear of ${avoid.top}..${avoid.bottom}` : ''}`),
   };
-  const deps = (passes?: { onOpen?: (id: string) => void }) => ({
+  const deps = (passes?: { onOpen?: (id: string) => void; onSettle?: () => void }) => ({
     list,
     disclosures: {
       isOpen: (id: string) => open.has(id),
@@ -66,6 +68,10 @@ function world(html: string) {
       },
     },
     frame: async () => void log.push('frame'),
+    settle: async () => {
+      log.push('settled');
+      passes?.onSettle?.();
+    },
     stale: () => stale,
     geometry,
   });
@@ -75,6 +81,7 @@ function world(html: string) {
     boxes,
     views,
     truncated,
+    fades,
     open,
     range,
     deps,
@@ -111,6 +118,40 @@ describe('revealMatch', () => {
     w.at(box(200, 220));
     await revealMatch(() => w.range('p'), w.deps());
     expect(w.log).toEqual(['list 200..220']);
+  });
+
+  it('opens a collapsed preview whose fade lies over the match, though the match is inside its box (the panel’s scalpel-2#5)', async () => {
+    const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
+    w.boxes.set(w.el('bubble'), box(100, 400));
+    w.fades.set(w.el('bubble'), 0.2); // its last 60 px fade out
+    w.at(box(360, 380));
+    await revealMatch(() => w.range('p'), w.deps({ onOpen: () => {
+      w.boxes.set(w.el('bubble'), box(100, 900));
+      w.fades.delete(w.el('bubble'));
+    } }));
+    expect(w.log.slice(0, 3)).toEqual(['open bubble:u1', 'frame', 'list 360..380']);
+    const above = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
+    above.boxes.set(above.el('bubble'), box(100, 400));
+    above.fades.set(above.el('bubble'), 0.2);
+    above.at(box(300, 320)); // above the fade
+    await revealMatch(() => above.range('p'), above.deps());
+    expect(above.log).toEqual(['list 300..320']);
+  });
+
+  it('places the match again once a fold it opened has finished opening, since the list was short while it opened (the panel’s scalpel-2#1)', async () => {
+    const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
+    w.boxes.set(w.el('bubble'), box(100, 400));
+    w.at(box(700, 720));
+    await revealMatch(() => w.range('p'), w.deps({
+      onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)),
+      onSettle: () => w.at(box(640, 660)), // the list could not scroll as far as the opening fold would take it
+    }));
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 640..660']);
+    const stale = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
+    stale.boxes.set(stale.el('bubble'), box(100, 400));
+    stale.at(box(700, 720));
+    await revealMatch(() => stale.range('p'), stale.deps({ onOpen: () => stale.boxes.set(stale.el('bubble'), box(100, 900)), onSettle: () => stale.goStale() }));
+    expect(stale.log, 'find moved on while the fold opened: nothing more').toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled']);
   });
 
   it('opens a call’s label cut at the column’s edge, sideways', async () => {
