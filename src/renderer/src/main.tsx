@@ -8,6 +8,7 @@ import { installPresentationsSeam } from './tools/presentation/e2e-seam'; // P3-
 import { PresentRoute, presentParams } from './tools/presentation/PresentRoute'; // P3-C M6
 import { installTerminalsSeam } from './terminal/e2e-seam'; // P5 O2 M7
 import { terminals } from './terminal/registry'; // P5 O2 M7
+import { installLoadProbe } from './perf/load-probe'; // perf-under-load M0 (board 951)
 import './styles/app.css';
 
 // P3-A M4: the store's e2e seam, in a window main loaded for the e2e harness only
@@ -18,6 +19,9 @@ if (e2eRequested(location.search)) installDesignSystemFixture(window);
 if (e2eRequested(location.search)) installPresentationsSeam(window, artifactHost);
 // P5 O2 M7: the terminals' seam (what a terminal shows, read from its emulator's buffer), the same way
 if (e2eRequested(location.search)) installTerminalsSeam(window, terminals);
+
+// perf-under-load M0 (board 951): the page's load probe, only when the preload says a test launch switched it on
+installLoadProbe(window);
 
 // P3-C M6: a window main opened for `presentations.present` draws the show instead of the app
 const present = presentParams(location.search);

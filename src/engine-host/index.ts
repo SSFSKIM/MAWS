@@ -69,6 +69,8 @@ import { e2eHoldFor, registerBrowserWork } from './browser-work'; // P5 O17 M7; 
 import { spawnerProcess, takeSpawnedByMawsd } from './spawner'; // P5 O17 M7 fix 4; the landing fix wave: spawnerProcess
 import { Gate } from './holder/gate'; // O16 M5
 import { keepArtifactWrites } from './ops'; // P5 O7 M5a
+import { gauge, lineField, startLoadProbe } from '@shared/perf/load-probe'; // perf-under-load M0
+import { engineEntries } from './load-counts'; // perf-under-load M0: the line's engines
 
 const HOST_VERSION = __MAWS_VERSION__;
 
@@ -78,6 +80,7 @@ const HOST_VERSION = __MAWS_VERSION__;
 const userData = process.env.MAWS_USER_DATA;
 if (!userData) throw new Error('the engine host needs MAWS_USER_DATA (main forwards app.getPath("userData"))');
 // C3 end
+startLoadProbe('engine-host'); // perf-under-load M0: nothing unless switched on
 // P5 O17 M7 fix 4: whether `mawsd` spawned this host, taken out of the environment before anything captures or builds one
 const spawnedByMawsd = takeSpawnedByMawsd(process.env);
 const spawner = spawnerProcess(spawnedByMawsd, process.ppid, procStartOf); // the landing fix wave: browser work's first producer
@@ -248,6 +251,12 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   // its verdict (a launch, an adoption), and the idle release's ask becomes host.browserIdle
   registerBrowserWork(on, emit, client, table, { log: (line) => console.log(`[supervisor] ${line}`), hold: e2eHoldFor(process.env, 'MAWS_E2E_BROWSER_WORK_HOLD'), spawnedByMawsd, spawner });
   table.startSampling();
+  // perf-under-load M0 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §A): the probe's gauges and
+  // its line's engines (./load-counts.ts `engineEntries`); read only while the probe is on
+  const probed = table;
+  gauge('sessions.live', () => probed.all().filter((s) => s.lifecycle !== 'exited').length);
+  gauge('follows', () => fs.state().followed.length);
+  lineField('engines', () => engineEntries(probed.all()));
   // A follow lives while some client holds its session open, and FOLLOW_RELEASE_MS after (fs/service.ts)
   const interested = table;
   fs.watchInterest({ set: () => interested.interest(), onChange: (listener) => interested.onHoldChanged(listener) });

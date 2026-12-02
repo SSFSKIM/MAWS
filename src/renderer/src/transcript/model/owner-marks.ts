@@ -7,6 +7,7 @@
 // disagree with what is drawn. `parts` stays the shared grammar's (`parse`, `parseLive`), as main reads a text; the
 // desk web app counts a row's marked spans by it (`apps/desk-web/src/views/project/landed-message.ts`).
 import { readMarked } from '@shared/owner/marked';
+import { timed } from '@shared/perf/counters'; // perf-under-load M0
 import { parse, parseLive, type Part } from '@shared/owner/to-human-parser';
 
 export interface TextMarks {
@@ -22,8 +23,10 @@ export function marksOfText(text: string, live = false): TextMarks {
   const key = `${live ? 'l' : 'f'}${text}`;
   const known = kept.get(key);
   if (known) return known;
-  const reading = readMarked(text, live);
-  const marks: TextMarks = { parts: live ? parseLive(text) : parse(text), marked: reading.spans.length > 0, unmarked: reading.hasRecord };
+  const marks = timed('markdown.pass', (): TextMarks => { // perf-under-load M0 (board 951): a whole-text pass of the row's text
+    const reading = readMarked(text, live);
+    return { parts: live ? parseLive(text) : parse(text), marked: reading.spans.length > 0, unmarked: reading.hasRecord };
+  });
   if (kept.size >= KEPT) kept.delete(kept.keys().next().value!);
   kept.set(key, marks);
   return marks;

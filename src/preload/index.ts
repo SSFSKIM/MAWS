@@ -6,6 +6,7 @@ import { localMachineFromArgv } from '@shared/machine/page-argument'; // P5 O6 M
 import { createBridge } from './bridge';
 import { forwardDocPorts } from './doc-port'; // P3-A M4
 import { exposeProcessMemory } from './process-memory'; // P3-E (E2 M6)
+import { exposeLoadProbeSwitch } from './load-probe'; // perf-under-load M0
 
 // C7: webUtils for pathForFile; P5 O6 M2: the local machine's ref, which main passed in the window's arguments
 contextBridge.exposeInMainWorld('maws', createBridge(ipcRenderer, localMachineFromArgv(process.argv), webUtils));
@@ -13,3 +14,5 @@ contextBridge.exposeInMainWorld('maws', createBridge(ipcRenderer, localMachineFr
 forwardDocPorts(ipcRenderer, globalThis as unknown as Parameters<typeof forwardDocPorts>[1]);
 // P3-E (E2 M6): the renderer's own memory for the dashboard scale gate, an e2e launch only (./process-memory.ts)
 exposeProcessMemory(process.env, contextBridge, () => process.getProcessMemoryInfo());
+// perf-under-load M0: whether a test launch switched the load probe on; the page counts in its own world (./load-probe.ts)
+exposeLoadProbeSwitch(process.env, contextBridge);

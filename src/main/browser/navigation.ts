@@ -117,6 +117,7 @@ export class Navigator {
           wc.reload();
           return true;
         }
+        store.loadStopRequested(tabId); // perf-under-load M8: a restore it cuts short is cancelled, not failed
         wc.stop();
         return true;
       }

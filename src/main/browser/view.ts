@@ -159,6 +159,9 @@ export class ViewManager {
     };
     this.attach(entry);
     this.apply(entry, owns ? {} : { lastShownAt: this.stamp() });
+    // perf-under-load M8: a showing that starts on a tab suspended unseen loads it again where it was (its view, made
+    // now, is attached here by the creation hook); the owner's later reports are no return and load nothing
+    if (!owns && entry.view === null && entry.unseen !== null) this.deps.store.resume(tabId);
   }
 
   // `browser.view.cover` (Design §3, Decision Log 4 and 20). Resolves once every placeholder is sent.

@@ -14,6 +14,7 @@
 // 0600: created so whatever the umask, and tightened at open when an earlier build left them wider. Directories above
 // the journal root keep the modes they have; launch files the writer does not open sit behind the 0700 directories.
 import { chmodSync, closeSync, createReadStream, existsSync, fchmodSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, statSync, truncateSync, unlinkSync, writeSync } from 'node:fs';
+import { timed } from '@shared/perf/load-probe'; // perf-under-load M0
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseJournalRow, type JournalDirection, type JournalRow } from '@shared/wire/journal';
@@ -130,7 +131,8 @@ export class JournalWriter {
     const line = this.redact(JSON.stringify(row)) + '\n';
     const length = Buffer.byteLength(line);
     if (this.bytes > 0 && this.bytes + length > this.opts.maxBytes) this.rotate();
-    writeSync(this.fd, line);
+    const fd = this.fd;
+    timed('journal.write', () => writeSync(fd, line)); // perf-under-load M0
     this.bytes += length;
     this.seq = row.seq;
     return row;
