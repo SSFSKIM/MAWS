@@ -731,7 +731,8 @@ describe('the failures (§12) and what a stopped run left (A34)', () => {
     expect(fix({ hostname: "it's", file: '/k' })).toBe("If you expected this, remove the old key with ssh-keygen -f '/k' -R 'it'\\''s', then try again. If not, don’t connect.");
     // an entry or a file ssh did not name is never guessed: the warning without a command
     const NO_COMMAND = 'If you expected this, remove the old key from your known_hosts, then try again. If not, don’t connect.';
-    for (const values of [{}, { hostname: '[build-box.example.com]:2222' }, { file: '/home/dev/.ssh/known_hosts' }, { hostname: '', file: '' }]) expect(fix(values), JSON.stringify(values)).toBe(NO_COMMAND);
+    const partial: Array<Record<string, string>> = [{}, { hostname: '[build-box.example.com]:2222' }, { file: '/home/dev/.ssh/known_hosts' }, { hostname: '', file: '' }];
+    for (const values of partial) expect(fix(values), JSON.stringify(values)).toBe(NO_COMMAND);
     expect(failureWords({ reason: 'host-key-changed', values: {} }, 'build-box').title).toBe('build-box’s host key has changed');
   });
 
