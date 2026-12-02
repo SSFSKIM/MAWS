@@ -39,6 +39,7 @@ import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutc
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
+import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
 import { TASKS } from '../src/renderer/src/task-board-app/copy'; // the Task Board's B3 M2
@@ -2630,11 +2631,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // picture shows is asserted before it is taken.
   const b6Picture = async (page: Page, name: string) => void (await page.screenshot({ path: join(test.info().project.outputDir, 'b6-pictures', `app-${name}.png`), animations: 'disabled', caret: 'hide' }));
   const narrowWindows = (c: Case) => c.maws.app.evaluate(({ BrowserWindow }) => void BrowserWindow.getAllWindows().forEach((window) => window.setSize(1000, 900)));
-  /** The toolbar's controls stand on one row: every one of them crosses the same horizontal line (K19). */
-  async function toolbarOneRow(page: Page): Promise<void> {
-    const boxes = await boardToolbar(page).locator('input, button').evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => ({ top: r.top, bottom: r.bottom })));
-    expect(boxes, 'the search and the four controls').toHaveLength(5);
-    expect(Math.max(...boxes.map((b) => b.top)), 'one row').toBeLessThan(Math.min(...boxes.map((b) => b.bottom)));
+  /** The toolbar's two rows as drawn (K19, the owner's ruling of 2026-12-02; test/support/task-toolbar.ts). */
+  async function toolbarTwoRows(page: Page): Promise<void> {
+    expect(toolbarRowsProblems(await boardToolbar(page).evaluate(drawnToolbar)), 'the toolbar’s two rows (K19)').toEqual([]);
   }
   /** The board left and opened again from its row: the list, no task chosen. */
   async function listAlone(page: Page): Promise<void> {
@@ -2643,7 +2642,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(boardPage(page).locator('[data-task-card]')).toHaveCount(0);
   }
 
-  test('the Task Board’s pictures for the owner: the toolbar with a filter and the sort’s menu, the rows with their times and what the view hides, a card’s head, and long chosen values at the list’s 340 px, wide and narrow (B6: F.j)', async () => {
+  test('the Task Board’s pictures for the owner: the toolbar with a filter and the sort’s menu, the rows with their times and what the view hides, a card’s head, and long chosen values and the Closed tab’s sort at the list’s 340 px in two rows, wide and narrow (B6: F.j)', async () => {
     test.setTimeout(180_000);
     const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current' }) });
     const { page } = c;
@@ -2673,7 +2672,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await b6Picture(page, '3-narrow-card-head');
     await listAlone(page);
     await expect.poll(() => boardRowIds(page)).toEqual(['t3', 't2']);
-    await toolbarOneRow(page);
+    await toolbarTwoRows(page);
     await viewControl(page, 'sort').click();
     await expect(page.getByRole('menu')).toBeVisible();
     await b6Picture(page, '1-narrow-toolbar-filter-and-sort-menu');
@@ -2696,14 +2695,27 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect.poll(() => boardRowIds(page)).toEqual(['t3']);
     await expect(viewControl(page, 'project')).toHaveAccessibleName(`Project: ${LONG.project}`);
     await expect(viewControl(page, 'tag')).toHaveAccessibleName(`Tag: ${LONG.tag}`);
-    await toolbarOneRow(page);
+    await toolbarTwoRows(page);
+    await expect(viewControl(page, 'project')).toHaveAttribute('title', LONG.project);
+    await expect(viewControl(page, 'tag')).toHaveAttribute('title', LONG.tag);
+    await expect(viewControl(page, 'sort')).toHaveAttribute('title', 'Sort: Recently updated');
     await taskRow(page, 't3').getByRole('button').first().click();
     await expect(taskCard(page, 't3')).toBeVisible({ timeout: 10_000 });
     await b6Picture(page, '4-wide-340px-long-chosen-values');
+    // the Closed tab's own toolbar: its filters as they stand, its sort "Recently closed"
+    await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
+    await expect(viewControl(page, 'sort')).toHaveText('Sort: Recently closed');
+    await toolbarTwoRows(page);
+    await b6Picture(page, '4-wide-340px-closed-tab-sort');
     await narrowWindows(c);
     await listAlone(page);
+    await boardPage(page).getByRole('tab', { name: 'Closed' }).click();
+    await expect(viewControl(page, 'sort')).toHaveText('Sort: Recently closed');
+    await toolbarTwoRows(page);
+    await b6Picture(page, '4-narrow-closed-tab-sort');
+    await boardPage(page).getByRole('tab', { name: /^Open/ }).click();
     await expect.poll(() => boardRowIds(page)).toEqual(['t3']);
-    await toolbarOneRow(page);
+    await toolbarTwoRows(page);
     await b6Picture(page, '4-narrow-long-chosen-values');
     expect(c.maws.consoleErrors()).toEqual([]);
   });
@@ -2731,6 +2743,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await cardButton(page, 't1', 'Reopen').click();
     await expect(cardButton(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
     await expect(taskCard(page, 't1').locator('[data-task-event]').last()).toContainText('the console still asks for a login');
+    await expect(taskRow(page, 't1'), 'the list drawn from the read the card was: t1 gone from Closed').toHaveCount(0, { timeout: 10_000 });
     await b6Picture(page, '6-wide-reopened-card-history');
     await narrowWindows(c);
     await expect(cardButton(page, 't1', 'Done')).toBeVisible();

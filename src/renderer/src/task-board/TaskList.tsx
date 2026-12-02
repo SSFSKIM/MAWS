@@ -152,10 +152,12 @@ function ClosedSecond({ task, now }: { task: BoardTask; now: number }) {
 function ViewMenu(props: { control: string; name: string; chosen: string | null; label?: string; items: { choice: string | null; label: string }[]; onChoose(choice: string | null): void }) {
   const { control, name, chosen, label, items, onChoose } = props;
   const valueOf = (choice: string | null) => JSON.stringify(choice);
+  const shown = label ?? (chosen === null ? name : (items.find((item) => item.choice === chosen)?.label ?? chosen));
   return (
     <DropdownMenu.Root modal={false}>
-      <DropdownMenu.Trigger data-task-view={control} data-chosen={chosen === null ? undefined : ''} aria-label={chosen === null || label !== undefined ? undefined : W.chosen(name, items.find((item) => item.choice === chosen)?.label ?? chosen)} className={`${CONTROL} ${label === undefined ? 'max-w-24' : 'max-w-36'}`}>
-        {label ?? (chosen === null ? name : (items.find((item) => item.choice === chosen)?.label ?? chosen))}
+      {/* a value cut with "…" reads whole on hover, as its title (K19); a control showing its name needs none */}
+      <DropdownMenu.Trigger data-task-view={control} data-chosen={chosen === null ? undefined : ''} aria-label={chosen === null || label !== undefined ? undefined : W.chosen(name, shown)} title={chosen === null && label === undefined ? undefined : shown} className={`${CONTROL} ${label === undefined ? 'max-w-24' : 'max-w-36'}`}>
+        <span className="min-w-0 truncate">{shown}</span>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="start" sideOffset={4} className={MENU}>
@@ -179,8 +181,9 @@ function ViewMenu(props: { control: string; name: string; chosen: string | null;
   );
 }
 
-// The toolbar (K19 to K21): the search, which takes what the other controls leave, then the shown tab's three filters,
-// each offering "All" and what the tab's rows show, and its sort. A kept filter naming what no row has stays offered.
+// The toolbar (K19 to K21; the owner's ruling of 2026-12-02): two rows, the search alone at full width, then the shown
+// tab's three filters, each offering "All" and what the tab's rows show, and its sort, each value cut with "…" where it
+// does not fit. A kept filter naming what no row has stays offered.
 function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: number | undefined; view: BoardView; onView(view: BoardView): void; search: string; onSearch(search: string): void }) {
   const { tab, tasks, set, view, onView, search, onSearch } = props;
   const { filters } = view[tab];
@@ -194,27 +197,32 @@ function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: numbe
     onView(tab === 'open' ? { ...view, open: { ...view.open, sort: chosen as OpenSort } } : { ...view, closed: { ...view.closed, sort: chosen as ClosedSort } });
   };
   return (
-    <div data-task-toolbar="" className="flex h-8 flex-none items-center gap-0.5 px-2">
-      <input
-        type="search"
-        aria-label={W.searchName}
-        placeholder={W.search}
-        value={search}
-        onChange={(event) => onSearch(event.target.value)}
-        className="mr-1 h-6 min-w-12 flex-[1_1_64px] rounded-sm border border-border-strong bg-bg px-1.5 text-ui-sm text-fg outline-accent placeholder:text-fg-faint focus-visible:outline-2"
-      />
-      <ViewMenu control="project" name={W.project} chosen={filters.project} items={named(options.projects, filters.project)} onChoose={(project) => onView(withFilters(view, tab, { project }))} />
-      <ViewMenu
-        control="class"
-        name={W.priority}
-        chosen={filters.class}
-        items={[{ choice: null, label: W.all }, ...BOARD_CLASSES.map((choice) => ({ choice, label: W.classes[choice] }))]}
-        onChoose={(choice) => onView(withFilters(view, tab, { class: BOARD_CLASSES.find((name) => name === choice) ?? null }))}
-      />
-      <ViewMenu control="tag" name={W.tag} chosen={filters.tag} items={named(options.tags, filters.tag)} onChoose={(tag) => onView(withFilters(view, tab, { tag }))} />
-      <span className="ml-auto flex min-w-0 shrink">
-        <ViewMenu control="sort" name={W.sort('')} chosen={sort} label={W.sort(W.sorts[sort])} items={sorts.map((choice) => ({ choice, label: W.sorts[choice] }))} onChoose={sorted} />
-      </span>
+    <div data-task-toolbar="" className="flex flex-none flex-col gap-0.5 px-2 pb-0.5">
+      <div data-task-toolbar-row="search" className="flex h-7 items-center">
+        <input
+          type="search"
+          aria-label={W.searchName}
+          placeholder={W.search}
+          value={search}
+          onChange={(event) => onSearch(event.target.value)}
+          className="h-6 w-full min-w-0 rounded-sm border border-border-strong bg-bg px-1.5 text-ui-sm text-fg outline-accent placeholder:text-fg-faint focus-visible:outline-2"
+        />
+      </div>
+      <div data-task-toolbar-row="views" className="flex min-w-0 flex-wrap items-center gap-0.5">
+        <ViewMenu control="project" name={W.project} chosen={filters.project} items={named(options.projects, filters.project)} onChoose={(project) => onView(withFilters(view, tab, { project }))} />
+        <ViewMenu
+          control="class"
+          name={W.priority}
+          chosen={filters.class}
+          items={[{ choice: null, label: W.all }, ...BOARD_CLASSES.map((choice) => ({ choice, label: W.classes[choice] }))]}
+          onChoose={(choice) => onView(withFilters(view, tab, { class: BOARD_CLASSES.find((name) => name === choice) ?? null }))}
+        />
+        <ViewMenu control="tag" name={W.tag} chosen={filters.tag} items={named(options.tags, filters.tag)} onChoose={(tag) => onView(withFilters(view, tab, { tag }))} />
+        {/* at the row's end, or on a line of its own when the row is full */}
+        <span className="ml-auto flex min-w-0 max-w-full">
+          <ViewMenu control="sort" name={W.sort('')} chosen={sort} label={W.sort(W.sorts[sort])} items={sorts.map((choice) => ({ choice, label: W.sorts[choice] }))} onChoose={sorted} />
+        </span>
+      </div>
     </div>
   );
 }

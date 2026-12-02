@@ -8,7 +8,7 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, MARKETPLACE, parseEnv0, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend } from './board-live';
+import { daemonEnvProblems, doorEnvProblems, installPathOf, jsonLines, MARKETPLACE, memberProblem, parseEnv0, pluginDirs, pluginProblems, PLUGINS, readerSetProblem, recordedOf, spendBreach, spendOf, standInRecord, startHookCommands, startPayload, transcriptRows, within, type DoorEnvDeps, type DoorEnvWant, type LogEvent, type Row, type Spend } from './board-live';
 import { killMarked, processOps, scratchDaemon, type Held } from './board-live-lifecycle';
 
 /** What failed in a run's setup, its step 0's: the run stops there and says so, which proves nothing of the board. */
@@ -107,6 +107,8 @@ export interface StoreTask {
   body?: string;
   due?: string | null;
   updated?: boolean;
+  createdAt?: string;
+  updatedAt?: string; // the set's version 6
   project_name?: string | null;
   askers: { session: string; alias: string | null }[];
   target: { session: string; state: string; wake: string | null; runner?: string | null; project_name?: string | null };
@@ -133,7 +135,7 @@ export interface HookMember {
 }
 
 /**
- * `sid` made a member of the scratch project by the installed plugin's own SessionStart hooks, with no engine: the rig
+ * `sid` made a member of the project of `cwd` (the scratch's own by default) by the installed plugin's own SessionStart hooks, with no engine: the rig
  * stands in for the engine's part (a process of the scratch's marks, and the record a running session's engine writes
  * under the configuration's sessions/, standInRecord), runs every command hook the plugin's hooks.json gives a start
  * from `startup` with the payload and the variables an engine hands its hooks, then reads sminos's own list for the
@@ -141,9 +143,9 @@ export interface HookMember {
  * human's act on its tasks waits for its next start. The transcript the payload names is never written: the
  * configuration's projects/ holds no session's, so a dry run's count of the sessions it ran stays none.
  */
-export async function hookMember(s: SminosScratch, plugin: string, sid: string): Promise<HookMember> {
+export async function hookMember(s: SminosScratch, plugin: string, sid: string, cwd: string = s.work): Promise<HookMember> {
   const env = sminosEnv(s);
-  const standIn = spawn('/bin/sleep', ['300'], { cwd: s.work, env, stdio: 'ignore' });
+  const standIn = spawn('/bin/sleep', ['300'], { cwd, env, stdio: 'ignore' });
   standIn.on('error', () => undefined);
   const gone = new Promise<void>((done) => standIn.once('exit', () => done()));
   const pid = standIn.pid;
@@ -151,14 +153,14 @@ export async function hookMember(s: SminosScratch, plugin: string, sid: string):
   const record = join(s.config, 'sessions', `${pid}.json`);
   try {
     mkdirSync(join(s.config, 'sessions'), { recursive: true });
-    writeFileSync(record, `${JSON.stringify(standInRecord({ pid, session: sid, cwd: s.work, startedAt: Date.now() }))}\n`);
+    writeFileSync(record, `${JSON.stringify(standInRecord({ pid, session: sid, cwd, startedAt: Date.now() }))}\n`);
     const commands = startHookCommands(JSON.parse(readFileSync(join(plugin, 'hooks', 'hooks.json'), 'utf8')), 'startup');
-    const payload = startPayload({ session: sid, transcript: join(s.home, '.stand-in', `${sid}.jsonl`), cwd: s.work, source: 'startup' });
-    const hookEnv = { ...env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: s.work, CLAUDE_CODE_SESSION_ID: sid, CLAUDE_PID: String(pid) };
+    const payload = startPayload({ session: sid, transcript: join(s.home, '.stand-in', `${sid}.jsonl`), cwd, source: 'startup' });
+    const hookEnv = { ...env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: cwd, CLAUDE_CODE_SESSION_ID: sid, CLAUDE_PID: String(pid) };
     const hooks: HookMember['hooks'] = [];
     for (const command of commands) {
       hooks.push(await new Promise<HookMember['hooks'][number]>((done) => {
-        const child = execFile('/bin/bash', ['-c', command], { cwd: s.work, env: hookEnv, encoding: 'utf8', timeout: 60_000 }, (error, _stdout, stderr) => {
+        const child = execFile('/bin/bash', ['-c', command], { cwd, env: hookEnv, encoding: 'utf8', timeout: 60_000 }, (error, _stdout, stderr) => {
           const code = (error as { code?: unknown } | null)?.code;
           done({ command, status: error === null ? 0 : typeof code === 'number' ? code : null, stderr: stderr.slice(-500) });
         });
@@ -166,12 +168,12 @@ export async function hookMember(s: SminosScratch, plugin: string, sid: string):
         child.stdin?.end(payload);
       }));
     }
-    const seen = (await membersOf(s)).find((m) => m.session === sid);
+    const seen = (await membersOf(s, cwd)).find((m) => m.session === sid);
     const member = seen === undefined ? null : { alias: seen.alias, state: seen.state, engine: seen.engine?.kind ?? null };
     standIn.kill('SIGTERM');
     await Promise.race([gone, new Promise((wait) => setTimeout(wait, 10_000))]);
     rmSync(record, { force: true });
-    const after = (await membersOf(s)).find((m) => m.session === sid);
+    const after = (await membersOf(s, cwd)).find((m) => m.session === sid);
     return { hooks, member, after: after === undefined ? null : { state: after.state } };
   } finally {
     if (standIn.exitCode === null && standIn.signalCode === null) standIn.kill('SIGKILL');
@@ -179,14 +181,29 @@ export async function hookMember(s: SminosScratch, plugin: string, sid: string):
   }
 }
 
-/** The rows of `sminos list --json` for the scratch project: each member, its engine's facts while one runs. */
-export const membersOf = (s: SminosScratch) => sminosJson<{ session: string; alias: string | null; state: string; engine: { kind: string | null; status: string | null } | null }[]>(s, ['list', '--json']);
+/** The rows of `sminos list --json` for the project of `cwd` (the scratch's own by default): each member, its engine's facts while one runs. */
+export const membersOf = (s: SminosScratch, cwd: string = s.work) => sminosJson<{ session: string; alias: string | null; state: string; engine: { kind: string | null; status: string | null } | null }[]>({ ...s, work: cwd }, ['list', '--json']);
+
+/** The asker as the scratch project's members read now: a stopped member, or what it is instead (memberProblem); null when it is one. */
+export const stoppedMemberProblem = async (s: SminosScratch, sid: string): Promise<string | null> => memberProblem(await membersOf(s), sid);
+
+/**
+ * The log reader's positive control (logControlProblems): `text` said into the scratch project's log from the rig's
+ * shell, which is no session, so it is the human's writer's, as a `tasks` notice is, and wakes no one. Its writer and
+ * seq, as `sminos say` recorded them.
+ */
+export async function logControl(s: SminosScratch, text: string): Promise<{ writer: string; seq: number; text: string }> {
+  const r = await boardSminos(s, ['say', text]);
+  const recorded = r.status === 0 ? recordedOf(r.stdout) : null;
+  if (recorded === null) throw new Error(`sminos say exited ${r.status} and recorded nothing the run can read: ${r.stdout.slice(-300)}${r.stderr.slice(-300)}`);
+  return { ...recorded, text };
+}
 
 /** The project's log from `since`, read whole (`sminos chat --since … --json`): every event, the machine's own included. */
 export async function chatSince(s: SminosScratch, since: string): Promise<LogEvent[]> {
   const r = await boardSminos(s, ['chat', '--since', since, '--json']);
   if (r.status !== 0) throw new Error(`sminos chat exited ${r.status}: ${r.stderr.slice(-1_000)}`);
-  return jsonLines<LogEvent>(r.stdout);
+  return jsonLines<LogEvent>(r.stdout, { strict: true }); // a line it dropped could be the notice it is read for
 }
 
 /** Every event of the project's log and its host store, every kind, read from their files: what `sminos chat`'s chat-kind window leaves out. */

@@ -4,7 +4,7 @@
 // a log may go into evidence a public repository's gate uploads. Pure but for the wrapper's text, which its test runs;
 // held by board-app-live.test.ts. B2's run's equivalents, which this reuses, are board-live.ts's.
 import { commandOf } from './board-live-lifecycle';
-import { DOPERPOWERS_SOURCE, engineOf, envHas, envValue, freshEvidence, PINNED_MODEL, RELAY_TOKEN, type ConfigDeps, type Row } from './board-live';
+import { DOPERPOWERS_SOURCE, engineOf, envHas, envValue, freshEvidence, partialOf, PINNED_MODEL, RELAY_TOKEN, type ConfigDeps, type Row } from './board-live';
 import { readNotice } from './task-notice';
 
 /**
@@ -12,6 +12,8 @@ import { readNotice } from './task-notice';
  * the Task Board's B6 steps 9 to 14, the dry run's alone (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6).
  */
 export const APP_LAST_STEP = 14;
+/** A paid run's last step: B6's steps (9 to 14) never run in one (M6's Decisions), so a paid run that reaches 8 is whole. */
+export const APP_LIVE_LAST_STEP = 8;
 /** The variable of a dry run, which spends nothing: never `MAWS_*LIVE*`, which the gate tool refuses without --live. */
 export const APP_DRY = 'BOARD_APP_DRY';
 
@@ -24,7 +26,7 @@ export interface BoardAppConfig {
   model: string; // PINNED_MODEL, always
   budget: number; // BOARD_APP_BUDGET: US$, the run's own cap on the sessions' spend, watched while they run; 1
   until: number; // BOARD_APP_UNTIL: the last step to run; APP_LAST_STEP
-  partial: boolean; // until short of APP_LAST_STEP: the evidence says so and the run fails its acceptance
+  partial: boolean; // until short of the kind's last step (partialOf): the evidence says so and the run fails its acceptance
   dry: boolean; // BOARD_APP_DRY=1: every step as the paid run takes it, the model's replies scripted (dryReply), nothing forwarded; never an acceptance
 }
 
@@ -43,7 +45,8 @@ export function boardAppConfig(env: Record<string, string | undefined>, deps: Co
   if (env.MAWS_E2E_EXECUTABLE) throw new Error('MAWS_E2E_EXECUTABLE names a packaged app: the run is of the app built from this checkout, so it is unset');
   const claude = engineOf('BOARD_APP_CLAUDE', env.BOARD_APP_CLAUDE, deps);
   const out = freshEvidence('BOARD_APP_OUT', env.BOARD_APP_OUT, 'test-results/board-app-live', deps);
-  return { doperpowers: env.BOARD_APP_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_APP_DOPERPOWERS_REF || 'main', out, claude, model: PINNED_MODEL, budget, until, partial: until < APP_LAST_STEP, dry: env[APP_DRY] === '1' };
+  const dry = env[APP_DRY] === '1';
+  return { doperpowers: env.BOARD_APP_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_APP_DOPERPOWERS_REF || 'main', out, claude, model: PINNED_MODEL, budget, until, partial: partialOf(until, dry, { live: APP_LIVE_LAST_STEP, dry: APP_LAST_STEP }), dry };
 }
 
 // ---- the engine MAWS launches ------------------------------------------------------------------------------------------

@@ -7,6 +7,9 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
+import { BOARD_WORDS } from '../../src/renderer/src/task-board/copy';
+import { formatDateTime } from '../../src/shared/app/date-format';
+import { budgetVerdict, type MachineLoad } from './latency-budget';
 import { noticeIs, readNotice, type NoticeWant } from './task-notice';
 
 /** Where the run clones doperpowers from when BOARD_LIVE_DOPERPOWERS names nothing: the public repository. */
@@ -23,8 +26,13 @@ export const RELAY_TOKEN = 'claudeusage-local-gateway';
 export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
 export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
-/** The run's last step: a run that stops before it (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, the dry run's alone. */
+/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, the dry run's alone. */
 export const LAST_STEP = 19;
+/** A live run's last step: B6's steps never run in one (M6's Decisions), so a live run that reaches 11 is whole. */
+export const LIVE_LAST_STEP = 11;
+
+/** Whether a run that stops after `until` stops short of its kind's last step: a dry run's `last.dry`, a live one's `last.live`. */
+export const partialOf = (until: number, dry: boolean, last: { live: number; dry: number }): boolean => until < (dry ? last.dry : last.live);
 /** The model every session of the run uses: Haiku, pinned, with no variable that names another. */
 export const PINNED_MODEL = 'haiku';
 
@@ -38,7 +46,7 @@ export interface BoardLiveConfig {
   budget: number; // BOARD_LIVE_BUDGET: US$, the run's own cap on the sessions' spend, watched while they run; 1
   port: number; // BOARD_LIVE_PORT: DEFAULT_PORT
   until: number; // BOARD_LIVE_UNTIL: the last step to run; LAST_STEP
-  partial: boolean; // until short of LAST_STEP: the evidence says so and the run fails its acceptance
+  partial: boolean; // until short of the kind's last step (partialOf): the evidence says so and the run fails its acceptance
   dry: boolean; // BOARD_LIVE_DRY=1: everything the run does that calls no model, no session started; never an acceptance
   route: 'environment' | 'relay'; // the model's: the run's own variables (MODEL_KEYS), else ClaudeUsage's relay
   modelEnv: Record<string, string>; // what every session and the daemon get of it, the model pinned in it
@@ -70,7 +78,8 @@ export function boardLiveConfig(env: Record<string, string | undefined>, deps: C
   const pin = { ANTHROPIC_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model };
   const modelEnv = { ...(route === 'environment' ? Object.fromEntries(present) : { ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: RELAY_TOKEN, ENABLE_TOOL_SEARCH: 'true' }), ...pin };
   const out = freshEvidence('BOARD_LIVE_OUT', env.BOARD_LIVE_OUT, 'test-results/board-live', deps);
-  return { doperpowers: env.BOARD_LIVE_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_LIVE_DOPERPOWERS_REF || 'main', out, claude, model, budget, port, until, partial: until < LAST_STEP, dry: env.BOARD_LIVE_DRY === '1', route, modelEnv };
+  const dry = env.BOARD_LIVE_DRY === '1';
+  return { doperpowers: env.BOARD_LIVE_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_LIVE_DOPERPOWERS_REF || 'main', out, claude, model, budget, port, until, partial: partialOf(until, dry, { live: LIVE_LAST_STEP, dry: LAST_STEP }), dry, route, modelEnv };
 }
 
 /**
@@ -362,13 +371,17 @@ export function taskLine(count: number, blocking: number, url: string): string {
   return `${count} task${count === 1 ? '' : 's'} for the human${blocking > 0 ? ` (${blocking} blocking)` : ''} · ${url}`;
 }
 
-/** Each line of `--json` output that parses; a blank or broken one is left out. */
-export function jsonLines<T = Record<string, unknown>>(text: string): T[] {
-  return text.split('\n').flatMap((line) => {
+/**
+ * Each line of `--json` output that parses; a blank one is left out, and a broken one too unless `strict`, when it is an
+ * error naming it: a reader whose silence is a finding (the log's, B6's) cannot drop the line that would have spoken.
+ */
+export function jsonLines<T = Record<string, unknown>>(text: string, { strict = false }: { strict?: boolean } = {}): T[] {
+  return text.split('\n').flatMap((line, i) => {
     if (line.trim() === '') return [];
     try {
       return [JSON.parse(line) as T];
     } catch {
+      if (strict) throw new Error(`line ${i + 1} of the output does not parse: ${line.slice(0, 200)}`);
       return [];
     }
   });
@@ -714,3 +727,69 @@ export function reopenMadeProblems(before: { sendings: Sendings; log: LogEvent[]
   for (const e of newEvents(tasksNotices(before.log), tasksNotices(after.log))) problems.push(`the log holds a tasks notice it did not hold: ${eventId(e)}`);
   return problems;
 }
+
+/** The writer and seq `sminos say` printed for what it recorded (`recorded <writer>:<seq> in <project>`), or null. */
+export function recordedOf(stdout: string): { writer: string; seq: number } | null {
+  const m = /^recorded (\S+):(\d+) in /m.exec(stdout);
+  return m === null ? null : { writer: m[1]!, seq: Number(m[2]) };
+}
+
+/**
+ * The log reader's positive control: the rig's own message, said from its shell between the two reads, is what the
+ * reader must find after, by writer and seq and its text whole, and not before. Without it, a reader that sees nothing
+ * would prove "no new notice" of every reopen. [] when it holds.
+ */
+export function logControlProblems(before: LogEvent[], after: LogEvent[], control: { writer: string; seq: number; text: string }): string[] {
+  const id = `${control.writer}#${control.seq}`;
+  if (before.some((e) => eventId(e) === id)) return [`the baseline already held the rig’s own message ${id}, written after it was read`];
+  const seen = after.find((e) => eventId(e) === id);
+  if (seen === undefined) return [`the log reader did not see the rig’s own message ${id}: what it reads proves nothing about a notice`];
+  if (seen.text !== control.text) return [`${id} reads “${String(seen.text)}”, not the rig’s own message`];
+  return [];
+}
+
+/** The asker in `sminos list --json`'s rows, a stopped member, or what it is instead; null when it is one. */
+export function memberProblem(members: { session: string; state: string }[], sid: string): string | null {
+  const m = members.find((row) => row.session === sid);
+  if (m === undefined) return `${sid} is no member of the scratch project`;
+  if (m.state !== 'stopped') return `${sid} is a member but ${m.state}, not stopped: a human’s act on its tasks would not wait for its next start`;
+  return null;
+}
+
+/**
+ * A time the run measured from a press or a command's return, judged against its bound through the load-aware budget
+ * (./latency-budget.ts, which e2e/support/latency.ts holds the app's other bounds to): the bound itself on a quiet
+ * machine, its loose ceiling on a loaded one, with why. `problem`: the miss, or null.
+ */
+export function latencyVerdict(label: string, ms: number, budget: number, machine: MachineLoad, started: number, env: Record<string, string | undefined> = process.env) {
+  const { ceiling, reason } = budgetVerdict(label, ms, budget, machine, started, env);
+  return { ms, ceiling, loosened: reason, problem: ms > ceiling ? `${label}: ${ms} ms, past ${ceiling} ms` : null };
+}
+
+/**
+ * A reopened withdrawal's history as a card draws it (each event's `data-task-event` and text): the withdrawal, its
+ * reason kept, then the reopen, last. Null when it holds; a history holding the reopen alone does not.
+ */
+export function withdrawnThenReopenedProblem(events: { kind: string | null; text: string }[], want: { reason: string; reopened: string }): string | null {
+  const ends = events.slice(-2);
+  if (ends.length < 2 || ends[0]!.kind !== 'withdrawn') return `the history ends ${events.slice(-2).map((e) => e.kind).join(', ')}, not withdrawn then the reopen`;
+  if (!ends[0]!.text.includes(want.reason)) return `the withdrawal does not keep its reason, “${want.reason}”`;
+  if (!ends[1]!.text.includes(want.reopened)) return 'the last event is not the reopen';
+  return null;
+}
+
+/** `sminos task show`'s text for a reopened withdrawal: a withdrawn line holding its reason, then a reopened line; null when so. */
+export function showHistoryProblem(text: string, reason: string): string | null {
+  const lines = text.split('\n');
+  const withdrawn = lines.findIndex((line) => /^\s+withdrawn\s/.test(line));
+  const reopened = lines.findIndex((line) => /^\s+reopened\s/.test(line));
+  if (withdrawn < 0) return 'no withdrawn line';
+  if (reopened < 0) return 'no reopened line';
+  if (withdrawn > reopened) return 'the withdrawn line is not before the reopened one';
+  if (!lines[withdrawn]!.includes(reason)) return `the withdrawn line does not keep its reason, “${reason}”`;
+  return null;
+}
+
+/** A card's head as the board draws it for a task the reader gives (K23): both times in full, from the command's own `createdAt` and `updatedAt`. */
+export const cardTimesOf = (task: { createdAt: string; updatedAt?: string | null }): string =>
+  `${BOARD_WORDS.createdAt(formatDateTime(Date.parse(task.createdAt)))} · ${BOARD_WORDS.updatedAt(formatDateTime(Date.parse(task.updatedAt ?? task.createdAt)))}`;

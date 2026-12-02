@@ -8,6 +8,7 @@ import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import type { Page, Route } from '@playwright/test';
 import { storeOf } from '../../../test/support/task-board-records';
+import { drawnToolbar, toolbarRowsProblems } from '../../../test/support/task-toolbar';
 import { BAR } from './fixtures';
 import { ASKER, boardRead, expect, test } from './board';
 import type { Mawsd } from './rig';
@@ -1048,11 +1049,9 @@ async function picture(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(test.info().project.outputDir, 'b6-pictures', `page-${name}.png`), animations: 'disabled', caret: 'hide' });
 }
 
-/** The toolbar's controls stand on one row: every one of them crosses the same horizontal line (K19). */
-async function oneRow(page: Page): Promise<void> {
-  const boxes = await toolbar(page).locator('input, button').evaluateAll((all) => all.map((e) => e.getBoundingClientRect()).map((r) => ({ top: r.top, bottom: r.bottom })));
-  expect(boxes, 'the search and the four controls').toHaveLength(5);
-  expect(Math.max(...boxes.map((b) => b.top)), 'one row').toBeLessThan(Math.min(...boxes.map((b) => b.bottom)));
+/** The toolbar's two rows as drawn (K19, the owner's ruling of 2026-12-02; test/support/task-toolbar.ts). */
+async function twoRows(page: Page): Promise<void> {
+  expect(toolbarRowsProblems(await toolbar(page).evaluate(drawnToolbar)), 'the toolbar’s two rows (K19)').toEqual([]);
 }
 
 test.describe('the pictures for the owner (B6, M6; F.j)', () => {
@@ -1089,7 +1088,7 @@ test.describe('the pictures for the owner (B6, M6; F.j)', () => {
       await allTasks(page).click();
       await expect(page).toHaveURL(/\/tasks$/);
       await expect(page.locator('[data-task-hidden]')).toHaveText('2 of 5 shown□2 blocking hiddenShow all');
-      await oneRow(page);
+      await twoRows(page);
       await control(page, 'sort').click();
       await expect(page.getByRole('menu')).toBeVisible();
       await picture(page, '1-narrow-toolbar-filter-and-sort-menu');
@@ -1103,7 +1102,7 @@ test.describe('the pictures for the owner (B6, M6; F.j)', () => {
     const LONG = { project: 'harbour-office-north-quayside', tag: 'quarterly-compliance-review' };
     test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: { state: 'running', project_name: 'harbour-office-north-quayside' } } } });
 
-    test('the toolbar at the list’s 340 px with a long project, a long tag and the longest sort chosen, still one row (K19)', async ({ page, board }) => {
+    test('the toolbar at the list’s 340 px with a long project, a long tag and the longest sort chosen, in two rows, each value read whole on hover; the Closed tab’s sort (K19)', async ({ page, board }) => {
       seedFive(board);
       changeStore(board, (tasks) => void Object.assign(tasks.t4!, { tags: [LONG.tag] }));
       await page.setViewportSize(WIDE);
@@ -1116,14 +1115,26 @@ test.describe('the pictures for the owner (B6, M6; F.j)', () => {
       await expect.poll(() => rowIds(page)).toEqual(['t4']);
       await expect(control(page, 'project')).toHaveAccessibleName(`Project: ${LONG.project}`);
       await expect(control(page, 'tag')).toHaveAccessibleName(`Tag: ${LONG.tag}`);
-      await oneRow(page);
+      await twoRows(page);
+      await expect(control(page, 'project')).toHaveAttribute('title', LONG.project);
+      await expect(control(page, 'tag')).toHaveAttribute('title', LONG.tag);
+      await expect(control(page, 'sort')).toHaveAttribute('title', 'Sort: Recently updated');
       await row(page, 't4').click();
       await expect(card(page, 't4').locator('[data-task-times]')).toBeVisible();
       await picture(page, '4-wide-340px-long-chosen-values');
+      // the Closed tab's own toolbar: its filters as they stand, its sort "Recently closed"
+      await page.getByRole('tab', { name: 'Closed' }).click();
+      await expect(control(page, 'sort')).toHaveText('Sort: Recently closed');
+      await twoRows(page);
+      await picture(page, '4-wide-340px-closed-tab-sort');
       await page.setViewportSize(NARROW);
       await allTasks(page).click();
+      await expect(control(page, 'sort')).toHaveText('Sort: Recently closed');
+      await twoRows(page);
+      await picture(page, '4-narrow-closed-tab-sort');
+      await page.getByRole('tab', { name: /^Open/ }).click();
       await expect.poll(() => rowIds(page)).toEqual(['t4']);
-      await oneRow(page);
+      await twoRows(page);
       await picture(page, '4-narrow-long-chosen-values');
     });
   });
@@ -1149,6 +1160,7 @@ test.describe('the pictures for the owner (B6, M6; F.j)', () => {
       await press(page, 't1', 'Reopen').click();
       await expect(press(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
       await expect(card(page, 't1').locator('[data-task-event]').last()).toContainText('the console still asks for a login');
+      await expect(row(page, 't1'), 'the list drawn from the read the card was: t1 gone from Closed').toHaveCount(0, { timeout: 10_000 });
       await picture(page, '6-wide-reopened-card-history');
       await page.setViewportSize(NARROW);
       await expect(press(page, 't1', 'Done')).toBeVisible();
