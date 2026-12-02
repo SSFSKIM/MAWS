@@ -44,7 +44,9 @@ export function fold(text: string): { folded: string; at: Uint32Array } {
   let folded = '';
   const at: number[] = [];
   for (const { segment, index } of graphemes.segment(text)) {
-    const one = foldCase(segment).normalize('NFC');
+    // normalised before the case mapping, so canonically equal spellings map alike (a mark's order changes what the
+    // mapping makes of it: α with ypogegrammeni before oxia raises to a capital iota that takes the accent), then again
+    const one = foldCase(segment.normalize('NFC')).normalize('NFC');
     folded += one;
     for (let i = 0; i < one.length; i += 1) at.push(index);
   }

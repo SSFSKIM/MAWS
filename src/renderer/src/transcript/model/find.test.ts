@@ -74,6 +74,15 @@ describe('the fold: case and Unicode form, and nothing else', () => {
     expect(matches('ılık', 'ilik')).toEqual([]);
   });
 
+  it('folds two canonically equal spellings to one string, whatever the order of their marks (ᾴ)', () => {
+    const composed = '\u1fb4'; // ᾴ, one code point
+    const decomposed = '\u03b1\u0345\u0301'; // α, ypogegrammeni, oxia: the same character, its marks in another order
+    expect(composed.normalize('NFC')).toBe(decomposed.normalize('NFC'));
+    expect(fold(decomposed).folded).toBe(fold(composed).folded);
+    expect(matches(`x${decomposed}y`, composed)).toEqual([decomposed]);
+    expect(matches(`x${composed}y`, decomposed)).toEqual([composed]);
+  });
+
   it('never splits a folded ß: half of its ss finds nothing', () => {
     expect(matches('Straße', 'stras')).toEqual([]);
     expect(matches('Straße', 'strasse')).toEqual(['Straße']);
