@@ -4,24 +4,28 @@
 // a `sheet.changed` leave the side column as it was. Every id, name and sentence is invented.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId } from '@shared/graph/ids';
+import type { AppSessionId, AttentionId } from '@shared/graph/ids';
+import type { AttentionItem } from '@shared/graph/attention';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import { addressOf } from '@shared/machine/address';
 import type { SheetModel, SheetSummary } from '@shared/sheet/model';
 import { NEUTRAL_DOOR, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { record } from '../../../../../test/support/builders';
-import { OTHER_MACHINE } from '../../../../../test/support/machine';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { panelHost, registerPanelTool, usePanelHost } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
 import { surfaceTabs } from '../../panel/surface-model';
 import { CLASH, FIXTURE, NOTICES, sheetOf } from '../../sheet/test-support/questions';
+import { useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
 import { connectSheets, forgetSheets, listSheets, resetSheetStore, updateSheetMemory, watchSheet } from '../../stores/sheet';
 import { A as SHOWN, B, mainShowing, resetPanelStores } from '../../test-support/panel';
 import { preloadOf } from '../../test-support/preload-of';
+import { showWaiting } from '../../request-card/show-waiting';
+import { registerTranscriptActions } from '../../transcript/view/registry';
 import { appSheetHost } from './host';
 import { openSheet, SHEET_TOOL_ID, sheetTool, type SheetToolParams } from './SheetTool';
 
@@ -147,6 +151,61 @@ describe('the side sheet of a continued session', () => {
     act(() => sheetTool.open!(state, { at: 'q5', session: OLD }));
     expect(usePanelHost.getState().titles['sheet:count']).toBe('3');
     sheetTool.dispose(state);
+  });
+
+  // the review of M5: the sheet a line named stays shown only while this session owns it; once it is another app
+  // session's (a `/clear` rebind or a split), the panel and its tab fall back to the session's own
+  it('falls back to the session’s own sheet once the one it was opened at is no longer this session’s', async () => {
+    registerPanelTool(sheetTool);
+    await listed(summary(), summary({ session: NEXT, open: 1 }));
+    const { state } = mount({ at: 'q5', session: OLD }, 'sheet:owned');
+    await act(() => fake.reply('sheet.read', { model: MODEL, door: { known: false } }));
+    expect(usePanelHost.getState().titles['sheet:owned']).toBe('3');
+    act(() => fake.event('sheet.changed', { session: OLD, summary: summary({ seq: 2, appSessionId: 'app-elsewhere' as AppSessionId }) })); // a split: the old record is another session's
+    expect(fake.invoked('sheet.read').at(-1), 'the panel reads the session’s own').toEqual({ session: NEXT });
+    await act(() => fake.reply('sheet.read', { model: MODEL, door: { known: false } })); // the change's read of the old record, asked before
+    await act(() => fake.reply('sheet.read', { model: NEXT_MODEL, door: { known: false } }));
+    expect([...document.querySelectorAll('[data-sheet-question]')].map((card) => card.getAttribute('data-sheet-question'))).toEqual(['q1']);
+    expect(usePanelHost.getState().titles['sheet:owned'], 'and its tab counts it').toBe('1');
+    sheetTool.dispose(state);
+  });
+
+  // A9 joined, at the renderer (the review of M5): the session's two attention items, one per record, reached the way
+  // every opener reaches one (`showWaiting`, through the app's `openSheet`), each open the panel at its own sheet and
+  // question; after a split hands the old record to another app session, its item no longer opens it here.
+  it('opens each of a continued session’s two records from its own attention item, and the old one no longer once it is another session’s', async () => {
+    registerPanelTool(sheetTool);
+    const offActions = registerTranscriptActions({ openSheet });
+    const add = vi.spyOn(panelHost, 'addTool');
+    try {
+      await listed(summary(), summary({ session: NEXT, open: 1 }));
+      const item = (session: string, question: string): AttentionItem => ({
+        id: at(`sheet:${session}:${question}` as AttentionId), appSessionId: SHOWN, sessionId: session as AttentionItem['sessionId'], kind: 'async_input',
+        request: { requestId: question as AttentionItem['request']['requestId'], toolUseId: null, taskId: null, agentId: null },
+        summary: `Sentence of ${question}?`, createdAt: CLASH.askedAt, state: 'pending', stateChangedAt: CLASH.askedAt, expiresAt: null,
+      });
+      const before = item(OLD, 'q5');
+      const after = item(NEXT, 'q1');
+      act(() => useAttention.getState().applySnapshot([before, after], TEST_MACHINE));
+      const shownAt = async (attentionId: AttentionId, model: SheetModel) => {
+        act(() => showWaiting(SHOWN, attentionId));
+        const params = add.mock.calls.at(-1)?.[1].params as SheetToolParams;
+        const { state, view } = mount(params, `sheet:${attentionId}`);
+        const read = fake.invoked('sheet.read').at(-1);
+        await act(() => fake.reply('sheet.read', { model, door: { known: false } }));
+        const focused = document.activeElement?.getAttribute('data-sheet-question') ?? null;
+        view.unmount();
+        sheetTool.dispose(state);
+        return { params, read, focused };
+      };
+      expect(await shownAt(before.id, MODEL), 'the old record’s item').toEqual({ params: { at: 'q5', session: OLD }, read: { session: OLD }, focused: 'q5' });
+      expect(await shownAt(after.id, NEXT_MODEL), 'the successor’s').toEqual({ params: { at: 'q1', session: NEXT }, read: { session: NEXT }, focused: 'q1' });
+      act(() => fake.event('sheet.changed', { session: OLD, summary: summary({ seq: 2, appSessionId: 'app-elsewhere' as AppSessionId }) }));
+      expect((await shownAt(before.id, NEXT_MODEL)).read, 'once the old record is another session’s: this session’s own').toEqual({ session: NEXT });
+    } finally {
+      add.mockRestore();
+      offActions();
+    }
   });
 
   it('hands the panel the sheet a line’s item names', () => {

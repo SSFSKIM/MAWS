@@ -6,6 +6,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName } from '@shared/ipc/schema';
 import { createHandlerRegistry } from '../keymap/registry';
+import { canAttach as canAttachHolder, canTakeOver as canTakeOverHolder } from '../sessions/holder-custody';
 
 export const SESSION_ACTIONS = {
   open: 'Open',
@@ -39,11 +40,9 @@ function isForeign(record: SessionRecord): boolean {
   return record.holder.kind === 'terminal' || record.holder.kind === 'background_job';
 }
 
-// Today's rules for "Take over here" and Attach (`sessions/holder-words.ts` `canTakeOver` and `canAttach`, restated here
-// because e2e:remote imports this module and holder-words reaches the notices store): an interactive terminal, or a job
-// with an id and a process; board 940: a job with no pid is custody, the engine moving the session, and offers neither.
-const canAttach = (record: SessionRecord): boolean => record.holder.kind === 'background_job' && record.holder.jobId !== null && record.holder.pid !== null;
-const canTakeOver = (record: SessionRecord): boolean => record.holder.kind === 'terminal' || canAttach(record);
+// Today's rules for "Take over here" and Attach (`sessions/holder-custody.ts`; board 940: a job in custody offers neither)
+const canAttach = (record: SessionRecord): boolean => canAttachHolder(record.holder);
+const canTakeOver = (record: SessionRecord): boolean => (record.holder.kind === 'terminal' || record.holder.kind === 'background_job') && canTakeOverHolder(record.holder);
 
 // The actions a session's menus offer, whoever renders them (the sidebar's context menu and hover actions, the
 // toolbar's session menu): a foreign-live session only the two opens, and "Remove worktree…" only with a worktree.

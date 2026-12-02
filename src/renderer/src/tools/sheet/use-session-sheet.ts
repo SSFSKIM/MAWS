@@ -14,9 +14,9 @@ import type { SheetModel } from '@shared/sheet/model';
 import type { SheetTooLarge } from '@shared/sheet/view';
 import { EMPTY_MEMORY, SHEET_WORDS, type SheetHost, type SheetMemory } from '../../sheet';
 import { useMachines } from '../../stores/machines';
-import { selectSheetMemory, selectSheetSummary, updateSheetMemory, useSheets, watchSheet } from '../../stores/sheet';
+import { selectSheetMemory, selectSheetSummary, selectShownSheet, updateSheetMemory, useSheets, watchSheet } from '../../stores/sheet';
 import { appSheetHost } from './host';
-import { useSheetKey } from './known';
+import { useSheetKnown } from './known';
 
 export type SessionSheetState =
   | { shown: 'none' } // no record of this session here, or it was read and is gone
@@ -39,11 +39,12 @@ const NO_MEMORY_UPDATE = () => {};
 /**
  * `watch`: keep the model read (a drawing on screen); false reads nothing new and draws what the store holds. `chosen`:
  * the sheet key to draw where a caller named one (board 940: the record an item came from, of a continued session's
- * two), else the session's own.
+ * two) while the session still owns it, else the session's own.
  */
 export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen: string | null = null): SessionSheetState {
-  const found = useSheetKey(appSessionId); // a sheet key: this Mac's engine session id, another machine's address of it
-  const session = chosen ?? found;
+  // a sheet key: this Mac's engine session id, another machine's address of it; the chosen one while it is this session's
+  const known = useSheetKnown(appSessionId);
+  const session = useSheets((s) => selectShownSheet(s, appSessionId, known, chosen));
   const machine = session !== null && isAddress(session) ? machineOf(session) : null; // another machine's, or null for this Mac's
   const unreadable = useSheets((s) => selectSheetSummary(s, session)?.unreadable ?? false);
   const live = useSheets((s) => selectSheetSummary(s, session)?.live ?? null); // the summary's: the model does not carry it

@@ -30,7 +30,7 @@ import { useLayout } from '../../stores/layout';
 import { SessionSheet, SHEET_WORDS } from '../../sheet';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
-import { selectSheetSession, selectSheetSummary, useSheets } from '../../stores/sheet';
+import { selectSheetSummary, selectShownSheet, useSheets } from '../../stores/sheet';
 import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { sheetKnownOf } from './known';
 import { useSessionSheet } from './use-session-sheet';
@@ -72,7 +72,7 @@ function followCount(appSessionId: AppSessionId | null, instanceId: string, shee
   let told: string | null | undefined;
   const tell = () => {
     const state = useSheets.getState();
-    const session = sheet.getState() ?? (appSessionId === null ? null : selectSheetSession(state, appSessionId, sheetKnownOf(appSessionId)));
+    const session = appSessionId === null ? sheet.getState() : selectShownSheet(state, appSessionId, sheetKnownOf(appSessionId), sheet.getState());
     const open = selectSheetSummary(state, session)?.open ?? 0;
     const next = open > 0 ? String(open) : null;
     if (next === told) return;

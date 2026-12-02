@@ -51,7 +51,7 @@ import { announceCommand } from '../../lane-a/outcomes';
 import { followUpload } from '../../lane-a/uploads';
 import { watchLaneA } from '../../lane-a/watches';
 import { branchLabel } from '../../sessions/branch-label';
-import { canTakeOver } from '../../sessions/holder-words'; // not record-ops: its imports reach the terminal stack
+import { canTakeOver } from '../../sessions/holder-custody'; // not record-ops: its imports reach the terminal stack
 import type { SessionCatalog } from '../../stores/catalog';
 import { holdPendingSend, noteLaneASettlement, useLaneA } from '../../stores/lane-a';
 import { READER } from '../../sessions/share/copy';
@@ -270,8 +270,9 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     const own = OWN_WORDS[key];
     if (own !== undefined) return closed(own);
     if (key === 'subagent-rows') return AVAILABLE;
+    // board 940: during the move only the send is open, ahead of Take over, which would stop the worker it moved to
+    if (moving) return key === 'send' ? AVAILABLE : closed(live ?? sentence(LANE_A_WORDS.noBridge));
     if (key === 'take-over') return record && (record.holder.kind === 'terminal' || record.holder.kind === 'background_job') && canTakeOver(record.holder) ? AVAILABLE : closed(LANE_A_WORDS.takeOver);
-    if (key === 'send' && moving) return AVAILABLE;
     if (live !== null) return closed(live);
     if (key === 'answer') return AVAILABLE;
     const act = ACT_OF[key];

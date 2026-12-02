@@ -572,6 +572,16 @@ export const selectSheetSessions = (state: Pick<SheetsState, 'summaries' | 'remo
   return there === null ? [] : [there];
 };
 
+/**
+ * Board 940: the sheet a drawing shows: `chosen` (the record an item named) while it is still one of the session's sheet
+ * keys, else the session's own. A `/clear` rebind or a split can hand the chosen record to another app session while a
+ * panel opened at it is still mounted here; it then shows, counts and sends to the session's own.
+ */
+export const selectShownSheet = (state: Pick<SheetsState, 'summaries' | 'remote' | 'local'>, appSessionId: AppSessionId, known: SheetSessionKnown | undefined, chosen: string | null): string | null => {
+  const own = selectSheetSessions(state, appSessionId, known);
+  return chosen !== null && own.includes(chosen) ? chosen : (own[0] ?? null);
+};
+
 export const selectSheetModel = (state: Pick<SheetsState, 'models'>, session: string | null): SheetModel | null => (session === null ? null : (state.models.get(session) ?? null));
 
 /** A session's memory of its sheet; the empty one for a session this window has not touched. */

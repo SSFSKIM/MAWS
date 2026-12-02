@@ -137,7 +137,7 @@ interface Waiter {
 }
 interface Job {
   key: string; // the session, the transcript it was bound to when asked, (U6b-4c) the agent, and the path: who may join
-  entry: string; // the session, (U6b-4c) the agent, and the path: what is remembered (an entry rests on the file's identity, not its name)
+  entry: string; // the session, (U6b-4c) the agent and (board 940) its chain, and the path: what is remembered (an entry rests on the file's identity, not its name)
   appSessionId: AppSessionId;
   transcript: string;
   agentId: string | null; // U6b-4c: the subagent whose transcript, under the session's transcript folder, is searched; null: the session's own
@@ -538,7 +538,8 @@ export function createNamedPaths({ transcript, chain, open = openFile, bounds = 
     const job = running !== null && running.key === key && running.waiters.size > 0 ? running : waiting.get(key);
     if (job !== undefined) return job;
     if (waiting.size >= waitingMax) return null; // the queue is full: the refusal at once
-    const entry = agentId === null ? `${appSessionId}\u0000${path}` : JSON.stringify(['agent', appSessionId, agentId, path]);
+    // board 940: an agent's entry is the chain's it was read under, whose ids decide which of the file's records are its own
+    const entry = agentId === null ? `${appSessionId}\u0000${path}` : JSON.stringify(['agent', appSessionId, agentId, path, conversations]);
     const created: Job = { key, entry, appSessionId, transcript: located, agentId, conversations, path, waiters: new Set() };
     waiting.set(key, created);
     return created;

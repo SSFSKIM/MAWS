@@ -1165,6 +1165,23 @@ describe('namesInAgent: what one subagent’s transcript names', () => {
     expect(await paths({ chain }).namesInAgent(S, OLD, P), 'a record of another conversation').toBe(false);
   });
 
+  // Board 940: what an agent's search remembers is scoped to the chain it read under. A miss remembered while the chain
+  // was the old session alone (the successor's records not its own) does not stand once the chain names the successor,
+  // though the file and its bytes are the same.
+  it('remembers an agent’s search per chain: a miss under the old session alone does not stand once the chain grows (board 940)', async () => {
+    const oldOne = await fixture.addTranscript('/work/repo', 'engine-session-old', filler(2).map(lineOf));
+    await writeTranscript(filler(2)); // the successor's transcript
+    let located = oldOne;
+    let earlier: string[] = [];
+    const named = paths({ transcript: async () => located, chain: async () => earlier });
+    const OLD = { id: AGENT, engineSessionId: 'engine-session-old' };
+    await writeAgent(AGENT, [prompt('Look into the report.'), { ...sidechain(linkTo(P)), sessionId: 'engine-session-1' }], [], oldOne);
+    expect(await named.namesInAgent(S, OLD, P), 'before the chain names the successor, its record is another conversation’s').toBe(false);
+    located = file!;
+    earlier = ['engine-session-old'];
+    expect(await named.namesInAgent(S, OLD, P), 'once it does: the same file, nothing appended').toBe('counted');
+  });
+
   // Where the open helper walks the folders first (Linux), a folder swapped between its walk and its open is followed by
   // the open, and refused by the descriptor's own path (`confirmOpened`)
   it.runIf(WALKED && OPENS_CONFIRMED)('refuses a folder swapped for a link between the open’s own walk and the open, by the descriptor’s own path (X2.9, Linux)', async () => {
