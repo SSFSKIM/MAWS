@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { surfaceSchemaErrors } from '../../test/support/surface-schema';
-import { REMOTE_REGISTRATION_MAX, remoteRegistrationName, sheetReachSink } from './sheet-reach';
+import { REMOTE_REGISTRATION_MAX, SHEET_REACH_COUNT_SETTLE_MS, remoteRegistrationName, sheetReachSink } from './sheet-reach';
 import { registrationName } from './sheet-page/registration';
 
 const PIN = resolve(__dirname, '../../test/fixtures/sheet/set');
@@ -37,10 +37,37 @@ const read = (name = NAME) => JSON.parse(readFileSync(fileOf(name), 'utf8')) as 
 const mode = (path: string) => lstatSync(path).mode & 0o777;
 const tick = () => new Promise<void>((done) => setTimeout(done, 0));
 
+/** The settle timer's seam: one armed timer at most is live; `elapse()` fires it as its delay passing would. */
+function settleTimers() {
+  let live: { fire: () => void; ms: number; unrefd: boolean } | null = null;
+  const armed: number[] = [];
+  return {
+    seam: {
+      set: (fire: () => void, ms: number) => {
+        const timer = { fire, ms, unrefd: false, unref() { timer.unrefd = true; } };
+        live = timer;
+        armed.push(ms);
+        return timer;
+      },
+      clear: (handle: unknown) => {
+        if (live === handle) live = null;
+      },
+    },
+    armed,
+    live: () => live,
+    elapse: () => {
+      const timer = live;
+      live = null;
+      timer?.fire();
+    },
+  };
+}
+
 /** A sink over the scratch home (or `found`), its clock `clock.at`, its log lines kept, its home's resolutions counted. */
 function sink(options: { found?: () => Promise<string | null>; name?: string; pid?: number } = {}) {
   const clock = { at: AT };
   const lines: string[] = [];
+  const timers = settleTimers();
   let asked = 0;
   const made = sheetReachSink({
     home: () => {
@@ -51,8 +78,9 @@ function sink(options: { found?: () => Promise<string | null>; name?: string; pi
     pid: options.pid ?? process.pid,
     now: () => clock.at,
     log: (line) => void lines.push(line),
+    timers: timers.seam,
   });
-  return { sink: made, clock, lines, asked: () => asked };
+  return { sink: made, clock, lines, timers, asked: () => asked };
 }
 
 describe('the name (R7)', () => {
@@ -122,17 +150,67 @@ describe('the file (§S1)', () => {
 });
 
 describe('the sink (§S4)', () => {
-  it('writes each value with a fresh heartbeat, and logs an outcome once, again when it changes', async () => {
-    const { sink: made, clock, lines } = sink();
+  it('writes each value with a fresh heartbeat, and logs an outcome once, again when it changes; the count once it has settled', async () => {
+    const { sink: made, clock, lines, timers } = sink();
     made.set({ url: CARDS, projects: [] });
     await tick();
     expect(read()).toMatchObject({ heartbeatAt: '2026-12-01T10:00:00.000Z', projects: [] });
+    expect(lines).toEqual([`the cards registration: written as ${NAME}, at each judgment`]);
     clock.at += 10_000;
     made.set({ url: CARDS, projects: [] });
     expect(read()).toMatchObject({ heartbeatAt: '2026-12-01T10:00:10.000Z' });
     made.set({ url: CARDS, projects: [P1] });
     expect(read()).toMatchObject({ projects: [P1] });
-    expect(lines).toEqual([`the cards registration: written as ${NAME}, naming 0 project(s), at each judgment`, `the cards registration: written as ${NAME}, naming 1 project(s), at each judgment`]);
+    expect(lines).toHaveLength(1); // a changed count says nothing at once
+    expect(timers.live()).toMatchObject({ ms: SHEET_REACH_COUNT_SETTLE_MS, unrefd: true });
+    timers.elapse();
+    expect(lines).toEqual([`the cards registration: written as ${NAME}, at each judgment`, 'the cards registration: naming 1 project(s)']);
+    made.set({ url: CARDS, projects: [P1] }); // a beat at the same count: nothing to settle
+    expect(timers.live()).toBeNull();
+    made.set({ url: CARDS, projects: [P1, P2] });
+    timers.elapse();
+    expect(lines.at(-1)).toBe('the cards registration: naming 2 project(s)');
+    expect(lines).toHaveLength(3);
+  });
+
+  it('logs a start’s burst of 70 growing lists as two lines: the write at once, the count once it has settled', async () => {
+    const { sink: made, lines, timers } = sink();
+    const ids = Array.from({ length: 70 }, (_, i) => `5eed0000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+    made.set({ url: CARDS, projects: [] });
+    await tick();
+    for (let n = 1; n <= 70; n += 1) made.set({ url: CARDS, projects: ids.slice(0, n) });
+    expect(lines).toEqual([`the cards registration: written as ${NAME}, at each judgment`]);
+    expect(read().projects).toEqual(ids);
+    expect(timers.armed.length).toBe(71); // re-armed at each change: only the last one is live
+    timers.elapse();
+    expect(lines).toEqual([`the cards registration: written as ${NAME}, at each judgment`, 'the cards registration: naming 70 project(s)']);
+    timers.elapse(); // nothing armed: nothing more
+    expect(lines).toHaveLength(2);
+  });
+
+  it('logs no count after the outcome has left written, and the next write reports its count afresh', async () => {
+    const { sink: made, lines, timers } = sink();
+    made.set({ url: CARDS, projects: [P1] });
+    await tick();
+    made.set({ url: CARDS, projects: [P1, P2] });
+    expect(timers.live()).not.toBeNull();
+    made.set(null); // removed before the count settled
+    expect(timers.live()).toBeNull();
+    timers.elapse();
+    expect(lines).toEqual([`the cards registration: written as ${NAME}, at each judgment`, `the cards registration: removed (${NAME})`]);
+
+    made.set({ url: CARDS, projects: [P1] }); // written again: logged at once, the count after it settles
+    timers.elapse();
+    made.set(null);
+    made.set({ url: CARDS, projects: [P1] }); // the same count as the last logged: reported again, the run being new
+    timers.elapse();
+    expect(lines.slice(2)).toEqual([
+      `the cards registration: written as ${NAME}, at each judgment`,
+      'the cards registration: naming 1 project(s)',
+      `the cards registration: removed (${NAME})`,
+      `the cards registration: written as ${NAME}, at each judgment`,
+      'the cards registration: naming 1 project(s)',
+    ]);
   });
 
   it('removes its file at null, and never asks for the home while it has written nothing', async () => {

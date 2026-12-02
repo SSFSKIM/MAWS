@@ -15,7 +15,10 @@
 // release still waits on its writers) and while the state is `yielded`; it is written again when both have ended. No
 // other state of the spine withdraws it (R6). A removal
 // that fails is tried again at the next null, and nothing more is written meanwhile unless the endpoint says so, so a
-// file that cannot be removed stops beating. Each outcome is logged when it changes.
+// file that cannot be removed stops beating. Each outcome is logged when it changes, except the count of projects a
+// write names: a start relays its projects one by one, so the count is logged once it has held for
+// SHEET_REACH_COUNT_SETTLE_MS (and only if it differs from the last logged since the write began), and never after the
+// outcome has left `written`.
 import { removeConfined, writeConfined, type ConfinedDirs } from './sheet-page/confined-file';
 import { registrationName } from './sheet-page/registration';
 import type { SheetReach, SheetReachSink } from '../endpoint/index';
@@ -35,6 +38,9 @@ export interface RemoteRegistration {
 /** A removal leaves a file past this at the name unread, as not one this daemon wrote (a full list is about 17 KiB). */
 export const REMOTE_REGISTRATION_MAX = 64 * 1024;
 
+/** A written file's count of projects is logged once it has held this long (a start's hellos land within seconds). */
+export const SHEET_REACH_COUNT_SETTLE_MS = 2_000;
+
 const DIRS: ConfinedDirs = ['sheet', 'surfaces'];
 
 /** R7: `mawsd-cards` for the default profile's daemon, `mawsd-<12 hex>-cards` for any other. */
@@ -43,7 +49,13 @@ export const remoteRegistrationName = (defaultProfile: boolean, profileDir: stri
 const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoException | null)?.code;
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-export function sheetReachSink(deps: { home(): Promise<string | null>; name: string; pid: number; now(): number; log(line: string): void }): SheetReachSink & { spineState(state: SpineState): void; yielding(on: boolean): void } {
+/** The sink's timer seam: the global timers unless the suites give theirs. The handle is unref'd when it can be. */
+interface SettleTimers {
+  set(fire: () => void, ms: number): { unref?(): unknown };
+  clear(handle: unknown): void;
+}
+
+export function sheetReachSink(deps: { home(): Promise<string | null>; name: string; pid: number; now(): number; log(line: string): void; timers?: SettleTimers }): SheetReachSink & { spineState(state: SpineState): void; yielding(on: boolean): void } {
   const { name, pid } = deps;
   const file = `${name}.json`;
   /** The home once resolved (null: none); undefined until then. */
@@ -56,8 +68,25 @@ export function sheetReachSink(deps: { home(): Promise<string | null>; name: str
   /** This process may have a file at the name: a write was tried, and no removal has settled it since. */
   let maybeOnDisk = false;
   let logged: string | null = null;
+  const timers: SettleTimers = deps.timers ?? { set: (fire, ms) => setTimeout(fire, ms), clear: (handle) => clearTimeout(handle as NodeJS.Timeout) };
+  const WRITTEN = `written as ${name}, at each judgment`;
+  /** The count the last write named, the count logged since this run of writes began (null: none yet), and the settle timer. */
+  let seen: number | null = null;
+  let countLogged: number | null = null;
+  let settle: ReturnType<SettleTimers['set']> | null = null;
+
+  const disarm = () => {
+    if (settle !== null) timers.clear(settle);
+    settle = null;
+  };
 
   const say = (outcome: string) => {
+    if (outcome !== WRITTEN) {
+      // the outcome has left `written`: no count line follows, and the next write reports its count afresh
+      disarm();
+      seen = null;
+      countLogged = null;
+    }
     if (outcome === logged) return;
     logged = outcome;
     deps.log(`the cards registration: ${outcome}`);
@@ -90,10 +119,25 @@ export function sheetReachSink(deps: { home(): Promise<string | null>; name: str
       outcome = `could not be written (${codeOf(error) ?? messageOf(error)})`;
     }
     if (outcome !== 'no-home' && outcome !== 'refused') maybeOnDisk = true;
+    if (outcome === 'written') {
+      const count = registration.projects.length;
+      const began = logged !== WRITTEN;
+      say(WRITTEN);
+      if (began || count !== seen) {
+        seen = count;
+        disarm();
+        settle = timers.set(() => {
+          settle = null;
+          if (seen === null || seen === countLogged) return;
+          countLogged = seen;
+          deps.log(`the cards registration: naming ${seen} project(s)`);
+        }, SHEET_REACH_COUNT_SETTLE_MS);
+        settle.unref?.();
+      }
+      return;
+    }
     say(
-      outcome === 'written'
-        ? `written as ${name}, naming ${registration.projects.length} project(s), at each judgment`
-        : outcome === 'no-home'
+      outcome === 'no-home'
           ? 'the sminos home does not exist, so nothing is written; looked for at each judgment'
           : outcome === 'refused'
             ? 'refused: the home’s sheet/ or sheet/surfaces/ is a link or not a directory'

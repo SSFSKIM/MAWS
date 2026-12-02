@@ -67,7 +67,7 @@ describe('the cards registration in a running mawsd', () => {
     expect(surfaceSchemaErrors(read(page))).toEqual([]);
     expect(read(cards)).toMatchObject({ v: 2, name: cards, pid: process.pid, url: CARDS, reach: 'remote', projects: [P1] });
     expect(surfaceSchemaErrors(read(cards), 'surface.v2.schema.json')).toEqual([]);
-    expect(scene.logs).toContainEqual(`[sheet reach] the cards registration: written as ${cards}, naming 1 project(s), at each judgment`);
+    expect(scene.logs).toContainEqual(`[sheet reach] the cards registration: written as ${cards}, at each judgment`);
     await daemon.stop('test over');
     expect(readdirSync(surfaces())).toEqual([]);
   });
