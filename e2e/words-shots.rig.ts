@@ -10102,10 +10102,16 @@ test('board 934: Add machine over SSH, the picker, the run sheet, ssh’s questi
         await menu(app, 'session.new');
         const chip = pane(page).locator('[data-project-row]').first().locator('button[aria-label^="Machine "]').first();
         await expect(chip).toBeVisible({ timeout: 15_000 });
-        await chip.click();
-        await page.getByRole('menu', { name: MM_WORDS.menu, exact: true }).locator('[aria-haspopup="menu"]').click();
-        await expect(machines()).toBeVisible({ timeout: 5_000 });
+        // by the keyboard, the pointer aside first, as the machine menu's own scenes open it: a pointer moved off the
+        // submenu after a click closes it before the check
         await pointerAside(page);
+        await chip.focus();
+        await page.keyboard.press('Enter');
+        const first = page.getByRole('menu', { name: MM_WORDS.menu, exact: true });
+        await expect(first).toBeVisible({ timeout: 5_000 });
+        await first.locator('[aria-haspopup="menu"]').focus();
+        await page.keyboard.press('ArrowRight');
+        await expect(machines()).toBeVisible({ timeout: 5_000 });
       }, { check: async () => {
         const add = machines().getByRole('menuitem', { name: MM_WORDS.add, exact: true });
         await inView(add, 'Add machine…');

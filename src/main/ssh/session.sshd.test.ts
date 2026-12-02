@@ -16,7 +16,7 @@
 // are under the system temporary directory, as in the product, where the control socket's path stays under the Unix
 // limit.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -240,6 +240,22 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     }
   });
 
+  it('checks the destination’s key against known_hosts though the config exempts a loopback address or a proxied connection', async () => {
+    // every destination here is loopback: NoHostAuthenticationForLocalhost yes would accept its key with no look
+    const loopback = config({ destination: ['  NoHostAuthenticationForLocalhost yes', '  StrictHostKeyChecking yes'] });
+    const notAsked = recording('yes');
+    await expect(open(alias('build-box'), loopback.file, notAsked)).rejects.toMatchObject({ reason: 'host-key-strict' });
+    expect(notAsked.asked).toEqual([]);
+    const asked = recording(null);
+    await expect(open(alias('build-box'), config({ destination: ['  NoHostAuthenticationForLocalhost yes'] }).file, asked)).rejects.toMatchObject({ reason: 'host-key-refused' });
+    expect(asked.asked).toEqual([expect.objectContaining({ kind: 'host-key', origin: expect.objectContaining({ destination: true }) })]);
+    // Apple's NoHostAuthenticationForProxyCommand yes would accept it through a ProxyJump, an implicit ProxyCommand
+    const proxied = config({ before: ['Host via-jump', '  NoHostAuthenticationForProxyCommand yes', '  StrictHostKeyChecking yes'] });
+    const jumpOnly = recording('yes'); // the jump's own first contact, as its configuration checks it
+    await expect(open(alias('via-jump'), proxied.file, jumpOnly)).rejects.toMatchObject({ reason: 'host-key-strict' });
+    expect(jumpOnly.asked.every((prompt) => prompt.kind === 'host-key' && prompt.origin.kind === 'host' && !prompt.origin.destination)).toBe(true);
+  });
+
   it('ends a replaced host key `host-key-changed` with no question, under the default, no and accept-new', async () => {
     for (const destination of [[], ['  StrictHostKeyChecking no'], ['  StrictHostKeyChecking accept-new']]) {
       const changed = config({ destination });
@@ -348,7 +364,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     process.kill(master, 'SIGKILL');
     // The channel's list against the dead master's socket, with what a fresh connection would need to succeed put
     // within its reach (scratch options only, after the channel's own, which ssh takes first): it still connects
-    // nowhere. The same list without ProxyCommand=false does sign in afresh and runs its command, so the guard is what
+    // nowhere. The same list without ProxyCommand=/usr/bin/false does sign in afresh and runs its command, so the guard is what
     // stopped it.
     const typed: SshTarget = { kind: 'typed', user: userInfo().username, host: '127.0.0.1', port: null };
     const reach = [
@@ -357,7 +373,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     ].flatMap((option) => ['-o', option]);
     const channel = (command: string, guarded: boolean) => {
       const args = channelArgs(typed, socket, command);
-      const options = guarded ? args : args.filter((arg, i) => arg !== 'ProxyCommand=false' && args[i + 1] !== 'ProxyCommand=false');
+      const options = guarded ? args : args.filter((arg, i) => arg !== 'ProxyCommand=/usr/bin/false' && args[i + 1] !== 'ProxyCommand=/usr/bin/false');
       const dash = options.indexOf('--');
       return spawnSync(SSH_PROGRAM, [...options.slice(0, dash), ...reach, ...options.slice(dash)], { env, encoding: 'utf8' });
     };
@@ -401,7 +417,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     const marker = path('match-exec-ran');
     writeFileSync(join(home, '.ssh', 'config'), `Host build-box\n  HostName 127.0.0.1\nMatch exec "touch '${marker}'"\n  User matched\nHost gpu-1\n`);
     const before = readFileSync(join(home, '.ssh', 'config'));
-    expect(listConfigHosts({ fs: { readFileSync, readdirSync }, home }).hosts.map((host) => host.alias)).toEqual(['build-box', 'gpu-1']);
+    expect(listConfigHosts({ fs: { readFileSync, readdirSync, statSync }, home }).hosts.map((host) => host.alias)).toEqual(['build-box', 'gpu-1']);
     expect(existsSync(marker)).toBe(false);
     expect(readFileSync(join(home, '.ssh', 'config'))).toEqual(before);
   });

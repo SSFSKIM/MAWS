@@ -1255,7 +1255,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     emit,
     run: sshRun,
     links: sshLinks,
-    hosts: () => listConfigHosts({ fs: { readFileSync: (path, encoding) => readFileSync(path, encoding), readdirSync: (path) => readdirSync(path) }, home: sshScene?.home ?? home }),
+    hosts: () => listConfigHosts({ fs: { readFileSync: (path, encoding) => readFileSync(path, encoding), readdirSync: (path) => readdirSync(path), statSync: (path) => statSync(path) }, home: sshScene?.home ?? home }),
     head: async () => (sshPort === null ? null : sshPort.head()),
     onHeadChanged: (listener) => (sshPort === null ? () => {} : sshPort.onChanged(listener)),
     machines: sshMachines,

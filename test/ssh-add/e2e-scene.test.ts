@@ -5,7 +5,7 @@
 // real session module over the fake ssh of e2e/support/fake-ssh.mjs, the real pack source over the scene's server), so
 // the walks' plumbing is proven wherever the unit suite runs: each walk the spec takes reaches the end the spec reads.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -82,7 +82,7 @@ const add = { target: { alias: 'build-box' }, purpose: 'add' } as const;
 describe('the SSH run e2e scene, under Node', () => {
   it('the scratch home’s config lists build-box with its literal detail, gpu-1, gpu-2 and the included jump-1, and runs no Match exec', async () => {
     const w = await walk({ host: freshLinuxHost() });
-    const listed = listConfigHosts({ fs: { readFileSync: (path, encoding) => readFileSync(path, encoding), readdirSync: (path) => readdirSync(path) }, home: join(w.scene.dir, 'home') });
+    const listed = listConfigHosts({ fs: { readFileSync: (path, encoding) => readFileSync(path, encoding), readdirSync: (path) => readdirSync(path), statSync: (path) => statSync(path) }, home: join(w.scene.dir, 'home') });
     expect(listed).toEqual({
       problem: null,
       hosts: [

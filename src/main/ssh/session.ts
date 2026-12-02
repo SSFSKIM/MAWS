@@ -34,7 +34,7 @@ import { join } from 'node:path';
 import { channelArgs, controlArgs, masterArgs, renderRemoteCommand } from './args';
 import { startAskpassServer, writeAskpass, type AskpassQuestion } from './askpass';
 import { classifySshFailure } from './failures';
-import { closed, collect, endProcess, exited, failure, feed, gather, isSshFailure, OUTPUT_LIMIT } from './process';
+import { closed, collect, endProcess, exited, failure, feed, gather, holdGroup, isSshFailure, OUTPUT_LIMIT } from './process';
 import { classifyPrompt } from './prompts';
 import { evaluate, takesForkOption, type Evaluation } from './resolve';
 import type { SshAsk, SshDeps, SshFailure, SshPrompt, SshSession, SshTarget } from './types';
@@ -106,7 +106,12 @@ export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshA
     const isWithdrawn = new Promise<undefined>((resolve) => withdrawn.signal.addEventListener('abort', () => resolve(undefined), { once: true }));
     try {
       if (prompt.kind === 'notice') {
-        void ask(prompt, withdrawn.signal).catch(() => undefined);
+        // a notice is never answered; its Cancel (null) ends the opening, so a security key touched afterwards signs
+        // in nothing. It stays until its helper goes (ssh ends it once the key was touched).
+        void ask(prompt, withdrawn.signal).then(
+          (answer) => answer === null && !withdrawn.signal.aborted && stop(failure('cancelled', '')),
+          () => undefined,
+        );
         await isWithdrawn;
         return;
       }
@@ -132,7 +137,10 @@ export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshA
   function start(args: string[], env: NodeJS.ProcessEnv, stdio: Array<'ignore' | 'pipe'>, group: boolean): ChildProcess {
     const child = spawn(deps.program, args, { env, stdio: stdio as ['ignore' | 'pipe', 'ignore' | 'pipe', 'ignore' | 'pipe'], detached: group });
     child.on('error', () => undefined); // reported through collect() or the exit it leads to
-    if (group) groups.add(child);
+    if (group) {
+      groups.add(child);
+      holdGroup(child); // what ssh started in its group (a ProxyCommand) goes with it, however it ends
+    }
     return child;
   }
 
@@ -172,7 +180,7 @@ export async function openSshSession(target: SshTarget, deps: SshDeps, ask: SshA
     const place = { socket, configFile: deps.configFile ?? null, forkAfterAuthentication }; // one place for both lists
     evaluation = await evaluate(target, deps, place, masterEnv, stopper.signal);
     checkpoint();
-    const child = start(masterArgs(target, place, evaluation.resolved.floor), masterEnv, ['ignore', 'ignore', 'pipe'], true);
+    const child = start(masterArgs(target, place, evaluation.check), masterEnv, ['ignore', 'ignore', 'pipe'], true);
     master = child;
     masterErr = gather(child.stderr, 'tail');
     await new Promise<void>((resolve, reject) => {

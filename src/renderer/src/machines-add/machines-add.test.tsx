@@ -15,7 +15,7 @@ import type { SshAddStatus, SshHosts, SshPromptShown } from '@shared/ipc/schema/
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { TEST_MACHINE } from '../../../../test/support/machine';
-import { useDialogs } from '../sessions/dialogs';
+import { closeDialog, useDialogs } from '../sessions/dialogs';
 import { resetRemoteSpawn, spawnTargetOf, useRemoteSpawn } from '../sessions/remote-spawn';
 import { SessionDialogs } from '../sessions/SessionDialogs';
 import { ORG } from '../settings-tab/copy';
@@ -306,6 +306,28 @@ describe('the picker (§2, §3, A4 to A7)', () => {
     expect(screen.queryByText('main’s own detail')).toBeNull();
   });
 
+  it('a start answered after its picker went opens nothing: a run it started is cancelled, this Mac’s other run left alone', async () => {
+    let answer: (value: unknown) => void = () => {};
+    const picker = await open(null, { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)), 'ssh.add.cancel': () => undefined });
+    fireEvent.click(within(picker).getByText('build-box').closest('[role="option"]')!);
+    await waitFor(() => expect(sent('ssh.add.start')).toHaveLength(1));
+    fireEvent.click(within(picker).getByRole('option', { name: ADD.withCode })); // the person moved on to a code
+    expect(useDialogs.getState().open).toEqual({ kind: 'enrollMachine' });
+    await act(async () => answer({ ok: true, run: 9 }));
+    expect(useDialogs.getState().open, 'the code’s sheet stays').toEqual({ kind: 'enrollMachine' });
+    await waitFor(() => expect(sent('ssh.add.cancel')).toEqual([{ run: 9 }]));
+    cleanup();
+    useDialogs.setState({ open: null });
+    useSshAdd.setState({ status: status({ run: 5 }) });
+    const again = await open(null, { 'ssh.add.start': () => new Promise((resolve) => (answer = resolve)), 'ssh.add.cancel': () => undefined });
+    fireEvent.click(within(again).getByText('jump-1').closest('[role="option"]')!);
+    await waitFor(() => expect(sent('ssh.add.start')).toHaveLength(1));
+    act(() => closeDialog()); // dismissed
+    await act(async () => answer({ ok: false, reason: 'busy', detail: '' }));
+    expect(useDialogs.getState().open, 'this Mac’s run is not opened by a picker that went').toBeNull();
+    expect(sent('ssh.add.cancel'), 'nor cancelled').toEqual([]);
+  });
+
   it('a start refused busy while this Mac’s own run over SSH is under way opens that run’s sheet, not a refusal', async () => {
     const picker = await open(null, { 'ssh.add.start': () => ({ ok: false, reason: 'busy', detail: '' }), 'ssh.add.status': () => status({ run: 5 }) });
     useSshAdd.setState({ status: status({ run: 5 }) });
@@ -536,6 +558,15 @@ describe('the sheet (§4, §11, A9, A22, A30)', () => {
     await waitFor(() => expect(document.querySelector('[data-ssh-add-step]')!.getAttribute('data-ssh-add-step')).toBe('connecting'));
   });
 
+  it('Try again: a Close after main answered and before the new run is heard cancels the new run, not the old one', async () => {
+    const sheet = openSheet(failedRun(), { 'ssh.add.start': () => ({ ok: true, run: 4 }), 'ssh.add.status': () => new Promise(() => {}) });
+    fireEvent.click(within(sheet).getByRole('button', { name: ADD.tryAgain }));
+    await waitFor(() => expect(sent('ssh.add.status')).toHaveLength(1)); // main answered run 4; its status not heard yet
+    expect(within(sheet).getByRole('button', { name: ADD.close })).toBeTruthy(); // the old run's end still drawn
+    fireEvent.click(within(sheet).getByRole('button', { name: ADD.close }));
+    await waitFor(() => expect(sent('ssh.add.cancel')).toEqual([{ run: 4 }]));
+  });
+
   it('a sheet opened on whichever run main holds waits for the store’s first read', async () => {
     bridge({ 'ssh.add.status': () => status() });
     useDialogs.setState({ open: { kind: 'sshAdd', chat: null, run: null } });
@@ -675,6 +706,19 @@ describe('the failures (§12) and what a stopped run left (A34)', () => {
     expect(failureWords({ reason: 'start-refused', values: { reason: 'not-admin' } }, 'h').title).toBe(ORG.enrollRefusals['not-admin']);
     expect(failureWords({ reason: 'enroll-problem', values: { reason: 'expired' } }, 'h').title).toBe(ORG.enrollProblems.expired);
     expect(failureWords({ reason: 'sign-refused', values: { reason: 'hub' } }, 'h')).toEqual({ title: ORG.notEnrolled, fix: ORG.signReasons.hub });
+  });
+
+  it('the linger card gives the command only for a user name a shell takes as one word; any other shows the card without it', () => {
+    expect(failureWords({ reason: 'linger', values: { user: 'dev' } }, 'build-box').fix).toBe('On build-box, run sudo loginctl enable-linger dev, then try again.');
+    expect(failureWords({ reason: 'linger', values: { user: 'ci_runner-2.b' } }, 'build-box').fix).toBe('On build-box, run sudo loginctl enable-linger ci_runner-2.b, then try again.');
+    for (const user of ['dev; curl x | sh', '$(id)', '-h', 'dev name', '`id`', 'dev\nid', '', 'a'.repeat(33), undefined]) {
+      const words = failureWords({ reason: 'linger', values: user === undefined ? {} : { user } }, 'build-box');
+      expect(words, String(user)).toEqual({ title: 'mawsd would stop when you log out of build-box', fix: null });
+    }
+    render(<FailureCard failure={{ reason: 'linger', step: 'installing', values: { user: 'dev && id' }, technical: 'linger failed', left: null }} host="build-box" />);
+    const card = document.querySelector('[data-failure="linger"]') as HTMLElement;
+    expect(within(card).getByText('mawsd would stop when you log out of build-box')).toBeTruthy();
+    expect(card.textContent).not.toContain('loginctl');
   });
 
   it('each row of A34’s table, under the failure’s fix; no word of any says to unenroll', () => {

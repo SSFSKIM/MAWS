@@ -39,7 +39,7 @@ type Retry = (input: SshAddStartInput) => Promise<readonly string[] | null>;
  * Try again is single-flight: one start at a time, `replacing` while main has not answered. A close while it waits closes
  * the sheet at once and cancels the run main then starts for it, as soon as its id is known.
  */
-function useOwnRun(run: number | null, chat: AddMachineChat | null): { status: Status | null; retry: Retry; replacing: boolean; dismiss(): void } {
+function useOwnRun(run: number | null, chat: AddMachineChat | null): { status: Status | null; own: number | null; retry: Retry; replacing: boolean; dismiss(): void } {
   const status = useSshAdd((s) => s.status);
   const [mine, setMine] = useState<number | null>(run ?? (status == null ? null : status.run));
   if (mine === null && run === null && status != null) setMine(status.run); // the store read after the sheet opened
@@ -84,7 +84,7 @@ function useOwnRun(run: number | null, chat: AddMachineChat | null): { status: S
     if (flight.current !== null) flight.current.dismissed = true;
     closeDialog();
   };
-  return { status: shown ?? last, retry, replacing, dismiss };
+  return { status: shown ?? last, own: mine, retry, replacing, dismiss };
 }
 
 /** The start Try again sends: the run's own, as main says it was started (an add's host, an update's machine). */
@@ -93,12 +93,16 @@ function againOf(status: Status): SshAddStartInput {
 }
 
 export function RunSheet({ chat, run }: { chat: AddMachineChat | null; run: number | null }) {
-  const { status, retry, replacing, dismiss } = useOwnRun(run, chat);
+  const { status, own, retry, replacing, dismiss } = useOwnRun(run, chat);
   if (status === null) return null;
-  return <Drawn key={status.run} status={status} retry={retry} replacing={replacing} dismiss={dismiss} />;
+  return <Drawn key={status.run} status={status} own={own ?? status.run} retry={retry} replacing={replacing} dismiss={dismiss} />;
 }
 
-function Drawn({ status, retry, replacing, dismiss }: { status: Status; retry: Retry; replacing: boolean; dismiss(): void }) {
+/**
+ * `own`: the run this sheet holds now. It is the drawn status's run but between a Try again main answered and the new
+ * run's first status, while the old run's end is still drawn: a Close then is the new run's.
+ */
+function Drawn({ status, own, retry, replacing, dismiss }: { status: Status; own: number; retry: Retry; replacing: boolean; dismiss(): void }) {
   const [typed, setName] = useState<string | null>(null); // null: the prefill, until the person edits it
   const [nameRefusal, setNameRefusal] = useState<string | null>(null);
   const [accepted, setAccepted] = useState<string | null>(null); // the latest name main accepted (A22)
@@ -119,7 +123,7 @@ function Drawn({ status, retry, replacing, dismiss }: { status: Status; retry: R
   const cancel = () => {
     if (replacing) return dismiss(); // a Try again waits: the sheet closes, and the run started for it is cancelled
     setRefused(null);
-    void ipc.invoke('ssh.add.cancel', { run }).then((result) => !result.ok && setRefused(unanswered('ssh.add.cancel', result.error)));
+    void ipc.invoke('ssh.add.cancel', { run: own }).then((result) => !result.ok && setRefused(unanswered('ssh.add.cancel', result.error)));
   };
   // A22: main judges each value, the latest answer only; Install or Enroll waits for its yes. A value past the command's
   // bound is the name's shape refused, and is held. An empty name is held without a word. A locked name is the org's.

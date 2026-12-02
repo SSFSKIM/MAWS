@@ -107,10 +107,22 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
       const master = lists.find(isMaster)!;
       const evaluated = lists.find((argv) => argv.includes('-G'))!;
       expect(master.filter((arg) => arg.startsWith('StrictHostKeyChecking='))).toEqual([`StrictHostKeyChecking=${floor}`]);
-      expect(evaluated).toEqual(['-G', ...master.filter((arg, i) => arg !== `StrictHostKeyChecking=${floor}` && !(arg === '-o' && master[i + 1] === `StrictHostKeyChecking=${floor}`))]);
+      const check = master.indexOf(`StrictHostKeyChecking=${floor}`) - 1; // the host check's block, up to `--`
+      expect(evaluated).toEqual(['-G', ...master.slice(0, check), ...master.slice(master.indexOf('--'))]);
+      expect(master.slice(check, master.indexOf('--'))).toEqual(['-o', `StrictHostKeyChecking=${floor}`, '-o', 'NoHostAuthenticationForLocalhost=no', '-o', 'VerifyHostKeyDNS=no']);
       expect(evaluated).toEqual(expect.arrayContaining(['-N', '-T', '-p', '2222', '-M', '-S']));
       expect(master.slice(-2)).toEqual(['--', 'dev@build-box.example.com']);
       expect(session.resolved).toEqual({ hostname: 'build-box.example.com', user: 'dev', port: 2222, proxyJump: null, floor, keepsHostKeys: true });
+      await session.close();
+    }
+  });
+
+  it('passes NoHostAuthenticationForProxyCommand=no only to an ssh whose evaluation lists the option (Apple’s)', async () => {
+    for (const [listed, passed] of [[true, true], [false, false]] as const) {
+      const { deps, entries } = rig({ evaluation: evaluation(listed ? { nohostauthenticationforproxycommand: 'yes' } : {}) });
+      const session = await openSshSession(TYPED, deps, answering(), never);
+      const master = entries().flatMap((entry) => (entry.argv ? [entry.argv] : [])).find(isMaster)!;
+      expect(master.includes('NoHostAuthenticationForProxyCommand=no')).toBe(passed);
       await session.close();
     }
   });
@@ -190,7 +202,7 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     expect(await session.run({ script: 'uname -s\n' })).toMatchObject({ code: 0, stdout: 'uname -s\n' });
     const channel = entries().find((entry) => entry.argv?.at(-1) === "'/home/dev/bin/mawsd' 'keys' '--json'")!.argv!;
     expect(channel).toEqual([
-      '-F', '/dev/null', '-S', socket, '-o', 'ControlMaster=no', '-o', 'BatchMode=yes', '-o', 'ProxyCommand=false',
+      '-F', '/dev/null', '-S', socket, '-o', 'ControlMaster=no', '-o', 'BatchMode=yes', '-o', 'ProxyCommand=/usr/bin/false',
       '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no', '-T', '--', 'build-box', "'/home/dev/bin/mawsd' 'keys' '--json'",
     ]);
     expect(entries().filter((entry) => entry.command === 'sh').map((entry) => entry.stdin)).toEqual(['uname -s\n']);
@@ -309,6 +321,14 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     if (!withdrawn.aborted) await new Promise((resolve) => withdrawn.addEventListener('abort', resolve));
     expect(withdrawn.aborted).toBe(true);
     await session.close();
+  });
+
+  it('ends the opening `cancelled` when a security key’s notice is cancelled: a touch afterwards signs in nothing', async () => {
+    const { deps, leftovers, alive } = rig({ evaluation: evaluation(), questions: [{ notice: 'Confirm user presence for key ED25519-SK SHA256:x', forMs: 5_000 }] });
+    const opening = openSshSession(BUILD_BOX, deps, async (prompt) => (prompt.kind === 'notice' ? null : 'yes'), never);
+    await expect(within(4_000, opening)).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(leftovers()).toEqual([]);
+    expect(alive()).toEqual([]);
   });
 
   it('stops while the master connects: rejected `cancelled`, no process, no socket, no directory (A33)', async () => {
@@ -442,14 +462,17 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     });
   });
 
-  it('closes, and fails an opening, in bounded time when a proxy outlives the master and holds its stderr', async () => {
+  it('closes, and fails an opening, in bounded time when a proxy ignores SIGTERM and holds the master’s stderr, and the proxy does not outlive it', async () => {
+    const proxiesAlive = (r: ReturnType<typeof rig>) => r.entries().flatMap((entry) => (entry.proxy !== undefined && running(entry.proxy) ? [entry.proxy] : []));
     const live = rig({ evaluation: evaluation(), master: { proxy: true } });
     const session = await openSshSession(BUILD_BOX, live.deps, answering(), never);
     await within(8_000, session.close());
     expect(live.leftovers()).toEqual([]);
+    await expect.poll(() => proxiesAlive(live), { timeout: 2_000 }).toEqual([]);
     const failing = rig({ evaluation: evaluation(), master: { proxy: true, fail: 'ssh: connect to host 192.0.2.10 port 22: Connection refused\n' } });
     await expect(within(8_000, openSshSession(BUILD_BOX, failing.deps, answering(), never))).rejects.toMatchObject({ reason: 'refused-port' });
     expect(failing.leftovers()).toEqual([]);
+    await expect.poll(() => proxiesAlive(failing), { timeout: 2_000 }).toEqual([]);
   });
 
   it('fails a command whose output passed the limit instead of handing back a clipped stdout', async () => {

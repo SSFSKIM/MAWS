@@ -7,13 +7,17 @@
 // runs here, as it would a moment later when ssh connects. The floor: `yes` where ssh says `true`, `ask` for anything
 // weaker (`ask`, `accept-new`, `false`, `off`), always passed to the master explicitly. A known_hosts that keeps nothing
 // (every user file `/dev/null`) is reported, since nothing ssh "accepts" there is ever recognised again.
-import { evaluationArgs, readSshVersion, takesForkAfterAuthentication } from './args';
+import { evaluationArgs, readSshVersion, takesForkAfterAuthentication, type HostCheck } from './args';
 import { classifySshFailure } from './failures';
-import { collect, endProcess, failure, isSshFailure } from './process';
+import { collect, endProcess, failure, holdGroup, isSshFailure } from './process';
 import type { ResolvedHost, SshDeps, SshTarget } from './types';
 
-/** The evaluation with the names ssh uses for the destination in its questions (its HostName and HostKeyAlias). */
-export type Evaluation = { resolved: ResolvedHost; names: string[] };
+/**
+ * The evaluation with the names ssh uses for the destination in its questions (its HostName and HostKeyAlias), and the
+ * host check the master is given: its floor, and whether this ssh knows Apple's proxy exemption (`-G` lists every
+ * option the client knows, so a listed `nohostauthenticationforproxycommand` is one it will take).
+ */
+export type Evaluation = { resolved: ResolvedHost; names: string[]; check: HostCheck };
 
 export function readEvaluation(stdout: string): Evaluation | null {
   const values = new Map<string, string>();
@@ -28,16 +32,18 @@ export function readEvaluation(stdout: string): Evaluation | null {
   const proxyJump = values.get('proxyjump');
   const knownHosts = (values.get('userknownhostsfile') ?? '').split(/\s+/).filter(Boolean);
   const alias = values.get('hostkeyalias');
+  const floor = values.get('stricthostkeychecking') === 'true' ? 'yes' : 'ask';
   return {
     resolved: {
       hostname,
       user,
       port,
       proxyJump: proxyJump === undefined || proxyJump === 'none' ? null : proxyJump,
-      floor: values.get('stricthostkeychecking') === 'true' ? 'yes' : 'ask',
+      floor,
       keepsHostKeys: knownHosts.some((file) => file !== '/dev/null'),
     },
     names: alias === undefined || alias === 'none' ? [hostname] : [hostname, alias],
+    check: { floor, proxyCommandExemption: values.has('nohostauthenticationforproxycommand') },
   };
 }
 
@@ -48,6 +54,7 @@ export async function evaluate(target: SshTarget, deps: SshDeps, place: { socket
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   });
+  holdGroup(child);
   const stop = () => void endProcess(child, true);
   signal?.addEventListener('abort', stop, { once: true });
   if (signal?.aborted) stop();
@@ -72,6 +79,7 @@ export async function evaluate(target: SshTarget, deps: SshDeps, place: { socket
  */
 export async function takesForkOption(deps: SshDeps, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
   const child = deps.spawn(deps.program, ['-V'], { env, stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+  holdGroup(child);
   const stop = () => void endProcess(child, true);
   signal?.addEventListener('abort', stop, { once: true });
   if (signal?.aborted) stop();

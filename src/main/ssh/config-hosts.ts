@@ -8,10 +8,11 @@
 //   does a `Match` block; each alias once;
 // - a row's detail: the `HostName`, `User` and `Port` written literally in a block that names the alias, the first
 //   value as ssh takes the first, and nothing where that value is a `%` token. The detail is a hint, and decides nothing.
-// known_hosts is not read, and nothing is written.
+// known_hosts is not read, and nothing is written. Only a regular file is opened: the listing runs on main, where a FIFO
+// an Include glob picks up would block the whole app at its open (it is told as a file that could not be read).
 import { join } from 'node:path';
 
-export type ConfigFs = { readFileSync(path: string, encoding: 'utf8'): string; readdirSync(path: string): string[] };
+export type ConfigFs = { readFileSync(path: string, encoding: 'utf8'): string; readdirSync(path: string): string[]; statSync(path: string): { isFile(): boolean } };
 export type ConfigHost = { alias: string; literal: { user: string | null; hostname: string | null; port: number | null } };
 
 const MAX_DEPTH = 16; // ssh's READCONF_MAX_DEPTH
@@ -29,6 +30,10 @@ export function listConfigHosts(deps: { fs: ConfigFs; home: string }): { hosts: 
   function readFile(path: string, depth: number): void {
     let text: string;
     try {
+      if (!fs.statSync(path).isFile()) {
+        problem ??= `${shown(path)}: not a regular file`;
+        return;
+      }
       text = fs.readFileSync(path, 'utf8');
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
