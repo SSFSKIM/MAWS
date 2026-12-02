@@ -764,6 +764,16 @@ As built by M4 (`0c4c76e3d`..`b3d9cdaa1`, reviewed clean after two fix rounds):
 
 **M5, the window.** `PENDING_SEND.moved = 'Moved to the background · sending again'` in `src/renderer/src/composer/PendingSends.tsx`.
 
+As built by M5 (`69bfaaeff`..`47d961911`, reviewed clean after four fix rounds):
+
+- **The turn while moving is not known.** While `moving`, the driver reports the turn as `running: false, unknown: true`, and `turnAtRest()` reads a turn that is not known as not at rest; `TranscriptSlot`, `RemoteTranscriptSlot` and the computer-use strip use it, so an open turn stays open through the move (A2).
+- **A carried send's fate while the successor is gated.** `DeliveryLane.settlePlaces()` settles each old place as soon as its fate is known, gated or not, and posts nothing; before it, a carried send's old entry gained `resentAs` only when the gate opened, and the strip kept reading "Sending…" through the move (found by the first Mac run of `e2e:lane-a`).
+- **Controls while moving.** Every control but send is closed with `MOVING_REASON`, Take over included; plain sends wait for the successor and `/` commands are refused. A holder in custody offers neither Take over nor Attach, in the holder actions and in the row menus, under one predicate in `src/renderer/src/sessions/holder-custody.ts`.
+- **The sheet.** `selectShownSheet` shows the sheet an item named only while the app session still owns it, else the session's own (its current engine session's, else the newest chain id's); the panel and its tab count use it. A9's routing is proven at renderer level (two real attention items through `showWaiting` and `openSheet`, then a split).
+- **Files.** `named.ts` admits any id of the chain and searches the transcript's own folder first, then the chain newest first; its in-memory search entries are keyed by the chain, so a miss cached under an old chain is not reused.
+- `task-list.ts` is unchanged (M0's answer 11).
+- **The e2e case.** `e2e:lane-a` stages the move in M0's recorded order (the job, the park, the seam, the successor in custody, then the worker) with real store files and two Unix-socket fake bridges, and records the window's `session.changed` engine-id and holder pairs and the strip by a DOM observer.
+
 No new library is used.
 
 ## The charter's entry
