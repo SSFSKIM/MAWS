@@ -29,7 +29,9 @@ export interface AgentWorkClient {
   unfollowAgent(appSessionId: AppSessionId, agentId: AgentId): Promise<void>; // fs.unfollow for that child only: releases the follow agentEvents started
   steer(appSessionId: AppSessionId, content: string, priority: 'next'): Promise<{ messageUuid: MessageUuid }>; // the relay never sends 'now'
   stopTask(appSessionId: AppSessionId, taskId: TaskId): Promise<void>; // bounded, 8 s
-  onEventBatch(listener: (batch: { appSessionId: AppSessionId; events: SessionEvent[] }) => void): () => void;
+  // one session's batches, or every session's (null: the harness's); perf-under-load M3: the session is the batch's declared
+  // reader, so a batch of another session is dropped unvalidated (`MawsBridge.onSessionEvents`)
+  onEventBatch(appSessionId: AppSessionId | null, listener: (batch: { appSessionId: AppSessionId; events: SessionEvent[] }) => void): () => void;
   onSubagentsChanged(listener: (payload: EventPayload<'fs.subagentsChanged'>) => void): () => void;
   onWorkflowChanged(listener: (payload: EventPayload<'fs.workflowChanged'>) => void): () => void;
   onTasksChanged(listener: (payload: EventPayload<'fs.tasksChanged'>) => void): () => void;
@@ -62,7 +64,7 @@ export function createAgentWorkClient(bridge: MawsBridge): AgentWorkClient {
       const stopped = await stopSessionTask(appSessionId, taskId, bridge);
       if (stopped.state === 'refused') throw new Error(stopped.message);
     },
-    onEventBatch: (listener) => bridge.on('session.eventBatch', listener),
+    onEventBatch: (appSessionId, listener) => bridge.onSessionEvents(appSessionId === null ? {} : { appSessionId }, listener),
     onSubagentsChanged: (listener) => bridge.on('fs.subagentsChanged', listener),
     onWorkflowChanged: (listener) => bridge.on('fs.workflowChanged', listener),
     onTasksChanged: (listener) => bridge.on('fs.tasksChanged', listener),

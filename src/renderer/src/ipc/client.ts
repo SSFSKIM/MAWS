@@ -16,13 +16,17 @@
 // P5 O7 M5a (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Which machine an artifact is on"): an artifact id
 // is no address, so a command naming an artifact and no machine goes to the artifact's machine as the page's one table
 // says it (`artifacts/machines.ts`), and every answer that names artifacts as rows tells the table which machine they are on.
+// perf-under-load M3 (board 951; docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §6): an event is
+// validated and lifted once, however many listeners it has, and they all receive that one value; a listener of
+// `session.eventBatch` declares the session or kinds it wants (`onSessionEvents`), and a batch nobody wants is dropped
+// after a pre-scan of its session and kinds, unvalidated.
 import { CommandResultEnvelopeSchema, ipcError } from '@shared/ipc/errors';
 import { REGISTRY } from '@shared/ipc/registry';
 import { routeOf } from '@shared/ipc/routes';
-import type { CommandName, CommandResult, IpcError, MawsBridge, PreloadBridge } from '@shared/ipc/schema';
+import type { CommandName, CommandResult, EventName, EventSource, IpcError, MawsBridge, PreloadBridge, SessionEventsInterest } from '@shared/ipc/schema';
 import { validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
-import { count, probing } from '@shared/perf/counters'; // perf-under-load M0
-import { addressingOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
+import { count, probing, sessionTag } from '@shared/perf/counters'; // perf-under-load M0, M3
+import { ADDRESS_SEPARATOR, addressingOf, bareOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import * as z from 'zod';
 import { artifactRouteOf, heardArtifacts } from '../artifacts/machines';
@@ -48,6 +52,7 @@ function refused(message: string): CommandResult<CommandName> {
 
 // `bridge` is read on every call, so a client can be created before the preload's bridge is reachable (tests).
 export function createClient(bridge: () => PreloadBridge): MawsBridge {
+  const channels = new WeakMap<PreloadBridge, Map<EventName, Channel>>(); // perf-under-load M3: see `subscribe`
   return {
     get localMachine() {
       return bridge().localMachine;
@@ -110,31 +115,168 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
       }
     },
     on(name, listener) {
-      return bridge().on(name, (payload, machine) => {
-        if (probing()) {
-          // perf-under-load M0 (board 951): H4, each payload this listener's bridge copy received, and its validation
-          count(`ipc.in.${name}`);
-          count(`ipc.validate.${name}`);
-        }
-        const checked = validateEventPayload(name, payload);
-        if (!checked.ok) {
-          console.error(`[ipc] dropped invalid ${name} event`, checked.issues);
-          return;
-        }
-        const from = machine ?? bridge().localMachine;
-        let lifted: typeof checked.value;
-        try {
-          lifted = addressing.event(name).lift(checked.value, from);
-        } catch (error) {
-          console.error(`[ipc] dropped ${name} event from ${from}`, error);
-          return;
-        }
-        if (probing()) count(`ipc.listener.${name}`);
-        listener(lifted, { machine: from });
-      });
+      return subscribe(name, { listener: listener as Listener, interest: null });
+    },
+    onSessionEvents(interest, listener) {
+      return subscribe('session.eventBatch', { listener: listener as Listener, interest });
     },
     pathForFile: (file) => bridge().pathForFile(file), // C7: no IPC; the preload asks Electron
   };
+
+  // perf-under-load M3 (board 951; docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §6): one bridge
+  // subscription per event name, held while the name has a listener, so a payload crosses the context bridge, is validated
+  // and is lifted once, and every listener receives that one value, in the order they subscribed. Kept by the bridge it
+  // was made on, which `bridge` reads afresh, so a listener joins the bridge current when it subscribes (tests swap it).
+  function subscribe(name: EventName, entry: Entry): () => void {
+    const raw = bridge();
+    let byName = channels.get(raw);
+    if (byName === undefined) channels.set(raw, (byName = new Map()));
+    let channel = byName.get(name);
+    if (channel === undefined) {
+      const entries = new Set<Entry>();
+      channel = { entries, off: raw.on(name, (payload, machine) => deliver(name, entries, payload, machine ?? raw.localMachine)) };
+      byName.set(name, channel);
+    }
+    const held = channel;
+    const named = byName;
+    held.entries.add(entry);
+    let subscribed = true;
+    return () => {
+      if (!subscribed) return;
+      subscribed = false;
+      held.entries.delete(entry);
+      if (held.entries.size > 0 || named.get(name) !== held) return;
+      named.delete(name);
+      held.off();
+    };
+  }
+
+  function deliver(name: EventName, entries: ReadonlySet<Entry>, payload: unknown, from: MachineRef): void {
+    const probe = probing();
+    if (probe) count(`ipc.in.${name}`); // perf-under-load M0: H4, each payload received
+    // the listeners as they stand when the payload arrives: one that subscribes during the delivery hears the next one
+    let targets = [...entries];
+    // `session.eventBatch`: its session and kinds read from the raw payload, and only the listeners that want it kept; a
+    // batch nobody wants is dropped unvalidated. A payload the pre-scan cannot read is one the schema refuses, so it goes
+    // on to validation, which logs its drop as any invalid event's.
+    let scan: Scan | null = null;
+    if (name === 'session.eventBatch') {
+      scan = prescan(payload, from);
+      if (probe) countPrescan(scan, entries);
+      if (scan !== null) {
+        const read = scan;
+        targets = targets.filter((entry) => wants(entry.interest, read));
+        if (targets.length === 0) return;
+      }
+    }
+    if (probe) {
+      count(`ipc.validate.${name}`);
+      if (scan?.deltasAlone) count(`ipc.deltas.validate#${sessionTag(scan.bare)}`);
+    }
+    const checked = validateEventPayload(name, payload);
+    if (!checked.ok) {
+      console.error(`[ipc] dropped invalid ${name} event`, checked.issues);
+      return;
+    }
+    if (scan === null && name === 'session.eventBatch') return; // unreachable: the schema refuses what the pre-scan cannot read
+    let lifted: typeof checked.value;
+    try {
+      lifted = addressing.event(name).lift(checked.value, from);
+    } catch (error) {
+      console.error(`[ipc] dropped ${name} event from ${from}`, error);
+      return;
+    }
+    const source: EventSource = { machine: from };
+    // the spec's constraint: a value handed to several listeners is never mutated by one; dev and test builds hold them to it
+    if (FREEZES) {
+      deepFreeze(lifted);
+      Object.freeze(source);
+    }
+    for (const entry of targets) {
+      if (probe) countRun(name, entry, scan);
+      try {
+        entry.listener(lifted, source);
+      } catch (error) {
+        // a listener's fault is its own: the others still hear the event
+        console.error(`[ipc] a listener of ${name} failed`, error);
+      }
+    }
+  }
+}
+
+// A dev or test build (Vite's and vitest's mode; never a packaged or harness build, whose measured scenes must not pay for
+// it), read through a cast so the module also type-checks in the node project, as `ipc` below is.
+const FREEZES = (import.meta as ImportMeta & { env?: { DEV?: boolean } }).env?.DEV === true;
+
+type Listener = (payload: unknown, from: EventSource) => void;
+// a listener with what it declared; `interest` null: every payload of its name
+interface Entry {
+  listener: Listener;
+  interest: SessionEventsInterest | null;
+}
+interface Channel {
+  entries: Set<Entry>;
+  off: () => void;
+}
+
+// What the pre-scan reads of a raw `session.eventBatch`: its session's address as the lift makes it (the machine it came
+// from, then the bare id), and its events' kinds. Nothing else of the payload is read before validation.
+interface Scan {
+  bare: string;
+  address: string;
+  kinds: ReadonlySet<string>;
+  deltasAlone: boolean; // every event a content delta: what an unshown stream mostly sends (Acceptance 4)
+}
+
+function prescan(payload: unknown, from: MachineRef): Scan | null {
+  if (typeof payload !== 'object' || payload === null) return null;
+  const { appSessionId, events } = payload as { appSessionId?: unknown; events?: unknown };
+  if (typeof appSessionId !== 'string' || !Array.isArray(events)) return null;
+  const kinds = new Set<string>();
+  for (const event of events as unknown[]) {
+    const kind = typeof event === 'object' && event !== null ? (event as { kind?: unknown }).kind : undefined;
+    if (typeof kind !== 'string') return null;
+    kinds.add(kind);
+  }
+  return { bare: appSessionId, address: `${from}${ADDRESS_SEPARATOR}${appSessionId}`, kinds, deltasAlone: kinds.size === 1 && kinds.has('assistant.block.delta') };
+}
+
+function wants(interest: SessionEventsInterest | null, scan: Scan): boolean {
+  if (interest === null) return true;
+  if (interest.appSessionId !== undefined && interest.appSessionId !== scan.address) return false;
+  return interest.kinds === undefined || interest.kinds.some((kind) => scan.kinds.has(kind));
+}
+
+// perf-under-load M3: the pre-scan's counters, for the counted scene's H4 readings (Acceptance 4): each batch pre-scanned;
+// a batch of deltas alone by its session, so the scene tells an unshown stream's from the shown one's; and, for each kind
+// some listener declared, the batches that carry it.
+function countPrescan(scan: Scan | null, entries: ReadonlySet<Entry>): void {
+  count('ipc.prescan.session.eventBatch');
+  if (scan === null) return;
+  if (scan.deltasAlone) count(`ipc.deltas.prescan#${sessionTag(scan.bare)}`);
+  const declared = new Set<string>();
+  for (const { interest } of entries) for (const kind of interest?.kinds ?? []) if (scan.kinds.has(kind)) declared.add(kind);
+  for (const kind of declared) count(`ipc.kind.${kind}`);
+}
+
+// a listener's run, and for `session.eventBatch` what the counted scene reads of it: a run on a batch of deltas alone, and
+// a run of a listener on a batch carrying a kind it declared, by kind
+function countRun(name: EventName, entry: Entry, scan: Scan | null): void {
+  count(`ipc.listener.${name}`);
+  if (scan === null) return;
+  if (scan.deltasAlone) count(`ipc.deltas.listener#${sessionTag(scan.bare)}`);
+  for (const kind of entry.interest?.kinds ?? []) if (scan.kinds.has(kind)) count(`ipc.kind.${kind}.runs`);
+}
+
+// Plain objects and arrays, all the way down; anything else (a typed array, a class's instance) is left as it is.
+function deepFreeze(value: unknown): void {
+  if (typeof value !== 'object' || value === null || Object.isFrozen(value)) return;
+  if (!Array.isArray(value)) {
+    const proto: unknown = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return;
+  }
+  Object.freeze(value);
+  for (const child of Object.values(value)) deepFreeze(child);
 }
 
 // the page's bridge (`window.maws`, which is the global object's in a page), read through `globalThis` so the module also

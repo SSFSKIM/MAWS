@@ -8,6 +8,7 @@ import type { CommandName, CommandResult, EventName, EventPayload, EventSource, 
 import { act, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
+import { sessionEventsOver } from '../../../../../test/support/fake-client'; // perf-under-load M3
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { useTranscriptStore } from '../../stores/transcript';
@@ -58,6 +59,7 @@ function fakeClient() {
       listeners.set(name, set);
       return () => set.delete(listener);
     }) as MawsBridge['on'],
+    onSessionEvents: (interest, listener) => sessionEventsOver(client.on as never)(interest, listener), // perf-under-load M3
     pathForFile: () => '', // C7: MawsBridge gained pathForFile
   };
   const emit = <N extends EventName>(name: N, payload: EventPayload<N>, machine: MachineRef = TEST_MACHINE) => {
@@ -2638,7 +2640,7 @@ describe('ipcSource after the engine host is lost (E10)', () => {
     useTranscriptStore.getState().detach(source.key!);
     let listened = 0;
     const listen = fake.client.on;
-    fake.client.on = ((name: EventName, listener: never) => ((listened += name === 'host.status' ? 1 : 0), listen(name, listener))) as MawsBridge['on'];
+    fake.client.on = ((name: EventName, listener: never) => ((listened += name === 'host.status' ? 1 : 0), listen(name as never, listener))) as MawsBridge['on'];
     table(fake, []); // it answers after the cleanup, empty
     await flush();
     expect(listened, 'no wait listens').toBe(0);

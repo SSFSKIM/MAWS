@@ -121,6 +121,16 @@ const ONE_SCHEMA = [
 ];
 const mawsSchemaPlugin = { rules: { 'one-schema': builtinRules.get('no-restricted-syntax') } };
 // P3-B end
+// perf-under-load M3 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §6): every renderer listener of
+// `session.eventBatch` declares what it wants through the client's `onSessionEvents`, so a batch nobody wants is dropped
+// before validation. `MawsBridge.on` refuses the name by its type; this refuses it on any bridge, the preload's included.
+const ONE_DELIVERY = [
+  {
+    selector: "CallExpression[callee.property.name='on'][arguments.0.value='session.eventBatch']",
+    message: "Hear session.eventBatch through the client's onSessionEvents, declaring the session or event kinds the listener wants (perf-under-load M3, board 951).",
+  },
+];
+const mawsIpcPlugin = { rules: { 'one-delivery': builtinRules.get('no-restricted-syntax') } };
 // P4-W2L start: English throughout (P4 Decision Log 4). Every age, date and time MAWS shows is written by one module in
 // one display locale, src/shared/app/date-format.ts; a date formatter built elsewhere, or a date's toLocaleDateString or
 // toLocaleTimeString, writes the system's locale into English copy. The same core rule under its own name, as the
@@ -393,6 +403,13 @@ module.exports = defineConfig(
     rules: { 'maws-schema/one-schema': ['error', ...ONE_SCHEMA] },
   },
   // P3-B end
+  // perf-under-load M3: the one-delivery rule (above); the client holds the one subscription, and tests fake the bridge.
+  {
+    files: ['src/renderer/**/*.{ts,tsx}'],
+    ignores: ['src/renderer/src/ipc/client.ts', 'src/**/*.test.{ts,tsx}', 'src/renderer/src/test-support/**'],
+    plugins: { 'maws-ipc': mawsIpcPlugin },
+    rules: { 'maws-ipc/one-delivery': ['error', ...ONE_DELIVERY] },
+  },
   // P4-W2L start: the one-locale rule (above); tests build their own English oracles.
   {
     files: ['src/**/*.{ts,tsx}'],

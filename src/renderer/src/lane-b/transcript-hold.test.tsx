@@ -13,6 +13,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { sessionEventsOver } from '../../../../test/support/fake-client'; // perf-under-load M3
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
@@ -37,6 +38,7 @@ function fakeClient() {
       listeners.set(name, set);
       return () => set.delete(listener);
     }) as MawsBridge['on'],
+    onSessionEvents: (interest, listener) => sessionEventsOver(client.on as never)(interest, listener), // perf-under-load M3
     pathForFile: () => '',
   };
   const emit = <N extends EventName>(name: N, payload: EventPayload<N>, machine: MachineRef = TEST_MACHINE) => {

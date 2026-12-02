@@ -42,7 +42,7 @@ describe('agents harness fake client', () => {
     expect(early, 'an unbound wire answers nothing').toBeNull();
 
     const batches: { appSessionId: string; events: SessionEvent[] }[] = [];
-    const off = fake.client.onEventBatch((batch) => batches.push(batch));
+    const off = fake.client.onEventBatch(A, (batch) => batches.push(batch));
     const first = wire([event('task.started', {}, { seq: 2 })]);
     fake.bindWire(A, first);
     expect(await fake.client.events(A, null)).toMatchObject({ lastSeq: 2 });

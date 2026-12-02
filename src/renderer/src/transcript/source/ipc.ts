@@ -669,8 +669,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
           if (latest === subscription) for (const held of gaps) tellGap(held.gap, held.place);
         });
       };
-      const off = client.on('session.eventBatch', (batch) => {
-        if (batch.appSessionId !== appSessionId) return;
+      const off = client.onSessionEvents({ appSessionId }, (batch) => {
         // P5 O7 M8, by arrival: only a turn of the parent's own, as the key shows it (a child's slice is not)
         if ((subscription.gapped || heldHeal !== null) && batch.events.some((event) => isTurnEvent(event) && shown(event))) liveTurnArrived();
         subscription.batch?.();
@@ -1021,9 +1020,7 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
     subscribe(listener) {
       const subscriber: Subscriber = { listener, held: [], ended: new AbortController() };
       subscribers.add(subscriber);
-      const off = client.on('session.eventBatch', (batch) => {
-        if (batch.appSessionId === appSessionId) receive(subscriber, batch.events);
-      });
+      const off = client.onSessionEvents({ appSessionId }, (batch) => receive(subscriber, batch.events));
       const offFollow = client.on('fs.followState', (state) => {
         // Both resume and the index's live-status handling stop all session followers. The child's stopped event
         // comes after its entry was removed, unlike parent status (which can precede the index's queued unfollow).
