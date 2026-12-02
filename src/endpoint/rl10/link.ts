@@ -137,6 +137,8 @@ export type Rl10Context = {
   listings: MembersContext['listings'] & { refresh(): Promise<void>; listedSessions(): readonly string[] };
   /** C6.3's walk (M4): a project sminos opened; what waited on its relaying (a stopped session's join on its sheet's account) is asked again. */
   relayed?(): void;
+  /** The question sheet's C6.4 (R6): every project sminos opened was closed (its connection ended, or was replaced). */
+  unrelayed?(): void;
   notifier: {
     pendingSet(project: string, raised: ReadonlyArray<{ session: string; request: string }>): void;
     requestMessage(message: SessionLaneMessage): void;
@@ -714,6 +716,7 @@ export class Rl10 {
     if (policy !== null) this.#ctx.policy.fromSminos(policy);
     // A connection replaced: what the last one held open on RL1 closes, and is opened again by this one's hellos.
     this.relay.closeAll();
+    this.#ctx.unrelayed?.();
     this.#rebuild.ended();
     if (this.#welcomed !== null) this.#link(false);
     this.#told = null;
@@ -753,6 +756,7 @@ export class Rl10 {
     this.members.stop();
     this.#told = null;
     this.relay.closeAll();
+    this.#ctx.unrelayed?.();
     this.#rebuild.ended();
     this.#sminos = [];
     this.#audienceSent.clear();

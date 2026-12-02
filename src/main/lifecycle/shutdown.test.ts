@@ -122,6 +122,41 @@ describe('the shutdown list', () => {
     expect(app.exit).toHaveBeenCalledOnce();
   });
 
+  // Board ticket 934 (fix wave B2): a last step is synchronous and runs right before the exit, whatever held the quit, so
+  // the bound cannot preempt it (the SSH run's processes and askpass directory, ended at once)
+  it('runs each last step synchronously right before the exit, after a step that never settles, and once', async () => {
+    vi.useFakeTimers();
+    const { app, quit } = fakeApp();
+    const order: string[] = [];
+    app.exit.mockImplementation(() => void order.push('exit'));
+    const steps = shutdownSteps(app, BOUND_MS);
+    steps.add('ssh add', () => new Promise<void>(() => {})); // a close that is slow past the bound
+    steps.last('ssh now', () => void order.push('ssh now'));
+    steps.last('after it', () => void order.push('after it'));
+    quit();
+    quit();
+    expect(order).toEqual([]);
+    await vi.advanceTimersByTimeAsync(BOUND_MS);
+    expect(order).toEqual(['ssh now', 'after it', 'exit']);
+  });
+
+  it('runs the last steps on an unheld quit too, after every step, and a throwing one does not stop the next', () => {
+    const { app, quit } = fakeApp();
+    const order: string[] = [];
+    const steps = shutdownSteps(app, BOUND_MS);
+    steps.last('ssh now', () => {
+      order.push('ssh now');
+      throw new Error('gone');
+    });
+    steps.last('after it', () => void order.push('after it'));
+    steps.add('index', () => void order.push('index'));
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(quit()).toBe(false);
+    expect(order).toEqual(['index', 'ssh now', 'after it']);
+    expect(error).toHaveBeenCalledWith('[shutdown] ssh now failed; going on', expect.any(Error));
+    error.mockRestore();
+  });
+
   // W-B review M7: a step written as an expression body answers whatever its call does (a Map's delete, a count)
   it('a step answering a truthy value that is not a thenable neither holds the quit nor is logged as failed', () => {
     const { app, quit } = fakeApp();

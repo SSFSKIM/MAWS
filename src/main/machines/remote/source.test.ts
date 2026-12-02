@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 import { genesis, memberId, newDevice, successor } from '../../../../test/endpoint/org-fixtures';
 import { heldOrgSession, watchedView, type SignedIn } from '../../org/session';
-import { createRemoteSource, rosterOf } from './source';
+import { createRemoteSource, reachAddresses, rosterOf } from './source';
 
 const dirs: string[] = [];
 const closers: Array<() => void> = [];
@@ -131,7 +131,6 @@ describe('the network watch', () => {
     const dir = mkdtempSync(join(tmpdir(), 'maws-source-'));
     dirs.push(dir);
     const session = heldOrgSession(await signedIn(o));
-    const v4 = (address: string, internal = false): NetworkInterfaceInfo => ({ address, family: 'IPv4', internal, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null });
     const table: { current: NodeJS.Dict<NetworkInterfaceInfo[]> } = { current: { lo0: [v4('127.0.0.1', true)], en0: [v4('192.168.1.2')] } };
     const logs: string[] = [];
     const source = createRemoteSource({ session, local: o.LOCAL, userData: dir, log: (l) => void logs.push(l), networkPollMs: 10, interfaces: () => table.current, linkDeps: { records: { resolve: async () => null, cached: async () => null } } });
@@ -147,6 +146,44 @@ describe('the network watch', () => {
     table.current = { en0: [v4('10.0.0.7')] };
     await until(() => logs.some((l) => l.includes('network changed')));
     expect(source.link(source.machines()[0].ref)).toBe(link);
+  });
+
+  // board 952: a local VM's start and stop (macOS vmnet, for Tart, UTM or Docker) add and remove its bridge and member
+  // interfaces, which carry no route to another machine
+  it('probes nothing when only a local VM’s bridge and member interfaces come or go', async () => {
+    const o = await org();
+    const dir = mkdtempSync(join(tmpdir(), 'maws-source-'));
+    dirs.push(dir);
+    const session = heldOrgSession(await signedIn(o));
+    const en0 = { en0: [v4('192.168.1.2')] };
+    const table: { current: NodeJS.Dict<NetworkInterfaceInfo[]> } = { current: en0 };
+    const logs: string[] = [];
+    const source = createRemoteSource({ session, local: o.LOCAL, userData: dir, log: (l) => void logs.push(l), networkPollMs: 10, interfaces: () => table.current, linkDeps: { records: { resolve: async () => null, cached: async () => null } } });
+    closers.push(() => source.close());
+    await until(() => source.machines().length === 2);
+    closers.push(source.connect(source.machines()[0]).close);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    table.current = { ...en0, bridge100: [v4('192.168.64.1'), v6('fe80::1')], vmenet0: [v6('fe80::2')] }; // the VM starts
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    table.current = en0; // and stops
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(logs.filter((l) => l.includes('network changed'))).toEqual([]);
+    table.current = { ...en0, utun4: [v4('100.64.0.2')] }; // a VPN's tunnel still counts
+    await until(() => logs.some((l) => l.includes('network changed')));
+  });
+});
+
+const v4 = (address: string, internal = false): NetworkInterfaceInfo => ({ address, family: 'IPv4', internal, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null });
+const v6 = (address: string): NetworkInterfaceInfo => ({ address, family: 'IPv6', internal: false, netmask: 'ffff:ffff:ffff:ffff::', mac: '00:00:00:00:00:00', cidr: null, scopeid: 0 });
+
+// board 952: which interfaces' addresses make the set the watch compares
+describe('reachAddresses', () => {
+  const base = { lo0: [v4('127.0.0.1', true)], en0: [v4('192.168.1.2')] };
+  it('leaves out a local VM’s bridges (bridge100 to bridge199) and their members (vmenetN)', () => {
+    for (const name of ['bridge100', 'bridge101', 'bridge199', 'vmenet0', 'vmenet12']) expect(reachAddresses({ ...base, [name]: [v4('192.168.64.1'), v6('fe80::1')] }), name).toBe(reachAddresses(base));
+  });
+  it('keeps the Thunderbolt bridge and every other bridge below 100, a VPN’s tunnels and the rest', () => {
+    for (const name of ['bridge0', 'bridge1', 'bridge10', 'bridge99', 'bridge1000', 'utun0', 'utun4', 'en1', 'vmnet8', 'vmenet']) expect(reachAddresses({ ...base, [name]: [v4('10.9.8.7')] }), name).not.toBe(reachAddresses(base));
   });
 });
 

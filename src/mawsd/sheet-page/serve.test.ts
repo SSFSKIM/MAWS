@@ -339,6 +339,13 @@ describe('the chunk and the stop (T1, T6)', () => {
   });
 });
 
+// The slow readers' deadline. The watch sees progress when a write completes, which on a full socket the kernel allows
+// only once a share of its send buffer is free again (serve.ts, watchStalls): on Linux about a megabyte on loopback, so
+// a reader taking 64 KiB every 20 ms is seen to progress only every 300 to 370 ms (measured on runners loaded by
+// nothing else), however steadily it reads. 400 ms left a loaded runner's slower timers too little room; 2 s is over
+// five times that gap, and a 12 MiB answer read so takes at least 192 reads, 3.8 s, so it still outlives the deadline.
+const SLOW_READER = { checkMs: 50, stallMs: 2_000 };
+
 describe('a response that makes no write progress (S2)', () => {
   it('is ended, and its connection’s slot released, when its client stops reading a large asset', async () => {
     const bundle = join(scratch, 'bundle');
@@ -378,7 +385,7 @@ describe('a response that makes no write progress (S2)', () => {
     writeFileSync(join(bundle, 'index.html'), '<!doctype html>');
     const size = 12 * 1024 * 1024;
     writeFileSync(join(bundle, 'assets', 'large.js'), Buffer.alloc(size, 0x62));
-    const made = page({ bundleDir: bundle, timing: { checkMs: 50, stallMs: 400 } });
+    const made = page({ bundleDir: bundle, timing: SLOW_READER });
     made.start();
     expect(await settled(made)).toBe('listening');
     const port = portOf(made);
@@ -387,16 +394,18 @@ describe('a response that makes no write progress (S2)', () => {
     await new Promise<void>((done) => reader.once('connect', () => done()));
     let received = 0;
     const ended = new Promise<void>((done) => reader.once('close', () => done()));
-    // reads a part at a time, pausing 20 ms after each: the whole takes far longer than stallMs
+    // reads a part at a time, pausing 20 ms after each: the whole takes longer than stallMs
     reader.on('data', (chunk: Buffer) => {
       received += chunk.length;
       reader.pause();
       setTimeout(() => reader.resume(), 20);
     });
     reader.setNoDelay(true);
+    const began = Date.now();
     reader.write(`GET /assets/large.js HTTP/1.1\r\nHost: sheet.localhost:${port}\r\nConnection: close\r\n\r\n`);
     await ended;
     expect(received).toBeGreaterThan(size);
+    expect(Date.now() - began).toBeGreaterThan(SLOW_READER.stallMs); // it outlived the deadline, so progress kept it
     expect(logs.some((line) => /made no write progress/.test(line))).toBe(false);
   }, 60_000);
 });
@@ -407,7 +416,7 @@ describe('a sheet’s model read by a slow reader (S2)', () => {
     const model = { session: '5eed0000-0000-4000-8000-0000000000aa', note: 'c'.repeat(size) }; // only its size matters here
     const sheets = { service: async () => ({ read: async () => model, door: () => ({ known: false }) }) } as unknown as SheetAccess;
     mkdirSync(join(scratch, 'mawsd'), { recursive: true }); // where the pairing is saved
-    const made = page({ sheets, timing: { checkMs: 50, stallMs: 400 } });
+    const made = page({ sheets, timing: SLOW_READER });
     made.start();
     expect(await settled(made)).toBe('listening');
     const port = portOf(made);
@@ -422,7 +431,7 @@ describe('a sheet’s model read by a slow reader (S2)', () => {
     await new Promise<void>((done) => reader.once('connect', () => done()));
     let received = 0;
     const ended = new Promise<void>((done) => reader.once('close', () => done()));
-    // reads a part at a time, pausing 20 ms after each: the whole takes far longer than stallMs
+    // reads a part at a time, pausing 20 ms after each: the whole takes longer than stallMs
     let head = '';
     reader.on('data', (chunk: Buffer) => {
       if (received === 0) head = chunk.subarray(0, 600).toString('latin1');
@@ -430,10 +439,12 @@ describe('a sheet’s model read by a slow reader (S2)', () => {
       reader.pause();
       setTimeout(() => reader.resume(), 20);
     });
+    const began = Date.now();
     reader.write(`GET /api/sheets/${model.session} HTTP/1.1\r\nHost: sheet.localhost:${port}\r\nAuthorization: Bearer ${paired.credential}\r\nConnection: close\r\n\r\n`);
     await ended;
     expect(head).toMatch(/^HTTP\/1\.1 200 /);
     expect(received).toBeGreaterThan(size);
+    expect(Date.now() - began).toBeGreaterThan(SLOW_READER.stallMs); // it outlived the deadline, so progress kept it
     expect(logs.some((line) => /made no write progress/.test(line))).toBe(false);
   }, 60_000);
 });

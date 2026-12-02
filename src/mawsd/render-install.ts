@@ -21,12 +21,12 @@
 // An uninstall, holding the same lock, removes this pin's entry (and its staging), refusing while a render host runs
 // from it, and prunes as an install does. A running daemon needs no telling: it reads the cache at each check, so it reports the runtime absent at
 // the next one.
-import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { flockFile, type FileLock } from './file-lock';
 import { releasesRoot, type RunningProcess } from './release';
 import { readElectronPin, readManifest, RUNTIME_BINARY, RUNTIME_MANIFEST, renderCacheRoot, runtimeName, SANDBOX_HELPER, sandboxHelperConfigured, stagingName, zipName, type ElectronPin, type RuntimeManifest } from './render-runtime';
 import type { CommandRunner } from './units/unit';
@@ -34,7 +34,6 @@ import type { CommandRunner } from './units/unit';
 const WHOLE = '.maws-unpacked'; // an unpack's mark: written once unzip finished, holding the zip's sha256
 const UNZIP_TIMEOUT_MS = 300_000;
 const LOCK = '.install-lock'; // the cache root's lock file (flock(1)'s; never removed, since a lock is on the file)
-const CONTENDED = 1; // flock --nonblock's exit when another holds the lock
 
 export interface RenderInstallDeps {
   home: string;
@@ -52,9 +51,6 @@ export interface RenderInstallDeps {
   notice?(line: string): void; // a line for the person running the install (the command line's stderr)
 }
 
-// An exclusive lock on `path`, resolved once held, with its release; `waiting` is called once if another holder makes it
-// wait
-export type FileLock = (path: string, waiting: () => void) => Promise<() => void>;
 
 export type InstallOutcome =
   | { state: 'present'; entry: string; pruned: string[] }
@@ -246,40 +242,6 @@ function published(entry: string, pin: ElectronPin, helperConfigured: (path: str
 // The cache root's lock, held; its release
 function lockCache(root: string, deps: RenderInstallDeps): Promise<() => void> {
   return (deps.lock ?? flockFile)(join(root, LOCK), () => deps.notice?.('waiting for another runtime install to finish'));
-}
-
-// The lock as flock(1) takes it (util-linux; the runtime is Linux's): on this process's own open file description of the
-// lock file, handed to `flock` as its fd 3 and to no other child (Node opens files close-on-exec; only that spawn's
-// stdio carries it). A flock(2) lock belongs to the description, so it outlives the `flock` child and lasts until the
-// release closes the fd or this process ends; nothing else can drop it mid-transaction. Tried without blocking first,
-// so a wait is said once.
-export async function flockFile(path: string, waiting: () => void): Promise<() => void> {
-  const fd = openSync(path, 'a', 0o600);
-  try {
-    if (!(await flockOn(fd, path, true))) {
-      waiting();
-      await flockOn(fd, path, false);
-    }
-  } catch (error) {
-    closeSync(fd);
-    throw error;
-  }
-  return () => closeSync(fd);
-}
-
-// `flock --exclusive [--nonblock] 3` on `fd`: whether it took the lock (false: another holds it, without blocking)
-function flockOn(fd: number, path: string, nonblock: boolean): Promise<boolean> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('flock', ['--exclusive', ...(nonblock ? ['--nonblock'] : []), '3'], { stdio: ['ignore', 'ignore', 'pipe', fd] });
-    let err = '';
-    child.stderr!.setEncoding('utf8').on('data', (chunk: string) => (err += chunk)); // stdio[2] is a pipe
-    child.once('error', (error) => reject(new Error(`cannot lock ${path}: flock (util-linux) did not run (${error.message})`, { cause: error })));
-    child.once('close', (code, signal) => {
-      if (code === 0) resolve(true);
-      else if (nonblock && code === CONTENDED) resolve(false);
-      else reject(new Error(`cannot lock ${path}: flock exited ${code ?? signal}${err.trim() === '' ? '' : `: ${err.trim()}`}`));
-    });
-  });
 }
 
 // An installer's own unpack, download or retired entry whose process is gone

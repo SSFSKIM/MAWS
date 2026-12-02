@@ -97,11 +97,13 @@ env:
   # remote (P5 O7 M2): remote lane B over RL2, the app on one profile and a second profile's enrolled mawsd on a local org;
   # it proves behaviour and carries no wall-clock bound (e2e:remote-latency, measured, holds those). It joins
   # HOSTED_MAC_E2E only by the rule below (three green `Lane: hosted` runs on one tree), CI-opt's call.
+  # ssh-add (board ticket 934): Add machine… over SSH in a harness build, a fake `ssh` playing the host and a scripted
+  # enrollment beside the Org page's fixture (src/main/ssh-add/e2e-scene.ts).
   CLASS1_E2E: >-
     default artifacts render-host library side tools to-human deliverables panel browser browser-comment browser-import
     settings transcript terminal code agents widgets c7 scm c12 available document document-app presentations
     design-systems browser-cua browser-chrome desk-web design dashboard connectors connectors-direct connectors-oauth delivery
-    discover supervisor-daemon daemon-unit machines lane-a remote sheet-page
+    discover supervisor-daemon daemon-unit machines lane-a remote sheet-page ssh-add
   # The groups §3.1's table found green on a Linux runner, the only ones a Linux lane takes (never by default). desk-web
   # (DC5): the desk's web app in a browser, against its DX3 double, which needs no Electron and no Mac. sheet-page (the
   # question sheet's C4, T24): the local page in a browser, against the built mawsd as a process under plain Node.

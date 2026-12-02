@@ -11,6 +11,8 @@ import type { HostStatus, SupervisorStatus } from '@shared/ipc/schema/host';
 import { validateEventPayload } from '@shared/ipc/validate';
 import type { DaemonStatus } from '@shared/ipc/schema/daemon';
 import { daemonStatus } from '../../../test/support/builders';
+import { mainDefines } from '../../../test/support/build-defines';
+import { mainBuildOf } from '../build-identity';
 import { CommandFailure } from '../ipc/router';
 import type { HostFacts } from './supervisor';
 import type { EngineHandoverWatch } from './engine-handover';
@@ -29,7 +31,7 @@ const supervisorStatus = (over: Partial<SupervisorStatus> = {}): SupervisorStatu
 // The daemon's status, whose engine host is the app's own build, unless a case says otherwise
 const DAEMON = daemonStatus({ build: { ...daemonStatus().build, engineHostBuildId: APP_BUILD } });
 
-function harness(shape: Partial<Pick<HostStatusDeps, 'daemon' | 'engineHandover'>> = {}) {
+function harness(shape: Partial<Pick<HostStatusDeps, 'daemon' | 'engineHandover' | 'mainBuild'>> = {}) {
   let state: HostState = { state: 'starting', pid: null, restarts: 0, revision: 0 };
   let machine: HostState = { state: 'ready', pid: 77, restarts: 0, revision: 0 }; // mawsd's machine.sock
   let facts: HostFacts = { transport: 'detached', reason: null, refused: null, waitingLiveSessions: null, lastExit: null };
@@ -113,6 +115,21 @@ function harness(shape: Partial<Pick<HostStatusDeps, 'daemon' | 'engineHandover'
 }
 
 describe('host.status', () => {
+  // board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M1): main's build is picked from the
+  // build's defines by name, so the identity a build now carries beside its stamp (__MAWS_SOURCE__), or a field the stamp
+  // gains later, never reaches the strict MainBuildSchema
+  it('built from a stamped build’s own defines, parses under its strict schema and carries nothing of __MAWS_SOURCE__', async () => {
+    const defines = await mainDefines();
+    const source = defines.__MAWS_SOURCE__;
+    expect(source).toMatchObject({ sha: expect.stringMatching(/^[0-9a-f]{40}$/), committedAt: expect.any(String) });
+    const grown = { ...defines.__MAWS_BUILD__, ...source }; // a stamp that gained the identity's fields
+    const h = harness({ mainBuild: mainBuildOf(defines.__MAWS_VERSION__, grown) });
+    const status = (await h.call('host.status')) as HostStatus;
+    expect(validateEventPayload('host.status', status).ok).toBe(true);
+    expect(status.mainBuild).toEqual({ version: defines.__MAWS_VERSION__, commit: defines.__MAWS_BUILD__.commit, builtAt: defines.__MAWS_BUILD__.builtAt });
+    expect(JSON.stringify(status)).not.toContain(source!.sha);
+  });
+
   it('answers with no supervisor while none has reported, and is emitted at every transition', async () => {
     const h = harness();
     await expect(h.call('host.status')).resolves.toEqual({

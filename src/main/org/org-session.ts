@@ -158,6 +158,7 @@ import { composeChange, normalizeChange, type ChangeEdit, type EditSelf } from '
 import { rereadFrom, startHeldOrg, type HeldOrg } from './held';
 import { hubClient, type HubClient, type HubResult, type Me, type ProvisioningKeyRoutes, type Served } from './hub-client';
 import { createEnrollment } from './enroll';
+import { createEnrollPort, type EnrollPort } from './enroll-port';
 import { createGrants, type GrantDoor, type GrantLink } from './grants';
 import { createGrantsStore, type GrantsStore } from './grants-store';
 import { createPairing } from './pairing';
@@ -165,7 +166,7 @@ import type { ProvisioningSecretStore } from './provisioning-secret-store';
 import type { RegistryFeedHooks } from './registry-feed';
 import type { OrgSession, SignedIn } from './session';
 import type { SecretStore } from './secret-store';
-import { createOrgSigner, RefusedEdit, StaleEdit, successorDraft, supersededEdit, type OrgSigner, type SignOutcome } from './signer';
+import { createOrgSigner, isRaceRefusal, RefusedEdit, StaleEdit, successorDraft, supersededEdit, type OrgSigner, type SignOutcome } from './signer';
 import { createSigningStore, type SigningStore } from './signing-store';
 import { orgTiming, type OrgTiming } from './timing';
 import { orgView } from './view';
@@ -216,6 +217,8 @@ export interface OrgSessionService extends OrgSession {
   enrollApprove(input: { generation: number; digest: string }): Promise<SignResult>;
   /** A window's cancel of the enrollment it owns (enroll.ts's `cancelRun`). */
   enrollCancel(input: { generation: number | null }, asker: ClientId): EnrollCancelResult;
+  /** Board ticket 934 (Add machine over SSH): the same enrollment as the SSH run takes it, its owner `ssh` (enroll-port.ts). */
+  enrollPort(): EnrollPort;
   /** M4b: a dropped machine's hub row deleted again (`hubRowsLeft`), the route alone. */
   dropRetry(name: string): Promise<DropRetryResult>;
   /** M4c: the create transaction (delegations.ts): the one Touch ID; the code goes from here to Secret Manager alone. */
@@ -336,6 +339,8 @@ type KeyFacts = { channelKid: string; stepUpKid: string; fingerprint: string };
 /** M3's parts, composed once a registration is held. */
 type Composed = { store: SigningStore; signer: OrgSigner; deliveries: Deliveries; weekly: Weekly; offs: Array<() => void> };
 const DAY_MS = 86_400_000;
+/** A cancel by its generation names no window (the window only picks a start out by its asker). */
+const BY_GENERATION = '' as ClientId;
 
 /** A refusal thrown inside an attempt; anything else thrown is reported as `hub`. */
 class Refusal extends Error {
@@ -1072,8 +1077,9 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
 
   function signResult(outcome: SignOutcome): SignResult {
     if (outcome.ok) return outcome;
-    if (outcome.reason === 'refused') return { ok: false, reason: 'refused', detail: outcome.findings.filter((f) => f.level === 'refuse').map((f) => f.detail).join('; ') };
-    return outcome.detail === undefined ? { ok: false, reason: outcome.reason } : { ok: false, reason: outcome.reason, detail: outcome.detail };
+    const kept = outcome.kept === false ? { kept: false as const } : {}; // board ticket 934 (A34): nothing was signed
+    if (outcome.reason === 'refused') return { ok: false, reason: 'refused', detail: outcome.findings.filter((f) => f.level === 'refuse').map((f) => f.detail).join('; '), ...kept };
+    return outcome.detail === undefined ? { ok: false, reason: outcome.reason, ...kept } : { ok: false, reason: outcome.reason, detail: outcome.detail, ...kept };
   }
 
   const notSigning: SignResult = { ok: false, reason: 'not-root', detail: 'this Mac is not signed in to the org' };
@@ -1109,13 +1115,31 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
   async function discardPending(confirmed: true, hash: string): Promise<DiscardResult> {
     const c = composed;
     if (c === null) return { ok: false, reason: 'none' };
+    const file = c.store.get();
+    const slotted = file === 'damaged' || file.pending === null || file.pending.hash !== hash ? null : file.pending.signed.state;
     const outcome = await c.signer.discardPending(confirmed, hash);
     changed();
     if (!outcome.ok) return outcome;
+    if (slotted !== null) await retireDiscardedEnrollment(slotted);
     // M4c: an unsent delegation's hub key goes with its Discard (a failed revoke leaves a stray key, never a held-up
     // Discard). The `marker` stays in main; the answer keeps its shape.
     await delegations.discarded(outcome.marker);
     return { ok: true, unsent: outcome.unsent, hubVersion: outcome.hubVersion, ...(outcome.forkAt === undefined ? {} : { forkAt: outcome.forkAt }) };
+  }
+
+  /**
+   * Board ticket 934: an SSH run's enrollment whose candidate the discarded state listed ends with it. Its run said what
+   * it knew (`pending`, or `signed-fork`) and ended; nothing else would end the generation, which would poll, and refuse
+   * every start, until its token expires. A sheet's enrollment is the open sheet's to cancel.
+   */
+  async function retireDiscardedEnrollment(discarded: OrgState): Promise<void> {
+    const e = enrollment.status();
+    const c = e?.candidate ?? null;
+    if (e === null || e.owner !== 'ssh' || c === null) return;
+    const keys = await Promise.all(discarded.machines.filter((m) => m.ref === c.ref).map((m) => keyId(m.pub)));
+    if (!keys.includes(c.keyId)) return;
+    const result = enrollment.cancelRun({ generation: e.generation }, BY_GENERATION, 'ssh');
+    if (result.ok) log(`enrollment ${e.generation} retired with the discarded state that listed ${c.name}`);
   }
 
   async function resetSigning(confirmed: true): Promise<void> {
@@ -1344,6 +1368,45 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     timing: deps.timing,
     now: deps.now,
     log,
+  });
+
+  // Board ticket 934: who hears the sign-in end or the session close (the SSH run, which stops, §11)
+  const endedListeners = new Set<() => void>();
+  const sessionEnded = () => {
+    for (const listener of [...endedListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        log(`a listener of the sign-in's end failed: ${(error as Error).message}`);
+      }
+    }
+  };
+  // Board ticket 934 (Add machine over SSH, A36): the enrollment as the SSH run takes it, its head read again through the
+  // feed's own sync, and the signer's slot as the run classifies a stopped run's candidate by it (A34).
+  const enrollPort = createEnrollPort({
+    enrollment,
+    view: () => heldView(),
+    hub: () => registration?.hub ?? null,
+    slot: () => {
+      if (composed === null) return null;
+      const file = composed.store.get();
+      const pending = composed.signer.pending();
+      if (file === 'damaged' || file.pending === null || pending === null) return null;
+      // what it waits on, by the signer's facts (Decision Log 42): its hub disabled or the slot held back, a refusal of the
+      // hub's other than a lost race the signer judges itself, or neither
+      const waits = signerHub() === null || pending.unsent !== null ? 'blocked' : pending.refused !== null && !isRaceRefusal(pending.refused) ? 'refused' : 'retrying';
+      return { state: file.pending.signed.state, fork: pending.fork, waits };
+    },
+    reread: () => sync(),
+    onChanged: (listener) => {
+      const told = () => listener();
+      statusListeners.add(told);
+      return () => void statusListeners.delete(told);
+    },
+    onEnded: (listener) => {
+      endedListeners.add(listener);
+      return () => void endedListeners.delete(listener);
+    },
   });
 
   // ---- M4c: the delegations ----
@@ -2020,6 +2083,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     // and the hub rows left to delete are the sign-in's.
     pairing.cancel();
     enrollment.cancel();
+    sessionEnded(); // board ticket 934: the SSH run stops with the sign-in
     hubRowsLeft = [];
     // M4c: a create in flight goes no further and its key pair and token are dropped; the hub's key list was this sign-in's
     delegations.fence();
@@ -2081,6 +2145,7 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     //    enrollment, whose poll in flight is joined with the parts, and the grants, whose sign, read or act in flight is.
     pairing.cancel();
     const enrollmentClosed = enrollment.close();
+    sessionEnded(); // board ticket 934: and with the session
     // M4c: a create in flight goes no further, and its key pair, token and code are dropped (it writes nothing of its own)
     const delegationsClosed = delegations.close();
     const grantsClosed = grants
@@ -2143,9 +2208,11 @@ export function createOrgSession(deps: OrgSessionDeps): OrgSessionService {
     pairStart: (input) => pairing.start(input),
     pairApprove: (input) => pairing.approve(input),
     pairCancel: () => pairing.cancel(),
-    enrollStart: (input, asker) => enrollment.start(input, asker),
-    enrollApprove: (input) => enrollment.approve(input),
-    enrollCancel: (input, asker) => enrollment.cancelRun(input, asker),
+    // `org.enroll.*` is the enrollment sheet's path (A36); the SSH run's is `enrollPort`
+    enrollStart: (input, asker) => enrollment.start(input, asker, 'sheet'),
+    enrollApprove: (input) => enrollment.approve(input, 'sheet'),
+    enrollCancel: (input, asker) => enrollment.cancelRun(input, asker, 'sheet'),
+    enrollPort: () => enrollPort,
     dropRetry,
     delegationCreate: (input) => delegations.create(input),
     delegationRewrite: (input) => delegations.rewrite(input),

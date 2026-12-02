@@ -35,7 +35,7 @@ vi.mock('electron', () => ({ systemPreferences: { promptTouchID: () => Promise.r
 import type { ClientId } from '@shared/ipc/client';
 import { OrgEnrollingStatusSchema, type OrgEnrollingStatus, type SignResult } from '@shared/ipc/schema/org';
 import { createStateSigner, type Confirmation, type StepUpPrompt } from '../device/step-up';
-import { createEnrollment, ENROLL_TTL_S, type Enrollment, type EnrollmentContext } from './enroll';
+import { CANT_SIGN, createEnrollment, ENROLL_TTL_S, type Enrollment, type EnrollmentContext } from './enroll';
 import { orgFiles, SIGNING_FILE, type SigningFile } from './files';
 import { startHeldOrg, type HeldOrg } from './held';
 import type { EnrollmentKey, HubClient, HubResult, MintedEnrollment, Served } from './hub-client';
@@ -299,7 +299,7 @@ const OTHER = 'window-b' as ClientId;
 const THIRD = 'window-c' as ClientId;
 
 async function started(h: Harness, name: string, replace?: string) {
-  const answer = await h.enrollment.start({ name, ...(replace === undefined ? {} : { replace }) }, WINDOW);
+  const answer = await h.enrollment.start({ name, ...(replace === undefined ? {} : { replace }) }, WINDOW, 'sheet');
   if (!answer.ok) throw new Error(`refused: ${JSON.stringify(answer)}`);
   const code = decodeEnrollmentCodeV2(answer.code);
   const id = h.hub.enrollments.at(-1)!.id;
@@ -350,7 +350,7 @@ describe('starting an enrollment', () => {
     expect(enroll.code).toEqual({ hub: HUB, token: h.hub.enrollments[0].token, roots: head.root.keys, recoveryPub: head.root.recoveryPub, k: enroll.code.k, machine: 'box' });
     expect(base64urlDecode(enroll.code.k)).toHaveLength(32);
     expect(enroll.expires).toBe(h.hub.enrollments[0].expires);
-    expect(status(h)).toEqual({ generation: 1, name: 'box', replace: null, expires: enroll.expires, candidate: null, problem: null });
+    expect(status(h)).toEqual({ generation: 1, name: 'box', replace: null, expires: enroll.expires, candidate: null, problem: null, owner: 'sheet' });
     await pause(30);
     enroll.clean();
     h.enrollment.cancel();
@@ -359,11 +359,11 @@ describe('starting an enrollment', () => {
 
   it("a start's answer names the run it made: its generation is the one the status publishes", async () => {
     const h = await harness();
-    const first = await h.enrollment.start({ name: 'box' }, WINDOW);
+    const first = await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet');
     expect(first).toMatchObject({ ok: true, generation: 1 });
     expect(status(h).generation).toBe(1);
     h.enrollment.cancel();
-    const second = await h.enrollment.start({ name: 'box' }, WINDOW);
+    const second = await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet');
     expect(second).toMatchObject({ ok: true, generation: 2 });
     expect(status(h).generation).toBe(2);
     h.enrollment.cancel();
@@ -381,29 +381,29 @@ describe('starting an enrollment', () => {
   it("refuses before any mint: a non-admin, a Mac that can't sign, a name out of grammar, listed, or under a prefix, a re-enrollment of no machine, while one runs, while another attempt runs, and with no hub", async () => {
     const h = await harness();
     h.self = { member: BEA, device: 'dev-bea' };
-    expect(await h.enrollment.start({ name: 'box' }, WINDOW)).toMatchObject({ ok: false, reason: 'not-admin' });
+    expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'not-admin' });
     h.self = { member: OWNER, device: 'dev-app' };
     h.maySign = false;
-    expect(await h.enrollment.start({ name: 'box' }, WINDOW)).toEqual({ ok: false, reason: 'not-root', detail: "This Mac can't sign: enroll from an admin's Mac that does" });
+    expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toEqual({ ok: false, reason: 'not-root', detail: "This Mac can't sign: enroll from an admin's Mac that does" });
     h.maySign = true;
-    expect(await h.enrollment.start({ name: 'hub' }, WINDOW)).toMatchObject({ ok: false, reason: 'shape' });
-    expect(await h.enrollment.start({ name: 'a/b' }, WINDOW)).toMatchObject({ ok: false, reason: 'shape' });
-    expect(await h.enrollment.start({ name: 'Mini' }, WINDOW)).toMatchObject({ ok: false, reason: 'machine-name-taken' });
-    expect(await h.enrollment.start({ name: 'DC-vm9' }, WINDOW)).toEqual({ ok: false, reason: 'prefix-names-machine', detail: 'DC-vm9 falls under the delegation prefix dc-' }); // the sheet's line says the rest (U11a board 540)
-    expect(await h.enrollment.start({ name: 'box', replace: newRef() }, WINDOW)).toMatchObject({ ok: false, reason: 'no-machine' });
-    expect(await h.enrollment.start({ name: 'other', replace: MINI }, WINDOW)).toMatchObject({ ok: false, reason: 'shape' });
+    expect(await h.enrollment.start({ name: 'hub' }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'shape' });
+    expect(await h.enrollment.start({ name: 'a/b' }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'shape' });
+    expect(await h.enrollment.start({ name: 'Mini' }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'machine-name-taken' });
+    expect(await h.enrollment.start({ name: 'DC-vm9' }, WINDOW, 'sheet')).toEqual({ ok: false, reason: 'prefix-names-machine', detail: 'DC-vm9 falls under the delegation prefix dc-' }); // the sheet's line says the rest (U11a board 540)
+    expect(await h.enrollment.start({ name: 'box', replace: newRef() }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'no-machine' });
+    expect(await h.enrollment.start({ name: 'other', replace: MINI }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'shape' });
     h.busy = true;
-    expect(await h.enrollment.start({ name: 'box' }, WINDOW)).toMatchObject({ ok: false, reason: 'busy' });
+    expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'busy' });
     h.busy = false;
     h.online = false;
-    expect(await h.enrollment.start({ name: 'box' }, WINDOW)).toEqual({ ok: false, reason: 'hub', detail: 'the hub sign-in has ended' }); // the sheet's line says to sign in again
+    expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toEqual({ ok: false, reason: 'hub', detail: 'the hub sign-in has ended' }); // the sheet's line says to sign in again
     h.signedIn = false;
-    expect(await h.enrollment.start({ name: 'box' }, WINDOW)).toMatchObject({ ok: false, reason: 'not-root' });
+    expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'not-root' });
     expect(h.hub.mints).toEqual([]);
     h.signedIn = true;
     h.online = true;
     await started(h, 'box');
-    expect(await h.enrollment.start({ name: 'box2' }, WINDOW)).toMatchObject({ ok: false, reason: 'busy' });
+    expect(await h.enrollment.start({ name: 'box2' }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'busy' });
     expect(h.hub.mints).toHaveLength(1);
     h.enrollment.cancel();
     // a start after the last one ended is a new generation
@@ -415,12 +415,12 @@ describe('starting an enrollment', () => {
   it("the hub's refusal of the mint is the start's, and an enrollment cancelled while its token was minted never starts", async () => {
     const h = await harness();
     h.hub.mintAnswer = { ok: false, kind: 'status', status: 403, error: 'not-admin' };
-    expect(await h.enrollment.start({ name: 'box' }, WINDOW)).toEqual({ ok: false, reason: 'refused', detail: '403 not-admin' }); // the hub's status and code: the sheet's line says it refused
+    expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toEqual({ ok: false, reason: 'refused', detail: '403 not-admin' }); // the hub's status and code: the sheet's line says it refused
     h.hub.mintAnswer = { ok: false, kind: 'unreachable', detail: 'down' };
-    expect(await h.enrollment.start({ name: 'box' }, WINDOW)).toEqual({ ok: false, reason: 'hub', detail: 'the hub was not reached: down' });
+    expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toEqual({ ok: false, reason: 'hub', detail: 'the hub was not reached: down' });
     h.hub.mintAnswer = null;
-    const pending = h.enrollment.start({ name: 'box' }, WINDOW);
-    const second = h.enrollment.start({ name: 'box2' }, WINDOW);
+    const pending = h.enrollment.start({ name: 'box' }, WINDOW, 'sheet');
+    const second = h.enrollment.start({ name: 'box2' }, WINDOW, 'sheet');
     h.enrollment.cancel();
     expect(await second, 'one at a time, the mint included').toMatchObject({ ok: false, reason: 'busy' });
     expect(await pending).toMatchObject({ ok: false, reason: 'cancelled' });
@@ -430,18 +430,18 @@ describe('starting an enrollment', () => {
   it("a window's cancel names the run it owns: a stale generation cancels nothing and says why, the current one cancels; null names only that window's own start or the run it made", async () => {
     const h = await harness();
     await started(h, 'box');
-    expect(h.enrollment.cancelRun({ generation: 2 }, WINDOW)).toEqual({ ok: false, reason: 'not-current', detail: 'enrollment 2 is not the one running (1 is): nothing was cancelled' });
-    expect(h.enrollment.cancelRun({ generation: null }, OTHER)).toEqual({ ok: false, reason: 'not-current', detail: 'no start of this window’s is under way: nothing was cancelled' });
+    expect(h.enrollment.cancelRun({ generation: 2 }, WINDOW, 'sheet')).toEqual({ ok: false, reason: 'not-current', detail: 'enrollment 2 is not the one running (1 is): nothing was cancelled' });
+    expect(h.enrollment.cancelRun({ generation: null }, OTHER, 'sheet')).toEqual({ ok: false, reason: 'not-current', detail: 'no start of this window’s is under way: nothing was cancelled' });
     expect(status(h).generation).toBe(1);
-    expect(h.enrollment.cancelRun({ generation: 1 }, OTHER)).toEqual({ ok: true }); // a numbered cancel names its run exactly, whoever sends it
+    expect(h.enrollment.cancelRun({ generation: 1 }, OTHER, 'sheet')).toEqual({ ok: true }); // a numbered cancel names its run exactly, whoever sends it
     expect(h.enrollment.status()).toBeNull();
-    expect(h.enrollment.cancelRun({ generation: 1 }, WINDOW)).toEqual({ ok: false, reason: 'not-current', detail: 'enrollment 1 is not the one running (none is): nothing was cancelled' });
+    expect(h.enrollment.cancelRun({ generation: 1 }, WINDOW, 'sheet')).toEqual({ ok: false, reason: 'not-current', detail: 'enrollment 1 is not the one running (none is): nothing was cancelled' });
 
     // a start being minted: its window's null cancels it, and it never starts; a generation never cancels a mint
     h.hub.mintAnswer = null;
-    const pending = h.enrollment.start({ name: 'box' }, WINDOW);
-    expect(h.enrollment.cancelRun({ generation: 1 }, WINDOW)).toMatchObject({ ok: false, reason: 'not-current' });
-    expect(h.enrollment.cancelRun({ generation: null }, WINDOW)).toEqual({ ok: true });
+    const pending = h.enrollment.start({ name: 'box' }, WINDOW, 'sheet');
+    expect(h.enrollment.cancelRun({ generation: 1 }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'not-current' });
+    expect(h.enrollment.cancelRun({ generation: null }, WINDOW, 'sheet')).toEqual({ ok: true });
     expect(await pending).toMatchObject({ ok: false, reason: 'cancelled' });
     expect(h.enrollment.status()).toBeNull();
     expect(h.enrollment.running()).toBe(false);
@@ -450,10 +450,10 @@ describe('starting an enrollment', () => {
   // The re-review's cancel-ownership probes (fix wave 3): a null cancel is its sender's own, never the slot's.
   it("a window refused busy cancels nothing with its null: the other window's mint goes on", async () => {
     const h = await harness();
-    const first = h.enrollment.start({ name: 'box' }, WINDOW);
-    const second = h.enrollment.start({ name: 'box2' }, OTHER); // refused at once: the first's mint holds the slot
+    const first = h.enrollment.start({ name: 'box' }, WINDOW, 'sheet');
+    const second = h.enrollment.start({ name: 'box2' }, OTHER, 'sheet'); // refused at once: the first's mint holds the slot
     // its window closes before that answer shows, while the first's token is still being minted
-    expect(h.enrollment.cancelRun({ generation: null }, OTHER)).toMatchObject({ ok: false, reason: 'not-current' });
+    expect(h.enrollment.cancelRun({ generation: null }, OTHER, 'sheet')).toMatchObject({ ok: false, reason: 'not-current' });
     expect(await second).toMatchObject({ ok: false, reason: 'busy' });
     expect(await first).toMatchObject({ ok: true });
     expect(status(h)).toMatchObject({ generation: 1, name: 'box' });
@@ -463,22 +463,22 @@ describe('starting an enrollment', () => {
   it("a window's null after its run was published cancels that run, while it is still the current one", async () => {
     const h = await harness();
     await started(h, 'box'); // main has answered and published generation 1; the sheet hasn't shown it yet
-    expect(h.enrollment.cancelRun({ generation: null }, WINDOW)).toEqual({ ok: true });
+    expect(h.enrollment.cancelRun({ generation: null }, WINDOW, 'sheet')).toEqual({ ok: true });
     expect(h.enrollment.status()).toBeNull();
     expect(h.enrollment.running()).toBe(false);
     // once another run is the current one, the first window's null reaches nothing
-    expect((await h.enrollment.start({ name: 'box' }, OTHER)).ok).toBe(true);
-    expect(h.enrollment.cancelRun({ generation: null }, WINDOW)).toMatchObject({ ok: false, reason: 'not-current' });
+    expect((await h.enrollment.start({ name: 'box' }, OTHER, 'sheet')).ok).toBe(true);
+    expect(h.enrollment.cancelRun({ generation: null }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'not-current' });
     expect(status(h).generation).toBe(2);
     h.enrollment.cancel();
   });
 
   it('a null from a window that started nothing cancels nothing: neither a mint nor a run', async () => {
     const h = await harness();
-    const first = h.enrollment.start({ name: 'box' }, WINDOW);
-    expect(h.enrollment.cancelRun({ generation: null }, THIRD)).toMatchObject({ ok: false, reason: 'not-current' });
+    const first = h.enrollment.start({ name: 'box' }, WINDOW, 'sheet');
+    expect(h.enrollment.cancelRun({ generation: null }, THIRD, 'sheet')).toMatchObject({ ok: false, reason: 'not-current' });
     expect(await first).toMatchObject({ ok: true });
-    expect(h.enrollment.cancelRun({ generation: null }, THIRD)).toMatchObject({ ok: false, reason: 'not-current' });
+    expect(h.enrollment.cancelRun({ generation: null }, THIRD, 'sheet')).toMatchObject({ ok: false, reason: 'not-current' });
     expect(status(h).generation).toBe(1);
     h.enrollment.cancel();
   });
@@ -519,7 +519,7 @@ describe('the polling', () => {
     await enroll.post({ ref: key.ref });
     await until(() => status(h).problem !== null, 'the end');
     expect(status(h)).toMatchObject({ problem: 'key-changed', candidate: shown.candidate });
-    expect(await h.enrollment.approve({ generation: shown.generation, digest: shown.candidate!.digest })).toMatchObject({ ok: false, reason: 'stale' });
+    expect(await h.enrollment.approve({ generation: shown.generation, digest: shown.candidate!.digest }, 'sheet')).toMatchObject({ ok: false, reason: 'stale' });
     expect(h.prompts).toEqual([]);
     expect(h.hub.posts).toEqual([]);
   });
@@ -555,7 +555,7 @@ describe('the polling', () => {
     const right = await started(h, 'gone');
     await right.post({ ref: GONE });
     await until(() => status(h).candidate !== null, 'the candidate');
-    expect(await h.enrollment.approve({ generation: status(h).generation, digest: status(h).candidate!.digest })).toEqual({ ok: true, version: 4 });
+    expect(await h.enrollment.approve({ generation: status(h).generation, digest: status(h).candidate!.digest }, 'sheet')).toEqual({ ok: true, version: 4 });
     expect(h.held.head().state.machineNames.filter((n) => n.name === 'gone')).toEqual([{ name: 'gone', ref: GONE }]);
   });
 
@@ -585,10 +585,10 @@ describe('the polling', () => {
     now.at = Date.parse(enroll.expires);
     await until(() => status(h).problem !== null, 'the end');
     expect(status(h).problem).toBe('expired');
-    expect(await h.enrollment.approve({ generation: 1, digest: status(h).candidate!.digest })).toMatchObject({ ok: false, reason: 'stale' });
+    expect(await h.enrollment.approve({ generation: 1, digest: status(h).candidate!.digest }, 'sheet')).toMatchObject({ ok: false, reason: 'stale' });
     // a start after it, its token being minted: the ended run's window clears that run alone, never the new start
-    const next = h.enrollment.start({ name: 'box' }, WINDOW);
-    expect(h.enrollment.cancelRun({ generation: 1 }, WINDOW)).toEqual({ ok: true });
+    const next = h.enrollment.start({ name: 'box' }, WINDOW, 'sheet');
+    expect(h.enrollment.cancelRun({ generation: 1 }, WINDOW, 'sheet')).toEqual({ ok: true });
     expect(await next).toMatchObject({ ok: true });
     expect(status(h)).toMatchObject({ generation: 2, problem: null });
   });
@@ -623,7 +623,7 @@ describe('the polling', () => {
     h.hub.hold.release!();
     await closing;
     expect(h.enrollment.status()).toBeNull();
-    expect(await h.enrollment.start({ name: 'box' }, WINDOW)).toMatchObject({ ok: false, reason: 'busy' });
+    expect(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'busy' });
   });
 });
 
@@ -634,7 +634,7 @@ describe('approving', () => {
     const key = await enroll.post();
     await until(() => status(h).candidate !== null, 'the candidate');
     const { generation, candidate } = status(h);
-    expect(await h.enrollment.approve({ generation, digest: candidate!.digest })).toEqual({ ok: true, version: 4 });
+    expect(await h.enrollment.approve({ generation, digest: candidate!.digest }, 'sheet')).toEqual({ ok: true, version: 4 });
     expect(h.prompts).toHaveLength(1);
     const head = h.held.head().state;
     expect(head.machines.find((m) => m.name === 'box')).toEqual({ name: 'box', ref: key.ref, pub: key.pub, owners: [OWNER] });
@@ -650,7 +650,7 @@ describe('approving', () => {
     const key = await enroll.post({ ref: MINI });
     await until(() => status(h).candidate !== null, 'the candidate');
     const { generation, candidate } = status(h);
-    expect(await h.enrollment.approve({ generation, digest: candidate!.digest })).toEqual({ ok: true, version: 4 });
+    expect(await h.enrollment.approve({ generation, digest: candidate!.digest }, 'sheet')).toEqual({ ok: true, version: 4 });
     const head = h.held.head().state;
     expect(head.machines).toEqual([{ name: 'mini', ref: MINI, pub: key.pub, owners: [OWNER] }]);
     expect(head.retired.filter((r) => 'machine' in r.holder && r.holder.machine === MINI)).toEqual([{ keyId: await keyId(h.miniKey.pub), pub: h.miniKey.pub, notAfter: head.issued, holder: { machine: MINI } }]);
@@ -662,12 +662,12 @@ describe('approving', () => {
     await first.post();
     await until(() => status(h).candidate !== null, 'the candidate');
     const old = status(h);
-    expect(await h.enrollment.approve({ generation: old.generation, digest: 'A'.repeat(43) })).toMatchObject({ ok: false, reason: 'stale' });
+    expect(await h.enrollment.approve({ generation: old.generation, digest: 'A'.repeat(43) }, 'sheet')).toMatchObject({ ok: false, reason: 'stale' });
     h.enrollment.cancel();
     const second = await started(h, 'box');
     await second.post();
     await until(() => status(h).candidate !== null, 'the second candidate');
-    expect(await h.enrollment.approve({ generation: old.generation, digest: status(h).candidate!.digest })).toMatchObject({ ok: false, reason: 'stale' });
+    expect(await h.enrollment.approve({ generation: old.generation, digest: status(h).candidate!.digest }, 'sheet')).toMatchObject({ ok: false, reason: 'stale' });
     expect(h.prompts).toEqual([]);
     expect(h.hub.posts).toEqual([]);
   });
@@ -680,7 +680,7 @@ describe('approving', () => {
     const { generation, candidate } = status(h);
     const reads = h.hub.reads.length;
     await enroll.post({ ref: key.ref });
-    expect(await h.enrollment.approve({ generation, digest: candidate!.digest })).toMatchObject({ ok: false, reason: 'stale' });
+    expect(await h.enrollment.approve({ generation, digest: candidate!.digest }, 'sheet')).toMatchObject({ ok: false, reason: 'stale' });
     expect(h.hub.reads.length).toBe(reads + 1);
     expect(status(h).problem).toBe('key-changed');
     expect(h.prompts).toEqual([]);
@@ -697,7 +697,7 @@ describe('approving', () => {
       s.machines.push(other);
       s.machineNames.push({ name: other.name, ref: other.ref });
     });
-    expect(await h.enrollment.approve({ generation, digest: candidate!.digest })).toMatchObject({ ok: false, reason: 'refused' });
+    expect(await h.enrollment.approve({ generation, digest: candidate!.digest }, 'sheet')).toMatchObject({ ok: false, reason: 'refused' });
     expect(status(h).problem).toBe('machine-names');
     expect(h.prompts).toEqual([]);
     expect(h.hub.posts).toEqual([]);
@@ -731,7 +731,7 @@ describe('approving', () => {
         else h.signedIn = false;
         signsAtYes = sign.mock.calls.length;
       };
-      const result = await h.enrollment.approve({ generation, digest: candidate!.digest });
+      const result = await h.enrollment.approve({ generation, digest: candidate!.digest }, 'sheet');
       expect(result).toMatchObject({ ok: false, reason: 'cancelled' });
       expect(h.prompts).toHaveLength(1);
       expect(signsAtYes).toBeGreaterThanOrEqual(0);
@@ -749,11 +749,122 @@ describe('approving', () => {
     await until(() => status(h).candidate !== null, 'the candidate');
     const { generation, candidate } = status(h);
     h.during = () => moveHead(h, (s) => void (s.machines[0].owners = [OWNER, BEA]));
-    const result = await h.enrollment.approve({ generation, digest: candidate!.digest });
+    const result = await h.enrollment.approve({ generation, digest: candidate!.digest }, 'sheet');
     expect(result).toMatchObject({ ok: false });
     expect(result.ok).toBe(false);
     expect(h.disk()?.pending ?? null).toBeNull();
     expect(h.hub.posts).toEqual([]);
     expect(h.held.head().state.machines.some((m) => m.name === 'box')).toBe(false);
+  });
+});
+
+// Add machine over SSH (board ticket 934, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5, A36 and §11):
+// an enrollment carries its owner, and main enforces it; the refusals a start makes before it mints are two questions,
+// one that names no machine and one of the name, whose answers are the start's.
+describe('the owner of an enrollment (A36)', () => {
+  /** An enrollment `owner` started, its key posted and frozen. */
+  async function candidateOf(h: Harness, owner: 'sheet' | 'ssh', asker: ClientId = WINDOW) {
+    const answer = await h.enrollment.start({ name: 'box' }, asker, owner);
+    if (!answer.ok) throw new Error(`refused: ${JSON.stringify(answer)}`);
+    const id = h.hub.enrollments.at(-1)!.id;
+    h.hub.keys.set(id, await machineKey(answer.code, id, { name: 'box', ref: newRef(), pub: (await generateSigningKey()).pub }));
+    await until(() => status(h).candidate !== null, 'the candidate');
+    return { generation: answer.generation, digest: status(h).candidate!.digest };
+  }
+
+  it('the status names who started it', async () => {
+    const h = await harness();
+    await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet');
+    expect(status(h).owner).toBe('sheet');
+    h.enrollment.cancel();
+    await h.enrollment.start({ name: 'box' }, WINDOW, 'ssh');
+    expect(status(h).owner).toBe('ssh');
+    OrgEnrollingStatusSchema.parse(h.enrollment.status());
+    h.enrollment.cancel();
+  });
+
+  it("an SSH run's enrollment is neither approved nor cancelled by the sheet's commands: nothing is signed or cancelled", async () => {
+    const h = await harness();
+    const shown = await candidateOf(h, 'ssh');
+    h.enrollment.matched(shown.generation, shown.digest);
+    expect(await h.enrollment.approve(shown, 'sheet')).toMatchObject({ ok: false, reason: 'stale', kept: false });
+    expect(h.enrollment.cancelRun({ generation: shown.generation }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'not-current' });
+    expect(h.enrollment.cancelRun({ generation: null }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'not-current' });
+    expect(h.prompts).toEqual([]);
+    expect(status(h)).toMatchObject({ generation: shown.generation, owner: 'ssh', candidate: { digest: shown.digest } });
+    expect(h.enrollment.cancelRun({ generation: shown.generation }, WINDOW, 'ssh')).toEqual({ ok: true });
+    expect(h.enrollment.status()).toBeNull();
+  });
+
+  it("a sheet's enrollment is neither approved nor cancelled by the SSH run", async () => {
+    const h = await harness();
+    const shown = await candidateOf(h, 'sheet');
+    h.enrollment.matched(shown.generation, shown.digest);
+    expect(await h.enrollment.approve(shown, 'ssh')).toMatchObject({ ok: false, reason: 'stale', kept: false });
+    expect(h.enrollment.cancelRun({ generation: shown.generation }, WINDOW, 'ssh')).toMatchObject({ ok: false, reason: 'not-current' });
+    expect(h.enrollment.cancelRun({ generation: null }, WINDOW, 'ssh')).toMatchObject({ ok: false, reason: 'not-current' });
+    expect(h.prompts).toEqual([]);
+    expect(await h.enrollment.approve(shown, 'sheet')).toEqual({ ok: true, version: 4 });
+  });
+
+  it("an SSH run's approval is refused until it recorded the match for that very candidate", async () => {
+    const h = await harness();
+    const shown = await candidateOf(h, 'ssh');
+    expect(await h.enrollment.approve(shown, 'ssh')).toMatchObject({ ok: false, reason: 'stale', kept: false });
+    h.enrollment.matched(shown.generation, 'A'.repeat(43));
+    h.enrollment.matched(shown.generation + 1, shown.digest);
+    expect(await h.enrollment.approve(shown, 'ssh')).toMatchObject({ ok: false, reason: 'stale', kept: false });
+    expect(h.prompts).toEqual([]);
+    h.enrollment.matched(shown.generation, shown.digest);
+    expect(await h.enrollment.approve(shown, 'ssh')).toEqual({ ok: true, version: 4 });
+    expect(h.prompts).toHaveLength(1);
+  });
+
+  it("an SSH run's null cancel reaches its own start's mint only", async () => {
+    const h = await harness();
+    const minting = h.enrollment.start({ name: 'box' }, WINDOW, 'ssh');
+    expect(h.enrollment.cancelRun({ generation: null }, WINDOW, 'sheet')).toMatchObject({ ok: false, reason: 'not-current' });
+    expect(h.enrollment.cancelRun({ generation: null }, WINDOW, 'ssh')).toEqual({ ok: true });
+    expect(await minting).toMatchObject({ ok: false, reason: 'cancelled' });
+  });
+});
+
+describe('may this Mac enroll, and the name (M5)', () => {
+  it("mayEnroll names no machine and answers as the start does: not signed in, not an admin, can't sign, another attempt, no hub", async () => {
+    const h = await harness();
+    expect(h.enrollment.mayEnroll()).toBeNull();
+    h.self = { member: BEA, device: 'dev-bea' };
+    expect(h.enrollment.mayEnroll()).toEqual(await h.enrollment.start({ name: 'box' }, WINDOW, 'sheet'));
+    expect(h.enrollment.mayEnroll()).toMatchObject({ reason: 'not-admin' });
+    h.self = { member: OWNER, device: 'dev-app' };
+    h.maySign = false;
+    expect(h.enrollment.mayEnroll()).toEqual({ ok: false, reason: 'not-root', detail: CANT_SIGN });
+    h.maySign = true;
+    h.busy = true;
+    expect(h.enrollment.mayEnroll()).toMatchObject({ ok: false, reason: 'busy' });
+    h.busy = false;
+    h.online = false;
+    expect(h.enrollment.mayEnroll()).toEqual({ ok: false, reason: 'hub', detail: 'the hub sign-in has ended' });
+    h.online = true;
+    h.signedIn = false;
+    expect(h.enrollment.mayEnroll()).toMatchObject({ ok: false, reason: 'not-root' });
+    h.signedIn = true;
+    await h.enrollment.start({ name: 'box' }, WINDOW, 'ssh');
+    expect(h.enrollment.mayEnroll()).toMatchObject({ ok: false, reason: 'busy' });
+    h.enrollment.cancel();
+    expect(h.hub.mints).toHaveLength(1);
+  });
+
+  it("checkName is the name's alone, and answers as the start does: its shape, a listed name, a delegation's prefix", async () => {
+    const h = await harness();
+    expect(h.enrollment.checkName({ name: 'box' })).toBeNull();
+    expect(h.enrollment.checkName({ name: 'hub' })).toMatchObject({ ok: false, reason: 'shape' });
+    expect(h.enrollment.checkName({ name: '' })).toMatchObject({ ok: false, reason: 'shape' });
+    expect(h.enrollment.checkName({ name: 'Mini' })).toEqual(await h.enrollment.start({ name: 'Mini' }, WINDOW, 'sheet'));
+    expect(h.enrollment.checkName({ name: 'DC-vm9' })).toEqual({ ok: false, reason: 'prefix-names-machine', detail: 'DC-vm9 falls under the delegation prefix dc-' });
+    // the name is judged whoever may enroll
+    h.self = { member: BEA, device: 'dev-bea' };
+    expect(h.enrollment.checkName({ name: 'box' })).toBeNull();
+    expect(h.hub.mints).toEqual([]);
   });
 });

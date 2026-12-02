@@ -28,7 +28,7 @@ import { launchMode, scenarioPath } from '@shared/sessions/select-source'; // P5
 import { settingsPaths } from '@shared/settings/paths';
 import { startWithProfileLock } from './files/profile-lock';
 import { captureMainLog } from './log-file'; // P5 O15 M2b §H: main's log file
-import { describeMainBuild, loadedBundlePath, olderInstanceNotice, staleBuildCheck, type MainBuild } from './build-identity'; // E11 §2.7; F2b 2.7b
+import { describeMainBuild, loadedBundlePath, mainBuildOf, olderInstanceNotice, staleBuildCheck, type MainBuild } from './build-identity'; // E11 §2.7; F2b 2.7b
 import { builtAtLabel } from '@shared/app/build-time'; // E11 §2.7
 import { registerPtyOpenLink } from './pty-links'; // C9
 import { appUrl, createWindow, installContentSecurityPolicy, prepareHarness } from './window'; // C9: prepareHarness
@@ -119,6 +119,17 @@ import { installWidgetBackend } from './widgets/fixture-backend';
 // E9 start (emit comes with C3's imports, registerMainHandler with C3's, shell with C8c's)
 import { startVoice } from './voice/register';
 // E9 end
+// Board ticket 934 (Add machine over SSH) start
+import { readdirSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import type { MachineState } from '@shared/ipc/schema/machines';
+import { endSshNow, listConfigHosts, openSshSession, SSH_PROGRAM, sshEnvironment } from './ssh';
+import { PACKS_BASE, packSource } from './ssh-add';
+import { LINKS_FILE, openLinks } from './ssh-add/links';
+import { registerSshAddHandlers } from './ssh-add/register';
+import { createSshAddRun } from './ssh-add/run';
+import { readSshAddScene } from './ssh-add/e2e-scene'; // M6: a harness build's only
+// Board ticket 934 end
 // E5 start
 import { trackUnsavedFiles } from './lifecycle/quit-guard';
 // E5 end
@@ -191,7 +202,7 @@ app.on('window-all-closed', () => {});
 // E11 §2.7: main's own build (electron.vite.config.ts's stamp), logged once at startup so a log says which main ran, and
 // handed to the running instance by a second launch, which brings the running one forward and, when the launch is a
 // newer build, says the running one is older and offers to quit it (before, the second launch exited with no word).
-const MAIN_BUILD: MainBuild = { version: __MAWS_VERSION__, ...__MAWS_BUILD__ };
+const MAIN_BUILD: MainBuild = mainBuildOf(__MAWS_VERSION__, __MAWS_BUILD__);
 console.log(`[main] ${describeMainBuild(MAIN_BUILD)} · pid ${process.pid}`);
 let bringForward: () => BrowserWindow | null = () => null; // the started app's window, shown and focused (or opened)
 const OLDER = { quit: 'Quit MAWS', keep: 'Keep running' };
@@ -457,6 +468,13 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   onEmitted('machines.changed', ({ machines: listed }) => {
     machineOwners.clear();
     for (const machine of listed) machineOwners.set(machine.ref, machine.owner ?? null);
+  });
+  // Board ticket 934: the machines as machines.list says them, for Update mawsd (§10: a link's machine up, and its build)
+  let machineStates: readonly MachineState[] = [];
+  const machineStateListeners = new Set<(machines: readonly MachineState[]) => void>();
+  onEmitted('machines.changed', ({ machines: listed }) => {
+    machineStates = listed;
+    for (const listener of [...machineStateListeners]) listener(listed);
   });
   const relayOnly = relayOnlyDial(process.env, app.isPackaged);
   const machines = startMachines({
@@ -1204,6 +1222,63 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   });
   shutdown.add('voice', () => voice.dispose());
   // E9 end
+  // Board ticket 934 (Add machine over SSH, docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M5): ssh.*, the
+  // one run that adds a machine over the system's ssh (its agent socket from the login shell, A10) or updates its mawsd
+  // with this build's pack, enrolling it through the org session's port (A36); the links in <userData>/ssh-machines.json.
+  // Under MAWS_DEV_ORG there is no org session and no run. Quit ends the run and joins every run's SSH teardown.
+  // M6: in a harness build, the e2e scene (ssh-add/e2e-scene.ts, beside the Org page's fixture) gives the run its ssh
+  // program, its packs and build, a scripted enrollment port and the machines' builds; everything else is the product's.
+  const sshScene = typeof __MAWS_HARNESS_BUILD__ !== 'undefined' && __MAWS_HARNESS_BUILD__ ? readSshAddScene(process.env, app.isPackaged) : null;
+  const sshPort = sshScene?.port ?? orgSession?.enrollPort() ?? null;
+  const sshBuild = sshScene?.build ?? __MAWS_SOURCE__;
+  const sshMachines = () => (sshScene === null ? machineStates : [...machineStates.filter((m) => sshScene.observedBuild(m.ref) === null), ...sshScene.machines()]);
+  const sshLinks = openLinks({ file: join(app.getPath('userData'), LINKS_FILE), log: (line) => console.log(line) });
+  const sshRun =
+    sshPort === null
+      ? null
+      : createSshAddRun({
+          port: sshPort,
+          open: async (target, ask, signal) =>
+            openSshSession(target, sshScene === null ? { program: SSH_PROGRAM, spawn, env: sshEnvironment(process.env, await engineEnv) } : { program: sshScene.ssh, spawn, env: process.env }, ask, signal),
+          packs: packSource({ base: sshScene?.packs ?? PACKS_BASE, fetch: globalThis.fetch, build: sshBuild, cacheDir: join(app.getPath('userData'), 'mawsd-packs') }),
+          app: sshBuild === null ? null : { sha: sshBuild.sha, order: sshBuild.order },
+          links: sshLinks,
+          observedBuild: (ref) => sshScene?.observedBuild(ref) ?? machineStates.find((m) => m.ref === ref)?.build ?? null,
+          log: (line) => console.log(line),
+        });
+  if (sshScene !== null && sshRun !== null)
+    sshRun.onChanged((status) => {
+      if (status?.outcome?.kind === 'updated') for (const link of sshLinks.read(null)) if ('alias' in link.host ? link.host.alias === status.host : link.host.typed === status.host) sshScene.updated(link.ref);
+    });
+  const sshAdd = registerSshAddHandlers({
+    register: registerMainHandler,
+    emit,
+    run: sshRun,
+    links: sshLinks,
+    hosts: () => listConfigHosts({ fs: { readFileSync: (path, encoding) => readFileSync(path, encoding), readdirSync: (path) => readdirSync(path), statSync: (path) => statSync(path) }, home: sshScene?.home ?? home }),
+    head: async () => (sshPort === null ? null : sshPort.head()),
+    onHeadChanged: (listener) => (sshPort === null ? () => {} : sshPort.onChanged(listener)),
+    machines: sshMachines,
+    onMachines: (listener) => {
+      const heard = () => listener(sshMachines());
+      machineStateListeners.add(heard);
+      const off = sshScene?.onMachines(heard);
+      return () => {
+        machineStateListeners.delete(heard);
+        off?.();
+      };
+    },
+    app: { sha: sshBuild?.sha ?? null, commit: MAIN_BUILD.commit },
+    log: (line) => console.log(line),
+  });
+  shutdown.add('ssh add', () => {
+    sshAdd.dispose();
+    return sshRun?.close();
+  });
+  // and whatever that close had not ended when the quit's bound came: every ssh process group and askpass directory,
+  // synchronously, right before the exit (A33)
+  shutdown.last('ssh add, at once', endSshNow);
+  // Board ticket 934 end
   // P5 O6 M3: the links stop at quit; no far side is ever stopped. P5 O3-D M6: this profile's machine services reach
   // another profile's app from this profile's mawsd, so main serves nothing here (O6's stand-in is gone)
   shutdown.add('machines', () => machines.stop());

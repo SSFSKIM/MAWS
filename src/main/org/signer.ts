@@ -93,11 +93,15 @@ export type HeldSigned = { ok: true; version: number; hash: string };
  */
 export type PublishOutcome = SignOutcome & { published?: true };
 
+/**
+ * `kept: false` (board ticket 934, A34): the sign returned before its slot was written, so nothing was signed or kept. A
+ * refusal without it cannot say: a failed write of the slot, or anything after the slot holds the proposal (a hub's).
+ */
 export type SignOutcome =
   | { ok: true; version: number }
   | HeldSigned
-  | { ok: false; reason: 'not-root' | 'unmarked' | 'signing' | 'cancelled' | 'pending' | 'invalid' | 'hub' | 'busy' | 'stale'; detail?: string }
-  | { ok: false; reason: 'refused'; findings: Finding[] };
+  | { ok: false; reason: 'not-root' | 'unmarked' | 'signing' | 'cancelled' | 'pending' | 'invalid' | 'hub' | 'busy' | 'stale'; detail?: string; kept?: false }
+  | { ok: false; reason: 'refused'; findings: Finding[]; kept?: false };
 
 /**
  * A discard, in `abandon-pending`'s distinctions (admin.ts:1168-1196), for the Org section to word: `unsent`, never
@@ -240,6 +244,14 @@ export async function judgePending(pending: Pending, view: HeldOrg): Promise<'he
   const head = view.head();
   return head.state.version === version - 1 && (await stateHash(head.state)) === pending.parent ? 'candidate' : 'fork';
 }
+
+/**
+ * A lost race (409 `not-head` or `rollback`): the signer follows the hub's chain and judges the slot itself (settled, or
+ * a fork). `pending().refused` names such a refusal by its bare code; every other refusal by `describe`'s text, which
+ * the Org page shows as the hub's refusal (board ticket 934 reads the one apart from the other, `isRaceRefusal`).
+ */
+const RACE_REFUSALS: ReadonlySet<string> = new Set(['not-head', 'rollback']);
+export const isRaceRefusal = (refused: string): boolean => RACE_REFUSALS.has(refused);
 
 const describe = (answer: Exclude<HubResult<unknown>, { ok: true }>): string =>
   answer.kind === 'status' ? `${answer.status}${answer.error === null ? '' : ` ${answer.error}`}` : answer.kind === 'unreachable' ? `unreachable (${answer.detail})` : `${answer.kind} (${answer.status})`;
@@ -473,7 +485,7 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     }
     const answer = await hub.postState(signed);
     // The refusal the status names is the outcome's detail; no answer is no refusal (the slot only waits).
-    const lost = !answer.ok && answer.kind === 'status' && answer.status === 409 && (answer.error === 'not-head' || answer.error === 'rollback');
+    const lost = !answer.ok && answer.kind === 'status' && answer.status === 409 && answer.error !== null && RACE_REFUSALS.has(answer.error);
     heard(signed, answer.ok || answer.kind === 'unreachable' ? null : lost ? answer.error : describe(answer));
     if (answer.ok) {
       log(`version ${version} accepted by the hub`);
@@ -500,7 +512,7 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
       return { ok: true, version };
     }
     log(`version ${version}: the hub answered ${describe(answer)}; it stays pending`);
-    if (answer.kind === 'status' && answer.status === 409 && (answer.error === 'not-head' || answer.error === 'rollback')) {
+    if (answer.kind === 'status' && answer.status === 409 && answer.error !== null && RACE_REFUSALS.has(answer.error)) {
       await follow(hub, asked);
       // The hub's chain holds it after all (an earlier post of the same bytes): settled.
       if (await clearIfHeld()) return { ok: true, version };
@@ -607,7 +619,12 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     return null;
   }
 
-  async function signLocked(edit: Edit, asked: number, options: SignOptions): Promise<SignOutcome> {
+  /**
+   * Where a sign stands to its slot's write: `before` it, `writing` (the store's update in flight or thrown, so whether
+   * it wrote cannot be said), or `after` it. A refusal while `before` carries `kept: false`.
+   */
+  type SlotPhase = { at: 'before' | 'writing' | 'after' };
+  async function signLocked(edit: Edit, asked: number, options: SignOptions, phase: SlotPhase): Promise<SignOutcome> {
     if (!live(asked)) return stopped('nothing was signed');
     const before = standing();
     if (before !== null) return before;
@@ -689,6 +706,7 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     // Right before the enqueue (the verdict and the obligation were awaits): a close since refuses the store's queue, and
     // a sign-out since keeps nothing, so either reads as the stopped sign it is.
     if (!live(asked)) return stopped('what was signed was not kept or sent');
+    phase.at = 'writing';
     try {
       kept = await store.update((f) => {
         // A sign-out since the person was asked: what was signed is never kept, so nothing can post it later.
@@ -707,6 +725,7 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     } catch (error) {
       return { ok: false, reason: 'signing', detail: (error as Error).message };
     }
+    phase.at = kept === 'kept' ? 'after' : 'before';
     if (kept === 'pending') return { ok: false, reason: 'pending' };
     if (kept === 'moved') return { ok: false, reason: 'invalid', detail: 'not-head' };
     if (kept === 'stopped') return stopped('what was signed was not kept or sent');
@@ -726,16 +745,19 @@ export function createOrgSigner(deps: OrgSignerDeps): OrgSigner {
     maySign: () => isRoot() && deps.marked() && store.get() !== 'damaged',
     pending,
     async sign(edit, options = {}) {
-      if (signing) return { ok: false, reason: 'busy' };
+      if (signing) return { ok: false, reason: 'busy', kept: false };
       signing = true;
       const asked = epoch;
+      const phase: SlotPhase = { at: 'before' };
+      // board ticket 934 (A34): a refusal that came before the slot's write says so
+      const unkept = (outcome: SignOutcome): SignOutcome => (outcome.ok || phase.at !== 'before' ? outcome : { ...outcome, kept: false });
       try {
-        return await exclusive(() => signLocked(edit, asked, options));
+        return unkept(await exclusive(() => signLocked(edit, asked, options, phase)));
       } catch (error) {
         // Only the signing store throws here (a damaged file, a failed write): the slot's state is what it reads back.
-        if (error instanceof SigningDamaged) return { ok: false, reason: 'signing' };
+        if (error instanceof SigningDamaged) return unkept({ ok: false, reason: 'signing' });
         log(`signing failed: ${(error as Error).message}`);
-        return { ok: false, reason: 'signing', detail: (error as Error).message };
+        return unkept({ ok: false, reason: 'signing', detail: (error as Error).message });
       } finally {
         signing = false;
         await refreshNow();
