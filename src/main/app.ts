@@ -39,6 +39,7 @@ import { bindLocalMachine } from './machine/local'; // P5 O6 M2
 import { startMachines } from './machines'; // P5 O6 M3: the connection manager (P5 O3-D M6: the stand-in gone)
 import { localProjectActsSource, PROJECT_ACT_COMMANDS, refuseUnservedProjectActs } from './machines/project-acts-peer'; // panel scalpel-3#2
 import { joinCapabilitySources, localGitReadsSource } from './machines/git-reads-peer'; // UX wave U5b-2 (M8)
+import { localSpeculativeAcquireSource, refuseUnservedSpeculative } from './machines/speculative-acquire-peer'; // board 951
 import { refuseUnservedSideThreads, SIDE_THREAD_COMMANDS } from './machines/side-thread-peer'; // UX wave U5a, Decision Log 52
 import { refuseActsWithoutDaemon, TASK_BOARD_ACT_COMMANDS } from './machines/task-board-peer'; // the Task Board's B3 (Q5)
 import { createRecordSigner, createStateSigner, createStepUp, promptTouchIDConfirmation } from './device/step-up'; // P5 O7 M1: the development org session's signer; P5 O8 M1: the production session's; M3: its state signer; M4b: its record signer
@@ -490,7 +491,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     budgets: COMMAND_BUDGETS_MS, // P5 O7 M5a: a cold machine's export is waited for its budget, not the link's 10 s
     // panel scalpel-3#2: whether this Mac's machine serves the project acts, as its daemon's welcome says; UX wave U5b-2
     // (M8): and the git reads, so the window asks this Mac what it asks another machine
-    localCapabilities: joinCapabilitySources(localProjectActsSource(hosts), localGitReadsSource(hosts)),
+    localCapabilities: joinCapabilitySources(localProjectActsSource(hosts), localGitReadsSource(hosts), localSpeculativeAcquireSource(hosts)),
     // P5 O7 M1: the org session the RL2 links read; P5 O8 M1: production's sign-in, or O7's development session
     session,
     wake, // P5 O15 M2b: its wake notices reach every link, its unlocks probe them
@@ -610,6 +611,9 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // the Task Board's B3 (Q5): an act while main has no daemon on its link is refused, never held for the next one, which
   // the window has not read on (./machines/task-board-peer.ts)
   beforeCommand(TASK_BOARD_ACT_COMMANDS, refuseActsWithoutDaemon(() => hosts.peer('machine'), localName));
+  // board 951 (perf-under-load M14): the keystroke's speculative acquisition only to a daemon that reads `speculative`,
+  // never sent to one that would drop or refuse it (./machines/speculative-acquire-peer.ts)
+  beforeCommand(['session.acquire'], refuseUnservedSpeculative(() => hosts.peer('machine'), localName));
   // UX wave U6e (decision 9): an outside save and the chooser only for a live page of an app window, before any forwarding;
   // U6f: and the open, the listing and the pick of a file outside a session's folders on another machine
   guardCommand(APP_PAGE_ONLY, appPageOnly(appUrl)); // UX wave U6b-4a: and Open in; U11: a skill's Open in

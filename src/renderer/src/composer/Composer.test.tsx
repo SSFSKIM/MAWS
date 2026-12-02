@@ -2058,9 +2058,30 @@ describe('typing in a released session (board 951)', () => {
     live(A, { status: { process: 'exited', exit: { code: 0, signal: null, reason: 'budget', at, release: null } } });
     useSessions.getState().applyDigest(digest(A, { phase: 'idle', released: { at, reason: 'idle', limitKiB: null }, revision: (revision += 1) }), TEST_MACHINE); // a later digest is kept
   };
+  // the session's machine reads `speculative` (main lists it for this Mac from its daemon's welcome)
+  const onMachine = (capabilities?: string[]) =>
+    useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'this Mac', local: true, state: 'up', since: '2026-12-02T09:00:00.000Z', generation: 1, carrier: 'socket', ...(capabilities && { capabilities }) }]);
   beforeEach(() => {
     useSetup.setState({ cards: new Map() });
     resetTypingResume();
+    onMachine(['rl2.speculative-acquire']);
+  });
+  afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map() }));
+
+  // perf-under-load M14's confirming review: a machine whose reader does not know `speculative` (an older daemon, an
+  // older endpoint) is asked nothing at the keystroke, since it would drop the flag or refuse the request; Send acquires
+  it.each([
+    ['a machine that does not list it', ['rl2.git-reads']],
+    ['a machine whose capabilities are not known yet', undefined],
+  ])('the keystroke asks nothing of %s', async (_, capabilities) => {
+    onMachine(capabilities);
+    releasedAt(RELEASED_AT);
+    mount([{ index: 0, id: A }]);
+    await type('carry on');
+    expect(invoked('session.acquire')).toEqual([]);
+    onMachine(['rl2.speculative-acquire']); // it says so later: the next keystroke of the same release asks
+    await type('!');
+    await waitFor(() => expect(invoked('session.acquire')).toHaveLength(1));
   });
 
   it('the first keystroke acquires the session once; typing on does not; a later release acquires again', async () => {

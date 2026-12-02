@@ -584,6 +584,12 @@ export const StartOptionsSchema = z.strictObject({
   speculative: z.literal(true).optional(),
 });
 export type StartOptions = z.infer<typeof StartOptionsSchema>;
+// Board 951: `speculative` goes only to a reader that knows it, since a tolerant one would drop it (and the acquisition
+// would be visible) and a strict one refuse the request: this Mac's daemon by its welcome's minor, another machine by its
+// RL2 handshake's capability (src/main/machines/speculative-acquire-peer.ts); the keystroke asks nothing of any other.
+// The minor is M14's own: no shipped build has it, and M14 takes the next free minor when it merges master.
+export const SPECULATIVE_ACQUIRE_MINOR = 74;
+export const SPECULATIVE_ACQUIRE_CAPABILITY = 'rl2.speculative-acquire';
 
 // What a delete meant to move and what it has moved, in move order (the transcript last).
 export const DeletionManifestSchema = z.strictObject({
