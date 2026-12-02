@@ -67,7 +67,7 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 **The repositories' rules.**
 
 - **Both repositories are public.** No file, test, fixture, recording, document or commit message carries a path under a person's home, a machine's name, an account, a hostname or an installed software version. Fixtures use invented paths (`/Users/me/…`, `/scratch/…`) and invented ids.
-- MAWS (`CLAUDE.md`): gates are `scripts/ci-gate.sh <worktree> --gates static,unit,probes` (class 1a); an e2e group is `--gates e2e:<group>`; a call naming no gates is refused. Every call takes `--class1a linux` until the dispatch brief says the pool serves class 1a again. Electron groups run on a Mac lane through the same script. The pinned set under `test/fixtures/sheet/set/` is never edited: it is copied again whole by `PROVENANCE.md`'s procedure. A recording committed under `spikes/protocol-probe/fixtures/` goes through the rig's own export, which rewrites paths to `/scratch/` and refuses a file that names a machine path.
+- MAWS (`CLAUDE.md`): gates are `scripts/ci-gate.sh <worktree> --gates static,unit,probes` (class 1a); an e2e group is `--gates e2e:<group>`; a call naming no gates is refused. Every call takes `--class1a pool` (the dispatcher's ruling of 2026-12-02: the hosted Linux lane times out downloading its apt packages, which the pool image already carries). Electron groups run on a Mac lane through the same script. The pinned set under `test/fixtures/sheet/set/` is never edited: it is copied again whole by `PROVENANCE.md`'s procedure. A recording committed under `spikes/protocol-probe/fixtures/` goes through the rig's own export, which rewrites paths to `/scratch/` and refuses a file that names a machine path.
 - doperpowers (`sminos/CLAUDE.md` and the two beside it): every file of `sminos/types/sheet/` is written by `sminos/tests/sheet-contract.gen.py` and checked byte for byte; the plugin's version rises with any shipped change (`scripts/bump-version.sh --plugin sminos`; the `version-bump` gate); an id, name or file name read from a file is checked whole (`fullmatch`); a claim about the engine's behaviour says on which engine it was measured and gets a case in a live check (`sminos/tests/mods/live-sheet-check.py`); `sminos/hooks/smns-cleared.sh` stays bash with no Python and one write and rename per file; a new file under the sminos home is checked against the comment in `record_files` and `sminos/tests/test-older-cli.sh`. Work in a worktree under the repository's `.claude/worktrees/`, branch `question-sheet-c8`, from `origin/main`.
 - **The live runs are on the second Mac**, from the working directory and under the host alias the dispatch brief names (neither is written here), with scratch homes under `/tmp`, removed at each run's end, and what is kept (run directories, logs, each run's spend) under `.local/share/question-sheet-c8/` of the account there. No credentials are copied between machines. A real model is reached only through the gateway that Mac runs on loopback, the model is Haiku, and the rig enforces the cap (N25).
 
@@ -555,9 +555,9 @@ Record in Progress: the merge commit, the pull request's number, the sminos vers
 
 then the row in `PROVENANCE.md`, the walkers' one change, and:
 
-    scripts/ci-gate.sh "$PWD" --gates static,unit,probes --class1a linux
-    scripts/ci-gate.sh "$PWD" --gates e2e:lane-a,e2e:sheet-page,e2e:desk-web --class1a linux     # M3
-    scripts/ci-gate.sh "$PWD" --gates e2e:remote,e2e:lane-a,e2e:daemon-idle-enrolled --class1a linux   # M4
+    scripts/ci-gate.sh "$PWD" --gates static,unit,probes --class1a pool
+    scripts/ci-gate.sh "$PWD" --gates e2e:lane-a,e2e:sheet-page,e2e:desk-web --class1a pool     # M3
+    scripts/ci-gate.sh "$PWD" --gates e2e:remote,e2e:lane-a,e2e:daemon-idle-enrolled --class1a pool   # M4
 
 The pin's commit is green on class 1a before the reader is changed. RED first for each milestone, on a throwaway commit holding only its tests: for M3, `resolve` of a keeper answers null where the record is expected; for M4, the device granted on X alone is answered a view where a refusal is expected.
 
