@@ -5,12 +5,13 @@
 // drawing kept here as it stood, its shared inputs `shellLabel` and `baseName` read live).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { useContext } from 'react';
+import { act, useContext } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { baseName, waitingLabel } from '../../model/copy';
 import type { Cell, CellId, Row } from '../../model/rows';
-import { cellLineWords, FilePathsContext, shellLabel, shortestFileSuffix } from './CellLine';
+import { CellLine, cellLineWords, FilePathsContext, shellLabel, shortestFileSuffix } from './CellLine';
 
 const at = '2026-12-02T10:00:00.000Z';
 function cell(over: Partial<Cell>): Cell {
@@ -88,26 +89,33 @@ function BeforeCellLabel({ cell: target }: { cell: Cell }) {
   }
   return <BeforeCodeText text={label} />;
 }
-const before = (target: Cell, peers: readonly string[]) =>
-  renderToStaticMarkup(
+const parsed = document.createElement('div');
+const before = (target: Cell, peers: readonly string[]) => {
+  parsed.innerHTML = renderToStaticMarkup(
     <FilePathsContext value={peers}>
-      <span className="transcript-cell-label">
-        <BeforeCellLabel cell={target} />
-        {target.error !== undefined && <>{' '}<span className="transcript-cell-reason">{target.error}</span></>}
-      </span>
+      <BeforeCellLabel cell={target} />
+      {target.error !== undefined && <>{' '}<span className="transcript-cell-reason">{target.error}</span></>}
     </FilePathsContext>,
   );
-// The label as this milestone draws it, from the pieces alone (the line's own drawing is the contract test's)
-const PIECE_CLASS = { verb: 'transcript-file-verb', target: 'transcript-file-target', reason: 'transcript-cell-reason' } as const;
-const after = (target: Cell, peers: readonly string[]) =>
-  renderToStaticMarkup(
-    <span className="transcript-cell-label">
-      {words(target, peers).pieces.map((piece, i) => (piece.as === 'plain' ? piece.text : piece.as === 'code' ? <code key={i}>{piece.text}</code> : <span key={i} className={PIECE_CLASS[piece.as]}>{piece.text}</span>))}
-    </span>,
-  );
+  return parsed.innerHTML; // as the document serializes it, as the mounted line's is
+};
+// The label as this milestone's line draws it: the production `CellLine`, mounted, its label's markup
+const host = document.createElement('div');
+const root = createRoot(host);
+const after = (target: Cell, peers: readonly string[]) => {
+  act(() => root.render(
+    <FilePathsContext value={peers}>
+      <CellLine cell={target} turnId={null} />
+    </FilePathsContext>,
+  ));
+  return host.querySelector('.transcript-cell-label')!.innerHTML;
+};
 // React's static markup puts a comment between adjacent text nodes; a drawing's text nodes may split differently
 const markup = (html: string) => html.replaceAll('<!-- -->', '');
-const textOf = (html: string) => markup(html).replace(/<[^>]*>/g, '').replaceAll('&amp;', '&').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#x27;', "'");
+const textOf = (html: string) => {
+  parsed.innerHTML = html;
+  return parsed.textContent;
+};
 
 const SNAPSHOTS = join(__dirname, '../../../../../../test/snapshots/transcript');
 function snapshotFiles(dir: string): string[] {

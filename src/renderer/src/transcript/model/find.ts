@@ -16,6 +16,8 @@ export function searchable(query: string): boolean {
   return [...query].length > 2 || ONE_CHARACTER_WORDS.test(query);
 }
 
+/** The break the walk over a drawing puts between its blocks (M8's fix wave, red: a stub, still a line end). */
+export const BREAK = '\n';
 const ASCII = /^[ -~\t\n\r]*$/; // printable ASCII and the white space a text holds: case folds one unit for one
 let graphemes: Intl.Segmenter | null = null;
 /** Case and NFC folded, by whole characters (a base and its marks, a Hangul syllable's jamo); `at[i]` is the offset in

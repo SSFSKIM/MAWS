@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Cell, CellId, Row, RowId, TurnId } from './rows';
 import { messageWhole } from './rows';
-import { findPartsOf, fold, matchesIn, searchable, type CallLineOf } from './find';
+import { BREAK, findPartsOf, fold, matchesIn, searchable, type CallLineOf } from './find';
 
 const at = '2026-12-02T10:00:00.000Z';
 const base = (id: string) => ({ id: id as RowId, turnId: 't1' as TurnId, at });
@@ -58,6 +58,26 @@ describe('the fold: case and Unicode form, and nothing else', () => {
     expect(matches('resume résumé', 'resume')).toEqual(['resume']);
     expect(matches('ＡＢＣ abc', 'abc')).toEqual(['abc']);
   });
+
+  it('folds case fully, in every script: a final sigma is a sigma, ß is ss, a ligature its letters', () => {
+    expect(matches('κόσμος', 'ΚΌΣΜΟΣ')).toEqual(['κόσμος']);
+    expect(matches('ΚΌΣΜΟΣ κόσμοσ', 'κόσμος')).toEqual(['ΚΌΣΜΟΣ', 'κόσμοσ']);
+    expect(matches('Straße STRASSE', 'strasse')).toEqual(['Straße', 'STRASSE']);
+    expect(matches('Straße', 'STRAẞE')).toEqual(['Straße']);
+    expect(matches('ﬁle', 'FILE')).toEqual(['ﬁle']);
+    expect(matches('Москва', 'МОСКВА')).toEqual(['Москва']);
+  });
+
+  it('keeps accents significant in another script, and a dotless ı itself', () => {
+    expect(matches('κόσμος', 'κοσμος')).toEqual([]);
+    expect(matches('ёлка', 'елка')).toEqual([]);
+    expect(matches('ılık', 'ilik')).toEqual([]);
+  });
+
+  it('never splits a folded ß: half of its ss finds nothing', () => {
+    expect(matches('Straße', 'stras')).toEqual([]);
+    expect(matches('Straße', 'strasse')).toEqual(['Straße']);
+  });
 });
 
 describe('the matches of a folded query (Interfaces §J)', () => {
@@ -79,6 +99,14 @@ describe('the matches of a folded query (Interfaces §J)', () => {
 
   it('finds nothing for an empty query', () => {
     expect(matchesIn('anything', '')).toEqual([]);
+  });
+
+  it('never matches the break a walk puts between blocks, while a text’s own line end matches', () => {
+    expect(matchesIn(`first${BREAK}second`, fold(`${BREAK}second`).folded)).toEqual([]);
+    expect(matchesIn(`one${BREAK}two`, fold(`one${BREAK}two`).folded)).toEqual([]);
+    expect(matches(`first${BREAK}second`, 'second')).toEqual(['second']);
+    expect(matches('one\ntwo', 'one\ntwo')).toEqual(['one\ntwo']);
+    expect(BREAK).not.toBe('\n');
   });
 });
 
