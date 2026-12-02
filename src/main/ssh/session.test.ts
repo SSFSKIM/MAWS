@@ -202,7 +202,7 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     expect(await session.run({ script: 'uname -s\n' })).toMatchObject({ code: 0, stdout: 'uname -s\n' });
     const channel = entries().find((entry) => entry.argv?.at(-1) === "'/home/dev/bin/mawsd' 'keys' '--json'")!.argv!;
     expect(channel).toEqual([
-      '-F', '/dev/null', '-S', socket, '-o', 'ControlMaster=no', '-o', 'BatchMode=yes', '-o', 'ProxyCommand=false',
+      '-F', '/dev/null', '-S', socket, '-o', 'ControlMaster=no', '-o', 'BatchMode=yes', '-o', 'ProxyCommand=/usr/bin/false',
       '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no', '-T', '--', 'build-box', "'/home/dev/bin/mawsd' 'keys' '--json'",
     ]);
     expect(entries().filter((entry) => entry.command === 'sh').map((entry) => entry.stdin)).toEqual(['uname -s\n']);

@@ -364,7 +364,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     process.kill(master, 'SIGKILL');
     // The channel's list against the dead master's socket, with what a fresh connection would need to succeed put
     // within its reach (scratch options only, after the channel's own, which ssh takes first): it still connects
-    // nowhere. The same list without ProxyCommand=false does sign in afresh and runs its command, so the guard is what
+    // nowhere. The same list without ProxyCommand=/usr/bin/false does sign in afresh and runs its command, so the guard is what
     // stopped it.
     const typed: SshTarget = { kind: 'typed', user: userInfo().username, host: '127.0.0.1', port: null };
     const reach = [
@@ -373,7 +373,7 @@ describe.skipIf(process.platform !== 'darwin')('the SSH connection against real 
     ].flatMap((option) => ['-o', option]);
     const channel = (command: string, guarded: boolean) => {
       const args = channelArgs(typed, socket, command);
-      const options = guarded ? args : args.filter((arg, i) => arg !== 'ProxyCommand=false' && args[i + 1] !== 'ProxyCommand=false');
+      const options = guarded ? args : args.filter((arg, i) => arg !== 'ProxyCommand=/usr/bin/false' && args[i + 1] !== 'ProxyCommand=/usr/bin/false');
       const dash = options.indexOf('--');
       return spawnSync(SSH_PROGRAM, [...options.slice(0, dash), ...reach, ...options.slice(dash)], { env, encoding: 'utf8' });
     };

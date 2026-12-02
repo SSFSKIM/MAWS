@@ -136,7 +136,7 @@ describe('the argument lists (A11)', () => {
 
   it('a channel reads no configuration, never connects afresh, forwards nothing, and runs one command string', () => {
     expect(channelArgs(typed, '/t/m', "'/home/dev/bin/mawsd' 'keys' '--json'")).toEqual([
-      '-F', '/dev/null', '-S', '/t/m', '-o', 'ControlMaster=no', '-o', 'BatchMode=yes', '-o', 'ProxyCommand=false',
+      '-F', '/dev/null', '-S', '/t/m', '-o', 'ControlMaster=no', '-o', 'BatchMode=yes', '-o', 'ProxyCommand=/usr/bin/false',
       '-o', 'ForwardAgent=no', '-o', 'ForwardX11=no', '-T', '--', 'dev@build-box.example.com', "'/home/dev/bin/mawsd' 'keys' '--json'",
     ]);
   });

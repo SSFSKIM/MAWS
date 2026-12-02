@@ -9,8 +9,9 @@
 // - The evaluation is the master's own list with `-G` added and the host check's block left out: ssh evaluates `Match` against
 //   the command it is given (`Match sessiontype none` applies to `-N`, a typed port changes what a `Match` sees), so
 //   there is one list and no second, hand-written one to drift from it.
-// - A channel fails closed: `-F /dev/null` keeps the person's configuration out of it and `ProxyCommand=false` kills
-//   any connection it would open itself, so with the master gone it exits 255 instead of signing in afresh.
+// - A channel fails closed: `-F /dev/null` keeps the person's configuration out of it and `ProxyCommand=/usr/bin/false`
+//   kills any connection it would open itself, so with the master gone it exits 255 instead of signing in afresh. The
+//   path is absolute: ssh runs a ProxyCommand through the shell, where a bare `false` is whatever PATH finds first.
 // - A remote command is one of A16's three forms: the remote login shell is unknown (fish, csh), so nothing else.
 import { destinationOf } from './target';
 import type { RemoteCommand, SshTarget } from './types';
@@ -79,7 +80,7 @@ export function takesForkAfterAuthentication(version: { major: number; minor: nu
   return version !== null && (version.major > 8 || (version.major === 8 && version.minor >= 7));
 }
 
-const CHANNEL_OPTIONS = ['ControlMaster=no', 'BatchMode=yes', 'ProxyCommand=false', 'ForwardAgent=no', 'ForwardX11=no'];
+const CHANNEL_OPTIONS = ['ControlMaster=no', 'BatchMode=yes', 'ProxyCommand=/usr/bin/false', 'ForwardAgent=no', 'ForwardX11=no'];
 
 export function channelArgs(target: SshTarget, socket: string, command: string): string[] {
   return ['-F', '/dev/null', '-S', socket, ...CHANNEL_OPTIONS.flatMap((option) => ['-o', option]), '-T', '--', destinationOf(target), command];
