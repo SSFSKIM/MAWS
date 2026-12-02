@@ -129,24 +129,41 @@ function placeOf(page: Page, target: string | null): Promise<CurrentMatch | null
 // only that the row is mounted. Null while no current range is registered.
 export const currentMatch = (page: Page): Promise<CurrentMatch | null> => placeOf(page, null);
 
+// What keeps a sample of the current match from being the expected one in view, empty when it is: no current range, its
+// words not folding to `query`, each clipping diagnostic, and, given `at`, its row, place or scope differing
+function currentProblems(seen: CurrentMatch | null, query: string, at?: { row: string; nth?: number; part?: string }): string[] {
+  if (seen === null) return ['no current match is registered'];
+  const problems = [...(seen.text.toLowerCase() === query.toLowerCase() ? [] : [`the current range reads "${seen.text}"`]), ...seen.outside];
+  if (at !== undefined) {
+    if (seen.row !== at.row) problems.push(`the current match is in row ${seen.row}, not ${at.row}`);
+    if (at.nth !== undefined && seen.nth !== at.nth) problems.push(`the current match is the row's range ${seen.nth}, not ${at.nth}`);
+    if (at.part !== undefined && seen.part !== at.part) problems.push(`the current match is in scope ${seen.part}, not ${at.part}`);
+  }
+  return problems;
+}
+
 // The current match is in view: its words fold to `query`, and no clipping ancestor, nor the band under the bar, nor a
-// copy control, hides any of it. Polled, since the reveal takes up to three frames and a fold's opening animates.
+// copy control, hides any of it. Polled, since the reveal takes up to three frames and a fold's opening animates; the
+// sample returned is the one that passed.
 export async function expectCurrentInView(page: Page, query: string, message: string): Promise<CurrentMatch> {
   let seen: CurrentMatch | null = null;
   await expect.poll(async () => {
     seen = await currentMatch(page);
-    return seen === null ? ['no current match is registered'] : [...(seen.text.toLowerCase() === query.toLowerCase() ? [] : [`the current range reads "${seen.text}"`]), ...seen.outside];
+    return currentProblems(seen, query);
   }, { message, timeout: 5_000 }).toEqual([]);
   return seen!;
 }
 
-// The current match is the expected one: in `row`, given `nth` the row's nth registered range (0 for its first), and given
-// `part` in that searched scope; polled after the view check, so a step is read once its reveal has landed.
+// The current match is the expected one, in view: in `row`, given `nth` the row's nth registered range (0 for its first),
+// and given `part` in that searched scope. Its identity, its words and its clipping are read in one sample, so a step is
+// accepted only once the match it went to has landed in view; the sample returned is the one that passed.
 export async function expectCurrentAt(page: Page, query: string, at: { row: string; nth?: number; part?: string }, message: string): Promise<CurrentMatch> {
-  const seen = await expectCurrentInView(page, query, message);
-  const read = (match: CurrentMatch | null) => match === null ? null : { row: match.row, ...(at.nth !== undefined && { nth: match.nth }), ...(at.part !== undefined && { part: match.part }) };
-  await expect.poll(async () => read(await currentMatch(page)), { message: `${message}: the current match is ${JSON.stringify(at)}` }).toEqual(at);
-  return seen;
+  let seen: CurrentMatch | null = null;
+  await expect.poll(async () => {
+    seen = await currentMatch(page);
+    return currentProblems(seen, query, at);
+  }, { message: `${message}: the current match is ${JSON.stringify(at)}, in view`, timeout: 5_000 }).toEqual([]);
+  return seen!;
 }
 
 // Before find runs: the target's words are out of view, each way that hides them named (`outside` of `CurrentMatch`), or

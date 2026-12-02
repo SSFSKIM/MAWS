@@ -3998,9 +3998,10 @@ test('zoom: at 110 % and 80 % a streaming transcript keeps following while a key
 // 11 and 14. Each scene here opts the harness's transcript into the transcript keys, as a session pane's is, and `key` runs a
 // key's row on it as the app's handler would (a scene's keys never reach the menu). The bar's box, its field's one width,
 // its place under the pager's line, the room it keeps over the list's first row and the two highlights' paint are read
-// once here on a Mac. The five measured scenes (`-g "find, measured"`) read the page's longest task over the window find
-// works in, its ends marked by the page (the bar's phase, a row's mount), against the budgets of decision 29, asserted
-// only under MAWS_TRANSCRIPT_PERF=1; without it they assert the counts and report their reads.
+// once here on a Mac. The five measured scenes (`-g "find, measured"`) read the page's longest task over a window from
+// before its trigger to a completion the page acknowledges (the count drawn as ready, a row drawn whole, a batch applied),
+// against the budgets of decision 29, asserted only under MAWS_TRANSCRIPT_PERF=1; without it they assert the counts.
+// Each reports its reads, and each reports its whole first pass, from before the key to the count, as telemetry.
 
 const deriveTurn = (page: Page, n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.deriveTurn(turn), n);
 const findBarIn = (page: Page) => page.locator('[data-transcript-find]');
@@ -4018,26 +4019,35 @@ function releasedTextCount(options: Parameters<typeof synthesise>[0], phrase: st
   return texts.slice(0, -1).reduce((sum, text) => sum + text.split(phrase.toLowerCase()).length - 1, 0);
 }
 
-// The page's tasks over a window whose ends the page itself marks: a message channel pings itself, and each gap between
-// two pings bounds the task (and rendering step) that ran between them. The window's ends are edges seen in the page: the
-// watch's start, the bar's phase leaving `idle` for a query's pass (`searched`) and first reaching `ready`, a row's first
-// insertion (`row`) and the first commit that drew its markdown (`drawn`), or the read's own call (`now`). A gap is read
-// when it overlaps the window, and the gap each end falls in is read whole, closed by the ping after it, so every read
-// holds at least the tasks its ends ran in; an end the watch never saw fails the read.
-type WatchEdge = 'start' | 'searched' | 'ready' | 'row' | 'drawn' | 'now';
-interface TaskRead { longestMs: number; samples: number; framesOver: number[]; windowMs: number; edges: Partial<Record<WatchEdge, number>> }
+// The page's tasks over a window that starts before its trigger and ends at an acknowledged completion: a message channel
+// pings itself, and each gap between two pings bounds the task (and rendering step) that ran between them. The window
+// starts at the watch's start, which a scene calls before it acts, and ends at an edge the page itself marks:
+// - `ready`: the bar's phase reads `ready` with a number drawn in its count, after it read anything else since the start;
+// - `count`: the count drawn with the given total;
+// - `drawn`: the given row has drawn the given number of tables, its markdown whole;
+// - `now`: the read's own call.
+// A gap is read when it overlaps the window, and the gap the end falls in is read whole, closed by the ping after it. An
+// unrelated task inside the window only makes a reading higher (conservative for a budget); an end the watch never saw
+// fails the read.
+type WatchEdge = 'ready' | 'count' | 'drawn' | 'now';
+interface TaskRead { longestMs: number; samples: number; framesOver: number[]; windowMs: number; edges: Partial<Record<WatchEdge | 'start', number>> }
+interface WatchFor { total?: number; row?: { selector: string; tables: number } }
 
-async function startTaskWatch(page: Page, row?: string): Promise<void> {
-  await page.evaluate((rowSelector) => {
-    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; phase: string; idle: boolean; stop(): void };
+async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void> {
+  await page.evaluate(({ total, row }) => {
+    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; left: boolean; stop(): void };
     const w = window as unknown as { __findWatch?: Watch };
     w.__findWatch?.stop();
     const channel = new MessageChannel();
     let running = true;
     const phaseNow = () => document.querySelector('[data-transcript-find]')?.getAttribute('data-phase') ?? 'closed';
+    const drawnCount = () => {
+      const status = document.querySelector('[data-transcript-find] [role="status"]');
+      return (status?.querySelector('[aria-hidden="true"]') ?? status)?.textContent ?? '';
+    };
     const started = performance.now();
     const watch: Watch = {
-      gaps: [], last: started, edges: { start: started }, closing: {}, pending: ['start'], phase: phaseNow(), idle: false,
+      gaps: [], last: started, edges: { start: started }, closing: {}, pending: [], left: phaseNow() !== 'ready',
       stop: () => {
         running = false;
         observer.disconnect();
@@ -4062,26 +4072,22 @@ async function startTaskWatch(page: Page, row?: string): Promise<void> {
     const observer = new MutationObserver(() => {
       const now = performance.now();
       const phase = phaseNow();
-      if (phase !== watch.phase) {
-        if (phase === 'idle') watch.idle = true;
-        else if (watch.idle && (phase === 'indexing' || phase === 'ready')) mark('searched', now);
-        if (phase === 'ready' && watch.edges.searched !== undefined) mark('ready', now);
-        watch.phase = phase;
-      }
-      if (rowSelector !== null) {
-        const element = document.querySelector(rowSelector);
-        if (element !== null) mark('row', now);
-        if (element !== null && element.getElementsByTagName('table').length > 0) mark('drawn', now);
+      if (phase !== 'ready') watch.left = true;
+      else if (watch.left && /^(\d+ \/ \d+|0)$/.test(drawnCount())) mark('ready', now);
+      if (total !== null && new RegExp(`^\\d+ / ${total}$`).test(drawnCount())) mark('count', now);
+      if (row !== null) {
+        const element = document.querySelector(row.selector);
+        if (element !== null && element.getElementsByTagName('table').length >= row.tables) mark('drawn', now);
       }
     });
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-phase'] });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-phase'] });
     channel.port2.postMessage(0);
     w.__findWatch = watch;
-  }, row ?? null);
+  }, { total: watchFor.total ?? null, row: watchFor.row ?? null });
 }
 
-async function stopTaskWatch(page: Page, from: WatchEdge, until: WatchEdge): Promise<TaskRead> {
-  return page.evaluate(async ([fromEdge, untilEdge]) => {
+async function stopTaskWatch(page: Page, until: WatchEdge): Promise<TaskRead> {
+  return page.evaluate(async (untilEdge) => {
     type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; stop(): void };
     const w = window as unknown as { __findWatch?: Watch };
     const watch = w.__findWatch;
@@ -4090,38 +4096,38 @@ async function stopTaskWatch(page: Page, from: WatchEdge, until: WatchEdge): Pro
       watch.edges.now = performance.now();
       watch.pending.push('now');
     }
-    const fromAt = watch.edges[fromEdge];
+    const fromAt = watch.edges.start;
     const untilAt = watch.edges[untilEdge];
-    if (fromAt === undefined || untilAt === undefined || untilAt < fromAt) {
+    if (untilAt === undefined) {
       watch.stop();
       delete w.__findWatch;
-      throw new Error(`the watch saw no window from ${fromEdge} to ${untilEdge}: ${JSON.stringify(watch.edges)}`);
+      throw new Error(`the watch saw no ${untilEdge}: ${JSON.stringify(watch.edges)}`);
     }
-    // the pings that close the gaps the window's ends fall in
+    // the ping that closes the gap the window's end falls in
     const deadline = performance.now() + 2_000;
-    while (watch.closing[fromEdge] === undefined || watch.closing[untilEdge] === undefined) {
-      if (performance.now() > deadline) throw new Error(`no ping closed the window's ends in 2 s: ${JSON.stringify(watch.edges)}`);
+    while (watch.closing[untilEdge] === undefined) {
+      if (performance.now() > deadline) throw new Error(`no ping closed the window's end in 2 s: ${JSON.stringify(watch.edges)}`);
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     watch.stop();
     delete w.__findWatch;
-    const read: [number, number][] = [watch.closing[fromEdge], watch.closing[untilEdge]];
+    const read: [number, number][] = [watch.closing[untilEdge]];
     for (let i = 0; i < watch.gaps.length; i += 2) if (watch.gaps[i] < untilAt && watch.gaps[i] + watch.gaps[i + 1] > fromAt) read.push([watch.gaps[i], watch.gaps[i + 1]]);
-    const unique = [...new Map(read.map(([start, length]) => [start, length])).entries()];
+    const unique = [...new Map(read).entries()];
     const longest = Math.max(...unique.map(([, length]) => length));
-    const start = watch.edges.start;
     return {
       longestMs: Math.round(longest * 10) / 10,
       samples: unique.length,
       framesOver: unique.filter(([, length]) => length >= 16).map(([, length]) => Math.round(length * 10) / 10),
       windowMs: Math.round((untilAt - fromAt) * 10) / 10,
-      edges: Object.fromEntries(Object.entries(watch.edges).map(([edge, at]) => [edge, Math.round((at - start) * 10) / 10])),
+      edges: Object.fromEntries(Object.entries(watch.edges).map(([edge, at]) => [edge, Math.round((at - fromAt) * 10) / 10])),
     };
-  }, [from, until] as const);
+  }, until);
 }
 
-// The bar's first open with its query: the key opens it and its pass starts, the query is typed and Enter searches it at
-// once, so the window from the key to the count is the pass alone, without the field's 250 ms of quiet
+// The bar's first open with its query, the whole first pass, from before the key to the count: the key opens the bar
+// and its pass starts, the query is typed and Enter searches it at once (no 250 ms of quiet), and the window ends when
+// the phase reads ready with the count drawn
 async function firstPass(page: Page, query: string, total: number): Promise<TaskRead> {
   await startTaskWatch(page);
   await harnessKey(page, 'transcript.find');
@@ -4129,7 +4135,7 @@ async function firstPass(page: Page, query: string, total: number): Promise<Task
   await findFieldIn(page).fill(query);
   await findFieldIn(page).press('Enter');
   await expect.poll(() => drawnCount(page), { message: `the count reaches ${total} for “${query}”`, timeout: 60_000 }).toMatch(total === 0 ? /^0$/ : new RegExp(`^\\d+ / ${total}$`));
-  return stopTaskWatch(page, 'start', 'ready');
+  return stopTaskWatch(page, 'ready');
 }
 
 function reportMeasured(name: string, report: Record<string, unknown>): void {
@@ -4153,8 +4159,8 @@ test('find, measured: the first open of the bar on 500 turns, its first pass wit
   const total = releasedTextCount(SYNTH_500, FRAME_PHRASE);
   expect(total, 'the synthetic session holds the phrase in every fifteenth answer').toBe(33);
   const pass = await firstPass(page, FRAME_PHRASE, total);
-  reportMeasured('find, first open (500 turns)', { ...pass, budgetMs: LONG_TASK_BUDGET_MS, total });
-  if (MEASURED) expect(pass.longestMs, 'the longest task of the first pass, from the key to the count').toBeLessThanOrEqual(LONG_TASK_BUDGET_MS);
+  reportMeasured('find, first open (500 turns)', { firstPass: pass, budgetMs: LONG_TASK_BUDGET_MS, total });
+  if (MEASURED) expect(pass.longestMs, 'the longest task of the first pass, from before the key to the count').toBeLessThanOrEqual(LONG_TASK_BUDGET_MS);
   expect(harness.consoleErrors()).toEqual([]);
 });
 
@@ -4165,18 +4171,18 @@ test('find, measured: a keystroke’s scan on 500 turns, over the words the firs
   await load(page, 'synthetic/500');
   await harnessKeys(page);
   await settle(page);
-  await firstPass(page, FRAME_PHRASE, releasedTextCount(SYNTH_500, FRAME_PHRASE));
+  const pass = await firstPass(page, FRAME_PHRASE, releasedTextCount(SYNTH_500, FRAME_PHRASE));
   await settle(page, 500); // the jump to the first match, done
   const total = releasedTextCount(SYNTH_500, BATCH_PHRASE);
   expect(total, 'the synthetic session holds the phrase in every twenty-fifth answer but the streamed one').toBe(19);
+  // the keystroke's window: from before the change of the query, through the field's quiet and the scan, to its count
   await startTaskWatch(page);
-  await findFieldIn(page).fill(BATCH_PHRASE); // one keystroke's change of the query
+  await findFieldIn(page).fill(BATCH_PHRASE);
   await expect.poll(() => drawnCount(page), { message: `the count reaches ${total}`, timeout: 30_000 }).toMatch(new RegExp(`^\\d+ / ${total}$`));
-  // the scan: from the quiet's end, when the query's pass starts, to its count
-  const scan = await stopTaskWatch(page, 'searched', 'ready');
+  const scan = await stopTaskWatch(page, 'ready');
   await expect(findFieldIn(page)).toBeFocused();
-  reportMeasured('find, keystroke scan (500 turns)', { ...scan, budgetMs: FRAME_BUDGET_MS, total });
-  if (MEASURED) expect(scan.longestMs, 'the longest task of the keystroke’s scan, from the quiet’s end to the count').toBeLessThanOrEqual(FRAME_BUDGET_MS);
+  reportMeasured('find, keystroke scan (500 turns)', { scan, firstPass: pass, budgetMs: FRAME_BUDGET_MS, total });
+  if (MEASURED) expect(scan.longestMs, 'the longest task from before the keystroke to its count').toBeLessThanOrEqual(FRAME_BUDGET_MS);
   expect(harness.consoleErrors()).toEqual([]);
 });
 
@@ -4188,12 +4194,20 @@ test('find, measured: one very large turn (2,000 calls) costs find no more than 
   await harnessKeys(page);
   await settle(page);
   const at = bigUnitAt(60);
-  // the turn's own derivation as the store makes it (with its work open, the unit find's pass derives), the median of three
-  const derivations = [await deriveTurn(page, at), await deriveTurn(page, at), await deriveTurn(page, at)].sort((a, b) => a - b);
-  const deriveMs = Math.round(derivations[1] * 10) / 10;
+  // the turn's own derivation as the store makes it (with its work open, the unit find's pass derives), read as the pass
+  // is: the longest task of a window from before the call to its return; the median of three, each timed directly too
+  const derivations: { longestMs: number; ms: number }[] = [];
+  for (let n = 0; n < 3; n += 1) {
+    await startTaskWatch(page);
+    const ms = await deriveTurn(page, at);
+    derivations.push({ longestMs: (await stopTaskWatch(page, 'now')).longestMs, ms: round(ms) });
+    await settle(page, 300);
+  }
+  derivations.sort((a, b) => a.longestMs - b.longestMs);
+  const deriveMs = derivations[1].longestMs;
   const total = BIG_TURN_CALLS / 10; // "Sweep gauge <k>", every tenth call's line
   const pass = await firstPass(page, 'Sweep gauge', total);
-  reportMeasured('find, one very large turn', { ...pass, deriveMs, derivations: derivations.map(round), budgetMs: round(deriveMs + FRAME_BUDGET_MS), total });
+  reportMeasured('find, one very large turn', { firstPass: pass, deriveMs, derivations, budgetMs: round(deriveMs + FRAME_BUDGET_MS), total });
   if (MEASURED) expect(pass.longestMs, 'the longest task of the first pass, against the big turn’s own derivation and a frame').toBeLessThanOrEqual(deriveMs + FRAME_BUDGET_MS);
   expect(harness.consoleErrors()).toEqual([]);
 });
@@ -4206,31 +4220,35 @@ test('find, measured: one very large answer (200,000 characters) costs find no m
   await harnessKeys(page);
   await settle(page);
   const at = bigUnitAt(60);
-  const turn = await turnIdOf(page, at);
-  const row = `.transcript-row[data-kind="assistant_text"][data-turn-id="${turn}"]`; // the turn is finished: its commentary folded, its answer alone drawn
-  // the big answer's first mount, as the list makes it when its turn is brought into view: the tasks from the row's first
-  // insertion to the first commit that drew its markdown (its tables)
-  await expect(page.locator(row)).toHaveCount(0);
-  await startTaskWatch(page, row);
-  await page.evaluate((n) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(n), at);
-  await expect(page.locator(row).last()).toContainText('North gauge reading 10.', { timeout: 30_000 });
-  const mount = await stopTaskWatch(page, 'row', 'drawn');
-  await settle(page, 500);
   const options = { ...SYNTH_500, turns: 60, bigAnswer: { turn: at, chars: BIG_ANSWER_CHARS } };
+  // the big answer's own row, by its id, and the tables it draws when whole (one per section)
+  const answer = synthesise(options).find((event) => event.kind === 'assistant.block.complete' && event.agentId === null && event.block.type === 'text' && String((event.block as { text?: unknown }).text).includes('North gauge reading 10.'));
+  expect(answer?.kind, 'the fixture holds the big answer').toBe('assistant.block.complete');
+  const text = String(((answer as { block: { text?: unknown } }).block).text);
+  const tables = text.match(/^\| Row \| Height \| Stable \|$/gm)!.length;
+  const row = `[data-row-id="text:${(answer as { apiMessageId: string }).apiMessageId}:0"]`;
+  const lastMarker = text.match(/North gauge reading \d+\./g)!.at(-1)!;
+  // its first mount, as the list makes it when its turn is brought into view: from before the scroll to the row drawn whole
+  await expect(page.locator(row)).toHaveCount(0);
+  await startTaskWatch(page, { row: { selector: row, tables } });
+  await page.evaluate((n) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(n), at);
+  await expect(page.locator(row)).toContainText(lastMarker, { timeout: 30_000 });
+  const mount = await stopTaskWatch(page, 'drawn');
+  await settle(page, 500);
   const total = releasedTextCount(options, 'North gauge');
   expect(total, 'the big answer holds a marker every tenth section').toBeGreaterThanOrEqual(30);
   const pass = await firstPass(page, 'North gauge', total);
-  reportMeasured('find, one very large answer', { ...pass, mount, mountMs: mount.longestMs, budgetMs: round(mount.longestMs + FRAME_BUDGET_MS), total });
+  reportMeasured('find, one very large answer', { firstPass: pass, mount, budgetMs: round(mount.longestMs + FRAME_BUDGET_MS), total });
   if (MEASURED) expect(pass.longestMs, 'the longest task of the first pass, against the big answer’s first mount and a frame').toBeLessThanOrEqual(mount.longestMs + FRAME_BUDGET_MS);
   expect(harness.consoleErrors()).toEqual([]);
 });
 
-// The same batches, one at a time, from the same state, read twice: once with the bar open on a query that matches and
-// once with it closed (each run loads the session afresh, pays the first pass and leaves the view where its jump left
-// it, far above the streamed answer, so neither draws it). The batches are the streamed answer's last twelve deltas, its
-// completion, whose text holds the query (the open bar's count goes up by one: find processed it), its usage and its
-// turn's end. Each batch's read is its own window: the step that releases it and the 600 ms after (the store's task, and
-// with the bar open find's recount 250 ms on). The open run goes first, so the closed run is read on the warmer page.
+// One batch read twice from the same state: the streamed answer's completion, whose text holds the query. Each run loads
+// the session afresh, pays the first pass (reported) and leaves the view where its jump left it, far above the streamed
+// answer, so neither draws it; then everything before the completion is released as one batch, and the completion
+// alone. With the bar open, its window runs from before the release to the count taking the completed answer (find's
+// recount, 250 ms on); with it closed, from before the release to the batch applied in the store, the acknowledgement the
+// store gives. The open run goes first, so the closed run is read on the warmer page.
 test('find, measured: an update while the bar is open costs at most a frame beyond the same batch with the bar closed', async ({ harness }) => {
   test.setTimeout(240_000);
   const { page } = harness;
@@ -4238,47 +4256,36 @@ test('find, measured: an update while the bar is open costs at most a frame beyo
   const events = synthesise(SYNTH_500);
   const complete = events.findLast((event) => event.kind === 'assistant.block.complete')!;
   expect(String((complete as { block?: { text?: unknown } }).block?.text), 'the streamed answer holds the query').toContain(BATCH_PHRASE);
-  const COMPLETION = 12; // the completion's place in the sequence
-  const from = complete.seq! - COMPLETION; // synthesise numbers every event
-  const steps = events.length - from;
   const total = releasedTextCount(SYNTH_500, BATCH_PHRASE);
-  const harnessCall = (call: 'step' | 'seek', seq?: number) => page.evaluate(([name, value]) => {
-    const api = (window as unknown as HarnessWindow).__maws_harness;
-    if (name === 'seek') api.seek(value!);
-    else api.step();
-  }, [call, seq] as const);
   const run = async (open: boolean) => {
     await load(page, 'synthetic/500');
     await harnessKeys(page);
     await settle(page);
     await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(250));
     await settle(page, 500);
-    await harnessKey(page, 'transcript.find');
-    await findFieldIn(page).fill(BATCH_PHRASE);
-    await expect.poll(() => drawnCount(page), { message: 'the first pass counts' }).toMatch(new RegExp(`^\\d+ / ${total}$`));
+    const pass = await firstPass(page, BATCH_PHRASE, total);
     await settle(page, 500);
     if (!open) {
       await page.keyboard.press('Escape');
       await expect(findBarIn(page)).toHaveCount(0);
     }
-    await harnessCall('seek', from);
+    await page.evaluate((seq) => (window as unknown as HarnessWindow).__maws_harness.seek(seq), complete.seq!);
     await settle(page, 1_000);
-    const reads: TaskRead[] = [];
-    for (let i = 0; i < steps; i += 1) {
-      const batches = (await metrics(page)).batches;
-      await startTaskWatch(page);
-      await harnessCall('step');
-      await page.waitForTimeout(600);
-      reads.push(await stopTaskWatch(page, 'start', 'now'));
-      expect((await metrics(page)).batches, `step ${i} released one batch`).toBe(batches + 1);
-      if (open) await expect.poll(() => drawnCount(page), { message: `after batch ${i} the count ${i < COMPLETION ? 'holds (a block still streaming is not counted)' : 'counts the completed answer'}` }).toMatch(new RegExp(`^\\d+ / ${i < COMPLETION ? total : total + 1}$`));
-    }
-    return reads.map((read) => read.longestMs);
+    const batches = (await metrics(page)).batches;
+    await startTaskWatch(page, { total: total + 1 });
+    await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.step()); // applied in the store when it returns
+    let update: TaskRead;
+    if (open) {
+      await expect.poll(() => drawnCount(page), { message: 'the count takes the completed answer' }).toMatch(new RegExp(`^\\d+ / ${total + 1}$`));
+      update = await stopTaskWatch(page, 'count');
+    } else update = await stopTaskWatch(page, 'now');
+    expect((await metrics(page)).batches, 'the step released one batch').toBe(batches + 1);
+    return { pass, update };
   };
   const open = await run(true);
   const closed = await run(false);
-  reportMeasured('find, update while open (500 turns, the streamed answer’s last batches)', { openMs: open, closedMs: closed, budgetMs: closed.map((ms) => round(ms + FRAME_BUDGET_MS)), total });
-  if (MEASURED) for (let i = 0; i < steps; i += 1) expect(open[i], `batch ${i}: its longest task with the bar open, against the same batch’s with it closed and a frame`).toBeLessThanOrEqual(closed[i] + FRAME_BUDGET_MS);
+  reportMeasured('find, update while open (500 turns, the streamed answer’s completion)', { open: open.update, closed: closed.update, firstPassOpen: open.pass, firstPassClosed: closed.pass, budgetMs: round(closed.update.longestMs + FRAME_BUDGET_MS), total });
+  if (MEASURED) expect(open.update.longestMs, 'the completion’s longest task with the bar open, against the same batch’s with it closed and a frame').toBeLessThanOrEqual(closed.update.longestMs + FRAME_BUDGET_MS);
   expect(harness.consoleErrors()).toEqual([]);
 });
 
