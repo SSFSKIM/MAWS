@@ -74,11 +74,30 @@ describe('a browser on another site', () => {
     }
   });
 
-  it("is served from the hub's own pages and from a typed address, and a native caller that sends none is unchanged", async () => {
+  it('is refused by the origin it names when it sends no Fetch Metadata, as a Chromium socket and an older Safari do', async () => {
     const assertion = await hub.human(ADMIN);
-    for (const site of ['same-origin', 'none', undefined]) {
-      const response = await hub.fetch('/api/me', { assertion, headers: site ? { 'Sec-Fetch-Site': site } : {} });
-      expect([site, response.status]).toEqual([site, 200]);
+    for (const origin of ['https://sibling.hub.test', 'https://elsewhere.example', 'null']) {
+      for (const [path, method, headers] of [
+        ['/api/registry/socket', 'GET', { Upgrade: 'websocket' }],
+        ['/api/enrollments', 'POST', {}],
+      ] as const) {
+        const response = await hub.fetch(path, { assertion, method, headers: { Origin: origin, ...headers } });
+        expect([origin, path, response.status]).toEqual([origin, path, 403]);
+        expect(await response.json()).toMatchObject({ error: 'foreign-site' });
+      }
+    }
+  });
+
+  it("is served from the hub's own pages and from a typed address, and a native caller that sends neither header is unchanged", async () => {
+    const assertion = await hub.human(ADMIN);
+    for (const headers of [
+      { 'Sec-Fetch-Site': 'same-origin' },
+      { 'Sec-Fetch-Site': 'none' },
+      { Origin: 'https://hub.test' },
+      {},
+    ]) {
+      const response = await hub.fetch('/api/me', { assertion, headers });
+      expect([headers, response.status]).toEqual([headers, 200]);
     }
   });
 });

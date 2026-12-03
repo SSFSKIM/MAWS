@@ -141,6 +141,10 @@ function outgoing(headers: IncomingHttpHeaders, target: URL, admission: { kind: 
     if (value === undefined || STRIPPED.includes(name) || HOP_BY_HOP.includes(name)) continue;
     out[name] = value;
   }
+  // Access passes the browser's Host on, so the deployed Worker sees its page's origin as its own. This front door
+  // readdresses the request to the hub's port, so a page it served names an origin the hub would take for another
+  // site's (the Worker's foreign-site guard): readdressed with it.
+  if (out.origin === `http://${headers.host}`) out.origin = target.origin;
   out.host = target.host;
   if (admission.kind === 'assert') out['cf-access-jwt-assertion'] = admission.assertion;
   return out;

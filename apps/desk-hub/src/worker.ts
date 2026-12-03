@@ -7,6 +7,7 @@
 // Desk phase 1's routes are gone (P5 O14 M5b): DX2's `/machine/stream` and `/machine/frames` and the org key's
 // `POST /api/org/keys` and `DELETE /api/org/keys/<id>` get the Worker's own 404, as any path it does not serve. A
 // machine reaches the hub over RL1 alone; `GET /api/org/keys` stays, answering `410 retired` once the copies are purged.
+import { foreignBrowser } from './identity/foreign-site';
 import {
   HISTORY_ATTESTATIONS_ROUTE,
   HISTORY_INVENTORY_PATH,
@@ -171,21 +172,12 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-/**
- * A browser tab on another site, or on a sibling host under the same registrable domain, sends the member's Access
- * cookie with its request. `workers.dev` is on the Public Suffix List, so every Worker under the account's subdomain
- * (staging among them) is the same site as this one, and SameSite does not keep them apart. Such a request could write
- * as the member, or open a socket and read their machines (a WebSocket is not held back by CORS). So the API answers a
- * browser only from its own origin: `same-origin` (the hub's pages and their service worker) or `none` (an address the
- * person typed). A native caller (the MAWS app, the endpoint, sminos) sends no `Sec-Fetch-Site` and is not affected.
- */
-const FOREIGN_SITES = new Set(['same-site', 'cross-site']);
 
 async function route(request: Request, env: Env): Promise<Response> {
   const config = hubConfig(env);
   if (!config) return json(503, { error: 'not-configured' });
   const url = new URL(request.url);
-  if (url.pathname.startsWith('/api/') && FOREIGN_SITES.has(request.headers.get('Sec-Fetch-Site') ?? '')) {
+  if (url.pathname.startsWith('/api/') && foreignBrowser(request, url)) {
     return json(403, { error: 'foreign-site', message: 'the hub’s API answers a browser only from the hub’s own pages' });
   }
   const registry = env.REGISTRY.get(env.REGISTRY.idFromName(config.org.id));
