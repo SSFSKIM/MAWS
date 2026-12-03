@@ -25,6 +25,7 @@ import { AccessError, certsKeySource, verifyAccessAssertion, type KeySource } fr
 import type { PostedKey, Principal, Registry, Result } from './objects/registry';
 import { relayObjectName } from './objects/relay';
 import { lacksMethod } from './objects/retry';
+import { isStoreRoute, storeRoute } from './store-routes';
 import {
   CERT_RETIREMENTS_PATH,
   ENROLLMENT_KEY_PATH,
@@ -53,6 +54,7 @@ import { FRAME_LIMIT } from './protocol/parts';
 export { Machine } from './objects/machine';
 export { Project } from './objects/project';
 export { Registry } from './objects/registry';
+export { Store } from './objects/store';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const PROJECT_SOCKET = new RegExp(`^/api/projects/(${UUID})/socket$`);
@@ -191,6 +193,8 @@ async function route(request: Request, env: Env): Promise<Response> {
       audience: config.audience,
       keys: keysAt(config.certsUrl),
     });
+    // The hosted store's routes, while its switch is on: one Registry call, which resolves the caller itself.
+    if (isStoreRoute(env, url.pathname)) return await storeRoute(request, url, env, registry, identity);
     principal = await registry.resolve(identity);
     if (!principal) return json(403, { error: identity.kind === 'human' ? 'not-a-member' : 'not-enrolled' });
   } catch (error) {

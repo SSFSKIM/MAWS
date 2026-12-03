@@ -94,6 +94,7 @@ import { described } from './project';
 import { relayObjectName } from './relay';
 import { checkRequest, ProvisioningKeys, type KeyRow } from './provisioning-keys';
 import { lacksMethod, RETRY_ATTEMPTS, RETRY_BASE_MS, RETRY_CAP_MS, retryDelay } from './retry';
+import { StoreGate } from './store-gate';
 
 /** Who a request is. (O14 M5a marked a machine `v2` once its enrollment posted a machine key, to keep it off DX2; with
  * DX2 gone from the hub since M5b, nothing reads the mark.) */
@@ -228,6 +229,8 @@ export class Registry extends DurableObject<Env> {
   private readonly records: OrgRecords;
   /** The session policy registry (P5 O18 D5, policies.ts). */
   private readonly sessionPolicies: Policies;
+  /** The hosted store's part (store-gate.ts): which machine a store call is, and the purge of a machine that left. */
+  private readonly storeGate: StoreGate;
   /** The fill of `sessionPolicies` in flight in this object's life (an object restart starts it again). */
   private filling: Promise<void> | undefined;
   /** Per enrollment, an offline revocation the sweep began and has not seen complete, and when it last began: its fence
@@ -249,6 +252,7 @@ export class Registry extends DurableObject<Env> {
     this.chain = new OrgChain(ctx.storage);
     this.records = new OrgRecords(ctx.storage, this.chain);
     this.sessionPolicies = new Policies(ctx.storage);
+    this.storeGate = new StoreGate(ctx.storage, env, this.chain, this.records, (identity) => this.resolve(identity));
   }
 
   private get config(): HubConfig {
@@ -1157,6 +1161,9 @@ export class Registry extends DurableObject<Env> {
     this.sweepProjects(now);
     await this.sweepRevocations();
     await this.sweepOrphans();
+    // As the channels' pass, the alarm's alone: a redemption sweeps too, on the route Access does not guard, and the
+    // store's pass verifies certificates.
+    if (options.channels) await this.passStore();
     // A pass that applies nothing leaves a passed deadline to the next alarm, the retry's wait on (`scheduleAlarm`).
     if (options.channels) await this.passChannels();
     await this.scheduleAlarm();
@@ -1286,6 +1293,8 @@ export class Registry extends DurableObject<Env> {
     if (announcement !== null) next.push(announcement);
     const owed = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM projects_owed').one().due;
     if (owed !== null) next.push(owed);
+    const purge = this.storeGate.nextDue();
+    if (purge !== null) next.push(purge);
     if (next.length === 0) return;
     const at = Math.max(Math.min(...next), now + 250);
     const current = await this.ctx.storage.getAlarm();
@@ -1372,6 +1381,7 @@ export class Registry extends DurableObject<Env> {
     for (const target of targets) this.owe(target, version, members);
     for (const target of targets) void this.announce(org.id, { project: target, version, members });
     this.toApps({ t: 'state', version });
+    await this.passStore();
     await this.scheduleAlarm();
     return ok({ version });
   }
@@ -1559,21 +1569,54 @@ export class Registry extends DurableObject<Env> {
     if (!held.ok) return held;
     const enrollment = this.enrollmentById(machine.enrollment);
     const poster = { name: machine.name, delegation: enrollment?.key ?? null, use: enrollment?.use ?? null };
-    return this.records.storeCert(poster, body, () => this.enrolled(machine));
+    return this.afterCertificates(await this.records.storeCert(poster, body, () => this.enrolled(machine)));
   }
 
   /** A certificate's retirement by its delegation's key (`OrgRecords.storeRetirement`), relayed by a member. */
   async memberRetiresCert(member: MemberRecord, body: unknown): Promise<Result<{ stored: boolean }>> {
     const held = this.current(member);
     if (!held.ok) return held;
-    return this.records.storeRetirement(body, () => this.current(member));
+    return this.afterCertificates(await this.records.storeRetirement(body, () => this.current(member)));
   }
 
   /** A certificate's retirement by its delegation's key (`OrgRecords.storeRetirement`), relayed by a machine. */
   async machineRetiresCert(machine: MachineRecord, body: unknown): Promise<Result<{ stored: boolean }>> {
     const held = this.enrolled(machine);
     if (!held.ok) return held;
-    return this.records.storeRetirement(body, () => this.enrolled(machine));
+    return this.afterCertificates(await this.records.storeRetirement(body, () => this.enrolled(machine)));
+  }
+
+  /** A certificate or a retirement kept may make a machine the store serves gone, or bring one back. */
+  private async afterCertificates<T extends { stored: boolean }>(kept: Result<T>): Promise<Result<T>> {
+    if (kept.ok && kept.value.stored) {
+      await this.passStore();
+      await this.scheduleAlarm();
+    }
+    return kept;
+  }
+
+  // ---- The hosted store (store-gate.ts) -------------------------------------------------------------------------
+
+  /**
+   * The probe a relay asks before its welcome says `store`: this Registry reads a machine's owners for the store. A
+   * Registry on the code before the store lacks the method, and the welcome leaves `store` out.
+   */
+  keepsStore(): true {
+    return true;
+  }
+
+  /** The machine a store call's credential is, and its org (`StoreGate.storeMachine`). */
+  storeMachine(identity: AccessIdentity): Promise<Result<{ ref: string; org: string }>> {
+    return this.storeGate.storeMachine(identity);
+  }
+
+  /** The store's pass over the machines it served (`StoreGate.pass`); a failure is logged and the next pass tries again. */
+  private async passStore(): Promise<void> {
+    try {
+      await this.storeGate.pass(this.ensureOrg().id);
+    } catch (error) {
+      console.log(JSON.stringify({ desk: 'registry', event: 'store-pass-failed', error: described(error) }));
+    }
   }
 
   /** A machine-signed listing (RL1's `listing`, through M6's Machine DO). It binds its session to its machine when no

@@ -1,0 +1,250 @@
+// The hosted store's object for one machine (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, M1): a `Store`
+// on SQLite, named `<org>:store:<ref>` (`storeObjectName`), keyed as the relay's object is because a list's fence is the
+// relay's connection number, which is counted for the ref. It keeps the machine's copy (store-copy.ts decides each step)
+// and runs the bucket's part: the Worker streams a file to and from the bucket under `storeBytesKey`, and this object
+// says whether it may, and deletes what no copy names any more.
+//
+// Every entry first applies what the clock has made due (`StoreCopy.due`), so an answer never depends on the alarm
+// having run; the alarm does the bucket's part alone: files a day unnamed, a silent machine's files, and a purge.
+// Off is not idle: the switch (env.ts's `storeConfig`) closes the routes, and this object keeps its alarm and deletes
+// on time wherever the bucket is bound.
+//
+// Three orders are closed by rule, since the bucket is written and emptied outside this object's step:
+//   - an upload has a bound: the Worker ends one fifteen minutes after its leave (store-routes.ts);
+//   - a file being deleted is not held: a step marks it leaving, the bucket deletes it, a step removes its row, and
+//     anything that meets a leaving row sends the delete again first (`settle`);
+//   - a purge's last look comes after the last upload could end: from its first step nothing is admitted, and its
+//     objects are listed one last time no sooner than `PURGE_WAIT_MS` after it began.
+import { DurableObject } from 'cloudflare:workers';
+import type { Hex64, StoreBytesAnswer, StoreList, StoreListAnswer, StoreRecordsAnswer, StoreRecordsCall } from 'org-protocol';
+import type { Env } from '../env';
+import { described } from './project';
+import { relayObjectName } from './relay';
+import { lacksMethod } from './retry';
+import { StoreCopy, storeBytesKey, type Answer, type CopyView } from './store-copy';
+import { PURGE_WAIT_MS } from './store-times';
+
+export { storeBytesKey, storeObjectName, type Answer } from './store-copy';
+
+/** How soon the alarm tries the bucket again after a failure, and the next page of a purge. */
+const RETRY_MS = 60_000;
+const NEXT_PAGE_MS = 1_000;
+/** The bucket deletes at most this many keys a call. */
+const DELETE_MAX = 1000;
+
+function note(line: Record<string, unknown>): void {
+  console.log(JSON.stringify({ desk: 'store', ...line }));
+}
+
+export class Store extends DurableObject<Env> {
+  protected readonly copy: StoreCopy;
+  /** Each file's deletion from the bucket while it is in flight in this instance. */
+  private readonly deleting = new Map<string, Promise<void>>();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.copy = new StoreCopy(ctx.storage);
+  }
+
+  /** The store's clock: every deadline is read against it (the suites' Store moves it). */
+  protected now(): number {
+    return Date.now();
+  }
+
+  /** The bucket, where it is bound (the suites' Store wraps it to hold or fail a call). */
+  protected bucket(): R2Bucket | undefined {
+    return this.env.STORE_BYTES;
+  }
+
+  /** The relay's present connection for this machine: the link a list must name (the suites' Store holds its answer). */
+  protected async relayLink(): Promise<number | null> {
+    const { org, ref } = this.where();
+    try {
+      return await this.env.MACHINE.get(this.env.MACHINE.idFromName(relayObjectName(org, ref))).relayStoreLink();
+    } catch (error) {
+      // A relay on the code before the store holds no connection that said `store-ready`.
+      if (lacksMethod(error, 'relayStoreLink')) return null;
+      throw error;
+    }
+  }
+
+  /** The org and ref this object is named for (`storeObjectName`): every caller, the alarm included, reaches it by name. */
+  private where(): { org: string; ref: string } {
+    const name = this.ctx.id.name;
+    if (name === undefined) throw new Error('a Store is reached by its name');
+    const at = name.indexOf(':store:');
+    return { org: name.slice(0, at), ref: name.slice(at + ':store:'.length) };
+  }
+
+  private key(sha256: Hex64): string {
+    const { org, ref } = this.where();
+    return storeBytesKey(org, ref, sha256);
+  }
+
+  private get purging(): number | undefined {
+    return this.ctx.storage.kv.get<number>('purging');
+  }
+
+  /** The start of a call of the machine's: what is due applied, then its silence restarted. */
+  private enter(now: number): void {
+    this.copy.due(now);
+    this.copy.hear(now);
+  }
+
+  // ---- The machine's side --------------------------------------------------------------------------------------
+
+  /** What the relay's `store-ask` says: `lists` when no list is held at all (`store-ask` asks for them), `presses` when one
+   * waits or is handed (M3). */
+  async holds(): Promise<{ lists: boolean; presses: boolean }> {
+    const now = this.now();
+    this.enter(now);
+    const holds = { lists: this.copy.holdsList(), presses: false };
+    await this.schedule();
+    return holds;
+  }
+
+  /** A list: its link checked against the relay's present connection first, then the step (`StoreCopy.takeList`). */
+  async takeList(list: StoreList): Promise<Answer<StoreListAnswer>> {
+    if (this.purging !== undefined) return { ok: false, error: 'not-found' };
+    const link = await this.relayLink();
+    const now = this.now();
+    this.enter(now);
+    const answer = link === list.link ? this.copy.takeList(list, now) : { ok: false as const, error: 'stale-link', message: 'the list names no live link of this machine that said store-ready' };
+    if (answer.ok) note({ event: 'list', kind: list.kind, link: list.link, list: list.list, entries: list.form === 'whole' ? list.entries.length : list.streams.length, want: answer.value.want.length });
+    await this.schedule();
+    return answer;
+  }
+
+  /** A records call: a file it names that is being deleted is deleted first, so a record that names it lacks it. */
+  async takeRecords(call: StoreRecordsCall): Promise<Answer<StoreRecordsAnswer>> {
+    if (this.purging !== undefined) return { ok: false, error: 'not-found' };
+    await this.settle(call.records.flatMap((r) => r.envelope.bytes.map((b) => b.sha256)));
+    const now = this.now();
+    this.enter(now);
+    const answer = this.copy.takeRecords(call, now);
+    await this.schedule();
+    return answer;
+  }
+
+  /** An upload's leave (`StoreCopy.admit`), with the bucket's key the Worker writes the bytes under. */
+  async admitBytes(sha256: Hex64, length: number | null): Promise<Answer<{ key: string }>> {
+    if (this.purging !== undefined) return { ok: false, error: 'not-wanted', message: 'the machine’s copy is being removed' };
+    await this.settle([sha256]);
+    const now = this.now();
+    this.enter(now);
+    const admitted = this.copy.admit(sha256, length);
+    await this.schedule();
+    return admitted.ok ? { ok: true, value: { key: this.key(sha256) } } : admitted;
+  }
+
+  /** The bucket holds the bytes the Worker wrote; `not-wanted` where they are being deleted, and the Worker deletes them. */
+  async bytesHeld(sha256: Hex64, size: number): Promise<Answer<StoreBytesAnswer>> {
+    const now = this.now();
+    this.enter(now);
+    const held = this.purging === undefined && this.copy.held(sha256, size, now);
+    await this.schedule();
+    return held ? { ok: true, value: { v: 1, sha256, size } } : { ok: false, error: 'not-wanted', message: 'the file is being removed' };
+  }
+
+  /**
+   * The machine left the org (the Registry's judgement, a day on): every object under its prefix goes from the bucket,
+   * a thousand a pass, and once a last look after `PURGE_WAIT_MS` finds none, everything this object stores. Nothing is
+   * admitted from the first step. Answers once the purge is begun; the alarm finishes it.
+   */
+  async purge(): Promise<void> {
+    if (this.purging === undefined) {
+      this.ctx.storage.kv.put('purging', this.now());
+      note({ event: 'purge-begun' });
+    }
+    await this.setAlarmAt(this.now());
+  }
+
+  // ---- The clock's part ----------------------------------------------------------------------------------------
+
+  async alarm(): Promise<void> {
+    const now = this.now();
+    try {
+      if (this.purging !== undefined) return await this.purgePass(now);
+      this.copy.due(now);
+      await this.settle(this.copy.collect(now));
+    } catch (error) {
+      note({ event: 'alarm-failed', error: described(error) });
+      await this.setAlarmAt(now + RETRY_MS);
+      return;
+    }
+    await this.schedule();
+  }
+
+  /** One pass of a purge: a page of the prefix deleted, or, after the wait, the last look and then everything stored. */
+  private async purgePass(now: number): Promise<void> {
+    const bucket = this.bucket();
+    const { org, ref } = this.where();
+    if (bucket) {
+      const page = await bucket.list({ prefix: `${org}/${ref}/`, limit: DELETE_MAX });
+      if (page.objects.length > 0) {
+        await bucket.delete(page.objects.map((o) => o.key));
+        note({ event: 'purge-page', deleted: page.objects.length });
+        return this.setAlarmAt(now + NEXT_PAGE_MS);
+      }
+    }
+    const began = this.purging!;
+    if (now < began + PURGE_WAIT_MS) return this.setAlarmAt(began + PURGE_WAIT_MS);
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.copy.migrate();
+    note({ event: 'purged' });
+  }
+
+  /**
+   * Deletes from the bucket the bytes of every leaving file among `shas`, then their rows, and waits for a deletion of
+   * one already in flight rather than racing it: a delete that lands after a new upload's write would take the new
+   * bytes. Without a bucket bound the rows stay leaving: nothing can delete their bytes, and nothing admits them.
+   */
+  private async settle(shas: readonly string[]): Promise<void> {
+    const bucket = this.bucket();
+    if (!bucket) return;
+    const waits: Promise<void>[] = [];
+    const fresh: string[] = [];
+    for (const sha of this.copy.leaving(shas)) {
+      const inFlight = this.deleting.get(sha);
+      if (inFlight) waits.push(inFlight);
+      else fresh.push(sha);
+    }
+    for (let at = 0; at < fresh.length; at += DELETE_MAX) {
+      const chunk = fresh.slice(at, at + DELETE_MAX);
+      const deletion = (async () => {
+        try {
+          await bucket.delete(chunk.map((sha) => this.key(sha)));
+          this.copy.left(chunk);
+        } finally {
+          for (const sha of chunk) this.deleting.delete(sha);
+        }
+      })();
+      for (const sha of chunk) this.deleting.set(sha, deletion);
+      waits.push(deletion);
+    }
+    if (waits.length === 0) return;
+    await Promise.all(waits);
+    if (fresh.length > 0) note({ event: 'files-deleted', count: fresh.length });
+  }
+
+  /** The alarm at the soonest due time, or none. */
+  private async schedule(): Promise<void> {
+    if (this.purging !== undefined) return;
+    const at = this.copy.nextDue(this.now(), this.bucket() !== undefined);
+    if (at === null) await this.ctx.storage.deleteAlarm();
+    else await this.setAlarmAt(at);
+  }
+
+  /** Sets the alarm at `at` on the store's clock, which the runtime's alarm reads on its own. */
+  private async setAlarmAt(at: number): Promise<void> {
+    const real = Date.now() + Math.max(0, at - this.now());
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current > real || current <= Date.now()) await this.ctx.storage.setAlarm(real);
+  }
+
+  /** What the copy holds and shows (the suites' seam). */
+  protected viewCopy(): CopyView & { purging: number | null } {
+    return { ...this.copy.view(), purging: this.purging ?? null };
+  }
+}
