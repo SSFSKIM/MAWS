@@ -7,10 +7,14 @@
 // A sheet item is listed among the session's waiting requests (the "Waiting for you" card, Needs you, the session's
 // row and tab) and placed nowhere in a transcript: no form in a row, no card at the end, no waiting mark on a call, and
 // it raises no jump pill (`waiting.ts`, `kinds.ts`). Choosing it opens the session's sheet at its question.
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21): the id stays
+// the record's storage session's (X5), so a moved conversation's question keeps its item; its `sessionId` is the
+// record's keeper, the session that continues the conversation, which is the row another machine's app draws it on.
 import type { AttentionItem } from '../graph/attention';
 import type { AgentId, AppSessionId, AttentionId, RequestId, SessionId, ToolUseId } from '../graph/ids';
 import { bareOf, isAddress } from '../machine/address';
-import { isSheetSession, type SheetModel } from '../sheet/model';
+import { isSheetSession, keeperOf, type SheetModel } from '../sheet/model';
 import { questionSentence } from '../sheet/words';
 
 export const SHEET_ITEM_PREFIX = 'sheet:';
@@ -36,12 +40,14 @@ export const sheetItemId = (session: string, questionId: string): AttentionId =>
 
 /** The items of an app session's record: one per listed question without a queued answer, in the model's order. */
 export function sheetItemsOf(appSessionId: AppSessionId, model: SheetModel): AttentionItem[] {
+  const keeper = keeperOf(model);
+  const sessionId = (isSheetSession(keeper) ? keeper : model.session) as SessionId;
   return model.open
     .filter((question) => question.queued === undefined)
     .map((question) => ({
       id: sheetItemId(model.session, question.id),
       appSessionId,
-      sessionId: model.session as SessionId,
+      sessionId,
       kind: 'async_input',
       request: {
         requestId: question.id as RequestId,

@@ -17,18 +17,62 @@
 // judges the floor `'own'` (`SessionRanks.owns`), every read and order as for a rank, and a lane B verdict says the app
 // session it placed the engine session on. Which floor a channel takes on a sheet path, and the word a caller who lost
 // it hears, are `classFloor`, `lostAs` and `refusedAs`: no path chooses them itself.
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21, N28, §T7): a
+// sheet is judged on its record's keeper. The step reads, in the same step as the binding, the record the session named
+// has a role on (`SheetBindingSource.record`), and places and ranks its keeper: a grant on the storage session or a
+// former keeper alone admits nothing once another session keeps the record. A verdict that holds names the keeper and
+// generation it judged. A path that holds an answer naming a pair of its own (a read the service made of the file, a
+// put's `moved`) passes it as `answered`, and the step judges the newer of the two (by generation): an answer read under
+// a later keeper than the inventory knows yet is judged on that keeper, and one read under an earlier keeper on the
+// keeper now; two that name one generation and differ are `moved`, judged again once and then `unavailable`.
+//
+// M4's fix round: a pair is a record's provenance (`fellBack` too: a fallback moves no pair, but changes what each
+// outcome says). A record that cannot be read names no keeper: its session's verdict is `unavailable` (unread), so
+// nothing of it is handed over on the storage session's standing. The step judges standing only; a path that hands over
+// an answer's content hands it only where the verdict's provenance is the answer's own (`sameKept`), and reads again or
+// withholds it otherwise, an answer read before the record moved among them.
 import type { DeviceClass } from 'org-protocol';
 import type { SessionRank } from '@shared/ipc/grades';
 import type { SessionRanks } from './authorize';
 import type { EndpointServices } from './services';
 import type { RecordSource } from './sources';
-import { askSheetSession, sheetPlacement, SheetUnavailable, type SheetBindingSource, type SheetIndexed } from './targets';
+import { askSheetSession, sheetPlacement, SheetUnavailable, type SheetBindingSource, type SheetIndexed, type SheetRecordOf } from './targets';
 
 /** What a sheet path is judged at: a session rank, or (C6.3's V1, the phone's class) ownership of the session. */
 export type SheetFloor = SessionRank | 'own';
-/** `unavailable` with `unread`: the bindings were ready and this session's own binding read failed (C6.3, V1). */
-export type SheetVerdict = { is: 'holds'; lane: 'A' } | { is: 'holds'; lane: 'B'; appSessionId: string } | { is: 'lost' } | { is: 'moved' } | { is: 'unavailable'; unread?: true };
-export type SheetStanding = (session: string, floor: SheetFloor) => SheetVerdict;
+/** C8: a record's keeper and its generation, as a verdict judged them or an answer read them. */
+export type SheetKept = { keeper: string; keeperGen: number; fellBack?: true };
+
+/** M4's fix round: two provenances of one record are one: the keeper, the generation and whether it fell back. */
+export const sameKept = (a: SheetKept, b: SheetKept): boolean => a.keeper === b.keeper && a.keeperGen === b.keeperGen && (a.fellBack === true) === (b.fellBack === true);
+/** M4's fix round: a provenance as a verdict or an answer carries it, `fellBack` only where it is. */
+export const keptPair = (kept: SheetKept): SheetKept => ({ keeper: kept.keeper, keeperGen: kept.keeperGen, ...(kept.fellBack === true ? { fellBack: true as const } : {}) });
+/**
+ * `unavailable` with `unread`: the bindings were ready and this session's own binding read (or its record's, C8) failed
+ * (C6.3, V1). C8: a verdict that holds names the keeper and generation it judged.
+ */
+export type SheetVerdict = (({ is: 'holds'; lane: 'A' } | { is: 'holds'; lane: 'B'; appSessionId: string }) & SheetKept) | { is: 'lost' } | { is: 'moved' } | { is: 'unavailable'; unread?: true };
+/** C8: `answered`, the pair an answer the path holds names; the newer of it and the record's is judged. */
+export type SheetStanding = (session: string, floor: SheetFloor, answered?: SheetKept) => SheetVerdict;
+
+/** C8: the pair a remote answer names (both, or none: null), as the endpoint reads it from the machine. */
+export function keptOfAnswer(value: unknown): SheetKept | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const { keeper, keeperGen, fellBack } = value as { keeper?: unknown; keeperGen?: unknown; fellBack?: unknown };
+  if (typeof keeper !== 'string' || keeper === '' || typeof keeperGen !== 'number' || !Number.isSafeInteger(keeperGen) || keeperGen < 0) return null;
+  return { keeper, keeperGen, ...(fellBack === true ? { fellBack: true as const } : {}) };
+}
+
+/** C8: a remote answer less the pair it names, as the caller is handed it (the pair is the endpoint's, never the caller's). */
+export function withoutKept(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return value;
+  const { keeper: _keeper, keeperGen: _keeperGen, fellBack: _fellBack, ...rest } = value as Record<string, unknown>;
+  void _keeper;
+  void _keeperGen;
+  void _fellBack;
+  return rest;
+}
 export type SheetStandingContext = { ranks(member: string): Promise<SessionRanks>; dispatch: EndpointServices['dispatch']; bindings: SheetBindingSource; records: Pick<RecordSource, 'record'> };
 
 /**
@@ -70,22 +114,31 @@ export async function prepareSheetStanding(member: string, ctx: SheetStandingCon
 
 /** The step over ranks already read, capturing nothing else: each call reads the bindings, the kind and the rank as they are then. */
 export function standingOver(ranks: SessionRanks, ctx: Pick<SheetStandingContext, 'bindings' | 'records'>): SheetStanding {
-  return (session, floor) => {
+  return (session, floor, answered) => {
     if (!ranks.current()) return { is: 'moved' };
     // asked before any session is looked at, so alike for every session and for none
     if (!ctx.bindings.ready()) return { is: 'unavailable' };
     if (session === NO_SESSION) return { is: 'lost' };
-    // the binding is the index's synchronous read, which can fail after it said it was ready: nothing can be told then
+    // C8: the record the session has a role on, and the keeper judged (the newer of it and an answer's); the binding is the
+    // index's synchronous read, and each can fail after the bindings said they were ready: nothing can be told then
+    let kept: SheetKept;
     let indexed: SheetIndexed;
     try {
-      indexed = ctx.bindings.of(session);
+      const record: SheetRecordOf | null = ctx.bindings.record?.(session) ?? null;
+      if (record?.unreadable === true) return UNREAD; // M4's fix round: nothing names its keeper
+      const held: SheetKept = record === null ? { keeper: session, keeperGen: 0 } : keptPair(record);
+      if (answered === undefined || answered.keeperGen < held.keeperGen) kept = held;
+      else if (answered.keeperGen > held.keeperGen) kept = answered;
+      else if (answered.keeper === held.keeper) kept = held;
+      else return { is: 'moved' };
+      indexed = ctx.bindings.of(kept.keeper);
     } catch {
       return { is: 'unavailable', unread: true };
     }
-    const placement = sheetPlacement(session, indexed, ctx.records);
+    const placement = sheetPlacement(kept.keeper, indexed, ctx.records);
     if (placement === null || !(floor === 'own' ? ranks.owns?.(placement) === true : ranks.holds(placement, floor))) return { is: 'lost' };
     const { target } = placement;
-    return target.lane === 'A' ? { is: 'holds', lane: 'A' } : { is: 'holds', lane: 'B', appSessionId: target.appSessionId };
+    return target.lane === 'A' ? { is: 'holds', lane: 'A', ...keptPair(kept) } : { is: 'holds', lane: 'B', appSessionId: target.appSessionId, ...keptPair(kept) };
   };
 }
 

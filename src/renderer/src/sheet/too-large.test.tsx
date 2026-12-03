@@ -6,7 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SheetModel, SheetOutcome, SheetQuestion } from '@shared/sheet/model';
-import { cutPages, modelOfView, takePage, viewItems, type HeldPages, type SheetViewPage, type SheetViewWhole } from '@shared/sheet/view';
+import { cutPages, modelOfView, SheetViewPageSchema, takePage, viewItems, type HeldPages, type SheetViewPage, type SheetViewWhole } from '@shared/sheet/view';
 import { sendOf, type QuestionDraft } from '@shared/sheet/words';
 import { EMPTY_MEMORY, editDraft, reconcile, type SheetMemory } from './memory';
 import { OutcomeCard } from './OutcomeCard';
@@ -192,5 +192,44 @@ describe('a question that becomes too large at the same revision (N16)', () => {
     const outcome = document.querySelector<HTMLElement>('[data-sheet-outcome="q9"]')!;
     expect(within(outcome).getByText(SENTENCE)).toBeTruthy();
     expect(within(outcome).getByText('Fixture')).toBeTruthy();
+  });
+});
+
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4's fix round,
+// H17): an outcome the fallback marked not delivered, too large for a page, keeps that disposition in its stub, without the
+// session the conversation moved on to, and its card says it under the sentence that says it is too large.
+describe('an outcome too large to show that the fallback marked not delivered (the question sheet’s C8, H17)', () => {
+  const SUCCESSOR = '5eed0000-0000-4000-8000-0000000000bb';
+  const BOUND = 16 * 1024;
+  const stubbedOf = (outcome: SheetOutcome) => {
+    const pages = cutPages([{ part: 'pending', outcome }], BOUND);
+    const stub = pages[0]![0]!;
+    const page: SheetViewPage = { v: 1, session: SESSION, exists: true, seq: 1, cut: '0'.repeat(32), page: 0, pages: 1, items: pages[0]!, door: { known: false } };
+    return { stub, page, made: modelOfView({ session: SESSION, exists: true, seq: 1, cut: page.cut, items: page.items, door: page.door })! };
+  };
+
+  it.each([
+    [{}, 'not-delivered', 'Not delivered: the conversation moved on before this answer reached it.'],
+    [{ sent: true as const }, 'not-delivered-sent', 'Not delivered to the conversation. The subagent that asked may have received it before the session moved.'],
+  ])('keeps it in the stub, names no successor, and draws it (%o)', (extra, mark, words) => {
+    const large: SheetOutcome = { ...OUTCOME, text: 'x'.repeat(BOUND), notDelivered: { at: '2026-11-23T10:05:00.000Z', successor: SUCCESSOR, ...extra } };
+    const { stub, page, made } = stubbedOf(large);
+    expect(stub).toMatchObject({ part: 'stub', of: 'pending', key: OUTCOME.key, notDelivered: { at: '2026-11-23T10:05:00.000Z', ...extra } });
+    expect(JSON.stringify(stub)).not.toContain(SUCCESSOR);
+    expect(SheetViewPageSchema.safeParse(page).success).toBe(true);
+    expect(made.tooLarge.outcomes.has(OUTCOME.key)).toBe(true);
+    const { container } = render(<OutcomeCard outcome={made.model.pending[0]!} tooLarge />);
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.getAttribute('data-sheet-moved')).toBe(mark);
+    expect(within(root).getByText(SENTENCE)).toBeTruthy();
+    expect(within(root).getByText(words)).toBeTruthy();
+    expect(within(root).queryByText(/Accepted/)).toBeNull();
+  });
+
+  it('keeps an outcome held at a keeper change held in its stub', () => {
+    const { stub, made } = stubbedOf({ ...OUTCOME, text: 'x'.repeat(BOUND), seam: 2 });
+    expect(stub).toMatchObject({ part: 'stub', of: 'pending', seam: 2 });
+    const { container } = render(<OutcomeCard outcome={made.model.pending[0]!} tooLarge />);
+    expect((container.firstElementChild as HTMLElement).getAttribute('data-sheet-moved')).toBe('held');
   });
 });

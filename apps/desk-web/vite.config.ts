@@ -85,5 +85,6 @@ export default defineConfig({
   },
   build: { outDir: 'dist', emptyOutDir: true, rollupOptions: { output: { manualChunks: vendorChunk } } },
   // /machine too: an enrollment code made in dev names this origin as the hub, and the machine redeems it here.
-  server: { proxy: { '/api': { target: hub, ws: true, changeOrigin: true }, '/machine': { target: hub, changeOrigin: true } } },
+  // rewriteWsOrigin: a socket's handshake names this dev server's origin, which the hub's foreign-site guard refuses.
+  server: { proxy: { '/api': { target: hub, ws: true, changeOrigin: true, rewriteWsOrigin: true }, '/machine': { target: hub, changeOrigin: true } } },
 });

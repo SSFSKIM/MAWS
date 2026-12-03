@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as z from 'zod';
 import type { AgentId, AppSessionId } from '../../graph/ids';
 import type { MachineRef } from '../../machine/ref';
+import { BoardViewSchema, DEFAULT_BOARD_VIEW } from '../../task-board/view'; // the Task Board's B6 M4
 import { commands, DestinationSchema, StoredDestinationSchema, EMPTY_STRIP, events, ExportFolderSchema, LAYOUT_DEFAULTS, type LayoutMain, type LayoutMainV1, LayoutKeySchema, LayoutMainSchema, PanelActiveNoSessionSchema, PanelParamsSchema, PanelSurfacesSchema, LayoutRegionsSchema, PanelPinnedSchema, PanelSessionStateSchema, storedMain, storedMainSchema, storedPanelSurfacesSchema, storedRegionsSchema, type Strip, stripOf, type TabRef, TabRefSchema, type TabTarget, tabId, UsageBannersSchema, retiredFront, pageAtStart, type Destination, QuitWaitSchema, BtwSizeSchema, FILES_TREE_EXPANDED_MAX, FilesTreeSchema, WindowZoomSchema, ZOOM_MAX, ZOOM_MIN } from './layout'; // the Task Board's B3 M2: the destination's schemas; C7: UsageBannersSchema; C12: QuitWaitSchema; UX wave U13a: the strip
 
 // P5 O6 M2 (OX2): a layout holds addresses; one written before O6 held bare ids, every one the local machine's, and reads
@@ -762,6 +763,19 @@ describe('btw.size', () => {
     for (const value of [{ version: 1, w: 420.5, h: null }, { version: 1, w: 0, h: null }, { version: 1, w: 420 }, { version: 2, w: 420, h: 300 }, { version: 1, w: 420, h: 300, x: 1 }]) {
       expect(BtwSizeSchema.safeParse(value).success, JSON.stringify(value)).toBe(false);
     }
+  });
+});
+
+// The Task Board's B6, M4 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §27, W17): the app's
+// board view, its filters and its sort on each tab, under a key of its own whose value is the board's view schema
+describe('taskBoard.view', () => {
+  it('is a layout key whose value the board’s view schema reads', () => {
+    expect(LayoutKeySchema.safeParse('taskBoard.view').success).toBe(true);
+    expect(LayoutKeySchema.safeParse('taskBoard.other').success).toBe(false);
+    const value = { version: 1, ...DEFAULT_BOARD_VIEW, open: { filters: { project: 'quayside', class: 'needed', tag: 'keys' }, sort: 'newest' } };
+    expect(commands['layout.set'].input.safeParse({ key: 'taskBoard.view', value }).success).toBe(true);
+    expect(BoardViewSchema.safeParse(value).success).toBe(true);
+    expect(BoardViewSchema.safeParse({ ...value, search: 'proof' }).success, 'never the search').toBe(false);
   });
 });
 

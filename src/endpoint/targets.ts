@@ -64,6 +64,12 @@
 // id it is given (N4), so nothing below the floor tells a kind or an existing sheet apart; a decision is never the proof
 // at a hand-over, which takes the standing check (sheet-standing.ts). An act carries no `context` or `requestDigest`,
 // and names no other session (`malformed`).
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21, §T7): a
+// session named may be a moved conversation's storage session or a former keeper. The record it has a role on is read
+// with its binding (`sheet.session` answers the keeper's binding and names the keeper; the step reads
+// `SheetBindingSource.record`), and the keeper is what is placed and ranked: a grant on the storage session alone admits
+// nothing once another session keeps the record.
 import { realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, sep } from 'node:path';
 import type { Action, SessionRef } from 'org-protocol';
@@ -188,16 +194,29 @@ async function recordTarget(input: unknown, action: Action | undefined, placing:
 
 /** The index's binding of an engine session id: the app session whose record names it now and that record's spawner; null: no record names it. */
 export type SheetIndexed = { appSessionId: string; launchedBy?: Spawner } | null;
+/** C8 (§T7): the record a session has a role on: its storage session, its keeper and the keeper's generation (0: it names none). */
+// M4's fix round: `fellBack`, the record fell back; `unreadable`, the session's own record cannot be read, so nothing names
+// its keeper and nothing of it is judged to stand
+export type SheetRecordOf = { storage: string; keeper: string; keeperGen: number; fellBack?: true; unreadable?: true };
 /**
  * The bindings as the endpoint reads them in a hand-over's step. `ready` false: they cannot be read now (the spine is not
- * loaded in this process, or its index is unavailable). `of` is asked only while ready.
+ * loaded in this process, or its index is unavailable). `of` is asked only while ready. C8: `record`, the record the
+ * session has a role on as the sheet service holds it now (`SheetService.resolve`), null for none; asked only while
+ * ready, and a throw is the bindings' own failure to read. Optional for a source that holds no records (a suite's), which
+ * then judges every session as keeping its own: mawsd's (src/mawsd/sheet-seam.ts) always reads it.
  */
 export interface SheetBindingSource {
   ready(): boolean;
   of(session: string): SheetIndexed;
+  record?(session: string): SheetRecordOf | null;
+  /**
+   * The question sheet's C8 (M4's fix round 2): synchronous (two `stat` calls), whether the record `session` has a role
+   * on moved on the disk since the inventory `record` reads last read it, for a queued message's condition at its take.
+   */
+  stale?(session: string): boolean;
 }
 /** The bindings of an endpoint made with none (a suite that gives none): never ready, so every sheet request is `unavailable`. */
-export const NO_SHEET_BINDINGS: SheetBindingSource = { ready: () => false, of: () => null };
+export const NO_SHEET_BINDINGS: SheetBindingSource = { ready: () => false, of: () => null, record: () => null };
 /**
  * The spine or its index cannot say which app session names an engine session now. `named` (C6.3, V1): the bindings were
  * ready and the named session's own binding could not be read (the spine's mark, `SHEET_BINDING_UNREAD`, or an answer
@@ -213,19 +232,39 @@ export class SheetUnavailable extends Error {
 }
 
 /**
- * `sheet.session` for one session, or for none: the binding the spine answers (null for none). It loads a cold spine.
- * Throws SheetUnavailable when the spine or its index cannot answer: any failure of the command, which fails as a plain
- * error while the index is unavailable, and an answer this build does not read.
+ * `sheet.session` for one session, or for none: the binding the spine answers (null for none), and (C8) the session it
+ * is the binding of, the keeper of the record the session asked has a role on (the session itself where the answer
+ * names none). It loads a cold spine. Throws SheetUnavailable when the spine or its index cannot answer: any failure of
+ * the command, which fails as a plain error while the index is unavailable, and an answer this build does not read.
  */
-export async function askSheetSession(session: string | undefined, dispatch: EndpointServices['dispatch']): Promise<SheetIndexed> {
+export async function askSheetSession(session: string | undefined, dispatch: EndpointServices['dispatch']): Promise<{ indexed: SheetIndexed; keeper: string }> {
   const answer = await dispatch('machine', 'sheet.session', session === undefined ? {} : { session }).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message, issues: undefined } }));
   if (!answer.ok) throw new SheetUnavailable(`the spine answered ${answer.error.code} (${answer.error.message})`, session !== undefined && isBindingUnread(answer.error.issues));
+  const named = field(answer.value, 'keeper');
+  if (named !== undefined && (typeof named !== 'string' || !isSheetSession(named))) throw new SheetUnavailable('the spine answered a keeper this build does not read', true);
+  const keeper = typeof named === 'string' ? named : (session ?? '');
   const placement = field(answer.value, 'placement');
-  if (placement === null) return null;
+  if (placement === null) return { indexed: null, keeper };
   const appSessionId = field(placement, 'appSessionId');
   if (!isId(appSessionId)) throw new SheetUnavailable('the spine answered a binding this build does not read', true);
   const spawner = field(field(placement, 'launchedBy'), 'member');
-  return { appSessionId, ...(isId(spawner) ? { launchedBy: { member: spawner } } : {}) };
+  return { indexed: { appSessionId, ...(isId(spawner) ? { launchedBy: { member: spawner } } : {}) }, keeper };
+}
+
+/**
+ * The question sheet's C8 (M4's fix round): `sheet.session` with `verify`, asked at an answer's hand-over: the provenance
+ * of the record `session` has a role on as the disk holds it now (the machine's files looked at, and read again where
+ * they moved), which the inventory the step reads may not have caught up with yet. Throws SheetUnavailable where the
+ * machine cannot say (the record being written, or unreadable) or answers what this build does not read.
+ */
+export async function verifiedSheet(session: string, dispatch: EndpointServices['dispatch']): Promise<{ keeper: string; keeperGen: number; fellBack?: true }> {
+  const answer = await dispatch('machine', 'sheet.session', { session, verify: true }).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message, issues: undefined } }));
+  if (!answer.ok) throw new SheetUnavailable(`the spine answered ${answer.error.code} (${answer.error.message})`, isBindingUnread(answer.error.issues));
+  const verified = field(answer.value, 'verified');
+  const keeper = field(verified, 'keeper');
+  const keeperGen = field(verified, 'keeperGen');
+  if (typeof keeper !== 'string' || !isSheetSession(keeper) || typeof keeperGen !== 'number' || !Number.isSafeInteger(keeperGen) || keeperGen < 0) throw new SheetUnavailable('the record could not be verified now', false);
+  return { keeper, keeperGen, ...(field(verified, 'fellBack') === true ? { fellBack: true as const } : {}) };
 }
 
 /** The resolver's answer: the target a rank is read on, or null (nobody holds a rank). */
@@ -252,8 +291,9 @@ async function sheetTarget(input: unknown, action: Action | undefined, placing: 
   // The machine's ledger claims no launch: an act is about its args' session alone, sealed with no context.
   if (action !== undefined && ((action.session !== undefined && action.session !== session) || action.context !== undefined || action.requestDigest !== undefined)) return { kind: 'refused', reason: 'malformed' };
   let indexed: SheetIndexed;
+  let keeper: string;
   try {
-    indexed = await askSheetSession(session, placing.dispatch);
+    ({ indexed, keeper } = await askSheetSession(session, placing.dispatch));
   } catch (error) {
     if (!(error instanceof SheetUnavailable)) throw error;
     placing.log(`endpoint: a sheet's session not placed: ${error.message}`);
@@ -263,7 +303,8 @@ async function sheetTarget(input: unknown, action: Action | undefined, placing: 
     sheetPlacement(session, null, placing.records ?? { record: () => null });
     return { kind: 'refused', reason: 'unavailable', named: true };
   }
-  const placed = sheetPlacement(session, indexed, placing.records ?? { record: () => null });
+  // C8: the keeper of the record the session has a role on is placed and ranked (the session itself where it has none)
+  const placed = sheetPlacement(keeper, indexed, placing.records ?? { record: () => null });
   if (placed === null) return { kind: 'unknown' };
   return { kind: 'session', target: placed.target, ...(placed.launchedBy === undefined ? {} : { launchedBy: placed.launchedBy }) };
 }

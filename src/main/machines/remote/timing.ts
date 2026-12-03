@@ -46,6 +46,8 @@ export interface RemoteTiming {
   LANE_BACKOFF_MS: readonly number[];
   /** A lane's attempts from one entry of the link into the lanes to the next. */
   LANE_ATTEMPTS: number;
+  /** A failed attempt's line, written once per reason, is written again past this while the link stays down (the 12-03 mini swap). */
+  FAILED_LINE_AGAIN_MS: number;
 }
 
 /** How many subscriptions the endpoint allows one channel (its `MAX_SUBS`); one more is `ended('busy')` without a round trip. */
@@ -76,6 +78,7 @@ export const REMOTE_TIMING: RemoteTiming = {
   WINDOW_HANDSHAKE_MS: 2_000,
   LANE_BACKOFF_MS: [100, 250, 500, 1_000, 2_000],
   LANE_ATTEMPTS: 6,
+  FAILED_LINE_AGAIN_MS: 600_000,
 };
 
 /** `REMOTE_TIMING` with a test's overrides. */

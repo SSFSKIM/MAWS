@@ -26,6 +26,13 @@ export function cardsOutcome(outcome: SheetOutcome): SheetOutcome {
   return mapped;
 }
 
+/**
+ * C8 (the branch review): a phone that lists this in its `h1` reads a page's `withdrawn` (the questions a fallback
+ * withdrew). An older phone's page schema is strict and refuses a page that carries it, so the endpoint sends the field
+ * only to a phone that listed this name; to any other, the page goes without it.
+ */
+export const SHEET_WITHDRAWN = 'rl2.sheet-withdrawn';
+
 /** The phone's items: viewItems(model) with each `pending` item's outcome mapped by cardsOutcome. C6.1's cutPages cuts them. */
 export function cardsItems(model: SheetModel): SheetViewItem[] {
   return viewItems(model).map((item): SheetViewItem => (item.part === 'pending' ? { part: 'pending', outcome: cardsOutcome(item.outcome) } : item));

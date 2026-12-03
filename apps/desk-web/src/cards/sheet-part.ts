@@ -7,7 +7,8 @@
 // view of the same cut is a change where its door moved (the cut names the items alone).
 //
 // The model is `modelOfView` of the whole with what this surface was told of its own acts (`known`, the stored verdicts:
-// the phone has no lookup), and `session` is the engine session id a put names.
+// the phone has no lookup), and `session` is the engine session id a put names. C8 (the branch review): its `closed`
+// holds the questions page 0 says the fallback withdrew, so a sheet that fell back says so with nothing remembered here.
 import type { SheetModel, SheetSent } from '@shared/sheet/model';
 import { SheetCardsBodySchema } from '@shared/sheet/cards';
 import { modelOfView, takePage, type HeldPages, type SheetTooLarge, type SheetViewWhole } from '@shared/sheet/view';
@@ -85,6 +86,7 @@ export class SheetPart {
       was.since === this.#since &&
       was.whole.cut === whole.cut &&
       JSON.stringify(was.whole.door) === JSON.stringify(whole.door) &&
+      JSON.stringify(was.whole.withdrawn ?? []) === JSON.stringify(whole.withdrawn ?? []) && // C8: page 0's withdrawn questions
       was.unreadable === body.sheet.unreadable &&
       was.fresh === body.sheet.fresh &&
       !was.unavailable;

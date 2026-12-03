@@ -308,3 +308,52 @@ describe('sheetHolds', () => {
     expect(sheetHolds(one('sent', { key: 'k-answer-1', state: 'delivered', verdict: 'applied', kind: 'answer', at: '2026-11-27T10:00:00.000Z', id: 'q1' }))).toBe(false);
   });
 });
+
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N19): the model
+// carries what the record holds of a move, each member only where the record holds it.
+describe('a moved conversation’s record (C8)', () => {
+  const MOVED = ['keeper-adopted', 'keeper-chain', 'seam-cleared', 'seam-landed', 'fallback-asked', 'refused-not-keeper', 'refused-fell-back', 'refused-stale'];
+  const C8 = ['keeper', 'keeperGen', 'formerKeepers', 'fallback'];
+
+  it('defaults no member into the model of a record no move touched, in every case version 2 held', () => {
+    for (const name of CASES.filter((name) => !MOVED.includes(name))) {
+      for (const side of ['before', 'after'] as const) {
+        const got = sideOf(name, side);
+        if (got === null) continue;
+        const model = modelOfJson(got.state, got.tail);
+        for (const member of C8) expect(Object.hasOwn(model, member), `${name} ${side} ${member}`).toBe(false);
+        const summary = summaryOf(model, { appSessionId: null, title: null, live: null });
+        for (const member of ['keeper', 'notDelivered', 'movedTo']) expect(Object.hasOwn(summary, member), `${name} ${side} ${member}`).toBe(false);
+        expect(summary.pending, `${name} ${side}`).toBe(model.pending.length);
+      }
+    }
+  });
+
+  it('carries the keeper, the former keepers, a fallback, a held mark, a not-delivered mark and a withdrawn entry’s reason, and the summary names the keeper', () => {
+    const chain = modelOfJson(sideOf('keeper-chain', 'after')!.state);
+    expect(chain).toMatchObject({ keeper: expect.any(String), keeperGen: 2, formerKeepers: [expect.any(String)] });
+    expect(chain.pending.map((outcome) => outcome.seam)).toEqual([2, 2]);
+    expect(summaryOf(chain, { appSessionId: null, title: null, live: null }).keeper).toBe(chain.keeper);
+    const fell = modelOfJson(sideOf('fallback-asked', 'after')!.state);
+    expect(fell.fallback).toMatchObject({ why: 'asked' });
+    expect(fell.closed.q1).toMatchObject({ how: 'withdrawn', reason: 'moved' });
+    expect(fell.pending.map((outcome) => [outcome.id, outcome.notDelivered?.sent === true])).toEqual([['q3', false], ['q4', true], ['q5', false]]);
+    expect(summaryOf(fell, { appSessionId: null, title: null, live: null })).not.toHaveProperty('keeper');
+  });
+
+  it('counts the answers not delivered apart from those pending, and names the session a record that fell back moved to', () => {
+    const fell = modelOfJson(sideOf('fallback-asked', 'after')!.state);
+    expect(summaryOf(fell, { appSessionId: null, title: null, live: null })).toMatchObject({ pending: 0, notDelivered: 3, movedTo: fell.fallback!.successor });
+    const held = modelOfJson(sideOf('keeper-adopted', 'after')!.state);
+    const summary = summaryOf(held, { appSessionId: null, title: null, live: null });
+    expect(summary.pending, 'held, not undelivered: still to come').toBe(2);
+    expect(summary).not.toHaveProperty('notDelivered');
+    expect(summary).not.toHaveProperty('movedTo');
+  });
+
+  it('holds a record whose pending answers the fallback marked not delivered as holding nothing, and one held at the seam as holding them', () => {
+    expect(sheetHolds(modelOfJson(sideOf('fallback-asked', 'after')!.state))).toBe(false); // nothing open, nothing queued, every pending answer not delivered
+    const held = modelOfJson(sideOf('seam-cleared', 'before')!.state);
+    expect(sheetHolds({ ...held, open: [] })).toBe(true);
+  });
+});

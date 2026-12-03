@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { lineText, readTellLine, tellLine } from '../../src/shared/task-board/lines';
-import { actEvidence, APP_DRY, APP_LAST_STEP, appProcessProblems, boardAppConfig, doorActs, childSnapshot, deliveredBy, dryReply, engineWrapper, machineNames, SESSION_ALLOW, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
+import { actEvidence, APP_DRY, APP_LAST_STEP, APP_LIVE_LAST_STEP, appProcessProblems, boardAppConfig, doorActs, childSnapshot, deliveredBy, dryReply, engineWrapper, machineNames, SESSION_ALLOW, notesHidden, oneCall, pluginSkills, scratchDaemonProblems, processWords, publicText, requestShape, startContextProblems, startedProcessProblems, startLineProblems, tellOutcomeProblems, tellProblems, tellsOf, unscriptedCalls, verdictOf } from './board-app-live';
 import { DOPERPOWERS_SOURCE, runKind, type ConfigDeps } from './board-live';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
@@ -32,6 +32,14 @@ describe('the run’s variables', () => {
     expect(boardAppConfig(env, deps())).toEqual({ doperpowers: '/src/dp', ref: 'abc', out: '/tmp/b3-evidence', claude: '/opt/claude', model: 'haiku', budget: 0.25, until: 3, partial: true, dry: false });
   });
 
+  it('reads a run that stops before its kind’s last step as partial: a paid run’s is 8, B6’s steps being the dry run’s alone', () => {
+    expect(APP_LIVE_LAST_STEP).toBe(8);
+    expect(boardAppConfig({ BOARD_APP_UNTIL: String(APP_LIVE_LAST_STEP) }, deps()).partial, 'the full paid run').toBe(false);
+    expect(boardAppConfig({ BOARD_APP_UNTIL: String(APP_LIVE_LAST_STEP - 1) }, deps()).partial).toBe(true);
+    expect(boardAppConfig({ BOARD_APP_UNTIL: String(APP_LIVE_LAST_STEP), BOARD_APP_DRY: '1' }, deps()).partial).toBe(true);
+    expect(boardAppConfig({ BOARD_APP_DRY: '1' }, deps()).partial).toBe(false);
+  });
+
   it('takes BOARD_APP_DRY=1 as a dry run, and nothing else as one', () => {
     expect(APP_DRY).toBe('BOARD_APP_DRY');
     expect(APP_DRY).not.toMatch(/^MAWS_.*LIVE/); // the gate tool refuses such a variable without --live
@@ -49,7 +57,7 @@ describe('the run’s variables', () => {
 
   it.each([
     [{ BOARD_APP_BUDGET: '0' }, /positive/],
-    [{ BOARD_APP_UNTIL: '9' }, /from 0 to 8/],
+    [{ BOARD_APP_UNTIL: '15' }, /from 0 to 14/],
     [{ BOARD_APP_UNTIL: '1.5' }, /whole number/],
     [{ BOARD_APP_OUT: '/home/someone/evidence' }, /BOARD_APP_OUT must lie under the checkout’s test-results\//],
     [{ MAWS_E2E_EXECUTABLE: 'dist/mac-arm64/MAWS.app/Contents/MacOS/MAWS' }, /MAWS_E2E_EXECUTABLE names a packaged app: the run is of the app built from this checkout/],

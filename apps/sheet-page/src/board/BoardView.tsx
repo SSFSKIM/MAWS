@@ -2,7 +2,8 @@
 // look", K1): the board's components (src/renderer/src/task-board) over the board's store, the task the path names and
 // the page's board host. The chosen task is the address: a row a person chooses is a navigation to `/tasks/<id>`, and
 // each row is a real anchor to it. A card draws its task from the one read the store's `cardOf` picks, an address the
-// store has read as naming no task says so, and a task read that failed says why. Until this connection said the board
+// store has read as naming no task says so, and a task read that failed says why. The list's view is the store's
+// (B6's W17), which keeps of it in the browser what the page may. Until this connection said the board
 // is on (its first `board` message) nothing is drawn (§12's `on`).
 import { useSyncExternalStore } from 'react';
 import { TaskBoard, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
@@ -28,6 +29,8 @@ export function BoardView({ board, task, host, navigate }: BoardViewProps) {
       card={(id) => chosenOf(state, id)}
       chosen={task}
       onChoose={(chosen) => navigate({ at: 'board', task: chosen })}
+      view={state.view}
+      onView={board.setView}
       hrefOf={(id) => pathOf({ at: 'board', task: id })}
       host={host}
       memory={state.memory}

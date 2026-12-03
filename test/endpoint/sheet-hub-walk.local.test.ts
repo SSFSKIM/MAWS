@@ -22,6 +22,11 @@
 // A quiet machine's MAWS-run session (the composite's §6): a stopped session (lane B, its engine session held by sminos,
 // the engine host running it not) whose sheet is empty at first is not joined and not listed; a question arriving on it
 // joins its member to its app session, lists it, counts it and pushes it to its owner once.
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4, H15; its fix
+// round): a terminal session X whose record Y comes to keep, read by the owner's phone over the hub's relay. While sminos
+// lists X alone, the phone's standing is on X alone, and once Y keeps the record it is refused the body under either
+// address; once sminos lists Y, owned as X is, the phone reads it under either.
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -427,6 +432,62 @@ describe('B15: a sheet’s text over the hub’s relay', () => {
     const holding = stored.filter((file) => file.bytes.includes(questionMarker)).map((file) => file.path);
     expect(holding.length, 'the project log holds the question’s text').toBeGreaterThan(0);
     for (const path of holding) expect(path, `stored where: ${holding.join(', ')}`).toMatch(/(^|[\\/])[^\\/]*Project[\\/]/);
+  });
+});
+
+describe('a moved conversation’s sheet over the hub’s relay (the question sheet’s C8, M4: H15)', () => {
+  it('refuses the phone standing on X alone the body under either address once Y keeps the record, and serves it under either once it stands on Y', { timeout: 120_000 }, async () => {
+    const [X, Y] = [uuid(), uuid()];
+    const project = uuid();
+    const machine = sheetMachine();
+    // the endpoint's step reads the record's keeper as the real sheet service resolves it
+    const spine = sheetsSeam({
+      ready: () => true,
+      of: () => null,
+      record: (session) => {
+        const resolved = machine.service.resolve(session);
+        return resolved === null ? null : { storage: resolved.storage, keeper: resolved.keeper, keeperGen: resolved.keeperGen, ...(resolved.unreadable === true ? { unreadable: true as const } : {}) };
+      },
+    });
+    const endpoint = await scene.enrolled(machine.services, 'hub-walk-moved', spine.options, () => machine.cleanup());
+    const ref = machine.services.machine.ref;
+    const sminos = await scene.sminos(machine.services);
+    report(sminos, project, [terminalMember(X, project)]);
+    await until(() => endpoint.rl10.members.get(X) !== null, 'X’s member held');
+    seedRecord(machine.home, 'references', 'before', X);
+    const readme = await until(async () => (await machine.service.read(X))?.open.find((q) => q.id === 'q1')?.references.find((r) => r.path === 'README.md')?.sha256, 'the README’s reference');
+
+    const relayed = await RelayDialer.open(scene.hub.url, ref, credentials(ADMIN));
+    try {
+      const device = new Device({
+        identity: { org: ORG, member: scene.A, device: scene.aw.device.id, clientClass: 'web-cards', channelKey: scene.aw.channel, build: 'hub-walk', capabilities: CARDS },
+        org: memoryOrgView({ chain: [...scene.chain] }),
+        authenticator: scene.passkey,
+      });
+      const phone = new SheetDevice(device, await device.open(() => relayed.dial(), ref), ref, new URL(scene.hub.url).origin);
+      // before the move: X's own record, read on X's standing
+      await until(async () => ((await phone.body(X, { ref: readme })).ok ? true : null), 'X’s body served');
+
+      // Y keeps the record (sminos's adoption), and sminos lists X alone: nothing of the record on X's standing
+      rewriteState(machine.home, X, (state) => ({ ...state, keeper: Y, keeperGen: 1 }));
+      await until(() => machine.service.resolve(Y)?.storage === X, 'the service holds the record as kept by Y');
+      for (const address of [X, Y]) expect(await phone.body(address, { ref: readme }), address).toEqual({ ok: false, code: 'class' });
+
+      // sminos lists Y, owned as X is: the phone stands on the keeper, and reads the record under either address
+      sminos.send(terminalMember(Y, project));
+      sminos.send({ t: 'restated' });
+      await until(() => endpoint.rl10.members.get(Y) !== null, 'Y’s member held');
+      for (const address of [X, Y]) {
+        const read = await until(async () => {
+          const answer = await phone.body(address, { ref: readme });
+          return answer.ok ? answer : null;
+        }, `the body under ${address === X ? 'X' : 'Y'}`);
+        expect(read).toMatchObject({ ok: true, output: { kind: 'text' } });
+        expect(JSON.stringify(read), 'the provenance is the endpoint’s, never the phone’s').not.toContain('keeperGen');
+      }
+    } finally {
+      relayed.close();
+    }
   });
 });
 

@@ -85,6 +85,12 @@
 //     who lost it or whose session's binding could not be read: `refusedAs`), and its call goes to the machine as `sheet.cardsBody`, never `sheet.body`: the machine serves only a
 //     reference of a question open now, and anything else, which it calls not allowed, is `class`; a failed read is
 //     `unavailable`, its message not told.
+//   - The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21): a sheet is
+//     judged on its record's keeper (sheet-standing.ts). The machine's answer names the keeper and generation of the
+//     record as it was read for it, and is handed over judged on the newer of that pair and the record's now, its pair
+//     taken off; an answer that names none is `unavailable`. `sheet.list` keeps a record that fell back, or holds answers
+//     not delivered, and names the session the conversation moved to only to a caller who views that session's sheet:
+//     to any other it says `moved` and names nobody.
 // Every dispatch carries the asking channel's `ClientRef` (P5 O7 M2). A result over the channel's message limit answers
 // `too-large`. For a device that listed `rl2.bytes` (P5 O7 M5a), the input came decoded (gate.ts) and the output goes in the
 // bytes codec's tagged form (bytes.ts), measured so.
@@ -100,6 +106,7 @@ import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artifacts';
 import { holdsToSchema, type SessionRanks } from './authorize';
+import { marksFor } from './board-mark';
 import type { ChannelCursors } from './channel-cursors';
 import { PlacementBook, publish, readViewable, viewable, type EntrySession } from './channel-view';
 import { writeBytes } from './bytes';
@@ -117,10 +124,10 @@ import { listingWithdrawn, type Member, type RecordSays } from './rl10/members';
 import { dispatchAs, type EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
 import { namedSessions, projectSessions, SESSION_NAMING, type SessionSafe } from './session-safe';
-import { firstAsked, inAskedOrder, prepareOver, sheetSessionOf, VIEWED, VIEWED_RUN } from './sheet-handover';
-import { classFloor, judgedOnce, NO_SESSION, prepareSheetStanding, refusedAs, type SheetStanding, type SheetStandingContext } from './sheet-standing';
+import { firstAsked, inAskedOrder, prepareOver, sheetSessionOf, successorsAsSeen, VIEWED, VIEWED_RUN } from './sheet-handover';
+import { classFloor, judgedOnce, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, sameKept, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
-import { placeRecorded, recordedPlacement, SheetUnavailable, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
+import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
 
 export type CallsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -468,8 +475,8 @@ export class Calls {
       }
     };
     const floor = classFloor(channel.clientClass, 'view');
-    const verdictOf = (step: SheetStanding): Result | null => {
-      const verdict = step(session, floor);
+    const verdictOf = (step: SheetStanding, answered?: SheetKept): Result | null => {
+      const verdict = step(session, floor, answered);
       if (verdict.is === 'moved') return null;
       if (verdict.is === 'holds') return { ok: true, output: undefined };
       const word = refusedAs(channel.clientClass, verdict);
@@ -487,11 +494,48 @@ export class Calls {
     }
     if (!admission.ok) return admission;
     // a machine that failed to answer is a failure as any other, told only to a caller who still views the session
-    const read = channel.clientClass === 'web-cards' && m.name === 'sheet.body' ? this.#cardsBody(dispatch, session, m) : this.#forward(dispatch, 'machine', m);
-    const result = await read.catch((error: unknown) => this.#unanswered(m, error));
+    const read = () => (channel.clientClass === 'web-cards' && m.name === 'sheet.body' ? this.#cardsBody(dispatch, session, m) : this.#forward(dispatch, 'machine', m)).catch((error: unknown) => this.#unanswered(m, error));
+    // C8 (N21; M4's fix round): an answer rests on its own provenance, the record's as that read found it. At its hand-over
+    // the record is verified on the disk (`verifiedSheet`): an answer the record moved past since it was read (another
+    // keeper, or a fallback that changed what its outcomes say) is judged on the record now, refused where the caller no
+    // longer stands, else read again, once; one that still differs, or names no provenance, is `unavailable`. A failure
+    // names nothing of a record, and goes as any.
+    let result: Result;
+    let answered: SheetKept | undefined;
+    for (let reads = 0; ; reads++) {
+      result = await read();
+      // asked whatever the read answered, so what the machine is asked does not tell a sheet from none (N23)
+      let now: SheetKept | SheetUnavailable;
+      try {
+        now = await verifiedSheet(session, dispatch);
+      } catch (error) {
+        if (!(error instanceof SheetUnavailable)) throw error;
+        now = error;
+      }
+      if (!result.ok) break;
+      const named = keptOfAnswer(result.output);
+      if (named === null || now instanceof SheetUnavailable) {
+        this.ctx.log(`endpoint: a \`${m.name}\` answer not handed over: ${now instanceof SheetUnavailable ? now.message : 'it named no keeper'}`);
+        return unavailable();
+      }
+      answered = named;
+      if (sameKept(named, now)) break;
+      const moved = verdictOf(standing, now) ?? unavailable();
+      if (!moved.ok || reads >= 1) return moved.ok ? unavailable() : moved;
+    }
+    // handed over only where the step judges the answer's own provenance, its pair taken off and every successor it names
+    // as the caller may see it
+    const told = result;
+    const kept = answered;
     const judge = (step: SheetStanding): Result | null => {
-      const verdict = verdictOf(step);
-      return verdict === null || !verdict.ok ? verdict : result;
+      const verdict = step(session, floor, kept);
+      if (verdict.is === 'moved') return null;
+      if (verdict.is !== 'holds') {
+        const word = refusedAs(channel.clientClass, verdict);
+        return word === 'unavailable' ? unavailable() : { ok: false, code: word };
+      }
+      if (!told.ok) return told;
+      return kept !== undefined && sameKept(verdict, kept) ? { ok: true, output: successorsAsSeen(step, withoutKept(told.output)) } : unavailable();
     };
     return judgedOnce(standing, prepare, judge, unavailable);
   }
@@ -514,7 +558,8 @@ export class Calls {
     } catch (error) {
       failure = this.#unanswered(m, error);
     }
-    const something = (summary: Fields) => summary.unreadable === true || [summary.open, summary.queued, summary.pending, summary.hidden].some((count) => typeof count === 'number' && count > 0);
+    // C8 (M4): a record that fell back, or holds answers not delivered, is kept for its life, as the local overview lists it
+    const something = (summary: Fields) => summary.unreadable === true || typeof summary.movedTo === 'string' || [summary.open, summary.queued, summary.pending, summary.hidden, summary.notDelivered].some((count) => typeof count === 'number' && count > 0);
     const kept = listed.filter(something);
     const prepare = this.#standing(member, dispatch);
     const unavailable = (): Result => ({ ok: false, code: 'unavailable' });
@@ -539,7 +584,7 @@ export class Calls {
         if (verdict.is === 'moved') return null;
         // a summary whose binding cannot be read is withheld, as one not viewed: only the source-wide readiness above may
         // answer the whole list `unavailable`, or a caller who views nothing could tell a sheet from no sheet (N23)
-        if (verdict.is === 'holds') sessions.push(summary);
+        if (verdict.is === 'holds') sessions.push(successorsAsSeen(step, summary));
       }
       return { ok: true, output: { sessions, door: NEUTRAL_DOOR } };
     };
@@ -560,7 +605,8 @@ export class Calls {
       return { ok: false, code: 'unavailable' };
     }
     const answer = response.value;
-    if (isObject(answer) && answer.allowed === true && isObject(answer.body)) return { ok: true, output: answer.body };
+    // C8 (N21): the body with the pair of the record that gave it, which the hand-over judges and takes off
+    if (isObject(answer) && answer.allowed === true && isObject(answer.body)) return { ok: true, output: { ...answer.body, ...(keptOfAnswer(answer) ?? {}) } };
     return { ok: false, code: 'class' };
   }
 
@@ -750,8 +796,9 @@ export class Calls {
     if (!response.ok) return done(unavailable(response.error.code));
     const output = response.value ?? null;
     // the question sheet's C6.1 (N23): a sheet item is placed on its own engine session, so `attention.list`'s app
-    // sessions are read only for its other items, and a sheet the caller cannot view costs no read and fails none
-    const placing = m.name === 'attention.list' && Array.isArray(output) ? output.filter((item) => sheetSessionOf(item) === null) : output;
+    // sessions are read only for its other items, and a sheet the caller cannot view costs no read and fails none; nor
+    // does a blocking task's mark the caller is not sent (MAWS #994: board-mark.ts)
+    const placing = m.name === 'attention.list' && Array.isArray(output) ? marksFor(output, ranks.ownsMachine()).filter((item) => sheetSessionOf(item) === null) : output;
     const sessions = [...new Set(filter.sessions(placing, asked))];
     let placed: Map<string, Placement>;
     try {
@@ -770,9 +817,10 @@ export class Calls {
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
       const kept = (id: string | null) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade));
       // a sheet item goes where the check admits it on its own engine session in this step (one the check cannot judge,
-      // the bindings unreadable, is withheld: N23), any other item by its app session's placements; the sessions by the
-      // earliest item of each kept, ties by their ids, each one's items in the machine's order (`bySession`)
-      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(output.filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admits(sheetStep(sheetSessionOf(item)!, 'view'))))) : [] };
+      // the bindings unreadable, is withheld: N23), any other item by its app session's placements, a blocking task's
+      // mark only to one of the machine's owners (MAWS #994); the sessions by the earliest item of each kept, ties by
+      // their ids, each one's items in the machine's order (`bySession`)
+      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admits(sheetStep(sheetSessionOf(item)!, 'view'))))) : [] };
       return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked) };
     };
   }

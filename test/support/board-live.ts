@@ -7,6 +7,8 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { RELAY_URL } from '../../src/engine-host/relay-url';
+import { formatDateTime } from '../../src/shared/app/date-format';
+import { budgetVerdict, type MachineLoad } from './latency-budget';
 import { noticeIs, readNotice, type NoticeWant } from './task-notice';
 
 /** Where the run clones doperpowers from when BOARD_LIVE_DOPERPOWERS names nothing: the public repository. */
@@ -23,8 +25,13 @@ export const RELAY_TOKEN = 'claudeusage-local-gateway';
 export const MODEL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY', 'ENABLE_TOOL_SEARCH'] as const;
 export const CREDENTIAL_KEYS = ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL'];
 
-/** The run's last step: a run that stops before it (BOARD_LIVE_UNTIL) is partial, and no acceptance. */
-export const LAST_STEP = 11;
+/** The dry run's last step: a run that stops before its kind's last step (BOARD_LIVE_UNTIL) is partial, and no acceptance. 12 to 19 are B6's, the dry run's alone. */
+export const LAST_STEP = 19;
+/** A live run's last step: B6's steps never run in one (M6's Decisions), so a live run that reaches 11 is whole. */
+export const LIVE_LAST_STEP = 11;
+
+/** Whether a run that stops after `until` stops short of its kind's last step: a dry run's `last.dry`, a live one's `last.live`. */
+export const partialOf = (until: number, dry: boolean, last: { live: number; dry: number }): boolean => until < (dry ? last.dry : last.live);
 /** The model every session of the run uses: Haiku, pinned, with no variable that names another. */
 export const PINNED_MODEL = 'haiku';
 
@@ -38,7 +45,7 @@ export interface BoardLiveConfig {
   budget: number; // BOARD_LIVE_BUDGET: US$, the run's own cap on the sessions' spend, watched while they run; 1
   port: number; // BOARD_LIVE_PORT: DEFAULT_PORT
   until: number; // BOARD_LIVE_UNTIL: the last step to run; LAST_STEP
-  partial: boolean; // until short of LAST_STEP: the evidence says so and the run fails its acceptance
+  partial: boolean; // until short of the kind's last step (partialOf): the evidence says so and the run fails its acceptance
   dry: boolean; // BOARD_LIVE_DRY=1: everything the run does that calls no model, no session started; never an acceptance
   route: 'environment' | 'relay'; // the model's: the run's own variables (MODEL_KEYS), else ClaudeUsage's relay
   modelEnv: Record<string, string>; // what every session and the daemon get of it, the model pinned in it
@@ -70,7 +77,8 @@ export function boardLiveConfig(env: Record<string, string | undefined>, deps: C
   const pin = { ANTHROPIC_MODEL: model, CLAUDE_CODE_SUBAGENT_MODEL: model };
   const modelEnv = { ...(route === 'environment' ? Object.fromEntries(present) : { ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: RELAY_TOKEN, ENABLE_TOOL_SEARCH: 'true' }), ...pin };
   const out = freshEvidence('BOARD_LIVE_OUT', env.BOARD_LIVE_OUT, 'test-results/board-live', deps);
-  return { doperpowers: env.BOARD_LIVE_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_LIVE_DOPERPOWERS_REF || 'main', out, claude, model, budget, port, until, partial: until < LAST_STEP, dry: env.BOARD_LIVE_DRY === '1', route, modelEnv };
+  const dry = env.BOARD_LIVE_DRY === '1';
+  return { doperpowers: env.BOARD_LIVE_DOPERPOWERS || DOPERPOWERS_SOURCE, ref: env.BOARD_LIVE_DOPERPOWERS_REF || 'main', out, claude, model, budget, port, until, partial: partialOf(until, dry, { live: LIVE_LAST_STEP, dry: LAST_STEP }), dry, route, modelEnv };
 }
 
 /**
@@ -362,13 +370,17 @@ export function taskLine(count: number, blocking: number, url: string): string {
   return `${count} task${count === 1 ? '' : 's'} for the human${blocking > 0 ? ` (${blocking} blocking)` : ''} · ${url}`;
 }
 
-/** Each line of `--json` output that parses; a blank or broken one is left out. */
-export function jsonLines<T = Record<string, unknown>>(text: string): T[] {
-  return text.split('\n').flatMap((line) => {
+/**
+ * Each line of `--json` output that parses; a blank one is left out, and a broken one too unless `strict`, when it is an
+ * error naming it: a reader whose silence is a finding (the log's, B6's) cannot drop the line that would have spoken.
+ */
+export function jsonLines<T = Record<string, unknown>>(text: string, { strict = false }: { strict?: boolean } = {}): T[] {
+  return text.split('\n').flatMap((line, i) => {
     if (line.trim() === '') return [];
     try {
       return [JSON.parse(line) as T];
     } catch {
+      if (strict) throw new Error(`line ${i + 1} of the output does not parse: ${line.slice(0, 200)}`);
       return [];
     }
   });
@@ -625,4 +637,224 @@ export function outcomeProblems(outcome: Outcome | undefined, want: { key: strin
     if (!WOKEN_ANSWERS.includes(String(send.answer))) problems.push(`${want.key}'s send was answered ${JSON.stringify(send.answer)}, not a wake (${WOKEN_ANSWERS.join(' or ')})`);
   }
   return problems;
+}
+
+// ---- B6's steps (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6) -------------------------
+/**
+ * The set's version from which the B6 steps run: the board's SET_REOPENS (src/shared/task-board/model.ts, held equal by
+ * the test). A later set keeps every field and line of 6, so the check is "6 or more" everywhere.
+ */
+export const SET_B6 = 6;
+
+/** Why the installed command's reader (`sminos task list --json`'s output) is no set the B6 steps can run on; null when it is. */
+export function readerSetProblem(stdout: string): string | null {
+  let read: unknown;
+  try {
+    read = JSON.parse(stdout);
+  } catch {
+    return `the installed reader's answer is not JSON: ${JSON.stringify(stdout.slice(0, 200))}`;
+  }
+  const set = (read as { set?: unknown } | null)?.set;
+  if (typeof set !== 'number' || !Number.isInteger(set)) return 'the installed reader gives no set: it is older than the set’s version 6';
+  return set >= SET_B6 ? null : `the installed reader gives set ${set}, older than the set’s version ${SET_B6}`;
+}
+
+/**
+ * The command hooks a plugin's hooks.json gives a SessionStart from `source`, in order: each entry whose matcher, a
+ * pattern read whole as the engine reads it, matches the source (no matcher, "" and "*" match every source), and each
+ * hook of it whose type is `command`.
+ */
+export function startHookCommands(hooks: unknown, source: string): string[] {
+  const entries = (hooks as { hooks?: { SessionStart?: unknown } } | null)?.hooks?.SessionStart;
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((entry: unknown) => {
+    const { matcher, hooks: list } = (entry ?? {}) as { matcher?: unknown; hooks?: unknown };
+    const pattern = typeof matcher === 'string' ? matcher : '';
+    if (pattern !== '' && pattern !== '*' && !new RegExp(`^(?:${pattern})$`).test(source)) return [];
+    return (Array.isArray(list) ? list : []).flatMap((hook: unknown) => {
+      const { type, command } = (hook ?? {}) as { type?: unknown; command?: unknown };
+      return type === 'command' && typeof command === 'string' ? [command] : [];
+    });
+  });
+}
+
+/**
+ * The engine's record of a running session, the fields sminos reads of what the engine writes under
+ * `<config>/sessions/<pid>.json`: the rig stands in for it, so the plugin's start hooks find the session as an engine's.
+ */
+export function standInRecord(o: { pid: number; session: string; cwd: string; startedAt: number }): Record<string, unknown> {
+  return { pid: o.pid, sessionId: o.session, cwd: o.cwd, startedAt: o.startedAt, kind: 'interactive', entrypoint: 'cli', status: 'idle' };
+}
+
+/** What the engine hands a SessionStart hook on its standard input. */
+export function startPayload(o: { session: string; transcript: string; cwd: string; source: string }): string {
+  return JSON.stringify({ session_id: o.session, transcript_path: o.transcript, cwd: o.cwd, hook_event_name: 'SessionStart', source: o.source });
+}
+
+/** A task as `sminos task show --json` reads it, as far as what was sent for its outcomes. */
+export interface SendingTask {
+  id: string;
+  outcomes?: { key: string; send?: unknown; shown?: unknown; retold?: unknown }[];
+}
+/** Each task's outcomes by key, each with what was sent for it (its send, its showing and its retelling, as JSON). */
+export type Sendings = Record<string, Record<string, string>>;
+
+export function sendingsOf(tasks: SendingTask[]): Sendings {
+  return Object.fromEntries(tasks.map((t) => [t.id, Object.fromEntries((t.outcomes ?? []).map((o) => [o.key, JSON.stringify({ send: o.send ?? null, shown: o.shown ?? null, retold: o.retold ?? null })]))]));
+}
+
+/** The board's notices in a project's log: `human` events marked `notice: "tasks"`, whoever they are to. */
+export const tasksNotices = (events: LogEvent[]): LogEvent[] => events.filter((e) => e.kind === 'human' && e.notice === 'tasks');
+
+/**
+ * What a reopen made that it must not (the composite's A13, by outcome and message, never by equal output): an outcome
+ * key a task did not have, one it no longer has, an outcome whose send, showing or retelling moved, and a `tasks`
+ * notice, by writer and seq, the log did not hold. [] for none.
+ */
+export function reopenMadeProblems(before: { sendings: Sendings; log: LogEvent[] }, after: { sendings: Sendings; log: LogEvent[] }): string[] {
+  const problems: string[] = [];
+  for (const [task, outcomes] of Object.entries(before.sendings)) {
+    for (const [key, sent] of Object.entries(outcomes)) {
+      const now = after.sendings[task]?.[key];
+      if (now === undefined) problems.push(`${task} no longer has its outcome ${key}`);
+      else if (now !== sent) problems.push(`${key}: what was sent for it moved, from ${sent} to ${now}`);
+    }
+  }
+  for (const [task, outcomes] of Object.entries(after.sendings)) {
+    for (const key of Object.keys(outcomes)) if (before.sendings[task]?.[key] === undefined) problems.push(`${task} has an outcome it did not have: ${key}`);
+  }
+  for (const e of newEvents(tasksNotices(before.log), tasksNotices(after.log))) problems.push(`the log holds a tasks notice it did not hold: ${eventId(e)}`);
+  return problems;
+}
+
+/** The writer and seq `sminos say` printed for what it recorded (`recorded <writer>:<seq> in <project>`), or null. */
+export function recordedOf(stdout: string): { writer: string; seq: number } | null {
+  const m = /^recorded (\S+):(\d+) in /m.exec(stdout);
+  return m === null ? null : { writer: m[1]!, seq: Number(m[2]) };
+}
+
+/**
+ * The log reader's positive control: the rig's own message, said from its shell between the two reads, is what the
+ * reader must find after, by writer and seq and its text whole, and not before. Without it, a reader that sees nothing
+ * would prove "no new notice" of every reopen. [] when it holds.
+ */
+export function logControlProblems(before: LogEvent[], after: LogEvent[], control: { writer: string; seq: number; text: string }): string[] {
+  const id = `${control.writer}#${control.seq}`;
+  if (before.some((e) => eventId(e) === id)) return [`the baseline already held the rig’s own message ${id}, written after it was read`];
+  const seen = after.find((e) => eventId(e) === id);
+  if (seen === undefined) return [`the log reader did not see the rig’s own message ${id}: what it reads proves nothing about a notice`];
+  if (seen.text !== control.text) return [`${id} reads “${String(seen.text)}”, not the rig’s own message`];
+  return [];
+}
+
+/** The asker in `sminos list --json`'s rows, a stopped member, or what it is instead; null when it is one. */
+export function memberProblem(members: { session: string; state: string }[], sid: string): string | null {
+  const m = members.find((row) => row.session === sid);
+  if (m === undefined) return `${sid} is no member of the scratch project`;
+  if (m.state !== 'stopped') return `${sid} is a member but ${m.state}, not stopped: a human’s act on its tasks would not wait for its next start`;
+  return null;
+}
+
+/**
+ * A time the run measured from a press or a command's return, judged against its bound through the load-aware budget
+ * (./latency-budget.ts, which e2e/support/latency.ts holds the app's other bounds to): the bound itself on a quiet
+ * machine, its loose ceiling on a loaded one, with why. `problem`: the miss, or null.
+ */
+export function latencyVerdict(label: string, ms: number, budget: number, machine: MachineLoad, started: number, env: Record<string, string | undefined> = process.env) {
+  const { ceiling, reason } = budgetVerdict(label, ms, budget, machine, started, env);
+  return { ms, ceiling, loosened: reason, problem: ms > ceiling ? `${label}: ${ms} ms, past ${ceiling} ms` : null };
+}
+
+/**
+ * A reopened withdrawal's history as a card draws it (each event's `data-task-event` and text): the withdrawal, its
+ * reason kept, then the reopen, last. Null when it holds; a history holding the reopen alone does not.
+ */
+export function withdrawnThenReopenedProblem(events: { kind: string | null; text: string }[], want: { reason: string; reopened: string }): string | null {
+  const ends = events.slice(-2);
+  if (ends.length < 2 || ends[0]!.kind !== 'withdrawn') return `the history ends ${events.slice(-2).map((e) => e.kind).join(', ')}, not withdrawn then the reopen`;
+  if (!ends[0]!.text.includes(want.reason)) return `the withdrawal does not keep its reason, “${want.reason}”`;
+  if (!ends[1]!.text.includes(want.reopened)) return 'the last event is not the reopen';
+  return null;
+}
+
+/** `sminos task show`'s text for a reopened withdrawal: a withdrawn line holding its reason, then a reopened line; null when so. */
+export function showHistoryProblem(text: string, reason: string): string | null {
+  const lines = text.split('\n');
+  const withdrawn = lines.findIndex((line) => /^\s+withdrawn\s/.test(line));
+  const reopened = lines.findIndex((line) => /^\s+reopened\s/.test(line));
+  if (withdrawn < 0) return 'no withdrawn line';
+  if (reopened < 0) return 'no reopened line';
+  if (withdrawn > reopened) return 'the withdrawn line is not before the reopened one';
+  if (!lines[withdrawn]!.includes(reason)) return `the withdrawn line does not keep its reason, “${reason}”`;
+  return null;
+}
+
+/**
+ * A card's head as the board draws it for a task the reader gives (K23): both times in full, from the command's own
+ * `createdAt` and `updatedAt`, in the board's words (`words`: its BOARD_WORDS, which the rigs import).
+ */
+export const cardTimesOf = (task: { createdAt: string; updatedAt?: string | null }, words: { createdAt(when: string): string; updatedAt(when: string): string }): string =>
+  `${words.createdAt(formatDateTime(Date.parse(task.createdAt)))} · ${words.updatedAt(formatDateTime(Date.parse(task.updatedAt ?? task.createdAt)))}`;
+
+/**
+ * The log's writer ids made fit for evidence that leaves the machine. sminos names a writer `<machine>/<human or a
+ * session>`, and a gate uploads the run's output, so no file, step line or assertion's diagnostic carries one raw: each
+ * writer the run met has one alias for the whole run (the human's `human-writer`, a session's `session-writer-<n>`), and
+ * the machine's name reads `this-machine`. Comparisons stay on the raw ids, in memory; `text` rewrites what is written.
+ */
+export function writerAliases() {
+  const aliases = new Map<string, string>();
+  const machines = new Set<string>();
+  let sessions = 0;
+  const of = (writer: string): string => {
+    let alias = aliases.get(writer);
+    if (alias === undefined) {
+      const at = writer.lastIndexOf('/');
+      if (at > 0) machines.add(writer.slice(0, at));
+      const human = writer.slice(at + 1) === 'human';
+      alias = human && ![...aliases.values()].includes('human-writer') ? 'human-writer' : `${human ? 'human' : 'session'}-writer-${++sessions}`;
+      aliases.set(writer, alias);
+    }
+    return alias;
+  };
+  const events = (list: LogEvent[]): LogEvent[] => list.map((e) => ({ ...e, writer: of(e.writer) }));
+  const text = (written: string): string => {
+    let out = written;
+    for (const [writer, alias] of [...aliases].sort(([a], [b]) => b.length - a.length)) out = out.split(writer).join(alias);
+    for (const machine of [...machines].sort((a, b) => b.length - a.length)) out = out.split(machine).join('this-machine');
+    return out;
+  };
+  return { of, events, text };
+}
+
+/**
+ * What a reopen step writes of its reads (both rigs' `*-sendings.json`): the sending records and the log before and
+ * after, and the rig's own line, every writer id aliased (writerAliases), so the file holds none raw.
+ */
+export function reopenEvidence(writers: ReturnType<typeof writerAliases>, before: { sendings: Sendings; log: LogEvent[] }, after: { sendings: Sendings; log: LogEvent[] }, ownLine: { writer: string; seq: number; text: string }): string {
+  const read = (r: { sendings: Sendings; log: LogEvent[] }) => ({ sendings: r.sendings, log: writers.events(r.log) });
+  const shown = { before: read(before), after: read(after), ownLine: { ...ownLine, writer: writers.of(ownLine.writer) } };
+  return writers.text(JSON.stringify(shown, null, 2));
+}
+
+/**
+ * The run's soft checks that failed (Playwright's `test.info().errors` while the steps ran) as the run's failure, or null:
+ * a soft check lets the later steps gather their evidence, and the recorded verdict (`accepted`, `dryPassed`) is still red.
+ */
+export function softFailure(errors: readonly { message?: string }[]): Error | null {
+  if (errors.length === 0) return null;
+  return new Error(`${errors.length} soft check${errors.length === 1 ? '' : 's'} failed: ${errors.map((e) => e.message?.split('\n')[0] ?? '(no message)').join('; ')}`);
+}
+
+/**
+ * What a Done pressed on a stopped asker's card asks of the door, by what the card drew (R/task-board/memory.ts,
+ * `wakeChoice`): a wake box, cleared, asks none, and the door tells the asker at its next start; no box, as for an
+ * asker whose wake is held (no transcript to resume), sends `wake: null`, which the door reads by the task's class, so
+ * a blocking one is told `wake` and the wake stays held.
+ */
+export const doneFromCard = (boxDrawn: boolean): { wake: false | null; told: 'next-start' | 'wake' } => (boxDrawn ? { wake: false, told: 'next-start' } : { wake: null, told: 'wake' });
+
+/** The lines of `ps -Ao pid=,command=` whose command names `sid`, trimmed: a process started for that session. */
+export function namingProcesses(ps: string, sid: string): string[] {
+  return ps.split('\n').map((line) => line.trim()).filter((line) => line !== '' && line.includes(sid));
 }

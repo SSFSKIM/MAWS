@@ -72,6 +72,9 @@ export type SheetViewItem =
       asker: SheetAsker;
       askedAt: string;
       multiSelect: boolean;
+      // the question sheet's C8 (H17): what the move made of the outcome, which a stub keeps (never the successor's id)
+      seam?: number;
+      notDelivered?: { at: string; sent?: true };
     };
 type OpenStub = Extract<SheetViewItem, { part: 'stub'; of: 'open' }>;
 type PendingStub = Extract<SheetViewItem, { part: 'stub'; of: 'pending' }>;
@@ -120,6 +123,16 @@ function stubOf(item: Extract<SheetViewItem, { part: 'open' | 'pending' }>): Ope
     asker: stubAsker(o.question.asker),
     askedAt: o.question.askedAt,
     multiSelect: o.question.multiSelect,
+    ...dispositionOf(o),
+  };
+}
+
+// C8 (H17): an outcome's disposition as its stub keeps it: held at a keeper change, or not delivered (whether a subagent
+// had been its recipient), and nothing of the session the conversation moved on to
+function dispositionOf(o: { seam?: number; notDelivered?: { at: string; sent?: boolean } }): { seam?: number; notDelivered?: { at: string; sent?: true } } {
+  return {
+    ...(o.seam === undefined ? {} : { seam: o.seam }),
+    ...(o.notDelivered === undefined ? {} : { notDelivered: { at: o.notDelivered.at, ...(o.notDelivered.sent === true ? { sent: true as const } : {}) } }),
   };
 }
 
@@ -162,6 +175,7 @@ export interface SheetViewPage {
   pages: number; // of this cut, at least 1
   items: SheetViewItem[];
   door: DoorState;
+  withdrawn?: SheetWithdrawn[]; // C8: page 0 alone, where the record's fallback withdrew questions
 }
 
 /** Every page of one cut, as one view. */
@@ -172,6 +186,7 @@ export interface SheetViewWhole {
   cut: string;
   items: SheetViewItem[];
   door: DoorState;
+  withdrawn?: SheetWithdrawn[]; // page 0's
 }
 
 /** The pages a surface holds of one cut, or none. */
@@ -204,9 +219,35 @@ function wholeOf(held: NonNullable<HeldPages>): SheetViewWhole | null {
     if (page === undefined) return null;
     items.push(...page);
   }
-  const { session, exists, seq, door } = held.first;
-  return { session, exists, seq, cut: held.cut, items, door };
+  const { session, exists, seq, door, withdrawn } = held.first;
+  return { session, exists, seq, cut: held.cut, items, door, ...(withdrawn === undefined ? {} : { withdrawn }) };
 }
+
+/**
+ * C8 (the branch review): a question the record's fallback withdrew, as a view lists it. A view holds no closed history,
+ * but these are what a sheet that fell back still says ("Withdrawn: the conversation moved to another session"), so a
+ * surface with nothing remembered draws them. Page 0 lists them, at most `SHEET_LOOKUP_MAX`, each header cut to 60:
+ * about 30 KiB at most, inside any page's room beside its items.
+ */
+export interface SheetWithdrawn {
+  id: string;
+  revision: number;
+  at: string;
+  header?: string;
+}
+
+/** The questions a record's fallback withdrew (`reason: 'moved'`), in the record's order, bounded as a view sends them. */
+export function withdrawnOf(model: SheetModel): SheetWithdrawn[] {
+  const listed: SheetWithdrawn[] = [];
+  for (const [id, entry] of Object.entries(model.closed)) {
+    if (listed.length === SHEET_LOOKUP_MAX) break;
+    if (entry.how === 'withdrawn' && entry.reason === 'moved') listed.push({ id, revision: entry.revision, at: entry.at, ...optionalHeader(entry.header) });
+  }
+  return listed;
+}
+
+// A listed withdrawal as the closed entry the components read; its asker is not sent, and no surface draws it.
+const closingOf = (entry: SheetWithdrawn): SheetClosed => ({ how: 'withdrawn', reason: 'moved', at: entry.at, revision: entry.revision, asker: 'main', ...(entry.header === undefined ? {} : { header: entry.header }) });
 
 /** The items of a view that are stubs: question ids and outcome keys. */
 export interface SheetTooLarge {
@@ -249,6 +290,7 @@ function stubOutcome(stub: PendingStub): SheetOutcome {
     taken: stub.taken,
     acrossStop: stub.acrossStop,
     question: { multiSelect: stub.multiSelect, askedAt: stub.askedAt, asker: stub.asker, question: '', ...(stub.header === undefined ? {} : { header: stub.header }), options: [] },
+    ...dispositionOf(stub),
   };
   return stub.kind === 'answer' ? { ...base, kind: 'answer', images: [], picks: [], text: '', places: [] } : { ...base, kind: 'dismiss' };
 }
@@ -257,7 +299,8 @@ function stubOutcome(stub: PendingStub): SheetOutcome {
  * A model the components and `reconcile` take, from a whole view and what lookups said (null where no sheet exists):
  * `open`, `hidden` and `pending` from the view's items in their order, a stub standing as a question or an outcome its
  * schema takes (its own fields, and empty values for what was left out); `sent` as the lookups' entries followed by the
- * view's queued lines; `closed` as the lookups'. `tooLarge` is the only thing that says which are stubs.
+ * view's queued lines; `closed` the questions page 0 says the fallback withdrew (C8), with the lookups' closings over
+ * them. `tooLarge` is the only thing that says which are stubs.
  */
 export function modelOfView(whole: SheetViewWhole, known?: Pick<SheetLookup, 'sent' | 'closed'>): { model: SheetModel; tooLarge: SheetTooLarge } | null {
   if (!whole.exists) return null;
@@ -280,7 +323,8 @@ export function modelOfView(whole: SheetViewWhole, known?: Pick<SheetLookup, 'se
       outcomes.add(item.key);
     }
   }
-  const model: SheetModel = { v: 1, session: whole.session, seq: whole.seq, open, hidden, sent: [...(known?.sent ?? []), ...queued], pending, closed: known?.closed ?? {} };
+  const closed: Record<string, SheetClosed> = { ...Object.fromEntries((whole.withdrawn ?? []).map((entry) => [entry.id, closingOf(entry)])), ...known?.closed };
+  const model: SheetModel = { v: 1, session: whole.session, seq: whole.seq, open, hidden, sent: [...(known?.sent ?? []), ...queued], pending, closed };
   return { model, tooLarge: { questions, outcomes } };
 }
 
@@ -319,6 +363,9 @@ export const SheetViewItemSchema = z.union([
     recipient: z.union([z.literal('main'), z.strictObject({ agentId: AgentId })]),
     taken: z.boolean(),
     acrossStop: z.boolean(),
+    // C8 (H17): the outcome's disposition, kept by its stub; the successor's id is never in it
+    seam: z.number().int().min(1).optional(),
+    notDelivered: z.strictObject({ at: Time, sent: z.literal(true).optional() }).optional(),
   }),
 ]);
 
@@ -332,6 +379,8 @@ export const SheetViewPageSchema = z.strictObject({
   pages: z.number().int().min(1),
   items: z.array(SheetViewItemSchema),
   door: DoorStateSchema,
+  // C8 (the branch review): page 0's list of the questions the fallback withdrew
+  withdrawn: z.array(z.strictObject({ id: QuestionId, revision: Revision, at: Time, header: atMost(60).optional() })).max(SHEET_LOOKUP_MAX).optional(),
 });
 
 export const SheetLookupSchema = z.strictObject({

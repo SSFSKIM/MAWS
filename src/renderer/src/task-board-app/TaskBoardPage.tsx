@@ -4,6 +4,7 @@
 // an Open elsewhere is the same address. The page calls neither `viewing` nor `opened`: the board does, for the person's
 // own press (B2's P13), so arriving at a task writes nothing. No `hrefOf`, the app having no address for a task, and no
 // `pairing`: what a lost link moves is the store's generation (Q5). While the board's switch is off the page says so.
+// The list's view is the store's, kept across launches under the layout key `taskBoard.view` (B6's W17).
 import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useLayout } from '../stores/layout';
@@ -59,6 +60,8 @@ export function TaskBoardPage({ task }: { task: string | null }) {
       card={(id) => (id === task ? chosenCard : chosenOf(useTaskBoard.getState(), id))}
       chosen={task}
       onChoose={(chosen) => useLayout.getState().openDestination({ kind: 'taskBoard', task: chosen })}
+      view={state.view}
+      onView={taskBoard.setView}
       host={host}
       memory={memory}
       onMemory={taskBoard.remember}
