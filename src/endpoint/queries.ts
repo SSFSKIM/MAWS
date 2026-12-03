@@ -51,7 +51,7 @@ import type { EndpointActions } from './endpoint-actions';
 import type { QueryAnswer, Rl10 } from './rl10/link';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
-import { successorsAsSeen } from './sheet-handover';
+import { outcomeAsSeen } from './sheet-handover';
 import { classFloor, judgedOnce, prepareSheetStanding, refusedAs, UNREAD, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { SessionTarget } from './sources';
 import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, SheetUnavailable, verifiedSheet, type SheetIndexed, type Spawner } from './targets';
@@ -156,8 +156,8 @@ export class Queries {
     if (outcome === null) return queried({ state: 'unavailable' });
     const { sheet, kept } = answer.binding;
     const reply = (shown: unknown) => queried({ state: answer.state as QueriedMessage['state'], ...(shown === undefined ? {} : { outcome: writeOutcome(channel, shown) }) });
-    // C8 (M4's fix round): a sheet act's outcome names a successor only as the asker may see it, at the step it goes
-    return sheet === undefined ? reply(outcome) : this.#sheetReply(channel, sheet, kept, (step) => reply(successorsAsSeen(step, outcome)), queried);
+    // C8 (M4's fix round): a sheet act's outcome names a successor, or any session, only as the asker may see it
+    return sheet === undefined ? reply(outcome) : this.#sheetReply(channel, sheet, kept, (step) => reply(outcomeAsSeen(step, outcome)), queried);
   }
 
   /**
@@ -173,14 +173,21 @@ export class Queries {
     const dispatch = dispatchAs(this.ctx.dispatch, channel.client);
     const prepare = () => prepareSheetStanding(channel.member, { ranks, dispatch, bindings: this.ctx.bindings ?? NO_SHEET_BINDINGS, records });
     let standing: SheetStanding;
+    let latest = kept;
     try {
       standing = await prepare();
+      // M4's fix round 2: judged on the record as the disk holds it at the hand-over too (the newer of it and `kept`)
+      const now = await verifiedSheet(session, dispatch).catch((error: unknown) => {
+        if (error instanceof SheetUnavailable) return undefined;
+        throw error;
+      });
+      if (now !== undefined && (latest === undefined || now.keeperGen >= latest.keeperGen)) latest = now;
     } catch (error) {
       if (!(error instanceof SheetUnavailable)) throw error;
       return unavailable();
     }
     const judge = (step: SheetStanding): QueriedMessage | null => {
-      const verdict = step(session, classFloor(channel.clientClass, 'view'), kept);
+      const verdict = step(session, classFloor(channel.clientClass, 'view'), latest);
       if (verdict.is === 'moved') return null;
       if (verdict.is === 'holds') return reply(step);
       const word = refusedAs(channel.clientClass, verdict);
@@ -244,7 +251,11 @@ export class Queries {
       let kept = outcome === undefined ? null : movedOf(outcome);
       if (kept !== null) {
         const again = await dispatch('machine', 'machine.opQuery', { opId: movedOpId(opId), opCreated, tombstoneIfAbsent: false }).catch(() => null);
-        const second = again?.ok === true && isObject(again.value) && isText(again.value.state) ? again.value : null;
+        // M4's fix round 2: the entry under the derived id is this act's own only where its claim is the original's (the
+        // same member, device, action's fingerprint, sheet and command): a derived id has a caller's id's form, and the
+        // ledger's query checks no claim, so any other entry there is another operation's and says nothing of this one
+        const found = again?.ok === true && isObject(again.value) && isText(again.value.state) ? again.value : null;
+        const second = found !== null && (['member', 'device', 'fingerprint', 'target', 'name'] as const).every((field) => isText(found[field]) && found[field] === value[field]) ? found : null;
         if (second?.state === 'done') {
           outcome = outcomeOf(second.outcome);
           kept = movedOf(outcome) ?? kept;

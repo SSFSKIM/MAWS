@@ -27,7 +27,7 @@ import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
 import { DOOR_NOT_STARTED, putLines } from './door';
 import { GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, writeUpload } from './files';
 import { locateSminos, type LocateDeps, type Located, type ProofCache } from './locate';
-import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, recordStamp, sheetRoot, type RecordIo } from './reader';
+import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, recordStamp, recordStampSync, sheetRoot, type RecordIo } from './reader';
 import { SHEET_TIMING, type SheetTiming } from './timing';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { admitPut, byOf, keptOf } from './remote'; // the question sheet's C6.1
@@ -100,6 +100,10 @@ export interface SheetService {
   // looked at, the record read again where it moved since the last read); null where it cannot be verified now (being
   // written) or cannot be read (an unreadable record names no keeper)
   current(session: string): Promise<SheetProvenance | null>;
+  // C8 (M4's fix round 2): synchronous, two `stat` calls: whether the record `session` has a role on moved on the disk
+  // since the service last read it (its files' stamp differs from that read's, or that read could not pair); false where
+  // it holds none
+  stale(session: string): boolean;
   // C8 (M4's fix round): a body served from one verified read of the record, with that read's model (its provenance):
   // `admits` judged on the same model; the read made again (once) where the address came to name another record, or the
   // record's provenance moved, while the bytes were read; `fresh: false` where it cannot be verified
@@ -593,6 +597,14 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       if (now === null) return { keeper: session, keeperGen: 0 }; // no record: the session keeps itself
       if (now.unreadable === true) return null;
       return provenanceOf(now);
+    },
+
+    stale(session) {
+      if (!isSheetSession(session) || home === null) return false;
+      const storage = storageOf(session);
+      const entry = entries.get(storage);
+      if (entry === undefined) return false;
+      return entry.stamp === null || entry.stamp !== recordStampSync(home, storage); // null: its last read could not pair
     },
 
     async verifiedBody(asked, of, admits) {

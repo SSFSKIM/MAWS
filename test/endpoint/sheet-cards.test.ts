@@ -437,7 +437,9 @@ function standIn(options: { pages?: number; credit?: number; filler?: number; su
     onClose: () => () => {},
   } as unknown as RemoteChannel;
   const S = session(0x941);
-  const state = { head: 1, cut: 'c1', pages: options.pages ?? 1, owns: true, reads: 0, stale: new Set<number>() };
+  // C8 (M4's fix round 2): `fails`, the machine's `sheet.cards` failing; `diskAhead`, the record moved on the disk past
+  // the service's read of it, until a verification reads it again
+  const state = { head: 1, cut: 'c1', pages: options.pages ?? 1, owns: true, reads: 0, stale: new Set<number>(), fails: false, diskAhead: false, verified: 0 };
   const filler = options.filler === undefined ? {} : { filler: 'f'.repeat(options.filler) };
   const page = (cut: string, n: number) => ({ v: 1, session: S, exists: true, seq: 1, cut: cut.padEnd(32, '0'), page: n, pages: state.pages, items: [], door: { known: false }, ...filler });
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
@@ -445,8 +447,14 @@ function standIn(options: { pages?: number; credit?: number; filler?: number; su
   const parts = new SheetCards({
     dispatch: async (_owner, name, input) => {
       // C8 (M4's fix round): a cut is verified against the record as the disk holds it, here as it was read
-      if (name === 'sheet.session') return ok({ placement: null, ...((input as { verify?: boolean } | null)?.verify === true ? { verified: { keeper: S, keeperGen: 0 } } : {}) });
+      if (name === 'sheet.session') {
+        if ((input as { verify?: boolean } | null)?.verify !== true) return ok({ placement: null });
+        state.verified += 1;
+        state.diskAhead = false;
+        return ok({ placement: null, verified: { keeper: S, keeperGen: 0 } });
+      }
       state.reads += 1;
+      if (state.fails) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'the record could not be read' } };
       const n = (input as { page?: number } | null)?.page ?? 0;
       return ok({ page: page(state.cut, n), unreadable: false, fresh: !state.stale.has(n), keeper: S, keeperGen: 0 }); // C8: the pair it was read under
     },
@@ -455,7 +463,7 @@ function standIn(options: { pages?: number; credit?: number; filler?: number; su
       const current = () => state.head === head;
       return { current, holds: () => current(), owns: () => current() && state.owns, ownsMachine: () => false, holdsRight: () => false };
     },
-    bindings: { ready: () => true, of: () => null },
+    bindings: { ready: () => true, of: () => null, stale: () => state.diskAhead },
     records: { record: (target) => (target.lane === 'A' && target.session === S ? record : null) },
     sheetCardsListed: () => true,
     log: () => {},
@@ -493,6 +501,35 @@ function standIn(options: { pages?: number; credit?: number; filler?: number; su
 }
 
 describe('the sheet part on a stand-in subscription', () => {
+  // C8 (M4's fix round 2): a failed read's `unavailable` carries no content and no provenance: taken on the step's
+  // admission alone, it leaves the subscription open for the read that succeeds later
+  it('keeps the subscription through a failed first read, and sends the cut once a read succeeds', async () => {
+    const s = standIn();
+    s.state.fails = true;
+    await until(() => s.sheets().some((body) => body.sheet.state === 'unavailable'), 'the failed read said');
+    s.state.fails = false;
+    s.changed();
+    await until(() => s.cuts().length === 1, 'the cut');
+    expect(s.sent.filter((m) => m.t === 'ended')).toEqual([]);
+  });
+
+  // C8 (M4's fix round 2): a cut queued for credit is taken only while the record has not moved on the disk since it was
+  // read; else the stream is held, the record read again, and the cut read then goes in its place
+  it('holds a cut queued for credit whose record moved on the disk at its take, and sends the cut read again in its place', async () => {
+    const s = standIn({ credit: 1 }); // the plane's own set takes the credit: the part's cut waits
+    await until(() => s.state.reads > 0, 'the cut read');
+    await sleep(50);
+    expect(s.cuts()).toEqual([]);
+    s.state.cut = 'c2';
+    s.state.diskAhead = true; // what the watch has not yet read
+    s.sub().credit(1 << 22);
+    await until(() => s.cuts().length > 0, 'a cut');
+    await sleep(50);
+    expect(s.cuts()).toEqual(['c2']);
+    expect(s.state.verified).toBeGreaterThan(0);
+    expect(s.sent.filter((m) => m.t === 'ended')).toEqual([]);
+  });
+
   // the branch review: a page the machine drew from a model it did not verify by that read (`sheet.cards`' `fresh`)
   it('says a cut is fresh only where every page of it was read fresh, and sends the same cut again once it is', async () => {
     const s = standIn({ pages: 2 });

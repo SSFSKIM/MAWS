@@ -72,7 +72,7 @@ const STATE = 'sheet:state';
 const UNAVAILABLE: SheetCardsBody = { sheet: { state: 'unavailable' } };
 
 /** What the device has, or will have once what is queued is taken. */
-type Last = { kind: 'cut'; bodies: SheetCardsBody[]; json: string } | { kind: 'failed' } | { kind: 'unavailable' };
+type Last = { kind: 'cut'; bodies: SheetCardsBody[]; json: string; kept: SheetKept } | { kind: 'failed' } | { kind: 'unavailable' };
 
 type Part = {
   sub: SessionSubscription;
@@ -94,10 +94,12 @@ type Part = {
   /** Every key the part queued under. */
   keys: Set<string>;
   /** What is to be queued once the subscription's `subbed` is (the latest only), and whether its run waits for it. */
-  pending: { entries: ReadonlyArray<readonly [string, SheetCardsBody]>; judged: boolean } | null;
+  pending: { entries: ReadonlyArray<readonly [string, SheetCardsBody]>; judged: boolean; kept?: SheetKept } | null;
   waiting: boolean;
   /** The part holds the subscription while its check is prepared again (`moved`). */
   holding: boolean;
+  /** M4's fix round 2: the part holds the subscription while a cut the disk moved past at its take is read again. */
+  verifying: boolean;
   /** The device took a message holding something of this session's sheet. */
   given: boolean;
   seq: number;
@@ -150,6 +152,7 @@ export class SheetCards implements CardsParts {
       pending: null,
       waiting: false,
       holding: false,
+      verifying: false,
       given: false,
       seq: 0,
       deferral: new Deferral(() => void this.#prepare(part), this.#ctx.recheckRetryMs),
@@ -199,15 +202,40 @@ export class SheetCards implements CardsParts {
     return part.lane === 'A' ? verdict.lane === 'A' : verdict.lane === 'B' && verdict.appSessionId === part.appSessionId;
   }
 
-  /** The predicate a message holding something of the sheet carries: the step at the take; a take marks the device given. */
-  #stands(part: Part): () => boolean {
+  /**
+   * The predicate a message holding something of the sheet carries: the step at the take; a take marks the device given.
+   * M4's fix round 2: a cut (`kept`, its provenance) goes only where the step judges that same provenance, and only while
+   * the record has not moved on the disk since the inventory read it: else the stream is held while the record is read
+   * again (`#reverify`), and the cut it then gives replaces this one. The `unavailable` state of a failed read carries no
+   * content and no provenance: the step's admission alone.
+   */
+  #stands(part: Part, kept?: SheetKept): () => boolean {
     return () => {
-      const standing = part.standing;
-      const verdict = standing?.(part.session, 'own', part.kept);
-      const stands = verdict !== undefined && this.#admits(part, verdict) && verdict.is === 'holds' && part.kept !== undefined && sameKept(verdict, part.kept);
+      if (kept !== undefined && this.#ctx.bindings.stale?.(part.session) === true) {
+        this.#reverify(part);
+        return false;
+      }
+      const verdict = part.standing?.(part.session, 'own', kept);
+      const stands = verdict !== undefined && this.#admits(part, verdict) && (kept === undefined || (verdict.is === 'holds' && sameKept(verdict, kept)));
       if (stands) part.given = true;
       return stands;
     };
+  }
+
+  /** M4's fix round 2: the stream held while the record is verified on the disk; then what waits is dropped and read again. */
+  #reverify(part: Part): void {
+    if (part.verifying) return;
+    part.verifying = true;
+    part.sub.hold('verify');
+    void verifiedSheet(part.session, dispatchAs(this.#ctx.dispatch, part.sub.channel.client))
+      .catch(() => null)
+      .then(() => {
+        part.verifying = false;
+        if (part.closed) return;
+        this.#drop(part);
+        if (!part.sub.ended) part.sub.unhold('verify');
+        this.#work(part);
+      });
   }
 
   /** The check prepared (again): the ranks, then `sheet.session` with no session, which loads a cold spine. */
@@ -320,8 +348,8 @@ export class SheetCards implements CardsParts {
    * `entries` queued once the subscription's `subbed` is, every snapshot of the part not yet begun dropped first. Before
    * it, one publication waits, the latest: a newer one replaces it, and a drop takes it.
    */
-  #queue(part: Part, entries: ReadonlyArray<readonly [string, SheetCardsBody]>, judged: boolean): void {
-    part.pending = { entries, judged };
+  #queue(part: Part, entries: ReadonlyArray<readonly [string, SheetCardsBody]>, judged: boolean, kept?: SheetKept): void {
+    part.pending = { entries, judged, ...(kept === undefined ? {} : { kept }) };
     if (part.waiting) return;
     part.waiting = true;
     part.sub.whenSubbed(() => {
@@ -332,7 +360,7 @@ export class SheetCards implements CardsParts {
       for (const key of part.keys) part.sub.dropSnapshot(key);
       for (const [key, body] of pending.entries) {
         part.keys.add(key);
-        part.sub.snap({ epoch: this.#epoch, seq: ++part.seq }, body, key, pending.judged ? this.#stands(part) : undefined);
+        part.sub.snap({ epoch: this.#epoch, seq: ++part.seq }, body, key, pending.judged ? this.#stands(part, pending.kept) : undefined);
       }
     });
   }
@@ -341,7 +369,7 @@ export class SheetCards implements CardsParts {
   #requeue(part: Part): void {
     const last = part.last;
     if (part.closed || last === null) return;
-    if (last.kind === 'cut') this.#queue(part, last.bodies.map((body, n) => [`sheet:${n}`, body] as const), true);
+    if (last.kind === 'cut') this.#queue(part, last.bodies.map((body, n) => [`sheet:${n}`, body] as const), true, last.kept);
     else this.#queue(part, [[STATE, UNAVAILABLE]], last.kind === 'failed');
   }
 
@@ -371,9 +399,10 @@ export class SheetCards implements CardsParts {
     else if (cut !== 'judge') {
       part.deferral.clear();
       const json = JSON.stringify(cut);
-      if (part.last?.kind !== 'cut' || part.last.json !== json) {
-        part.last = { kind: 'cut', bodies: cut, json };
-        this.#queue(part, cut.map((body, n) => [`sheet:${n}`, body] as const), true);
+      // a cut whose provenance moved goes again, the same bodies or not: what waits is taken on its own provenance
+      if (part.last?.kind !== 'cut' || part.last.json !== json || !sameKept(part.last.kept, part.kept!)) {
+        part.last = { kind: 'cut', bodies: cut, json, kept: part.kept! };
+        this.#queue(part, cut.map((body, n) => [`sheet:${n}`, body] as const), true, part.kept);
       }
     }
     if (part.again || cut === 'judge') {

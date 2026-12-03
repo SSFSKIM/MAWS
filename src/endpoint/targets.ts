@@ -209,6 +209,11 @@ export interface SheetBindingSource {
   ready(): boolean;
   of(session: string): SheetIndexed;
   record?(session: string): SheetRecordOf | null;
+  /**
+   * The question sheet's C8 (M4's fix round 2): synchronous (two `stat` calls), whether the record `session` has a role
+   * on moved on the disk since the inventory `record` reads last read it, for a queued message's condition at its take.
+   */
+  stale?(session: string): boolean;
 }
 /** The bindings of an endpoint made with none (a suite that gives none): never ready, so every sheet request is `unavailable`. */
 export const NO_SHEET_BINDINGS: SheetBindingSource = { ready: () => false, of: () => null, record: () => null };

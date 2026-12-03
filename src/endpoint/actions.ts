@@ -88,7 +88,8 @@
 // known id with what it kept), never again with the old one and never a third time; a caller who does not stand on the
 // keeper then hears what a caller who lost its standing hears. No caller is told `moved`: its outcome says `busy`.
 // M4's fix round: the outcome told is judged on the latest keeper the door named (a second `moved` included), and names
-// a successor only as `successorsAsSeen` lets it.
+// a successor only as `successorsAsSeen` lets it (fix round 2: `outcomeAsSeen`, no session the caller does not view, judged on
+// the record as the disk holds it at the hand-over).
 //
 // Each action in flight holds `mawsd` (`hold('op')`) until its result is recorded: lane B's and the endpoint's until
 // their answer, lane A's until sminos's result or its channel's close (sminos keeps its result, and a reconnecting device
@@ -110,9 +111,9 @@ import type { Rl10, RpcResult } from './rl10/link';
 import { readSendUploads } from './send-uploads';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
-import { successorsAsSeen } from './sheet-handover';
+import { outcomeAsSeen } from './sheet-handover';
 import { classFloor, prepareSheetStanding, refusedAs, type SheetKept, type SheetStanding, type SheetStandingContext, type SheetVerdict } from './sheet-standing';
-import { SheetUnavailable } from './targets';
+import { SheetUnavailable, verifiedSheet } from './targets';
 
 export const STOP_WAIT_MS = 2000;
 
@@ -611,9 +612,18 @@ export class Actions {
         this.ctx.log(`endpoint: a sheet act's outcome on channel ${channel.key} not told: ${(error as Error).message}`);
         return send(unknown('unavailable'));
       }
-      const verdict = standing(session, classFloor(channel.clientClass, 'view'), kept);
+      // M4's fix round 2: judged on the record as the disk holds it at the hand-over too (the newer of it and `kept`)
+      let now: SheetKept | undefined;
+      try {
+        now = await verifiedSheet(session, dispatch);
+      } catch (error) {
+        if (!(error instanceof SheetUnavailable)) throw error;
+        now = undefined; // judged on what the inventory and the door said
+      }
+      const latest = now === undefined || (kept !== undefined && kept.keeperGen > now.keeperGen) ? kept : now;
+      const verdict = standing(session, classFloor(channel.clientClass, 'view'), latest);
       if (verdict.is === 'moved') continue;
-      return send(verdict.is === 'holds' ? successorsAsSeen(standing, outcome) : unknown(refusedAs(channel.clientClass, verdict)));
+      return send(verdict.is === 'holds' ? outcomeAsSeen(standing, outcome) : unknown(refusedAs(channel.clientClass, verdict)));
     }
     send(unknown('unavailable'));
   }

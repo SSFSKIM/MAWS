@@ -214,6 +214,40 @@ describe('a put the keeper change overtook (N28)', () => {
     expect(w.inbox(X)).toEqual([]);
     expect(await a.query(action)).toEqual({ state: 'refused', reason: 'grade' });
   });
+
+  // M4's fix round 2: the derived id has a caller's id's form, and the ledger's query checks no claim
+  it('tells a query nothing of another operation found under the second send’s id: its own put’s fate is what the door said', async () => {
+    const w = await sheetWorld();
+    const { A, B, a1, b1 } = w.org;
+    const [X, Y, W] = [session(0xc8c1), session(0xc8c2), session(0xc8c3)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    seedRecord(w.home, 'two-surfaces', 'before', W);
+    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
+    w.records.set({ lane: 'A', session: W, owners: [B] });
+    const [a, b] = [await w.open(a1, A), await w.open(b1, B)];
+    w.door.hold();
+    const before = machineOps(w);
+    const action = a.putAction(X, [answer('desk-0000c8c1')]);
+    const { ack, done } = await a.act(action);
+    expect(ack).toEqual({ state: 'accepted' });
+    await until(() => machineOps(w) > before, 'the put handed on');
+    keptBy(w, X, Y, 1);
+    await heldAs(w, X, Y);
+    // B's own put, on its own sheet, claimed under the id A's second send would take before A's door run answers `moved`
+    const planted = b.putAction(W, [answer('desk-0000c8c3')], { opId: movedOpId(action.opId), opCreated: action.opCreated });
+    const theirs = await b.act(planted);
+    expect(theirs.ack).toEqual({ state: 'accepted' });
+    for (const end = Date.now() + 10_000; ; await sleep(10)) {
+      if (((await w.ledger(planted.opId, planted.opCreated)) as { state?: string }).state === 'in-progress') break;
+      if (Date.now() > end) throw new Error('never: B’s put claimed');
+    }
+    w.door.release();
+    expect(await theirs.done).toMatchObject({ state: 'done', result: { ok: true, results: [{ key: 'desk-0000c8c3', state: 'queued' }] } });
+    expect(JSON.stringify(await done)).not.toContain('desk-0000c8c3');
+    const asked = await a.query(action);
+    expect(JSON.stringify(asked)).not.toContain('desk-0000c8c3');
+    expect(asked).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: false, why: 'busy' } } });
+  });
 });
 
 // M4's fix round: an answer rests on its own provenance, the record verified on the disk at its hand-over
@@ -248,6 +282,28 @@ describe('an answer at its hand-over (M4’s fix round)', () => {
       held.release();
       expect(await answer, name).toEqual({ ok: false, code: 'grade' });
     }
+  });
+
+  // M4's fix round 2: an ordinary put's outcome as well
+  it('tells a put the door took, its record moved on the disk before the outcome went, to a caller granted on X alone as one who lost its standing, and its query alike', async () => {
+    const w = await sheetWorld();
+    const { A, B, b1 } = w.org;
+    const [X, Y] = [session(0xc8d1), session(0xc8d2)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'converse' }] });
+    w.records.set({ lane: 'A', session: Y, owners: [A] });
+    const b = await w.open(b1, B);
+    const held = w.hold('machine.op');
+    const action = b.putAction(X, [answer('desk-0000c8d1')]);
+    const { ack, done } = await b.act(action);
+    expect(ack).toEqual({ state: 'accepted' });
+    await held.reached; // the door took it under X
+    w.index.holdRecords([X, Y]); // the endpoint's inventory stays at X keeping its own
+    keptBy(w, X, Y, 1);
+    held.release();
+    expect(await done).toEqual({ state: 'unknown', reason: 'grade' });
+    expect(w.inbox(X).map((line) => line.key)).toEqual(['desk-0000c8d1']);
+    expect(await b.query(action)).toEqual({ state: 'refused', reason: 'grade' });
   });
 
   it('reads again a view the fallback overtook, so its outcome says it was not delivered', async () => {

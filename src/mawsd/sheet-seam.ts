@@ -22,6 +22,7 @@ export function sheetSeam(root: () => SpineRoot | null): SheetBindingSource {
       const bound = root()?.sheetBindings?.of(session) ?? null;
       return bound === null ? null : { appSessionId: bound.appSessionId, ...(bound.launchedBy === null ? {} : { launchedBy: { member: bound.launchedBy } }) };
     },
+    stale: (session) => root()?.sheet?.stale(session) === true, // C8 (M4's fix round 2)
     record: (session) => {
       const resolved = root()?.sheet?.resolve(session) ?? null;
       return resolved === null ? null : { storage: resolved.storage, keeper: resolved.keeper, keeperGen: resolved.keeperGen, ...(resolved.fellBack === true ? { fellBack: true as const } : {}), ...(resolved.unreadable === true ? { unreadable: true as const } : {}) };

@@ -47,7 +47,7 @@ import { Deferral, standsAtTake, successorsAsSeen, VIEWED } from './sheet-handov
 import { NO_SESSION, prepareSheetStanding, type SheetStanding, type SheetVerdict } from './sheet-standing';
 import type { RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
-import type { SheetBindingSource } from './targets';
+import { verifiedSheet, type SheetBindingSource } from './targets';
 
 export type SheetFeedsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -106,6 +106,8 @@ type Feed = {
   preparations: number;
   /** The latest preparation is out. */
   preparing: boolean;
+  /** M4's fix round 2: the stream is held while records the disk moved past at a take are read again. */
+  verifying?: boolean;
   /** What is deferred, worked out again on the backoff through `#retry`. */
   deferral: Deferral;
 };
@@ -320,13 +322,39 @@ export class SheetFeeds {
       if (due.due === pending.summary || (due.due !== null && pending.summary !== null && same(due.due, pending.summary))) return 'kept';
       sub.clear();
       feed.pending = { kind: 'change', session: pending.session, summary: due.due };
-      sub.ev({ epoch: this.#epoch, seq: feed.seq }, { session: pending.session, summary: due.due }, due.due === null ? undefined : standsAtTake(() => feed.standing, named([pending.session], [due.due]), VIEWED));
+      sub.ev({ epoch: this.#epoch, seq: feed.seq }, { session: pending.session, summary: due.due }, due.due === null ? undefined : this.#takes(feed, named([pending.session], [due.due])));
       return 'replaced';
     }
     // nothing is due of it now (or it cannot be judged): withdrawn as a change that no longer holds is
     this.#takeBack(feed);
     if (due.is === 'due') feed.told.delete(pending.session);
     return 'withdrawn';
+  }
+
+  /**
+   * The condition a queued output carries to its take (`standsAtTake` over the sessions it names). M4's fix round 2:
+   * where the disk moved past the service's read of one of those records, nothing is taken: the stream is held while
+   * they are read again, which announces what changed (and so replaces what waits) before it goes on.
+   */
+  #takes(feed: Feed, sessions: readonly string[]): () => boolean {
+    const stands = standsAtTake(() => feed.standing, sessions, VIEWED);
+    return () => {
+      const moved = sessions.filter((session) => this.#ctx.bindings.stale?.(session) === true);
+      if (moved.length === 0) return stands();
+      this.#reverify(feed, moved);
+      return false;
+    };
+  }
+
+  #reverify(feed: Feed, sessions: readonly string[]): void {
+    if (feed.verifying === true) return;
+    feed.verifying = true;
+    feed.sub.hold('verify');
+    const dispatch = dispatchAs(this.#ctx.dispatch, feed.sub.channel.client);
+    void Promise.all(sessions.map((session) => verifiedSheet(session, dispatch).catch(() => null))).then(() => {
+      feed.verifying = false;
+      if (!feed.sub.ended) feed.sub.unhold('verify');
+    });
   }
 
   /** Whether the queued output still holds under the standing now. */
@@ -392,7 +420,7 @@ export class SheetFeeds {
       feed.full = false;
       feed.pending = { kind: 'snapshot', sessions };
       const names = named([...sessions.keys()], [...sessions.values()]);
-      sub.snap(at, { sessions: [...sessions.values()] }, SNAPSHOT, names.length === 0 ? undefined : standsAtTake(() => feed.standing, names, VIEWED));
+      sub.snap(at, { sessions: [...sessions.values()] }, SNAPSHOT, names.length === 0 ? undefined : this.#takes(feed, names));
       if (deferred.length > 0) feed.deferral.defer();
       return 'queued';
     }
@@ -411,7 +439,7 @@ export class SheetFeeds {
       feed.told.delete(session);
       if (due.due === undefined) continue;
       feed.pending = { kind: 'change', session, summary: due.due };
-      sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, { session, summary: due.due }, due.due === null ? undefined : standsAtTake(() => feed.standing, named([session], [due.due]), VIEWED));
+      sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, { session, summary: due.due }, due.due === null ? undefined : this.#takes(feed, named([session], [due.due])));
       return 'queued';
     }
     feed.full = false;

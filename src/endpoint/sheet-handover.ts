@@ -16,6 +16,7 @@
 // `sheet.session` again, which is what loads a cold spine (the bindings' own read loads nothing: src/mawsd/sheet-seam.ts),
 // so an outage that a load ends (a refusal, a yield) is ended by the retry itself and not by some other request.
 import { questionOfItem } from '@shared/attention/sheet-item';
+import { isSheetSession } from '@shared/sheet/model';
 import { prepareSheetStanding, standingOver, type SheetStanding, type SheetStandingContext, type SheetVerdict } from './sheet-standing';
 import { RECHECK_RETRY_MS } from './subscriptions';
 import { SheetUnavailable } from './targets';
@@ -70,6 +71,28 @@ export function successorsAsSeen<T>(step: SheetStanding, value: T): T {
     return out;
   };
   return walk(value) as T;
+}
+
+/**
+ * The question sheet's C8 (M4's fix round 2): a sheet act's outcome as its caller is told it: every successor as
+ * `successorsAsSeen` lets it, and no other session id the caller does not view (a door's result is a loose object, and
+ * may name a keeper or a pair): that field left out.
+ */
+export function outcomeAsSeen<T>(step: SheetStanding, outcome: T): T {
+  const viewed = new Map<string, boolean>();
+  const admitted = (session: string): boolean => {
+    let held = viewed.get(session);
+    if (held === undefined) viewed.set(session, (held = step(session, 'view').is === 'holds'));
+    return held;
+  };
+  const walk = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(walk);
+    if (typeof node !== 'object' || node === null) return node;
+    const out: Record<string, unknown> = {};
+    for (const [key, field] of Object.entries(node)) if (!(typeof field === 'string' && isSheetSession(field) && !admitted(field))) out[key] = walk(field);
+    return out;
+  };
+  return walk(successorsAsSeen(step, outcome)) as T;
 }
 
 /** Whether a verdict lets a message of the sheet go: `view` held, and (a path that admits one kind) the kind it admits. */
