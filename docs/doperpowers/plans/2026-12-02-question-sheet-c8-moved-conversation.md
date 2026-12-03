@@ -27,7 +27,8 @@ How to see each of these is Concrete Steps. What closes the child is its accepta
 - [x] (2026-12-02) M2b — sminos: a send to a subagent is delivered on landing evidence (N29). doperpowers#714, merged by the dispatcher at `c286d93c3` (sminos 1.76.0; the set unchanged at version 3: "sent to agent A" is the existing recipient with `taken: false`, written by a new step event `sent`). Review at high, two fix rounds (a prepared send told from an accepted one across a reload, each key held to its own offset, a cut kept per key and per agent across a reload, only coordinator-send rows as evidence). The live `move` case at its head passed H1 to H3 and H8's first half: the cut answer reached Y's main conversation, the record read delivered only once it held it. Spend US$0.0351 over its runs.
 - [x] (2026-12-02) M2c — sminos: an agent's end judged after `END_READ_MS` on every path (N29's addendum). doperpowers#715, merged by the dispatcher at `e6b0c1d6f` (sminos 1.76.1; the set unchanged at version 3). An agent ends only when the list shows it not running twice at least the grace apart, the deciding search after the second read; each grace carries its own token, and the graces passed are taken before the list read, so an older timer or an earlier read never ends a newer grace. The unmoved-session test failed on `c286d93c3`; the review at high converged in two rounds. The live `move` case passed at its first head (US$0.0114; C8 at US$0.1012).
 - [x] (2026-12-02) M4 — MAWS: the endpoint judges the keeper; the count, the push and the phone's cards follow the record. Head `e52ae18f1`. Class 1a green there; `e2e:remote` green at that head, and `e2e:lane-a` and `e2e:daemon-idle-enrolled` green at round 2's head (the idle measure valid at load 4.0: +4528 KiB against 8192). The task review took three rounds and the controller read the last fix. What the rounds settled, beyond §T7: body bytes and their provenance come from one verified read; an act's outcome is judged on the record as the disk holds it at the hand-over, and a record that cannot be verified then is answered `unavailable`, never judged on the inventory or older door evidence; every `done` and `query` result passes `outcomeAsSeen`, so it names no keeper the caller cannot see, and a caller who lost standing is still told `unknown` (C6.1's A8/N22); recovery under a derived op id uses the entry only when member, device, fingerprint, target and name all match; queued cards, feed messages and snapshots are checked against the disk at the take, a snapshot the disk moved past is worked out again (or the feed ends `behind`), and an unreadable record is withheld until the feed's own retry; a failed first card read keeps the subscription; the count holds a sheet at its listing while its keeper places nowhere yet, for `KEEPER_GRACE_MS` (60 s, the watch's poll) at most, and a waiting set read empty is told at once; pushes in flight count only once their frame is confirmed. A keeper sminos restates after the grace is placed under it with no second push (accepted). Recorded and not fixed: the file stamp compares size and mtime only, so a same-size write with an unchanged mtime is unseen.
-- [ ] M5 — The rig's scenarios and the live run on the second Mac, the acceptance as written, the record.
+- [x] (2026-12-03) M5 — The rig's scenarios and the live run on the second Mac, the acceptance as written, the record. The rig (on its own branch, merged at `0a657736e`): sixteen sets recorded on doperpowers `e6b0c1d6f` with no model call, `bg-move.test.mjs` 65 of 65; three review rounds took it from sets that credited clauses their setup did not exercise to the map under M5, H9 and H17 after a resume and the earlier daemon's fallback recorded rather than cited. The MAWS live run (`test/live/sheet-moved.live.test.ts`): every step for ← and for `/background` through the app's daemon, the endpoint and a paired phone, last at `32492d5b3`. The live runs found one fault in sminos, the agent's end (M2c), and none in MAWS.
+- [x] (2026-12-03) The MAWS branch review at high, in three parts (app, service and page; the endpoint; the rig), then one narrow re-review of its fixes and a medium review of the live file. Fixed: a remote body needs a verified model; another machine's moved records ranked, kept and watched by their storage key; a view lists what a fallback withdrew, and only to a phone that lists `rl2.sheet-withdrawn`; a put refused by exit 5 names its successor where the caller may see it; the phone's floor on put outcomes; a put's retry told in flight or unknown until known not to have run, for a query and a reseal alike; a summary naming an unread successor waits; the live rig's bounds asserted and its teardown safe. Recorded in `docs/tech-debt-tracker.md` (ten rows of 2026-12-03) and not fixed: rare or cosmetic, each with its reason.
 - [ ] The MAWS landing (M3, M4 and M5's rig and recordings, one pull request).
 
 ## Words this document adds
@@ -629,18 +630,41 @@ The live rig, a real model:
 
 | observation | value | beside which bound | on which heads |
 |---|---|---|---|
-| ← to the record naming Y | M2's live check: 1.66 to 2.08 s (ten runs); M5's MAWS live run: 1.83 s | `MOVE_WAIT_MS` 3,000 | doperpowers `827d3d0a4`, `165a4797d`; MAWS `af8b3fb43` on doperpowers `e6b0c1d6f` |
-| `/background` to the record naming Y | M2's live check: 1.25 to 1.70 s (ten runs); M5's MAWS live run: 1.31 s | `MOVE_WAIT_MS` 3,000 | as above |
+| ← to the record naming Y | M2's live check: 1.66 to 2.08 s (ten runs); M5's MAWS live run: 1.73 s to the first `sheet show` naming Y (1.83 s in the run before the review's fixes) | `MOVE_WAIT_MS` 3,000, asserted | doperpowers `827d3d0a4`, `165a4797d`; MAWS `32492d5b3` on doperpowers `e6b0c1d6f` |
+| `/background` to the record naming Y | M2's live check: 1.25 to 1.70 s (ten runs); M5's MAWS live run: 1.45 s to the first `sheet show` naming Y (1.31 s before the review's fixes) | `MOVE_WAIT_MS` 3,000, asserted | as above |
 | a `/fork`'s start with a record near | the rig's `sheet-fork` (one observation, in the findings) | `MOVE_WAIT_MS` 3,000 | doperpowers `e6b0c1d6f` |
 | an answer under X to its line in Y's transcript | the rig, from the command's start to the delivering row's own stamp: 447 ms (← under X), 447 ms (`/background`), 503 ms (X resumed), 461 ms (under Y), 626 to 672 ms (the line put right after) | none: reported | doperpowers `e6b0c1d6f` |
-| the phone's answer to its line in Y's transcript | M5's MAWS live run: 578 ms (←), 529 ms (`/background`) | none: reported | MAWS `af8b3fb43` |
-| the spend of every live run | US$0.1152 in all (gateway ledger): M2's live check US$0.0548; M2b's US$0.0351; M2c's US$0.0114; M5's MAWS live run US$0.0140 (two full attempts). The rig spends none: its model is a stub | US$0.25 | doperpowers `827d3d0a4` to `e6b0c1d6f`; MAWS `af8b3fb43` |
+| the phone's answer to its line in Y's transcript | M5's MAWS live run: 544 ms (←), 516 ms (`/background`) | none: reported | MAWS `32492d5b3` |
+| the spend of every live run | US$0.1228 in all (gateway ledger): M2's live check US$0.0548; M2b's US$0.0351; M2c's US$0.0114; M5's MAWS live run US$0.0216 (three full runs). The rig spends none: its model is a stub | US$0.25 | doperpowers `827d3d0a4` to `e6b0c1d6f`; MAWS `af8b3fb43`, `32492d5b3` |
 
 **The landing.** After M5's steps have passed on the head: the branch review (high), then the pull request for M3, M4 and M5's rig and recordings with `--gates all` on its head. It is merged by the dispatcher. Two orders bind a machine's swap to a build from it, beyond C6.4's. The plugin on that machine is at M2's version or later before the build is, since a build that addresses a sheet by its keeper needs a door that resolves one (§T8's row for an earlier door). And the build writes the markers, so it is the swap that lets a move be followed on a machine where MAWS serves sheets: until it, the merged sminos changes nothing there.
 
 ## Outcomes & Retrospective
 
-Pending — written at finish.
+**What shipped.** When the engine moves a conversation from session X to session Y (by ← or `/background`), its question sheet now follows it.
+- **sminos** (doperpowers#712, #714, #715; sminos 1.76.1, set at version 3): the record names its keeper and a generation. The step refuses a stale keeper. The door's exits 5 (fell back) and 6 (keeper changed) carry that to every caller. Y adopts at its start, or X's answers fall back to "not delivered" when Y cannot take them. An answer sent to a background agent counts as delivered only once the agent's own transcript holds it.
+- **MAWS** (this branch): the reader, the service and the wire resolve a record to its keeper. The app, the sheet page and the phone address a sheet by its keeper. The endpoint judges each caller's standing on the keeper, so the count, the push and the phone's cards stay one item through the move. A grant on X alone admits nothing of Y.
+- **Evidence:** sixteen recorded engine sets on the second Mac, and one live run with a real model through the daemon, the endpoint and a paired phone, for both kinds of move. Live spend was US$0.1228 of the US$0.25 cap.
+
+**Against the acceptance.** Every clause is met on the rig, on the live run or by a named staged test (M5's map), with three exceptions:
+- §T8 row 3, `/background` with an earlier sheet module in X, is not verified. Writer's entry 24 and the residue cover it.
+- Acceptance 20 is narrowed on the phone's board: a fallen-back sheet that asks nothing is not listed there (MAWS #982, writer's entry 21).
+- The accepted-answer half of H17 is proven by the staged replay of the record, not by `show` on the rig.
+
+**What went differently than planned.**
+- **The rig found two real losses the design missed.** Both were fixed in sminos before the MAWS live run.
+  - The engine's "delivered" for a send to a subagent means only "queued", and a queued message is lost at a move (N29, M2b).
+  - The engine lists an agent as stopped for a moment before it runs it again on a queued message, so an answer reached the agent and the main conversation both, in sessions that never moved too (N29's addendum, M2c).
+
+  Neither would have shown in staged tests; recording a real engine before the MAWS run paid for itself.
+- **Review rounds ran long on the endpoint.** M4 needed three task-review rounds and the branch review found nine more points. Each round's fixes opened new timing windows between the disk, the watch and the ledger. Most of the late findings were rare races; they were weighed on cost and either fixed or recorded with a reason, rather than chased to zero.
+- **Splitting M5 into the rig and the live run saved time.** The rig ran on its own branch while M4 was still in review.
+- **Recorded sets need a check that they credit only what they exercise.** Three rig review rounds were spent mostly on that. A later rig should state each clause's setup next to its assertion from the start.
+
+**For a later reader.**
+- The rulings that bound this work are in Progress and in "For the composite's writer" (entries 19 to 24 are new).
+- The recorded, not fixed, findings are the 2026-12-03 rows in `docs/tech-debt-tracker.md`.
+- Everything an engine run showed is in `spikes/protocol-probe/findings-qsheet-c8.txt`.
 
 ## For the composite's writer
 
