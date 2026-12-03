@@ -6,7 +6,7 @@ import type { RowId } from '../../model/rows';
 import { createFindController, type FindController, type FindDeps, type FindMatch } from './controller';
 import { fold } from '../../model/find';
 import { cssMarks, registerRowMarks, type MarkRegistry } from './marks';
-import { revealMatch, settleWatching } from './reveal';
+import { revealAndTell, settleWatching } from './reveal';
 import { OPEN_MOTION, prefersReducedMotion } from '../../../ui/disclosure';
 
 export { FindBar } from './FindBar';
@@ -29,7 +29,7 @@ export function mountFind(deps: Omit<FindDeps, 'clock' | 'frame' | 'reveal'>, re
     frame: nextFrame,
     reveal: async (resolve, open, stale) => {
       const list = deps.list();
-      if (list !== null) await revealMatch(resolve, { list, disclosures: { isOpen: deps.disclosures.isOpen, open }, frame: nextFrame, settle: () => settleWatching(list.scrollElement, opened), stale });
+      if (list !== null) await revealAndTell(resolve, { list, disclosures: { isOpen: deps.disclosures.isOpen, open }, frame: nextFrame, settle: () => settleWatching(list.scrollElement, opened), stale });
     },
   });
   return {

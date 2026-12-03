@@ -148,6 +148,18 @@ export async function revealMatch(resolve: () => Range | null, deps: RevealDeps)
   }
 }
 
+/** Raised on the list's scroller when a jump's reveal has finished and is still current: the match is placed, and placed
+ *  again after any fold it opened has finished opening. The measured scenes end their window here (acceptance 26: a
+ *  window ends at a completion the page acknowledges). It does not bubble. */
+export const FIND_LANDED = 'transcript-find-landed';
+
+/** `revealMatch`, then `FIND_LANDED` on the list's scroller, unless the reveal went stale (a keystroke, a step or a close
+ *  moved find on) before it finished. */
+export async function revealAndTell(resolve: () => Range | null, deps: RevealDeps): Promise<void> {
+  await revealMatch(resolve, deps);
+  if (!deps.stale()) deps.list.scrollElement?.dispatchEvent(new Event(FIND_LANDED));
+}
+
 /** Waits for `opened` (a fold's opening motion), and says whether the list was moved meanwhile by its reader (a wheel, a
  *  touch, a press, a key that pages) or by a command of its handle (a prompt jump, Jump to latest). A fold that grows
  *  and the list's own scrolling are neither. */
