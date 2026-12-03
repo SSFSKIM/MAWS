@@ -4082,17 +4082,22 @@ function releasedTextCount(options: Parameters<typeof synthesise>[0], phrase: st
 // - `ready`: the bar's phase reads `ready` with a number drawn in its count, after it read anything else since the start;
 // - `count`: the count drawn with the given total;
 // - `drawn`: the given row has drawn the given number of tables, its markdown whole;
+// - `landed`: find's jump has landed, after `ready`: the list was commanded since the start (a jump's scroll, and the
+//   reveal's, raise `transcript-list-commanded` on the scroller), and then a frame shows the current highlight's range
+//   inside the list's band (under the bar and the dock, over the list's bottom edge) with the scroll offset where the
+//   frame before left it. The jump runs in a task of its own after the count (Proof 14's fix at 2a4209168), so a window
+//   that ends at the count would leave it out: a window whose query finds a match, and so jumps, ends here instead;
 // - `now`: the read's own call.
 // A gap is read when it overlaps the window, and the gap the end falls in is read whole, closed by the ping after it. An
 // unrelated task inside the window only makes a reading higher (conservative for a budget); an end the watch never saw
-// fails the read.
-type WatchEdge = 'ready' | 'count' | 'drawn' | 'now';
-interface TaskRead { longestMs: number; samples: number; framesOver: number[]; windowMs: number; edges: Partial<Record<WatchEdge | 'start', number>> }
+// fails the read. `commanded` counts the list commands the window saw, so a scene can show that no jump fell in it.
+type WatchEdge = 'ready' | 'count' | 'drawn' | 'landed' | 'now';
+interface TaskRead { longestMs: number; samples: number; framesOver: number[]; windowMs: number; commanded: number; edges: Partial<Record<WatchEdge | 'start', number>> }
 interface WatchFor { total?: number; row?: { selector: string; tables: number } }
 
 async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void> {
   await page.evaluate(({ total, row }) => {
-    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; left: boolean; stop(): void };
+    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; left: boolean; commanded: number; stop(): void };
     const w = window as unknown as { __findWatch?: Watch };
     w.__findWatch?.stop();
     const channel = new MessageChannel();
@@ -4104,10 +4109,11 @@ async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void
     };
     const started = performance.now();
     const watch: Watch = {
-      gaps: [], last: started, edges: { start: started }, closing: {}, pending: [], left: phaseNow() !== 'ready',
+      gaps: [], last: started, edges: { start: started }, closing: {}, pending: [], left: phaseNow() !== 'ready', commanded: 0,
       stop: () => {
         running = false;
         observer.disconnect();
+        document.removeEventListener('transcript-list-commanded', commanded, true);
       },
     };
     const mark = (edge: string, at: number) => {
@@ -4138,14 +4144,53 @@ async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void
       }
     });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-phase'] });
+    // `landed`: from the first list command on, each frame reads the current match against the list's band and the offset
+    // against the frame before's; the event does not bubble, so it is heard in its capture phase
+    let lastTop: number | null = null;
+    let looking = false;
+    const landedNow = (): boolean => {
+      const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]');
+      const range = [...((CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights?.get('transcript-find-current') ?? [])][0];
+      if (scroller === null) return false;
+      const steady = lastTop === scroller.scrollTop;
+      lastTop = scroller.scrollTop;
+      if (!steady || range === undefined || watch.edges.ready === undefined) return false;
+      const rect = range.getBoundingClientRect();
+      const list = scroller.getBoundingClientRect();
+      const root = scroller.closest('.transcript');
+      const bar = root?.querySelector('[data-transcript-find]')?.getBoundingClientRect();
+      const dock = root?.querySelector('.transcript-top')?.getBoundingClientRect();
+      const top = Math.max(list.top, bar?.bottom ?? list.top, dock && dock.height > 0 ? dock.bottom : list.top);
+      return rect.height > 0 && rect.top >= top - 1 && rect.bottom <= list.top + scroller.clientHeight + 1;
+    };
+    const look = () => {
+      if (!running || watch.edges.landed !== undefined) return;
+      if (landedNow()) mark('landed', performance.now());
+      else requestAnimationFrame(look);
+    };
+    function commanded() {
+      watch.commanded += 1;
+      lastTop = null; // the frame before a command is no steady offset for it
+      // the look starts at the first command; it lands only after `ready`, so a command before the count marks nothing early
+      if (looking) return;
+      looking = true;
+      requestAnimationFrame(look);
+    }
+    document.addEventListener('transcript-list-commanded', commanded, true);
     channel.port2.postMessage(0);
     w.__findWatch = watch;
   }, { total: watchFor.total ?? null, row: watchFor.row ?? null });
 }
 
+// The watch has seen find's jump land (`landed`); polled, since the jump runs after the count. Asserted with the
+// measurement switch off too: a jump that never lands fails the scene.
+async function expectFindLanded(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __findWatch?: { edges: Record<string, number> } }).__findWatch?.edges.landed !== undefined), { message: 'find’s jump lands: the current match in the list’s band, the offset held a frame', timeout: 10_000 }).toBe(true);
+}
+
 async function stopTaskWatch(page: Page, until: WatchEdge): Promise<TaskRead> {
   return page.evaluate(async (untilEdge) => {
-    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; stop(): void };
+    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; commanded: number; stop(): void };
     const w = window as unknown as { __findWatch?: Watch };
     const watch = w.__findWatch;
     if (!watch) throw new Error('no task watch runs');
@@ -4177,14 +4222,15 @@ async function stopTaskWatch(page: Page, until: WatchEdge): Promise<TaskRead> {
       samples: unique.length,
       framesOver: unique.filter(([, length]) => length >= 16).map(([, length]) => Math.round(length * 10) / 10),
       windowMs: Math.round((untilAt - fromAt) * 10) / 10,
+      commanded: watch.commanded,
       edges: Object.fromEntries(Object.entries(watch.edges).map(([edge, at]) => [edge, Math.round((at - fromAt) * 10) / 10])),
     };
   }, until);
 }
 
-// The bar's first open with its query, the whole first pass, from before the key to the count: the key opens the bar
-// and its pass starts, the query is typed and Enter searches it at once (no 250 ms of quiet), and the window ends when
-// the phase reads ready with the count drawn
+// The bar's first open with its query, the whole first pass, from before the key to the jump: the key opens the bar and
+// its pass starts, the query is typed and Enter searches it at once (no 250 ms of quiet), and the window ends once the
+// phase reads ready with the count drawn and the jump to its first match has landed (with no match, at the count)
 async function firstPass(page: Page, query: string, total: number): Promise<TaskRead> {
   await startTaskWatch(page);
   await harnessKey(page, 'transcript.find');
@@ -4192,7 +4238,9 @@ async function firstPass(page: Page, query: string, total: number): Promise<Task
   await findFieldIn(page).fill(query);
   await findFieldIn(page).press('Enter');
   await expect.poll(() => drawnCount(page), { message: `the count reaches ${total} for “${query}”`, timeout: 60_000 }).toMatch(total === 0 ? /^0$/ : new RegExp(`^\\d+ / ${total}$`));
-  return stopTaskWatch(page, 'ready');
+  if (total === 0) return stopTaskWatch(page, 'ready');
+  await expectFindLanded(page);
+  return stopTaskWatch(page, 'landed');
 }
 
 function reportMeasured(name: string, report: Record<string, unknown>): void {
@@ -4232,11 +4280,13 @@ test('find, measured: a keystroke’s scan on 500 turns, over the words the firs
   await settle(page, 500); // the jump to the first match, done
   const total = releasedTextCount(SYNTH_500, BATCH_PHRASE);
   expect(total, 'the synthetic session holds the phrase in every twenty-fifth answer but the streamed one').toBe(19);
-  // the keystroke's window: from before the change of the query, through the field's quiet and the scan, to its count
+  // the keystroke's window: from before the change of the query, through the field's quiet and the scan, to its count and
+  // the jump to the new query's first match, which a new query makes
   await startTaskWatch(page);
   await findFieldIn(page).fill(BATCH_PHRASE);
   await expect.poll(() => drawnCount(page), { message: `the count reaches ${total}`, timeout: 30_000 }).toMatch(new RegExp(`^\\d+ / ${total}$`));
-  const scan = await stopTaskWatch(page, 'ready');
+  await expectFindLanded(page);
+  const scan = await stopTaskWatch(page, 'landed');
   await expect(findFieldIn(page)).toBeFocused();
   reportMeasured('find, keystroke scan (500 turns)', { scan, firstPass: pass, budgetMs: FRAME_BUDGET_MS, total });
   if (MEASURED) expect(scan.longestMs, 'the longest task from before the keystroke to its count').toBeLessThanOrEqual(FRAME_BUDGET_MS);
@@ -4329,12 +4379,22 @@ test('find, measured: an update while the bar is open costs at most a frame beyo
     await page.evaluate((seq) => (window as unknown as HarnessWindow).__maws_harness.seek(seq), complete.seq!);
     await settle(page, 1_000);
     const batches = (await metrics(page)).batches;
+    // every list command from here to well after the count, past the window's end: a jump would run in a task after it
+    await page.evaluate(() => {
+      const w = window as unknown as { __listCommands?: number };
+      w.__listCommands = 0;
+      document.addEventListener('transcript-list-commanded', () => void (w.__listCommands = (w.__listCommands ?? 0) + 1), true);
+    });
     await startTaskWatch(page, { total: total + 1 });
     await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.step()); // applied in the store when it returns
     let update: TaskRead;
     if (open) {
       await expect.poll(() => drawnCount(page), { message: 'the count takes the completed answer' }).toMatch(new RegExp(`^\\d+ / ${total + 1}$`));
       update = await stopTaskWatch(page, 'count');
+      // the recount keeps the current match on its words (`keepCurrent`), so find makes no jump and the window rightly
+      // ends at the count: no list command comes, in the window or in the half second after it
+      await settle(page, 500);
+      expect(await page.evaluate(() => (window as unknown as { __listCommands?: number }).__listCommands), 'no jump after the update’s count').toBe(0);
     } else update = await stopTaskWatch(page, 'now');
     expect((await metrics(page)).batches, 'the step released one batch').toBe(batches + 1);
     return { pass, update };
