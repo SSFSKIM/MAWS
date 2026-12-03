@@ -192,22 +192,13 @@ export const SUPERVISOR = {
     waiting: { line: "This version of MAWS cannot use it. Restart now stops those sessions and starts this version's supervisor; Send resumes each from its transcript.", state: true as const },
   },
   restartNow: 'Restart now',
-  // Perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "The settings row",
-  // DL-21): the idle time stops idle sessions, tabbed or not, and the background service's own exit. The field keeps its
-  // name, which an older build's Settings shares (e2e:cross-build reads both by it).
-  idle: 'Stop idle sessions after',
-  idleServer: 'Exit the background service after', // board 951's review: on a server the field sets only the service's exit (serverMinutes below)
-  idleWas: 'Exit when idle', // a search keyword
+  idle: 'Exit when idle',
   idleField: 'Minutes before the supervisor exits when idle',
   idleNever: 'never', // the empty field's placeholder
   idleUnit: 'min',
   idleNotes: {
-    minutes: { note: 'A session with nothing running is stopped after this long, whether or not its tab is open, and resumes when you type or send. The session you are looking at is not stopped. Sessions with a turn, background work, a pending request, queued messages or a stateful MCP server are never stopped. The background service exits this long after its last session.' }, // perf-under-load M14 (DL-21)
-    never: { note: 'Idle sessions are never stopped, and the background service keeps running.' },
-    // board 951's review: a server (the engine host's release role) releases a session no client has open after 24 hours
-    // (SERVER_RELEASE_MS), whatever this setting, which there sets only the background service's own exit
-    serverMinutes: { note: 'On this machine a session with nothing running and no tab open is stopped after 24 hours, and resumes when you type or send. Sessions with a turn, background work, a pending request, queued messages or a stateful MCP server are never stopped. The background service exits this long after its last session.' },
-    serverNever: { note: 'Idle sessions with no tab open are stopped after 24 hours on this machine, and the background service keeps running.' },
+    minutes: { note: 'A kept session idle that long is stopped; Send resumes it. Empty means never.' }, // the word cut (G135)
+    never: { note: 'Never · the supervisor keeps running after its last session ends, even with MAWS closed.' },
   },
   idleInvalid: `Enter whole minutes from 1 to ${MAX_IDLE_MINUTES}, or leave the field empty for never`,
   stopAll: 'Stop all',

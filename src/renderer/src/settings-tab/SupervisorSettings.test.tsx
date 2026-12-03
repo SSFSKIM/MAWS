@@ -158,7 +158,7 @@ describe('the status line, from host.status', () => {
     expect(document.activeElement).toBe(button);
     expect(toasts()).toEqual(['The supervisor was not restarted · the engine host is not available']);
     // the press is forgotten: a later status that takes the button away leaves a focus moved elsewhere alone
-    const field = within(row('Stop idle sessions after')).getByRole('textbox');
+    const field = within(row('Exit when idle')).getByRole('textbox');
     field.focus();
     event(status({ state: 'starting', supervisor: null, matches: null }));
     expect(document.activeElement).toBe(field);
@@ -173,18 +173,12 @@ describe('the status line, from host.status', () => {
   });
 });
 
-// Perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "The settings row", DL-21):
-// the row stops idle sessions, tabbed or not, and says what is never stopped
-const MINUTES_NOTE = 'A session with nothing running is stopped after this long, whether or not its tab is open, and resumes when you type or send. The session you are looking at is not stopped. Sessions with a turn, background work, a pending request, queued messages or a stateful MCP server are never stopped. The background service exits this long after its last session.';
-const NEVER_NOTE = 'Idle sessions are never stopped, and the background service keeps running.';
-
 describe('the idle time', () => {
-  const field = () => within(row('Stop idle sessions after')).getByRole('textbox', { name: 'Minutes before the supervisor exits when idle' }) as HTMLInputElement;
+  const field = () => within(row('Exit when idle')).getByRole('textbox', { name: 'Minutes before the supervisor exits when idle' }) as HTMLInputElement;
 
   it('shows the setting in minutes and writes whole minutes on Enter, and null (never) when emptied', async () => {
     await renderGroup();
-    expect(field().value).toBe('15'); // perf-under-load M14: the default, 15
-    expect(screen.getByRole('group', { name: 'Stop idle sessions after', description: MINUTES_NOTE })).toBe(row('Stop idle sessions after')); // DL-21
+    expect(field().value).toBe('10');
     fireEvent.change(field(), { target: { value: '30' } });
     fireEvent.keyDown(field(), { key: 'Enter' });
     await vi.waitFor(() => expect(b.sets).toEqual([{ supervisor: { idleExitMinutes: 30 } }]));
@@ -193,7 +187,7 @@ describe('the idle time', () => {
     fireEvent.blur(field());
     await vi.waitFor(() => expect(b.sets.at(-1)).toEqual({ supervisor: { idleExitMinutes: null } }));
     expect(field().placeholder).toBe('never');
-    expect(screen.getByRole('group', { name: 'Stop idle sessions after', description: NEVER_NOTE })).toBe(row('Stop idle sessions after'));
+    expect(screen.getByRole('group', { name: 'Exit when idle', description: 'Never · the supervisor keeps running after its last session ends, even with MAWS closed.' })).toBe(row('Exit when idle'));
   });
 
   it('refuses anything but whole minutes from 1 to 1440 with a warning, writes nothing and shows the setting again', async () => {
@@ -201,7 +195,7 @@ describe('the idle time', () => {
     for (const typed of ['0', '1441', '2.5', 'soon']) {
       fireEvent.change(field(), { target: { value: typed } });
       fireEvent.keyDown(field(), { key: 'Enter' });
-      await vi.waitFor(() => expect(field().value).toBe('15'));
+      await vi.waitFor(() => expect(field().value).toBe('10'));
     }
     expect(b.sets).toEqual([]);
     expect(toasts()).toEqual(Array(4).fill('Enter whole minutes from 1 to 1440, or leave the field empty for never'));
@@ -214,37 +208,6 @@ describe('the idle time', () => {
 // P5 O2 M7 (docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, M7 "Status"): the daemon line reads main's host.status:
 // the daemon's kind, pid and machine ref. The word cut (G133): its row is drawn while it is not connected; once it is,
 // its line is in the status's tooltip.
-// Board 951's review: on a server (the engine host's release role) idle sessions with no tab open are stopped after 24
-// hours whatever the setting (SERVER_RELEASE_MS), so the row's note says so, and the stateful row is always drawn
-describe('the idle time on a server (board 951)', () => {
-  const SERVER_MINUTES = 'On this machine a session with nothing running and no tab open is stopped after 24 hours, and resumes when you type or send. Sessions with a turn, background work, a pending request, queued messages or a stateful MCP server are never stopped. The background service exits this long after its last session.';
-  const SERVER_NEVER = 'Idle sessions with no tab open are stopped after 24 hours on this machine, and the background service keeps running.';
-  const onA = (role: 'laptop' | 'server') => status({ supervisor: supervisor({ release: { role, idleMs: role === 'server' ? 86_400_000 : 900_000 } }) });
-  const withIdle = (idleExitMinutes: number | null, budget = true): Settings => ({ ...SETTINGS_DEFAULTS_V21, supervisor: { ...SETTINGS_DEFAULTS_V21.supervisor, idleExitMinutes }, engine: { ...SETTINGS_DEFAULTS_V21.engine, memoryBudget: { enabled: budget } } });
-
-  it.each([
-    [15, SERVER_MINUTES],
-    [null, SERVER_NEVER],
-  ])('with the idle time %s, the note says what a server stops', async (minutes, note) => {
-    await renderGroup(onA('server'), withIdle(minutes));
-    expect(screen.getByRole('group', { name: 'Exit the background service after', description: note })).toBe(row('Exit the background service after')); // what it sets there
-    expect(screen.queryByRole('group', { name: 'Stop idle sessions after' })).toBeNull();
-  });
-
-  it('keeps the laptop’s note on a laptop', async () => {
-    await renderGroup(onA('laptop'), withIdle(null));
-    expect(screen.getByRole('group', { name: 'Stop idle sessions after', description: NEVER_NOTE })).toBe(row('Stop idle sessions after'));
-  });
-
-  it.each([
-    ['server', 1],
-    ['laptop', 0],
-  ] as const)('on a %s with the budget off and the idle time never, draws %s stateful row', async (role, count) => {
-    await renderGroup(onA(role), withIdle(null, false), true);
-    expect(screen.queryAllByRole('group', { name: 'Stateful MCP servers' })).toHaveLength(count);
-  });
-});
-
 describe('the machine daemon', () => {
   const daemonLine = () => row('Machine daemon').querySelector('[data-daemon-line]')!;
   const described = (words: string) => within(row('Status')).getByRole('status', { description: (d) => d.includes(`Machine daemon · ${words}`) });
@@ -371,7 +334,7 @@ describe('inside Settings › Supervisor', () => {
     expect(screen.getAllByRole('heading').map((h) => h.getAttribute('aria-label'))).toEqual(['Supervisor']);
     expect(group.compareDocumentPosition(row('Release idle sessions over a memory limit')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // P5 O15 M2: its rows, in order; no shape switch and no quit default
-    expect(within(group).getAllByRole('group').map((g) => g.firstElementChild?.textContent)).toEqual(['Status', 'Stop idle sessions after', 'Stop all']); // each row's label; the daemon connected
+    expect(within(group).getAllByRole('group').map((g) => g.firstElementChild?.textContent)).toEqual(['Status', 'Exit when idle', 'Stop all']); // each row's label; the daemon connected
     expect(row('Stop all').firstElementChild!.className).toBe('sr-only'); // its button alone, the label its name (G136)
     expect(within(group).queryByRole('switch')).toBeNull();
     expect(within(group).queryByRole('radiogroup')).toBeNull();

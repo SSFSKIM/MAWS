@@ -38,8 +38,6 @@
 //       fake observer on the engine host's gate.sock, the release's `arm` arrives, the scene answers `armed` and the
 //       session is released; a `turn` after the arm is answered `proceed` and the session stays live another period;
 //       an observer gone silent holds its session past two periods.
-//   (n) perf-under-load M14: with the app open, the session on screen stays live; idle in a background tab it is
-//       released and marked, the first keystroke in its composer starts it and Send's reply arrives in its tab.
 // The evidence (`relaunch.txt`, `crash.txt`, `idle.txt`, the screenshots in both themes) is written from what the cases
 // observe, under MAWS_E10_SHOTS=1 only (E11 W-E: a gate run leaves the committed evidence alone; the both-themes token
 // scans run either way). Run by `pnpm e2e:supervisor-daemon` (MAWS_SUPERVISOR_E2E=1), part of `pnpm verify`.
@@ -87,7 +85,6 @@ import { documents, seamReady } from './support/documents'; // P3-A M5
 import { REPO_ROOT, type MawsLaunch } from './support/launch';
 import { isAlive, ps } from './support/processes';
 import { sidebarRow } from './support/sidebar';
-import { newChatTab } from './support/prestart'; // perf-under-load M14
 import { FakeObserver } from '../src/engine-host/holder/fake-observer'; // O16 M5
 // the case's scratch profile, its supervisors and the kept session's fixtures (moved there for e2e/cross-build.spec.ts)
 import { adoptedOf, attentionOf, eventsOf, firstPrompt, isRequestRow, isTailItemRow, keptQuitLine, pendingPermissions, PERMISSION, PROMPT, startTurn, statusOf, suffix, TAIL_ITEM, TAIL_TOOL_USE, tailFixture, untilRequested, withScratch, type JournalRow, type Run, type Scratch } from './support/supervisor-scratch';
@@ -1369,8 +1366,7 @@ test('(o) P5 O16 M3: mawsd restart --engine-host mid-turn: the turn completes, t
 });
 
 // Acceptance 3 (P5 §2's release rule, M2): with the app open the engine host releases an idle session no client holds
-// interest in, and only that one. A session in a tab is held by main's interest (perf-under-load M14: on screen in the
-// focused window, attention holds it; case (n) has one in a background tab released); one marked Keep running by its mark;
+// interest in, and only that one. A session in a tab is held by main's interest; one marked Keep running by its mark;
 // one whose `<cwd>/.claude/scheduled_tasks.json` lists a durable job its lineage created (P5 Decision Logs 46 and 47;
 // the probe's recordings, replayed, with the file their `durable_file` row recorded) by that job, freshly launched and
 // resumed. The untabbed control shows the release ran in the window the others were watched through.
@@ -1490,84 +1486,6 @@ test('(m) P5 O2 M7: with the app open, an idle session with no tab is released; 
     } finally {
       for (const observer of observers) if (!observer.isClosed) await observer.close();
     }
-    expect(run.maws.consoleErrors()).toEqual([]);
-  });
-});
-
-// turnsJournal's journal with bash-context-echoed's assistant message (seq 26) before each turn's result, re-addressed to
-// the journal's session and turn: a reply the transcript draws.
-function withReply(path: string): string {
-  type Row = { seq: number; direction: 'in' | 'out' | 'meta'; at: string; frame: Record<string, unknown> };
-  const rowsOf = (file: string) => readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as Row);
-  const rows = rowsOf(path);
-  const assistant = rowsOf(join(REPO_ROOT, 'spikes/protocol-probe/fixtures/pass2/bash-context-echoed.jsonl')).find((row) => row.seq === 26)!.frame;
-  const out: Row[] = [];
-  for (const row of rows) {
-    if (row.frame.type === 'result') {
-      const { session_id, user_message_uuid, user_message_uuids } = row.frame;
-      out.push({ ...row, frame: { ...assistant, session_id, user_message_uuid, user_message_uuids, uuid: `60000000-0000-4000-8000-${String(out.length).padStart(12, '0')}` } });
-    }
-    out.push(row);
-  }
-  writeFileSync(path, out.map((row, k) => JSON.stringify({ ...row, seq: rows[0]!.seq + k })).join('\n') + '\n');
-  return path;
-}
-
-// perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, Acceptance 1): with the app
-// open on a laptop, interest no longer holds a session; attention does. The session on screen in the focused window
-// (Playwright emulates the page's focus) stays live however long it is idle; once a New chat takes the front its tab is
-// a background tab, and it is released after its idle time and the attention's grace (shortened here), its engine
-// gone, and shows the mark; back in front, the first keystroke in its composer starts it before Send, and Send's reply
-// shows in its tab. The journal's turn answers with bash-context-echoed's assistant text (seq 26), which each launch
-// replays, so the resumed launch's reply is the transcript's second.
-test('(n) perf-under-load M14: the session on screen stays live; idle in a background tab it is released and marked; the first keystroke starts it and Send answers', async () => {
-  const IDLE_MS = 5_000;
-  const exits = (s: Scratch, id: string) => s.journal(id).filter((r) => r.direction === 'meta' && r.frame.event === 'exit');
-  await withScratch('attention', async (s) => {
-    s.useStub();
-    const run = await s.launch({ MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS), MAWS_E2E_ATTENTION_GRACE_MS: '1000' });
-    const { page } = run;
-    await s.ready(page);
-    const REPLY = 'MAWS_BASH_8823';
-    const fixture = withReply(turnsJournal(s.root, 'attention', 1));
-    const id = await s.record(page);
-    await showSession(page, id);
-    await s.launchSession(page, id, fixture, { cwd: s.repo });
-    value(await invoke(page, 'session.send', { appSessionId: id, content: 'turn 1' }));
-    await expect.poll(async () => (await eventsOf(page, id)).some((e) => e.kind === 'turn.ended'), { timeout: 30_000, message: 'its turn ends' }).toBe(true);
-
-    // attended: on screen in the focused window, past twice its idle time
-    await new Promise((r) => setTimeout(r, 2 * IDLE_MS + 2_000));
-    expect(exits(s, id), 'the session on screen is not released').toEqual([]);
-    expect((await statusOf(page, id)).process).toBe('ready');
-    const transcript = page.locator('[data-region="main"]');
-    await expect(transcript.getByText(REPLY, { exact: true }), 'the reply shows in its tab').toHaveCount(1);
-    const { pid } = await statusOf(page, id);
-    expect(pid, 'a live engine has a pid').not.toBeNull();
-
-    // a New chat in front: the session's tab is in the strip, not on screen, and it is released as idle
-    await newChatTab(page, s.repo);
-    await expect.poll(() => exits(s, id).at(-1)?.frame.reason, { timeout: IDLE_MS + 20_000, message: 'the session in a background tab is released as idle' }).toBe('idle');
-    const row = await rowOf(page, id);
-    await expect(row.locator('[data-released-mark]')).toHaveAttribute('title', /while idle/);
-    await expect.poll(() => isAlive(pid!), { timeout: 10_000, message: 'the released engine is gone' }).toBe(false);
-    const { launchId } = await statusOf(page, id);
-
-    // its tab in front again: the first keystroke starts it, before anything is sent
-    await showSession(page, id);
-    const message = transcript.getByRole('textbox', { name: 'Message' });
-    await message.click();
-    await page.keyboard.type('t');
-    await expect.poll(async () => { const st = await statusOf(page, id); return st.launchId !== launchId && st.process !== 'exited'; }, { timeout: 30_000, message: 'the first keystroke starts the session' }).toBe(true);
-    await expect.poll(async () => (await statusOf(page, id)).process, { timeout: 30_000, message: 'the resumed session is ready' }).toBe('ready');
-    const resumed = (await statusOf(page, id)).launchId;
-    const ofResumed = async () => (await eventsOf(page, id)).filter((e) => e.id.startsWith(`${id}:${resumed}:`)); // ids embed the launch (normalizer.ts)
-    expect((await ofResumed()).some((e) => e.kind === 'user.message'), 'nothing is sent by the keystroke').toBe(false);
-    await page.keyboard.type('urn 1');
-    await page.keyboard.press('Enter');
-    await expect.poll(async () => (await ofResumed()).some((e) => e.kind === 'turn.ended'), { timeout: 30_000, message: 'Send’s reply arrives' }).toBe(true);
-    await expect(transcript.getByText(REPLY, { exact: true }), 'the resumed reply shows in the same tab').toHaveCount(2);
-    expect(exits(s, id).filter((r) => r.frame.reason === 'idle'), 'released once').toHaveLength(1);
     expect(run.maws.consoleErrors()).toEqual([]);
   });
 });

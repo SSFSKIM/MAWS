@@ -81,7 +81,7 @@ describe('Search settings: the field and its results', () => {
     expect(field().hasAttribute('data-escape-clears')).toBe(true);
     expect(index().contains(field())).toBe(true);
     await userEvent.type(field(), 'mcp');
-    expect(optionTexts()).toEqual(['MCP servers · Sessions', 'Stop idle sessions after · Supervisor', 'Stateful MCP servers · Supervisor', 'Customize · Plugins, skills and connectors']); // perf-under-load M14: the idle row's note names stateful MCP servers
+    expect(optionTexts()).toEqual(['MCP servers · Sessions', 'Stateful MCP servers · Supervisor', 'Customize · Plugins, skills and connectors']);
     const list = within(index()).getByRole('listbox');
     expect(list.closest('[data-settings-index]')).not.toBeNull(); // in the index's list, which scrolls by itself
     expect(within(index()).queryByRole('button', { name: 'Appearance' })).toBeNull();
@@ -131,13 +131,12 @@ describe('Search settings: the field and its results', () => {
     expect(field().getAttribute('aria-activedescendant')).toBe(options()[0]!.id);
     press('ArrowDown');
     press('ArrowDown');
-    press('ArrowDown');
-    expect(selected()).toBe(3); // perf-under-load M14: four results
-    press('ArrowDown'); // the last stays chosen
-    expect(selected()).toBe(3);
-    press('ArrowUp');
     expect(selected()).toBe(2);
-    expect(field().getAttribute('aria-activedescendant')).toBe(options()[2]!.id);
+    press('ArrowDown'); // the last stays chosen
+    expect(selected()).toBe(2);
+    press('ArrowUp');
+    expect(selected()).toBe(1);
+    expect(field().getAttribute('aria-activedescendant')).toBe(options()[1]!.id);
     expect(document.activeElement).toBe(field());
     type('mcp servers'); // a new query preselects its first result again
     expect(selected()).toBe(0);
@@ -269,8 +268,8 @@ describe('Search settings: choosing a result', () => {
     expect(document.activeElement).toBe(row('Status'));
   });
 
-  it('lands on the row that reveals a row not drawn: the memory budget and the idle release off, "stateful" chooses the budget’s switch', () => {
-    renderView({ ...SETTINGS_DEFAULTS_V21, engine: { ...SETTINGS_DEFAULTS_V21.engine, memoryBudget: { enabled: false } }, supervisor: { ...SETTINGS_DEFAULTS_V21.supervisor, idleExitMinutes: null } }); // perf-under-load M14: either one draws the stateful row
+  it('lands on the row that reveals a row not drawn: the memory budget off, "stateful" chooses its switch', () => {
+    renderView({ ...SETTINGS_DEFAULTS_V21, engine: { ...SETTINGS_DEFAULTS_V21.engine, memoryBudget: { enabled: false } } });
     type('stateful');
     expect(optionTexts()).toEqual(['Release idle sessions over a memory limit · Supervisor']);
     press('Enter');

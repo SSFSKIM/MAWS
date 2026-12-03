@@ -57,12 +57,6 @@ Settings (`src/shared/settings/defaults.ts`, `migrateSettings`): version 8 today
 
 A child that needs no setting releases its number back here in its hand-back; the architect renumbers before the next dispatch so migrations stay contiguous.
 
-Machine settings (`machine-settings.json`, P5 O3-A's split): version 1, which stays (its `version` literal is on the wire, so a v2 is a wire major: P5 O7 M9, "The default, without a v2"). A change to a stored value takes the next entry of `MACHINE_SETTINGS_MIGRATIONS` (`src/shared/settings/defaults.ts`) instead, run at open by the spine, which then records it applied in `machine-migrations.json` beside the file, so a value written later, an older build's during a rollback included, is never migrated (`src/services/settings/machine.ts`).
-
-| Migration | Owner | What it does | State |
-|---|---|---|---|
-| 1 | perf-under-load M14 (board ticket 951; `docs/doperpowers/specs/2026-12-02-perf-under-load-design.md`, DL-17) | `supervisor.idleExitMinutes` 10, the old default, becomes 15, the new one; any other value, null included, is kept | taken 2026-12-02 on `ux-wave/perf-under-load` |
-
 Index (`src/main/index/migrations.ts`, `PRAGMA user_version`): versions 1 to 3 before P1.
 
 | Version | Owner | What it adds | State |

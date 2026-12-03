@@ -2,9 +2,7 @@
 // version 4" and "Surfaces of the budget"; charter §4.4 as amended by D1): the budget in GB with one decimal (stored in MiB; empty is the default, 25%
 // of physical memory), and the MCP servers whose state dies with their process, by name as system/init reports them.
 // Each writes its one field through `settings.set`; main pushes the policy to the engine host. W7: a switch above them
-// (settings version 7, on by default); off, the limit hides and no session is released for memory. Perf-under-load M14
-// (DL-21): the stateful servers hide only while the idle time is never too, since it releases sessions as well
-// (SupervisorSection.tsx); no server is named by default.
+// (settings version 7, on by default); off, the two rows hide and no session is released for memory.
 import { useId, useState, type KeyboardEvent } from 'react';
 import type { Settings } from '@shared/ipc/schema';
 import { useBudget } from '../budget/store';

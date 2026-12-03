@@ -37,7 +37,7 @@
 //   of what the quiet entry asks at the moment of collecting, and a hold or a request beginning or ending is activity.
 // (The pty host's park is a check, not a clock: the daemon asks `pty.list` at the app's departure and at each `pty.exit`.)
 
-export const DEFAULT_IDLE_EXIT_MS = 15 * 60_000; // perf-under-load M14: the setting's default, 15 minutes
+export const DEFAULT_IDLE_EXIT_MS = 10 * 60_000;
 
 export interface ClockActions {
   armEnginePark(why: 'idle' | 'discovery'): boolean; // `exit {when: 'idle'}` to the served engine host: the clock's, or parkNow's; false when not sent

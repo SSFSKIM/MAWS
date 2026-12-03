@@ -31,7 +31,7 @@ const ids = (query: string, shown = page()) => search(query, shown).map((r) => r
 
 describe('Search settings', () => {
   it('lists the rows of A7’s four queries, each the row’s name with its section under it; "mcp" also finds the Customize link', () => {
-    expect(read('mcp')).toEqual(['MCP servers · Sessions', 'Stop idle sessions after · Supervisor', 'Stateful MCP servers · Supervisor', 'Customize · Plugins, skills and connectors']); // perf-under-load M14: the idle row's note names stateful MCP servers (DL-21)
+    expect(read('mcp')).toEqual(['MCP servers · Sessions', 'Stateful MCP servers · Supervisor', 'Customize · Plugins, skills and connectors']);
     expect(read('hook')).toEqual(['Hooks in sessions · Sessions']);
     expect(read('theme')).toEqual(['Theme · Appearance']);
     expect(read('shortcut')).toEqual(['Key bindings · Keyboard', 'Shortcut · Voice']);
@@ -57,7 +57,7 @@ describe('Search settings', () => {
   it('requires every word of the query and ignores case', () => {
     expect(ids('MEMORY Budget')).toEqual(['supervisor.memoryBudget']); // its label until the word cut, now a keyword
     expect(ids('memory zebra')).toEqual([]);
-    expect(ids('mcp stateful')).toEqual(['supervisor.idleExit', 'supervisor.stateful']); // perf-under-load M14: the idle row's note names them (DL-21)
+    expect(ids('mcp stateful')).toEqual(['supervisor.stateful']);
     expect(search('')).toEqual([]);
     expect(search('   ')).toEqual([]);
   });
@@ -110,7 +110,7 @@ describe('Search settings', () => {
   });
 
   it('finds a row that is not drawn as the row that reveals it, by its label and keywords only', () => {
-    const off = page({ 'supervisor.memoryBudget': 'off', 'supervisor.idleExit': 'never' }, ['supervisor.limit', 'supervisor.stateful']); // perf-under-load M14: the stateful row hides only with the idle release off too
+    const off = page({ 'supervisor.memoryBudget': 'off' }, ['supervisor.limit', 'supervisor.stateful']);
     expect(search('stateful', off)).toEqual([{ id: 'supervisor.memoryBudget', name: 'Release idle sessions over a memory limit', under: 'Supervisor', target: 'supervisor.memoryBudget', via: 'supervisor.stateful' }]);
     expect(ids('memory limit', off)).toEqual(['supervisor.memoryBudget']);
     expect(ids('released', off)).toEqual([]); // the hidden Limit's own note is not on the page

@@ -7,8 +7,7 @@ import { join } from 'node:path';
 
 // P5 O7 M9: `route`, the machine's default route (machine-route.json), beside the machine file and written with it
 // Board ticket 421: `sessionDefaults`, the machine's per-machine session defaults (the set of MAWS's tools), beside it too
-// Perf-under-load M14: `migrations`, which of the machine file's migrations no longer run on it (machine-migrations.json)
-export const SETTINGS_FILES = { client: 'settings.json', machine: 'machine-settings.json', route: 'machine-route.json', sessionDefaults: 'machine-session-defaults.json', migrations: 'machine-migrations.json' } as const;
+export const SETTINGS_FILES = { client: 'settings.json', machine: 'machine-settings.json', route: 'machine-route.json', sessionDefaults: 'machine-session-defaults.json' } as const;
 export interface SettingsPaths {
   client: string;
   machine: string;

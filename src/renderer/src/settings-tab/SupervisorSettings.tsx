@@ -155,13 +155,8 @@ function DaemonLine({ status }: { status: HostStatus | null }) {
   );
 }
 
-// Board 951's review: whether this machine is a server, whose idle release is 24 hours whatever the idle time (the engine
-// host's release role, else the daemon's; a laptop until either is known)
-export const onServer = (status: HostStatus | null): boolean => (status?.supervisor?.release?.role ?? status?.daemon?.role) === 'server';
-
 function IdleExit({ settings }: { settings: Settings }) {
   const saved = settings.supervisor.idleExitMinutes;
-  const server = useHosts((s) => onServer(s.supervisor));
   const [, field] = useCommittedDraft(saved === null ? null : String(saved), async (next) => {
     if (next === null) return writeSettings({ supervisor: { idleExitMinutes: null } });
     const minutes = idleMinutesOf(next);
@@ -172,7 +167,7 @@ function IdleExit({ settings }: { settings: Settings }) {
     return writeSettings({ supervisor: { idleExitMinutes: minutes } });
   });
   return (
-    <Setting row="supervisor.idleExit" label={server ? SUPERVISOR.idleServer : undefined} state={server ? (saved === null ? 'serverNever' : 'serverMinutes') : saved === null ? 'never' : 'minutes'} values={{ minutes: saved === null ? null : String(saved) }}>
+    <Setting row="supervisor.idleExit" state={saved === null ? 'never' : 'minutes'} values={{ minutes: saved === null ? null : String(saved) }}>
       <input aria-label={SUPERVISOR.idleField} inputMode="numeric" placeholder={SUPERVISOR.idleNever} {...field} className={`${INPUT} max-w-[90px] tabular-nums`} />
       <span className="text-ui-sm text-fg-muted">{SUPERVISOR.idleUnit}</span>
     </Setting>

@@ -355,7 +355,7 @@ describe('the validity checks', () => {
     expect(promptAskCheck([{ id: 's1', counts: [counts()], liveSeconds: null }])).toMatchObject({ ok: false, detail: 's1 has no recorded start' });
   });
   test('prompt asks: a process ended with an ask in flight leaves that one unanswered, and only that one', () => {
-    // the idle release ends a session 15 minutes after its last turn, which lands within the host's 4 s answer of its 30th
+    // the idle release ends a session with no tab after its idle time, which can land within the host's 4 s answer of an
     // ask (30 s apart): the release, not a missed answer, leaves it open; a live process answers every ask
     const ended = (asked: number, answered: number) => counts({ prompts: { asked, answered }, exited: true });
     expect(promptAskCheck([{ id: 's1', counts: [ended(30, 29)], liveSeconds: 905 }]).ok).toBe(true);

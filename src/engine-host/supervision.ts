@@ -12,9 +12,6 @@
 //   (`host.interest`), with a keep mark, and strict; in every mode, client connected or not (RELEASE_WHILE_CONNECTED).
 //   Its idle time is the machine role's (role.ts): a laptop's is the idle exit's, a server's 24 hours. Under an armed
 //   exit-when-idle interest is ignored, so an old supervisor still serving empties unless the owner kept a session.
-//   perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3): on a laptop the
-//   interest that holds a row is what a client attends (`byAttention`), whatever tabs it holds open; a server's is
-//   unchanged. The idle exit's time is the idle release's (main's `supervisor.idleExitMinutes`).
 // - `host.stopAll`: engine.shutdown's body, answered, then the exit (a host that ran it can never launch again).
 // - Quiet (P5 Decision Log 124's idle collection, @shared/host/idle-collect.ts): once the host serves and its startup
 //   gate has settled, no client holds interest in any session, no launch is preparing its row, every live row is idle by
@@ -46,13 +43,12 @@ import type { ProcessTable } from './process-table';
 import type { MachineRole } from './role';
 import type { EngineSession } from './session';
 
-export const DEFAULT_IDLE_EXIT_MS = 15 * 60_000; // until main's first host.configure (perf-under-load M14: the setting's default, 15)
+export const DEFAULT_IDLE_EXIT_MS = 10 * 60_000; // until main's first host.configure
 export const SERVER_RELEASE_MS = 24 * 60 * 60_000; // P5 O2 M2: a server's idle release, by wall clock
 
 // P5 O2 M2 (P5 §2, Decision Logs 29 and 44): the idle release runs while a client is connected too, so a session with
-// no tab is released after the idle time while MAWS is open. The owner's ruling of 2026-12-02 (charter §19; the
-// perf-under-load spec's DL-8) keeps it and extends it to sessions in tabs, so E10's rule (released only once no client
-// is connected, or under an armed exit-when-idle) is no longer an open question.
+// no tab is released after the idle time while MAWS is open. The owner's answer on keeping E10's rule (released only
+// once no client is connected, or under an armed exit-when-idle) is open; that reversal is this one constant, `false`.
 export const RELEASE_WHILE_CONNECTED = true;
 
 export type SupervisorExit = 'idle' | 'stopAll' | 'exitWhenIdle' | 'exit' /* a client's `exit now` */ | 'handover' /* P5 O16 M3b: the drain settled */;
@@ -101,7 +97,7 @@ export class Supervision {
   private idleSince: number | null = null; // when the idle exit's conditions last came true
   private idleDue: number | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
-  private release: { idleMs: number | null; active: boolean; ignoreInterest: boolean; byAttention: boolean } | null = null; // the idle release's policy as last set
+  private release: { idleMs: number | null; active: boolean; ignoreInterest: boolean } | null = null; // the idle release's policy as last set
   private published = '';
   private orphansKilled = 0; // the engines of a dead predecessor the start-up sweep stopped (Task 2.5)
   private adoptionsFailed = 0; // P5 O16 M3: the session hosts the start found live and did not adopt
@@ -148,9 +144,8 @@ export class Supervision {
     });
     // P5 O2 M2: the asking connection's full set (main-only; `mawsd` will send the union of its clients'); it ends with
     // the connection, ready or not (the connection's own ClientRef, which the runtime ends at a detach or a new serve)
-    // perf-under-load M14: with what it shows and attends, where it says (Interfaces §G)
-    on('host.interest', async ({ sessions, shown, attended }, { client: holder }) => {
-      this.deps.table.setInterest(holder, sessions as AppSessionId[], { ...(shown && { shown: shown as AppSessionId[] }), ...(attended && { attended: attended as AppSessionId[] }) });
+    on('host.interest', async ({ sessions }, { client: holder }) => {
+      this.deps.table.setInterest(holder, sessions as AppSessionId[]);
     });
     // P5 O16 M3b: the drain armed (idempotent), answered `detaching` once it has settled within `graceMs`, else
     // `deferred` with the calls still in flight; the exit follows the answer, now or once the drain settles
@@ -315,7 +310,7 @@ export class Supervision {
     const active = RELEASE_WHILE_CONNECTED || (this.deps.mode === 'detached' && (!this.connected || this.exitWhenIdle));
     const idleMs = this.releaseIdleMs();
     if (this.release === null || this.release.idleMs !== idleMs || this.release.active !== active || this.release.ignoreInterest !== this.exitWhenIdle) {
-      this.release = { idleMs, active, ignoreInterest: this.exitWhenIdle, byAttention: this.deps.role === 'laptop' }; // M14: a laptop's
+      this.release = { idleMs, active, ignoreInterest: this.exitWhenIdle };
       this.deps.table.setIdleRelease(this.release);
     }
     if (this.exit !== null && this.leaving === null) {

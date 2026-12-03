@@ -120,7 +120,6 @@ function fakeMain(initial: SettingsState['settings']['theme'], { onAnnounce }: {
       case 'layout.setEnabledActions':
       case 'session.setVisible':
       case 'attention.viewing':
-      case 'attention.onScreen': // perf-under-load M14
         return undefined;
       // C5 end
       // C7 start: the status line's shared ClaudeUsage read (none installed here); its dismissed banners come through

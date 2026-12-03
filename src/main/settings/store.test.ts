@@ -180,14 +180,14 @@ describe('settings persistence regressions', () => {
 });
 
 describe('settings store', () => {
-  it('defaults to light when there is no file yet, silently, writing only the defaults of the two files and the machine file’s migrations', () => {
+  it('defaults to light when there is no file yet, silently, writing only the defaults of the two files', () => {
     const warn = vi.spyOn(console, 'warn');
     expect(DEFAULT_SETTINGS).toEqual(v3('light'));
     expect(open().settings).toEqual(DEFAULT_SETTINGS);
     expect(warn).not.toHaveBeenCalled();
   // P5 O3-A: both files with their defaults: the machine file, so a profile any split build started has one; the client
   // file at 21, the version fence a build before the split refuses to write over
-    expect(readdirSync(dir).sort()).toEqual(['machine-migrations.json', 'machine-settings.json', 'settings.json']); // perf-under-load M14: the machine file's migrations recorded
+    expect(readdirSync(dir).sort()).toEqual(['machine-settings.json', 'settings.json']);
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(clientSettingsDefaults());
     expect(JSON.parse(readFileSync(machineFile, 'utf8'))).toEqual(machineSettingsDefaults());
   });
@@ -220,13 +220,13 @@ describe('settings store', () => {
     expect(warn).toHaveBeenCalledOnce();
   });
 
-  it('persists an update as compact JSON through a temporary file, leaving only the two settings files and the machine file’s migrations', async () => {
+  it('persists an update as compact JSON through a temporary file, leaving only the two settings files', async () => {
     const store = open();
     expect(await store.update({ theme: 'dark', gateway: { relayUnreachable: 'wait' } })).toEqual({ ...v3('dark'), gateway: { ...v3('dark').gateway, relayUnreachable: 'wait' } });
     expect(store.settings).toEqual({ ...v3('dark'), gateway: { ...v3('dark').gateway, relayUnreachable: 'wait' } });
     for (const persisted of [readFileSync(file, 'utf8'), readFileSync(machineFile, 'utf8')]) expect(persisted, 'compact JSON without whitespace or a trailing newline').toBe(JSON.stringify(JSON.parse(persisted)));
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...clientSettingsDefaults(), theme: 'dark' });
-    expect(readdirSync(dir).sort()).toEqual(['machine-migrations.json', 'machine-settings.json', 'settings.json']); // perf-under-load M14: the machine file's migrations recorded
+    expect(readdirSync(dir).sort()).toEqual(['machine-settings.json', 'settings.json']);
     expect(open().settings).toEqual({ ...v3('dark'), gateway: { ...v3('dark').gateway, relayUnreachable: 'wait' } });
   });
 
@@ -366,7 +366,7 @@ describe('settings migrate v1 and v2 to v3', () => {
     writeFileSync(file, JSON.stringify(v9));
     const migrated = { ...v3('dark'), voice: { locale: 'en-GB' }, usage: { nearLimitPercent: 80 } };
     expect(open().settings).toEqual(migrated);
-    expect(migrated.supervisor).toEqual({ idleExitMinutes: 15, keepRunningDefault: true, shape: 'daemon' }); // P5 O2 M7: then to 20; perf-under-load M14: the default, 15
+    expect(migrated.supervisor).toEqual({ idleExitMinutes: 10, keepRunningDefault: true, shape: 'daemon' }); // P5 O2 M7: then to 20
     expect(onDisk()).toEqual(migrated);
     expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\(version 9\) into machine-settings\.json \(version 1\) and the client file \(version 21\)$/));
     log.mockClear();

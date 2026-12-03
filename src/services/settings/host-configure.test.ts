@@ -41,10 +41,10 @@ function harness(initial: HostState['state'], env: Record<string, string | undef
 }
 
 describe('the idle time main pushes', () => {
-  it('is the setting in minutes, null for never, and 15 minutes by default (the setting’s and the supervisor’s own; perf-under-load M14)', () => {
+  it('is the setting in minutes, null for never, and 10 minutes by default (the setting’s and the supervisor’s own)', () => {
     expect(idleExitMsOf(withIdle(3), {})).toBe(180_000);
     expect(idleExitMsOf(withIdle(null), {})).toBeNull();
-    expect(idleExitMsOf(SETTINGS_DEFAULTS_V21, {})).toBe(900_000);
+    expect(idleExitMsOf(SETTINGS_DEFAULTS_V21, {})).toBe(600_000);
   });
 
   it('is MAWS_E2E_SUPERVISOR_IDLE_MS under the e2e harness, in place of the setting; ignored elsewhere or when not a positive integer', () => {
@@ -76,7 +76,7 @@ describe('host.configure is pushed at every ready and on a change of the idle ti
   });
 
   it('pushes at once when the host is already ready', () => {
-    expect(harness('ready').dispatch).toHaveBeenCalledExactlyOnceWith({ idleExitMs: 900_000 });
+    expect(harness('ready').dispatch).toHaveBeenCalledExactlyOnceWith({ idleExitMs: 600_000 });
   });
 
   it('pushes on a change of the idle time while ready, not on any other change, and not while the host is away', () => {

@@ -28,15 +28,15 @@ function harness(mode: 'utility' | 'detached' = 'detached', role: MachineRole = 
   const statusListeners = new Set<() => void>();
   const deliveryListeners = new Set<() => void>(); // P5 O16 M3c fix wave 2
   const rowListeners = new Set<() => void>();
-  const releases: { idleMs: number | null; active: boolean; ignoreInterest?: boolean; byAttention?: boolean }[] = [];
-  const interest: { holder: ClientRef; sessions: readonly string[]; attention: unknown }[] = []; // P5 O2 M2; M14: attention
+  const releases: { idleMs: number | null; active: boolean; ignoreInterest?: boolean }[] = [];
+  const interest: { holder: ClientRef; sessions: readonly string[] }[] = []; // P5 O2 M2
   const table = {
     list: () => rows,
     onChange: (listener: () => void) => (statusListeners.add(listener), () => statusListeners.delete(listener)),
     onRowsChanged: (listener: () => void) => (rowListeners.add(listener), () => rowListeners.delete(listener)),
     onDeliveryChanged: (listener: () => void) => (deliveryListeners.add(listener), () => deliveryListeners.delete(listener)), // P5 O16 M3c fix wave 2
-    setIdleRelease: (policy: { idleMs: number | null; active: boolean; ignoreInterest?: boolean; byAttention?: boolean }) => void releases.push({ ...policy }),
-    setInterest: (holder: ClientRef, sessions: readonly string[], attention: unknown) => void interest.push({ holder, sessions: [...sessions], attention }), // P5 O2 M2; M14
+    setIdleRelease: (policy: { idleMs: number | null; active: boolean; ignoreInterest?: boolean }) => void releases.push({ ...policy }),
+    setInterest: (holder: ClientRef, sessions: readonly string[]) => void interest.push({ holder, sessions: [...sessions] }), // P5 O2 M2
     // P5 O16 M3b: the rows the handover froze (the harness's `draining`), frozen once
     freezeForHandover: () => {
       freezes += 1;
@@ -296,15 +296,14 @@ describe('exit-when-idle (detached)', () => {
 describe('the idle release’s policy', () => {
   it('is active from the start with no client connected, with the idle time; interest is ignored while exit-when-idle is armed', async () => {
     const h = harness();
-    expect(h.releases.at(-1)).toEqual({ idleMs: DEFAULT_IDLE_EXIT_MS, active: true, ignoreInterest: false, byAttention: true });
-    expect(DEFAULT_IDLE_EXIT_MS).toBe(15 * 60_000); // perf-under-load M14: the setting's default
+    expect(h.releases.at(-1)).toEqual({ idleMs: DEFAULT_IDLE_EXIT_MS, active: true, ignoreInterest: false });
     h.start();
     await h.call('host.configure', { idleExitMs: IDLE });
-    expect(h.releases.at(-1)).toEqual({ idleMs: IDLE, active: true, ignoreInterest: false, byAttention: true });
+    expect(h.releases.at(-1)).toEqual({ idleMs: IDLE, active: true, ignoreInterest: false });
     h.supervision.armExitWhenIdle(true);
-    expect(h.releases.at(-1)).toEqual({ idleMs: IDLE, active: true, ignoreInterest: true, byAttention: true });
+    expect(h.releases.at(-1)).toEqual({ idleMs: IDLE, active: true, ignoreInterest: true });
     h.supervision.armExitWhenIdle(false);
-    expect(h.releases.at(-1)).toEqual({ idleMs: IDLE, active: true, ignoreInterest: false, byAttention: true });
+    expect(h.releases.at(-1)).toEqual({ idleMs: IDLE, active: true, ignoreInterest: false });
     await h.call('host.configure', { idleExitMs: null });
     expect(h.releases.at(-1)).toMatchObject({ idleMs: null }); // a laptop set to never
     const count = h.releases.length;
@@ -331,8 +330,7 @@ describe('the idle release’s policy', () => {
     expect((await laptop.call('host.supervisorStatus', undefined)).release).toEqual({ role: 'laptop', idleMs: IDLE });
     const server = harness('detached', 'server');
     await server.call('host.configure', { idleExitMs: IDLE });
-    expect(server.releases.at(-1)).toMatchObject({ idleMs: SERVER_RELEASE_MS, byAttention: false }); // M14: a server's interest is unchanged
-    expect(laptop.releases.at(-1)).toMatchObject({ byAttention: true }); // M14: a laptop's holds what a client attends
+    expect(server.releases.at(-1)).toMatchObject({ idleMs: SERVER_RELEASE_MS });
     expect(SERVER_RELEASE_MS).toBe(24 * 60 * 60_000);
     expect((await server.call('host.supervisorStatus', undefined)).release).toEqual({ role: 'server', idleMs: SERVER_RELEASE_MS });
     expect((await server.call('host.supervisorStatus', undefined)).idleExitMs).toBe(IDLE); // the supervisor's own idle exit keeps the app's
@@ -343,8 +341,7 @@ describe('the idle release’s policy', () => {
     const connection = endableClientRef('3');
     await h.call('host.interest', { sessions: ['a', 'b'] }, connection);
     await h.call('host.interest', { sessions: [] }, connection);
-    await h.call('host.interest', { sessions: ['a', 'b'], shown: ['a', 'b'], attended: ['a'] }, connection); // M14
-    expect(h.interest.map(({ holder, sessions, attention }) => [holder.id, sessions, attention])).toEqual([['3', ['a', 'b'], {}], ['3', [], {}], ['3', ['a', 'b'], { shown: ['a', 'b'], attended: ['a'] }]]);
+    expect(h.interest.map(({ holder, sessions }) => [holder.id, sessions])).toEqual([['3', ['a', 'b']], ['3', []]]);
   });
 });
 

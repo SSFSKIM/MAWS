@@ -100,18 +100,12 @@ test('a release reads idle and marked, offers resume on Send; over budget with n
     await page.keyboard.type('Carry on');
     const send = main.locator('[data-submit-state]');
     await expect(send).toBeEnabled();
-    // Board 951 (perf-under-load M14, DL-18): the first keystroke asked to acquire the released session (`session.acquire`,
-    // reason send, requireEmptyMessage). The stub source answers no acquisition (it intercepts none, and its records are
-    // not the index's), so the session service refuses it as an unknown session, without registering an attempt: the
-    // keystroke shows nothing, nothing starts, and the session stays released with Send offering to start it, as before.
     await expect(send).toHaveAttribute('aria-description', 'Starts this session'); // P2-A: every eligible record, released or not
-    await expect(mark).toBeVisible();
     await openSurface(page, 'Session info');
     const info = page.locator(`[data-session-info="${await addressed(page, RELEASED)}"]`);
     await unfoldInfoGroup(info, 'Engine'); // the word cut: the Engine group starts folded
     await expect(dd(info, 'Memory budget')).toHaveText('2.6 GB of 2 GB · 3 sessions');
     await expect(dd(info, 'Process')).toHaveText(new RegExp(`^Released at ${CLOCK} to stay under 2 GB$`));
-    await expect(page.getByText(/no session record/)).toHaveCount(0); // board 951: the keystroke's refusal, long answered by now, is not shown
     await shoot(page, testInfo, 'session-info');
 
     // The host's second sample over budget with no candidate: one banner.
