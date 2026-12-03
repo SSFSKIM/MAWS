@@ -4091,9 +4091,20 @@ function releasedTextCount(options: Parameters<typeof synthesise>[0], phrase: st
 // - `now`: the read's own call.
 // A gap is read when it overlaps the window, and the gap the end falls in is read whole, closed by the ping after it. An
 // unrelated task inside the window only makes a reading higher (conservative for a budget); an end the watch never saw
-// fails the read.
+// fails the read. Every gap of a frame or more is reported in `over` with its start, in ms from the window's start, so a
+// report shows which phase a long task sat in. Given `split`, an edge inside the window, the read also gives the longest
+// task of each side of it (`phases`): `before` is read as a window ending at that edge would read it (the gap the edge
+// falls in included), and `after` from the gap after that one to the window's end.
 type WatchEdge = 'ready' | 'count' | 'drawn' | 'landed' | 'now';
-interface TaskRead { longestMs: number; samples: number; framesOver: number[]; windowMs: number; edges: Partial<Record<WatchEdge | 'start', number>>; landed?: { placements: number; steady: boolean } }
+interface TaskRead {
+  longestMs: number;
+  samples: number;
+  over: { at: number; ms: number }[];
+  windowMs: number;
+  edges: Partial<Record<WatchEdge | 'start', number>>;
+  landed?: { placements: number; steady: boolean };
+  phases?: { before: number; after: number };
+}
 interface WatchFor { total?: number; row?: { selector: string; tables: number } }
 
 async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void> {
@@ -4167,8 +4178,8 @@ async function expectFindLanded(page: Page, query: string): Promise<void> {
   expect(match?.outside, 'the current match is in view once the jump is done').toEqual([]);
 }
 
-async function stopTaskWatch(page: Page, until: WatchEdge): Promise<TaskRead> {
-  return page.evaluate(async (untilEdge) => {
+async function stopTaskWatch(page: Page, until: WatchEdge, split?: WatchEdge): Promise<TaskRead> {
+  return page.evaluate(async ([untilEdge, splitEdge]) => {
     type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; landed?: { placements: number; steady: boolean }; stop(): void };
     const w = window as unknown as { __findWatch?: Watch };
     const watch = w.__findWatch;
@@ -4179,10 +4190,10 @@ async function stopTaskWatch(page: Page, until: WatchEdge): Promise<TaskRead> {
     }
     const fromAt = watch.edges.start;
     const untilAt = watch.edges[untilEdge];
-    if (untilAt === undefined) {
+    if (untilAt === undefined || (splitEdge !== null && watch.edges[splitEdge] === undefined)) {
       watch.stop();
       delete w.__findWatch;
-      throw new Error(`the watch saw no ${untilEdge}: ${JSON.stringify(watch.edges)}`);
+      throw new Error(`the watch saw no ${untilAt === undefined ? untilEdge : splitEdge}: ${JSON.stringify(watch.edges)}`);
     }
     // the ping that closes the gap the window's end falls in
     const deadline = performance.now() + 2_000;
@@ -4192,19 +4203,32 @@ async function stopTaskWatch(page: Page, until: WatchEdge): Promise<TaskRead> {
     }
     watch.stop();
     delete w.__findWatch;
-    const read: [number, number][] = [watch.closing[untilEdge]];
-    for (let i = 0; i < watch.gaps.length; i += 2) if (watch.gaps[i] < untilAt && watch.gaps[i] + watch.gaps[i + 1] > fromAt) read.push([watch.gaps[i], watch.gaps[i + 1]]);
-    const unique = [...new Map(read).entries()];
-    const longest = Math.max(...unique.map(([, length]) => length));
-    return {
-      longestMs: Math.round(longest * 10) / 10,
-      samples: unique.length,
-      framesOver: unique.filter(([, length]) => length >= 16).map(([, length]) => Math.round(length * 10) / 10),
-      windowMs: Math.round((untilAt - fromAt) * 10) / 10,
-      edges: Object.fromEntries(Object.entries(watch.edges).map(([edge, at]) => [edge, Math.round((at - fromAt) * 10) / 10])),
-      ...(watch.landed !== undefined && { landed: watch.landed }),
+    const rounded = (value: number) => Math.round(value * 10) / 10;
+    // the gaps of a window from the watch's start to an edge, the gap the edge falls in included
+    const readTo = (edge: string): [number, number][] => {
+      const at = watch.edges[edge];
+      const read: [number, number][] = [watch.closing[edge]];
+      for (let i = 0; i < watch.gaps.length; i += 2) if (watch.gaps[i] < at && watch.gaps[i] + watch.gaps[i + 1] > fromAt) read.push([watch.gaps[i], watch.gaps[i + 1]]);
+      return [...new Map(read).entries()].sort(([a], [b]) => a - b);
     };
-  }, until);
+    const longestOf = (gaps: [number, number][]) => rounded(Math.max(0, ...gaps.map(([, length]) => length)));
+    const unique = readTo(untilEdge);
+    let phases: { before: number; after: number } | undefined;
+    if (splitEdge !== null) {
+      const before = readTo(splitEdge);
+      const last = Math.max(...before.map(([start]) => start));
+      phases = { before: longestOf(before), after: longestOf(unique.filter(([start]) => start > last)) };
+    }
+    return {
+      longestMs: longestOf(unique),
+      samples: unique.length,
+      over: unique.filter(([, length]) => length >= 16).map(([start, length]) => ({ at: rounded(start - fromAt), ms: rounded(length) })),
+      windowMs: rounded(untilAt - fromAt),
+      edges: Object.fromEntries(Object.entries(watch.edges).map(([edge, at]) => [edge, rounded(at - fromAt)])),
+      ...(watch.landed !== undefined && { landed: watch.landed }),
+      ...(phases !== undefined && { phases }),
+    };
+  }, [until, split ?? null] as const);
 }
 
 // The bar's first open with its query, the whole first pass, from before the key to the jump: the key opens the bar and
@@ -4257,18 +4281,45 @@ test('find, measured: a keystroke’s scan on 500 turns, over the words the firs
   await settle(page);
   const pass = await firstPass(page, FRAME_PHRASE, releasedTextCount(SYNTH_500, FRAME_PHRASE));
   await settle(page, 500); // the jump to the first match, done
+  const startRow = (await currentMatch(page))?.row ?? null; // where the keystroke starts from: the first query's match
+  expect(startRow, 'the first query’s match is drawn').not.toBeNull();
   const total = releasedTextCount(SYNTH_500, BATCH_PHRASE);
   expect(total, 'the synthetic session holds the phrase in every twenty-fifth answer but the streamed one').toBe(19);
-  // the keystroke's window: from before the change of the query, through the field's quiet and the scan, to its count and
-  // the jump to the new query's first match, which a new query makes
+  // The keystroke's window: from before the change of the query, through the field's quiet and the scan, to its count,
+  // then on to the jump to the new query's first match, which a new query makes. It is read in two parts at the count
+  // (`ready`): the keystroke's frame is find's own scan, up to its count; the jump after it is the list bringing in the
+  // rows at the new place.
   await startTaskWatch(page);
   await findFieldIn(page).fill(BATCH_PHRASE);
   await expect.poll(() => drawnCount(page), { message: `the count reaches ${total}`, timeout: 30_000 }).toMatch(new RegExp(`^\\d+ / ${total}$`));
   await expectFindLanded(page, BATCH_PHRASE);
-  const scan = await stopTaskWatch(page, 'landed');
+  const scan = await stopTaskWatch(page, 'landed', 'ready');
   await expect(findFieldIn(page)).toBeFocused();
-  reportMeasured('find, keystroke scan (500 turns)', { scan, firstPass: pass, budgetMs: FRAME_BUDGET_MS, total });
-  if (MEASURED) expect(scan.longestMs, 'the longest task from before the keystroke to its count').toBeLessThanOrEqual(FRAME_BUDGET_MS);
+  const targetRow = (await currentMatch(page))!.row!;
+  // The jump's reference: the same move with find closed, over rows not mounted yet, as the jump's were. The session is
+  // loaded again (a fresh list, nothing measured), the list brought to where the keystroke started, then to the jump's
+  // row the way a jump brings it (`scrollToIndex`, centred). The window runs from before that call to two frames after
+  // it, so it holds the mount of the rows. The median of three; between them the list goes back to the start, and the
+  // target row is checked not mounted before each.
+  await page.keyboard.press('Escape');
+  await expect(findBarIn(page)).toHaveCount(0);
+  await load(page, 'synthetic/500');
+  await settle(page);
+  const mounts: number[] = [];
+  for (let n = 0; n < 3; n += 1) {
+    await page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.scrollToRow(id, 'center'), startRow!);
+    await settle(page, 300);
+    await expect(page.locator(`[data-transcript-scroller] [data-row-id="${targetRow}"]`), 'the jump’s row is not mounted before the reference move').toHaveCount(0);
+    await startTaskWatch(page);
+    await page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.scrollToRow(id, 'center'), targetRow);
+    mounts.push((await stopTaskWatch(page, 'now')).longestMs);
+  }
+  const mountMs = [...mounts].sort((a, b) => a - b)[1];
+  reportMeasured('find, keystroke scan (500 turns)', { scan, firstPass: pass, budgetMs: FRAME_BUDGET_MS, jump: { mounts, mountMs, budgetMs: round(mountMs + FRAME_BUDGET_MS) }, total });
+  if (MEASURED) {
+    expect(scan.phases!.before, 'the longest task from before the keystroke to its count').toBeLessThanOrEqual(FRAME_BUDGET_MS);
+    expect(scan.phases!.after, 'the jump’s longest task, against the same rows’ mount with find closed and a frame').toBeLessThanOrEqual(mountMs + FRAME_BUDGET_MS);
+  }
   expect(harness.consoleErrors()).toEqual([]);
 });
 

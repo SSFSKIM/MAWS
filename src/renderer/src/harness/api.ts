@@ -29,6 +29,9 @@ export interface HarnessApi {
   expandAll(options?: { cells?: boolean }): Promise<void>; // every turn and group; with `cells`, every cell's detail too
   expandTurn(n: number): Promise<void>;
   scrollToTurn(n: number): Promise<void>;
+  // The list brought to a drawn row by its id, at `align`, the way a jump brings it (`scrollToIndex`), with find closed: the
+  // reference for a find jump's cost, which is the list mounting the rows at the new place (UX wave U3b, landing 2, step 1c)
+  scrollToRow(id: string, align: 'start' | 'center' | 'end'): Promise<void>;
   metrics(): HarnessMetrics;
   // The long-transcript window: the fixture as a long session's disk history, opened on its newest window, each older
   // page `delayMs` away (paged.ts); `turns` how many of its `total` turns the open drew

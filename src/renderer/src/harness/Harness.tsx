@@ -126,6 +126,12 @@ export function Harness() {
         listRef.current?.scrollToIndex(session.rows().findIndex((row) => row.turnId === turn), 'start');
         await painted();
       },
+      scrollToRow: async (id, align) => {
+        const index = current().rows().findIndex((row) => row.id === id);
+        if (index < 0) throw new Error(`no drawn row ${id}`);
+        listRef.current?.scrollToIndex(index, align);
+        await painted();
+      },
       metrics: (): HarnessMetrics => {
         const session = current();
         return {
