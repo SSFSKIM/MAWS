@@ -2,7 +2,7 @@ import { createHighlighter, type BundledLanguage } from 'shiki';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 import { describe, expect, it } from 'vitest';
 import { collectCounts } from '@shared/perf/counters';
-import { CACHE_CHARACTERS, createTranscriptCodePlugin, type HighlightResult } from './code-plugin';
+import { CACHE_CHARACTERS, createTranscriptCodePlugin, LIVE_KEPT, type HighlightResult } from './code-plugin';
 
 const THEMES = ['github-light', 'github-dark'] as const;
 
@@ -81,7 +81,7 @@ const FIXTURES: Record<string, string> = {
 const LANGUAGES = Object.keys(FIXTURES) as BundledLanguage[];
 
 // Today's highlighting, whole block at a time: the reference every streamed answer must equal, colours included.
-const reference = createHighlighter({ themes: [...THEMES], langs: LANGUAGES, engine: createJavaScriptRegexEngine({ forgiving: true }) });
+const reference = createHighlighter({ themes: [...THEMES], langs: [...LANGUAGES, 'markdown'], engine: createJavaScriptRegexEngine({ forgiving: true }) });
 async function whole(code: string, language: string) {
   const { tokens, fg, bg, rootStyle } = (await reference).codeToTokens(code, { lang: language as BundledLanguage, themes: { light: THEMES[0], dark: THEMES[1] } });
   return { tokens, fg, bg, rootStyle };
@@ -168,7 +168,7 @@ describe('the streaming block highlights incrementally (perf-under-load M5a)', (
       most = Math.max(most, plugin.cached().characters);
     }
     expect(most).toBeLessThanOrEqual(CACHE_CHARACTERS);
-    expect(most).toBeLessThan(fence.length + 1_000); // the block's latest answer and the other block, no prefixes
+    expect(most).toBeLessThan(2 * fence.length + 1_000); // the block's latest answer, its kept lines and the other block: no prefixes
     expect(plugin.highlight({ code: 'const kept = true;', language: 'ts', themes: [...THEMES] })).toBe(other);
   });
 
@@ -179,5 +179,81 @@ describe('the streaming block highlights incrementally (perf-under-load M5a)', (
     expect(plugin.cached().characters).toBeLessThanOrEqual(CACHE_CHARACTERS);
     expect(plugin.highlight({ code: block(0), language: 'text', themes: [...THEMES] })).toBeNull();
     expect(plugin.highlight({ code: block(11), language: 'text', themes: [...THEMES] })).not.toBeNull();
+  });
+});
+
+// perf-under-load M5a review round 1 (board 951): what is reused is checked line by line, finished blocks never take a
+// live stream's place, and the budget counts what the streams keep.
+describe('what the highlighter keeps (perf-under-load M5a, review round 1)', () => {
+  it('answers a CRLF fence closing onto a line ending in a lone CR as the whole block does', async () => {
+    const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
+    const body = 'hello\r\n---\r\n\r\n';
+    for (const code of deltas(`${body}\``, () => 2)) expect(drawn(await highlight(plugin, code, 'md')), JSON.stringify(code)).toEqual(await whole(code, 'markdown'));
+    const close = 'hello\r\n---\r'; // Streamdown's request once the closer arrives: the code up to the fence, its last "\n" dropped
+    expect(drawn(await highlight(plugin, close, 'md'))).toEqual(await whole(close, 'markdown'));
+  });
+
+  it('answers a block whose finished line changed as the whole block does, tokenizing from that line', async () => {
+    const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
+    const lines = FIXTURES.ts.split('\n');
+    for (const code of deltas(FIXTURES.ts, () => 8)) await highlight(plugin, code, 'ts');
+    const edited = [...lines.slice(0, 2), 'const changed = "a string /* not a comment";', ...lines.slice(3)].join('\n');
+    const { result, lines: tokenized } = await counted(plugin, edited, 'ts');
+    expect(drawn(result)).toEqual(await whole(edited, 'ts'));
+    expect(tokenized).toBeLessThanOrEqual(lines.length - 2 + 1); // from the changed line on, at most one earlier line
+    // the opened comment's colours reach the next line: a commented-out line two
+    const commented = [lines[0], 'x /* open', ...lines.slice(2)].join('\n');
+    expect(drawn(await highlight(plugin, commented, 'ts'))).toEqual(await whole(commented, 'ts'));
+  });
+
+  it('keeps a live fence incremental while finished blocks from history are highlighted between its deltas', async () => {
+    const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
+    const fence = 'const a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;';
+    for (const code of deltas(fence, () => 8)) await highlight(plugin, code, 'ts');
+    for (let i = 0; i < LIVE_KEPT + 4; i += 1) await highlight(plugin, `// history ${i}\nconst h${i} = ${i};\nexport { h${i} };`, 'ts');
+    const { result, lines } = await counted(plugin, `${fence}x`, 'ts');
+    expect(lines).toBe(1); // the open line alone
+    expect(drawn(result)).toEqual(await whole(`${fence}x`, 'ts'));
+    // interleaved one by one, as a tab switch while it streams draws them
+    let code = `${fence}x`;
+    for (let i = 0; i < 6; i += 1) {
+      await highlight(plugin, `// other ${i}\nlet o${i} = ${i};`, 'ts');
+      code += i % 2 === 0 ? '\nlet e = 5;' : ' // more';
+      const step = await counted(plugin, code, 'ts');
+      expect(step.lines, `step ${i}`).toBeLessThanOrEqual(2);
+      expect(drawn(step.result)).toEqual(await whole(code, 'ts'));
+    }
+  });
+
+  it('drops a live stream when its fence closes onto an answer already cached', async () => {
+    const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
+    const body = 'const a = 1;\nconst b = 2;';
+    await highlight(plugin, body, 'ts'); // the same block, already drawn elsewhere
+    for (const code of deltas(`${body}\n\`\``, () => 4)) await highlight(plugin, `${code}`, 'ts');
+    expect(plugin.cached().streams).toBe(1);
+    expect(plugin.highlight({ code: body, language: 'ts', themes: [...THEMES] })).not.toBeNull(); // the cache answers the close
+    expect(plugin.cached().streams).toBe(0);
+  });
+
+  it('keeps no prefixes of a fence that has no line break yet: 4,000 characters at 8 a delta hold about one answer', async () => {
+    const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
+    const line = 'plain words '.repeat(400).slice(0, 4_000);
+    for (const code of deltas(line, () => 8)) await highlight(plugin, code, 'text');
+    expect(plugin.cached().characters).toBeLessThanOrEqual(2 * line.length);
+  });
+
+  it('keeps and caches nothing longer than the budget, and counts a live stream’s kept lines within it', async () => {
+    const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
+    const huge = `${'plain words\n'.repeat(Math.ceil(CACHE_CHARACTERS / 12) + 10)}end`;
+    const answer = await highlight(plugin, huge, 'text');
+    expect(answer.tokens).toHaveLength(huge.split('\n').length);
+    expect(plugin.cached()).toMatchObject({ characters: 0, streams: 0, candidates: 0 });
+    // a live stream counts what it keeps: a 300,000-character fence holds its answer and its lines
+    const fence = 'row of plain words\n'.repeat(16_000);
+    for (let at = 0; at < fence.length; at += 40_000) await highlight(plugin, fence.slice(0, at + 40_000), 'text');
+    const { characters, streams } = plugin.cached();
+    expect(streams).toBe(1);
+    expect(characters).toBeGreaterThanOrEqual(2 * fence.length - 1);
+    expect(characters).toBeLessThanOrEqual(CACHE_CHARACTERS);
   });
 });

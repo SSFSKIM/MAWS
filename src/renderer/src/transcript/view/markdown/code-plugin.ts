@@ -5,13 +5,19 @@
 // highlighter per language with its grammar loaded on first use; `null` first, then the callback.
 //
 // perf-under-load M5a (board 951): a streamed block is tokenized once per line, not once per delta per line. While a
-// fence streams, Streamdown asks for its whole code on every delta. The plugin keeps, per open stream, the tokens of the
-// lines already complete and shiki's grammar state after the last of them; a request whose code extends a kept stream
-// (same language and themes, the kept lines its prefix) tokenizes only what follows them: the lines the delta completed,
-// then the open line. When the closing fence arrives, Streamdown asks for the code back to a line boundary, which the
-// kept lines answer whole; the stream is then dropped, its tokens cached. The tokens equal the whole block's, colours
-// and offsets included (code-plugin.test.ts). The cache is bounded by characters, and a stream keeps one entry, its
-// latest answer, so one long block cannot fill the cache with its own prefixes.
+// fence streams, Streamdown asks for its whole code on every delta; the plugin interface carries no fence identity and
+// no "finished" flag. So the plugin keeps what it tokenized: for each recent request, its complete lines (as shiki splits
+// them), their tokens, and shiki's grammar state where a tokenizing run ended. A new request reuses every leading line
+// of a kept request that it still contains identically (text and line break), and tokenizes from the first line that
+// differs, from the grammar state before it. So the answer always equals shiki's answer for the whole block.
+//
+// Live and finished blocks are told apart by how they are asked. A request that extends a kept one (starts with its
+// whole code) is a live stream, and holds one of `LIVE_KEPT` slots. Any other request is kept as a candidate in a short
+// ring, so a finished block from history never takes a live stream's slot. A live stream's request that shrinks to a
+// prefix of its code is its fence closing (Streamdown drops the closing line); it is answered from the kept lines, the
+// stream is dropped, and only the final answer stays cached. A live stream past the `LIVE_KEPT`th drops the least
+// recently extended one, which then tokenizes its next delta whole once and is kept again. One character budget bounds
+// the cached answers and the kept requests together; a stream keeps one cache entry, its latest answer.
 import { bundledLanguages, bundledLanguagesInfo, createHighlighter, type BundledLanguage, type GrammarState, type HighlighterGeneric, type ThemedToken } from 'shiki';
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript';
 import type { CodeHighlighterPlugin, ThemeInput } from 'streamdown';
@@ -20,11 +26,15 @@ import { count, timed } from '@shared/perf/counters'; // perf-under-load M0
 export type HighlightResult = NonNullable<ReturnType<CodeHighlighterPlugin['highlight']>>; // not exported by streamdown
 type ShikiThemes = Parameters<typeof createHighlighter>[0]['themes'];
 
-/** The cache's bound, in characters of code held. A block longer than this is answered and not kept. */
+/** The bound, in characters, on the cached answers and the kept requests together. */
 export const CACHE_CHARACTERS = 1_000_000;
-/** How many open streams keep their lines; the least recently extended goes first. */
-const STREAMS_KEPT = 8;
+/** How many live streams keep their lines; past it, the least recently extended goes first. */
+export const LIVE_KEPT = 8;
+/** How many other recent requests are kept, so a live fence's first request can be extended by its second. */
+const CANDIDATES_KEPT = 4;
 const PLAIN = 'text';
+// Plain text has no grammar state: every line tokenizes alone. This marks "no state needed" in a kept plain request.
+const NO_GRAMMAR = {} as GrammarState;
 
 const engine = createJavaScriptRegexEngine({ forgiving: true });
 const aliases = new Map(bundledLanguagesInfo.flatMap((info) => (info.aliases ?? []).map((alias) => [alias, info.id] as const)));
@@ -37,27 +47,65 @@ const canonical = (language: string) => {
 };
 
 type Highlighter = HighlighterGeneric<BundledLanguage, string>;
+type Look = Pick<HighlightResult, 'fg' | 'bg' | 'rootStyle'>;
 
-// One open stream: the code of its complete lines (through the last newline), their tokens, the grammar state after the
-// last of them (undefined for plain text, which has none), and the cache key of its latest answer.
-interface Stream {
+// A request the plugin keeps. Its complete lines are every line of `code` but the last; line `i` is `code.slice(start of
+// line i, ends[i])`, and the next line starts at `nexts[i]` (past a "\n" or "\r\n", as shiki splits lines).
+interface Kept {
   family: string; // language and themes
-  done: string;
-  lines: ThemedToken[][];
-  state: GrammarState | undefined;
-  look: Pick<HighlightResult, 'fg' | 'bg' | 'rootStyle'>; // the block's colours, the same for every line
-  answered: string | null;
+  code: string;
+  ends: number[];
+  nexts: number[];
+  tokens: ThemedToken[][]; // each complete line's tokens
+  states: (GrammarState | undefined)[]; // the grammar state after each complete line, where a run ended there
+  look: Look; // the block's colours, the same for every line
+  answered: string; // the cache key of its latest answer
+}
+
+// Where each line of `code` ends and where the next starts, splitting as shiki does (on "\n" or "\r\n").
+function lineBreaks(code: string): { ends: number[]; nexts: number[] } {
+  const ends: number[] = [];
+  const nexts: number[] = [];
+  for (let at = code.indexOf('\n'); at !== -1; at = code.indexOf('\n', at + 1)) {
+    ends.push(code[at - 1] === '\r' ? at - 1 : at);
+    nexts.push(at + 1);
+  }
+  return { ends, nexts };
+}
+
+function commonPrefix(a: string, b: string): number {
+  if (a.startsWith(b)) return b.length;
+  const most = Math.min(a.length, b.length);
+  let at = 0;
+  while (at < most && a.charCodeAt(at) === b.charCodeAt(at)) at += 1;
+  return at;
+}
+
+// How many leading lines of `kept` are lines of `code` too, unchanged: the line and its line break are in their common
+// prefix, or `code` ends exactly where the line's text does (its last line, the same text from the same state).
+function reusable(kept: Kept, code: string): number {
+  const prefix = commonPrefix(code, kept.code);
+  let lines = 0;
+  while (lines < kept.ends.length) {
+    if (kept.nexts[lines] <= prefix) lines += 1;
+    else {
+      if (kept.ends[lines] <= prefix && code.length === kept.ends[lines]) lines += 1;
+      break;
+    }
+  }
+  return lines;
 }
 
 /** The plugin, with a reading of what it holds for tests (perf-under-load M5a). Streamdown sees the plugin alone. */
-export type TranscriptCodePlugin = CodeHighlighterPlugin & { cached(): { characters: number; entries: number; streams: number } };
+export type TranscriptCodePlugin = CodeHighlighterPlugin & { cached(): { characters: number; entries: number; streams: number; candidates: number } };
 
 export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, ThemeInput] }): TranscriptCodePlugin {
   const highlighters = new Map<string, Promise<Highlighter>>(); // per language (and theme pair)
-  const tokens = new Map<string, { result: HighlightResult; size: number }>(); // insertion-ordered; oldest evicted past CACHE_CHARACTERS
-  let characters = 0;
+  const tokens = new Map<string, { result: HighlightResult; size: number }>(); // insertion-ordered: oldest first
+  let answers = 0; // characters of code the cached answers hold
   const waiting = new Map<string, Set<(result: HighlightResult) => void>>();
-  const streams = new Map<Stream, true>(); // least recently extended first
+  const live = new Set<Kept>(); // least recently extended first
+  const candidates = new Set<Kept>(); // oldest first
 
   const highlighterFor = (language: string, pair: [ThemeInput, ThemeInput]) => {
     const key = `${language}\u0000${themeName(pair[0])}\u0000${themeName(pair[1])}`;
@@ -69,73 +117,134 @@ export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, Th
     return highlighter;
   };
 
+  const kept = () => {
+    let held = 0;
+    for (const one of live) held += one.code.length;
+    for (const one of candidates) held += one.code.length;
+    return held;
+  };
   const forget = (key: string) => {
     const held = tokens.get(key);
     if (!held) return;
     tokens.delete(key);
-    characters -= held.size;
+    answers -= held.size;
+  };
+  // A live stream's answers are its passing prefixes: they go with it. A candidate's answer may be a finished block's.
+  const dropLive = (stream: Kept) => {
+    live.delete(stream);
+    forget(stream.answered);
+  };
+  // Back under the budget: the oldest candidates first, then the oldest answers, then the least recent live streams.
+  const trim = () => {
+    while (answers + kept() > CACHE_CHARACTERS) {
+      if (candidates.size > 0) candidates.delete(candidates.values().next().value!);
+      else if (tokens.size > 0) forget(tokens.keys().next().value!);
+      else if (live.size > 0) dropLive(live.values().next().value!);
+      else break;
+    }
   };
   const remember = (key: string, result: HighlightResult, size: number) => {
-    if (size > CACHE_CHARACTERS) return;
     forget(key);
+    if (size > CACHE_CHARACTERS) return; // answered, not cached
     tokens.set(key, { result, size });
-    characters += size;
-    while (characters > CACHE_CHARACTERS) forget(tokens.keys().next().value!);
+    answers += size;
+    trim();
+  };
+  const keepLive = (stream: Kept) => {
+    live.delete(stream);
+    if (stream.code.length > CACHE_CHARACTERS) return void forget(stream.answered); // too long to keep
+    live.add(stream);
+    if (live.size > LIVE_KEPT) dropLive(live.values().next().value!);
+    trim();
+  };
+  const keepCandidate = (one: Kept) => {
+    if (one.code.length > CACHE_CHARACTERS) return; // too long to keep
+    candidates.add(one);
+    if (candidates.size > CANDIDATES_KEPT) candidates.delete(candidates.values().next().value!);
+    trim();
+  };
+  // A live stream whose code `code` is a shorter prefix of: its fence closed.
+  const closing = (family: string, code: string) => {
+    for (const stream of live) if (stream.family === family && stream.code.length > code.length && stream.code.startsWith(code)) return stream;
+    return null;
   };
 
-  // The open stream `code` extends (its complete lines a prefix of `code`), the longest such; or the one whose complete
-  // lines `code` is, but for trailing newlines: the fence closed, and Streamdown dropped the closing line.
-  const streamOf = (family: string, code: string): { stream: Stream; closed: boolean } | null => {
-    let found: Stream | null = null;
-    for (const stream of streams.keys()) {
-      if (stream.family !== family) continue;
-      if (code.startsWith(stream.done)) {
-        if (found === null || stream.done.length > found.done.length) found = stream;
-      } else if (code.length > 0 && stream.done.startsWith(code) && /^[\r\n]+$/.test(stream.done.slice(code.length))) return { stream, closed: true };
-    }
-    return found && { stream: found, closed: false };
-  };
-
-  // Tokenizes `code` on from `stream` (or from the start), as whole lines: the lines it completes, then its open line,
-  // each from the grammar state the line before left. Offsets are the whole block's.
-  const tokenize = (highlighter: Highlighter, code: string, lang: string, light: string, dark: string, family: string, stream: Stream | null) => {
-    const from = stream?.done.length ?? 0;
-    const tail = code.slice(from);
-    const end = tail.lastIndexOf('\n');
+  // Tokenizes `code`, reusing the first `lines` lines of `base`: the lines from the first one that differs (or from the
+  // nearest earlier line whose grammar state is kept), then the open line. Offsets are the whole block's.
+  const tokenize = (highlighter: Highlighter, code: string, lang: string, light: string, dark: string, family: string, base: Kept | null, lines: number, key: string): { result: HighlightResult; kept: Kept } => {
+    const { ends, nexts } = lineBreaks(code);
+    const complete = ends.length; // every line of `code` but the last
     const options = { lang: lang as BundledLanguage, themes: { light, dark } };
-    const run = (text: string, state: GrammarState | undefined) => {
-      const result = highlighter.codeToTokens(text, { ...options, grammarState: state });
+    const run = (text: string, state: GrammarState | undefined, offset: number) => {
+      const result = highlighter.codeToTokens(text, { ...options, grammarState: state === NO_GRAMMAR ? undefined : state });
       count('highlight.lines', result.tokens.length);
-      return result;
+      shift(result.tokens, offset);
+      return { tokens: result.tokens as ThemedToken[][], state: lang === PLAIN ? NO_GRAMMAR : result.grammarState, look: { fg: result.fg, bg: result.bg, rootStyle: result.rootStyle } };
     };
-    let lines = stream?.lines ?? [];
-    let state = stream?.state;
-    let done = stream?.done ?? '';
-    if (end !== -1) {
-      const completed = run(tail.slice(0, tail[end - 1] === '\r' ? end - 1 : end), state);
-      shift(completed.tokens, from);
-      lines = lines.concat(completed.tokens as ThemedToken[][]);
-      state = completed.grammarState;
-      done = code.slice(0, from + end + 1);
+    let from = base === null ? 0 : Math.min(lines, complete);
+    while (from > 0 && base!.states[from - 1] === undefined) from -= 1;
+    let state = from > 0 ? base!.states[from - 1] : undefined;
+    const kept = { tokens: base?.tokens.slice(0, from) ?? [], states: base?.states.slice(0, from) ?? [] };
+    let look = base?.look;
+    if (complete > from) {
+      const start = from > 0 ? nexts[from - 1] : 0;
+      const done = run(code.slice(start, ends[complete - 1]), state, start);
+      kept.tokens.push(...done.tokens);
+      kept.states.push(...new Array<undefined>(complete - from - 1), done.state);
+      state = done.state;
+      look = done.look;
     }
-    const open = run(tail.slice(end + 1), state);
-    shift(open.tokens, from + end + 1);
-    const look = { fg: open.fg, bg: open.bg, rootStyle: open.rootStyle };
-    const result: HighlightResult = { tokens: lines.concat(open.tokens as ThemedToken[][]), ...look };
-    if (done.length > 0 && (state !== undefined || lang === PLAIN)) {
-      const next = stream ?? { family, done, lines, state, look, answered: null };
-      Object.assign(next, { done, lines, state });
-      streams.delete(next);
-      streams.set(next, true);
-      if (streams.size > STREAMS_KEPT) streams.delete(streams.keys().next().value!);
-      return { result, stream: next };
+    let open: ThemedToken[];
+    if (base !== null && lines > complete) open = base.tokens[complete]; // its last line is a kept line, unchanged
+    else {
+      const start = complete > 0 ? nexts[complete - 1] : 0;
+      const last = run(code.slice(start), state, start);
+      open = last.tokens[0];
+      look = last.look;
     }
-    if (stream) streams.delete(stream);
-    return { result, stream: null };
+    const result: HighlightResult = { tokens: [...kept.tokens, open], ...look };
+    return { result, kept: { family, code, ends, nexts, tokens: kept.tokens, states: kept.states, look: look!, answered: key } };
+  };
+
+  // The answer to `code`, from what is kept where it can be, and what is kept after it.
+  const answer = (highlighter: Highlighter, code: string, lang: string, light: string, dark: string, key: string): HighlightResult => {
+    const family = JSON.stringify([lang, light, dark]);
+    // a live stream's next delta, else a recent request's second (a fence starting to stream): the longest it extends
+    const longest = (from: Iterable<Kept>) => {
+      let found: Kept | null = null;
+      for (const one of from) if (one.family === family && code.startsWith(one.code) && (found === null || one.code.length > found.code.length)) found = one;
+      return found;
+    };
+    const extended = longest(live) ?? longest(candidates);
+    if (extended !== null) {
+      const { result, kept: next } = tokenize(highlighter, code, lang, light, dark, family, extended, extended.ends.length, key);
+      forget(extended.answered); // a prefix the stream has passed
+      candidates.delete(extended);
+      live.delete(extended);
+      keepLive(Object.assign(extended, next));
+      return result;
+    }
+    const closed = closing(family, code);
+    if (closed !== null) {
+      const { result } = tokenize(highlighter, code, lang, light, dark, family, closed, reusable(closed, code), key);
+      dropLive(closed);
+      return result;
+    }
+    // anything else (a finished block, an edit, another fence): from the kept request it shares the most lines with
+    let base: Kept | null = null;
+    let lines = 0;
+    for (const one of [...live, ...candidates]) {
+      if (one.family !== family) continue;
+      const shared = reusable(one, code);
+      if (shared > lines) [base, lines] = [one, shared];
+    }
+    const { result, kept: next } = tokenize(highlighter, code, lang, light, dark, family, base, lines, key);
+    keepCandidate(next);
+    return result;
   };
 
   return {
-    cached: () => ({ characters, entries: tokens.size, streams: streams.size }),
+    cached: () => ({ characters: answers + kept(), entries: tokens.size, streams: live.size, candidates: candidates.size }),
     name: 'shiki',
     type: 'code-highlighter',
     getThemes: () => themes,
@@ -147,7 +256,12 @@ export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, Th
       const lang = languages.has(canonical(language)) ? canonical(language) : PLAIN;
       const key = JSON.stringify([lang, light, dark, code]);
       const cached = tokens.get(key);
-      if (cached) return cached.result;
+      if (cached) {
+        // a fence that closed onto an answer already cached: its stream is done all the same
+        const closed = closing(JSON.stringify([lang, light, dark]), code);
+        if (closed !== null) dropLive(closed);
+        return cached.result;
+      }
 
       const pending = waiting.get(key);
       if (pending) {
@@ -158,24 +272,8 @@ export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, Th
       waiting.set(key, callbacks);
       highlighterFor(lang, pair)
         .then((highlighter) => {
-          // perf-under-load M0 (board 951): every request's tokenizing, whole or from a kept stream
-          const highlighted = timed('highlight', () => {
-            const family = JSON.stringify([lang, light, dark]);
-            const open = streamOf(family, code);
-            if (open?.closed) {
-              // the fence closed: its kept lines are the block, and the stream is done
-              const { stream } = open;
-              streams.delete(stream);
-              if (stream.answered !== null) forget(stream.answered);
-              return { tokens: stream.lines.slice(0, code.split('\n').length), ...stream.look };
-            }
-            const { result, stream } = tokenize(highlighter, code, lang, light, dark, family, open?.stream ?? null);
-            if (stream) {
-              if (stream.answered !== null && stream.answered !== key) forget(stream.answered);
-              stream.answered = key;
-            }
-            return result;
-          });
+          // perf-under-load M0 (board 951): every request's tokenizing, whole or from what is kept
+          const highlighted = timed('highlight', () => answer(highlighter, code, lang, light, dark, key));
           remember(key, highlighted, code.length);
           for (const notify of callbacks) notify(highlighted);
         })
