@@ -49,9 +49,16 @@
 // again on the backoff, as is a session with an item withheld (what was judged of it goes meanwhile). The snapshot's sessions, and which of several due changes goes first, are in
 // attention's order (sheet-handover.ts' `firstAsked`: the earliest item the device is sent, ties by the session's id),
 // never the order the machine first heard of each, which a hidden item can set.
+//
+// A blocking task's mark (MAWS #994, board-mark.ts) goes only to one of the machine's owners, as the ranks in hand say
+// (none in hand: nobody's). For anyone else every list is read without its marks before anything is judged of it: what
+// is cut, which sessions need a placement, and whether a change is about anything the device holds. So a change that
+// moved only a mark is, to them, a change about nothing they hold: no frame, and nothing ended. A queued output holding
+// a mark is taken back once the member no longer owns the machine.
 import { randomBytes } from 'node:crypto';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { SessionRanks } from './authorize';
+import { isMark, marksFor } from './board-mark';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
 import { Deferral, firstAsked, inAskedOrder, prepareOver, sheetSessionOf, standsAtTake, VIEWED, VIEWED_RUN, type Admits } from './sheet-handover';
@@ -257,7 +264,7 @@ export class AttentionFeeds {
       const session = sheetSessionOf(item);
       return session === null || held.has(session);
     };
-    const shown = ([items, quiet]: [Items, ReadonlySet<string>]) => JSON.stringify(items.filter(kept).map((item) => [item, quiet.has(idOf(item) ?? '')]));
+    const shown = ([items, quiet]: [Items, ReadonlySet<string>]) => JSON.stringify(this.#sent(feed, items).filter(kept).map((item) => [item, quiet.has(idOf(item) ?? '')]));
     return shown(before) === shown(after);
   }
 
@@ -421,6 +428,8 @@ export class AttentionFeeds {
     if (pending.kind === 'change' && pending.items === null) return 'stands'; // emptying a session tells nothing
     if (feed.ranks === null || feed.standing === null) return 'unknown';
     const entries: Array<[string, Items]> = pending.kind === 'snapshot' ? [...pending.sessions] : [[pending.appSessionId, pending.items!]];
+    // MAWS #994: a mark queued for one of the machine's owners, who no longer is one
+    if (!feed.ranks.ownsMachine() && entries.some(([, items]) => items.some(isMark))) return 'withdrawn';
     if (entries.some(([id, items]) => !feed.placed.has(id) && !items.every((item) => sheetSessionOf(item) !== null))) return 'unknown';
     const admits = this.#admits(feed);
     let stands = true;
@@ -450,7 +459,8 @@ export class AttentionFeeds {
    * item the check cannot judge (the bindings cannot be read) is withheld: `heldUnjudged` where the device holds it,
    * `deferred` where it does not.
    */
-  #cut(feed: Feed, id: string, items: Items): Cut {
+  #cut(feed: Feed, id: string, listed: Items): Cut {
+    const items = this.#sent(feed, listed);
     const step = feed.standing!;
     const admits = this.#admits(feed);
     const held = new Set((feed.given.get(id) ?? []).map(idOf));
@@ -612,13 +622,19 @@ export class AttentionFeeds {
     const pending = feed.pending;
     const queued: Array<[string, Items | null]> = pending === null ? [] : pending.kind === 'snapshot' ? [...pending.sessions] : [[pending.appSessionId, pending.items]];
     const wanted = new Set<string>();
-    for (const [id, items] of [...feed.items!, ...queued]) if (holdsOrdinary(items)) wanted.add(id);
+    for (const [id, items] of [...feed.items!, ...queued]) if (items !== null && holdsOrdinary(this.#sent(feed, items))) wanted.add(id);
     for (const id of wanted) if (!feed.placed.has(id) && !feed.placing.has(id)) void this.#place(feed, id);
   }
 
   /** The session's listed items need its placement, and it is not read yet. */
   #unplaced(feed: Feed, id: string): boolean {
-    return holdsOrdinary(feed.items!.get(id)) && !feed.placed.has(id);
+    const items = feed.items!.get(id);
+    return items !== undefined && holdsOrdinary(this.#sent(feed, items)) && !feed.placed.has(id);
+  }
+
+  /** A list as the member may be sent it: without its marks, unless the ranks in hand say they own the machine (MAWS #994). */
+  #sent(feed: Feed, items: Items): Items {
+    return marksFor(items, feed.ranks?.ownsMachine() === true);
   }
 
   /** One session's items as they go on the wire: the items, and where both sides listed `rl2.sheet` their silent ids. */
