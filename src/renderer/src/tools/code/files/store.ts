@@ -11,12 +11,13 @@ import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { FilesChanged } from '@shared/ipc/schema/files';
+import { WATCH_GRACE_MS } from '@shared/files/timing';
 import { gauge } from '@shared/perf/counters';
 import { ipc } from '../../../ipc/client';
 import { failureOf } from '../viewer/notice'; // UX wave U6b-4b
 import { basename, dirname, sameFile, type Listing } from './tree';
 
-export const WATCH_GRACE_MS = 5000;
+export { WATCH_GRACE_MS };
 
 // perf-under-load M7 (board 951; the spec's Design §6): a hold names its owner, the surface that holds it, and the load
 // probe reads the holds by owner (`files.holds.<owner>`), so a panel surface that is not shown is seen to hold nothing. A

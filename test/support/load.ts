@@ -495,7 +495,8 @@ export type CountBudgetEntry = { window: string; target: number } & ({ max: numb
 // M1's first e2e:load-counts run on a macOS lane, whose readings set the ceilings below. A per-minute reading is a whole
 // count over a window a few milliseconds past its minute (29.97 is 30 listings), so its ceiling is that whole count.
 const FIRST_READ = '037356305';
-const H4_FIRST_READ = "M3's first e2e:load-counts run on a macOS lane";
+// The first counted run on a macOS lane that read M3's H4 counts and M7's holds gauges: each at its target there.
+const M3_M7_READ = '8a2b626b1';
 
 // For each counted bound of Acceptance, read in the window it names: the target once the tree has reached it, until then
 // a ceiling at the count read at the first head that produces it (with that head), and pending, asserting nothing, while
@@ -511,17 +512,17 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   'h3.unshown-share': { window: 'stream', target: 25, max: 100, since: FIRST_READ },
   // Acceptance 4, H4: a batch of deltas alone with no mounted reader costs one pre-scan and no validation or listener run;
   // a prompt ask batch reaches its declared listener exactly once; every batch that arrives is pre-scanned (counts over
-  // the window). M3 adds the counters; the first counted run that reaches them records each with its head.
-  'h4.unwanted.validations': { window: 'stream', target: 0, pending: H4_FIRST_READ },
-  'h4.unwanted.listeners': { window: 'stream', target: 0, pending: H4_FIRST_READ },
-  'h4.asks.not-once': { window: 'stream', target: 0, pending: H4_FIRST_READ },
-  'h4.unscanned': { window: 'stream', target: 0, pending: H4_FIRST_READ },
+  // the window). M3 added the counters; the first counted run that read them (8a2b626b1) read each at its target.
+  'h4.unwanted.validations': { window: 'stream', target: 0, max: 0, since: M3_M7_READ },
+  'h4.unwanted.listeners': { window: 'stream', target: 0, max: 0, since: M3_M7_READ },
+  'h4.asks.not-once': { window: 'stream', target: 0, max: 0, since: M3_M7_READ },
+  'h4.unscanned': { window: 'stream', target: 0, max: 0, since: M3_M7_READ },
   // Acceptance 5, with the panel hidden: no panel-owned hold (M7 adds the holds gauges), no directory listed, and at most
   // one `git status` per 5 s per visible root. The commands besides status are held per pass until M9 (gitPassCheck):
   // the watcher waits 30 times its own sweep's time between sweeps (src/services/git/watcher.ts), so a faster machine
   // makes more passes a minute, and a per-minute ceiling would measure the machine. M9's status-only re-check (Landing 3)
   // brings the per-minute bound, one full pass (three commands) a minute.
-  'holds.panel': { window: 'idle.panel-hidden', target: 0, pending: "M7's first e2e:load-counts run on a macOS lane" }, // read from the page's gauges (PANEL_OWNERS)
+  'holds.panel': { window: 'idle.panel-hidden', target: 0, max: 0, since: M3_M7_READ }, // read from the page's gauges (PANEL_OWNERS)
   'files.list': { window: 'idle.panel-hidden', target: 0, max: 30, since: FIRST_READ, allowance: 1 }, // the 2 s listing: a tick is one listing
   'spawn.git.status': { window: 'idle.panel-hidden', target: 12, max: 12, since: FIRST_READ }, // read at 5: within its target (a ceiling read here would allow its tick, 1)
   'spawn.git.other': { window: 'idle.panel-hidden', target: 3, pending: "M9's status-only re-check (Landing 3); until then gitPassCheck holds it per pass" },

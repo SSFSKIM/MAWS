@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
 import { slugOf } from '../../src/engine-host/fs/paths';
+import { LIST_MS, WATCH_GRACE_MS } from '../../src/shared/files/timing';
 import { BURST_FENCE_LAST_LINE, PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/support/load-profile.mjs';
 import {
   armWindows,
@@ -85,6 +86,14 @@ const HELD_BEFORE_COLLAPSE: readonly { owner: string; show(page: Page): Promise<
   { owner: 'files', show: (page) => openSurface(page, 'Files') },
 ];
 
+// The side column hidden, then the hidden steady state waited for: a released watch is kept for the Files store's grace
+// and listed every period meanwhile (DL-48). That tail is the walk into the state, not the state, so it stays outside
+// the window's clock, in both arms alike.
+async function collapsePanel(page: Page): Promise<void> {
+  await sideColumn(page).getByRole('button', { name: 'Hide side column', exact: true }).click();
+  await sleep(WATCH_GRACE_MS + LIST_MS);
+}
+
 const STREAM_WINDOWS = new Set(['stream', 'stream.burst', 'stream.board', 'stream.window-hidden']);
 
 const directivesOf = (counts: Map<string, StubCounts[]>, s: SceneSession) => (counts.get(engineIds.get(s.id)!) ?? []).flatMap((c) => c.directives);
@@ -130,7 +139,7 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
     scene.label.window = w.record ? w.name : null;
     // the window's own state, before its clock
     if (w.name === 'floor') await hidePanels(page);
-    if (w.name === 'idle.panel-hidden' && !hooks.checkHolds) await sideColumn(page).getByRole('button', { name: 'Hide side column', exact: true }).click();
+    if (w.name === 'idle.panel-hidden' && !hooks.checkHolds) await collapsePanel(page);
     if (w.name === 'idle.panel-hidden' && hooks.checkHolds) {
       hooks.panelUnheld = [];
       for (const { owner, show } of HELD_BEFORE_COLLAPSE) {
@@ -143,7 +152,7 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
         }
         hooks.panelUnheld.push(...unheldOwners(gauges, [owner])); // no gauges on the head build is no holds
       }
-      await sideColumn(page).getByRole('button', { name: 'Hide side column', exact: true }).click();
+      await collapsePanel(page);
     }
     if (w.name === 'stream.board') {
       await page.locator('[data-region="sidebar"] [data-tasks-row]').click();
