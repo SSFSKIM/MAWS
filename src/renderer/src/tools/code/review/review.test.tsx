@@ -15,8 +15,9 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { createClient } from '../../../ipc/client';
-import { checkoutKey } from '../../../ipc/machine';
-import { createGitStore } from '../../../stores/git'; // perf-under-load M7
+import { checkoutKey, machineFor } from '../../../ipc/machine';
+import { ShownProvider } from '../../../app/shown'; // perf-under-load M7
+import { createGitStore, useGit } from '../../../stores/git'; // perf-under-load M7
 import { connectPanelEvents } from '../../../ipc/events';
 import { panelHost, registerPanelTool } from '../../../panel/host';
 import { filesTool } from '../files/FilesTool'; // UX wave U6b-1
@@ -1246,6 +1247,46 @@ describe('review tool', () => {
     // drawn here), and the untracked file, whose section is unfolded, is read on its own (as Source control reads it)
     await waitFor(() => expect(reads('scratch.txt')).toEqual([{ directory: '/repo', scope: 'untracked', path: 'scratch.txt' }]));
     expect(reads()).toEqual([{ directory: '/repo', scope: 'all' }]);
+  });
+
+  // perf-under-load M7, group C fix (board 951; scalpel-4#5): a diff tab that is shown holds the same scope as a hidden
+  // Review. Its re-read neither rebuilds the hidden Review nor makes it read a file on its own; shown again, it draws the
+  // new answer.
+  it('hidden, takes nothing from a scope another surface re-reads, and draws it when shown again', async () => {
+    const view = render(<ShownProvider shown><TestHost /></ShownProvider>);
+    openReview();
+    await waitFor(() => expect(header()).toBe('3 files · +3 −0'));
+    await waitFor(() => expect(reads('scratch.txt')).toHaveLength(1));
+    const tab = useReview.getState().hold({ machine: machineFor(A), directory: '/repo', scope: 'uncommitted', read: 'git.diff', against: null, session: A }); // a diff tab, shown
+    view.rerender(<ShownProvider shown={false}><TestHost /></ShownProvider>);
+    main().state.uncommitted = { patch: APP_PATCH, files: APP_FILES }; // staged.ts is gone
+    const before = reads().length;
+    act(() => useReview.getState().refresh({ machine: machineFor(A), directory: '/repo', scope: 'uncommitted', read: 'git.diff', against: null, session: A }));
+    await waitFor(() => expect(reads().length).toBe(before + 1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, REVIEW_REFRESH_MS * 2)));
+    expect(header(), 'hidden: not rebuilt').toBe('3 files · +3 −0');
+    expect(reads('scratch.txt'), 'hidden: no file read through the shown tab’s hold').toHaveLength(1);
+    view.rerender(<ShownProvider shown><TestHost /></ShownProvider>);
+    await waitFor(() => expect(header()).toBe('2 files · +2 −0'));
+    tab();
+  });
+
+  // the same hold, Review first drawn while hidden (a column restored collapsed): it draws what the store holds, and
+  // reads no file on its own until it is shown
+  it('drawn first while hidden, reads no file through a scope another surface holds until shown', async () => {
+    const target = { machine: machineFor(A), directory: '/repo', scope: 'uncommitted', read: 'git.diff', against: null, session: A } as const;
+    const watch = useGit.getState().watch(machineFor(A), '/repo', A, 'other', { diff: false }); // another surface's watch and scope, shown
+    const tab = useReview.getState().hold(target);
+    await waitFor(() => expect(diffOf(useReview.getState(), target)?.status).toBe('ok'));
+    const view = render(<ShownProvider shown={false}><TestHost /></ShownProvider>);
+    openReview();
+    await waitFor(() => expect(header()).toBe('3 files · +3 −0'));
+    await act(() => new Promise((resolve) => setTimeout(resolve, REVIEW_REFRESH_MS * 2)));
+    expect(reads('scratch.txt'), 'hidden: no read of its own').toHaveLength(0);
+    view.rerender(<ShownProvider shown><TestHost /></ShownProvider>);
+    await waitFor(() => expect(reads('scratch.txt')).toHaveLength(1));
+    tab();
+    watch();
   });
 
   it('shows Staged only while the index differs, and leaves This branch unsettled, with no reason, where the window cannot tell whether the machine serves the reads', async () => {

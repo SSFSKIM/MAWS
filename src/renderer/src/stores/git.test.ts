@@ -18,8 +18,9 @@ const diff = (insertions: number): GitDiff => ({ patch: '', files: [{ path: 'a.t
 const DELAY = 5;
 const wait = (ms = DELAY * 4) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function setup() {
-  const fake = fakeClient();
+// main answers an unwatch at once; `holdUnwatch` leaves each to the test (`fake.reply('git.unwatch', …)`)
+function setup({ holdUnwatch = false } = {}) {
+  const fake = fakeClient(holdUnwatch ? {} : { 'git.unwatch': undefined });
   const store = createGitStore(fake.client, { diffDelayMs: DELAY });
   return { fake, store, entry: () => store.getState().entries.get(checkoutKey(M, DIR)) };
 }
@@ -165,6 +166,46 @@ describe('git store', () => {
     await wait();
     expect(fake.invoked('git.unwatch')).toEqual([{ directory: DIR }]);
     expect(fake.invoked('git.diff')).toEqual([]); // nobody watches: no diff
+  });
+
+  // perf-under-load M7, group C fix (board 951; scalpel-4#1): on an unwatch main ends the newest unit of the page's
+  // watches of the directory, and it has already removed the unit of a watch that failed. So a watch that replaces a
+  // released one is sent only once that release has been answered, and a failed watch is given back with no unwatch.
+  it('sends a watch that replaces a released one only after that release’s unwatch has been answered', async () => {
+    const { fake, store, entry } = setup({ holdUnwatch: true });
+    const hidden = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    hidden(true); // hidden before the watch answers: the unwatch waits for it
+    const shown = store.getState().watch(M, DIR, undefined, 'files', { diff: false }); // shown again at once
+    await wait();
+    expect(fake.invoked('git.watch'), 'the replacement waits').toHaveLength(1);
+    await fake.reply('git.watch', status());
+    await wait();
+    expect(fake.invoked('git.unwatch')).toEqual([{ directory: DIR }]);
+    expect(fake.invoked('git.watch'), 'still waiting for the unwatch to be answered').toHaveLength(1);
+    await fake.reply('git.unwatch', undefined);
+    await wait();
+    expect(fake.invoked('git.watch'), 'sent once the release has finished').toHaveLength(2);
+    await fake.reply('git.watch', status({ branch: 'next' }));
+    expect(entry()?.status?.branch).toBe('next');
+    shown();
+  });
+
+  it('gives a failed watch back with no unwatch, so none can end the watch that replaces it', async () => {
+    const { fake, store, entry } = setup({ holdUnwatch: true });
+    const hidden = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    hidden(true);
+    const shown = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    await fake.fail('git.watch', 'machine did not answer git.watch within 40 s', 'timeout'); // main removed its unit
+    await wait();
+    expect(fake.invoked('git.unwatch'), 'nothing of it to give back').toEqual([]);
+    expect(fake.invoked('git.watch'), 'the replacement goes at once').toHaveLength(2);
+    await fake.reply('git.watch', status());
+    await wait();
+    expect(fake.invoked('git.unwatch')).toEqual([]);
+    expect(entry()?.status).toEqual(status());
+    shown();
+    await wait();
+    expect(fake.invoked('git.unwatch'), 'the replacement’s own').toEqual([{ directory: DIR }]);
   });
 
   it('a released watcher’s disposer is idempotent', async () => {

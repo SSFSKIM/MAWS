@@ -476,7 +476,10 @@ export function createViewerStore(client: MawsBridge) {
   // shown gives its hold back (`givenBack` notes the watch's number; the hold stays named, so a read waiting on it still
   // lands), and the watch goes after the Files tree's grace. Shown again, the tab watches again. If the folder's watch now
   // has another number, the old one went meanwhile, whoever watched the folder again first, so a change may have been
-  // missed: the tab is read once, after the watch answers (`rewatched`).
+  // missed: the tab is read once, after the watch answers (`rewatched`). Group C fix: that read is owed until one starts
+  // while the tab is shown, after the watch it holds then has answered; a read already out may predate the gap, and a hide
+  // and show before the answer takes another handle of the same watch. A change heard while no view is shown is read when
+  // one is (`stale`).
   const givenBack = new Map<string, number>(); // by tab: the number of the watch given back (`WatchHold.generation`)
   const rewatched = new Set<string>();
   const hidden = new Map<string, number>(); // mounted views of the tab that are not shown (`hide`)
@@ -941,9 +944,10 @@ export function createViewerStore(client: MawsBridge) {
     // `still`, asked once the watch has answered, right before the read: false starts nothing (Retry's, fix wave 1).
     const readAgain = (tabId: string, entry: ViewerEntry, cause: LoadCause, still: () => boolean = () => true): Promise<void> => {
       const reason = reasonOf(entry);
-      if ((entry.status !== 'error' && !rewatched.has(tabId)) || entry.appSessionId === null) return load(tabId, reason, cause);
+      const owed = rewatched.has(tabId); // perf-under-load M7: a read owed after a watch gap
+      if ((entry.status !== 'error' && !owed) || entry.appSessionId === null) return load(tabId, reason, cause);
       let hold: WatchHold;
-      if (rewatched.delete(tabId)) hold = holds.get(tabId)!; // perf-under-load M7: the watch the mount took again
+      if (owed) hold = holds.get(tabId)!; // the watch the tab took again
       else {
         hold = useFiles.getState().watch(entry.appSessionId, dirname(entry.path), 'viewer');
         holds.get(tabId)?.release();
@@ -954,7 +958,11 @@ export function createViewerStore(client: MawsBridge) {
       readsAfter.set(hold, waiting);
       return hold.ready.then(() => {
         readsAfter.delete(hold);
-        if (holds.get(tabId) !== hold) return undefined;
+        if (holds.get(tabId) !== hold) return undefined; // a newer hold's read is its own (`follow`)
+        if (owed) {
+          if (!showing(tabId)) return undefined; // hidden again: still owed, read when shown (`follow`)
+          rewatched.delete(tabId);
+        }
         if (still()) return load(tabId, reason, cause);
         if (waiting.invalidated) refresh(tabId); // the invalidation's own read, which this one would have been
         else readOwed(tabId); // UX wave U6b-4c: this one read nothing, so a read again owed may go now
@@ -1038,9 +1046,10 @@ export function createViewerStore(client: MawsBridge) {
 
     // perf-under-load M7: the tab's folder watched while a view of it is shown; given back when none is, and taken again when
     // one is, the tab read once after the watch answers when that watch had gone
+    // a view of the tab is mounted and not hidden; `more`, counting one about to mount
+    const showing = (tabId: string, more = 0) => (mounted.get(tabId) ?? 0) + more > (hidden.get(tabId) ?? 0);
     const follow = (tabId: string) => {
-      const showing = (mounted.get(tabId) ?? 0) > (hidden.get(tabId) ?? 0);
-      if (!showing) {
+      if (!showing(tabId)) {
         if (holds.has(tabId) && !givenBack.has(tabId)) {
           holds.get(tabId)!.release();
           givenBack.set(tabId, holds.get(tabId)!.generation);
@@ -1048,19 +1057,30 @@ export function createViewerStore(client: MawsBridge) {
         return;
       }
       const entry = get().entries.get(tabId);
-      if (!givenBack.has(tabId) || entry === undefined || entry.appSessionId === null) return;
-      const was = givenBack.get(tabId);
-      givenBack.delete(tabId);
-      const hold = useFiles.getState().watch(entry.appSessionId, dirname(entry.path), 'viewer');
-      holds.set(tabId, hold);
-      if (hold.generation === was) return; // the same watch throughout: nothing was missed
-      rewatched.add(tabId);
-      if (!loadLive(tabId)) void readAgain(tabId, entry, 'event'); // a read on show already out (a frame's revisit) is the one
+      if (entry === undefined) return;
+      if (givenBack.has(tabId) && entry.appSessionId !== null) {
+        const was = givenBack.get(tabId);
+        givenBack.delete(tabId);
+        const hold = useFiles.getState().watch(entry.appSessionId, dirname(entry.path), 'viewer');
+        holds.set(tabId, hold);
+        if (hold.generation !== was) rewatched.add(tabId); // the watch went meanwhile: a change may have been missed
+      }
+      // group C fix: a read owed after a gap is made once the watch answers, whatever read is already out (it may carry
+      // the bytes from before the gap, and lands nowhere once this one starts); else a change heard while hidden is read
+      if (rewatched.has(tabId)) {
+        stale.delete(tabId);
+        if (!waitingOnWatch(tabId)) void readAgain(tabId, entry, 'event');
+        return;
+      }
+      const left = stale.get(tabId);
+      stale.delete(tabId);
+      if (left !== undefined) void readAgain(tabId, entry, left);
     };
 
+    // group C fix (board 951): a change is read while a view of the tab is shown; else when one is
     const refresh = (tabId: string) => {
-      if (mounted.get(tabId)) void load(tabId, 'change');
-      else stale.set(tabId, 'event'); // read when next shown
+      if (showing(tabId)) void load(tabId, 'change');
+      else stale.set(tabId, 'event');
     };
 
     // E5: the editor's document as the file's text, or undefined when no code view ever showed the tab.
@@ -1196,8 +1216,11 @@ export function createViewerStore(client: MawsBridge) {
           // not for a line moved under a view that stays mounted (a person's open reads through `revisit`), nor for a view
           // the agent's show drew again (it reads nothing new); and again when the agent's mark changes, a read in flight
           // under the other mark superseded, since its admission differs (one still opening is opened again)
+          // group C fix (board 951): a view mounted again while it is hidden (a line moved under it) takes no watch and
+          // reads nothing; what is owed is read when it is shown (`follow`)
+          const visible = showing(tabId, 1);
           const was = givenBack.get(tabId);
-          if (givenBack.delete(tabId) && entry.appSessionId !== null) {
+          if (visible && givenBack.delete(tabId) && entry.appSessionId !== null) {
             // perf-under-load M7: shown again; its folder watched again, and read once, after the watch answers, when the
             // watch it gave back had gone meanwhile, whoever watched the folder again first
             const hold = useFiles.getState().watch(entry.appSessionId, dirname(entry.path), 'viewer');
@@ -1207,9 +1230,13 @@ export function createViewerStore(client: MawsBridge) {
               if (!stale.has(tabId)) stale.set(tabId, 'event');
             }
           }
-          const left = stale.get(tabId);
-          stale.delete(tabId);
-          if (!(marked && readUnderMark(tabId, entry))) {
+          if (rewatched.has(tabId) && !stale.has(tabId) && !waitingOnWatch(tabId)) stale.set(tabId, 'event'); // owed from an earlier gap, not yet asked
+          const left = visible ? stale.get(tabId) : undefined;
+          if (visible) stale.delete(tabId);
+          else if (marked && !unsaved(entry) && !stale.has(tabId)) stale.set(tabId, 'revisit');
+          if (!visible) {
+            // read when shown
+          } else if (!(marked && readUnderMark(tabId, entry))) {
             if (left !== undefined) readAgain(tabId, entry, left);
             else if (!marked && !moved && !byAgent && revisitable(entry)) readAgain(tabId, entry, 'revisit');
             // UX wave U6b-2 (event M): a row for a daemon that could not serve a frame asks again each time it is shown
@@ -1217,6 +1244,7 @@ export function createViewerStore(client: MawsBridge) {
           }
         }
         mounted.set(tabId, (mounted.get(tabId) ?? 0) + 1);
+        if (!showing(tabId)) follow(tabId); // group C fix: mounted while hidden, it holds no watch (a new entry's read still lands)
         held.delete(tabId); // the move's destination has mounted: the hold has done its work
         prune();
         let done = false;

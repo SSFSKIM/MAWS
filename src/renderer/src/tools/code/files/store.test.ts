@@ -99,4 +99,33 @@ describe('the Files store’s holds', () => {
     second.release();
     expect(held()).toBeUndefined();
   });
+
+  // perf-under-load M7, group C fix (board 951; the counted scene's C-8): a folder nobody holds, in its grace, is read by
+  // nobody, so nothing lists it: not the watch answering after its holder hid, not a change heard meanwhile. The holder
+  // taking it back within the grace lists it once.
+  it('lists nothing for a folder in its grace, and lists it once when it is held again', async () => {
+    const hold = store.getState().watch(S, DIR, 'files');
+    store.getState().list(S, DIR); // asked while the watch installs
+    hold.release(true); // hidden before the watch answers
+    await fake.reply('files.watch', undefined);
+    expect(fake.pending('files.list'), 'the watch answered after its holder hid').toBe(0);
+    store.getState().applyChanged({ kind: 'changed', appSessionId: S, path: `${DIR}/b.ts` } as never);
+    expect(fake.pending('files.list'), 'a change heard in the grace').toBe(0);
+    const again = store.getState().watch(S, DIR, 'files'); // shown again within the grace
+    expect(fake.pending('files.list'), 'listed once on return').toBe(1);
+    await fake.reply('files.list', listing(['a.ts', 'b.ts']));
+    expect(held()).toMatchObject({ status: 'ok', value: { entries: [{ name: 'a.ts' }, { name: 'b.ts' }] } });
+    expect(fake.invoked('files.watch'), 'the same watch').toHaveLength(1);
+    again.release();
+    hold.release();
+  });
+
+  it('taken back within the grace with nothing missed, lists nothing', async () => {
+    const hold = await watchedAndListed('files');
+    hold.release(true);
+    const again = store.getState().watch(S, DIR, 'files');
+    expect(fake.pending('files.list')).toBe(0);
+    again.release();
+    hold.release();
+  });
 });

@@ -72,6 +72,7 @@ interface Hold {
   count: number;
   diffs: number; // of `count`, the holds that read the diff themselves
   landed: Promise<void>; // the git.watch call settled (unwatch waits for it, or main would count the watch after)
+  watching: boolean; // its git.watch answered ok: a refused one left main nothing to give back
   unanswered: boolean; // git.watch was answered host_unavailable or timeout: the machine could not answer it then
 }
 
@@ -109,6 +110,10 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
   // review round 1: by checkoutKey, the hold handles given back with `keep` and not yet given back plainly. Each hidden
   // surface owns its keep, apart from who holds the watch, so another surface's plain release never drops what it kept.
   const keepers = new Map<string, number>();
+  // perf-under-load M7, group C fix (board 951): by checkoutKey, the releases still finishing (each unwatch sent and
+  // answered). Main ends the newest unit of a page's watches of a directory on an unwatch, so a watch sent before an
+  // older release has finished could be the unit that release ends; a new git.watch is sent only after them.
+  const leaving = new Map<string, Promise<unknown>>();
   const owners = new Map<string, number>(); // holds by owner
   const own = (owner: string, by: number) => {
     if (!owners.has(owner)) gauge(`git.holds.${owner}`, () => owners.get(owner) ?? 0);
@@ -185,7 +190,10 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
     // One git.watch for the hold; `landed` follows the latest, so a release unwatches after it.
     const install = (key: string, w: Watched, hold: Hold) => {
       hold.unanswered = false;
-      hold.landed = settled(client.invoke('git.watch', { directory: w.directory }, pathTarget(w.machine, hold.session))).then((result) => {
+      const send = () => settled(client.invoke('git.watch', { directory: w.directory }, pathTarget(w.machine, hold.session)));
+      const before = leaving.get(key);
+      hold.landed = (before === undefined ? send() : before.then(send)).then((result) => {
+        hold.watching = result.ok;
         if (watched.get(key) !== w || w.holds.get(holdKey(hold.session)) !== hold) return;
         if (!result.ok) {
           hold.unanswered = UNANSWERED.has(result.error.code);
@@ -216,7 +224,7 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
         let hold = w.holds.get(holdKey(session));
         if (hold) hold.count += 1;
         else {
-          hold = { session, count: 1, diffs: 0, landed: Promise.resolve(), unanswered: false };
+          hold = { session, count: 1, diffs: 0, landed: Promise.resolve(), watching: false, unanswered: false };
           w.holds.set(holdKey(session), hold);
           install(key, w, hold);
         }
@@ -246,7 +254,12 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
           if (readsDiff) held.diffs -= 1;
           if (--held.count > 0) return;
           entry.holds.delete(holdKey(session));
-          void held.landed.then(() => settled(client.invoke('git.unwatch', { directory }, pathTarget(machine, held.session))));
+          // after its watch has answered; none for a refused one, whose unit main has already removed (an unwatch would end
+          // another). A watch of the checkout taken from here on is sent once this has been answered.
+          const gone = held.landed.then(() => (held.watching ? settled(client.invoke('git.unwatch', { directory }, pathTarget(machine, held.session))) : undefined));
+          const all = Promise.all([leaving.get(key), gone]);
+          leaving.set(key, all);
+          void all.then(() => leaving.get(key) === all && leaving.delete(key));
           if (entry.holds.size > 0) return;
           watched.delete(key);
           if (entry.timer !== null) clearTimeout(entry.timer);
