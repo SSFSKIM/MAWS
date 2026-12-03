@@ -49,8 +49,12 @@ function subscribe(listener: () => void): () => void {
 
 const NOT_TICKING = () => () => {};
 
-/** The wall clock to the whole second, moving at each one while `active` and shown; held while not. */
-export function useSecondClock(active: boolean): number {
+/**
+ * The wall clock to the whole second, moving while `active` and shown; held while not. `periodMs` (a whole number of
+ * seconds): how often the caller draws again, so a slow label (an "ago") rides the same timer and draws once a period,
+ * reading the current second when it does.
+ */
+export function useSecondClock(active: boolean, periodMs = 1_000): number {
   const scope = useShownScope();
   const follow = useCallback(
     (listener: () => void) => {
@@ -73,7 +77,9 @@ export function useSecondClock(active: boolean): number {
     },
     [active, scope],
   );
-  return useSyncExternalStore(follow, read, read);
+  const period = useCallback(() => Math.floor(Date.now() / periodMs), [periodMs]);
+  useSyncExternalStore(follow, period, period); // draws when the period moves on
+  return read();
 }
 
 /** Tests: how many timers the clock runs now (one or none). */

@@ -62,7 +62,10 @@ export function Shell() {
       <section id={MAIN_REGION_ID} data-region="main" aria-label="Main" inert={!page && (geometry.mainHidden || geometry.sheet)} className="relative col-start-2 row-start-3 flex min-h-0 min-w-0 flex-col overflow-hidden">
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={placed && !yieldCards && room >= CARD_COLUMN_ROOM ? { paddingRight: 304 } : undefined}>
           <div data-behind-page inert={page} className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${page ? 'invisible' : ''}`}>
-            <ShownProvider shown={!page}>
+            {/* perf-under-load M7 (board 951): main is on screen as mainAreaOnScreen says: no page over it, and the side
+                column neither maximized nor floating over it (zero-width) nor a sheet over it. The panel's floating card
+                lives in the panel's region, under its own host, and stays live */}
+            <ShownProvider shown={!page && !geometry.mainHidden && !geometry.sheet}>
               <MainArea />
             </ShownProvider>
           </div>

@@ -406,7 +406,7 @@ describe('subagents lists', () => {
       'Teammates (2):', '  researcher [9c1f00]  ·  Explore  ·  in-process  ·  joined 1m ago', '  tester  ·  general-purpose  ·  idle  ·  joined 2m ago',
     ].join('\n'));
     const listedAt = b.events.find((e) => e.kind === 'tool.use')!.at;
-    vi.setSystemTime(Date.parse(listedAt) + 120_000);
+    vi.setSystemTime(Date.parse(listedAt) + 121_000); // perf-under-load M7: the rows' clock reads to the whole second
     await act(() => useTranscriptStore.getState().attach(A, { subscribe: () => () => {}, snapshot: () => Promise.resolve(b.events) }));
     const [one] = sidecarsOf('subagent-sidecars');
     await mount({ events: [started('solo', 1), started(one.agentId, 2)], sidecars: [{ ...one, meta: { ...one.meta!, name: 'researcher' } }] });
@@ -1166,7 +1166,7 @@ describe('relay composer', () => {
     fireEvent.change(box(), { target: { value: 'ping' } });
     fireEvent.click(sendButton());
     await act(() => fake.answer('steer', { messageUuid: 'steer-hidden' }));
-    expect(vi.getTimerCount()).toBe(2); // the header's elapsed and the line's
+    expect(vi.getTimerCount()).toBe(1); // the header's elapsed and the line's, on the rows' one clock (perf-under-load M7)
     rerender(<Mounted state={handle} visible={false} />);
     expect(vi.getTimerCount()).toBe(0);
   });
