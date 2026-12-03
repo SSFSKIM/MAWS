@@ -1459,8 +1459,10 @@ def sheet_resumed(r):
 def sheet_resumed_early(r):
     """C8's H9 before any adoption: the marker lever holds Y's adoption back (on exactly "the surface mawsd does not
     read keepers"); X's terminal ended and X resumed: X takes today's tool, the record the same across the resume, and
-    delivers nothing (a line put under X's address stays queued); the lever seen holding, the marker put back, Y adopts
-    at its next pass and delivers the line once."""
+    delivers nothing (a line put under X's address stays queued, through a turn of Y's); the lever seen holding, Y
+    stopped (`claude stop`),
+    and the marker put back while no process of Y's runs: nothing adopts. Y started again, resumed in a terminal of
+    its own, adopts at that start, and delivers the line once."""
     s = surface(r)
     r.start()
     asked(r, Q1)
@@ -1477,17 +1479,34 @@ def sheet_resumed_early(r):
     settled(r, "x-resumed", choice=choice, recordBefore=before, recordAfter=snapshot(r, x))
     key, res = answer(r, x, "q1", "Alpha")
     w.keys.append(key)
-    time.sleep(8.0)
+    # a turn of Y's while the adoption waits (Y's transcript, which its later resume needs, starts with it): the line
+    # queued under X's address goes with no turn of Y's before Y keeps the record
+    since = time.time()
+    r.deliver(y, 1, "MKYWAITS the person's words while the move waits")
+    r.idle_after(since, y)
+    time.sleep(5.0)
     settled(r, "answered-before-adoption", key=key, door=res["door"], choice=choice,
-            carryingKey=holding(deliveries(r), key))
+            carryingKey=holding(deliveries(r), key), yTranscript=y in transcripts_of(r))
     lever_held(r, y, why, r.before_move, registration=s.alive(), markerAbsent=not os.path.exists(s.marker))
+    r.cli("stop", y[:8])
+    r.wait(lambda: not r.registered(y), 20)
+    r.mark("y-stopped", running=r.registered(y))
     s.give()
+    time.sleep(8.0)
+    settled(r, "marker-back-y-stopped", yRuns=r.registered(y))
+    choice = resumed(r, "y", y)
+    if not choice:
+        raise RuntimeError("Y resumed made no choice: %r" % screen_of(r, "y"))
     first = w.keeper(90)
     r.mark("keeper", state=first and {k: v for k, v in first.items() if k != "t"},
            ms=first and round((first["t"] - r.t0) * 1000))
     time.sleep(5.0)
-    settled(r, "adopted-late", carryingKey=holding(deliveries(r), key))
-    took = next_turn(r, y, key, "MKAFTERADOPT the person's words after the adoption")
+    settled(r, "adopted-late", choice=choice, carryingKey=holding(deliveries(r), key))
+    since = time.time()
+    r.mark("route", key=key)
+    prompt_in(r, "y", "BUSY 1 MKAFTERADOPT the person's words after the adoption")
+    took = landed(r, y, key, since, 30)
+    r.quiet(3.0)
     settled(r, "delivered", keyInY=took)
     return sheet_extra(r, y, [("x", w)], lever=lever, answered=key)
 
@@ -1647,12 +1666,28 @@ def refused_put(r, x):
 
 @scenario
 def sheet_fallback_asked(r):
-    """C8's H17, Y having asked: X asks q1 and q2 and q2 is dismissed (pending at the move); the marker lever holds Y's
-    adoption back; ←; Y asks a question of its own: the move is then due to fall back, and still waits on the marker,
-    seen holding before it is put back; Y's next pass falls back. q1 reads withdrawn with its reason, the dismissal
-    not delivered, under `show --json` and as the terminal prints `show`; a later put under X's address is refused
-    naming Y, and appends nothing."""
+    """C8's H17, Y having asked, and §T8's earlier daemon holding the fallback back: a daemon of the earlier checkout
+    (BGMOVE_SMINOS_OLD) runs and the marker is taken away; X asks q1 and q2 and q2 is dismissed (pending at the move);
+    ←; Y asks a question of its own: the move is then due to fall back, and waits on the earlier daemon, seen holding
+    before it is stopped, then on the marker, seen holding before it is put back; Y's next pass falls back. q1 reads
+    withdrawn with its reason, the dismissal not delivered, under `show --json` and as the terminal prints `show`, the
+    same after X's terminal ended and X resumed; a later put under X's address is refused naming Y, and appends
+    nothing."""
     s = surface(r)
+    old = subprocess.Popen(["env", "-i"] + ["%s=%s" % kv for kv in r.rig.env.items()]
+                           + [os.path.join(bg.need("BGMOVE_SMINOS_OLD"), "skills/sminos/scripts/sminos"), "daemon", "run"],
+                           cwd=r.rig.work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    r.wait(lambda: daemon_files(r)["run.lock"], 20)
+    r.mark("old-daemon", pid=old.pid, files=daemon_files(r))
+    try:
+        return fallback_asked(r, s, old)
+    finally:
+        if old.poll() is None:
+            old.kill()
+            old.wait(20)
+
+
+def fallback_asked(r, s, old):
     r.start()
     asked(r, Q1, Q2)
     x = r.x
@@ -1660,20 +1695,32 @@ def sheet_fallback_asked(r):
     time.sleep(2.0)
     s.take()
     y, first, w = moved(r, "left", [k2], adopts=False)
-    why = "the surface mawsd does not read keepers"
-    lever = waits_seen(r, y, why)
+    daemon_why = "an earlier sminos daemon runs"
+    lever = waits_seen(r, y, daemon_why)
     r.stub.scripts["ASKY"] = asking(QY)
     since = time.time()
     r.deliver(y, 1, "RUN-ASKY ask as the successor")
     r.idle_after(since, y)
     r.quiet(2.0)
     settled(r, "y-asked", probe=probe(r, y))
+    waits_seen(r, y, daemon_why, due="fallback")
+    lever_held(r, y, daemon_why, r.before_move, due="fallback", daemonRuns=old.poll() is None,
+               lockNamesIt=(daemon_files(r)["run.lock"] or "").startswith("pid %d " % old.pid))
+    old.terminate()
+    old.wait(20)
+    r.mark("old-daemon-stopped", files=daemon_files(r))
+    why = "the surface mawsd does not read keepers"
+    waits_seen(r, y, why, due="fallback", seconds=30)
     lever_held(r, y, why, r.before_move, due="fallback", registration=s.alive(),
                markerAbsent=not os.path.exists(s.marker))
     s.give()
     fell = r.wait(lambda: lines_of(r, y, "fell back"), 90)
     r.quiet(2.0)
     settled(r, "fell-back", lines=fell, shownX=show(r, x), shownY=show(r, y), textX=show_text(r, x))
+    end_terminal(r)
+    choice = resumed(r, "resumed", x)
+    time.sleep(3.0)
+    settled(r, "x-resumed", choice=choice, shownX=show(r, x), textX=show_text(r, x))
     later, refused = refused_put(r, x)
     return sheet_extra(r, y, [("x", w)], lever=lever, dismissed=k2, refused=refused, later=later)
 

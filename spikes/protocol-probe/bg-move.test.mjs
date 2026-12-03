@@ -737,6 +737,8 @@ test('sheet-agent: H8 (N29): q1, sent to the background agent about 1.5 s before
   // the first state that names Y still holds q1 pending
   const keeper = markOf(run, 'keeper');
   assert.ok(keeper.state.pending.includes(run.before));
+  // and held at the seam of the adoption's generation
+  assert.deepEqual([keeper.state.keeperGen, keeper.state.held.includes(run.before), keeper.state.seams[run.before]], [1, true, 1]);
   // q1, sent before the move: X's module finds the agent cut with no landing of it and gives it to the main
   // conversation (H8's second half), after ← and before the first state that names Y, by the times observed; after
   // the adoption the record holds it for main; it reaches main once, the agent never
@@ -775,7 +777,7 @@ test('sheet-resumed: H9 after an adoption: X resumed takes today\'s tool and mak
   assert.deepEqual(sheetRecord('sheet-resumed', ids.x).pending, []);
 });
 
-test('sheet-resumed-early: H9 before any adoption: with the marker taken away, X resumed takes today\'s tool, the record unchanged across the resume, and delivers nothing; the marker put back, Y adopts at its next pass and delivers the line once', () => {
+test('sheet-resumed-early: H9 before any adoption: with the marker taken away, X resumed takes today\'s tool, the record unchanged across the resume, and delivers nothing; Y stopped, the marker put back adopts nothing; Y adopts when it starts again, and delivers the line once', () => {
   const run = runOf('sheet-resumed-early');
   const ids = idsOf(run);
   assert.deepEqual(timeline(run, 'marker').map((m) => m.present), [true, false, true]);
@@ -786,10 +788,21 @@ test('sheet-resumed-early: H9 before any adoption: with the marker taken away, X
   assert.deepEqual(resumed.recordAfter, resumed.recordBefore);
   const before = markOf(run, 'answered-before-adoption');
   assert.deepEqual([before.door.out.results[0].state, canonicalIn(before.carryingKey), before.sheets[ids.x].keeper], ['queued', [], undefined]);
-  const keeper = markOf(run, 'keeper');
+  // Y stopped before the marker went back: with no process of Y's running, nothing adopts
+  const stopped = markOf(run, 'y-stopped');
   const back = timeline(run, 'marker').at(-1);
-  assert.ok(held.t < back.t && back.t < keeper.ms);
+  assert.ok(held.t < stopped.t && stopped.t < back.t && !stopped.running);
+  const idle = markOf(run, 'marker-back-y-stopped');
+  assert.deepEqual([idle.yRuns, idle.sheets[ids.x].keeper], [false, undefined]);
+  // Y started again (resumed in a terminal of its own): that start adopts
+  const start = timeline(run, 'terminal').find((m) => m.name === 'y');
+  assert.deepEqual(start.args, ['--resume', ids.y]);
+  const keeper = markOf(run, 'keeper');
+  assert.ok(idle.t < start.t && start.t < keeper.ms, `${idle.t} < ${start.t} < ${keeper.ms}`);
   assert.deepEqual([keeper.state.keeper, keeper.state.verdicts[run.answered]], [ids.y, 'applied']);
+  const yStart = run.sheetLines['debug-y.log'];
+  assert.ok(yStart.sessions.includes(ids.y));
+  assert.ok(yStart.lines.some((l) => l.line.startsWith(`sheet: this conversation's sheet, moved here from ${short(ids.x)}, is adopted`)), JSON.stringify(yStart.lines));
   keptBy('sheet-resumed-early', ids.x, ids.y);
   onceIn(run, run.answered, ids.y);
 });
@@ -893,11 +906,20 @@ function refusedNaming(run, ids, why) {
   assert.deepEqual(after, before, 'nothing appended or changed');
 }
 
-test('sheet-fallback-asked: H17, Y having asked: with the marker taken away the move waits, and once Y asks it is due to fall back and still waits; the marker put back, Y\'s next pass falls back: q1 withdrawn, the dismissal not delivered, in `show` and its JSON; a later put under X refused naming Y, appending nothing', () => {
+test('sheet-fallback-asked: H17, Y having asked, and an earlier daemon holding the fallback: with an earlier daemon running and the marker taken away the move waits, and once Y asks it is due to fall back and still waits on each; both let go, Y\'s next pass falls back: q1 withdrawn, the dismissal not delivered, in `show` and its JSON, the same after X is resumed; a later put under X refused naming Y, appending nothing', () => {
   const run = runOf('sheet-fallback-asked');
   const ids = idsOf(run);
   assert.deepEqual(timeline(run, 'marker').map((m) => m.present), [true, false, true]);
+  // the earlier daemon: running, its lock naming it, no sheet.json; the fallback due and waiting on it until it stops
+  const old = markOf(run, 'old-daemon');
+  assert.deepEqual([old.files['run.lock'].startsWith(`pid ${old.pid} `), old.files['sheet.json']], [true, null]);
+  const daemon = leverHeld(run, 'an earlier sminos daemon runs', 'fallback');
+  assert.deepEqual(daemon.live, { daemonRuns: true, lockNamesIt: true });
+  assert.deepEqual([daemon.probe.due, daemon.probe.why], ['fallback', 'asked']);
+  // the daemon stopped (its lock file stays, held by no one): the next wait Y's probe names is the marker's
+  const stopped = markOf(run, 'old-daemon-stopped');
   const held = leverHeld(run, MARKER_WAIT, 'fallback');
+  assert.ok(daemon.t < stopped.t && stopped.t < held.t, `${daemon.t} < ${stopped.t} < ${held.t}`);
   assert.deepEqual(held.live, { registration: true, markerAbsent: true });
   assert.deepEqual([held.probe.due, held.probe.why], ['fallback', 'asked']);
   const asked = markOf(run, 'y-asked').probe;
@@ -907,6 +929,13 @@ test('sheet-fallback-asked: H17, Y having asked: with the marker taken away the 
   assert.ok(fell.t > timeline(run, 'marker').at(-1).t);
   fellBack(markOf(run, 'fell-back').shownX, ids, 'asked', run.dismissed);
   fellBackText(markOf(run, 'fell-back').textX, ids);
+  // X's terminal ended, then X resumed: today's tool, and the record reads the same, the dismissal still not delivered
+  const ended = markOf(run, 'terminal-ended');
+  assert.ok(ended.gone && fell.t < ended.t);
+  const resumed = markOf(run, 'x-resumed');
+  assert.deepEqual(resumed.choice.map((l) => l.line), [`sheet: today: this conversation moved on to ${short(ids.y)}`]);
+  assert.deepEqual(resumed.shownX, markOf(run, 'fell-back').shownX, 'the same after X is resumed');
+  assert.deepEqual(resumed.textX, markOf(run, 'fell-back').textX);
   refusedNaming(run, ids, 'asked');
   assert.equal(sheetRecord('sheet-fallback-asked', ids.x).keeper, undefined);
   assert.ok(hasRecord('sheet-fallback-asked', ids.y));
@@ -1008,8 +1037,8 @@ const T8 = [
   { row: 'before M2 in X\'s process, this version in Y\'s: /background, Y adopts at its start',
     staged: `${EACH_WAIT} (an earlier module's wait ends with its process); no recording sets an earlier module in X under /background` },
   { row: 'an earlier daemon running: both transitions wait (N9)',
-    rig: [{ set: 'sheet-cleanup', why: () => 'an earlier sminos daemon runs', due: 'adopt' }],
-    staged: `the fallback's wait: ${EACH_WAIT}; M1 Adoption.test_the_daemons_file_naming_another_pid_still_waits` },
+    rig: [{ set: 'sheet-cleanup', why: () => 'an earlier sminos daemon runs', due: 'adopt' },
+      { set: 'sheet-fallback-asked', why: () => 'an earlier sminos daemon runs', due: 'fallback' }] },
   { row: 'an earlier MAWS, its surface alive: both transitions wait (N27)',
     rig: [{ set: 'sheet-resumed-early', why: () => MARKER_WAIT, due: 'adopt' }, { set: 'sheet-fallback-asked', why: () => MARKER_WAIT, due: 'fallback' }] },
   { row: 'an earlier MAWS started after a transition, or serving sheets with no registration alive',
@@ -1027,25 +1056,29 @@ test('H20: every row of §T8 names its evidence; each premise a recording sets u
   keptBy('sheet', acceptance.old, acceptance.successor);
 });
 
-// The sub-parts of the rig's clauses that no set exercises, each with the staged test that covers it, in doperpowers'
-// sminos/tests at the merge the sets ran under (M1 test_sheet_moved.py; M2 mods/sheet-move.test.ts and
-// sheet-delivery.test.ts); the findings, "Not on the rig", say the same.
-const NOT_ON_RIG = {
-  H4: 'M2 sheet-move.test.ts "refused as unbound between a reservation and its hop: an idle reservation and a send are each let go, nothing submitted or sent"',
-  H6: EACH_WAIT,
-  H7: 'M2 sheet-move.test.ts "a key in a route\'s row before the row lands, the rest are cleared; the search stops at the row"; sheet-delivery.test.ts "a search output cut at its bound counts its whole lines: the newest rows, printed first"; sheet-move.test.ts "a seam with no transcript is no evidence: nothing is searched or settled"',
-  H8: 'M1 test_sheet_moved.py Adoption.test_an_answer_queued_for_a_running_subagent_goes_to_it_at_the_adopting_start, TheSeam.test_every_outcome_pending_at_the_change_is_held_for_the_main_conversation; M2b\'s suite for a sent outcome\'s landing search',
-  'H9, Y adopting at its own later start after X was resumed': 'M1 test_sheet_moved.py Adoption.test_a_start_that_asks_adopts_and_the_predecessor_is_fenced; M2 sheet-move.test.ts "a fork whose probe answers adoption due takes the sheet with the setting off and no surface alive; its start asks for the move and adopts" (the rig shows the adoption at a later pass of a running Y)',
-  H16: 'M1 test_sheet_moved.py TheProjection.test_after_a_move_src_names_x_the_writer_is_y_and_nothing_is_written_twice, .test_a_projection_x_cut_after_its_append_is_finished_by_y_without_a_second_line, .test_a_projection_paused_before_an_adoption_and_the_keepers_after_it_write_once',
-  'H17, an outcome held reading delivered': 'M2 sheet-move.test.ts "a fallback found due at a pass: the history before the row is searched for every key, and the event names the keys searched and found with it"',
-  'H17, a subagent\'s outcome saying so': 'M1 test_sheet_moved.py TheProbe.test_a_record_that_fell_back and the set\'s fallback vectors',
-  'H17, nothing withdrawn without evidence or with a call only staged': 'M1 test_sheet_moved.py WhatIsDue.test_each_case, .test_a_staged_call_alone_and_an_unapplied_line_alone_are_neither',
-  'H17, the asked form after X is resumed': 'M2 sheet-move.test.ts "a resumed session the probe names a predecessor takes today\'s tool, its record untouched; …"; M1 TheProbe.test_a_record_that_fell_back (the rig resumes X in the today form)',
-  H18: 'M2 sheet-move.test.ts "the source is waited for at most 250 ms, then the start is a fork\'s; a resume looks once, without the wait", "no probe for a startup or a clear, nor for a fork or a resume with no record near; …"',
-};
-test('the clauses\' sub-parts no set exercises each name the staged test that covers them', () => {
-  for (const [part, staged] of Object.entries(NOT_ON_RIG)) assert.match(staged, /^M[12]/, part);
-});
+// Not verified here. These are the parts of the rig's clauses that no set exercises, with the staged tests the spec
+// assigns them to, in doperpowers' sminos/tests at the merge the sets ran under (M1 test_sheet_moved.py; M2
+// mods/sheet-move.test.ts and sheet-delivery.test.ts). This is a note for the reader, like the findings' "Not on the
+// rig": no test here checks it, and none of it counts as the rig's evidence.
+//   H4: M2 sheet-move.test.ts "refused as unbound between a reservation and its hop: an idle reservation and a send
+//     are each let go, nothing submitted or sent".
+//   H6: M1 Adoption.test_each_wait_holds_both_transitions_back.
+//   H7: M2 sheet-move.test.ts "a key in a route's row before the row lands, the rest are cleared; the search stops at
+//     the row" and "a seam with no transcript is no evidence: nothing is searched or settled"; sheet-delivery.test.ts
+//     "a search output cut at its bound counts its whole lines: the newest rows, printed first".
+//   H8: M1 Adoption.test_an_answer_queued_for_a_running_subagent_goes_to_it_at_the_adopting_start,
+//     TheSeam.test_every_outcome_pending_at_the_change_is_held_for_the_main_conversation; M2b's suite for a sent
+//     outcome's landing search.
+//   H16: M1 TheProjection.test_after_a_move_src_names_x_the_writer_is_y_and_nothing_is_written_twice,
+//     .test_a_projection_x_cut_after_its_append_is_finished_by_y_without_a_second_line,
+//     .test_a_projection_paused_before_an_adoption_and_the_keepers_after_it_write_once.
+//   H17, an outcome held reading delivered: M2 sheet-move.test.ts "a fallback found due at a pass: the history before
+//     the row is searched for every key, and the event names the keys searched and found with it".
+//   H17, a subagent's outcome saying so: M1 TheProbe.test_a_record_that_fell_back and the set's fallback vectors.
+//   H17, nothing withdrawn without evidence or with a call only staged: M1 WhatIsDue.test_each_case,
+//     .test_a_staged_call_alone_and_an_unapplied_line_alone_are_neither.
+//   H18: M2 sheet-move.test.ts "the source is waited for at most 250 ms, then the start is a fork's; a resume looks
+//     once, without the wait" and "no probe for a startup or a clear, nor for a fork or a resume with no record near".
 
 // H22: a move where N8, N9 or N27 waits changes nothing until it proceeds: in every lever set X's record was the state
 // it was at the move when each lever was let go; and a session never moved (each spare, the fork) keeps a record of
