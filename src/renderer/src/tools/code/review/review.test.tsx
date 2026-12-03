@@ -32,6 +32,7 @@ import { accessibleDescription } from '../../../test-support/accessible-text';
 import { A, B, panelOf, resetPanelStores, TestHost } from '../../../test-support/panel';
 import { useTranscriptStore, type Row, type TranscriptSource, type TurnActivity, type TurnId } from '../../../transcript';
 import { journalToEvents } from '../../../transcript/dev/journal';
+import { DETACHED_KEPT } from '../../../stores/transcript'; // board 951, sweep#5
 import { api, builder, parent, task, tool, uuid } from '../../../transcript/model/test-events';
 import { codeProbes } from '../../../harness/code/codeProbes';
 import { codeTranscriptActions } from '../open-file';
@@ -2008,6 +2009,35 @@ describe('review tool', () => {
     act(() => push(next.events)); // another turn starts and streams
     expect(useTranscriptStore.getState().entries[A].state.order).toHaveLength(2);
     expect(result.current.list).toBe(before);
+  });
+
+  // Landing 2 review (board 951, sweep#5): the transcript store evicts a key after 16 newer detaches. A child's turn
+  // selected in Review stays reachable: the tab keeps the key holding it, hidden or shown, until its selection changes
+  // or the tab closes.
+  it('keeps a selected child turn loaded past the transcript store’s eviction, until the tab lets it go', async () => {
+    const child = `${A}:a1`;
+    const events = journalToEvents(loadSyntheticJournal('edit-and-receipt'));
+    const fixed = (snapshot: SessionEvent[]): TranscriptSource => ({ subscribe: () => () => {}, snapshot: () => Promise.resolve(snapshot) });
+    await act(() => useTranscriptStore.getState().attach(child, fixed(events)));
+    const divider = useTranscriptStore.getState().rows(child).find((row) => row.kind === 'divider' && row.files?.length);
+    const tab = {};
+    const shown = renderHook(() => useReviewData({ appSessionId: A, directory: '/repo', scope: 'turn', turnId: divider!.turnId!, tab }));
+    expect(shown.result.current.list.phase).toBe('ready');
+    shown.unmount(); // the tab hidden: its body unmounts
+    const evict = async () => {
+      for (let n = 0; n <= DETACHED_KEPT; n++) {
+        await act(() => useTranscriptStore.getState().attach(`other-${n}`, fixed([])));
+        act(() => useTranscriptStore.getState().detach(`other-${n}`));
+      }
+    };
+    act(() => useTranscriptStore.getState().detach(child)); // the child's transcript closed
+    await evict();
+    const again = renderHook(() => useReviewData({ appSessionId: A, directory: '/repo', scope: 'turn', turnId: divider!.turnId!, tab }));
+    expect(again.result.current.list.phase, 'shown again').toBe('ready');
+    again.unmount();
+    act(() => useReview.getState().releaseTab(tab)); // the tab closed
+    await evict();
+    expect(useTranscriptStore.getState().entries[child], 'let go with the tab').toBeUndefined();
   });
 
   it('says the turn is not loaded when the transcript store holds no such turn', async () => {

@@ -90,6 +90,11 @@ export interface TranscriptStore {
   // follows it lives on when its last view detaches; nothing when no source is attached. The returned function lets go
   // once, and lets go of nothing when another source has replaced that attachment since.
   hold(key: string): () => void;
+  // Landing 2 review (board 951, sweep#5): keeps the key's state while it is detached, as one more keeper, so it is not
+  // evicted (Review's selected turn, which nothing else would load again). It holds no attachment, so the state stops
+  // following its source when the last view detaches. The returned function lets go once; let go, a detached key
+  // counts as the most recent detach.
+  keep(key: string): () => void;
   drop(key: string): void; // release every attachment and forget the state, and the key's agent lookup
   // perf-under-load M4 (board 951): hears each key whose state the store lets go, a detached key it evicts or one
   // dropped, after the notice that says so; the returned function stops it.
@@ -338,8 +343,9 @@ export function createTranscriptStore() {
   let nonce = 0;
   const reaching = new Map<string, number>(); // each key's jump into history in progress, by its run
   const views = new Map<string, Set<ComposeView>>(); // UX wave U2b: each key's mounted views (`mountView`)
-  // perf-under-load M4: the keys no holder attaches, oldest detach first; and what each evicted key kept
+  // perf-under-load M4: the keys no holder attaches and nobody keeps, oldest detach first; and what each evicted key kept
   const detached = new Set<string>();
+  const keepers = new Map<string, Set<symbol>>(); // board 951, sweep#5: each key's live `keep`s; `drop` forgets them
   const evicted = new Map<string, { ui: TranscriptUi; following: boolean }>();
   const forgetting = new Set<(key: string) => void>();
   const forgotten = (keys: Iterable<string>) => {
@@ -384,7 +390,11 @@ export function createTranscriptStore() {
         () => {
           if (!current()) return;
           if (staged !== null) {
-            const state = withAgents(staged, lookups.get(key)); // a lookup set while staging applies too
+            // Installed under what the reader chose up to now, not under the choices staging began with: a choice made
+            // while the read was out (the report/transcript toggle, a turn opened) went to the published entry
+            // (Landing 2 review, board 951, scalpel-2#2). A lookup set while staging applies too.
+            const chosen = entry(key)?.state.ui;
+            const state = withAgents(chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')), lookups.get(key));
             staged = null; // later batches apply to the installed state
             attached.restartUi = null;
             // A jump asked for during the round trip (C5 remounting a kept session at an attention item's row) was
@@ -489,6 +499,28 @@ export function createTranscriptStore() {
       const mounted = views.get(key);
       return mounted?.size ? [...mounted].map((compose) => compose(current)) : [{ rows: current.rows, liveMarked: liveMarkedRowIds(current.state) }];
     };
+    // perf-under-load M4: a key no holder attaches is now the most recent detached one, unless somebody keeps it (sweep#5);
+    // past `DETACHED_KEPT`, the oldest lets its events and rows go, keeping what the reader chose, and its agent lookup
+    // goes as `drop` lets it go (scalpel-2#3: the slot's `useAgentLookup` pushes it again on mount). All in one notice.
+    const settleDetached = (key: string) => {
+      detached.delete(key);
+      if (!keepers.has(key)) detached.add(key);
+      let entries: Record<string, TranscriptEntry> | null = null;
+      const gone: string[] = [];
+      for (const oldest of detached) {
+        if (detached.size <= DETACHED_KEPT) break;
+        detached.delete(oldest);
+        const left = entry(oldest);
+        if (!left) continue;
+        evicted.set(oldest, { ui: readerChoices(left.state.ui), following: left.following });
+        lookups.delete(oldest);
+        entries ??= { ...get().entries };
+        delete entries[oldest];
+        gone.push(oldest);
+      }
+      set(entries === null ? {} : { entries });
+      forgotten(gone);
+    };
     const scoped = (turn: TurnId | null): TurnId[] | 'all' => (turn === null ? 'all' : [turn]);
     // A jump to a cell wherever its turn has it (`jumpTo`'s search); false when the key holds no such cell.
     const jumpToCell = (key: string, cell: CellId, turnId?: TurnId): boolean => {
@@ -582,25 +614,21 @@ export function createTranscriptStore() {
         if (!attached || --attached.count > 0) return;
         release(attached);
         attachments.delete(key);
-        // perf-under-load M4: the key is now the most recent detached one; past `DETACHED_KEPT`, the oldest lets its
-        // events and rows go, keeping what the reader chose. All in the one notice below.
-        detached.delete(key);
-        detached.add(key);
-        let entries: Record<string, TranscriptEntry> | null = null;
-        const gone: string[] = [];
-        for (const oldest of detached) {
-          if (detached.size <= DETACHED_KEPT) break;
-          detached.delete(oldest);
-          const left = entry(oldest);
-          if (!left) continue;
-          evicted.set(oldest, { ui: readerChoices(left.state.ui), following: left.following });
-          entries ??= { ...get().entries };
-          delete entries[oldest];
-          gone.push(oldest);
-        }
         // UX wave U5a (Decision Log 52): `attached(key)` changed, so a selector that reads it is asked again
-        set(entries === null ? {} : { entries });
-        forgotten(gone);
+        settleDetached(key);
+      },
+
+      keep(key) {
+        const token = Symbol(key);
+        let mine = keepers.get(key);
+        if (!mine) keepers.set(key, (mine = new Set()));
+        mine.add(token);
+        detached.delete(key);
+        return () => {
+          if (!mine.delete(token) || mine.size > 0 || keepers.get(key) !== mine) return; // let go already, or dropped since
+          keepers.delete(key);
+          if (!attachments.has(key) && entry(key)) settleDetached(key);
+        };
       },
 
       hold(key) {
@@ -622,6 +650,7 @@ export function createTranscriptStore() {
         lookups.delete(key);
         detached.delete(key); // perf-under-load M4
         evicted.delete(key);
+        keepers.delete(key); // sweep#5: forgotten whole
         const entries = { ...get().entries };
         delete entries[key];
         set({ entries });

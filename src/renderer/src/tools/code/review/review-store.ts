@@ -78,6 +78,9 @@ export interface ReviewStore {
   keepCommit(tab: object, target: DiffTarget | null, read: boolean): void;
   commitHead(tab: object, head: string | null): void; // the status's head as the tab saw it: a move asks one membership check
   releaseTab(tab: object): void; // the tab closed
+  // board 951, sweep#5: the transcript key holding the tab's selected turn, kept from the transcript store's eviction
+  // (`keep`) until the selection names another key or none, or the tab closes
+  keepTurn(tab: object, key: string | null): void;
   reset(): void; // tests
 }
 
@@ -121,6 +124,7 @@ export function createReviewStore(
     // M9 fix 2 (Decision Log 38, 2): a commit's membership belongs to the holds that asked it: the last release forgets it
     // and drops a check still out, as it forgets the diff, so the next full read's `onHead` stands until HEAD moves again
     const commitHolds = new Map<string, number>();
+    const turnKeeps = new Map<object, { key: string; release: () => void }>(); // board 951, sweep#5: by tab
     let epoch = 0; // bumped by `reset`: a release made before it touches nothing a hold after it made
 
     // Decision Log 54: a membership check is addressed by a holder of the commit there when it is asked (now, again after
@@ -240,7 +244,18 @@ export function createReviewStore(
         if (before !== null && before !== head) get().checkMembership(entry.target);
       },
 
-      releaseTab: letGo,
+      releaseTab(tab) {
+        letGo(tab);
+        get().keepTurn(tab, null);
+      },
+
+      keepTurn(tab, key) {
+        const was = turnKeeps.get(tab);
+        if (was?.key === key) return;
+        if (key === null) turnKeeps.delete(tab);
+        else turnKeeps.set(tab, { key, release: useTranscriptStore.getState().keep(key) });
+        was?.release();
+      },
 
       reset() {
         epoch += 1;
@@ -248,6 +263,8 @@ export function createReviewStore(
         checking.clear();
         owedChecks.clear();
         kept.clear();
+        for (const { release } of turnKeeps.values()) release();
+        turnKeeps.clear();
         commitHolds.clear();
         set({ diffs: new Map(), files: new Map(), onHead: new Map() });
       },
@@ -392,6 +409,8 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
   // Last turn: the store key holding the turn, then the turn's activity entry, which C6 keeps while the turn is
   // unchanged, so another turn streaming recomputes nothing here; the divider is read with it.
   const turnKey = useTranscriptStore((s) => (scope === 'turn' && turnId !== null ? turnKeyOf(s.entries, appSessionId, turnId) : null));
+  // board 951, sweep#5: the tab keeps that key past the transcript store's eviction (no cleanup: hidden, the tab keeps it)
+  useEffect(() => useReview.getState().keepTurn(tab, turnKey), [tab, turnKey]);
   const activity = useTranscriptStore((s): TurnActivity | null => (turnKey !== null ? (s.activity(turnKey).find((a) => a.turnId === turnId) ?? null) : null));
   const turn = useMemo(() => {
     if (turnKey === null || turnId === null) return null;
