@@ -312,6 +312,14 @@ function hostPortOf(target: string): string {
   return `${url.hostname}:${url.port !== '' ? url.port : url.protocol === 'wss:' || url.protocol === 'https:' ? '443' : '80'}`;
 }
 
+/**
+ * `text` with each address in it as `<address>`: a ws:// or wss:// URL, a bracketed IPv6 or an IPv4 with its port if
+ * any, and a bare IPv6 with `::` (errorWords writes an aggregate's inner IPv6 so). The repeated lines are shared (the
+ * 12-03 mini swap).
+ */
+const ADDRESSES = [/\bwss?:\/\/[^\s,;)]+/g, /\[[0-9a-fA-F:.]+\](?::\d+)?/g, /\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, /(?<![\w:])[0-9a-fA-F:]*::[0-9a-fA-F:]*/g];
+const withoutAddresses = (text: string): string => ADDRESSES.reduce((out, address) => out.replace(address, '<address>'), text);
+
 /** `open` raced against `signal`: rejected at the abort, and whatever the open brings later closed (P5 O15 M2b §F, row 10). */
 function abortable<T>(open: Promise<T>, signal: AbortSignal, close: (value: T) => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -539,7 +547,10 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
       skippedRecord = record.body.issued;
       log(`skipped ${record.body.addresses.length - addresses.length} address(es) of the endpoint record issued ${record.body.issued}: not a tailnet ws:// address`);
     }
-    if (addresses.length === 0) return null;
+    if (addresses.length === 0) {
+      once('no tailnet address', `the endpoint record issued ${record.body.issued} advertises no tailnet address to dial (logged once)`);
+      return null;
+    }
     // The listener charges a source only for an upgrade it accepts, so the link spends a token only on a socket that
     // opened: a dial refused, timed out or answered 503 spends none. One attempt runs at a time, so the token `holds`
     // saw is still there when the socket opens. An accepted upgrade whose 101 is lost is counted by the listener alone;
@@ -554,9 +565,9 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     try {
       won = await raceDirect(addresses, timing.DIRECT_DIAL_MS, dialOne);
     } catch (error) {
-      // its words name no address (carriers.ts's `dialWords`)
+      // its words name no address (carriers.ts's `dialWords`); scrubbed all the same
       if (!signal.aborted) {
-        const reason = errorWords(error);
+        const reason = withoutAddresses(errorWords(error));
         once(`dials ${reason}`, `the direct dials failed: ${reason} (the endpoint record issued ${record.body.issued}; logged once per reason)`);
       }
       return null;
@@ -650,9 +661,11 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   /**
    * §F: a failed attempt's line, once per lane and reason until the next `up`, and again each FAILED_LINE_AGAIN_MS while
    * the link stays down, so a long outage stays in the log (the 12-03 mini swap: 18.5 minutes down, one line at the start).
+   * The reason's addresses are scrubbed, since the line repeats.
    */
   function failedLine(which: Carrier | "today's", reason: string, next: number | null): void {
-    once(`failed ${which} ${reason}`, `attempt failed (${which}): ${reason}; ${next === null ? 'no next attempt of its own' : `next in ${Math.round(next)} ms`}`, timing.FAILED_LINE_AGAIN_MS);
+    const words = withoutAddresses(reason);
+    once(`failed ${which} ${words}`, `attempt failed (${which}): ${words}; ${next === null ? 'no next attempt of its own' : `next in ${Math.round(next)} ms`}`, timing.FAILED_LINE_AGAIN_MS);
   }
 
   /** §F: one attempt's dial counter; each dial past the first is a catch-up's redial and writes its line. */

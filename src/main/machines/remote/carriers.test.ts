@@ -80,7 +80,13 @@ describe('the direct race', () => {
     const refused = Object.assign(new Error('connect ECONNREFUSED 100.64.1.2:47830'), { code: 'ECONNREFUSED' });
     const late = await raceDirect(['ws://100.64.1.1:47830', 'ws://100.64.1.2:47830'], 20, (url) => (url.includes('1.2:') ? Promise.reject(refused) : new Promise(() => {}))).catch((error: Error) => error.message);
     expect(late).toBe('no direct address opened within 20 ms (2 dialled: timed out, ECONNREFUSED)');
-    for (const words of [failed, late]) expect(words).not.toMatch(/127\.0\.0\.1|100\.64|ws:|47830/);
+
+    // only known words pass: an uncoded error, or an odd code, may hold a URL, and is `failed`
+    const invalid = new SyntaxError('Invalid URL: ws://100.64.1.2:99999');
+    const odd = Object.assign(new Error('x'), { code: 'at ws://100.64.1.2:47830' });
+    const unknown = await raceDirect(['ws://100.64.1.1:47830', 'ws://100.64.1.2:47830'], 2000, (url) => Promise.reject(url.includes('1.1:') ? invalid : odd)).catch((error: Error) => error.message);
+    expect(unknown).toBe('no direct address opened (2 dialled: failed, failed)');
+    for (const words of [failed, late, unknown]) expect(words).not.toMatch(/127\.0\.0\.1|100\.64|ws:|47830/);
   });
 
   it('carries binary messages both ways over a real socket, and reports its end as `carrier`', async () => {

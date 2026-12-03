@@ -100,14 +100,14 @@ class DialFailed extends Error {
 }
 
 /**
- * Why one dial failed, naming no address: these lines are shared (the 12-03 mini swap). A socket's error by its code,
- * since its message carries the address and port.
+ * Why one dial failed, naming no address: these lines are shared (the 12-03 mini swap). Only known words pass: a
+ * DialFailed's, or a socket error's code (`ECONNREFUSED`); anything else, whose message may hold a URL (ws's
+ * `Invalid URL …`), is `failed`.
  */
 function dialWords(error: unknown): string {
   if (error instanceof DialFailed) return error.words;
   const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
-  if (typeof code === 'string') return code;
-  return error instanceof Error ? error.message : String(error);
+  return typeof code === 'string' && /^E[A-Z0-9_]+$/.test(code) ? code : 'failed';
 }
 
 /**

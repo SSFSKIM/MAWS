@@ -229,7 +229,8 @@ async function harness(options: HarnessOptions = {}) {
     hub: options.hub === false ? null : { url: 'http://127.0.0.1:9', headers: async () => ({}) },
   };
   session.set(signedIn);
-  const net = { direct: true, relay: true };
+  /** `directError`: what a refused direct dial throws. */
+  const net = { direct: true, relay: true, directError: 'refused' };
   const reach = options.window === true ? fakeReach() : null;
   if (options.openBeforeCreation === true) reach!.reach.openWindow('wake');
   /** Each carrier's handshake verdicts, in turn: null succeeds, a reason throws that ChannelError. */
@@ -310,7 +311,7 @@ async function harness(options: HarnessOptions = {}) {
         signal?.addEventListener('abort', () => later.reject(signal.reason), { once: true });
         await later.promise;
       }
-      if (!net.direct) throw new Error('refused');
+      if (!net.direct) throw new Error(net.directError);
       return duplex('direct');
     },
     openRelay: async (_url, _headers, signal): Promise<RelaySocket> => {
@@ -504,7 +505,8 @@ describe('the log of a link that stays down', () => {
     await settle();
     await advance(3000); // attempts at 0, 1 and 3 s, each dial refused
     expect(h.directDials()).toHaveLength(3);
-    expect(linesWith(h, 'direct dials failed')).toEqual([`${h.o.ref}: the direct dials failed: no direct address opened (1 dialled: refused) (the endpoint record issued 2026-10-28T12:00:00.000Z; logged once per reason)`]);
+    // the harness's refusal is an uncoded error, so its words are `failed`
+    expect(linesWith(h, 'direct dials failed')).toEqual([`${h.o.ref}: the direct dials failed: no direct address opened (1 dialled: failed) (the endpoint record issued 2026-10-28T12:00:00.000Z; logged once per reason)`]);
     h.directPlan.push('stall'); // the attempt at 7 s: its dial never answers, and the race times out at 8 s
     await advance(5000);
     expect(linesWith(h, 'direct dials failed')).toHaveLength(2);
@@ -522,6 +524,23 @@ describe('the log of a link that stays down', () => {
     expect(h.directDials()).toEqual([]);
     expect(linesWith(h, 'endpoint record')).toEqual([`${h.o.ref}: no endpoint record for this machine verifies, or none is held: no direct address to dial (logged once)`]);
     expect(linesWith(h, 'attempt failed')).toEqual([`${h.o.ref}: attempt failed (today's): no direct carrier, and no hub; next in 1000 ms`]);
+  });
+
+  it.each([[['ws://192.168.1.2:47830']], [[]]])('says once that a record advertising %j has no tailnet address to dial', async (addresses) => {
+    const h = await harness({ hub: false, addresses });
+    await settle();
+    await advance(3000);
+    expect(h.directDials()).toEqual([]);
+    expect(linesWith(h, 'advertises')).toEqual([`${h.o.ref}: the endpoint record issued 2026-10-28T12:00:00.000Z advertises no tailnet address to dial (logged once)`]);
+  });
+
+  it('writes no address of a failed attempt’s reason', async () => {
+    const h = await woken({ hub: false });
+    h.net.direct = false;
+    h.net.directError = 'connect ETIMEDOUT (ETIMEDOUT 100.64.1.2:47830, ENETUNREACH fd7a:115c:a1e0::1:47830) at ws://100.64.1.2:47830/x, [fd7a:115c:a1e0::1]:47830';
+    h.window.answer(DIRECT);
+    await settle();
+    expect(linesWith(h, 'attempt failed (direct)')).toEqual([`${h.o.ref}: attempt failed (direct): connect ETIMEDOUT (ETIMEDOUT <address>, ENETUNREACH <address>) at <address>, <address>; next in 100 ms`]);
   });
 
   it('writes a failed attempt’s line again 10 minutes on while the link stays down, and not sooner', async () => {
