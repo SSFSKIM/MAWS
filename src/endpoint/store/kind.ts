@@ -1,0 +1,73 @@
+// A kind of the hosted store, the engine's side (Z6 of docs/doperpowers/specs/2026-12-03-hosted-store-design.md; its H2
+// execution document, docs/doperpowers/plans/2026-12-03-hosted-store-h2-machine.md, Interfaces). The engine knows
+// nothing more of a kind than this: a mark of whether a read might differ, a watch from outside the spine, a whole read,
+// a stub's title, a file's path, and, for a press, the kind's own reading of it, its files staged, the door's first
+// answer and the door. A kind names what a press is aimed at and never judges it: press-check.ts alone does.
+//
+// What a kind must hold to, which the engine relies on and cannot check:
+//   - its door applies a key once and answers its first verdict again, before it reads the record, for longer than a
+//     press can arrive (30 days); the engine's own record of answers can be lost, the door's cannot;
+//   - `read` is whole or nothing, at one moment of the source; `stamp` moves whenever a read would differ, private
+//     counts and what a read computes among it; `stamp` and `watch` load no spine, and `watch` alone moves nothing;
+//   - the envelope is the kind's: `whose` with the owners as the machine reads them, `lapses`, `bytes`, and a notice
+//     whose id is the same every time the record is sent for the same cause;
+//   - a private record is not in a read: it is counted in `status.private`;
+//   - a receipt is the door's printed object, returned already cut to what the pressing member may be sent, by `door`
+//     and by `known` alike; `wait` is for whatever may still come right;
+//   - `admit` reads nothing the press did not sign beyond the kind's own switch and door version, and `stands()` says,
+//     with no await, whether those are as it read them; it names a sheet by its storage session, never by a pair the
+//     press was shown;
+//   - `known` answers what running the door again would, for a key the door applied; `door` runs the door and nothing
+//     before it.
+import type { Hex64, Press, PressRefusal, StorePrivate, StoreRecord, StoreWhose } from 'org-protocol';
+import type { SheetKept, SheetStanding } from '../sheet-standing';
+
+export type KindStatus = { on: boolean; set: number | null; private: StorePrivate[] };
+export type KindRead =
+  | { form: 'whole'; status: KindStatus; records: StoreRecord[] }
+  | { form: 'streams'; status: KindStatus; streams: Array<{ project: string; writer: string; whose: StoreWhose; records: StoreRecord[] }> };
+
+/** What a press is aimed at. The kind names it; press-check.ts alone judges it. */
+export type PressTarget =
+  | { of: 'machine' } // an owner of the machine
+  | { of: 'sheet'; session: string }; // an owner of the record's keeper as the machine holds it, by sheet-standing.ts
+export type KindAdmit =
+  | { ok: true; target: PressTarget; stands(): boolean } // stands: synchronous; false once anything admit read has moved
+  | { ok: false; refusal: 'malformed' | 'switched-off' | 'old-door'; detail?: string }
+  | { ok: false; wait: string };
+
+export type DoorContext = {
+  recorded: string; // the hub's clock at the press: the pressed time a door is given
+  files: ReadonlyMap<Hex64, string>; // each file the press names, fetched and checked, by its path
+  kept?: SheetKept; // a sheet target's: the pair the verdict named, which the door is given
+  standing?: SheetStanding; // a sheet target's: the step prepared for the member, for the receipt's cut
+};
+export type DoorAnswer =
+  | { is: 'receipt'; receipt: Record<string, unknown>; verdicts?: string[] } // verdicts: line keys whose verdict follows
+  | { is: 'refusal'; refusal: PressRefusal; detail?: string }
+  | { is: 'wait'; why: string };
+
+export type StoreKind = {
+  readonly name: string; // isStoreKind
+  readonly form: 'whole' | 'streams';
+  /** A mark of everything a read could show differently, made without the spine and without reading a record; null: cannot tell now. */
+  stamp(): Promise<string | null>;
+  /** Tells of a possible change, from outside the spine; returns its stop. A lost call costs at most the slow pass. */
+  watch(changed: () => void): () => void;
+  /** One whole read at one moment of the source, in the order records should reach the hub; null or a throw: no list. */
+  read(): Promise<KindRead | null>;
+  /** The title and the state a record too large for the hub is shown by. */
+  stub(record: StoreRecord): { title: string; state: string };
+  /** The path of one of the kind's files, to be streamed to the hub; null: not held. */
+  open(sha256: Hex64): Promise<string | null>;
+  /** The kind's own reading of a press already proved: its shape, its switch, its door's version, and what it is aimed at. */
+  admit(press: Press): Promise<KindAdmit>;
+  /** Puts a press's files where the door expects them; absent, the kind takes no file and a press naming one is malformed. */
+  stage?(press: Press, files: ReadonlyMap<Hex64, string>): Promise<{ ok: true } | { ok: false; refusal: 'malformed' | 'file-missing'; detail?: string } | { ok: false; wait: string }>;
+  /** What the door first answered for this press's keys, read without applying anything; null: the door does not know them. A kind with `stage` must give it. */
+  known?(press: Press, ctx: Pick<DoorContext, 'kept' | 'standing'>): Promise<DoorAnswer | null>;
+  /** Runs the door, and does nothing else before it. */
+  door(press: Press, ctx: DoorContext): Promise<DoorAnswer>;
+  /** A line's verdict from the record, by its key; null: not yet; 'never': it will not come. Absent where no receipt names one. */
+  verdict?(press: { key: string; record: string | null }, line: string): Promise<Record<string, unknown> | null | 'never'>;
+};

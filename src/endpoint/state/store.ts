@@ -20,6 +20,7 @@ import {
   isRootTransition,
   isSigned,
   isSignedOrgState,
+  isStoreList,
   keyId,
   type Certificates,
   type CertRetirement,
@@ -34,7 +35,8 @@ import {
 import * as z from 'zod';
 import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-path';
 import { checkPrivateFile, removeFile, StateFileError, sweepTemporaries, syncDirectory, writeAtomic } from './files';
-import { moveRecordsAside, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
+import { moveRecordsAside, moveStoreAside, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
+import type { ListBody } from '../store/list';
 
 export const PERMISSION_MODES = ['plan', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'] as const;
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
@@ -199,6 +201,31 @@ const ProvisioningSchema = z.strictObject({
  */
 const AuthoritySchema = z.strictObject({ version: z.literal(1), org: z.string().min(1), hub: z.string().min(1), recoveryPub: z.string().min(1) });
 
+/**
+ * The hosted store's sync (docs/doperpowers/plans/2026-12-03-hosted-store-h2-machine.md, M1; src/endpoint/store/): for
+ * each kind, its last finished list with the stamp it was made under, its holes (files of taken records this machine
+ * could not send) and the backoff of a pass that keeps failing. `of` names the enrollment it was made under (the
+ * authority, as `records-authority.json` names one, and the machine's ref): one made under another is nothing held, so
+ * a list of the org before is never sent to the hub after. Absent, or not holding its shape, it is nothing held (it
+ * refuses nothing): losing it costs one read.
+ */
+const Hex64Text = z.string().regex(/^[0-9a-f]{64}$/);
+const isListBody = (value: unknown): value is ListBody =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) && !('v' in value) && !('link' in value) && !('list' in value) && isStoreList({ ...value, v: 1, link: 1, list: 1 });
+const StoreOfSchema = z.strictObject({ org: z.string().min(1), hub: z.string().min(1), recoveryPub: z.string().min(1), ref: z.string().min(1) });
+const StoreSyncedSchema = z.strictObject({
+  v: z.literal(1),
+  of: StoreOfSchema,
+  kinds: z.record(
+    z.string().min(1),
+    z.strictObject({
+      held: z.strictObject({ stamp: z.string(), list: custom<ListBody>(isListBody) }).nullable(),
+      holes: z.record(Hex64Text, z.strictObject({ id: z.string().min(1), digest: Hex64Text, size: z.number().int().nonnegative() })),
+      retry: z.strictObject({ of: z.string().nullable(), at: z.number().int().nonnegative(), tries: z.number().int().positive(), what: z.enum(['pass', 'read']) }).nullable(),
+    }),
+  ),
+});
+
 /** `retire`'s durable record (O14 M1, Interfaces §B): the same signed record and `notAfter` on every rerun. */
 const RetirementSchema = z.strictObject({
   version: z.literal(1),
@@ -267,6 +294,9 @@ export type PolicyFile = z.infer<typeof PolicySchema>;
 export type ListingsFile = z.infer<typeof ListingsSchema>;
 export type NotifiedFile = z.infer<typeof NotifiedSchema>;
 export type SheetCountedFile = z.infer<typeof SheetCountedSchema>;
+export type StoreSyncedFile = z.infer<typeof StoreSyncedSchema>;
+/** The enrollment a store file was made under: its authority and the machine's ref. */
+export type StoreOf = StoreSyncedFile['of'];
 export type WebAuthnFile = z.infer<typeof WebAuthnSchema>;
 export type LegacyFile = z.infer<typeof LegacySchema>;
 export type HostsFile = z.infer<typeof HostsSchema>;
@@ -292,6 +322,7 @@ export const FILES = {
   listings: 'listings.json',
   notified: 'notified.json',
   sheetCounted: 'sheet-counted.json', // the question sheet's C6.3: what the hub holds of each sheet
+  storeSynced: 'store-synced.json', // the hosted store's H2: what the sync holds of each kind
   webauthn: 'webauthn.json',
   hosts: 'hosts.json',
   delegation: 'delegation.json',
@@ -318,6 +349,7 @@ export class EndpointState {
   #listings: ListingsFile = {};
   #notified: NotifiedFile = {};
   #sheetCounted: SheetCountedFile | null = null;
+  #storeSynced: StoreSyncedFile | null = null;
   #webauthn: WebAuthnFile = {};
   #legacy: LegacyFile | null = null;
   #hosts: HostsFile = {};
@@ -363,6 +395,8 @@ export class EndpointState {
       const notified = read(FILES.notified, NotifiedSchema);
       // C6.3: kept by this module alone; one that does not hold its shape is nothing kept, never a refusal
       const sheetCounted = checkPrivateFile(join(dir, FILES.sheetCounted), options.uid) ? (SheetCountedSchema.safeParse(parseJson(fs.readFileSync(join(dir, FILES.sheetCounted), 'utf8'))).data ?? null) : null;
+      // the hosted store's H2: likewise
+      const storeSynced = checkPrivateFile(join(dir, FILES.storeSynced), options.uid) ? (StoreSyncedSchema.safeParse(parseJson(fs.readFileSync(join(dir, FILES.storeSynced), 'utf8'))).data ?? null) : null;
       const webauthn = read(FILES.webauthn, WebAuthnSchema);
       const legacy = read(FILES.legacy, LegacySchema);
       const hosts = read(FILES.hosts, HostsSchema);
@@ -395,6 +429,7 @@ export class EndpointState {
       state.#listings = listings ?? {};
       state.#notified = notified ?? {};
       state.#sheetCounted = sheetCounted;
+      state.#storeSynced = storeSynced;
       state.#webauthn = webauthn ?? {};
       state.#legacy = legacy;
       state.#hosts = hosts ?? {};
@@ -479,6 +514,16 @@ export class EndpointState {
   get sheetCounted(): SheetCountedFile | null {
     return this.#sheetCounted;
   }
+  /** The enrollment a store file is made under now: the enrollment's authority and its ref; null while none is held. */
+  storeOf(): StoreOf | null {
+    const authority = this.#enrolledAuthority();
+    return authority === null || this.#enrollment === null ? null : { ...authority, ref: this.#enrollment.ref };
+  }
+  /** What the hosted store's sync holds of each kind, where it was made under `of`; null otherwise (or when nothing is). */
+  storeSynced(of: StoreOf): StoreSyncedFile['kinds'] | null {
+    const held = this.#storeSynced;
+    return held !== null && sameStoreOf(held.of, of) ? held.kinds : null;
+  }
   /** Each web-cards credential's last signature counter; empty when none was seen. */
   get webauthn(): WebAuthnFile {
     return this.#webauthn;
@@ -523,6 +568,14 @@ export class EndpointState {
   setSheetCounted(value: SheetCountedFile): void {
     this.#write(FILES.sheetCounted, SheetCountedSchema.parse(value));
     this.#sheetCounted = value;
+  }
+  /** Writes what the hosted store's sync holds, made under `of`, which must be the enrollment held now (`storeOf`). */
+  setStoreSynced(of: StoreOf, kinds: StoreSyncedFile['kinds']): void {
+    const now = this.storeOf();
+    if (now === null || !sameStoreOf(now, of)) throw new Error('store-synced.json is not written: it was made under another enrollment than the one held');
+    const value = StoreSyncedSchema.parse({ v: 1, of, kinds });
+    this.#write(FILES.storeSynced, value);
+    this.#storeSynced = value;
   }
   setWebAuthn(value: WebAuthnFile): void {
     this.#write(FILES.webauthn, WebAuthnSchema.parse(value));
@@ -584,6 +637,8 @@ export class EndpointState {
       return false;
     }
     const moved = moveRecordsAside(this.dir, now) !== null;
+    // the hosted store's files of the authority before: nothing of them is sent to the hub after
+    if (moveStoreAside(this.dir, now) !== null) this.#storeSynced = null;
     this.#setAuthority(authority);
     return moved;
   }
@@ -626,6 +681,7 @@ export class EndpointState {
     this.#listings = {};
     this.#notified = {};
     this.#sheetCounted = null;
+    this.#storeSynced = null;
     this.#projectsHeld = {};
     this.#delegation = null;
     this.#provisioning = null;
@@ -723,6 +779,7 @@ async function privateKeyIds(dir: string): Promise<string[]> {
 }
 
 const sameAuthority = (a: Authority, b: Authority) => a.org === b.org && a.hub === b.hub && a.recoveryPub === b.recoveryPub;
+const sameStoreOf = (a: StoreOf, b: StoreOf) => sameAuthority(a, b) && a.ref === b.ref;
 
 function parseJson(text: string): unknown {
   try {

@@ -21,7 +21,7 @@ import {
 import { decodeEnrollmentCodeV2, MACHINE_KEY_PATH, REDEEM_PATH, type Redeemed } from 'desk-hub/protocol';
 import { admittedRequest, fetchOrgState, hubRequest, refusalOf, type Credentials, type HubDeps } from './hub-http';
 import { REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets'; // board ticket 934: beside ADMIT_MS, where the command line reads both
-import type { AdoptResult, EndpointOrg } from './org-sync';
+import type { EndpointOrg, SyncResult } from './org-sync';
 import type { EndpointState, EnrollmentFile } from './state/store';
 
 /** Where an enrollment lands: the endpoint's state and org view, the profile's ref, and the machine key it then holds. */
@@ -121,10 +121,10 @@ const READ_FLOOR_MS = 10_000;
  * Reads the hub's org state and adopts what verifies; promotes a `hub-confirmed` enrollment the head now lists. Each page
  * has the request deadline, or, under `--wait` (`until`), what is left of the wait and at least `READ_FLOOR_MS`.
  */
-export async function syncAndPromote(ctx: EnrollContext, until?: number): Promise<{ listed: boolean; refused?: string }> {
+export async function syncAndPromote(ctx: EnrollContext, until?: number): Promise<{ listed: boolean; refused?: string; caughtUp: boolean }> {
   const enrollment = ctx.state.enrollment;
-  if (enrollment === null) return { listed: false };
-  let read: AdoptResult | null = null;
+  if (enrollment === null) return { listed: false, caughtUp: false };
+  let read: SyncResult | null = null;
   const timeout = () => (until === undefined ? undefined : Math.max(READ_FLOOR_MS, until - ctx.deps.now()));
   try {
     read = await ctx.org.sync((since) => fetchOrgState(ctx.deps, enrollment.hub, enrollment.credentials, since, timeout()));
@@ -132,7 +132,7 @@ export async function syncAndPromote(ctx: EnrollContext, until?: number): Promis
     ctx.log(`endpoint: the org state could not be read: ${(error as Error).message}`);
   }
   const listed = await promoteIfListed(ctx);
-  return { listed, ...(read?.refused === undefined ? {} : { refused: read.refused }) };
+  return { listed, ...(read?.refused === undefined ? {} : { refused: read.refused }), caughtUp: read?.caughtUp === true };
 }
 
 /**

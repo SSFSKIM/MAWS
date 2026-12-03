@@ -1,0 +1,263 @@
+// The hosted store's engine on the machine (docs/doperpowers/plans/2026-12-03-hosted-store-h2-machine.md, M1, and its
+// Interfaces' table of the link): the part of the endpoint that knows no kind. It exists only where a kind was given
+// (`EndpointOptions.store`); with none, nothing of it is built and the endpoint's hello, frames and calls are today's.
+//
+// The link, for the whole engine:
+//   off    a welcome that lists `store`: `store-ready` is sent (ready); one that does not: nothing (off)
+//   ready  a `store-ask`: the link and `sites` are taken, every kind's pass is forced, the org's state is read (named)
+//   named  a `store-ask` of the same link: `sites` taken, `lists` forces every pass; of another link: as an end, then as
+//          ready's; the org's state read afresh on the link and caught up: fresh
+//   any    the link ended: the epoch rises, the link, `sites` and fresh are cleared, list numbers start again (off)
+// No call is made in off or ready. Lists, records and files go in named, fresh or not: they are the machine's own
+// records and prove nothing of a member. The presses call and every door wait for fresh (M3).
+//
+// What is kept across a restart (`store-synced.json`) is each kind's last finished list with its stamp, its holes and
+// the backoff of a pass that keeps failing (sync.ts says why). Nothing depends on it: losing it costs one read.
+import { RL1_CAPABILITIES, type StoreAskFrame, type StoreReadyFrame } from 'org-protocol';
+import type { HubDeps } from '../hub-http';
+import type { HubTarget } from '../hub-link';
+import type { EndpointState, StoreOf, StoreSyncedFile } from '../state/store';
+import type { StoreKind } from './kind';
+import { KindSync, type KindKept, type PassFlags } from './sync';
+import { backoffMs, jittered, STORE_TIMING, type StoreTiming } from './timing';
+
+export type StoreEngineDeps = {
+  kinds: readonly StoreKind[];
+  /** The enrollment's hub, credential and ref, as HubLink's. */
+  target(): HubTarget | null;
+  http: HubDeps;
+  /** HubLink.send. */
+  send(frame: StoreReadyFrame): boolean;
+  /** A read of the org's state begun after the call; true: it caught up with the head the hub served. */
+  readOrg(): Promise<boolean>;
+  /** The policy's read-only setting. */
+  readOnly(): boolean;
+  /**
+   * `store-synced.json`: read, the file for the enrollment held now (its `kinds` empty where nothing is held for it; null
+   * while none is held); written whole, under the `of` it was read with (refused, thrown, once that is not the
+   * enrollment held).
+   */
+  synced: { read(): StoreSyncedFile | null; write(next: StoreSyncedFile): void };
+  /** EndpointServices.hold, while a pass runs. */
+  hold(reason: string): () => void;
+  now(): number;
+  log(line: string): void;
+  timing?: Partial<StoreTiming>;
+};
+
+/** `store-synced.json` as the engine reads and writes it, in the state directory `state` gives (null: none open). */
+export function syncedIn(state: () => EndpointState | null): StoreEngineDeps['synced'] {
+  return {
+    read: () => {
+      const held = state();
+      const of = held?.storeOf() ?? null;
+      return held === null || of === null ? null : { v: 1, of, kinds: held.storeSynced(of) ?? {} };
+    },
+    write: (next) => state()?.setStoreSynced(next.of, next.kinds),
+  };
+}
+
+type LinkState = { at: 'off' } | { at: 'ready' } | { at: 'named'; link: number; sites: readonly string[]; fresh: boolean } | { at: 'stopped' };
+
+export class StoreEngine {
+  readonly #deps: StoreEngineDeps;
+  readonly #timing: StoreTiming;
+  readonly #syncs = new Map<string, KindSync>();
+  #state: LinkState = { at: 'off' };
+  /** Rises at every end and every link named: a call's result is dropped once it has moved. */
+  #epoch = 0;
+  /** The link's list numbers, one for every list of every kind. */
+  #lists = 0;
+  #loaded = false;
+  /** The enrollment what is kept was read under; null: none is held, and nothing is written. */
+  #of: StoreOf | null = null;
+  #unwatch: Array<() => void> = [];
+  #poll: ReturnType<typeof setInterval> | null = null;
+  #orgTimer: ReturnType<typeof setTimeout> | null = null;
+  #orgTries = 0;
+  #writeFailed = false;
+  #oddAsk = false;
+
+  constructor(deps: StoreEngineDeps) {
+    this.#deps = deps;
+    this.#timing = { ...STORE_TIMING, ...deps.timing };
+    for (const kind of deps.kinds) {
+      if (this.#syncs.has(kind.name)) throw new Error(`the store was given two kinds named ${kind.name}`);
+      this.#syncs.set(
+        kind.name,
+        new KindSync({
+          kind,
+          timing: this.#timing,
+          http: deps.http,
+          target: () => deps.target(),
+          readOnly: () => deps.readOnly(),
+          hold: (reason) => deps.hold(reason),
+          now: () => deps.now(),
+          log: (line) => deps.log(line),
+          link: () => (this.#state.at === 'named' ? { epoch: this.#epoch, link: this.#state.link } : null),
+          nextList: () => ++this.#lists,
+          staleLink: (epoch) => this.#staleLink(epoch),
+          saved: () => this.#save(),
+        }),
+      );
+    }
+  }
+
+  /** The kinds' watches and the slow pass. */
+  start(): void {
+    if (this.#state.at === 'stopped' || this.#poll !== null) return;
+    this.#load();
+    for (const kind of this.#deps.kinds) {
+      const sync = this.#syncs.get(kind.name)!;
+      try {
+        this.#unwatch.push(kind.watch(() => sync.request()));
+      } catch (error) {
+        this.#deps.log(`endpoint: the store's ${kind.name} watch did not start (${(error as Error).message}); its slow pass stands in`);
+      }
+    }
+    this.#poll = setInterval(() => this.#each((sync) => sync.request()), this.#timing.pollMs);
+    this.#poll.unref?.();
+  }
+
+  /** A connection was welcomed: `store-ready` to a hub that keeps a store. */
+  welcomed(capabilities: readonly string[]): void {
+    if (this.#state.at === 'stopped') return;
+    if (this.#state.at !== 'off') this.ended();
+    if (!capabilities.includes(RL1_CAPABILITIES.store)) return;
+    if (this.#deps.send({ t: 'store-ready' })) this.#state = { at: 'ready' };
+  }
+
+  /** The hub's `store-ask`, already held to `isStoreAsk`. */
+  asked(frame: StoreAskFrame): void {
+    const state = this.#state;
+    if (state.at === 'off' || state.at === 'stopped') {
+      if (!this.#oddAsk) this.#deps.log('endpoint: the hub sent `store-ask` to a connection that has not said it is ready; ignored');
+      this.#oddAsk = true;
+      return;
+    }
+    if (state.at === 'named' && state.link === frame.link) {
+      state.sites = frame.sites;
+      if (frame.lists) this.#each((sync) => sync.request({ forced: true, lists: true }));
+      // `presses`: a sweep is asked for (M3)
+      return;
+    }
+    if (state.at === 'named') this.#end('ready');
+    this.#load();
+    this.#epoch += 1;
+    this.#state = { at: 'named', link: frame.link, sites: frame.sites, fresh: false };
+    this.#each((sync) => sync.request({ forced: true, lists: frame.lists }));
+    this.#readOrg(this.#epoch);
+  }
+
+  /** The connection ended. */
+  ended(): void {
+    if (this.#state.at === 'stopped') return;
+    this.#end('off');
+  }
+
+  /** The policy changed: a list whose status says what the read-only setting is now, with no read. */
+  policyChanged(): void {
+    if (this.#state.at === 'named') this.#each((sync) => sync.request());
+  }
+
+  /** The enrollment changed (an `enroll --replace`, an unenrolment): as an end, and everything held in memory dropped. */
+  enrollmentChanged(): void {
+    if (this.#state.at === 'stopped') return;
+    this.#end('off');
+    for (const sync of this.#syncs.values()) sync.load(undefined);
+    this.#loaded = false;
+    this.#of = null;
+    this.#writeFailed = false;
+  }
+
+  /** Whether `kind` is synced on the present link: a list of it sent on this link was answered, and said it is on. */
+  syncs(kind: string): boolean {
+    return this.#state.at === 'named' && this.#syncs.get(kind)?.syncsOn(this.#epoch) === true;
+  }
+
+  /** The link named and the org's state read afresh on it (M3's presses wait for it); null while no link is named. */
+  link(): { epoch: number; fresh: boolean; sites: readonly string[] } | null {
+    const state = this.#state;
+    return state.at === 'named' ? { epoch: this.#epoch, fresh: state.fresh, sites: state.sites } : null;
+  }
+
+  async stop(): Promise<void> {
+    this.#end('stopped');
+    for (const off of this.#unwatch.splice(0)) off();
+    if (this.#poll !== null) clearInterval(this.#poll);
+    this.#poll = null;
+    for (const sync of this.#syncs.values()) sync.stop();
+  }
+
+  #end(next: 'off' | 'ready' | 'stopped'): void {
+    this.#epoch += 1;
+    this.#lists = 0;
+    this.#orgTries = 0;
+    if (this.#orgTimer !== null) clearTimeout(this.#orgTimer);
+    this.#orgTimer = null;
+    for (const sync of this.#syncs.values()) sync.linkEnded();
+    this.#state = { at: next };
+  }
+
+  /** The hub said a list's link is not its present one: back to ready until a `store-ask` names a link. */
+  #staleLink(epoch: number): void {
+    if (epoch !== this.#epoch || this.#state.at !== 'named') return;
+    this.#end('ready');
+  }
+
+  #each(run: (sync: KindSync) => void): void {
+    for (const sync of this.#syncs.values()) run(sync);
+  }
+
+  /** The org's state read afresh on the link of `epoch`, again from `orgRetry` until it caught up. */
+  #readOrg(epoch: number): void {
+    const again = () => {
+      if (epoch !== this.#epoch) return;
+      this.#orgTries += 1;
+      this.#orgTimer = setTimeout(() => {
+        this.#orgTimer = null;
+        this.#readOrg(epoch);
+      }, jittered(backoffMs(this.#timing.orgRetry, this.#orgTries)));
+      this.#orgTimer.unref?.();
+    };
+    this.#deps.readOrg().then(
+      (caughtUp) => {
+        const state = this.#state;
+        if (epoch !== this.#epoch || state.at !== 'named') return;
+        if (!caughtUp) return again();
+        state.fresh = true;
+        // a sweep is asked for (M3)
+      },
+      () => again(),
+    );
+  }
+
+  /** What is kept, read once an enrollment is held (again after it changes). */
+  #load(): void {
+    if (this.#loaded && this.#of !== null) return;
+    this.#loaded = true;
+    let held: StoreSyncedFile | null = null;
+    try {
+      held = this.#deps.synced.read();
+    } catch (error) {
+      this.#deps.log(`endpoint: store-synced.json could not be read (${(error as Error).message}); nothing is held`);
+    }
+    this.#of = held?.of ?? null;
+    for (const [name, sync] of this.#syncs) sync.load(held?.kinds[name]);
+  }
+
+  #save(): void {
+    if (this.#of === null) return;
+    const kinds: Record<string, KindKept> = {};
+    for (const [name, sync] of this.#syncs) kinds[name] = sync.kept();
+    try {
+      this.#deps.synced.write({ v: 1, of: this.#of, kinds });
+      this.#writeFailed = false;
+    } catch (error) {
+      if (!this.#writeFailed) this.#deps.log(`endpoint: store-synced.json could not be written (${(error as Error).message}); what the sync holds is kept in memory`);
+      this.#writeFailed = true;
+    }
+  }
+}
+
+export type { PassFlags };

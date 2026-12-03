@@ -22,8 +22,10 @@ export const STALE_DIRECTORY = (now: number) => `stale-${new Date(now).toISOStri
 const PRIVATE = ['provisioning.json', 'machine-key.json', 'delegation.json'] as const;
 /** The records RL10 keeps by project and position, and the marker naming the authority they were made under. */
 const RECORDS = ['signatures', 'inbound', 'records-authority.json'] as const;
+/** The hosted store's files (H2), each made under one enrollment: moved aside at an unenrolment and under another authority. */
+const STORE = ['store-synced.json'] as const;
 /** The enrollment's other files and directories, moved aside. */
-const MOVED = ['grants.json', 'enrollment.json', 'org.json', 'legacy.json', 'listings.json', 'notified.json', 'sheet-counted.json', 'retirement.json', 'projects-held.json'] as const;
+const MOVED = ['grants.json', 'enrollment.json', 'org.json', 'legacy.json', 'listings.json', 'notified.json', 'sheet-counted.json', 'retirement.json', 'projects-held.json', ...STORE] as const;
 
 /** The `stale-*` directories directly under `dir` (a symlink of that name is none). */
 export function staleDirectories(dir: string): string[] {
@@ -49,7 +51,16 @@ function freshAside(dir: string, now: number): string {
 
 /** Moves `dir`'s records and their marker to a new `stale-<time>/`, returned; nothing (null) when none is held. */
 export function moveRecordsAside(dir: string, now: number): string | null {
-  const held = RECORDS.filter((name) => fs.existsSync(join(dir, name)));
+  return moveAside(dir, now, RECORDS);
+}
+
+/** Moves `dir`'s hosted store files to a new `stale-<time>/`, returned; nothing (null) when none is held. */
+export function moveStoreAside(dir: string, now: number): string | null {
+  return moveAside(dir, now, STORE);
+}
+
+function moveAside(dir: string, now: number, names: readonly string[]): string | null {
+  const held = names.filter((name) => fs.existsSync(join(dir, name)));
   if (held.length === 0) return null;
   const aside = freshAside(dir, now);
   for (const name of held) fs.renameSync(join(dir, name), join(aside, name));
