@@ -114,7 +114,7 @@ describe('the machine rule (DL-44)', () => {
     const seen = series([3, 3], [1, 1]);
     seen[2]!.procs.push({ pid: 2, role: 'stub', footprintKiB: 1, cpuMs: 30_000, wakeups: 0 });
     expect(outsideCores(seen)).toBe(2);
-    expect(cpuVoid(seen.map(({ machine: _, ...s }) => s))).toBe('no CPU reading');
+    expect(cpuVoid(seen.map((s) => ({ at: s.at, window: s.window, procs: s.procs })))).toBe('no CPU reading');
   });
   test('the 1-minute load is a column: the peak inside, the reading just before included', () => {
     const host = [3, 6, 2, 2].map((load1, i) => ({ at: i * 30_000, load1 }));
