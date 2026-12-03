@@ -8,8 +8,8 @@
 //   a name), pages answered from the copy. One run of the command a file while it is held; a copy idle `idleMs` (two
 //   minutes) is dropped. The bound is kept while copies fill, not only once they are full: a fill sets aside the most a
 //   file may hold (VIDEO_MAX) before its file is opened, so the copies held and the room set aside are at most
-//   HELD_MAX_BYTES together, at most HELD_MAX_BYTES / VIDEO_MAX fills run at once, and a miss past them waits its turn.
-//   Room is made by dropping the least lately read copy first.
+//   HELD_MAX_BYTES together (at most HELD_MAX_BYTES / VIDEO_MAX fills at once), and a miss with no room waits. Room is
+//   made by dropping the least lately read copy no page is being read from.
 // - Uploads (Y20): bytes a surface hands piece by piece before they are staged. An upload holds one of UPLOADS_MAX places
 //   from its begin until its file is closed, after its commit or its drop; one idle `idleMs` (ten minutes) is dropped;
 //   one past VIDEO_MAX is refused and dropped. A piece whose write failed marks its upload failed, and its commit then
@@ -80,7 +80,7 @@ export interface HeldCopies {
   stop(): void;
 }
 
-type Held = { handle: FileHandle; kind: AttachedKind; bytes: number; used: number; idle?: NodeJS.Timeout };
+type Held = { handle: FileHandle; kind: AttachedKind; bytes: number; used: number; reading: number; idle?: NodeJS.Timeout };
 
 export function createHeldCopies(deps: {
   dir: string;
@@ -96,16 +96,16 @@ export function createHeldCopies(deps: {
   const openCopy = deps.open ?? namelessFile;
   const maxBytes = deps.maxBytes ?? HELD_MAX_BYTES;
   const reserve = deps.reserve ?? VIDEO_MAX;
-  const fillsMax = Math.max(1, Math.floor(maxBytes / reserve));
   const failed: BoardFileRead = { ok: false, why: 'failed' };
   const held = new Map<string, Held>();
   const fetching = new Map<string, Promise<Held | BoardFileRead>>();
-  let filling = 0; // fills holding a turn, each with `reserve` bytes set aside
-  const waiting: ((turn: boolean) => void)[] = []; // fills waiting for a turn
+  let filling = 0; // fills under way, each with `reserve` bytes set aside
+  const waiting: ((started: boolean) => void)[] = []; // fills waiting for room
   let stopped = false;
 
   const heldBytes = (): number => [...held.values()].reduce((sum, copy) => sum + copy.bytes, 0);
   const usage = (): number => heldBytes() + filling * reserve;
+  const room = (): boolean => heldBytes() + (filling + 1) * reserve <= maxBytes;
   const drop = (id: string): void => {
     const copy = held.get(id);
     if (copy === undefined) return;
@@ -116,39 +116,35 @@ export function createHeldCopies(deps: {
   const touch = (id: string, copy: Held): void => {
     copy.used = now();
     clearTimeout(copy.idle);
-    copy.idle = setTimeout(() => drop(id), deps.idleMs);
+    copy.idle = setTimeout(() => (copy.reading > 0 ? touch(id, copy) : drop(id)), deps.idleMs);
     copy.idle.unref();
   };
-  // A turn to fill: one of `fillsMax`, or a wait for one a finished fill hands on; false once stopped
-  const turn = async (): Promise<boolean> => {
-    if (filling < fillsMax) {
+  // Starts the waiting fills there is room for, room made by dropping the least lately read copies no page is being read
+  // from. A copy being read is never closed under its read; a fill that finds no room waits until a read or a fill ends
+  const pump = (): void => {
+    while (waiting.length > 0 && !stopped) {
+      for (const [id, copy] of [...held.entries()].sort(([, a], [, b]) => a.used - b.used)) {
+        if (room()) break;
+        if (copy.reading === 0) drop(id);
+      }
+      if (!room()) return;
       filling += 1;
-      return true;
+      waiting.shift()!(true);
     }
-    return new Promise<boolean>((resolve) => waiting.push(resolve));
   };
-  const handOn = (): void => {
-    const next = waiting.shift();
-    if (next === undefined) return void (filling -= 1);
-    makeRoom(); // the turn passes to the next fill, its room set aside now rather than when it resumes
-    next(true);
-  };
-  // Room for this fill's reserve beside the others': the least lately read copies dropped first. Always enough once
-  // every copy is dropped, since filling * reserve <= maxBytes
-  const makeRoom = (): void => {
-    for (const [id] of [...held.entries()].sort(([, a], [, b]) => a.used - b.used)) {
-      if (usage() <= maxBytes) return;
-      drop(id);
-    }
+  const unpin = (copy: Held): void => {
+    copy.reading -= 1;
+    pump();
   };
 
   async function fill(id: string): Promise<Held | BoardFileRead> {
-    if (!(await turn())) return failed;
+    const started = new Promise<boolean>((resolve) => waiting.push(resolve));
+    pump();
+    if (!(await started)) return failed;
     let handle: FileHandle | undefined;
-    let kept = false;
+    let kept: Held | undefined;
     try {
       if (stopped) return failed;
-      makeRoom();
       handle = await openCopy(deps.dir);
       const fetched = await deps.fetch(id, handle);
       if (!fetched.ok) return fetched;
@@ -158,16 +154,21 @@ export function createHeldCopies(deps: {
       const kind = kindOfBytes(head);
       if (kind === null || fetched.bytes > boundOf(kind)) return { ok: false, why: 'gone' }; // bytes of no kind, or past their bound
       if (stopped) return failed;
-      const copy: Held = { handle, kind, bytes: fetched.bytes, used: now() };
-      held.set(id, copy); // its reserve becomes its bytes, never more
-      touch(id, copy);
-      kept = true;
-      return copy;
+      // Held for the reads that asked for it: each pins it as it resumes, and this pin goes once they all have
+      kept = { handle, kind, bytes: fetched.bytes, used: now(), reading: 1 };
+      held.set(id, kept); // its reserve becomes its bytes, never more
+      touch(id, kept);
+      return kept;
     } catch {
       return failed;
     } finally {
-      if (!kept && handle !== undefined) await handle.close().catch(() => {}); // its bytes gone before its room is
-      handOn();
+      if (kept === undefined && handle !== undefined) await handle.close().catch(() => {}); // its bytes gone before its room is
+      filling -= 1;
+      if (kept !== undefined) {
+        const copy = kept;
+        setImmediate(() => unpin(copy));
+      }
+      pump();
     }
   }
 
@@ -185,15 +186,18 @@ export function createHeldCopies(deps: {
         if ('ok' in answer) return answer;
         copy = answer;
       }
+      copy.reading += 1;
       touch(id, copy);
-      const from = Math.min(offset, copy.bytes);
-      const page = Buffer.alloc(Math.min(length, ATTACHED_PAGE_BYTES, copy.bytes - from));
       try {
+        const from = Math.min(offset, copy.bytes);
+        const page = Buffer.alloc(Math.min(length, ATTACHED_PAGE_BYTES, copy.bytes - from));
         const read = await readFull(copy.handle, page, from);
         return { ok: true, kind: copy.kind, bytes: copy.bytes, content: page.subarray(0, read).toString('base64') };
       } catch {
-        if (held.get(id) === copy) drop(id); // closed under the read by a drop or a stop: asked again, it is run for again
+        if (held.get(id) === copy) drop(id); // closed under the read by a stop, or its file failed: asked again, it is run for again
         return failed;
+      } finally {
+        unpin(copy);
       }
     },
     usage,

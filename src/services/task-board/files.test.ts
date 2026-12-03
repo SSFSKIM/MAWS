@@ -86,10 +86,10 @@ describe('the held copies', () => {
   }
 
   it('runs at most the bound over a fill’s room of fetches at once, misses past them waiting their turn, and never holds more than the bound', async () => {
-    let copies: ReturnType<typeof createHeldCopies> | undefined;
-    const at = fetcher(() => copies, 1000);
-    copies = createHeldCopies({ dir: tempDir(), idleMs: 60_000, fetch: at.fetch, maxBytes: 1000, reserve: 250 });
-    const pages = await Promise.all(Array.from({ length: 20 }, (_, i) => copies!.page(`id${i}`, 0, 8)));
+    const box: { copies?: ReturnType<typeof createHeldCopies> } = {};
+    const at = fetcher(() => box.copies, 1000);
+    const copies = (box.copies = createHeldCopies({ dir: tempDir(), idleMs: 60_000, fetch: at.fetch, maxBytes: 1000, reserve: 250 }));
+    const pages = await Promise.all(Array.from({ length: 20 }, (_, i) => copies.page(`id${i}`, 0, 8)));
     expect(pages.every((page) => page.ok && Buffer.from(page.content, 'base64').equals(PNG_HEAD))).toBe(true);
     expect(at.most()).toBe(4); // 1000 / 250, and no more
     expect(copies.usage()).toBeLessThanOrEqual(1000);
@@ -97,9 +97,9 @@ describe('the held copies', () => {
   });
 
   it('makes room for a fill by dropping the least lately read copies first', async () => {
-    let copies: ReturnType<typeof createHeldCopies> | undefined;
-    const at = fetcher(() => copies, 1000, 0);
-    copies = createHeldCopies({ dir: tempDir(), idleMs: 60_000, fetch: at.fetch, maxBytes: 1000, reserve: 250 });
+    const box: { copies?: ReturnType<typeof createHeldCopies> } = {};
+    const at = fetcher(() => box.copies, 1000, 0);
+    const copies = (box.copies = createHeldCopies({ dir: tempDir(), idleMs: 60_000, fetch: at.fetch, maxBytes: 1000, reserve: 250 }));
     for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) await copies.page(id, 0, 8); // each fill sets 250 aside: a and b go
     expect(copies.usage()).toBe(800);
     await copies.page('c', 0, 8);
