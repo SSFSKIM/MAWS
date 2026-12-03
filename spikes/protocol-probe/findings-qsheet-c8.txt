@@ -39,8 +39,9 @@ Method.
   in the run's report; the export rewrites each to x.y.z and refuses a file whose name or contents still names one,
   a machine path (the engine's per-account temporary folder and the bridges' socket folder are rewritten to
   /scratch/), the account or the machine.
-  sminos is loaded from a checkout of the doperpowers repository at the merge of C8's M2b (after M1 and M2, the
-  spec's <new>); `sheet-cleanup` also runs the daemon of a checkout from before C8 (<old>, BGMOVE_SMINOS_OLD).
+  sminos is loaded from a checkout of the doperpowers repository at M2b's merge, which follows the merge of M1 and M2
+  that the spec calls <new>; `sheet-cleanup` also runs the daemon of a checkout from before C8 (<old>,
+  BGMOVE_SMINOS_OLD). An earlier recording, under <new> itself (before M2b), is named as such where it is cited.
   Every `sheet` scenario runs with SMINOS_QUESTION_SHEET set, the stand-in surface registered (its
   surfaces/mawsd.json, and the marker surfaces/mawsd.keepers beside it, written first: N27), the sheet's tool allowed,
   and a `perl` shim first on PATH.
@@ -92,8 +93,8 @@ Answers.
    answer naming Y.
 3. A line put half a second after ← (set `sheet-parked`; H4).
      - The put, within a second of ←, answers queued.
-     - X's parked module logs that no session is bound in its process after the put and before Y's adoption, and
-       takes no step after it.
+     - X's parked module logs that no session is bound in its process after the put and before Y's adoption. The
+       line is not drained before the adoption (below), and X delivers nothing: no row of X's holds it.
      - The record, as the watch read it every 20 ms: no verdict on the key, no keeper and the inbox offset unchanged
        until the one state that names Y keeper at generation 1 also applies the line (the next sequence number, the
        offset past it).
@@ -122,11 +123,13 @@ Answers.
      - q2 answered under Y's address after the adoption reaches the agent, which goes on in Y, once: a user row in
        the agent's transcript (the file under X's folder that Y links), with Y's session id. When the agent ended,
        about 4 ms after that row was written, the module's search did not find it ("ended: its transcript holds no
-       landing of 1 sent answer"), so q2 went to the main conversation too, once: reaching main as well as the agent
-       is N29's kept exception, here reached by a race between the row's write and the search.
+       landing of 1 sent answer"), so q2 went to the main conversation too, once. That is a race in M2b: the end of an
+       agent settles a sent answer without the grace a read past the row's write needs. M2c removes it; the sets its
+       change touches, `sheet-agent` among them, are recorded again on M2c, and q2 must then reach the agent only.
      - The record read neither answer delivered before its first landing row.
-     - In the recording before M2b (sminos at <new>), the same q1 was recorded delivered by the send and reached no
-       transcript: the agent's request was cut at the move and resumed in Y without it. That was the evidence for N29.
+     - In the earlier recording under <new> (the merge of M1 and M2, before M2b), the same q1 was recorded delivered by
+       the send and reached no transcript: the agent's request was cut at the move and resumed in Y without it. That
+       was the evidence for N29.
 7. X resumed after an adoption (set `sheet-resumed`; H9). X's terminal ended, then `claude --resume <X>` in a terminal
    of its own: its start takes today's tool ("this conversation's sheet is kept by <Y8>") and makes no record; the
    record (state, .incarnation, bodies) is the same across the resume. A line put under X's address (the door's
@@ -135,7 +138,8 @@ Answers.
    does not read keepers"); X ended and resumed: today's tool, "this conversation moved on to <Y8>", the record the
    same across the resume. An answer under X's address stays queued and reaches no transcript. The lever seen holding
    again, the marker put back, Y adopts at its next pass and the line reaches Y once, with its next turn's tool
-   result.
+   result. Y was running throughout: the adoption is a later pass's, not Y's own later start (that is staged; "Not on
+   the rig").
 9. Y's own check, and Y stopped (set `sheet-wake`; H10).
      - A line put under Y's address with the nudge dropped (`sminos sheet put --no-wait`, its argv recorded) is in Y's
        transcript within seconds, Y's module saying it landed it, on the plugin's prompt.
@@ -162,7 +166,8 @@ Answers.
    address (`show --json`, and `show` as the terminal prints it): the fallback names Y and why; q1 withdrawn, reason
    `moved`; the dismissal of q2, accepted before the move, not delivered, naming Y. A later put under X's address
    exits 5 with {successor: Y, why: asked}, its text naming Y, and appends nothing: the record and its inbox are as
-   before it. No keeper, no pointer, and the dismissal is in no transcript.
+   before it. No keeper, no pointer, and the dismissal is in no transcript. X is not resumed in this form (13 resumes
+   it; the asked form after a resume is staged, "Not on the rig").
 13. The fallback, Y having taken today's tool (set `sheet-fallback-today`; H17). The receipt without `fence` and the
    surface's registration stopped: Y's choice is today's tool ("no surface is alive"), .today/<Y> on disk, the move
    due to fall back (why `today`) and waiting on X's module, seen holding before X's terminal ends. Y's next pass falls
@@ -203,6 +208,10 @@ test_sheet_log.py, M2 sminos/tests/mods/sheet-move.test.ts and sheet-delivery.te
     `test_every_outcome_pending_at_the_change_is_held_for_the_main_conversation`; a sent outcome's landing search,
     its failure and its bound: M2b's suite (N29). The rig shows a sent outcome without landing going to main at the
     cut (answer 6).
+  H9: Y adopting at its own later start, after X was resumed before any adoption (the rig shows a later pass of a
+    running Y): M1, Adoption's `test_a_start_that_asks_adopts_and_the_predecessor_is_fenced`; M2, "a fork whose probe
+    answers adoption due takes the sheet with the setting off and no surface alive; its start asks for the move and
+    adopts".
   H16: Y in a project other than X's, and an event X had written and not cleared not written again: M1,
     TheProjection's `test_after_a_move_src_names_x_the_writer_is_y_and_nothing_is_written_twice`,
     `test_a_projection_x_cut_after_its_append_is_finished_by_y_without_a_second_line`,
@@ -211,26 +220,35 @@ test_sheet_log.py, M2 sminos/tests/mods/sheet-move.test.ts and sheet-delivery.te
     the row is searched for every key, and the event names the keys searched and found with it"; one that had been a
     subagent's saying so: M1, TheProbe's `test_a_record_that_fell_back` and the set's fallback vectors; with no
     evidence written, or a call only staged, nothing withdrawn: M1, WhatIsDue's `test_each_case`,
-    `test_a_staged_call_alone_and_an_unapplied_line_alone_are_neither`; every surface: M3.
+    `test_a_staged_call_alone_and_an_unapplied_line_alone_are_neither`; the asked form after X is resumed: M2, "a
+    resumed session the probe names a predecessor takes today's tool, its record untouched; …", and M1, TheProbe's
+    `test_a_record_that_fell_back` (the rig resumes X in the today form, answer 13); every surface: M3.
   H18: a startup waits for no row, and a resume looks once: M2, "the source is waited for at most 250 ms, then the
     start is a fork's; a resume looks once, without the wait", "no probe for a startup or a clear, nor for a fork or a
     resume with no record near".
   H22: a session never moved is as before in every milestone's existing suites; the rig adds X's record unchanged
     while each lever held (every `lever-held` mark) and the spares' and the fork's own records.
 
-§T8, each row and its evidence (H20; bg-move.test.mjs's table T8 holds the rig's rows).
+§T8, each row and its evidence (H20; bg-move.test.mjs's table T8). A premise is credited from a recording only where
+the recording sets it up: a lever standing in for the earlier part, seen holding for the transition it holds. None is
+credited from a recording where every part is this version's.
   Before M2 in both sessions: the earlier recording, board 940's `sheet` set as recorded at 9296f33e6 under the sminos
     before C8 (findings-uxwave-940-bg-move.txt, answer 14): the question stays on X's record, Y's sheet starts empty.
-  Before M2 in X's process, this version in Y's: ← waits while X's terminal lives: rig, `sheet-waits` (the receipt
-    lever); /background, Y adopts at its start: rig, `sheet-slash`.
-  An earlier daemon running: rig, `sheet-cleanup`.
-  An earlier MAWS, its surface alive: rig, the marker lever (`sheet-resumed-early`, `sheet-cleanup`,
-    `sheet-fallback-asked`).
+  Before M2 in X's process, this version in Y's, ←: both transitions wait while X's terminal lives. Rig: the receipt
+    lever, the adoption's wait in `sheet-waits` and the fallback's in `sheet-fallback-today`.
+  Before M2 in X's process, this version in Y's, /background: Y adopts at its start. Staged: M1, Adoption's
+    `test_each_wait_holds_both_transitions_back` (an earlier module's wait ends with its process). No recording sets an
+    earlier module in X under /background (`sheet-slash` runs this version in both).
+  An earlier daemon running: both transitions wait. Rig: the adoption's wait in `sheet-cleanup`. Staged, the
+    fallback's: M1, Adoption's `test_each_wait_holds_both_transitions_back`,
+    `test_the_daemons_file_naming_another_pid_still_waits`.
+  An earlier MAWS, its surface alive: both transitions wait. Rig: the marker lever, the adoption's wait in
+    `sheet-resumed-early` (and `sheet-cleanup`) and the fallback's in `sheet-fallback-asked`.
   An earlier MAWS started after a transition, or with no registration alive: logged, not built around (N27); MAWS's
     reader over every record of the version 3 set, src/services/sheet/reader.test.ts (M3).
   An earlier door, configured by hand: published with the set by M1 (sheet-contract.gen.py, "what a mix does"); not
     on the rig.
-  This version everywhere: rig, every `sheet` set.
+  This version everywhere: the acceptance, every `sheet` set.
 
 As run (one observation each, this recording: sminos at M2b's merge).
   ← to the record naming Y: 1.60 to 2.10 s over eight idle moves (sheet 1.86, sheet-under-y 1.80, sheet-parked 1.64,

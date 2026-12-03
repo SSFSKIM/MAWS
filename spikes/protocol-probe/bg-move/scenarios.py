@@ -453,6 +453,7 @@ class Recorder:
             "timeline": self.timeline, "samples": self.samples, "watch": self.watch, "answers": self.answers,
             "statuses": statuses, "debugTurns": self.debug_turns(),
             "streams": {k: {"sid": v["sid"], "lines": v["stream"].lines} for k, v in self.streams.items()},
+            "stubDropped": len(self.stub.dropped),
             "stub": [{"t": t, "kind": kind, "markers": sorted(set(re.findall(r"(?:UNIQ-[A-Z0-9-]+|MK[A-Z0-9]+|RUN-[A-Za-z0-9]+)", raw)))}
                      for t, kind, raw in self.stub.requests],
         }
@@ -1324,6 +1325,17 @@ def seams(r, sid):
     return {p.get("key"): p.get("seam") for p in (state_of(r, sid) or {}).get("pending") or []}
 
 
+def seam_held(r, sid, key, gen, what):
+    """The perl lever's state, read before what follows is credited to it: `key` pending in `sid`'s record, held at
+    the seam of generation `gen`. Marked `seam-held`; a key not held fails the run."""
+    got = seams(r, sid)
+    held = got.get(key) == gen
+    r.mark("seam-held", at=what, key=key, seam=got.get(key), want=gen, held=held, perl=os.path.exists(r.perl_flag))
+    if not held:
+        raise RuntimeError("the perl lever did not hold %s before %s: seams %r" % (key, what, got))
+    return got
+
+
 @scenario
 def sheet_waits(r):
     """C8's H6 and H7. X asks q1 and q2 and q2 is dismissed (an outcome pending at the move: a dismissal wakes no route);
@@ -1357,9 +1369,11 @@ def sheet_waits(r):
            ms=first and round((first["t"] - r.t0) * 1000))
     failed = r.wait(lambda: lines_of(r, y, "before the move exited 2"), 30)
     settled(r, "held", shown=show(r, y), searchFailed=failed, seams=seams(r, x))
+    seam_held(r, x, k2, 1, "Y's turn")
     took = next_turn(r, y, k1, "MKWHILEHELD the person's words while a key is held")
     settled(r, "still-held", q1InY=took, carryingHeld=holding(deliveries(r), k2), seams=seams(r, x))
     # perl works again before the seam's one retry, 30 s after the failed search (N4)
+    seam_held(r, x, k2, 1, "perl working again")
     perl_fails(r, False)
     cleared = r.wait(lambda: next((s for s in w.seen if s.get("keeper") and k2 in s.get("pending", [])
                                    and k2 not in s.get("held", [])), None), 45)

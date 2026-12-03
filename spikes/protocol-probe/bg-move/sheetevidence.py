@@ -4,7 +4,7 @@ them, the envelopes every transcript row carries, the module's debug lines, and 
 
 Each function takes the scenario's Recorder `r` (its rig, its clock `t0`, its `mark`). Nothing here starts a scenario.
 """
-import datetime, glob, json, os, re, shutil, subprocess, threading, time
+import datetime, glob, hashlib, json, os, re, shutil, subprocess, threading, time
 
 import bgmove as bg
 
@@ -143,10 +143,12 @@ def inbox_lines(r, sid):
 
 
 def refs_of(r, sid):
-    """A record's captured reference bodies (refs/<sha256>): each name and its size."""
+    """A record's captured reference bodies (refs/<sha256>): each name, its size and the sha256 of its bytes."""
     out = {}
     for f in sorted(glob.glob(os.path.join(sheet_dir(r, sid), "refs", "*"))):
-        out[os.path.basename(f)] = os.path.getsize(f)
+        with open(f, "rb") as fh:
+            body = fh.read()
+        out[os.path.basename(f)] = {"size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
     return out
 
 
@@ -388,16 +390,24 @@ def lever_held(r, y, why, before, due="adopt", **live):
 
 
 # --- the transcripts --------------------------------------------------------------------------------------------------
-def transcript_files(r):
+def transcript_files(r, errors=None):
     """Every .jsonl under the scratch config's projects/, by its path under projects/ (never its basename alone), and
-    whether it is a link (the background host links a running agent's file into the successor's folder)."""
+    whether it is a link (the background host links a running agent's file into the successor's folder). A folder
+    the walk could not list is added to `errors`."""
     root = os.path.join(r.cfg, "projects")
     out = []
-    for dirpath, _, names in os.walk(root):
+
+    def failed(e):
+        if errors is not None:
+            errors.append({"file": os.path.relpath(getattr(e, "filename", root) or root, root),
+                           "why": "a folder that could not be listed: %s" % e})
+    for dirpath, _, names in os.walk(root, onerror=failed):
         for n in names:
             if n.endswith(".jsonl"):
                 p = os.path.join(dirpath, n)
                 out.append({"file": os.path.relpath(p, root), "path": p, "link": os.path.islink(p)})
+    if not os.path.isdir(root) and errors is not None:
+        errors.append({"file": ".", "why": "no projects folder"})
     return sorted(out, key=lambda f: f["file"])
 
 
@@ -430,6 +440,34 @@ def strings(value):
             yield from strings(v)
 
 
+def payloads(row):
+    """What a row delivered to the model: its message's content (a string, or each text block and each tool result's
+    text) and a hook's attachment's content. Other members of a row (a plugin prompt's own copy of its text, say)
+    repeat a payload and are not deliveries."""
+    out = []
+    msg = row.get("message") if isinstance(row.get("message"), dict) else {}
+    content = msg.get("content")
+    if isinstance(content, str):
+        out.append(content)
+    elif isinstance(content, list):
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if isinstance(block.get("text"), str):
+                out.append(block["text"])
+            inner = block.get("content")
+            if isinstance(inner, str):
+                out.append(inner)
+            elif isinstance(inner, list):
+                out += [b["text"] for b in inner if isinstance(b, dict) and isinstance(b.get("text"), str)]
+    att = row.get("attachment") if isinstance(row.get("attachment"), dict) else {}
+    if isinstance(att.get("content"), str):
+        out.append(att["content"])
+    elif isinstance(att.get("content"), list):
+        out += [c for c in att["content"] if isinstance(c, str)]
+    return out
+
+
 def read_rows(path, tries=5):
     """A transcript's rows, parsed. A last line still being written (no newline yet) is read again a few times; a
     line that never parses is returned as unreadable, never skipped."""
@@ -451,13 +489,16 @@ def read_rows(path, tries=5):
 
 
 def deliveries(r):
-    """The sheet's evidence in every transcript: each row that carries an envelope (<sheet-delivery>{...}) with the
-    envelope's exact keys parsed, and each row that carries the adoption's context, with its text. A row is kept with
-    its file (its path under projects/), whether that file is a link, its session, uuid, type and route (row_kind),
-    whether it is past its file's `continued-in` row, and whether it is the engine's echo of a request (an
-    `api-request-blob` row, which repeats the request's text). What could not be read is listed in `unreadable`."""
+    """The sheet's evidence in every transcript: each envelope (<sheet-delivery>{...}) a row delivered, read from the
+    row's payloads (`payloads`) and kept once for each time it occurs there, with its exact keys parsed; and each row
+    that carries the adoption's context, with its text. An envelope is kept with its file (its path under projects/),
+    whether that file is a link, its row's session, uuid, type and route (row_kind), whether it is past its file's
+    `continued-in` row, and whether its row is the engine's echo of a request (an `api-request-blob` row, which
+    repeats the request's text, wherever in the row). What could not be read is listed in `unreadable`: a folder or
+    file that could not be read, a line or an envelope that does not parse, and an envelope found in a row outside its
+    payloads; a reader takes any of them as evidence incomplete."""
     rows, contexts, unreadable = [], [], []
-    for f in transcript_files(r):
+    for f in transcript_files(r, unreadable):
         try:
             parsed, bad = read_rows(f["path"])
         except (OSError, UnicodeDecodeError) as e:
@@ -466,27 +507,26 @@ def deliveries(r):
         unreadable += [{"file": f["file"], "line": i, "why": "not JSON"} for i in bad]
         seam = next((i for i, row in parsed if row.get("type") == "continued-in"), None)
         for i, row in parsed:
+            echo = row.get("type") == "api-request-blob"
             base = {"file": f["file"], "link": f["link"], "line": i, "session": row.get("sessionId"),
-                    "uuid": row.get("uuid"), "type": row.get("type"), "kind": row_kind(row),
-                    "echo": row.get("type") == "api-request-blob", "pastRow": seam is not None and i > seam,
-                    "at": row.get("timestamp")}
-            envelopes, context = {}, None
-            for s in strings(row):
-                for m in ENVELOPE.finditer(s):
-                    envelopes.setdefault(m.group(1), None)
-                if context is None and MOVED_HEAD in s:
-                    context = s[s.index(MOVED_HEAD):][:3000]
-            for raw in envelopes:
+                    "uuid": row.get("uuid"), "type": row.get("type"), "kind": row_kind(row), "echo": echo,
+                    "pastRow": seam is not None and i > seam, "at": row.get("timestamp")}
+            texts = list(strings(row)) if echo else payloads(row)
+            found = [m.group(1) for t in texts for m in ENVELOPE.finditer(t)]
+            if not echo and not found and any(ENVELOPE.search(t) for t in strings(row)):
+                unreadable.append({"file": f["file"], "line": i, "why": "an envelope outside the row's payloads"})
+            for n, raw in enumerate(found):
                 try:
                     env = json.loads(raw)
                 except ValueError:
                     unreadable.append({"file": f["file"], "line": i, "why": "an envelope that is not JSON"})
                     continue
-                rows.append(dict(base, keys=list(env.get("keys") or []),
+                rows.append(dict(base, occurrence=n, keys=list(env.get("keys") or []),
                                  answered=[a.get("id") for a in env.get("answered") or []],
                                  dismissed=[d.get("id") if isinstance(d, dict) else d for d in env.get("dismissed") or []]))
+            context = next((t for t in texts if MOVED_HEAD in t), None)
             if context is not None:
-                contexts.append(dict(base, text=context))
+                contexts.append(dict(base, text=context[context.index(MOVED_HEAD):][:3000]))
     return {"rows": rows, "contexts": contexts, "unreadable": unreadable}
 
 
@@ -509,7 +549,7 @@ def landed(r, sid, key, since, seconds=60):
                 if row.get("type") == "api-request-blob":
                     continue
                 if any(key in (json.loads(m.group(1)).get("keys") or [])
-                       for s in strings(row) for m in ENVELOPE.finditer(s) if _json(m.group(1))):
+                       for s in payloads(row) for m in ENVELOPE.finditer(s) if _json(m.group(1))):
                     return round((time.time() - since) * 1000)
         time.sleep(0.05)
     return None

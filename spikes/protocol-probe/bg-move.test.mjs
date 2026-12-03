@@ -729,17 +729,25 @@ test('sheet-agent: H8 (N29): q1, sent to the background agent about 1.5 s before
   const agent = asked[0][1].agentId;
   const agentFile = `-scratch-work/${ids.x}/subagents/agent-${agent}.jsonl`;
   keptBy('sheet-agent', ids.x, ids.y);
-  // q1, sent before the move: X's module finds the agent cut with no landing of it, and gives it to the main
-  // conversation (H8's second half), before the adoption; it reaches main once, the agent never
+  // the precondition, before ←: q1's key recorded, pending for the agent
+  const before = markOf(run, 'answered-before');
+  const move = markOf(run, 'move');
+  assert.ok(before.key === run.before && before.t < move.t);
+  assert.deepEqual(before.sheets[ids.x].pending.map((p) => [p.key, p.recipient?.agentId]), [[run.before, agent]]);
+  // the first state that names Y still holds q1 pending
+  const keeper = markOf(run, 'keeper');
+  assert.ok(keeper.state.pending.includes(run.before));
+  // q1, sent before the move: X's module finds the agent cut with no landing of it and gives it to the main
+  // conversation (H8's second half), after ← and before the first state that names Y, by the times observed; after
+  // the adoption the record holds it for main; it reaches main once, the agent never
   const cut = sheetLinesOf(run, ids.x, `the subagent ${agent} was cut: its transcript holds no landing of 1 sent answer; it goes to the main conversation`);
   assert.equal(cut.length, 1);
-  const adopted = markOf(run, 'adopted');
-  assert.ok(cut[0].t < markOf(run, 'keeper').ms + 1000 && cut[0].t < adopted.t);
-  assert.deepEqual(adopted.sheets[ids.x].pending.filter((p) => p.key === run.before).map((p) => p.recipient), ['main']);
+  assert.ok(move.t < cut[0].t && cut[0].t < keeper.ms, `${move.t} < ${cut[0].t} < ${keeper.ms}`);
+  assert.deepEqual(markOf(run, 'adopted').sheets[ids.x].pending.filter((p) => p.key === run.before).map((p) => p.recipient), ['main']);
   assert.equal(onceIn(run, run.before, ids.y).answered[0], 'q1');
-  // q2: once in the agent's transcript (the file under X's folder that Y links), under Y's session id. When the
-  // agent ended, its search had not found that row (written ms before), so q2 went to the main conversation too:
-  // N29's kept exception, at most once there
+  // q2: once in the agent's transcript (the file under X's folder that Y links), under Y's session id. In this
+  // recording (M2b) the agent's end settled q2 before its row was read, so q2 reached the main conversation too, once:
+  // a race M2c removes; recorded on M2c, q2 is to reach the agent only
   const q2 = canonical(run, run.after);
   const inAgent = q2.filter((d) => d.file === agentFile);
   assert.deepEqual(inAgent.map((d) => [d.kind, d.session]), [['user', ids.y]]);
@@ -826,14 +834,15 @@ test('sheet-cleanup: H12: while a daemon of the version before runs, and while a
   assert.equal(markOf(run, 'terminal-ended').gone, true);
   assert.equal(timeline(run, 'resumed')[0].choice, `sheet: today: this conversation's sheet is kept by ${short(ids.y)}`);
   const xCleared = markOf(run, 'x-cleared');
-  const binds = (notes) => Object.values(notes).some((n) => n.witness?.endsWith(`:${run.incarnation.trim()}`));
-  assert.ok(Object.values(xCleared.notes).some((n) => n.session === ids.x), JSON.stringify(xCleared.notes));
-  assert.ok(binds(xCleared.notes), 'X\'s note binds the record by its identity');
+  // each note's .json (the session it names) paired by its name with its .sheet witness (the record's identity)
+  const bound = (notes, sid) => Object.entries(notes).filter(([name, n]) => name.endsWith('.json') && n.session === sid)
+    .map(([name]) => notes[name.replace(/\.json$/, '.sheet')]?.witness?.endsWith(`:${run.incarnation.trim()}`));
+  assert.deepEqual(bound(xCleared.notes, ids.x), [true], `X's note binds the record: ${JSON.stringify(xCleared.notes)}`);
   assert.deepEqual([xCleared.code, xCleared.sheets[ids.x].keeper], [0, ids.y]);
   assert.deepEqual(xCleared.notesAfterTick, xCleared.notes, 'the tick keeps the note while Y runs');
   // X's transcript deleted, the record's state dated past the sweep's quiet: the tick leaves it, and so does remove
   const gone = markOf(run, 'x-gone');
-  assert.deepEqual([gone.transcripts.includes(ids.x), gone.xRuns], [false, false]);
+  assert.deepEqual([gone.transcripts.includes(ids.x), gone.transcripts.includes(ids.y), gone.xRuns], [false, true, false]);
   assert.ok(gone.stateAgeS >= 3600);
   // the delayed removal: the tick takes X's note and leaves the record Y keeps
   assert.deepEqual([markOf(run, 'swept').code, markOf(run, 'swept').sheets[ids.x].keeper, markOf(run, 'swept').notes], [0, ids.y, {}]);
@@ -843,9 +852,7 @@ test('sheet-cleanup: H12: while a daemon of the version before runs, and while a
   assert.equal(removal.sheets[ids.x].keeper, ids.y);
   // a /clear in Y closes it: Y's note names Y, its witness the record's identity; no record, no pointer
   const yCleared = markOf(run, 'y-cleared');
-  const notes = Object.values(yCleared.notes);
-  assert.ok(notes.some((n) => n.session === ids.y));
-  assert.ok(binds(yCleared.notes), JSON.stringify(notes));
+  assert.deepEqual(bound(yCleared.notes, ids.y), [true], `Y's note binds the record: ${JSON.stringify(yCleared.notes)}`);
   assert.deepEqual([yCleared.gone, yCleared.sheets[ids.x], yCleared.files.pointers], [true, undefined, {}]);
   assert.ok(!hasRecord('sheet-cleanup', ids.x) && !exists(`sheet-cleanup/sminos/sheet/.keepers/${ids.y}`));
 });
@@ -964,6 +971,8 @@ test('sheet-chain: N1: /background typed after the return writes no row in Y; �
   const ids = idsOf(run);
   const z = run.third;
   const { backgroundAfterReturn: one, leftInSecond: two } = run.forms;
+  // form 1 stands on an established return: the prompt typed after it landed in Y
+  assert.ok(one.holders.includes(ids.y), JSON.stringify(one.holders));
   assert.deepEqual([one.rowsInY, one.registered], [[], true]);
   assert.ok(z && ![ids.x, ids.y].includes(z));
   assert.deepEqual(two.rowsInY, [z]);
@@ -976,8 +985,9 @@ test('sheet-chain: N1: /background typed after the return writes no row in Y; �
   keptBy('sheet-chain', ids.x, z, 2, [ids.y]);
   assert.equal(sheetLinesOf(run, z, `moved here from ${short(ids.y)}, is adopted: the record of ${short(ids.x)} at generation 2`).length, 1);
   const [first, ...later] = run.receipts;
-  assert.deepEqual(run.receipts.map((r) => [r.address, r.session]), [[ids.x, ids.x], [ids.x, ids.x], [ids.y, ids.y], [z, z]]);
-  for (const { key } of later) onceIn(run, key, z);
+  assert.deepEqual(run.receipts.map((r) => [r.address, r.session, r.id]), [[ids.x, ids.x, 'q1'], [ids.x, ids.x, 'q2'], [ids.y, ids.y, 'q3'], [z, z, 'q4']]);
+  assert.equal(new Set(run.receipts.map((r) => r.key)).size, 4, 'four distinct keys');
+  for (const { key, id } of later) assert.deepEqual(onceIn(run, key, z).answered, [id], key);
   // q1's answer reached Y; Z's copy of Y's conversation holds that row, and nothing sent it again
   const q1 = canonical(run, first.key);
   assert.equal(new Set(q1.map((c) => c.uuid)).size, 1);
@@ -989,26 +999,55 @@ test('sheet-chain: N1: /background typed after the return writes no row in Y; �
 });
 
 // H20: each row of §T8 (the spec's table of what a mix of an earlier and a later sminos and MAWS does), with the
-// evidence that observes it. Rows the rig observes are held here; the others name the staged suite or the earlier
-// recording that does (the findings, "§T8").
+// evidence that observes each premise: a recording that sets the premise up (a lever standing in for the earlier
+// part, seen holding, for the transition it holds), or the staged test that does, or an earlier recording. A premise is
+// never credited from a recording where every part is this version's.
+const EACH_WAIT = 'M1 test_sheet_moved.py Adoption.test_each_wait_holds_both_transitions_back';
 const T8 = [
-  { row: 'before M2, both sessions', earlier: 'the `sheet` set as recorded at 9296f33e6 under the sminos before C8 (findings-uxwave-940-bg-move.txt, answer 14): the question stays on X\'s record, Y\'s sheet starts empty' },
-  { row: 'before M2 in X\'s process, this version in Y\'s: ← waits while X\'s terminal lives (N8)', rig: { set: 'sheet-waits', why: (run) => `an earlier module runs ${short(run.old)}`, kept: true } },
-  { row: 'before M2 in X\'s process, this version in Y\'s: /background, Y adopts at its start', rig: { set: 'sheet-slash', kept: true } },
-  { row: 'an earlier daemon running: both transitions wait (N9)', rig: { set: 'sheet-cleanup', why: () => 'an earlier sminos daemon runs', kept: false } },
-  { row: 'an earlier MAWS, its surface alive: both transitions wait (N27)', rig: { set: 'sheet-resumed-early', why: () => MARKER_WAIT, kept: true } },
-  { row: 'an earlier MAWS started after a transition, or serving sheets with no registration alive', staged: 'logged, not built around (N27); MAWS\'s reader over every record of the version 3 set: src/services/sheet/reader.test.ts (M3)' },
-  { row: 'an earlier door (a command configured by hand)', staged: 'published with the set by M1 (sheet-contract.gen.py, "what a mix does"); a door configured by hand is outside the rig' },
-  { row: 'this version everywhere: the acceptance', rig: { set: 'sheet', kept: true } },
+  { row: 'before M2, both sessions', earlier: 'the `sheet` set as recorded at 9296f33e6 under the sminos before C8 (findings-uxwave-940-bg-move.txt, answer 14)' },
+  { row: 'before M2 in X\'s process, this version in Y\'s: ← makes both transitions wait while X\'s terminal lives (N8)',
+    rig: [{ set: 'sheet-waits', why: (run) => `an earlier module runs ${short(run.old)}`, due: 'adopt' },
+      { set: 'sheet-fallback-today', why: (run) => `an earlier module runs ${short(run.old)}`, due: 'fallback' }] },
+  { row: 'before M2 in X\'s process, this version in Y\'s: /background, Y adopts at its start',
+    staged: `${EACH_WAIT} (an earlier module's wait ends with its process); no recording sets an earlier module in X under /background` },
+  { row: 'an earlier daemon running: both transitions wait (N9)',
+    rig: [{ set: 'sheet-cleanup', why: () => 'an earlier sminos daemon runs', due: 'adopt' }],
+    staged: `the fallback's wait: ${EACH_WAIT}; M1 Adoption.test_the_daemons_file_naming_another_pid_still_waits` },
+  { row: 'an earlier MAWS, its surface alive: both transitions wait (N27)',
+    rig: [{ set: 'sheet-resumed-early', why: () => MARKER_WAIT, due: 'adopt' }, { set: 'sheet-fallback-asked', why: () => MARKER_WAIT, due: 'fallback' }] },
+  { row: 'an earlier MAWS started after a transition, or serving sheets with no registration alive',
+    staged: 'logged, not built around (N27); MAWS\'s reader over every record of the version 3 set: src/services/sheet/reader.test.ts (M3)' },
+  { row: 'an earlier door (a command configured by hand)',
+    staged: 'published with the set by M1 (sheet-contract.gen.py, "what a mix does"); a door configured by hand is outside the rig' },
+  { row: 'this version everywhere: the acceptance', acceptance: 'sheet' },
 ];
-test('H20: every row of §T8 names its evidence, and each row the rig observes holds in its set', () => {
-  for (const entry of T8) assert.equal([entry.rig, entry.staged, entry.earlier].filter(Boolean).length, 1, entry.row);
-  for (const { rig: { set, why, kept } } of T8.filter((entry) => entry.rig)) {
-    const run = runOf(set);
-    if (why) leverHeld(run, why(run));
-    if (kept) keptBy(set, run.old, run.successor);
-    else assert.deepEqual(markOf(run, 'keeper').state.keeper, run.successor);
+test('H20: every row of §T8 names its evidence; each premise a recording sets up holds there, its lever seen holding for that transition', () => {
+  for (const entry of T8) assert.ok(entry.rig || entry.staged || entry.earlier || entry.acceptance, entry.row);
+  for (const { rig } of T8.filter((entry) => entry.rig)) {
+    for (const { set, why, due } of rig) leverHeld(runOf(set), why(runOf(set)), due);
   }
+  const acceptance = runOf('sheet');
+  keptBy('sheet', acceptance.old, acceptance.successor);
+});
+
+// The sub-parts of the rig's clauses that no set exercises, each with the staged test that covers it, in doperpowers'
+// sminos/tests at the merge the sets ran under (M1 test_sheet_moved.py; M2 mods/sheet-move.test.ts and
+// sheet-delivery.test.ts); the findings, "Not on the rig", say the same.
+const NOT_ON_RIG = {
+  H4: 'M2 sheet-move.test.ts "refused as unbound between a reservation and its hop: an idle reservation and a send are each let go, nothing submitted or sent"',
+  H6: EACH_WAIT,
+  H7: 'M2 sheet-move.test.ts "a key in a route\'s row before the row lands, the rest are cleared; the search stops at the row"; sheet-delivery.test.ts "a search output cut at its bound counts its whole lines: the newest rows, printed first"; sheet-move.test.ts "a seam with no transcript is no evidence: nothing is searched or settled"',
+  H8: 'M1 test_sheet_moved.py Adoption.test_an_answer_queued_for_a_running_subagent_goes_to_it_at_the_adopting_start, TheSeam.test_every_outcome_pending_at_the_change_is_held_for_the_main_conversation; M2b\'s suite for a sent outcome\'s landing search',
+  'H9, Y adopting at its own later start after X was resumed': 'M1 test_sheet_moved.py Adoption.test_a_start_that_asks_adopts_and_the_predecessor_is_fenced; M2 sheet-move.test.ts "a fork whose probe answers adoption due takes the sheet with the setting off and no surface alive; its start asks for the move and adopts" (the rig shows the adoption at a later pass of a running Y)',
+  H16: 'M1 test_sheet_moved.py TheProjection.test_after_a_move_src_names_x_the_writer_is_y_and_nothing_is_written_twice, .test_a_projection_x_cut_after_its_append_is_finished_by_y_without_a_second_line, .test_a_projection_paused_before_an_adoption_and_the_keepers_after_it_write_once',
+  'H17, an outcome held reading delivered': 'M2 sheet-move.test.ts "a fallback found due at a pass: the history before the row is searched for every key, and the event names the keys searched and found with it"',
+  'H17, a subagent\'s outcome saying so': 'M1 test_sheet_moved.py TheProbe.test_a_record_that_fell_back and the set\'s fallback vectors',
+  'H17, nothing withdrawn without evidence or with a call only staged': 'M1 test_sheet_moved.py WhatIsDue.test_each_case, .test_a_staged_call_alone_and_an_unapplied_line_alone_are_neither',
+  'H17, the asked form after X is resumed': 'M2 sheet-move.test.ts "a resumed session the probe names a predecessor takes today\'s tool, its record untouched; …"; M1 TheProbe.test_a_record_that_fell_back (the rig resumes X in the today form)',
+  H18: 'M2 sheet-move.test.ts "the source is waited for at most 250 ms, then the start is a fork\'s; a resume looks once, without the wait", "no probe for a startup or a clear, nor for a fork or a resume with no record near; …"',
+};
+test('the clauses\' sub-parts no set exercises each name the staged test that covers them', () => {
+  for (const [part, staged] of Object.entries(NOT_ON_RIG)) assert.match(staged, /^M[12]/, part);
 });
 
 // H22: a move where N8, N9 or N27 waits changes nothing until it proceeds: in every lever set X's record was the state

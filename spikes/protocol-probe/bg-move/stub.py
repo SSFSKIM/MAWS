@@ -69,6 +69,7 @@ class Stub:
         self.tools = None
         self.pauses = {}            # id(blocks) -> seconds to pause after the first text delta (STREAM n)
         self.streaming = []         # when a paused reply's first part was sent
+        self.dropped = []           # when a held reply found its request given up (the engine closed the connection)
         stub = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -119,11 +120,17 @@ class Stub:
                     self.close_connection = True
                 elif body.get("stream"):
                     data = sse(mid, body.get("model"), blocks, stop).encode()
-                    self.send_response(200)
-                    self.send_header("content-type", "text/event-stream")
-                    self.send_header("content-length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
+                    try:
+                        self.send_response(200)
+                        self.send_header("content-type", "text/event-stream")
+                        self.send_header("content-length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                    except (BrokenPipeError, ConnectionResetError):
+                        # the engine gave up the request while its reply was held (a request cut at a move): the reply
+                        # has no reader, which is what the scenario made; it is counted, not raised
+                        stub.dropped.append(time.time())
+                        self.close_connection = True
                 else:
                     self._json(200, {"id": mid, "type": "message", "role": "assistant", "model": body.get("model"),
                                      "content": blocks, "stop_reason": stop, "stop_sequence": None,
