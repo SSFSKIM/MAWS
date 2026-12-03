@@ -612,15 +612,18 @@ export class Actions {
         this.ctx.log(`endpoint: a sheet act's outcome on channel ${channel.key} not told: ${(error as Error).message}`);
         return send(unknown('unavailable'));
       }
-      // M4's fix round 2: judged on the record as the disk holds it at the hand-over too (the newer of it and `kept`)
-      let now: SheetKept | undefined;
+      // M4's fix round 2: judged on the record as the disk holds it at the hand-over too (the newer of it and `kept`); fix
+      // round 3: a record that cannot be verified then is judged on nothing older (an adoption may have overtaken both
+      // the inventory and the door's evidence): `unavailable`, and the door is not asked again
+      let now: SheetKept;
       try {
         now = await verifiedSheet(session, dispatch);
       } catch (error) {
         if (!(error instanceof SheetUnavailable)) throw error;
-        now = undefined; // judged on what the inventory and the door said
+        this.ctx.log(`endpoint: a sheet act's outcome on channel ${channel.key} not told: ${error.message}`);
+        return send(unknown('unavailable'));
       }
-      const latest = now === undefined || (kept !== undefined && kept.keeperGen > now.keeperGen) ? kept : now;
+      const latest = kept !== undefined && kept.keeperGen > now.keeperGen ? kept : now;
       const verdict = standing(session, classFloor(channel.clientClass, 'view'), latest);
       if (verdict.is === 'moved') continue;
       return send(verdict.is === 'holds' ? outcomeAsSeen(standing, outcome) : unknown(refusedAs(channel.clientClass, verdict)));

@@ -176,12 +176,10 @@ export class Queries {
     let latest = kept;
     try {
       standing = await prepare();
-      // M4's fix round 2: judged on the record as the disk holds it at the hand-over too (the newer of it and `kept`)
-      const now = await verifiedSheet(session, dispatch).catch((error: unknown) => {
-        if (error instanceof SheetUnavailable) return undefined;
-        throw error;
-      });
-      if (now !== undefined && (latest === undefined || now.keeperGen >= latest.keeperGen)) latest = now;
+      // M4's fix round 2: judged on the record as the disk holds it at the hand-over too (the newer of it and `kept`); fix
+      // round 3: one that cannot be verified then is `unavailable`, never judged on the inventory or older door evidence
+      const now = await verifiedSheet(session, dispatch);
+      if (latest === undefined || now.keeperGen >= latest.keeperGen) latest = now;
     } catch (error) {
       if (!(error instanceof SheetUnavailable)) throw error;
       return unavailable();

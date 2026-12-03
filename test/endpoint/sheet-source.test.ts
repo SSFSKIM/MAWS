@@ -39,7 +39,7 @@ function seam() {
 }
 
 /** The source over a notifier world (over `files`, a restart's), bindings and records in the test's hands. */
-function counted(files?: Files) {
+function counted(files?: Files, keeperGraceMs?: number) {
   const w = world(files);
   const s = seam();
   let ready = true;
@@ -82,6 +82,7 @@ function counted(files?: Files) {
     retry: { get: () => null, set: () => {} },
     log: () => {},
     recheckRetryMs: [5],
+    ...(keeperGraceMs === undefined ? {} : { keeperGraceMs }),
   });
   return {
     w,
@@ -464,6 +465,45 @@ describe('a moved conversation’s sheet (the question sheet’s C8, M4)', () =>
     c.s.set(T1, waiting(['q1', 'q2'], 's3'));
     c.changed(T1, { ...SUMMARY, keeper: T2 });
     expect(c.w.take(true)).toEqual([]);
+    c.count.stop();
+  });
+
+  // M4's fix round 3: the hold's exits besides the keeper's placement
+  it('tells the storage session’s listing zero once the held sheet’s waiting set is read empty, its keeper still placed nowhere', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q1'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q1'], 's2'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([]);
+    // q1 answered under T2, which sminos still holds no record of
+    c.s.set(T1, waiting([], 's3'));
+    c.changed(T1, { open: 0, keeper: T2 });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 0]]);
+    c.count.stop();
+  });
+
+  it('places the held sheet nowhere once its grace runs out with the keeper never placed, and under the keeper if it places after', async () => {
+    const c = counted(undefined, 20);
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q1'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q1'], 's2'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 0]]); // T1's owners no longer count a question it does not keep
+    c.w.confirmAll();
+    c.laneA.add(T2);
+    c.recordChanged({ lane: 'A', session: T2 });
+    expect(c.w.take(true)).toEqual([[T2, 'settled', 1]]); // q1 was pushed already: nothing fresh
     c.count.stop();
   });
 

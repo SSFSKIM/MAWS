@@ -39,12 +39,18 @@
 // is held at what its listing was last told, and nothing read of it meanwhile is given to the notifier, so the count
 // does not depend on which of the two is heard first and a question the keeper asks meanwhile is pushed once, to the
 // keeper's listing, when it places (the fix round's finding 6, and its re-review's 5). A sheet that holds no listing yet
-// is placed nowhere as before.
+// is placed nowhere as before. M4's fix round 3: the hold has two exits besides the keeper's placement. A waiting set
+// read empty is told under the listing held (its part there goes to zero, with nothing in it to push); and the hold
+// lasts `KEEPER_GRACE_MS` at most (the watch's own poll, `SHEET_WATCH_POLL_MS`: a keeper sminos has not restated by
+// then is not taken to be coming), after which the sheet is placed nowhere, as one whose keeper is never restated is.
 import type { Notifier } from './notify';
 import { Deferral } from './sheet-handover';
 import type { RecordSource, SessionTarget } from './sources';
 import { RECHECK_RETRY_MS } from './subscriptions';
 import { sheetPlacement, type SheetBindingSource } from './targets';
+
+/** C8 (M4's fix round 3): the longest a sheet is held at its listing while its keeper places nowhere yet. */
+export const KEEPER_GRACE_MS = 60_000;
 
 /** One record the scan listed. `ids` and `live` null: the service holds no verified model of it now (unreadable, or seen and not yet verified): V20. `stamp` null: never read. */
 export type SheetWaiting = { ids: readonly string[] | null; live: readonly string[] | null; stamp: string | null };
@@ -81,6 +87,8 @@ export type SheetCountContext = {
   retry: { get(): SheetRetry | null; set(retry: SheetRetry | null): void };
   log(line: string): void;
   recheckRetryMs?: readonly number[];
+  /** C8 (M4's fix round 3): `KEEPER_GRACE_MS`, a suite's own. */
+  keeperGraceMs?: number;
 };
 
 /**
@@ -103,6 +111,9 @@ export class SheetCount {
   readonly #keepers = new Map<string, string>();
   /** C8 (the fix round's finding 6): the sheets held at their listing while their keeper places nowhere yet. */
   readonly #pending = new Set<string>();
+  /** C8 (M4's fix round 3): each held sheet's grace running, and the sheets whose grace ran out while still held. */
+  readonly #graces = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #graceOver = new Set<string>();
   readonly #deferral: Deferral;
   readonly #offs: Array<() => void> = [];
   #running = false;
@@ -136,6 +147,9 @@ export class SheetCount {
     this.#unjoined.clear();
     this.#keepers.clear();
     this.#pending.clear();
+    for (const timer of this.#graces.values()) clearTimeout(timer);
+    this.#graces.clear();
+    this.#graceOver.clear();
   }
 
   /** The machine's events: a sheet announced (`sheet.changed`), or a hint that a binding moved (`session.changed`, `session.removed`). */
@@ -187,9 +201,13 @@ export class SheetCount {
     if (place.pending === true) {
       this.#pending.add(session);
       this.#placed.set(session, listing);
+      this.#grace(session);
+      // M4's fix round 3: a waiting set read empty has nothing in it to push: told, so the listing's part goes to zero
+      if (waiting.ids !== null && waiting.ids.length === 0) this.#ctx.notifier.sheet(session, listing, waiting.ids, waiting.live, waiting.stamp);
       return;
     }
     this.#pending.delete(session);
+    this.#endGrace(session);
     // C6.3's walk (M4): a member is joined on its sheet's account only while the sheet holds a waiting question, the one
     // thing of it every member may know (the count); a sheet read as holding nothing drops a join still to be made, and one
     // not read now (V20) leaves it as it stands
@@ -208,6 +226,7 @@ export class SheetCount {
     this.#unjoined.delete(session);
     this.#keepers.delete(session);
     this.#pending.delete(session);
+    this.#endGrace(session);
     if (this.#ctx.notifier.sheetListing(session) !== null) this.#call('a held listing’s release', this.#ctx.members.releaseKept(session));
     this.#ctx.notifier.sheetGone(session);
   }
@@ -308,7 +327,32 @@ export class SheetCount {
     const place = this.#place(session);
     if (place === 'not-now' || place.listing !== null || place.keeper === session) return place;
     const held = this.#placed.get(session);
-    return held === undefined || held === null ? place : { listing: held, app: null, keeper: place.keeper, pending: true };
+    return held === undefined || held === null || this.#graceOver.has(session) ? place : { listing: held, app: null, keeper: place.keeper, pending: true };
+  }
+
+  /**
+   * M4's fix round 3: a held sheet's grace, begun when it is first held; when it runs out with the sheet still held, the
+   * sheet is placed again, nowhere now (or, the spine released, a load asked whose scan places it).
+   */
+  #grace(session: string): void {
+    if (this.#graces.has(session) || this.#graceOver.has(session)) return;
+    const timer = setTimeout(() => {
+      this.#graces.delete(session);
+      if (!this.#running || !this.#pending.has(session)) return;
+      this.#graceOver.add(session);
+      const waiting = this.#ctx.sheets.of(session);
+      if (waiting === null) return this.#ctx.sheets.load();
+      if (waiting !== undefined) this.#take(session, waiting);
+    }, this.#ctx.keeperGraceMs ?? KEEPER_GRACE_MS);
+    timer.unref?.();
+    this.#graces.set(session, timer);
+  }
+
+  #endGrace(session: string): void {
+    const timer = this.#graces.get(session);
+    if (timer !== undefined) clearTimeout(timer);
+    this.#graces.delete(session);
+    this.#graceOver.delete(session);
   }
 
   /** The join of a MAWS-run member (C8: the keeper's) to `app`, remembered under the sheet until a member was there to join. */

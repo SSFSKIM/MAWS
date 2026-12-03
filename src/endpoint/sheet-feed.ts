@@ -108,6 +108,11 @@ type Feed = {
   preparing: boolean;
   /** M4's fix round 2: the stream is held while records the disk moved past at a take are read again. */
   verifying?: boolean;
+  /**
+   * M4's fix round 3: the records a take's verification could not read: each withheld, as a session the step cannot
+   * judge, until the backoff's retry works it out again (its output taken back meanwhile).
+   */
+  unverified: Set<string>;
   /** What is deferred, worked out again on the backoff through `#retry`. */
   deferral: Deferral;
 };
@@ -134,7 +139,7 @@ export class SheetFeeds {
 
   open(sub: Subscription): void {
     if (!this.#ctx.sheetListed(sub.channel)) return void sub.end('not-offered');
-    const feed: Feed = { sub, seq: 0, subbed: false, snapshotted: false, summaries: null, early: new Map(), told: new Set(), full: true, given: new Map(), pending: null, standing: null, preparations: 0, preparing: false, deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs) };
+    const feed: Feed = { sub, seq: 0, subbed: false, snapshotted: false, summaries: null, early: new Map(), told: new Set(), full: true, given: new Map(), pending: null, unverified: new Set(), standing: null, preparations: 0, preparing: false, deferral: new Deferral(() => this.#retry(feed), this.#ctx.recheckRetryMs) };
     this.#feeds.set(sub, feed);
     sub.onRoom = () => this.#settle(feed, null);
     void this.#prepare(feed);
@@ -212,7 +217,9 @@ export class SheetFeeds {
    * due is worked out again.
    */
   #retry(feed: Feed): void {
-    if (this.#feeds.get(feed.sub) !== feed || feed.preparing) return;
+    if (this.#feeds.get(feed.sub) !== feed) return;
+    feed.unverified.clear(); // M4's fix round 3: each read again at its next take
+    if (feed.preparing) return;
     if (feed.standing === null) return void this.#prepare(feed);
     if (!this.#ctx.bindings.ready()) return void this.#prepare(feed, true);
     this.#settle(feed, null);
@@ -334,7 +341,9 @@ export class SheetFeeds {
   /**
    * The condition a queued output carries to its take (`standsAtTake` over the sessions it names). M4's fix round 2:
    * where the disk moved past the service's read of one of those records, nothing is taken: the stream is held while
-   * they are read again, which announces what changed (and so replaces what waits) before it goes on.
+   * they are read again, which announces what changed (and so replaces a change that waits) before it goes on. M4's fix
+   * round 3: a snapshot that waits is worked out again from the summaries read (or, part-sent, ends the feed `behind`);
+   * a record that could not be read takes back what waits, its session withheld until the backoff's retry.
    */
   #takes(feed: Feed, sessions: readonly string[]): () => boolean {
     const stands = standsAtTake(() => feed.standing, sessions, VIEWED);
@@ -351,10 +360,27 @@ export class SheetFeeds {
     feed.verifying = true;
     feed.sub.hold('verify');
     const dispatch = dispatchAs(this.#ctx.dispatch, feed.sub.channel.client);
-    void Promise.all(sessions.map((session) => verifiedSheet(session, dispatch).catch(() => null))).then(() => {
+    void Promise.all(sessions.map((session) => verifiedSheet(session, dispatch).then(() => true, () => false))).then((read) => {
       feed.verifying = false;
-      if (!feed.sub.ended) feed.sub.unhold('verify');
+      if (this.#feeds.get(feed.sub) !== feed || feed.sub.ended) return;
+      const failed = sessions.filter((_, i) => !read[i]);
+      const pending = feed.pending;
+      if (failed.length > 0) {
+        for (const session of failed) feed.unverified.add(session);
+        if (pending !== null && !this.#takeBack(feed)) return;
+        feed.deferral.defer();
+      } else if (pending?.kind === 'snapshot' && sessions.some((session) => !this.#asQueued(feed, pending, session)) && !this.#takeBack(feed)) return;
+      feed.sub.unhold('verify');
+      this.#settle(feed, null);
     });
+  }
+
+  /** M4's fix round 3: whether a waiting snapshot holds `session` as what is due of it now (true for one it does not name). */
+  #asQueued(feed: Feed, pending: Extract<Pending, { kind: 'snapshot' }>, session: string): boolean {
+    const was = pending.sessions.get(session);
+    if (was === undefined || feed.standing === null) return true;
+    const latest = feed.summaries?.get(session);
+    return latest !== undefined && something(latest) && same(successorsAsSeen(feed.standing, latest), was);
   }
 
   /** Whether the queued output still holds under the standing now. */
@@ -405,6 +431,10 @@ export class SheetFeeds {
       for (const session of [...summaries.keys()].sort()) {
         const summary = summaries.get(session)!;
         if (!something(summary)) continue;
+        if (feed.unverified.has(session)) {
+          deferred.push(session); // M4's fix round 3: its record could not be read at a take: worked out again later
+          continue;
+        }
         const verdict = step(session, 'view');
         if (verdict.is === 'moved') return 'moved';
         if (verdict.is === 'holds') sessions.set(session, successorsAsSeen(step, summary));
@@ -456,6 +486,11 @@ export class SheetFeeds {
   #due(feed: Feed, step: SheetStanding, first: SheetVerdict, session: string): { is: 'moved' } | { is: 'ended' } | { is: 'deferred' } | { is: 'due'; due: Summary | null | undefined } {
     const latest = feed.summaries!.get(session) ?? null;
     const held = feed.given.get(session) ?? null;
+    // M4's fix round 3: a record a take could not read is withheld, the device's summary of it standing, until the retry
+    if (feed.unverified.has(session)) {
+      feed.told.add(session);
+      return { is: 'deferred' };
+    }
     const verdict = first.is === 'unavailable' ? first : step(session, 'view');
     if (verdict.is === 'moved') return { is: 'moved' };
     if (verdict.is === 'unavailable') {
