@@ -1,8 +1,10 @@
 // The one Streamdown wrapper for every markdown surface (assistant text, user text, plan body, question descriptions):
 // residue *Streamdown configuration*. `live` selects streaming mode for the block still arriving; a completed block is
 // parsed once in static mode, and loses its caret. A surface with a link policy of its own (the question sheet's) draws
-// its links itself through `link`; the transcript passes none and keeps TranscriptLink. A completed block's parse is kept
-// across mounts (perf-under-load M18, board 951: ./parse-cache.ts); a live block's never is.
+// its links itself through `link`; the transcript passes none and keeps TranscriptLink. perf-under-load M18 (board 951,
+// ./parse-cache.ts): a caller that knows its text is finished passes `cache`, and that text's parse is kept across
+// mounts. `live={false}` alone is not enough: some callers draw a streaming row's latest text in static mode (an
+// attached renderer's Markdown node), and every prefix of it would land in the cache.
 import { useMemo, type ComponentProps, type ComponentType } from 'react';
 import { Streamdown, type ExtraProps } from 'streamdown';
 import type { Root } from 'hast';
@@ -22,21 +24,23 @@ export interface MarkdownProps {
   live: boolean;
   decorate?: { source: Plugin; decorate: Plugin<[], Root> }; // source recognition, then trusted decoration after the HTML/URL gates
   link?: ComponentType<ComponentProps<'a'> & ExtraProps>; // draws every link in place of TranscriptLink; the transcript passes none
+  cache?: boolean; // the text is finished and will not change: keep its parse (ignored while live)
 }
 
 const wholeDocument = (text: string) => [text];
 
 // The parse cache wraps the parser and adds no transform, so where it stands changes no plugin's order; it stands after a
-// decoration's source recognition, which extends that same parser. A live block's list leaves it out: a streaming text
-// is never kept, and the two lists are two processors in Streamdown's processor cache, keyed by the plugins' names.
+// decoration's source recognition, which extends that same parser. Only a finished text's list holds it; the lists are
+// different processors in Streamdown's processor cache, which is keyed by the plugins' names.
 const STATIC_REMARK = [remarkParseCache, ...STREAMDOWN_OPTIONS.remarkPlugins];
 
-export function Markdown({ markdown: text, live, decorate, link }: MarkdownProps) {
+export function Markdown({ markdown: text, live, decorate, link, cache = false }: MarkdownProps) {
   const markdown = useMemo(() => (live ? holdBackTable(text) : text), [text, live]);
+  const kept = cache && !live;
   const remarkPlugins = useMemo(() => {
-    if (!decorate) return live ? STREAMDOWN_OPTIONS.remarkPlugins : STATIC_REMARK;
-    return live ? [decorate.source, ...STREAMDOWN_OPTIONS.remarkPlugins] : [decorate.source, ...STATIC_REMARK];
-  }, [decorate, live]);
+    const base = kept ? STATIC_REMARK : STREAMDOWN_OPTIONS.remarkPlugins;
+    return decorate ? [decorate.source, ...base] : base;
+  }, [decorate, kept]);
   const rehypePlugins = useMemo(() => decorate ? [...STREAMDOWN_OPTIONS.rehypePlugins, decorate.decorate] : STREAMDOWN_OPTIONS.rehypePlugins, [decorate]);
   const components = useMemo(() => (link ? { ...STREAMDOWN_OPTIONS.components, a: link } : STREAMDOWN_OPTIONS.components), [link]);
   return (

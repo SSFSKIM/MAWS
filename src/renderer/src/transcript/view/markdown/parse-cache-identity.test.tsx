@@ -25,13 +25,15 @@ import { RowView } from '../rows/Row';
 import { storeWith } from '../rows/test-support';
 import { parseCacheSize, setParseCache } from './parse-cache';
 
-// mermaid cannot lay out in happy-dom: a stand-in draws a fixed SVG, so a closed fence's diagram path runs (mermaid.test.tsx)
+// mermaid cannot lay out in happy-dom: a stand-in draws an SVG that carries its source, so a closed fence's diagram path runs
+// (mermaid.test.tsx) and a diagram drawn from the wrong source shows
 vi.mock('@streamdown/mermaid', () => ({
   createMermaidPlugin: () => ({
     name: 'mermaid',
     type: 'diagram',
     language: 'mermaid',
-    getMermaid: () => ({ initialize: () => {}, render: async () => ({ svg: '<svg data-fake-diagram="true"></svg>' }) }),
+    // the drawing names its source, so a diagram drawn from the wrong fence would differ
+    getMermaid: () => ({ initialize: () => {}, render: async (_id: string, source: string) => ({ svg: `<svg data-fake-diagram="${encodeURIComponent(source)}"></svg>` }) }),
   }),
 }));
 class InView {
@@ -88,10 +90,14 @@ it('the cases hold assistant rows to compare', async () => {
   expect(fixtureRows).toBeGreaterThan(10);
 });
 
-// The HTML of `root` once it has stopped changing (highlight callbacks and diagrams have answered).
+// Whether every closed mermaid fence in `root` has drawn its diagram (Streamdown lays a diagram out 300 ms after its
+// block comes into view, so a quiet stretch of HTML alone can come before it).
+const diagramsDrawn = (root: HTMLElement) => [...root.querySelectorAll('.transcript-mermaid')].every((fence) => !fence.querySelector('.transcript-mermaid-diagram') || fence.hasAttribute('data-drawn'));
+
+// The HTML of `root` once it has stopped changing (highlight callbacks have answered) and every diagram has drawn.
 async function settled(root: HTMLElement): Promise<void> {
   let last = '';
-  for (let still = 0, i = 0; still < 3 && i < 400; i += 1) {
+  for (let still = 0, i = 0; (still < 3 || !diagramsDrawn(root)) && i < 400; i += 1) {
     await act(() => new Promise((resolve) => setTimeout(resolve, 15)));
     const now = root.innerHTML;
     still = now === last ? still + 1 : 0;
@@ -125,6 +131,21 @@ async function drawn(key: string): Promise<string[]> {
 }
 
 describe('a kept parse draws what a fresh parse draws', () => {
+  it('the closed mermaid fence is drawn as its own diagram in every draw, cached or not', async () => {
+    const { key } = await storeWith(eventsOf(PATHS));
+    // each drawn diagram's source (Streamdown hands mermaid its fence's code with trailing newlines)
+    const diagramIn = (rows: string[]) => [...rows.join('').matchAll(/data-fake-diagram="([^"]*)"/g)].map((m) => decodeURIComponent(m[1]!).trimEnd());
+    const closed = 'flowchart LR\n  A --> B';
+    setParseCache(false);
+    await drawn(key);
+    const uncached = await drawn(key);
+    setParseCache(true);
+    await drawn(key);
+    const hit = await drawn(key);
+    expect(diagramIn(uncached)).toEqual([closed]); // drawn, and from the closed fence's own source; the open fence stays code
+    expect(diagramIn(hit)).toEqual([closed]);
+  }, 60_000);
+
   it.each(CASES)('%s: every assistant row is identical, cached against uncached', async (_name, events) => {
     const { key } = await storeWith(events());
     setParseCache(false);

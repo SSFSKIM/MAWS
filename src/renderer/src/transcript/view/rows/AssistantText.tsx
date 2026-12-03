@@ -21,7 +21,7 @@ export function AssistantTextRow({ row, text }: { row: Extract<Row, { kind: 'ass
   if (streaming) return streaming.render({ live: true });
   return (
     <div className={row.phase === 'answer' || row.forHuman ? 'transcript-answer' : 'transcript-commentary'}>
-      <Markdown markdown={markdown} live={row.live} />
+      <Markdown markdown={markdown} live={row.live} cache={!row.live} /> {/* perf-under-load M18 (board 951): a finished block's parse is kept */}
     </div>
   );
 }
