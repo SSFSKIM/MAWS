@@ -147,6 +147,10 @@ describe('a machine that goes', () => {
     const m = await machine();
     const file = bytesOf(4, 512);
     await m.sync('task', [wholeRecord('task', 't-left', { title: 'left' }, { bytes: [fileOf(file)] })], files(file));
+    // A machine the store serves is judged again within a day, whatever else the Registry has to do.
+    const alarm = await hub.registryAlarm();
+    expect(alarm).not.toBeNull();
+    expect(alarm!).toBeLessThanOrEqual(Date.now() + DAY_MS);
     await remove(m);
     expect(await m.sendList(m.list('task', []))).toMatchObject({ status: 409, body: { error: 'not-listed' } });
     const owed = await hub.storeOwed();

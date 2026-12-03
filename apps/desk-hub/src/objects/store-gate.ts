@@ -41,6 +41,8 @@ export class StoreGate {
     private readonly chain: OrgChain,
     private readonly records: OrgRecords,
     private readonly resolve: (identity: AccessIdentity) => Principal | null,
+    /** Called when the store serves a machine for the first time: the Registry's alarm then includes its recheck. */
+    private readonly served: () => void,
   ) {
     storage.sql.exec(SCHEMA);
   }
@@ -61,7 +63,7 @@ export class StoreGate {
     const ref = this.records.boundRef(principal.machine.name);
     if (ref === null) return fail(409, this.records.machineKey(principal.machine.enrollment) ? 'not-listed' : 'no-ref', 'the store serves a machine the org state lists');
     if (await this.gone(ref)) return fail(409, 'not-listed', 'the org state lists this machine no more');
-    this.sql.exec('INSERT OR IGNORE INTO store_machines (ref) VALUES (?)', ref);
+    if (this.sql.exec('INSERT OR IGNORE INTO store_machines (ref) VALUES (?)', ref).rowsWritten > 0) this.served();
     return { ok: true, value: { ref, org: principal.org.id } };
   }
 
@@ -114,8 +116,14 @@ export class StoreGate {
     }
   }
 
-  /** When the next owed purge is due; null for none. */
-  nextDue(): number | null {
-    return this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM store_owed').one().due;
+  /**
+   * When the next pass is due: an owed purge's time, and a day from now while the store serves any machine, since a
+   * certificate that ends by its date is announced by nothing (no state, no retirement); null for neither.
+   */
+  nextDue(now: number): number | null {
+    const owed = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM store_owed').one().due;
+    const serving = this.sql.exec('SELECT 1 FROM store_machines LIMIT 1').toArray().length > 0;
+    const recheck = serving ? now + DAY_MS : null;
+    return owed === null ? recheck : recheck === null ? owed : Math.min(owed, recheck);
   }
 }

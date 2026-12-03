@@ -252,7 +252,14 @@ export class Registry extends DurableObject<Env> {
     this.chain = new OrgChain(ctx.storage);
     this.records = new OrgRecords(ctx.storage, this.chain);
     this.sessionPolicies = new Policies(ctx.storage);
-    this.storeGate = new StoreGate(ctx.storage, env, this.chain, this.records, (identity) => this.resolve(identity));
+    this.storeGate = new StoreGate(
+      ctx.storage,
+      env,
+      this.chain,
+      this.records,
+      (identity) => this.resolve(identity),
+      () => void this.scheduleAlarm().catch(() => {}),
+    );
   }
 
   private get config(): HubConfig {
@@ -1293,7 +1300,7 @@ export class Registry extends DurableObject<Env> {
     if (announcement !== null) next.push(announcement);
     const owed = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM projects_owed').one().due;
     if (owed !== null) next.push(owed);
-    const purge = this.storeGate.nextDue();
+    const purge = this.storeGate.nextDue(now);
     if (purge !== null) next.push(purge);
     if (next.length === 0) return;
     const at = Math.max(Math.min(...next), now + 250);
