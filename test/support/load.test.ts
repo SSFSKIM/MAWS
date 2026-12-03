@@ -232,6 +232,17 @@ describe('the counted readings and their budget', () => {
     expect(check.pending).toEqual(['a in idle: pending until M3']);
     expect(check.reached).toEqual(['c in stream: 20 reaches its target 25; record the target']);
   });
+  test('a timer-driven count passes one tick of window phase over its ceiling, the ceiling staying the count read; nothing else has an allowance', () => {
+    const budget = { listed: { window: 'idle', target: 0, max: 30, since: 'abc1234', allowance: 1 }, plain: { window: 'idle', target: 0, max: 30, since: 'abc1234' } } as const;
+    expect(budgetCheck({ idle: { listed: 31, plain: 30 } }, budget).misses).toEqual([]);
+    expect(budgetCheck({ idle: { listed: 31.02, plain: 30.02 } }, budget).misses).toEqual([
+      'listed in idle: 31.02 over its ceiling 30 and its tick of window phase (1) (read at abc1234)',
+      'plain in idle: 30.02 over its ceiling 30 (read at abc1234)',
+    ]);
+    // the timer-driven entries: the 2 s listing, and the git pass's three commands other than status; one tick each
+    const allowed = Object.fromEntries(Object.entries(LOAD_COUNT_BUDGET).flatMap(([key, entry]) => ('allowance' in entry ? [[key, entry.allowance]] : [])));
+    expect(allowed).toEqual({ 'files.list': 1, 'spawn.git.other': 3 });
+  });
   test('the budget holds the first counted run on a macOS lane (037356305) as read: no miss, nothing left to record, pending only what M3 and M7 add', () => {
     // that run's readings in the windows the budget names (e2e:load-counts, counts.json)
     const first = {

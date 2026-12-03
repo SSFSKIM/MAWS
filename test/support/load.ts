@@ -357,7 +357,10 @@ export function h0Unmatched(received: Record<string, number>, written: Record<st
 
 // ---- the counted budget --------------------------------------------------------------------------------------------
 
-export type CountBudgetEntry = { window: string; target: number } & ({ max: number; since: string } | { pending: string });
+// `allowance`: a count a periodic timer drives over a fixed window passes one tick of the window's phase over its ceiling
+// (the window can hold one tick more or less as the timer falls against its edges), in the reading's units; `max` stays
+// the count read. No other entry has one.
+export type CountBudgetEntry = { window: string; target: number } & ({ max: number; since: string; allowance?: number } | { pending: string });
 
 // M1's first e2e:load-counts run on a macOS lane, whose readings set the ceilings below. A per-minute reading is a whole
 // count over a window a few milliseconds past its minute (29.97 is 30 listings), so its ceiling is that whole count.
@@ -386,9 +389,9 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   // Acceptance 5, with the panel hidden: no panel-owned hold (M7 adds the holds gauges), no directory listed, and at most
   // one `git status` per 5 s per visible root plus one full pass (three commands) a minute (M9)
   'holds.panel': { window: 'idle.panel-hidden', target: 0, pending: 'M7' },
-  'files.list': { window: 'idle.panel-hidden', target: 0, max: 30, since: FIRST_READ },
-  'spawn.git.status': { window: 'idle.panel-hidden', target: 12, max: 12, since: FIRST_READ }, // read at 5: within its target
-  'spawn.git.other': { window: 'idle.panel-hidden', target: 3, max: 17, since: FIRST_READ },
+  'files.list': { window: 'idle.panel-hidden', target: 0, max: 30, since: FIRST_READ, allowance: 1 }, // the 2 s listing: a tick is one listing
+  'spawn.git.status': { window: 'idle.panel-hidden', target: 12, max: 12, since: FIRST_READ }, // read at 5: within its target (a ceiling read here would allow its tick, 1)
+  'spawn.git.other': { window: 'idle.panel-hidden', target: 3, max: 17, since: FIRST_READ, allowance: 3 }, // a tick is one pass: rev-parse, stash, config
 };
 
 /** The budget held against a run's readings by window: misses fail the run; pending entries assert nothing. */
@@ -404,7 +407,7 @@ export function budgetCheck(readings: Record<string, Record<string, number | nul
     }
     const value = readings[entry.window]?.[key] ?? null;
     if (value === null) misses.push(`${at}: not read`);
-    else if (value > entry.max) misses.push(`${at}: ${value} over its ceiling ${entry.max} (read at ${entry.since})`);
+    else if (value > entry.max + (entry.allowance ?? 0)) misses.push(`${at}: ${value} over its ceiling ${entry.max}${entry.allowance === undefined ? '' : ` and its tick of window phase (${entry.allowance})`} (read at ${entry.since})`);
     else if (value <= entry.target && entry.max > entry.target) reached.push(`${at}: ${value} reaches its target ${entry.target}; record the target`);
   }
   return { misses, pending, reached };
