@@ -19,7 +19,7 @@ import WebSocket from 'ws';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { decrypt, userAgent, type UserAgent } from '../../apps/desk-hub/test/support/push';
 import { createEndpoint, type Endpoint, type EndpointOptions, type SheetBindingSource, type SheetWaiting, type SheetWaitingSource } from '../../src/endpoint';
-import type { RecordSource } from '../../src/endpoint/sources';
+import type { RecordSource, SessionTarget } from '../../src/endpoint/sources';
 import { fakeServices, type FakeServices } from './fake-services';
 import { ADMIN, credentials, ORG, startMiniflareHub, type LocalHub } from './miniflare-hub';
 import { genesis, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
@@ -367,7 +367,13 @@ function movedSeam(X: string, Y: string) {
     of: () => null,
     record: (session) => (kept !== null && (session === X || session === kept.keeper) ? { storage: X, ...kept } : null),
   };
-  const sessionRecords: RecordSource = { record: (target) => (target.lane === 'A' && (target.session === X || target.session === Y) ? { session: target.session, lane: 'A', owners: ['@machine'] } : null), onChange: () => () => {} };
+  // Y's lane A record, held back until `placeY` where a suite asks (an adoption heard before sminos restated Y)
+  let yPlaced = true;
+  const recordListeners = new Set<(target: SessionTarget) => void>();
+  const sessionRecords: RecordSource = {
+    record: (target) => (target.lane === 'A' && (target.session === X || (target.session === Y && yPlaced)) ? { session: target.session, lane: 'A', owners: ['@machine'] } : null),
+    onChange: (listener) => (recordListeners.add(listener), () => void recordListeners.delete(listener)),
+  };
   return {
     options: { sheets, sheetBindings, authorization: { records: sessionRecords } } satisfies EndpointOptions,
     scan(waiting: SheetWaiting) {
@@ -376,6 +382,11 @@ function movedSeam(X: string, Y: string) {
     },
     set: (waiting: SheetWaiting) => void records?.set(X, waiting),
     keptBy: (keeper: string) => void (kept = { keeper, keeperGen: 1 }),
+    unplaceY: () => void (yPlaced = false),
+    placeY: () => {
+      yPlaced = true;
+      for (const listener of [...recordListeners]) listener({ lane: 'A', session: Y });
+    },
   };
 }
 
@@ -421,5 +432,40 @@ describe('a moved conversation’s count at the hub (the question sheet’s C8, 
     // no push for the move, under either session
     expect(await pushedFor(X, from)).toEqual([{ to: 'A', kind: 'waiting' }]);
     expect(await pushedFor(Y, from)).toEqual([]);
+  }, 90_000);
+
+  // the fix round's re-review, 5: an adoption heard before sminos restated Y holds X's number as it was told, and a
+  // question Y asks meanwhile pushes once, under Y, when Y places; never to X's owners
+  it('holds the number under the storage session’s listing while the keeper places nowhere, and pushes a question asked meanwhile once, under the keeper', async () => {
+    const [X, Y] = [uuid(), uuid()];
+    const spine = movedSeam(X, Y);
+    spine.unplaceY();
+    const s = await scene('sheet-push-moved-unplaced', spine.options, X);
+    await s.endpoint.listings.report({ session: Y, project: s.project, lane: 'A', state: 'waiting', title: 'Asks on its sheet', owners: ['@machine'] });
+    await until(() => s.endpoint.listings.listed(Y) !== null, 'Y’s listing current for notify');
+    const owner = await appSocket(s.ref, ADMIN);
+    const from = hub.pushes.length;
+    spine.scan({ ids: ['q1'], live: ['q1'], stamp: 'stamp-0' });
+    await until(() => counted(s.services, X)?.told === 1, 'the baseline confirmed');
+    await until(() => owner.at(-1)?.pending[X]?.pending === 1, 'the number under X');
+
+    // Y keeps the record and asks q2 before sminos holds a record of Y
+    spine.keptBy(Y);
+    spine.set({ ids: ['q1', 'q2'], live: ['q1', 'q2'], stamp: 'stamp-1' });
+    s.endpoint.sheetCount!.event('machine', { name: 'sheet.changed', payload: { session: X, summary: { open: 2, keeper: Y } } });
+    await sleep(QUIET_MS);
+    expect(owner.at(-1)!.pending[X]).toEqual({ project: s.project, kind: 'settled', pending: 1 }); // X's number as it was told
+    expect(owner.at(-1)!.pending[Y]).toBeUndefined();
+    expect(counted(s.services, X)).toMatchObject({ listing: X, told: 1, ids: ['q1'] });
+    expect(await pushedFor(X, from)).toEqual([]); // nothing to X's owners for Y's question
+
+    // Y placed: the number moves, and q2 pushes once, under Y
+    spine.placeY();
+    await until(() => counted(s.services, X)?.listing === Y && counted(s.services, X)?.told === 2, 'the count told under Y’s listing, confirmed');
+    await until(() => owner.at(-1)?.pending[Y]?.pending === 2 && owner.at(-1)?.pending[X] === undefined, 'the number moved to Y at the hub');
+    await sleep(QUIET_MS);
+    expect(await pushedFor(X, from)).toEqual([]);
+    expect(await pushedFor(Y, from)).toEqual([{ to: 'A', kind: 'waiting' }]);
+    expect(counted(s.services, X)).toMatchObject({ listing: Y, told: 2, sum: 2, ids: ['q1', 'q2'] });
   }, 90_000);
 });

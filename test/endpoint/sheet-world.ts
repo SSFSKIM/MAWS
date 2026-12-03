@@ -88,6 +88,8 @@ export class IndexTable {
   }
   /** C8: the record a session has a role on, as the sheet service holds it (the world sets it). */
   recordOf: (session: string) => SheetRecordOf | null = () => null;
+  /** C8 (M4's fix round 2): whether the service's read of the record is behind the disk (the world sets it). */
+  staleOf: (session: string) => boolean = () => false;
   /** C8: the inventory as held back for some sessions, what it held for them when held. */
   held: Map<string, SheetRecordOf | null> | null = null;
   holdRecords(sessions: readonly string[]): void {
@@ -119,6 +121,7 @@ export class IndexTable {
       return row === undefined ? null : { appSessionId: row.appSessionId, ...(row.launchedBy === undefined ? {} : { launchedBy: { member: row.launchedBy } }) };
     },
     record: (session) => this.record(session),
+    stale: (session) => this.staleOf(session),
   };
 }
 
@@ -257,6 +260,7 @@ export async function sheetWorld(
   });
   registerSheet(service, bus.register);
   // C8: the record as the service resolves it, held back where the suite holds it, for `sheet.session` as for the step
+  index.staleOf = (session) => service.stale(session);
   index.recordOf = (session) => {
     const resolved = service.resolve(session);
     return resolved === null ? null : { storage: resolved.storage, keeper: resolved.keeper, keeperGen: resolved.keeperGen, ...(resolved.fellBack === true ? { fellBack: true as const } : {}), ...(resolved.unreadable === true ? { unreadable: true as const } : {}) };

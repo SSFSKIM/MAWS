@@ -72,7 +72,9 @@ function scene(options: { listed?: boolean; backlogBytes?: number } = {}) {
   const sminos = new Map<string, SessionRecord>();
   // `refused`: the spine cannot load (another holds its lock, or it yielded); `loadsOnAsk`: it can, and the next
   // `sheet.session` loads it, the bindings ready from then (their own read loads nothing, as src/mawsd/sheet-seam.ts)
-  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, listFails: false, asked: [] as string[] };
+  // C8 (M4's fix round 2): `stale`, the records the disk moved past the service's read of; `onVerify`, what the machine's
+  // read of them again announces
+  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, listFails: false, asked: [] as string[], stale: new Set<string>(), onVerify: (() => {}) as (session: string) => void };
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
   const feeds = new SheetFeeds({
     dispatch: async (owner, name, input) => {
@@ -82,7 +84,12 @@ function scene(options: { listed?: boolean; backlogBytes?: number } = {}) {
         if (state.refused) return { t: 'res', id: '0', ok: false, error: { code: 'host_unavailable', message: 'the spine is refused' } };
         if (state.loadsOnAsk) state.ready = true;
         if (!state.ready) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'the index is unavailable' } };
-        const session = (input as { session?: string }).session;
+        const { session, verify } = input as { session?: string; verify?: boolean };
+        if (verify === true && session !== undefined) {
+          state.stale.delete(session);
+          state.onVerify(session);
+          return ok({ placement: index.get(session) ?? null, verified: { keeper: session, keeperGen: 0 } });
+        }
         return ok({ placement: (session === undefined ? undefined : index.get(session)) ?? null });
       }
       throw new Error(`unexpected ${owner} ${name}`);
@@ -92,7 +99,7 @@ function scene(options: { listed?: boolean; backlogBytes?: number } = {}) {
       const current = () => state.head === head;
       return { current, holds: (placement) => current() && placement !== null && state.views.has(`${placement.target.lane}:${placement.target.session}`), ownsMachine: () => false, holdsRight: () => false };
     },
-    bindings: { ready: () => state.ready, of: (session) => index.get(session) ?? null },
+    bindings: { ready: () => state.ready, of: (session) => index.get(session) ?? null, stale: (session) => state.stale.has(session) },
     records: { record: (target: SessionTarget) => sminos.get(`${target.lane}:${target.session}`) ?? null },
     sheetListed: (ch) => ch.capabilities.includes('rl2.sheet'),
     recheckRetryMs: [20, 20],
@@ -272,6 +279,26 @@ describe('what the sheet feed hands over is judged as it is taken (A6)', () => {
     await settle();
     expect(s.bodies()).toEqual([{ session: S1, summary: null }]);
     expect(JSON.stringify(s.ch.sent)).not.toContain(S2);
+  });
+
+  // The question sheet's C8 (M4's fix round 2): a change queued for credit is taken only while its record has not moved on
+  // the disk since the service read it; else the stream is held while it is read again, whose announcement goes instead
+  it('holds a change queued for credit whose record moved on the disk at its take, and tells what the record says then', async () => {
+    const s = scene();
+    s.run(S1);
+    s.machine.set(S1, summary(S1));
+    s.state.views = new Set([`B:${S1}`]);
+    s.open(1);
+    await settle();
+    s.announce(S1, summary(S1, { open: 2 }));
+    await settle();
+    expect(s.bodies()).toEqual([]);
+    s.state.stale.add(S1); // the record moved past what the service read, the watch not yet heard
+    s.state.onVerify = (session) => s.announce(session, summary(session, { open: 0, pending: 1 }));
+    s.credit(1 << 20);
+    await wait(20);
+    expect(s.bodies()).toEqual([{ session: S1, summary: summary(S1, { open: 0, pending: 1 }) }]);
+    expect(s.ended()).toEqual([]);
   });
 
   // The question sheet's C8 (M4's fix round): a summary names the session the conversation moved to only while the member
