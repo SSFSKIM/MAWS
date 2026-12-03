@@ -21,6 +21,7 @@ The hub and each Mac are about to be built by different hands (H1, MAWS #1004; H
 - [x] (2026-12-03) The shapes sent to the sheet's holder, the hub's holder and Fleet View's writer through the dispatcher; all three answered, and what each said is folded: the arriving press held to the present (Fleet View's writer); a receipt is the door's printed object but for the successor it may not name, and a busy door is no receipt (the sheet's holder); the nudge on the socket it names, once welcomed, and again at every reconnect, with three notes for H1 (the hub's holder). The dispatcher ruled the fork: certificates are the hosted site's passkeys' alone.
 - [x] (2026-12-03) M1 — the contracts, their guards, fixtures and proofs. Red first: the suites against modules that refused everything failed for what was missing (run 47140011971). The browser spec passed in Chromium and WebKit on its first run, and its presses are `vectors/store-browser.json` (run 47144095301).
 - [x] (2026-12-03) The branch review (doperpowers:review-code, medium, at `d963020e1`): fourteen findings, all taken, each in the section it bears on. No second round.
+- [x] (2026-12-03) The gates on the built head, `13c28f7ec`: `static`, `unit` and `e2e:desk-web` green (run 47146826449). The commit after it changes this document alone.
 - [ ] The pull request opened; the merge is the landing architect's.
 
 ## Acceptance
@@ -338,4 +339,13 @@ Sentences of the composite this child's work makes false or incomplete, each wit
 
 ## Outcomes & Retrospective
 
-Pending: written when the branch review has been triaged.
+**Against the purpose.** The hub, the machine and the site now have one set of files to build against: Z1 in `store.ts` and `store-sync.ts`, Z2 in `store-press.ts`, Z3 in `store-answer.ts`, RL1's part in `relay.ts`, with fixtures, five transcripts and a signer for their suites. Acceptance 1 to 9 hold on the hosted gates at `13c28f7ec`. The design's one inference is shown: presses signed by Chromium's and by WebKit's WebCrypto, each with a key its page cannot export and with the package's own code running in the page, verify in Node and in workerd, and both engines wrote the same canonical text as Node, for a line with an astral character, an escape, a negative zero and exponents. The bounds rest on a measurement (a row of 8 MiB taken, the largest list 1,006,352 bytes).
+
+**What remains, and whose.** WebKit here is Playwright's on Linux, not Safari on the owner's phone; the phone's own engine is seen when Fleet Web signs its first press, and the old phone page's channel key already signs under the same primitive there. The member's routes and the push payload are H1's with Fleet View's writer (Z4). The sign-in's proof of possession is the sign-in's. Each kind's lines, bound and receipt are its child's. Sixteen sentences of the composite are listed for its writer above; items 1 and 7 touch sentences its sections mark binding.
+
+**Lessons.**
+
+- *A contract is reviewed as a protocol, twice.* The buildability review found twelve things and the branch review fourteen more, with no overlap: the first walked the states two builders could disagree on (a list's fence, a stream's reconciliation, a press's sweep), the second what a guard admits that the next step cannot handle (a page blocked by one bad press, a batch over its call, a key that named two presses). Both were needed, and neither was a matter of code quality.
+- *A rule that names what it refuses leaks.* "Not the hub's host" was the cheap form of "only the hosted site's passkeys" and missed a hub with two names. The positive form cost one frame field.
+- *Every check on a hosted gate changes how the work is cut.* With nothing run locally, the red, the green and the browser's presses were each a gate run, and the presses came back through a log. The cost was three round trips; what it bought is that the committed presses were signed where the owner's machines were not involved at all.
+- *The publish scan reads fixtures.* A random-looking UUID in a variable named `key` is a credential to it. Fixture keys here are the lowest UUID and words.
