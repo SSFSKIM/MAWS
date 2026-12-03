@@ -1,6 +1,7 @@
-// A blocking task's mark on the endpoint (MAWS #994; the Task Board's B4 design, MAWS #992, §2 "the mark"). The Task
-// Board's B3 puts an attention item `board:<task>` on the session that asked, the task's title its summary, always
-// silent (src/shared/attention/board-item.ts). A machine's board is its owners' alone, so `attention.list` and the
+// A blocking task's mark on the endpoint (MAWS #994). The Task Board's B3 puts an attention item `board:<task>` on the
+// session that asked, the task's title its summary, always silent (src/shared/attention/board-item.ts). A machine's board
+// is its owners' alone (the Task Board composite writer's ruling of 2026-12-03; the hosted-store design's owners rule,
+// MAWS #1001), so `attention.list` and the
 // `attention` feed send that item to one of the machine's owners who views the session, and to nobody else: a member who
 // views the session but does not own the machine is sent no `board:` id among the items or the silent ids, and no frame
 // for a change of board items alone. Every other item goes as before. Over a real sealed channel, the machine's owners as
