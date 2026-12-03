@@ -4,36 +4,45 @@
 //
 //   pnpm --filter sheet-page check:sealed-frame-browsers
 //
+// Safari is quit at the end of its case, unless it was already running when the case began (then its automation
+// session alone is ended, and the run says so).
+//
 // For each browser: a daemon of the rig; the page at `http://sheet.localhost:<port>/` paired and given a minted frame,
 // which must load from `sealed-frame.localhost:<port>` and report its height; then a real press on the frame's link, and
 // whether the parent's `navigator.userActivation.isActive` was true when the press's post arrived (and whether the
 // frame was the active element). That last answer decides K42 for the browser: false, and the board shows the link's
 // address with an Open button there instead of opening on the post. A control post the frame's script makes with no
 // press, 9 s after its load, must find no activation, or the run is not evidence. Each browser's result is one line
-// on standard output, `sealed-frame-browsers: {…}`.
+// on standard output, `sealed-frame-browsers: {…}`, which names the frame's origin and whether its path has a ticket's
+// shape, never the ticket. The frame's height is every size it posted, `{ height, viewport, hidden }`; the check holds
+// the last above zero (a post at load can come before the frame is laid out, and a window the Mac hides lays out none).
 //
 // Chrome is Google Chrome as installed, through Playwright's `chrome` channel with a temporary profile, headed. Safari is
 // Safari itself through `safaridriver` (Playwright's WebKit is not Safari), which must be enabled (`safaridriver
 // --enable`) and runs headed only. The spec touches the page only where it must: one script that pairs, mints and
 // frames, then nothing (a press with the mouse, sleeps) until one read at the end, since a script run by an automation
 // can itself count as the user's.
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createServer, type AddressInfo } from 'node:net';
 import { chromium } from '@playwright/test';
 import { expect, test } from './fixtures';
 import type { Mawsd } from './rig';
-import { frameDocument, LINK_AT, listenForFrame, mintAndFrame, PLACE, type FrameRecord } from './sealed-frame';
+import { frameDocument, linkAt, listenForFrame, mintAndFrame, PLACE, type FrameRecord } from './sealed-frame';
 
 const CONTROL_AFTER_MS = 9_000;
 const SETTLE_MS = CONTROL_AFTER_MS + 3_000; // from the framing to the press: the control post has come, and no activation of the setup is left
 const LINK = 'https://example.com/sealed-frame-press';
+const LINK_AT = linkAt(PLACE);
+const TICKET_PATH = /^\/[A-Za-z0-9_-]{43}$/;
 
 interface Result {
   browser: string;
   version: string;
-  frameUrl: string;
+  frameAt: string; // the frame's address's origin
+  ticketShaped: boolean; // its path is one ticket, `/<43 base64url characters>`
   loaded: boolean; // the frame posted its height from its own window
-  height: number | null;
+  heights: { height: number; viewport: number | null; hidden: boolean | null }[]; // every size it posted, in order
+  height: number | null; // the last of them: the frame's document once laid out
   frameOrigin: string | null; // `self.origin` in the frame, by its own report
   press: { isActive: boolean | null; activeIsFrame: boolean } | null; // what the parent saw when the press's post arrived
   control: { isActive: boolean | null } | null; // what it saw for the post with no press
@@ -54,16 +63,19 @@ const setupSource = (code: string) => `(${setup.toString()})(${JSON.stringify({ 
 
 function resultOf(browser: string, version: string, frameUrl: string, records: FrameRecord[]): Result {
   const own = records.filter((record) => record.fromFrame);
-  const height = own.find((record) => typeof record.data.height === 'number');
+  const heights = own.flatMap(({ data }) => (typeof data.height === 'number' ? [{ height: data.height, viewport: data.viewport ?? null, hidden: data.hidden ?? null }] : []));
+  const address = new URL(frameUrl);
   const report = own.find((record) => record.data.report !== undefined)?.data.report;
   const press = own.find((record) => record.data.open === LINK);
   const control = own.find((record) => record.data.open === `${LINK}-unasked`);
   return {
     browser,
     version,
-    frameUrl,
-    loaded: height !== undefined,
-    height: height?.data.height ?? null,
+    frameAt: address.origin,
+    ticketShaped: TICKET_PATH.test(address.pathname),
+    loaded: heights.length > 0,
+    heights,
+    height: heights.at(-1)?.height ?? null,
     frameOrigin: typeof report?.origin === 'string' ? report.origin : null,
     press: press ? { isActive: press.isActive, activeIsFrame: press.activeIsFrame } : null,
     control: control ? { isActive: control.isActive } : null,
@@ -74,8 +86,10 @@ function resultOf(browser: string, version: string, frameUrl: string, records: F
 // What every browser's result must hold to be evidence; the press's activation itself is recorded, not asserted
 function holdsUp(result: Result, mawsd: Mawsd): void {
   process.stdout.write(`sealed-frame-browsers: ${JSON.stringify(result)}\n`);
-  expect(result.frameUrl).toMatch(new RegExp(`^http://sealed-frame\\.localhost:${mawsd.port}/[A-Za-z0-9_-]{43}$`));
+  expect(result.frameAt).toBe(`http://sealed-frame.localhost:${mawsd.port}`);
+  expect(result.ticketShaped, 'the frame’s path is a ticket').toBe(true);
   expect(result.loaded, 'the frame loaded from the frame host and reported its height').toBe(true);
+  expect(result.height, 'the frame’s last size post: a document with content is taller than nothing').toBeGreaterThan(0);
   expect(result.frameOrigin).toBe('null');
   expect(result.control, 'the post with no press arrived').not.toBeNull();
   expect(result.control!.isActive, 'no activation of the setup was left when the control post came').not.toBe(true);
@@ -121,20 +135,33 @@ const freePort = (): Promise<number> =>
     });
   });
 
+// Whether Safari's app is running, by its process's name
+const safariRuns = (): boolean => {
+  try {
+    execFileSync('/usr/bin/pgrep', ['-x', 'Safari'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false; // pgrep exits 1 when nothing matches
+  }
+};
+
 class WebDriver {
   private readonly base: string;
   private readonly driver: ChildProcess;
+  private readonly safariWasRunning: boolean;
   readonly session: string;
   readonly version: string;
 
-  private constructor(base: string, driver: ChildProcess, session: string, version: string) {
+  private constructor(base: string, driver: ChildProcess, safariWasRunning: boolean, session: string, version: string) {
     this.base = base;
     this.driver = driver;
+    this.safariWasRunning = safariWasRunning;
     this.session = session;
     this.version = version;
   }
 
   static async start(): Promise<WebDriver> {
+    const safariWasRunning = safariRuns();
     const port = await freePort();
     const driver = spawn('/usr/bin/safaridriver', ['-p', String(port)], { stdio: 'ignore' });
     const base = `http://127.0.0.1:${port}`;
@@ -148,7 +175,7 @@ class WebDriver {
       driver.kill();
       throw new Error(`no Safari session: ${opened.value.message ?? JSON.stringify(opened.value)}`);
     }
-    return new WebDriver(base, driver, opened.value.sessionId, opened.value.capabilities?.browserVersion ?? 'unknown');
+    return new WebDriver(base, driver, safariWasRunning, opened.value.sessionId, opened.value.capabilities?.browserVersion ?? 'unknown');
   }
 
   async send(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
@@ -163,9 +190,27 @@ class WebDriver {
     return this.send('POST', '/actions', { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [{ type: 'pointerMove', duration: 0, origin: 'viewport', x, y }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
   }
 
+  // Ends the session (Safari closes its automation window), stops safaridriver, and quits Safari unless it was running
+  // before: a signal, not an Apple Event, which would ask the Mac's user for leave to control Safari
   async stop(): Promise<void> {
-    await this.send('DELETE', '').catch(() => {});
-    this.driver.kill();
+    await this.send('DELETE', '').catch((error: unknown) => process.stderr.write(`sealed-frame-browsers: ending Safari's session: ${String(error)}\n`));
+    if (this.driver.exitCode === null) {
+      const exited = new Promise((done) => this.driver.once('exit', done));
+      this.driver.kill();
+      await exited;
+    }
+    if (this.safariWasRunning) {
+      process.stderr.write('sealed-frame-browsers: Safari was running before the check, so it is left running\n');
+      return;
+    }
+    try {
+      execFileSync('/usr/bin/pkill', ['-x', 'Safari'], { stdio: 'ignore' });
+    } catch {
+      return; // nothing to quit
+    }
+    for (const end = Date.now() + 10_000; safariRuns(); await pause(200)) {
+      if (Date.now() > end) throw new Error('Safari did not quit in 10 s');
+    }
   }
 }
 

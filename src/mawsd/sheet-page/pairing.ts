@@ -45,14 +45,15 @@ export interface Pairing {
   prove(id: string, nonce: string, origin: string): string | null; // the MAC of §L for a browser it knows, under the page's origin it serves; null for one it does not
   check(credential: string): PairedBrowser | null; // constant time over the kept hashes; touches lastSeenAt by the grain
   seen(id: string): boolean; // whether the browser is still paired (known and not idle 90 days); a live connection's use, touched by the grain
+  valid(id: string): boolean; // whether the browser is still paired, read only: no use is counted and nothing is written (a frame's ticket, B7)
   list(): BrowserList;
   count(): number | null; // the browsers memory holds, reading no file; null while the file could not be read
   // refused in memory at once; saved: the file's replace succeeded (a replace still owed is tried again, so a repeat never
   // reads saved while the file holds a revoked credential); why: the failure's code when it did not; unread: the file
   // could not be read, so nothing was revoked
   revoke(id: string | null): { ids: string[]; saved: boolean; why?: string; unread?: true };
-  retry(): boolean; // a replace still owed is tried again; true once none is owed
-  onRevoked(listener: (id: string) => void): () => void; // the live connections' end: a revocation, or a browser dropped for a newer one
+  retry(): boolean; // a replace still owed is tried again, and a browser gone idle pruned; true once none is owed
+  onRevoked(listener: (id: string) => void): () => void; // the live connections' end: a revocation, a browser dropped for a newer one, or one pruned idle
 }
 
 export interface PairingDeps {
@@ -100,9 +101,17 @@ export function createPairing(deps: PairingDeps): Pairing {
   const alive = (browser: Kept) => now() - Date.parse(browser.lastSeenAt) < timing.credentialIdleMs;
   const shown = ({ id, label, pairedAt, lastSeenAt }: Kept): PairedBrowser => ({ id, label, pairedAt, lastSeenAt });
 
+  // Drops the browsers idle past their bound from memory, and tells each one's end (B7: a frame's tickets go with it)
+  const prune = () => {
+    const idle = browsers.filter((browser) => !alive(browser));
+    if (idle.length === 0) return;
+    browsers = browsers.filter(alive);
+    for (const browser of idle) tellRevoked(browser.id);
+  };
+
   // The whole of what memory holds, by replace; true when it was written (and nothing is owed any more)
   const save = (): boolean => {
-    browsers = browsers.filter(alive);
+    prune();
     const text = JSON.stringify({ v: 1, browsers: browsers.map((browser) => ({ ...shown(browser), hash: browser.hash.toString('hex'), proof: browser.proof.toString('hex') })) });
     try {
       write(file, `${text}\n`);
@@ -169,10 +178,11 @@ export function createPairing(deps: PairingDeps): Pairing {
       if (!readable()) return { ok: false, why: 'not-saved' }; // the file that would keep it cannot be read; the code stays live
       const bytes = random(32);
       const stamp = new Date(at).toISOString();
+      prune(); // first, so a failed save below restores no browser already told gone
       const before = browsers;
       const id = freshId();
       const added: Kept = { id, label: labelOf(userAgent), pairedAt: stamp, lastSeenAt: stamp, hash: sha256(bytes), proof: proofKey(bytes) };
-      browsers = [...browsers.filter(alive), added];
+      browsers = [...browsers, added];
       let dropped: Kept | null = null;
       if (browsers.length > BROWSERS_MAX) {
         dropped = browsers.reduce((a, b) => (Date.parse(b.lastSeenAt) < Date.parse(a.lastSeenAt) ? b : a));
@@ -212,6 +222,12 @@ export function createPairing(deps: PairingDeps): Pairing {
       return browser !== undefined && used(browser);
     },
 
+    valid(id) {
+      if (!readable()) return false;
+      const browser = browsers.find((kept) => kept.id === id);
+      return browser !== undefined && alive(browser);
+    },
+
     list: () => (readable() ? { browsers: browsers.filter(alive).map(shown) } : { browsers: [], why: unread! }),
 
     count: () => (unread === null ? browsers.filter(alive).length : null),
@@ -234,6 +250,7 @@ export function createPairing(deps: PairingDeps): Pairing {
 
     retry() {
       if (owed) save();
+      else prune(); // the timer's tick: a browser gone idle is let go of (and its tickets with it) with nothing written
       return !owed;
     },
 

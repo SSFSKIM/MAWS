@@ -8,8 +8,10 @@
 // by them too.
 //
 // A ticket is 32 random bytes in base64url. It answers while the browser that minted it is still paired and the table
-// holds it: at most FRAME_TICKETS_MAX a browser, the oldest dropped for a new one; all of a browser's at its unpair, and
-// every one at the page server's stop. No ticket, document or line of one is ever written to a log.
+// holds it: at most FRAME_TICKETS_MAX a browser, the oldest dropped for a new one. A browser's go at its unpair, when its
+// pairing is pruned idle, and when a serve finds it no longer paired. Serving a ticket never counts as the browser's use,
+// so a framed page does not keep its pairing alive. The stop is final: every ticket goes, and a mint whose body was
+// still coming then stores nothing. No ticket, document or line of one is ever written to a log.
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { SEALED_DOCUMENT_MAX } from '@shared/sealed-frame/policy';
@@ -24,7 +26,7 @@ export interface FramesDeps {
   json(res: ServerResponse, status: number, value: unknown): void;
   refuse(res: ServerResponse, refused: Refusal): void;
   hold(reason: string): () => void;
-  paired(browser: string): boolean; // the browser is still paired: its ticket answers only then
+  paired(browser: string): boolean; // the browser is still paired, read without counting a use: its ticket answers only then
 }
 
 export interface Frames {
@@ -32,13 +34,14 @@ export interface Frames {
   mint(req: IncomingMessage, res: ServerResponse, browser: string, stillPaired: () => boolean): Promise<void>;
   /** `GET /<ticket>` on the frame host. */
   serve(res: ServerResponse, ticket: string): void;
-  forget(browser: string): void; // its unpair
-  clear(): void; // the page server's stop
+  forget(browser: string): void; // its unpair, or its pairing pruned idle
+  stop(): void; // the page server's stop: every ticket dropped, and no mint after it stores one
 }
 
 export function createFrames(deps: FramesDeps): Frames {
   const documents = new Map<string, { browser: string; document: Buffer }>();
   const byBrowser = new Map<string, string[]>(); // a browser's tickets, the oldest first
+  let stopped = false;
 
   const forget = (browser: string) => {
     for (const ticket of byBrowser.get(browser) ?? []) documents.delete(ticket);
@@ -52,6 +55,7 @@ export function createFrames(deps: FramesDeps): Frames {
         const body = await deps.readBody(req, SEALED_DOCUMENT_MAX);
         if (body === 'aborted') return;
         if (body === 'too-large') return deps.refuse(res, refusal(413));
+        if (stopped) return deps.refuse(res, refusal(503)); // the page server stopped while its body came
         if (!stillPaired()) return deps.refuse(res, refusal(401)); // unpaired while its body came
         const ticket = randomBytes(32).toString('base64url');
         documents.set(ticket, { browser, document: body });
@@ -67,13 +71,18 @@ export function createFrames(deps: FramesDeps): Frames {
 
     serve(res, ticket) {
       const held = documents.get(ticket);
-      if (held === undefined || !deps.paired(held.browser)) return deps.refuse(res, refusal(404));
+      if (held === undefined) return deps.refuse(res, refusal(404));
+      if (!deps.paired(held.browser)) {
+        forget(held.browser);
+        return deps.refuse(res, refusal(404));
+      }
       sendBytes(res, 200, FRAME_HEADERS(deps.port()), held.document);
     },
 
     forget,
 
-    clear() {
+    stop() {
+      stopped = true;
       documents.clear();
       byBrowser.clear();
     },

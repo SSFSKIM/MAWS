@@ -6,11 +6,13 @@
 // and the requests the rig's servers were sent.
 //
 // The order of the embedded case is the evidence's: a Playwright evaluation gives the page a user activation (CDP's
-// `userGesture`), so after the one that frames the document the spec only waits, reads the parent's console and
-// presses with the mouse, and the frame's unasked post comes 9 s after its load, past any activation of the spec's.
+// `userGesture`), so after the one that frames both documents the spec only waits, reads the parent's console and
+// presses with the mouse, and the first frame's unasked post comes 9 s after its load, past any activation of the
+// spec's. The press outside is tried on the second frame, which has opened nothing: the parent's only reason to refuse
+// its post is that the frame is not the active element.
 import type { Browser, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { frameDocument, httpServer, httpsServer, LINK_AT, listenForFrame, mintAndFrame, OUTSIDE_AT, PLACE, RECORD, type FrameRecord, type RigServer } from './sealed-frame';
+import { frameDocument, httpServer, httpsServer, linkAt, listenForFrame, mintAndFrame, outsideAt, PLACE, RECORD, SECOND_PLACE, textAt, type FrameRecord, type Place, type RigServer } from './sealed-frame';
 
 const PUBLIC = 'public.example'; // a public-looking name the browser is told is 127.0.0.1, served over https by the rig
 
@@ -71,40 +73,45 @@ test.describe('a sealed frame on the page', () => {
     const httpsOrigin = `https://${PUBLIC}:${https.port}`;
     const httpOrigin = `http://${PUBLIC}:${http.port}`;
     const link = `${httpsOrigin}/opened`;
-    const html = frameDocument({ n: 1, link, tries: { page: mawsd.url, https: httpsOrigin, http: httpOrigin }, unasked: { after: 9_000, open: `${httpsOrigin}/unasked` }, onBlur: httpsOrigin });
-    const url = await page.evaluate(mintAndFrame, { document: html, credential: null, place: PLACE }); // the spec's last evaluation before the presses
-    expect(url).toMatch(new RegExp(`^http://sealed-frame\\.localhost:${mawsd.port}/[A-Za-z0-9_-]{43}$`));
+    const html = frameDocument({ n: 1, link, tries: { page: mawsd.url, https: httpsOrigin, http: httpOrigin }, unasked: { after: 9_000, open: `${httpsOrigin}/unasked` } });
+    const second = frameDocument({ n: 2, link: `${httpsOrigin}/second`, onBlur: httpsOrigin });
+    // both framed by one evaluation, the spec's last before the presses
+    const framing = (document: string, place: Place) => `(${mintAndFrame.toString()})(${JSON.stringify({ document, credential: null, place })})`;
+    const [url, secondUrl] = (await page.evaluate(`(async () => [await ${framing(html, PLACE)}, await ${framing(second, SECOND_PLACE)}])()`)) as [string, string];
+    for (const address of [url, secondUrl]) expect(address).toMatch(new RegExp(`^http://sealed-frame\\.localhost:${mawsd.port}/[A-Za-z0-9_-]{43}$`));
 
     // what the frame could reach, by its own report
-    const { data } = await records.next((record) => record.fromFrame && record.data.report?.done === true);
+    const { data } = await records.next((record) => record.frame === PLACE.id && record.data.report?.done === true);
     const report = data.report as Record<string, string | string[]>;
     expect(report.origin).toBe('null');
     for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'sessionStorage', 'cookie']) expect(report[name], name).toMatch(/^refused: SecurityError/);
     expect(report.windowOpen).toBe('gave null');
+    expect(report.formSubmit).toBe('ran'); // a submission refused by the sandbox throws nothing: the rig's server is the witness, below
     expect(report.pageTasks).toMatch(/^failed: /); // the page's own routes: plain http, refused by the policy
     expect(report.frameHostTasks).toMatch(/^failed: /);
     expect(report.https).toBe('answered 200 ok'); // the web over https
     expect(report.http).toMatch(/^failed: /); // and never plain http
     expect(report.violations).toEqual(expect.arrayContaining([expect.stringMatching(/^connect-src http:\/\/public\.example/), expect.stringMatching(/^connect-src http:\/\/sheet\.localhost/)]));
     expect(http.paths).toEqual([]);
-    const height = await records.next((record) => record.fromFrame && typeof record.data.height === 'number');
-    expect(height.data.height).toBeGreaterThan(0);
+    // its size: a post that reports a height above zero (a post made at load can come before the frame has a size)
+    await records.next((record) => record.frame === PLACE.id && (record.data.height ?? 0) > 0);
 
     // nothing moved: the page's address, the frame's, and no tab more; no popup, top navigation or form went out
     expect(page.url()).toBe(pageUrl);
-    expect(page.frames().map((frame) => frame.url())).toContain(url);
+    expect(page.frames().map((frame) => frame.url())).toEqual(expect.arrayContaining([url, secondUrl]));
     expect(context.pages()).toHaveLength(1);
+    expect(https.paths.filter((path) => ['/form', '/popup', '/top'].includes(path))).toEqual([]);
 
     // a post the frame's script makes with no press finds no activation, and opens nothing
     const unasked = await records.next((record) => record.data.open === `${httpsOrigin}/unasked`);
-    expect(unasked).toMatchObject({ fromFrame: true, isActive: false, opened: false });
+    expect(unasked).toMatchObject({ frame: PLACE.id, isActive: false, opened: false });
 
     // a press on the frame's link: the post arrives while the press is live and the frame is the active element; the
     // listener opens it as a tab with no opener, of the address's own origin, whose storage works
     const opening = context.waitForEvent('page');
-    await page.mouse.click(LINK_AT.x, LINK_AT.y);
+    await page.mouse.click(linkAt(PLACE).x, linkAt(PLACE).y);
     const pressed = await records.next((record) => record.data.open === link);
-    expect(pressed).toMatchObject({ fromFrame: true, isActive: true, activeIsFrame: true, opened: true });
+    expect(pressed).toMatchObject({ frame: PLACE.id, isActive: true, activeIsFrame: true, spent: false, opened: true });
     const tab = await opening;
     await tab.waitForLoadState();
     expect(tab.url()).toBe(link);
@@ -112,18 +119,21 @@ test.describe('a sealed frame on the page', () => {
     expect(records.all.filter((record) => record.data.open === link)).toHaveLength(1); // posted once
     expect(page.url()).toBe(pageUrl); // the press moved no page
     expect(page.frames().map((frame) => frame.url())).toContain(url);
+    await tab.close();
 
-    // a post the frame's script makes just after a press on the parent outside it (on its window's blur) finds the
-    // press live but the frame not the active element, and opens nothing
-    await page.mouse.click(OUTSIDE_AT.x, OUTSIDE_AT.y);
-    const outside = await records.next((record) => !record.activeIsFrame && (record.data.open ?? '').startsWith(`${httpsOrigin}/blur-`));
-    expect(outside).toMatchObject({ fromFrame: true, opened: false }); // its isActive, recorded, is the outside press's own
+    // the second frame, which has opened nothing, takes focus from a press on its text (no link, so no post); then a
+    // press on the parent outside it blurs its window, and its script posts at once. The post finds the outside press's
+    // activation live and the frame unspent, so only "the frame is not the active element" keeps it from opening
+    await page.mouse.click(textAt(SECOND_PLACE).x, textAt(SECOND_PLACE).y);
+    await page.mouse.click(outsideAt(SECOND_PLACE).x, outsideAt(SECOND_PLACE).y);
+    const outside = await records.next((record) => record.frame === SECOND_PLACE.id && (record.data.open ?? '').startsWith(`${httpsOrigin}/blur-`));
+    expect(outside).toMatchObject({ isActive: true, activeIsFrame: false, spent: false, opened: false });
     await new Promise((done) => setTimeout(done, 1_000));
-    expect(records.all.filter((record) => (record.data.open ?? '').includes('/blur-')).every((record) => !record.opened)).toBe(true);
-    expect(context.pages()).toHaveLength(2); // the page and the one tab the press opened
+    expect(records.all.filter((record) => record.frame === SECOND_PLACE.id && record.data.open !== undefined).every((record) => !record.opened)).toBe(true);
+    expect(context.pages()).toHaveLength(1);
 
     // the rig's https server was asked for the frame's fetch and the opened tab, and for nothing a refusal kept back
-    expect(https.paths.filter((path) => path !== '/favicon.ico').sort()).toEqual(['/ok', '/opened']); // the tab's own icon apart
+    expect(https.paths.filter((path) => path !== '/favicon.ico').sort()).toEqual(['/ok', '/opened']); // the tab's own icon apart: no /form, /popup, /top, /unasked, /blur-*
     expect(http.paths).toEqual([]);
     await context.close();
   });

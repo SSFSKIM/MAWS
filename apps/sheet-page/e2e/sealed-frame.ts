@@ -20,23 +20,37 @@ import { join } from 'node:path';
 /** The marker each of the parent's console records starts with. */
 export const RECORD = 'sealed-frame-record ';
 
-/** Where the frame stands on the parent page, in CSS pixels, so a press can be aimed with no read of the page. */
-export const PLACE = { left: 40, top: 120, padding: 20, width: 360, height: 160 } as const;
-/** The frame's link fills the frame's top-left corner: this point of the page presses it. */
-export const LINK_AT = { x: PLACE.left + PLACE.padding + 100, y: PLACE.top + PLACE.padding + 20 } as const;
-/** A point of the parent page outside the frame (the frame's container, which holds no control). */
-export const OUTSIDE_AT = { x: PLACE.left + 8, y: PLACE.top + 8 } as const;
+/** Where a frame stands on the parent page, in CSS pixels, so a press can be aimed with no read of the page. */
+export interface Place {
+  id: string; // the iframe element's id
+  left: number;
+  top: number;
+  padding: number;
+  width: number;
+  height: number;
+}
+export const PLACE: Place = { id: 'sealed-frame', left: 40, top: 120, padding: 20, width: 360, height: 160 };
+/** A second frame's place, below the first. */
+export const SECOND_PLACE: Place = { ...PLACE, id: 'sealed-frame-2', top: 360 };
+/** The point of the page that presses a frame's link, which fills the frame's top-left corner. */
+export const linkAt = (place: Place) => ({ x: place.left + place.padding + 100, y: place.top + place.padding + 20 });
+/** A point inside a frame that is no link: its text, which starts 70 px down the frame. */
+export const textAt = (place: Place) => ({ x: place.left + place.padding + 20, y: place.top + place.padding + 78 });
+/** A point of the parent page outside a frame: the frame's container, which holds no control. */
+export const outsideAt = (place: Place) => ({ x: place.left + 8, y: place.top + 8 });
 
 export interface FrameDocument {
   n: number; // the frame's number in its posts, `{ sealedFrame: n, … }`
   link: string; // the address of its one link
-  tries?: { page: string; https: string; http: string }; // what it tries at load and reports; none: it tries nothing
+  tries?: { page: string; https: string; http: string }; // what it tries at load and reports; none: it tries nothing. Its form is
+  // aimed at `<https>/form`, which the rig's server would record if the frame could submit it
   unasked?: { after: number; open: string }; // a post of an address its script makes with no press, this long after load
   onBlur?: string; // where each blur of its window posts an address, `<onBlur>/blur-<k>`: a post just after a press outside it
 }
 
 /**
- * A frame's document. Its script posts `{ sealedFrame: n, height }` at load and at every resize, takes every press on a
+ * A frame's document. Its script posts `{ sealedFrame: n, height, viewport, hidden }` (its document's height, its own
+ * window's `innerHeight`, `document.hidden`) at load and at every resize of its document, takes every press on a
  * link (stops the frame following it, posts `{ sealedFrame: n, open }`), and with `tries` reports, in a post of its
  * own `{ sealedFrame: n, report }` and in `window.__report`, what each try did and what the content policy refused.
  */
@@ -46,7 +60,7 @@ export function frameDocument(doc: FrameDocument): string {
 <meta charset="utf-8">
 <style>html, body { margin: 0; } a { position: fixed; left: 0; top: 0; width: 200px; height: 40px; display: block; }</style>
 <a id="link" href="${doc.link}">the link</a>
-<p>a sealed frame</p>
+<p style="margin: 70px 0 0">a sealed frame</p>
 <script>
 (() => {
   const doc = ${settings};
@@ -57,7 +71,7 @@ export function frameDocument(doc: FrameDocument): string {
   document.addEventListener('securitypolicyviolation', (event) => violations.push(event.effectiveDirective + ' ' + event.blockedURI));
   const attempt = (name, run) => { try { const value = run(); report[name] = value === undefined ? 'ran' : 'gave ' + String(value); } catch (error) { report[name] = 'refused: ' + error.name; } };
   const fetched = async (name, url) => { try { const answer = await fetch(url); report[name] = 'answered ' + answer.status + ' ' + (await answer.text()); } catch (error) { report[name] = 'failed: ' + error.name; } };
-  const height = () => tell({ height: document.documentElement.scrollHeight });
+  const height = () => tell({ height: document.documentElement.scrollHeight, viewport: innerHeight, hidden: document.hidden });
   document.addEventListener('click', (event) => {
     const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
     if (link === null) return;
@@ -82,7 +96,7 @@ export function frameDocument(doc: FrameDocument): string {
       attempt('formSubmit', () => {
         const form = document.createElement('form');
         form.method = 'post';
-        form.action = page + '/api/tasks/act';
+        form.action = https + '/form';
         document.body.append(form);
         form.submit();
       });
@@ -105,10 +119,12 @@ export function frameDocument(doc: FrameDocument): string {
 /** One post the parent's listener heard, with what the browser said when it arrived. */
 export interface FrameRecord {
   at: number;
-  fromFrame: boolean; // its source was the frame's own window
-  data: { sealedFrame?: number; height?: number; open?: string; report?: Record<string, unknown> };
+  frame: string | null; // the id of the iframe whose window posted it; null for any other source
+  fromFrame: boolean; // its source was a frame's own window
+  data: { sealedFrame?: number; height?: number; viewport?: number; hidden?: boolean; open?: string; report?: Record<string, unknown> };
   isActive: boolean | null; // navigator.userActivation.isActive; null where the engine has no navigator.userActivation
-  activeIsFrame: boolean; // the frame's element was document.activeElement
+  activeIsFrame: boolean; // the posting frame's element was document.activeElement
+  spent: boolean; // that frame had opened a link, and focus had not been seen elsewhere since
   opened: boolean; // the listener opened the address: every check of Y27 passed and `open` was asked for
 }
 
@@ -123,17 +139,16 @@ export function listenForFrame(open: boolean): void {
   if (window.top !== window) return; // an init script runs in every frame: the parent's alone
   const records: FrameRecord[] = [];
   (window as unknown as { __sealedRecords: FrameRecord[] }).__sealedRecords = records;
-  let spent = false;
-  const frame = () => document.getElementById('sealed-frame') as HTMLIFrameElement | null;
+  const spent = new Set<HTMLIFrameElement>();
   addEventListener('focusin', (event) => {
-    if (event.target !== frame()) spent = false;
+    for (const element of [...spent]) if (event.target !== element) spent.delete(element);
   });
   addEventListener('message', (event: MessageEvent) => {
-    const element = frame();
+    const element = [...document.querySelectorAll('iframe')].find((each) => each.contentWindow === event.source) ?? null;
     const data = (event.data ?? {}) as FrameRecord['data'];
     const activation = (navigator as { userActivation?: { isActive: boolean } }).userActivation;
-    const record: FrameRecord = { at: Date.now(), fromFrame: element !== null && event.source === element.contentWindow, data, isActive: activation ? activation.isActive : null, activeIsFrame: element !== null && document.activeElement === element, opened: false };
-    if (open && record.fromFrame && typeof data.open === 'string') {
+    const record: FrameRecord = { at: Date.now(), frame: element?.id ?? null, fromFrame: element !== null, data, isActive: activation ? activation.isActive : null, activeIsFrame: element !== null && document.activeElement === element, spent: element !== null && spent.has(element), opened: false };
+    if (open && element !== null && typeof data.open === 'string') {
       let url: URL | null;
       try {
         url = new URL(data.open);
@@ -142,8 +157,8 @@ export function listenForFrame(open: boolean): void {
       }
       const host = url?.hostname ?? '';
       const local = host === 'localhost' || host.endsWith('.localhost') || /^[\d.]+$/.test(host) || host.startsWith('[');
-      if (url !== null && (url.protocol === 'https:' || url.protocol === 'http:') && !local && record.isActive === true && record.activeIsFrame && !spent) {
-        spent = true;
+      if (url !== null && (url.protocol === 'https:' || url.protocol === 'http:') && !local && record.isActive === true && record.activeIsFrame && !record.spent) {
+        spent.add(element);
         record.opened = true;
         window.open(url.href, '_blank', 'noopener,noreferrer');
       }
@@ -157,17 +172,17 @@ export function listenForFrame(open: boolean): void {
  * Run in the paired page: mints a ticket for `document` with the page's own credential, and frames its address as M6's
  * component will (`sandbox="allow-scripts"`, no referrer), in a container at PLACE. Answers the frame's address.
  */
-export async function mintAndFrame({ document: html, credential, place }: { document: string; credential: string | null; place: typeof PLACE }): Promise<string> {
+export async function mintAndFrame({ document: html, credential, place }: { document: string; credential: string | null; place: Place }): Promise<string> {
   const stored = credential ?? (JSON.parse(localStorage.getItem('maws.sheet.credential') ?? 'null') as { credential: string } | null)?.credential;
   if (!stored) throw new Error('this page is not paired');
   const minted = await fetch('/api/frames', { method: 'POST', headers: { Authorization: `Bearer ${stored}` }, body: html });
   if (minted.status !== 200) throw new Error(`the mint answered ${minted.status}`);
   const { url } = (await minted.json()) as { url: string };
   const container = document.createElement('div');
-  container.id = 'sealed-frame-place';
+  container.id = `${place.id}-place`;
   container.style.cssText = `position: fixed; left: ${place.left}px; top: ${place.top}px; padding: ${place.padding}px; background: #fff; z-index: 2147483647;`;
   const frame = document.createElement('iframe');
-  frame.id = 'sealed-frame';
+  frame.id = place.id;
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.referrerPolicy = 'no-referrer';
   frame.style.cssText = `display: block; border: 0; width: ${place.width}px; height: ${place.height}px;`;

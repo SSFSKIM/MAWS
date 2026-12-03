@@ -3,13 +3,14 @@
 // the page's host and answers its document on the frame host alone, with FRAME_HEADERS, written out here and not read
 // from the code under test; it goes with its browser's unpair, and the 65th of a browser drops its first. Over
 // `createSheetPage` with no sheets and, where it matters, the board off: the frame host is the page server's.
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HOST, JSON_BODY, ORIGIN, bearer, jsonOf, request, type Answer } from '../../../test/support/sheet-page-client';
 import { admit, frameRouteOf, hostOf } from './checks';
-import { FRAME_TICKETS_MAX } from './frames';
+import { createFrames, FRAME_TICKETS_MAX, type Frames } from './frames';
 import { NO_BOARD } from './board-access';
 import { createSheetPage, type SheetPage } from './serve';
 import { NO_SHEETS } from './sheets';
@@ -63,11 +64,13 @@ describe('the frame host’s checks', () => {
 
 let scratch: string;
 let pages: SheetPage[];
+let clock: number; // the page server's clock, which its pairing reads
 
 beforeEach(() => {
   scratch = mkdtempSync(join(tmpdir(), 'maws-frames-'));
   mkdirSync(join(scratch, 'mawsd'));
   pages = [];
+  clock = Date.parse('2026-12-03T10:00:00.000Z');
 });
 afterEach(async () => {
   await Promise.all(pages.map((made) => made.stop()));
@@ -89,6 +92,7 @@ async function served(board: '0' | '1' = '0'): Promise<{ made: SheetPage; port: 
     onEvent: () => () => {},
     hold: () => () => {},
     log: () => {},
+    now: () => clock,
     timing: { heartbeatMs: 40 },
   });
   pages.push(made);
@@ -196,5 +200,81 @@ describe('the frame host, served', () => {
     expect((await framed(port, tickets[0]!)).status).toBe(404);
     for (const ticket of [tickets[1]!, tickets[64]!, others]) expect((await framed(port, ticket)).status).toBe(200);
     expect(new Set(tickets).size).toBe(65);
+  });
+
+  it('never counts a ticket’s load as the browser’s use: the browsers’ file is not written, and the pairing still ends 90 days after its last use', async () => {
+    const { made, port } = await served();
+    const browser = await paired(made, port);
+    const ticket = ticketOf(await mint(port, browser.credential, '<p>x</p>'), port);
+    const browsers = join(scratch, 'mawsd', 'sheet-page.json');
+    const before = readFileSync(browsers, 'utf8');
+    clock += 2 * 3_600_000; // past the grain at which a use writes the last seen time
+    expect((await framed(port, ticket)).status).toBe(200);
+    expect(readFileSync(browsers, 'utf8')).toBe(before);
+    clock += 90 * 24 * 3_600_000 - 2 * 3_600_000 - 60_000; // a minute short of 90 days since the pairing's last use
+    expect((await framed(port, ticket)).status).toBe(200);
+    clock += 2 * 60_000; // past it, with only tickets loaded meanwhile
+    expect((await framed(port, ticket)).status).toBe(404);
+    expect(readFileSync(browsers, 'utf8')).toBe(before);
+  });
+});
+
+// The ticket table alone (frames.ts), over stand-ins for its deps: what a test of the server cannot see from outside,
+// since a dropped ticket and a refused one both answer 404
+describe('the ticket table', () => {
+  type Seen = { json: unknown[]; refused: number[]; served: number };
+  function table(): { frames: Frames; seen: Seen; body: (bytes: Buffer | 'aborted') => void; mint(browser: string): Promise<string | null>; serve(ticket: string): 'served' | number } {
+    const seen: Seen = { json: [], refused: [], served: 0 };
+    let arrive!: (bytes: Buffer | 'aborted') => void;
+    const frames = createFrames({
+      port: () => PORT,
+      readBody: () => new Promise((done) => (arrive = done)),
+      json: (_res, _status, value) => void seen.json.push(value),
+      refuse: (_res, refused) => void seen.refused.push(refused.status),
+      hold: () => () => {},
+      paired: () => true, // every browser stays paired: only the table decides
+    });
+    const res = { writeHead: () => res, write: () => true, end: () => void (seen.served += 1), once: () => res, destroyed: false, writableEnded: false } as unknown as ServerResponse;
+    return {
+      frames,
+      seen,
+      body: (bytes) => arrive(bytes),
+      async mint(browser) {
+        const answered = seen.json.length;
+        const minting = frames.mint({} as IncomingMessage, res, browser, () => true);
+        arrive(Buffer.from('<p>x</p>'));
+        await minting;
+        if (seen.json.length === answered) return null; // refused: no address
+        return new URL((seen.json.at(-1) as { url: string }).url).pathname.slice(1);
+      },
+      serve(ticket) {
+        const [served, refused] = [seen.served, seen.refused.length];
+        frames.serve(res, ticket);
+        return seen.served > served ? 'served' : seen.refused.length > refused ? seen.refused.at(-1)! : 0;
+      },
+    };
+  }
+
+  it('drops a browser’s tickets when it is forgotten (its unpair, or its pairing pruned idle), and no other browser’s', async () => {
+    const at = table();
+    const gone = (await at.mint('aaaaaaaa'))!;
+    const kept = (await at.mint('bbbbbbbb'))!;
+    expect([at.serve(gone), at.serve(kept)]).toEqual(['served', 'served']);
+    at.frames.forget('aaaaaaaa');
+    expect([at.serve(gone), at.serve(kept)]).toEqual([404, 'served']);
+  });
+
+  it('stores nothing after its stop: a mint whose body was still coming is refused 503, and every earlier ticket is gone', async () => {
+    const at = table();
+    const earlier = (await at.mint('aaaaaaaa'))!;
+    const minting = at.frames.mint({} as IncomingMessage, {} as ServerResponse, 'aaaaaaaa', () => true);
+    at.frames.stop(); // while its body is still coming
+    at.body(Buffer.from('<p>late</p>'));
+    await minting;
+    expect(at.seen.refused.at(-1)).toBe(503);
+    expect(at.seen.json).toHaveLength(1); // the earlier mint's answer alone: no address for the late one
+    expect(at.serve(earlier)).toBe(404);
+    expect(await at.mint('aaaaaaaa')).toBeNull(); // and nothing minted after the stop either
+    expect(at.seen.refused.at(-1)).toBe(503);
   });
 });

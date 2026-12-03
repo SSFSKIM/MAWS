@@ -36,8 +36,8 @@
 // The frame host (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33; the holder's J2):
 // a ticket's document is frames.ts's, answered with its own headers and never through the standing ones; a mint asks
 // the credential as the sheet's routes do, and is served whatever the board's switch says. A browser's tickets go at its
-// unpair, and all at the stop. The board's two file routes (J1) are board-routes.ts's, handed the browser so that its
-// stagings come one at a time.
+// unpair or its idle prune (`onRevoked`), and all at the stop, after which none is minted. The board's two file routes
+// (J1) are board-routes.ts's, handed the browser so that its stagings come one at a time.
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -50,7 +50,7 @@ import { admit } from './checks';
 import { createFrames } from './frames';
 import { isRefusal, pageOrigin, refusal, refusalBytes, refusalHeaders, STANDING_HEADERS, type Refusal } from './headers';
 import { createPairing, type BrowserList } from './pairing';
-import { sendBytes } from './respond';
+import { readBody, sendBytes } from './respond';
 import { createSheetRoutes, isSheetRoute } from './sheet-routes';
 import { unavailableWhy, type SheetAccess } from './sheets';
 import { readBundle, type BundleFile, type BundleTable } from './static';
@@ -137,7 +137,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
   let spine = deps.spine;
   const sheetRoutes = createSheetRoutes({ port: deps.port, sheets: deps.sheets, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
   const boardRoutes = createBoardRoutes({ port: deps.port, board: deps.board, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused) });
-  const frames = createFrames({ port: deps.port, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused), paired: (browser) => pairing.seen(browser) });
+  const frames = createFrames({ port: deps.port, hold: deps.hold, readBody: (req, max) => readBody(req, max), json: (res, status, value) => json(res, status, value), refuse: (res, refused) => refuse(res, refused), paired: (browser) => pairing.valid(browser) }); // valid, not seen: a ticket's load is no use of the pairing
   const boardLive = createBoardLive({ boardOn: deps.boardOn, home: deps.home });
   const wss = new WebSocketServer({ noServer: true, maxPayload: FRAME_MAX, perMessageDeflate: false, clientTracking: false });
   wss.on('headers', (headers: string[]) => {
@@ -164,32 +164,6 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
       return refuse(res, refusal(404)); // gone from under the table
     }
     sendBytes(res, 200, { ...headers, 'Content-Type': file.type }, bytes); // the one buffer, in slices
-  }
-
-  // The body, refused as soon as it is known to pass `max`; 'aborted' when the request ended before its body did, after
-  // which nothing changes and nothing is answered. A request already gone (it left while the handler loaded, its abort
-  // heard before anyone listened) is 'aborted' at once: its events will not come again.
-  function readBody(req: IncomingMessage, max: number): Promise<Buffer | 'too-large' | 'aborted'> {
-    if (req.destroyed) return Promise.resolve('aborted');
-    if (Number(req.headers['content-length'] ?? 0) > max) return Promise.resolve('too-large');
-    return new Promise((resolve) => {
-      const chunks: Buffer[] = [];
-      let size = 0;
-      req.on('data', (chunk: Buffer) => {
-        size += chunk.length;
-        if (size > max) {
-          req.removeAllListeners('data');
-          req.pause();
-          return resolve('too-large');
-        }
-        chunks.push(chunk);
-      });
-      req.once('end', () => resolve(Buffer.concat(chunks)));
-      req.once('error', () => resolve('aborted'));
-      req.once('close', () => {
-        if (!req.complete) resolve('aborted');
-      });
-    });
   }
 
   async function exchange(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -450,7 +424,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
       closing = true;
       refreshing();
       boardLive.close();
-      frames.clear();
+      frames.stop();
       for (const connection of live) closeWith(connection.ws, CLOSE.stopping, 'mawsd is stopping');
     },
   };

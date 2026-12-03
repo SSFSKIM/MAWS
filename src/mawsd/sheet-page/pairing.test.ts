@@ -230,6 +230,37 @@ describe('the credential and the browsers’ file (T9, T10)', () => {
     expect(pairing.seen('0badc0de')).toBe(false);
   });
 
+  it('answers valid() without counting a use: the last seen time and the file stay as they were (B7: a frame’s ticket)', () => {
+    const pairing = make();
+    const { id } = paired(pairing);
+    const before = readFileSync(file, 'utf8');
+    clock += 2 * 60 * MINUTE; // past the grain, where seen() would write the time
+    expect(pairing.valid(id)).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expect(pairing.list().browsers[0]!.lastSeenAt).toBe(new Date(clock - 2 * 60 * MINUTE).toISOString());
+    clock += 90 * DAY - 2 * 60 * MINUTE; // 90 days after the pairing, with only valid() in between
+    expect(pairing.valid(id)).toBe(false);
+    expect(pairing.valid('0badc0de')).toBe(false);
+  });
+
+  it('tells a browser’s end when it is pruned idle: at the timer’s tick, and at a later pairing’s write', () => {
+    const pairing = make();
+    const revoked: string[] = [];
+    pairing.onRevoked((gone) => void revoked.push(gone));
+    const first = paired(pairing);
+    expect(pairing.retry()).toBe(true);
+    expect(revoked).toEqual([]); // alive: nothing told
+    clock += 90 * DAY;
+    expect(pairing.retry()).toBe(true);
+    expect(revoked).toEqual([first.id]);
+    expect(pairing.retry()).toBe(true);
+    expect(revoked).toEqual([first.id]); // told once
+    const second = paired(pairing);
+    clock += 90 * DAY;
+    paired(pairing); // the exchange's own prune
+    expect(revoked).toEqual([first.id, second.id]);
+  });
+
   it('reads a file that does not parse, or whose v is not 1, as no browsers', () => {
     writeFileSync(file, '{ not json');
     expect(make().list()).toEqual({ browsers: [] }); // read as no browsers, no failure surfaced
