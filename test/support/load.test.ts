@@ -14,9 +14,10 @@ import {
   budgetCheck,
   burstCheck,
   countReadings,
+  countEdge,
   gitPassCheck,
-  gitShareCheck,
   h0Unmatched,
+  longTasksIn,
   loadConfig,
   samplesIn,
   unheldOwners,
@@ -71,6 +72,16 @@ describe('the run’s switches', () => {
     expect(loadConfig(env({ MAWS_LOAD_AB: '1' })).headProduct).toBeNull();
     expect(loadConfig(env({ MAWS_LOAD_HEAD_PRODUCT: '' })).headProduct).toBeNull();
     expect(loadConfig(env({ MAWS_LOAD_AB: '1', MAWS_LOAD_HEAD_PRODUCT: 'a'.repeat(40) })).headProduct).toBe('a'.repeat(40));
+  });
+  test('one mode a run: switches that ask for two are refused, whatever else is set; none asks for no run', () => {
+    // `MAWS_LOAD_COUNTS=1 pnpm e2e:load-ab` would otherwise run measured and be judged counted
+    expect(() => loadConfig({ MAWS_LOAD_COUNTS: '1', MAWS_LOAD_PERF: '1', MAWS_LOAD_AB: '1' })).toThrow(/MAWS_LOAD_COUNTS=1 and MAWS_LOAD_PERF=1/);
+    expect(() => loadConfig({ MAWS_LOAD_COUNTS: '1', MAWS_LOAD_PERF: '1' })).toThrow(/one load mode/);
+    expect(() => loadConfig({ MAWS_LOAD_PERF: '1', MAWS_LOAD_DIAG: '1' })).toThrow(/MAWS_LOAD_PERF=1 and MAWS_LOAD_DIAG=1/);
+    expect(loadConfig({ MAWS_LOAD_COUNTS: '1' }).mode).toBe('counted');
+    expect(loadConfig({ MAWS_LOAD_PERF: '1' }).mode).toBe('measured');
+    expect(loadConfig({ MAWS_LOAD_DIAG: '1' }).mode).toBe('diag');
+    expect(loadConfig({})).toMatchObject({ mode: null, windows: [] }); // the spec file loads in every e2e group, and skips
   });
   test('a counted run is the tested build alone: with an A/B/A it is refused', () => {
     expect(() => loadConfig({ MAWS_LOAD_COUNTS: '1', MAWS_LOAD_AB: '1' })).toThrow(/counted scene .* A\/B\/A/);
@@ -242,8 +253,8 @@ describe('the counted readings and their budget', () => {
     expect(r.readings['spawn.git.other']).toBe(6);
     expect(r.readings['spawn.git.rev-parse']).toBe(4); // each git form apart, per minute per root
     expect(r.readings['spawn.git.remote']).toBe(2);
-    expect(r.readings['git.time-share']).toBe(0.02); // 1.2 s of git in a 60 s window
-    expect(r.readings['git.pass-time-share']).toBe(0.0008); // one of its 24 passes
+    expect(r.readings).not.toHaveProperty('git.time-share'); // dropped (DL-47): a pass's status and stash overlap, so summed wall time counts twice
+    expect(r.readings.seconds).toBe(60); // the span the window's counts cover: gitPassCheck turns rates back into counts
     expect(r.readings['files.list']).toBe(6);
   });
   // perf-under-load M3 (Acceptance 4, H4): the page's counts by session and by declared kind
@@ -307,7 +318,7 @@ describe('the counted readings and their budget', () => {
     expect(r.metrics['h2.bytes#s1']).toEqual({ value: null, unit: 'B/s' });
     expect(r.metrics['spawn.git.status']).toEqual({ value: null, unit: '/min' });
     expect(r.readings['spawn.git.rev-parse']).toBeNull();
-    expect(r.readings['git.time-share']).toBeNull();
+    expect(r.readings.seconds).toBeNull();
     expect(r.metrics['h4.payloads']).toEqual({ value: null, unit: '/s' });
   });
   test('H0 over the run, the host drained: a streaming session whose rows reached the host other than exactly as its stub wrote them', () => {
@@ -366,39 +377,99 @@ describe('the counted readings and their budget', () => {
 });
 
 describe('the git status pass (A-7)', () => {
-  // the counted runs' per-minute readings, typed from their counts.json: 037356305 (M1's first) and 7a984b41a (Landing 2)
-  const firstIdle = { 'spawn.git.status': 3.99, 'spawn.git.other': 11.97 };
-  const landing2Idle = { 'spawn.git.status': 7.99, 'spawn.git.other': 23.97 };
+  // the counted runs' per-minute readings, typed from their counts.json: 037356305 (M1's first) and 7a984b41a (Landing 2).
+  // Those files predate the `seconds` reading, so each span here is assumed: a minute and a little probe phase
+  const firstIdle = { 'spawn.git.status': 3.99, 'spawn.git.other': 11.97, seconds: 60.15 };
+  const landing2Idle = { 'spawn.git.status': 7.99, 'spawn.git.other': 23.97, seconds: 60.075 };
   // stash and config one a pass, as status; the other forms as read (their sum is the 47 a minute the budget failed on)
-  const landing2Hidden = { 'spawn.git.status': 10.99, 'spawn.git.rev-parse': 18.98, 'spawn.git.stash': 10.99, 'spawn.git.config': 10.99, 'spawn.git.ls-files': 4, 'spawn.git.check-ignore': 2, 'spawn.git.other': 46.96 };
+  const landing2Hidden = { 'spawn.git.status': 10.99, 'spawn.git.rev-parse': 18.98, 'spawn.git.stash': 10.99, 'spawn.git.config': 10.99, 'spawn.git.ls-files': 4, 'spawn.git.check-ignore': 2, 'spawn.git.other': 46.96, seconds: 60.055 };
   test('a pass is rev-parse, status, stash and config: the clean runs pass at any pass rate', () => {
     expect(gitPassCheck({ idle: firstIdle }, ['idle'])).toEqual([]);
-    expect(gitPassCheck({ idle: firstIdle, 'idle.panel-hidden': { 'spawn.git.status': 4.9942, 'spawn.git.other': 16.9802 } })).toEqual([]); // 037356305's, its sum alone: 17 against 15, within the tick
+    expect(gitPassCheck({ idle: firstIdle, 'idle.panel-hidden': { 'spawn.git.status': 4.9942, 'spawn.git.other': 16.9802, seconds: 60.07 } })).toEqual([]); // 037356305's, its sum alone: 17 against 15, within the tick
     expect(gitPassCheck({ idle: landing2Idle }, ['idle'])).toEqual([]); // twice the passes of 037356305, the same composition
     expect(gitPassCheck({ idle: landing2Idle, 'idle.panel-hidden': { ...landing2Hidden, 'spawn.git.rev-parse': 10.99, 'spawn.git.ls-files': 0, 'spawn.git.check-ignore': 0, 'spawn.git.other': 32.97 } })).toEqual([]);
   });
   test('Landing 2’s hidden panel fails on the Files listing’s rev-parse, ls-files and check-ignore, each named', () => {
     expect(gitPassCheck({ idle: landing2Idle, 'idle.panel-hidden': landing2Hidden })).toEqual([
-      'git in idle.panel-hidden: 46.96 commands a minute besides status against 10.99 status passes (3 a pass, within 3)',
-      'git in idle.panel-hidden: rev-parse 18.98 a minute against 10.99 status passes (1 a pass, within 1)',
-      'git in idle.panel-hidden: check-ignore 2 a minute, not a status pass’s command',
-      'git in idle.panel-hidden: ls-files 4 a minute, not a status pass’s command',
+      'git in idle.panel-hidden: 47 commands besides status against 11 status passes in 60.055 s (3 a pass, within 3)',
+      'git in idle.panel-hidden: rev-parse 19 against 11 status passes in 60.055 s (1 a pass, within 1)',
+      'git in idle.panel-hidden: check-ignore 2 in 60.055 s, not a status pass’s command',
+      'git in idle.panel-hidden: ls-files 4 in 60.055 s, not a status pass’s command',
     ]);
   });
   test('one tick of window phase each way: a form within one of status, the rest within three; a window not read is a miss', () => {
-    const pass = (status: number, o: Record<string, number>) => ({ 'spawn.git.status': status, 'spawn.git.rev-parse': status, 'spawn.git.stash': status, 'spawn.git.config': status, ...o });
+    const pass = (status: number, o: Record<string, number>) => ({ 'spawn.git.status': status, 'spawn.git.rev-parse': status, 'spawn.git.stash': status, 'spawn.git.config': status, seconds: 60, ...o });
     expect(gitPassCheck({ idle: pass(10, { 'spawn.git.rev-parse': 11, 'spawn.git.config': 9, 'spawn.git.other': 30 }) }, ['idle'])).toEqual([]);
-    expect(gitPassCheck({ idle: pass(10, { 'spawn.git.stash': 11.02, 'spawn.git.other': 31.02 }) }, ['idle'])).toEqual(['git in idle: stash 11.02 a minute against 10 status passes (1 a pass, within 1)']);
-    expect(gitPassCheck({ idle: pass(10, { 'spawn.git.other': 26.9 }) }, ['idle'])).toEqual(['git in idle: 26.9 commands a minute besides status against 10 status passes (3 a pass, within 3)']);
-    expect(gitPassCheck({ idle: { 'spawn.git.status': 0, 'spawn.git.other': 0 } }, ['idle'])).toEqual([]); // no pass, nothing else
-    expect(gitPassCheck({ idle: { 'spawn.git.status': null, 'spawn.git.other': null } }, ['idle'])).toEqual(['git in idle: not read']);
+    expect(gitPassCheck({ idle: pass(10, { 'spawn.git.stash': 11.02, 'spawn.git.other': 31.02 }) }, ['idle'])).toEqual(['git in idle: stash 11.02 against 10 status passes in 60 s (1 a pass, within 1)']);
+    expect(gitPassCheck({ idle: pass(10, { 'spawn.git.other': 26.9 }) }, ['idle'])).toEqual(['git in idle: 26.9 commands besides status against 10 status passes in 60 s (3 a pass, within 3)']);
+    expect(gitPassCheck({ idle: { 'spawn.git.status': 0, 'spawn.git.other': 0, seconds: 60 } }, ['idle'])).toEqual([]); // no pass, nothing else
+    expect(gitPassCheck({ idle: { 'spawn.git.status': null, 'spawn.git.other': null, seconds: null } }, ['idle'])).toEqual(['git in idle: not read']);
+    expect(gitPassCheck({ idle: { 'spawn.git.status': 10, 'spawn.git.other': 30 } }, ['idle'])).toEqual(['git in idle: not read']); // no span: the rates cannot be counted
     expect(gitPassCheck({}, ['idle'])).toEqual(['git in idle: not read']);
   });
-  test('git’s time is at most 1/31 of the window, the watcher’s own share, and one pass of window phase', () => {
-    expect(gitShareCheck({ idle: { 'git.time-share': 0.035, 'git.pass-time-share': 0.003 } }, ['idle'])).toEqual([]); // under 0.0323 + 0.003
-    expect(gitShareCheck({ idle: { 'git.time-share': 0.036, 'git.pass-time-share': 0.003 } }, ['idle'])).toEqual(['git in idle: 3.6% of the window, over 1/31 (3.2%) and one pass (0.3%)']);
-    expect(gitShareCheck({ idle: { 'git.time-share': 0, 'git.pass-time-share': null } }, ['idle'])).toEqual([]); // no git at all
-    expect(gitShareCheck({ idle: { 'git.time-share': null, 'git.pass-time-share': null } }, ['idle'])).toEqual(['git in idle: its time not read']);
+  test('the tick is one command whatever the span: the readings are rates over the span the probe saw, so they are counted back over it', () => {
+    // review round 4: a valid 59.9 s span, ten passes and one more rev-parse. As rates they differ by 1.0017 a minute,
+    // past a tick taken in rates; as counts, by the one command a tick allows
+    const sessions = { shown: 's1', unshown: ['s2'], streaming: ['s1', 's2'], live: ['s1', 's2'] };
+    const window = (revParse: number) => {
+      const counters = { 'mawsd:spawn.git.status': 10, 'mawsd:spawn.git.rev-parse': revParse, 'mawsd:spawn.git.stash': 10, 'mawsd:spawn.git.config': 10 };
+      return countReadings({ counters, bytes: {}, renderer: {}, seconds: 59.9, sessions, idle: [], gaps: [], roots: 1 }).readings;
+    };
+    expect(gitPassCheck({ idle: window(11) }, ['idle'])).toEqual([]);
+    expect(gitPassCheck({ idle: window(12) }, ['idle'])).toEqual(['git in idle: rev-parse 12 against 10 status passes in 59.9 s (1 a pass, within 1)']);
+  });
+  test('the hidden panel’s zero is judged from the window’s own start: a command Files ran before the side column hid is not the window’s, one after it is', () => {
+    // review round 4: the probe writes a line each second; the last line before the hide is at 5.0 s, a visible Files'
+    // ls-files ends at 5.25 s, another started at 5.4 s ends at 5.7 s, and the side column hides at 5.5 s
+    const roles = ['main', 'mawsd', 'engine-host'] as const;
+    const passes = Array.from({ length: 14 }, (_, i) => 2_100 + i * 5_000); // a status pass every 5 s
+    const lines = (lsFiles: readonly number[]): ProbeLine[] =>
+      roles.flatMap((role) =>
+        Array.from({ length: 80 }, (_, i) => {
+          const at = i * 1_000;
+          const by = (ends: readonly number[]) => ends.filter((t) => t <= at).length;
+          const git = role === 'mawsd' ? { 'spawn.git.status': by(passes), 'spawn.git.rev-parse': by(passes), 'spawn.git.stash': by(passes), 'spawn.git.config': by(passes), 'spawn.git.ls-files': by(lsFiles) } : {};
+          return { at, role, pid: roles.indexOf(role) + 1, run: `${role}:1`, counters: Object.fromEntries(Object.entries(git).map(([k, n]) => [k, { n, bytes: null }])), gauges: {}, mem: { rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 }, loop: { p50: 0, p99: 0, max: 0 } };
+        }),
+      );
+    const judged = (all: ProbeLine[], from: number) => {
+      const delta = probeDelta(all, from, from + 60_000);
+      const gaps = probeGaps(all, from, from + 60_000, roles, 1_000);
+      return gitPassCheck({ 'idle.panel-hidden': countReadings({ counters: delta.counters, bytes: {}, renderer: {}, seconds: delta.seconds, sessions: { shown: 's1', unshown: [], streaming: [], live: [] }, idle: [], gaps, roots: 1 }).readings }, ['idle.panel-hidden']);
+    };
+    const hiddenAt = 5_500;
+    const setup = lines([5_250, 5_700]);
+    // counted from the last line before the hide, the setup's two listings are the window's
+    expect(judged(setup, hiddenAt)).toEqual(['git in idle.panel-hidden: ls-files 2 in 60 s, not a status pass’s command']);
+    // counted from the window's own edge, the first line every role wrote after the hide, they are not
+    const from = countEdge(setup, hiddenAt, roles);
+    expect(from).toBe(6_000);
+    expect(judged(setup, from!)).toEqual([]);
+    // a listing that starts once the column is hidden is the window's, and fails it
+    expect(judged(lines([5_250, 5_700, 20_300]), from!)).toEqual(['git in idle.panel-hidden: ls-files 1 in 60 s, not a status pass’s command']);
+  });
+  test('the window’s count edge is the first line every role wrote after the setup; a role that has written none gives no edge yet', () => {
+    const at = (role: ProbeLine['role'], t: number): ProbeLine => ({ at: t, role, pid: 1, run: `${role}:1`, counters: {}, gauges: {}, mem: { rss: 0, heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 }, loop: { p50: 0, p99: 0, max: 0 } });
+    const lines = [at('main', 5_000), at('main', 6_200), at('main', 7_200), at('mawsd', 5_400), at('mawsd', 6_900), at('mawsd', 7_900)];
+    expect(countEdge(lines, 5_500, ['main', 'mawsd'])).toBe(6_900); // main's first after 5.5 s is at 6.2 s, mawsd's at 6.9 s: the later
+    expect(countEdge(lines, 5_500, ['main'])).toBe(6_200);
+    expect(countEdge(lines, 5_000, ['main'])).toBe(5_000); // a line at the setup's end has read everything the setup ended
+    expect(countEdge(lines, 5_500, ['main', 'mawsd', 'engine-host'])).toBeNull();
+    expect(countEdge(lines, 7_500, ['main', 'mawsd'])).toBeNull(); // main has written nothing after 7.5 s yet
+  });
+});
+
+describe('the long tasks of a window', () => {
+  test('a window counts the tasks that started inside its clock, whenever they were read: one caused by the first streamed batch counts, one in the setup or after the end does not', () => {
+    // review round 4: the clock starts at the last stub's start (10 s); a task at 10.1 s, before the driver's next poll,
+    // is the window's; one in the window's setup (9.5 s) and one after its end (70.2 s, read with the end's readings) are not
+    const entries = [{ at: 9_500, ms: 80 }, { at: 10_100, ms: 120 }, { at: 40_000, ms: 60 }, { at: 70_000, ms: 55 }, { at: 70_200, ms: 300 }];
+    expect(longTasksIn({ entries, droppedThrough: null }, 10_000, 70_000)).toEqual({ count: 3, ms: 235 });
+    expect(longTasksIn({ entries: [], droppedThrough: null }, 10_000, 70_000)).toEqual({ count: 0, ms: 0 });
+  });
+  test('a page that dropped a task that could be the window’s gives no reading, never a low one; one dropped before it does not matter', () => {
+    expect(longTasksIn({ entries: [{ at: 10_100, ms: 120 }], droppedThrough: 10_050 }, 10_000, 70_000)).toBeNull();
+    expect(longTasksIn({ entries: [{ at: 10_100, ms: 120 }], droppedThrough: 9_000 }, 10_000, 70_000)).toEqual({ count: 1, ms: 120 });
   });
 });
 
