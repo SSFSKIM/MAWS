@@ -1059,6 +1059,75 @@ describe('detached transcripts', () => {
     off();
     expect(heard).toEqual([[false, false, true]]);
   });
+
+  // Landing 2 review (scalpel-2#2): a key that reads its history again installs it under what the reader chose while
+  // the read was out, not under the choices it started with: the report/transcript toggle and a turn opened during a
+  // slow read both survive the read landing, for an evicted key and for a kept one.
+  it('keeps a reader’s choice made while a key reads its history again', async () => {
+    for (const evicted of [true, false]) {
+      const store = createTranscriptStore();
+      await opened(store, keyOf(0));
+      const first = store.getState().entries[keyOf(0)]!.state.order[0]!;
+      store.getState().detach(keyOf(0));
+      if (evicted) {
+        for (let n = 1; n <= DETACHED_KEPT; n++) {
+          await opened(store, keyOf(n));
+          store.getState().detach(keyOf(n));
+        }
+        expect(store.getState().entries[keyOf(0)]).toBeUndefined();
+      }
+      let answer: (events: SessionEvent[]) => void = () => {};
+      const back = store.getState().attach(keyOf(0), { subscribe: () => () => {}, snapshot: () => new Promise((resolve) => (answer = resolve)) });
+      store.getState().setView(keyOf(0), 'transcript'); // the toggle, while the read is out
+      store.getState().toggleTurn(keyOf(0), first);
+      answer(twoTurns().events.map((event) => ({ ...event, id: `disk:${event.id}` as EventId, seq: null })));
+      await back;
+      const { phase, state } = store.getState().entries[keyOf(0)]!;
+      expect(phase).toBe('live');
+      expect({ view: state.ui.view, opened: state.ui.expandedTurns.has(first) }, evicted ? 'evicted' : 'kept').toEqual({ view: 'transcript', opened: true });
+    }
+  });
+
+  // Landing 2 review (scalpel-2#3): eviction lets go of the key's agent lookup, as `drop` does; the key's slot pushes it
+  // again when it mounts.
+  it('an evicted key lets go of its agent lookup', async () => {
+    const store = createTranscriptStore();
+    const lookup = new Map([['a1', { taskId: 'a1' as TaskId, agentId: 'a1' as AgentId, toolUseId: 'ag1' as ToolUseId, name: 'Survey', glyph: 1, kind: 'agent' as const, subagentType: null }]]);
+    store.getState().setAgents(keyOf(0), lookup);
+    await opened(store, keyOf(0));
+    expect(store.getState().entries[keyOf(0)]!.state.agents).toBe(lookup);
+    store.getState().detach(keyOf(0));
+    for (let n = 1; n <= DETACHED_KEPT; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    await store.getState().attach(keyOf(0), pushSource(twoTurns().events).source);
+    expect(store.getState().entries[keyOf(0)]!.state.agents).toBeUndefined();
+  });
+
+  // Landing 2 review (sweep#5): a key somebody keeps (the turn Review shows) is neither evicted nor counted while kept.
+  // Let go, it is the most recent detach, and the count goes on from there.
+  it('a kept key is not evicted while kept, and is the most recent detach once let go', async () => {
+    const store = createTranscriptStore();
+    await opened(store, keyOf(0));
+    const release = store.getState().keep(keyOf(0));
+    store.getState().detach(keyOf(0));
+    for (let n = 1; n <= DETACHED_KEPT + 1; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    expect(store.getState().entries[keyOf(0)], 'kept').toBeDefined();
+    expect(store.getState().entries[keyOf(1)], 'the oldest not kept').toBeUndefined();
+    release();
+    release(); // lets go once
+    expect(store.getState().entries[keyOf(0)], 'let go, the most recent detach').toBeDefined();
+    expect(store.getState().entries[keyOf(2)], 'which pushes the oldest out').toBeUndefined();
+    for (let n = 3; n <= DETACHED_KEPT + 1; n++) expect(store.getState().entries[keyOf(n)]).toBeDefined();
+    await opened(store, 'later');
+    store.getState().detach('later');
+    expect(store.getState().entries[keyOf(3)]).toBeUndefined();
+    expect(store.getState().entries[keyOf(0)]).toBeDefined();
+  });
 });
 
 // Round 1 (from finding 6): attach counts its attachment before it tells anyone the key is hydrating, so a subscriber of
