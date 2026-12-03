@@ -172,8 +172,8 @@ export function menuTemplate(
   const separated = (entries: { group: string; items: Item[] }[]): Item[] =>
     entries.flatMap((entry, i) => (i > 0 && entries[i - 1]!.group !== entry.group ? [{ type: 'separator' } as Item, ...entry.items] : entry.items));
 
-  const section = (placement: Placement): Item[] => {
-    const ids = idsOf(actions).filter((id) => actions[id].sink === 'menu' && actions[id].menu === placement);
+  const section = (placement: Placement, keep: (id: ActionId) => boolean = () => true): Item[] => {
+    const ids = idsOf(actions).filter((id) => actions[id].sink === 'menu' && actions[id].menu === placement && keep(id));
     // the rows in table order, those of one submenu gathered where its first row stands
     const entries: ({ id: ActionId } | { submenu: string; ids: ActionId[] })[] = [];
     for (const id of ids) {
@@ -189,7 +189,11 @@ export function menuTemplate(
 
   // The application menu spelled out (what `role: 'appMenu'` builds), so actions placed in it sit after About.
   const own = section('app');
-  const editRows = section('edit');
+  // UX wave U3b, landing 2: Find ▸ is one of the Edit menu's standard items, after Select All as macOS orders them; the
+  // app's own Edit rows (B13) stay after them and a separator
+  const isFind = (id: ActionId) => actions[id].submenu === 'Find';
+  const findRows = section('edit', isFind);
+  const editRows = section('edit', (id) => !isFind(id));
   const appMenu: Item[] = [
     { role: 'about' },
     { type: 'separator' },
@@ -214,6 +218,7 @@ export function menuTemplate(
         { type: 'separator' },
         { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'delete' },
         { id: 'edit.selectAll', label: 'Select All', accelerator: 'Cmd+A', click: () => selectAll(emit) },
+        ...(findRows.length > 0 ? [{ type: 'separator' } as Item, ...findRows] : []), // U3b landing 2: Find ▸
         ...(editRows.length > 0 ? [{ type: 'separator' } as Item, ...editRows] : []), // U6a: the table's Edit rows
       ],
     },
