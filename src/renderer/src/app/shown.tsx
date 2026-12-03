@@ -28,7 +28,7 @@ const DOCUMENT: ShownScope = {
   },
 };
 
-function scopeUnder(outer: ShownScope, placed: boolean): ShownScope & { stage(placed: boolean): void; place(): void } {
+function scopeUnder(outer: ShownScope, placed: boolean): ShownScope & { place(placed: boolean): void } {
   const listeners = new Set<() => void>();
   const get = () => placed && outer.get();
   let last = get();
@@ -54,10 +54,10 @@ function scopeUnder(outer: ShownScope, placed: boolean): ShownScope & { stage(pl
         off = null;
       };
     },
-    stage(next) {
-      placed = next; // read by what renders under the host from now; heard by the rest at `place`
+    place(next) {
+      placed = next;
+      changed();
     },
-    place: changed,
   };
 }
 
@@ -69,10 +69,9 @@ export function ShownProvider({ shown, children }: { shown: boolean; children: R
   const outer = useContext(Scope);
   const placed = useContext(Placed) && shown;
   const [scope] = useState(() => scopeUnder(outer, shown));
-  // Staged as the host renders, so what reads the scope in this pass reads the new value; its followers hear it at the
-  // layout effect. A render React drops is staged over by the next one.
-  scope.stage(shown);
-  useLayoutEffect(() => scope.place(), [scope, shown]);
+  // The scope is set once the host's change commits, before paint: its followers (the row clock) draw nothing for it,
+  // and what draws reads the boolean context, which changes in the host's own render.
+  useLayoutEffect(() => scope.place(shown), [scope, shown]);
   return (
     <Scope.Provider value={scope}>
       <Placed.Provider value={placed}>{children}</Placed.Provider>
