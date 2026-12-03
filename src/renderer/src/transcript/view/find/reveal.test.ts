@@ -102,7 +102,7 @@ describe('revealMatch', () => {
     const w = world('<div data-name="list"><p data-name="p">words</p></div>');
     w.at(box(900, 920));
     await revealMatch(() => w.range('p'), w.deps());
-    expect(w.log).toEqual(['list 900..920']);
+    expect(w.log).toEqual(['list 900..920', 'frame']);
   });
 
   it('opens a fold that cuts the match, waits a frame, and starts again; then the list', async () => {
@@ -110,7 +110,7 @@ describe('revealMatch', () => {
     w.boxes.set(w.el('bubble'), box(100, 400));
     w.at(box(700, 720)); // below the bubble's nineteen lines
     await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)) }));
-    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 700..720']);
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 700..720', 'frame']);
   });
 
   it('does not open a fold the match lies inside, nor one already open (its opening may still be under way)', async () => {
@@ -120,7 +120,7 @@ describe('revealMatch', () => {
     w.open.add('line:c1');
     w.at(box(200, 220));
     await revealMatch(() => w.range('p'), w.deps());
-    expect(w.log).toEqual(['list 200..220']);
+    expect(w.log).toEqual(['list 200..220', 'frame']);
   });
 
   it('opens a collapsed preview whose fade lies over the match, though the match is inside its box (the panel’s scalpel-2#5)', async () => {
@@ -138,7 +138,7 @@ describe('revealMatch', () => {
     above.fades.set(above.el('bubble'), 0.2);
     above.at(box(300, 320)); // above the fade
     await revealMatch(() => above.range('p'), above.deps());
-    expect(above.log).toEqual(['list 300..320']);
+    expect(above.log).toEqual(['list 300..320', 'frame']);
   });
 
   it('places the match again once a fold it opened has finished opening, since the list was short while it opened (the panel’s scalpel-2#1)', async () => {
@@ -149,7 +149,7 @@ describe('revealMatch', () => {
       onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)),
       onSettle: () => w.at(box(640, 660)), // the list could not scroll as far as the opening fold would take it
     }));
-    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 640..660']);
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 640..660', 'frame']);
     const stale = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
     stale.boxes.set(stale.el('bubble'), box(100, 400));
     stale.at(box(700, 720));
@@ -188,7 +188,7 @@ describe('revealMatch', () => {
     w.boxes.set(w.el('label'), box(100, 120, 0, 300));
     w.at(box(100, 120, 280, 340));
     await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('label'), box(100, 140, 0, 400)) }));
-    expect(w.log).toEqual(['open label:c1', 'frame', 'list 100..120', 'settled', 'list 100..120']);
+    expect(w.log).toEqual(['open label:c1', 'frame', 'list 100..120', 'settled', 'list 100..120', 'frame']);
   });
 
   it('opens a call’s label cut by its ellipsis even where the match’s box lies inside the label’s (its characters are under the ellipsis)', async () => {
@@ -197,7 +197,7 @@ describe('revealMatch', () => {
     w.truncated.add(w.el('label'));
     w.at(box(100, 120, 250, 290));
     await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.truncated.delete(w.el('label')) }));
-    expect(w.log).toEqual(['open label:c1', 'frame', 'list 100..120', 'settled', 'list 100..120']);
+    expect(w.log).toEqual(['open label:c1', 'frame', 'list 100..120', 'settled', 'list 100..120', 'frame']);
   });
 
   it('reads the match’s range again at each pass: a drawing replaced between frames (a code block’s highlighted body) is followed', async () => {
@@ -207,7 +207,7 @@ describe('revealMatch', () => {
     const held = w.range('p');
     const deps = w.deps({ onOpen: () => (w.el('p').textContent = 'words') }); // the text node is replaced
     await revealMatch(() => w.range('p'), deps);
-    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 700..720']);
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 700..720', 'frame']);
     expect(w.deps().geometry.rect(held), 'the range held from the first pass has no rectangle now').toBeNull();
   });
 
@@ -223,7 +223,7 @@ describe('revealMatch', () => {
     w.at(box(600, 620, 900, 960)); // below the 320 px bound and right of the frame
     await revealMatch(() => w.range('p'), w.deps());
     // centred: (600 + 620) / 2 - (100 + 420) / 2 = 350; (900 + 960) / 2 - (0 + 600) / 2 = 630
-    expect(w.log).toEqual(['scroll table y 350', 'scroll table x 630', 'list 250..270']);
+    expect(w.log).toEqual(['scroll table y 350', 'scroll table x 630', 'list 250..270', 'frame']);
   });
 
   it('leaves a scroller on the axis the match already lies inside', async () => {
@@ -231,7 +231,7 @@ describe('revealMatch', () => {
     w.views.set(w.el('pasted'), { view: box(100, 244, 0, 600), x: false, y: true });
     w.at(box(150, 170, 0, 40));
     await revealMatch(() => w.range('p'), w.deps());
-    expect(w.log).toEqual(['list 150..170']);
+    expect(w.log).toEqual(['list 150..170', 'frame']);
   });
 
   it('goes innermost first: a scroller inside a fold is scrolled, then the fold opened, then the list', async () => {
@@ -241,7 +241,7 @@ describe('revealMatch', () => {
     w.at(box(900, 920));
     await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('output'), box(100, 600)) }));
     // the body is inside the output: scrolled before the output is met; the pass after the output opened finds both clear
-    expect(w.log).toEqual(['scroll body y 570', 'open line:r1', 'frame', 'list 330..350', 'settled', 'list 330..350']);
+    expect(w.log).toEqual(['scroll body y 570', 'open line:r1', 'frame', 'list 330..350', 'settled', 'list 330..350', 'frame']);
   });
 
   it('brings into the band the nearest drawn ancestor of a range the browser has not rendered, and reads it again a frame later, three times at most', async () => {
@@ -258,7 +258,7 @@ describe('revealMatch', () => {
     w.at(null);
     const deps = w.deps();
     await revealMatch(() => w.range('p'), { ...deps, frame: async () => { w.log.push('frame'); w.at(box(3050, 3070)); } });
-    expect(w.log).toEqual(['list 3000..3200', 'frame', 'list 3050..3070']);
+    expect(w.log).toEqual(['list 3000..3200', 'frame', 'list 3050..3070', 'frame']);
   });
 
   it('opens a fold over a range with no rectangle before anything else', async () => {
@@ -266,7 +266,7 @@ describe('revealMatch', () => {
     w.boxes.set(w.el('bubble'), box(100, 400));
     w.at(null);
     await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.at(box(500, 520)) }));
-    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 500..520', 'settled', 'list 500..520']);
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 500..520', 'settled', 'list 500..520', 'frame']);
   });
 
   it('stops at once when the reveal went stale: no scroll and no positioning after a keystroke, a step or a close', async () => {
@@ -293,7 +293,7 @@ describe('revealMatch', () => {
     w.boxes.set(w.el('bubble'), box(100, 400));
     w.at(box(700, 720));
     await revealAndTell(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)) }));
-    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 700..720', 'landed']);
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 700..720', 'frame', 'landed']);
   });
 
   it('tells nothing when the reveal went stale before it was done', async () => {
@@ -380,7 +380,7 @@ describe('revealMatch', () => {
       w.at(box(110, 130, 540, 580)); // inside the body's view, under the control
       await revealMatch(() => w.range('p'), w.deps());
       // centred in the view under the control: 120 - (140 + 580) / 2 = -240
-      expect(w.log).toEqual(['scroll body y -240', 'list 350..370']);
+      expect(w.log).toEqual(['scroll body y -240', 'list 350..370', 'frame']);
     });
 
     it('is passed to the list where it still covers the match after the block’s own scroll, so the list moves the match clear', async () => {
@@ -388,7 +388,7 @@ describe('revealMatch', () => {
       w.boxes.set(w.el('control'), box(8, 40, 560, 592));
       w.at(box(10, 30, 540, 580));
       await revealMatch(() => w.range('p'), w.deps());
-      expect(w.log).toEqual(['list 10..30 clear of 8..40']); // the list keeps the match clear of the control (its own containment: Transcript-scroll.test.tsx)
+      expect(w.log).toEqual(['list 10..30 clear of 8..40', 'frame']); // the list keeps the match clear of the control (its own containment: Transcript-scroll.test.tsx)
     });
 
     it('covers nothing it does not overlap', async () => {
@@ -396,7 +396,7 @@ describe('revealMatch', () => {
       w.boxes.set(w.el('control'), box(8, 40, 560, 592));
       w.at(box(10, 30, 0, 100));
       await revealMatch(() => w.range('p'), w.deps());
-      expect(w.log).toEqual(['list 10..30']);
+      expect(w.log).toEqual(['list 10..30', 'frame']);
     });
   });
 });

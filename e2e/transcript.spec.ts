@@ -4083,20 +4083,22 @@ function releasedTextCount(options: Parameters<typeof synthesise>[0], phrase: st
 // - `count`: the count drawn with the given total;
 // - `drawn`: the given row has drawn the given number of tables, its markdown whole;
 // - `landed`: after `ready`, the page says find's jump is done: its reveal raised `transcript-find-landed` on the list's
-//   scroller (`FIND_LANDED` in `view/find/reveal.ts`). That comes once the match is placed, and placed again after any
-//   fold the reveal opened has finished opening. The jump runs in a task of its own after the count (2a4209168), so a
-//   window that ends at the count would leave it out: a window whose query finds a match, and so jumps, ends here;
+//   scroller (`FIND_LANDED` in `view/find/reveal.ts`). That comes once the match is placed, placed again after any fold
+//   the reveal opened has finished opening, and has held still for a frame (or was still moving after eight frames:
+//   `steady` false). Its detail says how many times the reveal placed the match (`placements`), which the read reports.
+//   The jump runs in a task of its own after the count (2a4209168), so a window that ends at the count would leave it
+//   out: a window whose query finds a match, and so jumps, ends here;
 // - `now`: the read's own call.
 // A gap is read when it overlaps the window, and the gap the end falls in is read whole, closed by the ping after it. An
 // unrelated task inside the window only makes a reading higher (conservative for a budget); an end the watch never saw
 // fails the read.
 type WatchEdge = 'ready' | 'count' | 'drawn' | 'landed' | 'now';
-interface TaskRead { longestMs: number; samples: number; framesOver: number[]; windowMs: number; edges: Partial<Record<WatchEdge | 'start', number>> }
+interface TaskRead { longestMs: number; samples: number; framesOver: number[]; windowMs: number; edges: Partial<Record<WatchEdge | 'start', number>>; landed?: { placements: number; steady: boolean } }
 interface WatchFor { total?: number; row?: { selector: string; tables: number } }
 
 async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void> {
   await page.evaluate(({ total, row }) => {
-    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; left: boolean; stop(): void };
+    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; left: boolean; landed?: { placements: number; steady: boolean }; stop(): void };
     const w = window as unknown as { __findWatch?: Watch };
     w.__findWatch?.stop();
     const channel = new MessageChannel();
@@ -4144,8 +4146,10 @@ async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void
     });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-phase'] });
     // `landed`: the reveal's own word that the jump is done; the event does not bubble, so it is heard in its capture phase
-    function landed() {
-      if (watch.edges.ready !== undefined) mark('landed', performance.now());
+    function landed(event: Event) {
+      if (watch.edges.ready === undefined || watch.edges.landed !== undefined) return;
+      watch.landed = (event as CustomEvent<{ placements: number; steady: boolean }>).detail;
+      mark('landed', performance.now());
     }
     document.addEventListener('transcript-find-landed', landed, true);
     channel.port2.postMessage(0);
@@ -4165,7 +4169,7 @@ async function expectFindLanded(page: Page, query: string): Promise<void> {
 
 async function stopTaskWatch(page: Page, until: WatchEdge): Promise<TaskRead> {
   return page.evaluate(async (untilEdge) => {
-    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; stop(): void };
+    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; landed?: { placements: number; steady: boolean }; stop(): void };
     const w = window as unknown as { __findWatch?: Watch };
     const watch = w.__findWatch;
     if (!watch) throw new Error('no task watch runs');
@@ -4198,6 +4202,7 @@ async function stopTaskWatch(page: Page, until: WatchEdge): Promise<TaskRead> {
       framesOver: unique.filter(([, length]) => length >= 16).map(([, length]) => Math.round(length * 10) / 10),
       windowMs: Math.round((untilAt - fromAt) * 10) / 10,
       edges: Object.fromEntries(Object.entries(watch.edges).map(([edge, at]) => [edge, Math.round((at - fromAt) * 10) / 10])),
+      ...(watch.landed !== undefined && { landed: watch.landed }),
     };
   }, until);
 }

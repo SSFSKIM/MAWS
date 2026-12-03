@@ -11,7 +11,10 @@
 // reveal opened grows over its opening motion, and the list below it cannot scroll past its end meanwhile: once the fold
 // has opened (`settle`), the match is placed once more, unless the reader moved the list meanwhile or a command of its
 // handle did (a prompt jump): their place is then theirs. A collapsed preview whose last lines fade out shows a match under
-// its fade almost not at all: the faded band counts as outside the fold's box, so the fold opens.
+// its fade almost not at all: the faded band counts as outside the fold's box, so the fold opens. Once placed, the match
+// is watched frame by frame and placed again while it moves, since content above it can still change size (a code block
+// laid out at its 200 px placeholder shrinks when it first paints, and the list does not correct a row that spans its
+// top edge); the reveal is done when the match holds still for a frame, or after eight frames.
 //
 // The geometry is an argument: the app gives the DOM's, the tests a fake (the unit environment has no layout).
 import type { Disclosures } from '../context';
@@ -126,38 +129,96 @@ function pass(range: Range, deps: RevealDeps, geometry: RevealGeometry): 'done' 
   return 'done';
 }
 
+/** How a reveal ended: how many times it asked the list to place something (`list.reveal`, the first time included),
+ *  and whether the match held still for a frame at the end (false when it was still moving at the frame cap, or never
+ *  had a rectangle). */
+export interface Revealed { placements: number; steady: boolean }
+
+const close = (a: Box | null, b: Box | null) => a !== null && b !== null && Math.abs(a.top - b.top) < 0.5 && Math.abs(a.bottom - b.bottom) < 0.5 && Math.abs(a.left - b.left) < 0.5 && Math.abs(a.right - b.right) < 0.5;
+
 /** Brings the match into view through everything that clips it (decision 28), its range read again from `resolve` at
- *  each pass (null while it cannot be). Resolves when it is inside every clipping ancestor and the list's band (placed
- *  once more after a fold it opened has finished opening), after three passes, or as soon as it went stale. */
-export async function revealMatch(resolve: () => Range | null, deps: RevealDeps): Promise<void> {
+ *  each pass (null while it cannot be). Once it is inside every clipping ancestor and the list's band (placed once more
+ *  after a fold it opened has finished opening), it watches the match frame by frame, placing it again while it moves,
+ *  and resolves when its rectangle is the same as the frame before, or after `STEADY_FRAMES` frames. Content above the
+ *  match can still change size after it is placed (a code block laid out at its 200 px placeholder shrinks when it first
+ *  paints), and when that content is in a row that spans the list's top edge the list does not correct for it.
+ *  Resolves to null, with nothing more placed, as soon as the reveal went stale or the reader (or a command of the
+ *  list's handle, during a fold's opening) moved the list: their place is then theirs. */
+export async function revealMatch(resolve: () => Range | null, deps: RevealDeps): Promise<Revealed | null> {
   const geometry = deps.geometry ?? DOM_GEOMETRY;
+  let placements = 0;
+  const counted: RevealDeps = {
+    ...deps,
+    list: {
+      get scrollElement() {
+        return deps.list.scrollElement;
+      },
+      reveal: (rect, avoid) => {
+        placements += 1;
+        deps.list.reveal(rect, avoid);
+      },
+    },
+  };
   let opened = false;
-  for (let at = 0; at < PASSES; at += 1) {
-    if (deps.stale()) return;
+  let placed: Range | null = null;
+  for (let at = 0; at < PASSES && placed === null; at += 1) {
+    if (deps.stale()) return null;
     const range = resolve();
-    const result = range === null ? 'again' : pass(range, deps, geometry);
-    if (result === 'done') {
-      if (!opened) return;
-      if (await deps.settle()) return; // the list was moved while the fold opened: it stays where it was put
-      const settled = deps.stale() ? null : resolve();
-      if (settled !== null) pass(settled, deps, geometry);
-      return;
+    const result = range === null ? 'again' : pass(range, counted, geometry);
+    if (result === 'done') placed = range;
+    else {
+      if (result === 'opened') opened = true;
+      await deps.frame();
     }
-    if (result === 'opened') opened = true;
-    await deps.frame();
+  }
+  if (placed === null) return deps.stale() ? null : { placements, steady: false };
+  if (opened) {
+    if (await deps.settle()) return null; // the list was moved while the fold opened: it stays where it was put
+    if (deps.stale()) return null;
+    const settled = resolve();
+    if (settled !== null) pass(settled, counted, geometry);
+  }
+  return steady(resolve, counted, geometry, () => placements);
+}
+
+/** Frames a placed match is watched for, at most, before the reveal says it is done though it still moves. */
+export const STEADY_FRAMES = 8;
+
+// The match watched until it holds still for a frame, placed again each frame it moved. A reader's own move ends the
+// watch (a command of the list's handle does not: the reveal's own placements raise one).
+async function steady(resolve: () => Range | null, deps: RevealDeps, geometry: RevealGeometry, placements: () => number): Promise<Revealed | null> {
+  let moved = false;
+  const scroller = deps.list.scrollElement;
+  const stop = scroller === null ? () => {} : watchReaderIntent(scroller, () => void (moved = true));
+  try {
+    const current = resolve();
+    let last = current === null ? null : geometry.rect(current);
+    for (let frame = 0; frame < STEADY_FRAMES; frame += 1) {
+      await deps.frame();
+      if (moved || deps.stale()) return null;
+      const range = resolve();
+      const rect = range === null ? null : geometry.rect(range);
+      if (close(rect, last)) return { placements: placements(), steady: true };
+      if (range !== null) pass(range, deps, geometry);
+      last = range === null ? null : geometry.rect(range);
+    }
+    return { placements: placements(), steady: false };
+  } finally {
+    stop();
   }
 }
 
-/** Raised on the list's scroller when a jump's reveal has finished and is still current: the match is placed, and placed
- *  again after any fold it opened has finished opening. The measured scenes end their window here (acceptance 26: a
- *  window ends at a completion the page acknowledges). It does not bubble. */
+/** Raised on the list's scroller, as a `CustomEvent` whose `detail` is the `Revealed`, when a jump's reveal has finished
+ *  and is still current: the match is placed, placed again after any fold it opened has finished opening, and has held
+ *  still for a frame (or `steady` is false: it was still moving at the frame cap). The measured scenes end their window
+ *  here (acceptance 26: a window ends at a completion the page acknowledges). It does not bubble. */
 export const FIND_LANDED = 'transcript-find-landed';
 
 /** `revealMatch`, then `FIND_LANDED` on the list's scroller, unless the reveal went stale (a keystroke, a step or a close
- *  moved find on) before it finished. */
+ *  moved find on) or the reader took the list before it finished. */
 export async function revealAndTell(resolve: () => Range | null, deps: RevealDeps): Promise<void> {
-  await revealMatch(resolve, deps);
-  if (!deps.stale()) deps.list.scrollElement?.dispatchEvent(new Event(FIND_LANDED));
+  const revealed = await revealMatch(resolve, deps);
+  if (revealed !== null && !deps.stale()) deps.list.scrollElement?.dispatchEvent(new CustomEvent<Revealed>(FIND_LANDED, { detail: revealed }));
 }
 
 /** Waits for `opened` (a fold's opening motion), and says whether the list was moved meanwhile by its reader (a wheel, a
