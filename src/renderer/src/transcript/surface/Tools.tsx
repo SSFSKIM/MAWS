@@ -13,6 +13,9 @@ import { CellLine } from '../view/cells/CellLine';
 import { useDisclosure, useRowSession, useTranscriptContext } from '../view/context';
 import { asksAsRun, callsOfTurn, resultInput, standaloneRunInput, toolInputs, withToolProps, type ToolInput } from './adapters';
 import { useTranscriptSurface } from './context';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export function SurfaceCellLine({ cell, turnId, standalone = false, focusable = false }: { cell: Cell; turnId: TurnId | null; standalone?: boolean; focusable?: boolean }) {
   const { appSessionId, state, turn } = useTranscriptSurface({ turnId });
@@ -88,8 +91,8 @@ function RunOfOne({ cell, turnId, focusable, inputs }: { cell: Extract<Row, { ki
 function useHeld(cell: Cell, turnId: TurnId | null, storeKey: string): boolean {
   const { variant } = useTranscriptContext();
   const session = useRowSession();
-  const waiting = useAttention((state) => (session === null ? NO_CALLS : selectWaitingByCall(state, session)));
-  return useTranscriptStore((state) => {
+  const waiting = useWhileShown(attentionStore, (state) => (session === null ? NO_CALLS : selectWaitingByCall(state, session)));
+  return useWhileShown(transcriptStore, (state) => {
     if (variant !== 'session' || turnId === null || waiting.size === 0 || cell.status !== 'running' || cell.background) return false;
     const turn = state.entries[storeKey]?.state.turns.get(turnId);
     return turn?.state === 'open' && heldByPermission(waiting, callsOfTurn(turn));

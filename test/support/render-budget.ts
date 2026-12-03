@@ -26,7 +26,7 @@ export const RENDER_CASES = ['A', 'B', 'C', 'A, covered', 'A, hidden'] as const;
 export type RenderCase = (typeof RENDER_CASES)[number];
 /** The frames a case sends; its commits are counted over them and over a second of the clock after, the state held. */
 export const BATCHES = 100;
-/** The cases whose surfaces are shown again after the window: their catch-up is read apart (`RETURN_ALLOWANCE`). */
+/** The cases whose surfaces are shown again after the window: their catch-up is read apart (`RETURN_BUDGET`). */
 export const RETURN_CASES = ['A, covered', 'A, hidden'] as const;
 export type ReturnCase = (typeof RETURN_CASES)[number];
 
@@ -74,12 +74,20 @@ export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>
 };
 
 /**
- * What a surface may commit in the second after it is shown again: one draw of the latest state for each of its
- * instances on screen (two tab strips, one of every other surface). M7 lets a surface that held still while covered or
- * hidden draw its current state once on return (M7, Design §6), so a ceiling read today, while nothing holds still, would
- * refuse the milestone that makes it right. This bounds the catch-up instead; that it caught up is the case's own check.
+ * What a surface may commit in the second after it is shown again (perf-under-load M7, review round 2, board 951), read in
+ * phases so each commit has one cause (render-count.test.tsx, `returnPhases`):
+ * - `catchUp`: the first commit after it is shown again draws its latest state, once for each instance on screen (two
+ *   tab strips, one of every other surface). The transcript and the composer draw exactly once: they held still away.
+ * - `measure`: the commits layout adds in the same task, once each: the transcript's virtual list measuring the rows the
+ *   catch-up drew, and the composer's anchored menus measuring their anchors.
+ * - `highlight`: the code highlighter's answer to a fence the catch-up drew new, a commit of its own after it.
+ * - `clockTick`: the working turn's clock, which ticks at each whole second on a shown transcript.
+ * Nothing else commits in that second.
  */
-// The transcript's 3 (perf-under-load M7, review round 1, board 951): its one catch-up draw; that draw's code fence
-// highlighted, which the markdown renderer does in a second commit (as it does in a third of case A's frames); and the
-// working turn's clock, which ticks once a second on any shown transcript and so lands once in any second's window.
-export const RETURN_ALLOWANCE: Record<Surface, number> = { sidebar: 1, tabs: 2, transcript: 3, composer: 1, channel: 1, cards: 1, panel: 1 };
+export const RETURN_BUDGET = {
+  catchUp: { sidebar: 1, tabs: 2, transcript: 1, composer: 1, channel: 1, cards: 1, panel: 1 } as Record<Surface, number>,
+  exactCatchUp: ['transcript', 'composer'] as readonly Surface[],
+  measure: { transcript: 1, composer: 1 } as Partial<Record<Surface, number>>,
+  highlight: { transcript: 1 } as Partial<Record<Surface, number>>,
+  clockTick: { transcript: 1 } as Partial<Record<Surface, number>>,
+};

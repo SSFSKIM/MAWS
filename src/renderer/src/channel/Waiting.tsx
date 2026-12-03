@@ -28,14 +28,17 @@ import { selectSheetHeld, useSheets } from '../stores/sheet';
 import { SheetInPlace } from '../tools/sheet/SheetInPlace';
 import { CHANNEL } from './copy';
 import { heldSheets, waitingFor } from './project';
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export function Waiting({ project }: { project: string }) {
-  const bySession = useAttention((s) => s.bySession);
-  const greyed = useAttention((s) => s.greyed);
-  const records = useSessions((s) => selectListRecords(s).records); // perf-under-load M7 (board 951): the row a record files under, which no append moves
-  const projects = useSessions((s) => s.projects);
-  const listed = useSessions((s) => s.listed);
-  const index = useSessions((s) => selectOrgIndex(s, ipc.localMachine));
+  const bySession = useWhileShown(attentionStore, (s) => s.bySession);
+  const greyed = useWhileShown(attentionStore, (s) => s.greyed);
+  const records = useWhileShown(sessionsStore, (s) => selectListRecords(s).records); // perf-under-load M7 (board 951): the row a record files under, which no append moves
+  const projects = useWhileShown(sessionsStore, (s) => s.projects);
+  const listed = useWhileShown(sessionsStore, (s) => s.listed);
+  const index = useWhileShown(sessionsStore, (s) => selectOrgIndex(s, ipc.localMachine));
   const summaries = useSheets((s) => s.summaries);
   const memories = useSheets((s) => s.memories);
   const items = waitingFor({ project, index, projects, records, listed, bySession, greyed });
@@ -104,7 +107,7 @@ function SheetCard({ appSessionId, items }: { appSessionId: AppSessionId; items:
 }
 
 function useSessionTitle(appSessionId: AppSessionId): string {
-  return useSessions((s) => {
+  return useWhileShown(sessionsStore, (s) => {
     const record = s.records.get(appSessionId);
     if (record !== undefined) return displayTitle(record);
     const listing = s.listed.get(appSessionId);

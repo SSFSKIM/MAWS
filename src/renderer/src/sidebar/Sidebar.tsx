@@ -57,10 +57,13 @@ import { HubNotice } from './HubNotice'; // P5 O7 M2
 import { hiddenNodeId, moreNodeId, projectNodeId, sessionNodeId, treeCommand, TreeContext, type TreeNode } from './tree';
 import { SEARCH_IN_CONVERSATIONS } from './copy';
 import { TasksRow } from '../task-board-app/TasksRow'; // the Task Board's B3 M2
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export function Sidebar() {
-  const sessionsLoaded = useSessions((s) => s.loaded);
-  const attentionLoaded = useAttention((s) => s.loaded);
+  const sessionsLoaded = useWhileShown(sessionsStore, (s) => s.loaded);
+  const attentionLoaded = useWhileShown(attentionStore, (s) => s.loaded);
   const loaded = sessionsLoaded && attentionLoaded;
   return (
     <div className="flex min-h-0 flex-1 flex-col text-fg" aria-busy={!loaded}>
@@ -93,11 +96,11 @@ function SidebarBody() {
   const searchChord = useChordHint('palette.open');
   // perf-under-load M7 (board 951): the list reads the records and digests as it ranks them, so a session's stream (its
   // transcript's appends, its digest's live words) changes no list; each row reads its own record and digest
-  const { records, version: recordsVersion } = useSessions(selectListRecords);
-  const digests = useSessions(selectListDigests);
-  const listedSessions = useSessions((s) => s.listed); // P5 O8 M2
-  const turnsSeen = useSessions((s) => s.turnsSeen); // P5 O7 M10
-  const reconnecting = useSessions((s) => s.reconnecting); // UX wave U7, ticket 407: a read of this Mac's sessions is refused
+  const { records, version: recordsVersion } = useWhileShown(sessionsStore, selectListRecords);
+  const digests = useWhileShown(sessionsStore, selectListDigests);
+  const listedSessions = useWhileShown(sessionsStore, (s) => s.listed); // P5 O8 M2
+  const turnsSeen = useWhileShown(sessionsStore, (s) => s.turnsSeen); // P5 O7 M10
+  const reconnecting = useWhileShown(sessionsStore, (s) => s.reconnecting); // UX wave U7, ticket 407: a read of this Mac's sessions is refused
   const seen = useMemo(() => seenActivity(listedSessions, turnsSeen), [listedSessions, turnsSeen]); // P5 O7 M10: a remote record's activity
   // P5 O7 M10's follow-up: the clock an unread session's 24 h freshness is judged at, rounded to RANK_CLOCK_MS, so a row
   // past its window moves within that much of crossing it (or at the next store change), with no timer per row
@@ -111,16 +114,16 @@ function SidebarBody() {
   const hideActs = useHidden((s) => s.acts);
   const spawned = useMemo(() => (unhidden.size === 0 ? spawnedHere : new Set([...spawnedHere, ...unhidden])), [spawnedHere, unhidden]);
   const [projectFilter, setProjectFilter] = useState<ReadonlySet<ProjectKey> | null>(null);
-  const allKnownProjects = useSessions(selectProjectOrder);
-  const hiddenProjects = useSessions(selectHiddenProjects);
-  const rows = useAttention((s) => selectNeedsYou(s, { records, recordsVersion, listed: listedSessions }));
-  const greyedRows = useAttention((s) => selectGreyedNeedsYou(s, { records, recordsVersion, listed: listedSessions })); // P5 O7 M6
+  const allKnownProjects = useWhileShown(sessionsStore, selectProjectOrder);
+  const hiddenProjects = useWhileShown(sessionsStore, selectHiddenProjects);
+  const rows = useWhileShown(attentionStore, (s) => selectNeedsYou(s, { records, recordsVersion, listed: listedSessions }));
+  const greyedRows = useWhileShown(attentionStore, (s) => selectGreyedNeedsYou(s, { records, recordsVersion, listed: listedSessions })); // P5 O7 M6
   // P5 O6 M5: every machine's projects, grouped by org project; a machine's sessions with no checkout under its own row
-  const projects = useSessions((s) => s.projects);
-  const registry = useSessions((s) => s.registry); // the project registry
+  const projects = useWhileShown(sessionsStore, (s) => s.projects);
+  const registry = useWhileShown(sessionsStore, (s) => s.registry); // the project registry
   const machines = useMachines((s) => s.machines);
   const local = ipc.localMachine;
-  const index = useSessions((s) => selectOrgIndex(s, local));
+  const index = useWhileShown(sessionsStore, (s) => selectOrgIndex(s, local));
   const sidebar = useLayout((s) => s.regions.sidebar);
   // UX wave U7b: under a page no session row is selected (the tab behind it is not on screen).
   const selectedTab = useLayout((s) => {

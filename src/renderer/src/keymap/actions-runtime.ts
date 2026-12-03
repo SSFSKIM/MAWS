@@ -20,12 +20,14 @@ import { surfaceSession } from '../panel/surface-model';
 import { focusPaneElement, paneDomId } from '../main/pane-dom';
 import { useMachines } from '../stores/machines';
 import { selectListRecords, useSessions, type SessionsState } from '../stores/sessions';
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 import { localProjectOfSet, rowOfListed, selectOrgIndex, sessionSetKey, type RowKey } from '../stores/org-projects'; // P5 O6 M5
 import { machineKey } from '@shared/machine/org-key';
 import { newChatElsewhere, registrySpawnTarget } from '../sidebar/registry-new-chat'; // U13a: New chat's place elsewhere
 import { ipc } from '../ipc/client';
 import { create } from 'zustand';
 import { createHandlerRegistry } from './registry';
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export type ActionHandler = (arg: number | null) => void | Promise<void>;
 
@@ -420,11 +422,11 @@ export function currentRow(): RowKey | null {
 export function useCurrentRow(): RowKey | null {
   const session = useLayout(surfaceSession);
   const loaded = useMachines((s) => s.loaded);
-  const projects = useSessions((s) => s.projects);
-  const registry = useSessions((s) => s.registry);
-  const records = useSessions((s) => selectListRecords(s).records); // perf-under-load M7: a record's row, which no append moves
-  const listed = useSessions((s) => s.listed);
-  const unstarted = useSessions((s) => s.unstarted);
+  const projects = useWhileShown(sessionsStore, (s) => s.projects);
+  const registry = useWhileShown(sessionsStore, (s) => s.registry);
+  const records = useWhileShown(sessionsStore, (s) => selectListRecords(s).records); // perf-under-load M7: a record's row, which no append moves
+  const listed = useWhileShown(sessionsStore, (s) => s.listed);
+  const unstarted = useWhileShown(sessionsStore, (s) => s.unstarted);
   const revision = useTitleRevision((s) => s.n);
   return session === null ? null : rowOrNone(rowOf(session, { projects, registry, records, listed, unstarted }, loaded, revision));
 }
@@ -432,11 +434,11 @@ export function useCurrentRow(): RowKey | null {
 /** `sessionRow` of each session, as a hook (U13a: the place each session tab names, `main/tab-place.ts`). */
 export function useSessionRows(appSessionIds: readonly AppSessionId[]): (RowKey | null | undefined)[] {
   const loaded = useMachines((s) => s.loaded);
-  const projects = useSessions((s) => s.projects);
-  const registry = useSessions((s) => s.registry);
-  const records = useSessions((s) => selectListRecords(s).records); // perf-under-load M7: a record's row, which no append moves
-  const listed = useSessions((s) => s.listed);
-  const unstarted = useSessions((s) => s.unstarted);
+  const projects = useWhileShown(sessionsStore, (s) => s.projects);
+  const registry = useWhileShown(sessionsStore, (s) => s.registry);
+  const records = useWhileShown(sessionsStore, (s) => selectListRecords(s).records); // perf-under-load M7: a record's row, which no append moves
+  const listed = useWhileShown(sessionsStore, (s) => s.listed);
+  const unstarted = useWhileShown(sessionsStore, (s) => s.unstarted);
   const revision = useTitleRevision((s) => s.n);
   return appSessionIds.map((id) => rowOf(id, { projects, registry, records, listed, unstarted }, loaded, revision));
 }

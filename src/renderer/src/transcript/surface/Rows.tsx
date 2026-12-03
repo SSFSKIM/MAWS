@@ -113,7 +113,7 @@ function useAssistantInput(row: Extract<Row, { kind: 'assistant_text' }>) {
 // the fold; tool/group sites still wait for expansion. Shared registry addresses mean one ask per text block.
 export function FoldedAssistantProbes({ row }: { row: Extract<Row, { kind: 'divider' }> }) {
   const { storeKey } = useTranscriptContext();
-  const ownRows = useTranscriptStore((s) => {
+  const ownRows = useWhileShown(transcriptStore, (s) => {
     const state = s.entries[storeKey]?.state;
     return !row.expanded && state && row.turnId !== null ? turnRows(state, row.turnId) : undefined;
   });

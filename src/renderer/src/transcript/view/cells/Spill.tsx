@@ -11,6 +11,8 @@ import { SPILL_READ_BYTES, spillWasTruncated } from '../../source/ipc';
 import { useTranscriptContext, useRowSession } from '../context';
 import { Omitted } from './Truncated';
 import { QuietSpinner } from '../../../ui/spinner';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // Whether the reader loaded the spill, all of it or its head.
 export const isRead = (spill: Spill | null): spill is Spill & { content: string } => (spill?.state === 'loaded' || spill?.state === 'partial') && spill.content !== null;
@@ -25,7 +27,7 @@ const fillsTheRead = (content: string) =>
 export function SpillLoader({ cell, spill }: { cell: Cell; spill: Spill }) {
   const { storeKey, actions } = useTranscriptContext();
   const session = useRowSession();
-  const error = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.spills.get(spill.path)?.error ?? null);
+  const error = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.spills.get(spill.path)?.error ?? null);
   const load = () => {
     const set = useTranscriptStore.getState().setSpill;
     set(storeKey, spill.path, { state: 'loading', error: null });

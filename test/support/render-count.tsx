@@ -9,7 +9,7 @@
 // as main refuses a command no handler takes, and counted in `unanswered`, which the gate holds empty.
 import { Profiler, type ComponentType, type ReactNode } from 'react';
 import type { SessionEvent } from '../../src/shared/graph/events';
-import type { AppSessionId, ProjectId, SessionId } from '../../src/shared/graph/ids';
+import type { ApiMessageId, AppSessionId, MessageUuid, ProjectId, SessionId, ToolUseId } from '../../src/shared/graph/ids';
 import type { SessionRecord } from '../../src/shared/graph/session';
 import type { PreloadBridge } from '../../src/shared/ipc/schema';
 import type { ChannelAnswer } from '../../src/shared/ipc/schema/org';
@@ -38,7 +38,10 @@ export function takeCommits(): Record<Surface, number> {
  * `Component`, with the same props, so it adds no render of its own.
  */
 export function profiled<P extends object>(surface: Surface, Component: ComponentType<P>): ComponentType<P> {
-  const count = () => void committed.set(surface, (committed.get(surface) ?? 0) + 1);
+  const count = () => {
+    committed.set(surface, (committed.get(surface) ?? 0) + 1);
+    thisCommit.set(surface, (thisCommit.get(surface) ?? 0) + 1);
+  };
   function Profiled(props: P): ReactNode {
     return (
       <Profiler id={surface} onRender={count}>
@@ -48,6 +51,21 @@ export function profiled<P extends object>(surface: Surface, Component: Componen
   }
   Profiled.displayName = `Profiled(${Component.displayName ?? Component.name})`;
   return Profiled;
+}
+
+// Review round 2: each commit's surfaces, in order. React calls a commit's `onRender`s inner first, so the root's
+// (`commitEnded`, a `Profiler` around the whole app) closes the commit the surfaces' calls before it belong to.
+let thisCommit = new Map<Surface, number>();
+let commitLog: Partial<Record<Surface, number>>[] = [];
+export function commitEnded(): void {
+  if (thisCommit.size > 0) commitLog.push(Object.fromEntries(thisCommit));
+  thisCommit = new Map();
+}
+/** The commits since the last call, each the surfaces it drew (a surface drawn by two instances counts 2). */
+export function takeCommitLog(): Partial<Record<Surface, number>>[] {
+  const taken = commitLog;
+  commitLog = [];
+  return taken;
 }
 
 const rendered = new Map<string, number>();
@@ -139,6 +157,49 @@ export function streamedText(id: string): string {
     .join('');
 }
 
+// Review round 2: a shape change of a streaming session's transcript and queue, the `n`th: a text block of another message
+// completed, a Read call with its result, and a queued message. Ids are the case's own; time and seq come from the frame.
+function structuralEvents(id: string, n: number) {
+  const base = { sessionId: sessionOf(id), agentId: null, parentToolUseId: null };
+  const textApi = `msg_shape_${n}` as ApiMessageId;
+  const toolApi = `msg_shape_tool_${n}` as ApiMessageId;
+  const toolUseId = `toolu_shape_${n}` as ToolUseId;
+  const text = `Finished part ${n} while away.`;
+  const event = (k: string, body: Record<string, unknown>) => ({ ...base, id: `shape-${id}-${n}-${k}`, ...body }) as unknown as SessionEvent;
+  const complete = (api: ApiMessageId, block: Record<string, unknown>) =>
+    event(`${api}-complete`, { kind: 'assistant.block.complete', messageUuid: `${api}-u0` as MessageUuid, apiMessageId: api, blockIndex: 0, model: 'claude-opus-5-5', supersedes: [], aborted: false, userMessageUuids: [], block });
+  const input = { file_path: `src/shape-${n}.ts` };
+  const queued = `Queued while away ${n}.`;
+  return {
+    text,
+    queued,
+    textRow: `text:${textApi}`,
+    toolRow: toolUseId,
+    completed: [complete(textApi, { type: 'text', text })],
+    tool: [
+      complete(toolApi, { type: 'tool_use', id: toolUseId, name: 'Read', input }),
+      event('use', { kind: 'tool.use', toolUseId, toolName: 'Read', input, apiMessageId: toolApi, messageUuid: `${toolApi}-u0` as MessageUuid }),
+      event('result', { kind: 'tool.result', toolUseId, content: '1\tconst shape = true;', isError: false, structured: null, spillPath: null, denial: null, safeguard: 'not_evaluated', messageUuid: `${toolUseId}-result` as MessageUuid }),
+    ],
+    queue: {
+      appSessionId: id, paused: false, pauseReason: null, steers: [], withdrawn: [],
+      entries: [{ queueId: `queue-shape-${n}`, appSessionId: id, content: queued, createdAt: T0, state: 'queued', messageUuid: null, submittedAt: null, uncertain: false, steer: false }],
+    },
+  };
+}
+
+/**
+ * Review round 2: a filler session moved up past A and B (still below C, whose appends keep it first), which changes the
+ * sidebar's order. Each call moves it a second further, so a second hidden case still changes something.
+ */
+let reordered = 0;
+export const REORDERED = FILLER[0];
+export function nextReorder(): { record: SessionRecord; cause: 'facts'; revision: number } {
+  reordered += 1;
+  const moved = new Date(Date.parse(at(25)) + reordered * 1_000).toISOString();
+  return { record: { ...recordOf(FILLER[0], 0), updatedAt: moved }, cause: 'facts', revision: 10_000 + reordered };
+}
+
 /** C's record moved as an append moves it (`session.changed`, cause `facts`): its `updatedAt` a second later each time. */
 let appended = 0;
 export function nextAppend(): { record: SessionRecord; cause: 'facts'; revision: number } {
@@ -184,9 +245,13 @@ export interface SceneMain {
    * the status's `lastEventSeq` moves to the batch's last event every frame, and every tenth frame the digest is
    * published again with its revision raised and its content unchanged. With `missed` (perf-under-load M7, review round
    * 1), what a hidden window misses that it would draw: each frame also carries C's append (`nextAppend`), and each
-   * tenth digest a changed `activity`.
+   * tenth digest a changed `activity`, and frame 50 moves a filler session up past A (`nextReorder`). With `structural` (review round 2), what changes the transcript's and the
+   * composer's shape: a text block of another message completes (frame 30), a tool call adds its row (frame 60), and the
+   * session's queue takes an entry (frame 80); `lastStructural` names what they drew.
    */
-  frames(id: string, count: number, opts: { shell: boolean; missed?: boolean }): Sent[][];
+  frames(id: string, count: number, opts: { shell: boolean; missed?: boolean; structural?: boolean }): Sent[][];
+  /** The rows and the queued text the last `structural` frames added, as the page draws them. */
+  lastStructural(): { textRow: string; toolRow: string; text: string; queued: string } | null;
   /** The commands the page asked that main does not answer here, with how often. */
   unanswered: Map<string, number>;
 }
@@ -300,17 +365,30 @@ export function sceneMain(root: string): SceneMain {
     pathForFile: () => '',
   } as unknown as PreloadBridge;
   const revisions = new Map<string, number>(); // each digest's, after the snapshot's 1
-  const frames: SceneMain['frames'] = (id, count, { shell, missed = false }) =>
-    nextBatches(id, count).map((batch, i) => {
-      const frame: Sent[] = [{ name: 'session.eventBatch', payload: batch }];
+  let structural: ReturnType<SceneMain['lastStructural']> = null;
+  let structuralN = 0;
+  const frames: SceneMain['frames'] = (id, count, { shell, missed = false, structural: shaped = false }) => {
+    const n = shaped ? ++structuralN : 0;
+    const marks = shaped ? structuralEvents(id, n) : null;
+    if (marks) structural = { textRow: marks.textRow, toolRow: marks.toolRow, text: marks.text, queued: marks.queued };
+    return nextBatches(id, count).map((batch, i) => {
+      // the shape's events ride the frame's batch, before its delta, under the delta's time and seq (main's journal
+      // reads no later seq than the frames sent, and the batch's last event stays the delta)
+      const delta = batch.events[0];
+      const extra = marks === null ? [] : i === 29 ? marks.completed : i === 59 ? marks.tool : [];
+      const events = [...extra.map((event) => ({ ...event, at: delta.at, seq: delta.seq })), delta];
+      const frame: Sent[] = [{ name: 'session.eventBatch', payload: { ...batch, events } }];
+      if (marks !== null && i === 79) frame.push({ name: 'session.queue', payload: marks.queue });
       if (!shell) return frame;
       const status = { ...engine.status(id as AppSessionId), lastEventSeq: batch.events.at(-1)!.seq };
       frame.push({ name: 'session.status', payload: { appSessionId: id, status } });
       const revision = () => revisions.set(id, (revisions.get(id) ?? 1) + 1).get(id)!;
       if (i % 10 === 9) frame.push({ name: 'session.digest', payload: digest(id, { phase: 'working', revision: revision(), ...(missed && { activity: `Writing part ${i + 1}` }) }) });
       if (missed) frame.push({ name: 'session.changed', payload: nextAppend() });
+      if (missed && i === 49) frame.push({ name: 'session.changed', payload: nextReorder() });
       return frame;
     });
+  };
   const send = (name: string, payload: unknown): number => {
     // main journals a batch as it publishes it
     if (name === 'session.eventBatch') {
@@ -321,5 +399,5 @@ export function sceneMain(root: string): SceneMain {
     for (const listener of heard) listener(payload);
     return heard.length;
   };
-  return { bridge, unanswered, send, frames };
+  return { bridge, unanswered, send, frames, lastStructural: () => structural };
 }

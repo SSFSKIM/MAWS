@@ -105,20 +105,14 @@ export interface ReadableStore<S> {
 export const readable = <S,>(store: ReadableStore<S>): ReadableStore<S> => ({ getState: () => store.getState(), subscribe: (listener) => store.subscribe(listener) });
 
 /**
- * `select` over `store`, read while what calls it is shown. Hidden, it holds the last value it showed and hears no
- * write, so nothing draws; shown again, it reads the store once. `select` must give an equal (`Object.is`) value for an
- * unchanged state, as a zustand selector does.
+ * `select` over `store`, followed while what calls it is shown. Hidden, it hears no write, so a write draws nothing; a
+ * render something else starts reads the store as it is, and shown again, it reads it once. `select` must give an equal
+ * (`Object.is`) value for an unchanged state, as a zustand selector does.
  */
 export function useWhileShown<S, T>(store: ReadableStore<S>, select: (state: S) => T): T {
   const shown = useShown();
-  const held = useRef<{ value: T } | null>(null);
   const subscribe = useCallback((listener: () => void) => (shown ? store.subscribe(listener) : () => {}), [store, shown]);
-  const snapshot = () => {
-    if (!shown && held.current !== null) return held.current.value;
-    const value = select(store.getState());
-    if (held.current === null || !Object.is(held.current.value, value)) held.current = { value };
-    return held.current.value;
-  };
+  const snapshot = () => select(store.getState());
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 

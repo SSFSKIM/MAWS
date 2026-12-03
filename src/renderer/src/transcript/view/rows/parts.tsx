@@ -5,6 +5,8 @@ import { ticks, useTranscriptStore, workingDurationMs } from '../../../stores/tr
 import { NamedGlyph } from '../../../ui/glyph';
 import { FOLD } from '../../model/copy';
 import { CopyIcon } from './icons';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // The disclosure chevron; rotates when its button's aria-expanded is true (transcript.css).
 export function Chevron() {
@@ -92,7 +94,7 @@ export function TickingStatus({ line, elapsed, ...rest }: { line: (elapsed: stri
 // the wall clock (the divider's rule). P5 O7 M10: a `wall` start is this window's own time (lane A's streamed block,
 // drawn while its bridge streams it), so it ticks from it directly, whatever the store's events and liveness say.
 export function useWorkingMs(storeKey: string, startedAt: string, clock: 'events' | 'wall' = 'events'): number {
-  const frozen = useTranscriptStore((state) => (clock === 'wall' || ticks(state, storeKey) ? null : workingDurationMs(state.entries[storeKey], startedAt, 0, false)));
+  const frozen = useWhileShown(transcriptStore, (state) => (clock === 'wall' || ticks(state, storeKey) ? null : workingDurationMs(state.entries[storeKey], startedAt, 0, false)));
   const now = useTicker(frozen === null);
   if (frozen !== null) return frozen;
   return clock === 'wall' ? Math.max(0, now - Date.parse(startedAt)) : workingDurationMs(useTranscriptStore.getState().entries[storeKey], startedAt, now);

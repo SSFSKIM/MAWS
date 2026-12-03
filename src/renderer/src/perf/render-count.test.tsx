@@ -15,14 +15,15 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { act, cleanup, render } from '@testing-library/react';
+import { Profiler } from 'react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
 import { collectCounts } from '@shared/perf/counters';
 import { at } from '../../../../test/support/machine';
-import { BATCHES, CLIENT_READINGS, RENDER_BUDGET, RENDER_CASES, RETURN_ALLOWANCE, RETURN_CASES, SURFACES, type Ceiling, type Reading, type RenderCase, type Surface } from '../../../../test/support/render-budget';
-import { CHANNEL_PROJECT, nextAppend, nextBatches, PROJECT, sceneMain, SESSIONS, streamedText, takeCommits, takeRenders, type SceneMain, type Sent } from '../../../../test/support/render-count';
+import { BATCHES, CLIENT_READINGS, RENDER_BUDGET, RENDER_CASES, RETURN_BUDGET, RETURN_CASES, SURFACES, type Ceiling, type Reading, type RenderCase, type Surface } from '../../../../test/support/render-budget';
+import { CHANNEL_PROJECT, REORDERED, nextAppend, nextBatches, PROJECT, sceneMain, SESSIONS, streamedText, commitEnded, takeCommitLog, takeCommits, takeRenders, type SceneMain, type Sent } from '../../../../test/support/render-count';
 import { panelHost } from '../panel/host';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
@@ -134,11 +135,49 @@ type Readings = Partial<Record<Reading, number>>;
 interface CaseRun {
   readings: Readings;
   rows: Record<string, number>; // each sidebar row's renders over the window (`counted`)
-  returned: Partial<Record<Surface, number>> | null; // the commits of the return from covered or hidden
+  returned: ReturnPhases | null; // the commits of the return from covered or hidden, by phase
   caughtUp: string[]; // what the return left behind, for covered or hidden
   invalid: string[];
 }
 const TAIL_MS = 1_000; // what the last frames set off, drained while the case's state holds
+
+// Review round 2 (board 951): the return from covered or hidden, read in phases so each commit has one cause.
+// `shown`: the commit that undoes the case's state, which must draw the latest state (the catch-up). `answers`: what
+// resolves with the clock still (the code highlighter's answer to the catch-up's new fence). `settle`: the clock run to
+// just before the next whole second. `tick`: across that second (the turn clock's one tick). `rest`: to the end of the
+// second after the return.
+type Commits = Partial<Record<Surface, number>>;
+interface ReturnPhases { catchUp: Commits; measure: Commits; answers: Commits; settle: Commits; tick: Commits; rest: Commits }
+async function advance(ms: number): Promise<void> {
+  for (let left = ms; left > 0; left -= FRAME_MS)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(Math.min(FRAME_MS, left));
+      await realTurn();
+    });
+}
+async function returnPhases(undo: () => void, current: () => string[]): Promise<{ phases: ReturnPhases; stale: string[] }> {
+  takeCommits();
+  takeCommitLog();
+  act(undo);
+  takeCommits();
+  // the first commit of the return is the catch-up; any after it in the same task are layout's (a list measuring the
+  // rows the catch-up drew, an anchored menu measuring its anchor)
+  const [catchUp = {}, ...measured] = takeCommitLog();
+  const measure: Commits = {};
+  for (const commit of measured) for (const [surface, n] of Object.entries(commit)) measure[surface as Surface] = (measure[surface as Surface] ?? 0) + n!;
+  const stale = current(); // read once the return's task is done, nothing run since
+  await act(async () => {
+    for (let i = 0; i < 5; i += 1) await realTurn();
+  });
+  const answers = takeCommits();
+  const toSecond = 1_000 - (Date.now() % 1_000);
+  await advance(toSecond - 2);
+  const settle = takeCommits();
+  await advance(4);
+  const tick = takeCommits();
+  await advance(TAIL_MS - toSecond - 2);
+  return { phases: { catchUp, measure, answers, settle, tick, rest: takeCommits() }, stale };
+}
 
 const A_KEY = () => ipcSource(at(SESSIONS.a) as AppSessionId).key!;
 const alnum = (text: string) => text.replace(/[^A-Za-z0-9]/g, '');
@@ -165,7 +204,7 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
   invalid.push(...unmounted(passOf).map((surface) => `${surface} not mounted at the window's start`));
   const frames: Sent[][] =
     name === 'C' ? Array.from({ length: BATCHES }, () => [{ name: 'session.changed', payload: nextAppend() }])
-    : main.frames(name === 'B' ? SESSIONS.b : SESSIONS.a, BATCHES, { shell: name !== 'B', missed: name === 'A, hidden' }); // B stays deltas alone, M3's case
+    : main.frames(name === 'B' ? SESSIONS.b : SESSIONS.a, BATCHES, { shell: name !== 'B', missed: name === 'A, hidden', structural: name === 'A, covered' || name === 'A, hidden' }); // B stays deltas alone, M3's case
   // the last append a frame carries: C's case's own, and the hidden case's (it carries one a frame beside A's stream)
   const appendOf = (frame: Sent[]) => (frame.find((sent) => sent.name === 'session.changed')?.payload as { record: { updatedAt: string } } | undefined)?.record.updatedAt ?? null;
   const last = appendOf(frames.at(-1)!);
@@ -206,18 +245,30 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
   if (name === 'B' && heard !== BATCHES) invalid.push(`B's batches reached the page ${heard} times, not ${BATCHES}`);
   if (last !== null && useSessions.getState().records.get(at(SESSIONS.c) as AppSessionId)?.updatedAt !== last) invalid.push(`C's last append (${last}) is not its record's`);
   if (name === 'A, hidden' && useSessions.getState().digests.get(at(SESSIONS.a) as AppSessionId)?.activity !== `Writing part ${BATCHES}`) invalid.push("A's last digest change is not its digest's");
+  const reorderedAt = Date.parse(useSessions.getState().records.get(at(REORDERED) as AppSessionId)?.updatedAt ?? '');
+  const aAt = Date.parse(useSessions.getState().records.get(at(SESSIONS.a) as AppSessionId)?.updatedAt ?? '');
+  if (name === 'A, hidden' && !(reorderedAt > aAt)) invalid.push(`the reordered session (${reorderedAt}) did not move past A (${aAt})`);
   if (name !== 'B' && name !== 'C' && heard !== BATCHES) invalid.push(`A's batches reached the page ${heard} times, not ${BATCHES}`);
   if (name !== 'B' && name !== 'C' && storeAt() !== lastAt) invalid.push(`A's store holds events to ${storeAt()}, not its last delta's ${lastAt}`);
   if (name === 'A' && !paneShows()) invalid.push("A's pane does not draw the end of its answer");
   let returned: CaseRun['returned'] = null;
-  if (name === 'A, covered') act(() => useLayout.getState().closeDestination());
-  if (name === 'A, hidden') act(() => setHidden(false));
   const caughtUp: string[] = [];
   if (name === 'A, covered' || name === 'A, hidden') {
-    await pass(TAIL_MS);
-    returned = takeCommits();
-    if (storeAt() !== lastAt) caughtUp.push(`A's store holds events to ${storeAt()}, not its last delta's ${lastAt}`);
-    if (!paneShows()) caughtUp.push("A's pane does not draw the end of its answer");
+    const undo = name === 'A, covered' ? () => useLayout.getState().closeDestination() : () => setHidden(false);
+    const back = await returnPhases(undo, () => {
+      const stale: string[] = [];
+      if (storeAt() !== lastAt) stale.push(`A's store holds events to ${storeAt()}, not its last delta's ${lastAt}`);
+      if (!paneShows()) stale.push("A's pane does not draw the end of its answer");
+      const shape = main.lastStructural()!;
+      const pane = document.querySelector('[data-region="main"] [data-transcript-scroller]')?.textContent ?? '';
+      if (!pane.includes(shape.text)) stale.push("A's pane does not draw the block that completed while away");
+      if (document.querySelector(`[data-region="main"] [data-row-id*="${shape.toolRow}"]`) === null) stale.push("A's pane does not draw the tool row added while away");
+      const composer = document.querySelector(`[data-region="main"] [data-composer="${at(SESSIONS.a)}"]`)?.textContent ?? '';
+      if (!composer.includes(shape.queued)) stale.push("A's composer does not draw the message queued while away");
+      return stale;
+    });
+    returned = back.phases;
+    caughtUp.push(...back.stale);
   }
   await pass(1_000);
   return { readings: { ...commits, ...client }, rows, returned, caughtUp, invalid };
@@ -267,7 +318,7 @@ beforeAll(async () => {
   main = sceneMain(ROOT);
   window.maws = main.bridge;
   const { App } = await import('../App');
-  await act(async () => void render(<App />));
+  await act(async () => void render(<Profiler id="app" onRender={commitEnded}><App /></Profiler>));
   await pass(200);
   act(() => useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [sessionTab(SESSIONS.a), sessionTab(SESSIONS.b)], activeTabId: sessionTab(SESSIONS.a).id }, { tabs: [channelTab], activeTabId: channelTab.id }] } }));
   act(() => revealProject(at(PROJECT)));
@@ -285,7 +336,7 @@ beforeAll(async () => {
   for (const name of RENDER_CASES) {
     const run = await runCase(main, name, 'panel');
     delete run.readings.cards;
-    if (run.returned) delete run.returned.cards;
+    if (run.returned) for (const commits of Object.values(run.returned)) delete commits.cards;
     runs.set(name, run);
   }
   await act(async () => void (await panelHost.closeTab(files)));
@@ -297,7 +348,7 @@ beforeAll(async () => {
     runs.set(name, {
       readings: { ...first.readings, cards: run.readings.cards },
       rows: first.rows,
-      returned: first.returned && { ...first.returned, cards: run.returned!.cards },
+      returned: first.returned && (Object.fromEntries(Object.entries(first.returned).map(([phase, commits]) => [phase, { ...commits, cards: run.returned![phase as keyof ReturnPhases].cards }])) as unknown as ReturnPhases),
       caughtUp: [...first.caughtUp, ...run.caughtUp.map((why) => `(cards pass) ${why}`)],
       invalid: [...first.invalid, ...run.invalid.map((why) => `(cards pass) ${why}`)],
     });
@@ -331,7 +382,7 @@ describe('the render budget (perf-under-load M2)', () => {
   it('names every surface in every case, and the client readings where Interfaces §D asks for them', () => {
     for (const name of RENDER_CASES) expect(Object.keys(RENDER_BUDGET[name]).filter((reading) => SURFACES.includes(reading as Surface)).sort(), name).toEqual([...SURFACES].sort());
     expect(Object.keys(RENDER_BUDGET.B).filter((reading) => !SURFACES.includes(reading as Surface)).sort()).toEqual([...CLIENT_READINGS].sort());
-    expect(Object.keys(RETURN_ALLOWANCE).sort()).toEqual([...SURFACES].sort());
+    expect(Object.keys(RETURN_BUDGET.catchUp).sort()).toEqual([...SURFACES].sort());
   });
 
   // A reading the case did not produce fails as surely as one over its ceiling; an exact one, as surely as one off its count.
@@ -355,15 +406,25 @@ describe('the render budget (perf-under-load M2)', () => {
   it('case C: each append renders its own session’s row once, and no project row, list row or sibling row', () => {
     expect(runs.get('C')!.rows).toEqual({ [`session row ${at(SESSIONS.c)}`]: BATCHES });
   });
-  it('case A, hidden: no sidebar row renders, though C appends and A’s digest changes every tenth frame', () => {
+  it('case A, hidden: no sidebar row renders, though C appends, A’s digest changes and a session moves up the order', () => {
     expect(runs.get('A, hidden')!.rows).toEqual({});
   });
 
   for (const name of RETURN_CASES)
-    it(`return from ${name}: A caught up, and each surface drew its latest state at most once`, () => {
+    it(`return from ${name}: one catch-up commit draws A current; then only layout's measure, the highlighter's answer and one clock tick`, () => {
       const run = runs.get(name)!;
-      expect(run.caughtUp, 'A did not catch up on return').toEqual([]);
-      const returned = run.returned!;
-      expect(SURFACES.flatMap((surface) => ((returned[surface] ?? 0) > RETURN_ALLOWANCE[surface] ? [`${surface}: ${returned[surface]} commits, more than ${RETURN_ALLOWANCE[surface]} on return`] : []))).toEqual([]);
+      expect(run.caughtUp, 'A is not current at the first commit after the return').toEqual([]);
+      const { catchUp, measure, answers, settle, tick, rest } = run.returned!;
+      const over = (phase: Commits, bound: Partial<Record<Surface, number>>, label: string) =>
+        SURFACES.flatMap((surface) => ((phase[surface] ?? 0) > (bound[surface] ?? 0) ? [`${label}: ${surface} ${phase[surface]}, more than ${bound[surface] ?? 0}`] : []));
+      expect([
+        ...over(catchUp, RETURN_BUDGET.catchUp, 'catch-up'),
+        ...RETURN_BUDGET.exactCatchUp.flatMap((surface) => ((catchUp[surface] ?? 0) !== 1 ? [`catch-up: ${surface} ${catchUp[surface] ?? 0}, not exactly 1`] : [])),
+        ...over(measure, RETURN_BUDGET.measure, 'layout'),
+        ...over(answers, RETURN_BUDGET.highlight, 'highlighter'),
+        ...over(settle, {}, 'before the second'),
+        ...over(tick, RETURN_BUDGET.clockTick, 'clock tick'),
+        ...over(rest, {}, 'after the tick'),
+      ]).toEqual([]);
     });
 });

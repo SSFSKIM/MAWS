@@ -35,6 +35,8 @@ import { tailOf, type OpenHeld } from './state';
 import { ToHumanEntry } from './ToHumanEntry';
 import { useChannel } from './use-channel';
 import { Waiting } from './Waiting';
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 const ACTION = 'rounded-sm border border-border-strong px-2.5 py-1 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint';
 /** How near the bottom (px) still counts as reading the newest, so a new entry keeps the stream at its foot. */
@@ -44,8 +46,8 @@ export function ChannelView({ project }: { project: string }) {
   const channel = useChannel(project);
   const me = useHubAccess((s) => s.member);
   const access = useHubAccess((s) => s.access);
-  const records = useSessions((s) => selectListRecords(s).records); // perf-under-load M7: the names, as the sidebar's list reads them
-  const listed = useSessions((s) => s.listed);
+  const records = useWhileShown(sessionsStore, (s) => selectListRecords(s).records); // perf-under-load M7: the names, as the sidebar's list reads them
+  const listed = useWhileShown(sessionsStore, (s) => s.listed);
   const { held } = channel;
   const entries: StreamEntry[] =
     held.phase === 'open'

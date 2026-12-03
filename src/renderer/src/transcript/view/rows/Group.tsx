@@ -22,6 +22,9 @@ import { useFoldOnClick } from '../fold-on-click';
 import { BrowserActivityRow } from './BrowserActivity';
 import { Chevron, CodeText, LineCounts } from './parts';
 import { ThoughtLine } from './Thinking';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 type GroupRowData = Extract<Row, { kind: 'group' }>;
 type DrawCell = (cell: Cell) => ReactNode;
@@ -36,11 +39,11 @@ export function GroupRow({ row, renderCell, followCell }: { row: GroupRowData; r
   // decision 16: the waiting calls of the row's own session (a subagent's transcript reads its parent's list, which
   // keys the subagent's requests by its calls); a transcript with no session reads none
   const session = useRowSession();
-  const waiting = useAttention((state) => (session === null ? NO_CALLS : selectWaitingByCall(state, session)));
+  const waiting = useWhileShown(attentionStore, (state) => (session === null ? NO_CALLS : selectWaitingByCall(state, session)));
   // decision 21: only an open turn of a session's own transcript is held by a permission that names none of its calls.
   // Read as one boolean, so a batch of the open turn re-renders no run, and the turn's calls are read only while
   // something waits.
-  const held = useTranscriptStore((state) => {
+  const held = useWhileShown(transcriptStore, (state) => {
     if (variant !== 'session' || row.turnId === null || waiting.size === 0) return false;
     const turn = state.entries[storeKey]?.state.turns.get(row.turnId);
     return turn?.state === 'open' && heldByPermission(waiting, callsOfTurn(turn));
