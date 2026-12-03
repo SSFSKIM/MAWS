@@ -40,13 +40,16 @@ export async function storeCall(deps: HubDeps, target: HubTarget, path: string, 
   }
 }
 
-/** A file's upload: what the hub answered, or `size` when the file on disk is not `size` bytes long (nothing is sent). */
-export async function putFile(deps: HubDeps, target: HubTarget, file: { sha256: Hex64; size: number; path: string }, stallMs: number): Promise<CallResult | { ok: false; size: number }> {
+/**
+ * A file's upload: what the hub answered; `local` when the file could not be opened here (gone since the kind named it,
+ * say), or `size` when it is not `size` bytes long. Neither sends anything: each is this machine's, not the call's.
+ */
+export async function putFile(deps: HubDeps, target: HubTarget, file: { sha256: Hex64; size: number; path: string }, stallMs: number): Promise<CallResult | { ok: false; local: string } | { ok: false; size: number }> {
   let blob: Blob;
   try {
     blob = await openAsBlob(file.path);
   } catch (error) {
-    return { ok: false, failed: `the file could not be opened: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}` };
+    return { ok: false, local: (error as NodeJS.ErrnoException).code ?? 'not opened' };
   }
   if (blob.size !== file.size) return { ok: false, size: blob.size };
   const controller = new AbortController();

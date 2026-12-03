@@ -123,7 +123,8 @@ export class EndpointOrg implements OrgView {
     let view = first.view as OrgStateView;
     // the forward read alone says whether the hub's head was reached: a recovery's probes of older bases say nothing of it
     let shaped = first.shaped;
-    let ended = first.ended && view?.more !== true;
+    let ended = first.ended && view?.more === false;
+    let top = first.top;
     const bases = await this.#bases(list(view?.transitions) as Signed<RootTransition>[]);
     if (bases.length > 0) {
       const share: Budget = { left: Math.ceil(budget.left / 2) };
@@ -135,7 +136,8 @@ export class EndpointOrg implements OrgView {
       const rest = await this.#read(fetchView, budget, pool, first.last);
       view = rest.view ?? view;
       shaped &&= rest.shaped;
-      ended = rest.ended && view?.more !== true;
+      ended = rest.ended && view?.more === false;
+      top = Math.max(top, rest.top);
       if (!rest.ended) this.#log(`endpoint: the org state's chain ran past ${this.#maxPages} pages; the rest waits for the next sync`);
     }
     const head = view?.head;
@@ -148,7 +150,10 @@ export class EndpointOrg implements OrgView {
       // the hub's: it served a head at least as new as the endpoint's when the read began, which the endpoint holds. One
       // older than that is the hub behind the machine, refused as a rollback and not caught up.
       const raced = adopted.refused === 'rollback' && served !== null && served.state.version >= before;
-      const caughtUp = shaped && ended && served !== null && served.state.version >= before && (adopted.refused === undefined || raced) && (await this.#holds(served));
+      // The read finished (its last page said nothing follows) at a head no older than any page of it named: a head
+      // that went back between pages is a hub that forgot what it served, and the state it first named was never read
+      const forward = served !== null && served.state.version >= Math.max(before, top);
+      const caughtUp = shaped && ended && forward && (adopted.refused === undefined || raced) && (await this.#holds(served));
       return { ...adopted, caughtUp };
     });
   }
@@ -169,21 +174,24 @@ export class EndpointOrg implements OrgView {
    * up to the page that reaches version `until`. The last page's view (null when none was read), the version to read on
    * from, and whether the hub had nothing after it.
    */
-  async #read(fetchView: (since: number) => Promise<OrgStateView>, budget: Budget, pool: Pool, since: number, until = Infinity, pages = Infinity): Promise<{ view: OrgStateView | null; last: number; ended: boolean; shaped: boolean }> {
+  async #read(fetchView: (since: number) => Promise<OrgStateView>, budget: Budget, pool: Pool, since: number, until = Infinity, pages = Infinity): Promise<{ view: OrgStateView | null; last: number; ended: boolean; shaped: boolean; top: number }> {
     let cursor = since;
     let view: OrgStateView | null = null;
     let shaped = true;
+    let top = 0;
     for (let page = 0; page < pages && budget.left > 0; page++) {
       view = await fetchView(cursor);
       budget.left--;
       shaped &&= isOrgView(view);
+      const named = view?.head;
+      if (isSignedOrgState(named)) top = Math.max(top, named.state.version);
       const got = list(view?.chain).filter(isSignedOrgState);
       await pool.add(got);
-      if (view?.more !== true || got.length === 0) return { view, last: cursor, ended: true, shaped };
+      if (view?.more !== true || got.length === 0) return { view, last: cursor, ended: true, shaped, top };
       cursor = got[got.length - 1].state.version;
       if (cursor >= until) break;
     }
-    return { view, last: cursor, ended: false, shaped };
+    return { view, last: cursor, ended: false, shaped, top };
   }
 
   /** The `fromVersion`s, newest first, of the transitions in `transitions` that pass `verifyRewind` against the head. */
@@ -406,7 +414,11 @@ type Budget = { left: number };
 
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
-/** A page of the hub's org state in shape: its head a signed state or none, its chain all signed states, its transitions and certificates as they are kept. */
+/**
+ * A page of the hub's chain read `since` a version, in shape: its head a signed state or none, its chain all signed
+ * states and `more` said (the hub's `?since` answer always carries both: apps/desk-hub/src/objects/org-chain.ts' `view`),
+ * its transitions and certificates as they are kept.
+ */
 function isOrgView(value: unknown): value is OrgStateView {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const view = value as Record<string, unknown>;
@@ -415,8 +427,9 @@ function isOrgView(value: unknown): value is OrgStateView {
     Array.isArray(view.transitions) &&
     view.transitions.every((t) => isSigned(t, isRootTransition)) &&
     isCertificates(view.certificates) &&
-    (view.chain === undefined || (Array.isArray(view.chain) && view.chain.every(isSignedOrgState))) &&
-    (view.more === undefined || typeof view.more === 'boolean')
+    Array.isArray(view.chain) &&
+    view.chain.every(isSignedOrgState) &&
+    typeof view.more === 'boolean'
   );
 }
 

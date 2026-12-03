@@ -5,9 +5,14 @@
 // highest link it took a list of, its number, `list-reused`, records against the latest list, a file against what the
 // records held lack, and a PUT's length against its record's), and plays the relay's side of the two frames.
 //
-// Seams: a new connection (`connect`) and the ask the relay sends on it (`ready`, `ask`); wipe the machine's copy;
-// record a press as a member would; hold a call until the test lets it go, fail it, drop it, or take it and lose its
-// answer; read what it holds (records, whole or not; files; each press's fate); move its clock.
+// It keeps H0's rules of what it holds as well: one intake per press key (a second press under a key is refused), a
+// stream's record kept once by its number (whatever id it is sent under), and a page of presses that fits a call in
+// bytes as well as in count.
+//
+// Seams: a new connection (`connect`) and the ask the relay sends on it (`ready`, `ask`); wipe the machine's copy, or
+// lose one record of it; record a press as a member would; hold a call until the test lets it go, fail it, drop it, or
+// take it and lose its answer; read what it holds (records, whole or not; files; each press's fate); move its clock.
+// Where a test needs the hub to break one of H0's rules, the seam says so in its name (`breakIntake`).
 import {
   canonicalize,
   isPressAnswer,
@@ -43,8 +48,8 @@ import {
 import { createHash } from 'node:crypto';
 
 export type StoreCall = keyof typeof STORE_PATHS | 'bytes-put' | 'bytes-get';
-/** What the double does to a call: answer it 503, drop it unanswered (the network), or take it and lose its answer. */
-export type Fault = 'fail' | 'drop' | 'lose';
+/** What the double does to a call: answer it 503, drop it unanswered (the network), take it and lose its answer, or refuse it as H0 names a refusal. */
+export type Fault = 'fail' | 'drop' | 'lose' | { refused: StoreRefused['error'] };
 /** One call as the double saw it, and its status (0: dropped). */
 export type Seen = { call: StoreCall; body: unknown; status: number; answer: unknown };
 
@@ -52,12 +57,15 @@ type Held = { envelope: StoreRecord['envelope']; body: StoreRecord['body']; dige
 type KindCopy = {
   /** The last list taken, its link and number and the digest of its canonical text. */
   last: { link: number; list: number; text: string; body: StoreList } | null;
+  /** By id for a whole kind; by project, writer and number for a streams kind, which keeps a record once by its number. */
   records: Map<string, Held>;
 };
 type PressRow = { stored: StoredPress; state: 'waiting' | 'handed' | 'answered'; first: PressAnswer | null; verdicts: Map<string, PressAnswer>; end?: Extract<PressFate, { end: unknown }>; answeredAt?: number };
 
 const DAY_MS = 86_400_000;
 const streamKey = (s: { project: string; writer: string }) => `${s.project}\n${s.writer}`;
+/** Where a copy keeps a record: its id, or its stream's name and number. */
+const placeOf = (envelope: StoreRecord['envelope']) => (envelope.stream === undefined ? envelope.id : `${streamKey(envelope.stream)}\n${envelope.stream.seq}`);
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 /** A part as compared for "the same again": all of it but its time. */
 const partText = (answer: PressAnswer) => canonicalize({ ...answer, at: '' });
@@ -69,6 +77,9 @@ export class StoreHub {
   sites: string[] = ['site.test'];
   /** Every call it was asked, in order. */
   readonly seen: Seen[] = [];
+  /** The most file uploads it was ever sent at once. */
+  peakPuts = 0;
+  #puts = 0;
   /** The present connection's number (0: none yet), and the highest link a list was taken of. */
   link = 0;
   #highest = 0;
@@ -123,9 +134,22 @@ export class StoreHub {
     this.#files.clear();
   }
 
-  /** A press as a member records it, waiting. */
-  record(stored: StoredPress): void {
+  /** A press as a member records it, waiting; false (nothing kept) for a key already taken, as H0's intake refuses it. */
+  record(stored: StoredPress): boolean {
+    if (this.#presses.has(stored.press.key)) return false;
     this.#presses.set(stored.press.key, { stored, state: 'waiting', first: null, verdicts: new Map() });
+    return true;
+  }
+
+  /** The hub breaking H0's intake rule: `stored` takes the place of the press under its key, which waits again. */
+  breakIntake(stored: StoredPress): void {
+    this.#presses.set(stored.press.key, { stored, state: 'waiting', first: null, verdicts: new Map() });
+  }
+
+  /** The hub lost one record of `kind`'s copy (its list stays). */
+  lose(kind: string, id: string): void {
+    const copy = this.#kinds.get(kind);
+    for (const [place, held] of copy?.records ?? []) if (held.envelope.id === id) copy!.records.delete(place);
   }
 
   /** The next call of `call` gets `fault`. */
@@ -180,6 +204,17 @@ export class StoreHub {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const call = this.#callOf(url.pathname, init.method ?? 'GET');
     if (call === null) return this.#fallback === null ? json(404, { error: 'not-found' }) : this.#fallback(input, init);
+    if (call !== 'bytes-put') return this.#call(call, url, init);
+    this.#puts += 1;
+    this.peakPuts = Math.max(this.peakPuts, this.#puts);
+    try {
+      return await this.#call(call, url, init);
+    } finally {
+      this.#puts -= 1;
+    }
+  }) as typeof fetch;
+
+  async #call(call: StoreCall, url: URL, init: RequestInit): Promise<Response> {
     const gate = this.#take(this.#gates, call);
     if (gate !== undefined) {
       gate.reached();
@@ -189,6 +224,11 @@ export class StoreHub {
     if (fault === 'drop') {
       this.seen.push({ call, body: null, status: 0, answer: null });
       throw new TypeError('fetch failed');
+    }
+    if (typeof fault === 'object') {
+      const { status, answer } = refused(fault.refused);
+      this.seen.push({ call, body: null, status, answer });
+      return json(status, answer);
     }
     if (fault === 'fail') {
       this.seen.push({ call, body: null, status: 503, answer: { error: 'busy' } });
@@ -202,7 +242,7 @@ export class StoreHub {
     this.seen.push({ call, body, status, answer });
     if (fault === 'lose') throw new TypeError('fetch failed');
     return answer instanceof ArrayBuffer ? new Response(answer, { status }) : json(status, answer);
-  }) as typeof fetch;
+  }
 
   /** One step of a transcript: the body as the machine sends it, answered as the double answers it. */
   async step(call: StoreCall, body: unknown, bytes?: { sha256: Hex64; data: Uint8Array }): Promise<{ status: number; answer: unknown }> {
@@ -288,7 +328,7 @@ export class StoreHub {
       const seqs = held.map((h) => h.envelope.stream!.seq);
       if (streamDigest(seqs) === entry.digest) continue;
       if (seqs.length >= entry.count) {
-        for (const h of held) copy.records.delete(h.envelope.id);
+        for (const h of held) copy.records.delete(placeOf(h.envelope));
         wants.push({ project: entry.project, writer: entry.writer, after: null, held: 0 });
         continue;
       }
@@ -317,13 +357,12 @@ export class StoreHub {
         const at = record.envelope.stream;
         const entry = at === undefined ? undefined : list.streams.find((s) => streamKey(s) === streamKey(at));
         if (at === undefined || entry === undefined || at.seq < entry.from || at.seq > entry.to || whoseDigest(record.envelope.whose) !== entry.whose) return { id, taken: false, why: 'not-listed' };
-        if (copy.records.has(id)) {
-          const held = copy.records.get(id)!;
-          return { id, taken: true, digest: held.digest, lacks: this.#lacks(held) };
-        }
+        // kept once by its number: a record the hub holds at that number is answered as held
+        const held = copy.records.get(placeOf(record.envelope));
+        if (held !== undefined) return { id, taken: true, digest: held.digest, lacks: this.#lacks(held) };
       }
       const held: Held = { envelope: record.envelope, body: record.body, digest };
-      copy.records.set(id, held);
+      copy.records.set(placeOf(record.envelope), held);
       return { id, taken: true, digest, lacks: this.#lacks(held) };
     });
     return { status: 200, answer: { v: 1, link: body.link, list: body.list, kind: body.kind, records: taken } };
@@ -385,7 +424,13 @@ export class StoreHub {
     const open = [...this.#presses.values()].filter((row) => row.state !== 'answered' && row.end === undefined).sort((a, b) => (place(...order(a)) < place(...order(b)) ? -1 : 1));
     const after = body.after;
     const from = after === null ? open : open.filter((row) => place(...order(row)) > place(after.recorded, after.key));
-    const page = from.slice(0, STORE_RECORDS_MAX);
+    // as many as fit a call, in count and in bytes (a press alone always does)
+    const page: PressRow[] = [];
+    for (const row of from) {
+      if (page.length === STORE_RECORDS_MAX) break;
+      if (page.length > 0 && !storeCallFits({ v: 1, presses: [...page, row].map((r) => r.stored), more: true })) break;
+      page.push(row);
+    }
     for (const row of page) row.state = 'handed';
     return { status: 200, answer: { v: 1, presses: page.map((row) => row.stored), more: from.length > page.length } };
   }

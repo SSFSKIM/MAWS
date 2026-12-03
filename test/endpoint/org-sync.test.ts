@@ -552,6 +552,8 @@ describe('whether a sync caught up', () => {
     await org.sync(hub([s1]));
     expect(await org.sync(async () => ({}) as OrgStateView)).toMatchObject({ caughtUp: false });
     expect(await org.sync(async () => ({ head: s1, transitions: 'none', certificates: NO_CERTIFICATES, chain: [] }) as unknown as OrgStateView)).toMatchObject({ caughtUp: false });
+    // a bare head, with no chain and no `more`: the hub's `?since` answer always carries both, so this one read nothing
+    expect(await org.sync(async () => ({ head: s1, transitions: [], certificates: NO_CERTIFICATES }) as OrgStateView)).toMatchObject({ caughtUp: false });
     expect(org.head()).toEqual(s1);
   });
 
@@ -564,6 +566,21 @@ describe('whether a sync caught up', () => {
     expect(await org.sync(hub(line, [], 1))).toMatchObject({ adopted: 1, caughtUp: false });
     expect(await org.sync(hub(line, [], 3))).toMatchObject({ caughtUp: true });
     expect(org.head()).toEqual(line[3]);
+  });
+
+  it('not caught up when a page named a head the read then went back from', async () => {
+    const s2 = await successor(s1, [a1]);
+    const s3 = await successor(s2, [a1]);
+    const { org } = await enrolled();
+    await org.sync(hub([s1]));
+    // the first page says the head is v3 and more follows, but brings only v2; the last says the head is v2
+    let pages = 0;
+    const backwards = async (): Promise<OrgStateView> => {
+      pages++;
+      return pages === 1 ? { head: s3, transitions: [], certificates: NO_CERTIFICATES, chain: [s2], more: true } : { head: s2, transitions: [], certificates: NO_CERTIFICATES, chain: [], more: false };
+    };
+    expect(await org.sync(backwards)).toMatchObject({ caughtUp: false });
+    expect(org.head()).toEqual(s2);
   });
 
   it('not caught up from a hub whose head is older than the one it holds, nor from a fork', async () => {

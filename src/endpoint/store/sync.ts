@@ -24,8 +24,19 @@
 // alone, on the link where its record was taken, until its file is sent or a list names its record under another
 // digest or not at all.
 //
+// One queue runs the kind's work, one item at a time: a pass, and the tries of its holes. So one file moves at a time,
+// and a list asked for meanwhile goes before the next file, whether a pass or a hole's try was sending it.
+//
+// The kept backoff is two deadlines, read from `retry` at every pass and never from a timer alone: a pass that failed
+// for a stamp holds every pass of that stamp until it is over; a want of only holes' files holds only the read, which
+// the link then owes, and once that is over the next pass sends its list again and reads. A pass that finds nothing to
+// do leaves both standing, and its timer is set again from them. A read made pays what was owed; the deadline stays
+// on disk with its tries while a hole stands, so a restart that meets the same want waits for that deadline, not a new
+// one, and the wait grows with each read.
+//
 // Every call captures the link's epoch, and its result is dropped once the epoch has moved: nothing is sent again under
-// a link that ended. Every answer is held to its guard and to its call. Nothing logs content.
+// a link that ended. Every answer is held to its guard and to its call. Nothing logs content: an error a kind threw is
+// logged by its name alone, since its message may quote a record.
 import {
   canonicalize,
   isStoreBytesAnswer,
@@ -80,6 +91,12 @@ export type SyncContext = {
 
 type Hole = { id: string; digest: Hex64; size: number; epoch: number | null };
 type Outcome = 'done' | 'again' | 'yield' | 'ended';
+/** One item of the kind's queue: a pass (with its reasons), the holes' tries, or both. */
+type Work = { pass: PassFlags | null; holes: boolean };
+
+const merged = (a: PassFlags | null, b: PassFlags | null): PassFlags | null => (a === null && b === null ? null : { forced: a?.forced === true || b?.forced === true, lists: a?.lists === true || b?.lists === true });
+/** An error's name, which the code that threw it chose: never its message, which may carry what a record says. */
+const nameOf = (error: unknown): string => (error instanceof Error ? error.name : typeof error);
 
 const same = (a: ListBody, b: ListBody): boolean => canonicalize(a) === canonicalize(b);
 
@@ -99,10 +116,13 @@ export class KindSync {
   #stuck: { epoch: number; stamp: string | null } | null = null;
   /** A hole's file was not wanted: the hub may have lost its record, so the next pass reads. */
   #reread = false;
-  /** The run of passes going now (its number), or null; a run whose link ended is left to finish alone. */
+  /** The epoch on which a want of only holes' files put a read off until the kept deadline: that read is owed. */
+  #readOwed: number | null = null;
+  /** The run of the queue going now (its number), or null; a run whose link ended is left to finish alone. */
   #active: number | null = null;
   #runs = 0;
-  #again: PassFlags | null = null;
+  /** The work asked for while a run goes: done once after the item in hand, its reasons merged. */
+  #again: Work | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #holeTimer: ReturnType<typeof setTimeout> | null = null;
   #holeTries = 0;
@@ -142,6 +162,7 @@ export class KindSync {
     this.#cache = null;
     this.#answeredOn = null;
     this.#stuck = null;
+    this.#readOwed = null;
     this.#again = null;
     this.#holeTries = 0;
     for (const hole of this.#holes.values()) hole.epoch = null;
@@ -150,11 +171,7 @@ export class KindSync {
 
   /** Asks for a pass; one asked for while one runs runs once after it, its reasons merged. */
   request(flags: PassFlags = {}): void {
-    if (this.#active !== null) {
-      this.#again = { forced: this.#again?.forced === true || flags.forced === true, lists: this.#again?.lists === true || flags.lists === true };
-      return;
-    }
-    void this.#run(flags);
+    this.#queue({ pass: flags, holes: false });
   }
 
   stop(): void {
@@ -170,19 +187,34 @@ export class KindSync {
     this.#holeTimer = null;
   }
 
-  async #run(flags: PassFlags): Promise<void> {
+  #queue(work: Work): void {
+    if (this.#active !== null) {
+      this.#again = { pass: merged(this.#again?.pass ?? null, work.pass), holes: this.#again?.holes === true || work.holes };
+      return;
+    }
+    void this.#run(work);
+  }
+
+  async #run(work: Work): Promise<void> {
     const run = ++this.#runs;
     this.#active = run;
-    let next: PassFlags | null = flags;
+    let next: Work | null = work;
     try {
       while (next !== null) {
         this.#again = null;
         try {
-          await this.#pass(next);
+          if (next.pass !== null) await this.#pass(next.pass);
+          if (this.#active !== run) return;
+          if (next.holes) {
+            // a list asked for meanwhile goes first; the holes' tries follow it
+            if (this.#again?.pass) this.#again.holes = true;
+            else await this.#tryHoles();
+          }
         } catch (error) {
-          this.#ctx.log(`endpoint: the store's ${this.#kind.name} pass failed: ${(error as Error).message}`);
+          this.#ctx.log(`endpoint: the store's ${this.#kind.name} pass failed (${nameOf(error)})`);
         }
         if (this.#active !== run) return;
+        this.#armHoles();
         next = this.#again;
       }
     } finally {
@@ -204,18 +236,22 @@ export class KindSync {
         if (this.#stuck.epoch === epoch && this.#stuck.stamp === stamp) return;
         this.#stuck = null;
       }
+      // the kept backoff for this stamp: a pass that failed holds the whole pass; a want of only holes' files, the read
+      const retry = this.#retry !== null && this.#retry.of === stamp ? this.#retry : null;
+      const due = retry === null ? null : this.#due(retry);
+      const now = this.#ctx.now();
+      if (retry?.what === 'pass' && due! > now) return;
+      const readDue = retry?.what === 'read' ? due : null;
       const readOnly = this.#ctx.readOnly();
-      // a read asked for because a hole's file was not wanted sends its list whatever it holds: the hub may lack the record
-      const forced = flags.forced === true || this.#reread;
+      // a read asked for because a hole's file was not wanted, or a held read now due, sends its list whatever it holds
+      const forced = flags.forced === true || this.#reread || (this.#readOwed === epoch && readDue !== null && now >= readDue);
       // the candidate: a read this link's pass kept for the stamp, else the held list for the stamp, else a read now
       let prepared = stamp !== null && this.#cache?.stamp === stamp ? this.#cache.prepared : null;
       const fromHeld = prepared === null && this.#held !== null && stamp !== null && this.#held.stamp === stamp && !this.#reread;
       let body: ListBody;
       if (fromHeld) body = withReadOnly(this.#held!.body, readOnly);
       else {
-        // a read (or the upload a kept read feeds) for a stamp whose backoff is not over waits for it, whichever process asks
-        const due = this.#waiting(stamp);
-        if (due !== null) return this.#schedule(due);
+        if (prepared === null && readDue !== null && now < readDue) return;
         prepared ??= await this.#read(stamp, epoch);
         if (prepared === null || !this.#live(epoch)) return;
         body = withReadOnly(prepared.body, readOnly);
@@ -231,6 +267,7 @@ export class KindSync {
       await this.#send(epoch, stamp, body, prepared, flags);
     } finally {
       release();
+      if (this.#live(epoch)) this.#rearm();
     }
   }
 
@@ -257,7 +294,7 @@ export class KindSync {
       read = await this.#kind.read();
     } catch (error) {
       if (!this.#live(epoch)) return null;
-      this.#fail(stamp, `its read failed (${(error as Error).message})`);
+      this.#fail(stamp, `its read failed (${nameOf(error)})`);
       return null;
     }
     if (!this.#live(epoch)) return null;
@@ -271,34 +308,37 @@ export class KindSync {
       return null;
     }
     this.#reread = false;
+    this.#readOwed = null;
     if (stamp !== null) this.#cache = { stamp, prepared };
     return prepared;
   }
 
-  /** When the backoff kept for `stamp` is over, where it is not yet; else null. */
-  #waiting(stamp: string | null): number | null {
-    const retry = this.#retry;
-    if (retry === null || retry.of !== stamp) return null;
-    const due = retry.at + backoffMs(this.#ctx.timing.retry, retry.tries);
-    return this.#ctx.now() < due ? due : null;
+  #due(retry: NonNullable<KindKept['retry']>): number {
+    return retry.at + backoffMs(this.#ctx.timing.retry, retry.tries);
   }
 
-  /** The pass failed for `stamp`: its backoff grows and is kept, and a pass is asked for when it is over. */
+  /** The pass failed for `stamp`: its backoff grows and is kept; the pass's end sets its timer. */
   #fail(stamp: string | null, why: string, once?: string): void {
     const tries = this.#retry?.of === stamp ? this.#retry.tries + 1 : 1;
     this.#retry = { of: stamp, at: this.#ctx.now(), tries, what: 'pass' };
     this.#ctx.saved();
     const wait = backoffMs(this.#ctx.timing.retry, tries);
     if (once === undefined || this.#once(once)) this.#ctx.log(`endpoint: the store's ${this.#kind.name} pass: ${why}; tried again in ${Math.round(wait / 1000)} s`);
-    this.#schedule(this.#retry.at + wait);
   }
 
-  #schedule(due: number, flags: PassFlags = {}): void {
+  /** A pass is asked for when the kept backoff's deadline comes, where one is still ahead and a pass owes it. */
+  #rearm(): void {
+    const retry = this.#retry;
+    if (retry === null) return;
+    const epoch = this.#ctx.link()?.epoch;
+    if (retry.what === 'read' && this.#readOwed !== epoch && !this.#reread) return;
+    const wait = this.#due(retry) - this.#ctx.now();
+    if (wait <= 0) return;
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = setTimeout(() => {
       this.#timer = null;
-      this.request(flags);
-    }, jittered(Math.max(0, due - this.#ctx.now())));
+      this.request();
+    }, jittered(wait));
     this.#timer.unref?.();
   }
 
@@ -353,23 +393,19 @@ export class KindSync {
         // waits for the kept backoff; once it is over the read is made, and the next wait is longer.
         const holeIds = new Set([...this.#holes.values()].map((hole) => hole.id));
         const onlyHoles = !flags.lists && answer.form === 'whole' && answer.want.every((id) => holeIds.has(id));
-        if (!onlyHoles) {
-          // the read waits for a backoff kept for this stamp; the list is sent again once it is over
-          const due = this.#waiting(stamp);
-          if (due !== null) return this.#schedule(due);
-        } else {
+        if (onlyHoles) {
           const kept = this.#retry?.of === stamp ? this.#retry : null;
-          if (kept === null || this.#ctx.now() < kept.at + backoffMs(this.#ctx.timing.retry, kept.tries)) {
+          if (kept === null || this.#ctx.now() < this.#due(kept)) {
             if (kept === null) {
               this.#retry = { of: stamp, at: this.#ctx.now(), tries: 1, what: 'read' };
               this.#ctx.saved();
             }
-            // this list stands as finished on the link (the hub lacks only those files); the backoff's end forces a list
-            // again, which reads
+            // this list stands as finished on the link (the hub lacks only those files); once the read's deadline comes
+            // the next pass sends it again, and reads
             if (this.#sent?.epoch === epoch && this.#sent.body === body) this.#sent.finished = true;
-            this.#schedule(this.#retry!.at + backoffMs(this.#ctx.timing.retry, this.#retry!.tries), { forced: true });
+            this.#readOwed = epoch;
             for (const hole of this.#holes.values()) hole.epoch = epoch;
-            void this.#tryHoles(epoch);
+            await this.#tryHoles();
             return;
           }
           this.#retry = { of: stamp, at: this.#ctx.now(), tries: kept.tries + 1, what: 'read' };
@@ -427,12 +463,15 @@ export class KindSync {
         const own = new Set(record.envelope.bytes.map((b) => b.sha256));
         return taken.digest === recordDigest(record.envelope, record.body) && taken.lacks.every((sha256) => own.has(sha256));
       };
-      if (!isStoreRecordsAnswer(answer) || answer.link !== link || answer.list !== list || answer.kind !== this.#kind.name || answer.records.length !== batch.length || !answer.records.every(fits)) {
+      if (!isStoreRecordsAnswer(answer) || answer.link !== link || answer.list !== list || answer.kind !== this.#kind.name || answer.records.length !== batch.length || new Set(answer.records.map((r) => r.id)).size !== batch.length || !answer.records.every(fits)) {
         this.#fail(stamp, 'the answer to its records is out of shape or names what it did not send');
         return 'ended';
       }
-      for (const r of answer.records) {
-        if (r.taken) taken.push({ record: sent.get(r.id)!, digest: r.digest, lacks: new Set(r.lacks) });
+      // the files go in the kind's order, the order the records were sent in, whatever order the answer gave
+      const byId = new Map(answer.records.map((r) => [r.id, r]));
+      for (const record of batch) {
+        const r = byId.get(record.envelope.id)!;
+        if (r.taken) taken.push({ record, digest: r.digest, lacks: new Set(r.lacks) });
         else if (r.why === 'too-large') {
           this.#refusedBody(epoch, stamp, 'records too-large');
           return 'ended';
@@ -444,7 +483,7 @@ export class KindSync {
       for (const file of record.envelope.bytes) {
         if (!lacks.has(file.sha256)) continue;
         // a list must not wait behind a video
-        if (this.#again !== null) return 'yield';
+        if (this.#again?.pass) return 'yield';
         const sent = await this.#sendFile(epoch, { id: record.envelope.id, digest, size: file.size }, file.sha256);
         if (sent === 'ended') return 'ended';
         if (sent === 'failed') {
@@ -471,14 +510,17 @@ export class KindSync {
     const put = await putFile(this.#ctx.http, target, { sha256, size: of.size, path }, this.#ctx.timing.stallMs);
     if (!this.#live(epoch)) return 'ended';
     if ('size' in put) return this.#hole(epoch, of, sha256, 'its size is not its record’s');
+    if ('local' in put) return this.#hole(epoch, of, sha256, 'the kind does not hold it');
     if (!put.ok) {
       if ('refused' in put) {
         if (put.refused === 'not-wanted') {
           this.#holes.delete(sha256);
           return 'passed';
         }
-        if (put.refused === 'hash-mismatch' || put.refused === 'too-large' || put.refused === 'bad-shape') return this.#hole(epoch, of, sha256, `the hub answered it ${put.refused}`);
+        if (put.refused === 'hash-mismatch' || put.refused === 'too-large') return this.#hole(epoch, of, sha256, `the hub answered it ${put.refused}`);
       }
+      // anything else (`bad-shape` among it, which a file whose length was checked before it went cannot explain) is the
+      // call's, retried from the backoff
       return 'failed';
     }
     if (!isStoreBytesAnswer(put.answer) || put.answer.sha256 !== sha256 || put.answer.size !== of.size) return 'failed';
@@ -490,26 +532,37 @@ export class KindSync {
     if (this.#once(`hole:${sha256}`)) this.#ctx.log(`endpoint: a file of the store's ${this.#kind.name} record ${of.id} could not be sent (${why}); tried again`);
     this.#holes.set(sha256, { ...of, epoch });
     this.#ctx.saved();
-    this.#armHoles(epoch);
     return 'hole';
   }
 
-  /** The holes of this link tried again from the backoff, each by its file alone. */
-  #armHoles(epoch: number): void {
-    if (this.#holeTimer !== null) return;
+  /** The holes of the present link tried again from the backoff, each by its file alone, in the kind's queue. */
+  #armHoles(): void {
+    const at = this.#ctx.link();
+    if (this.#holeTimer !== null || at === null) return;
+    if (![...this.#holes.values()].some((hole) => hole.epoch === at.epoch)) {
+      this.#holeTries = 0;
+      return;
+    }
     this.#holeTimer = setTimeout(() => {
       this.#holeTimer = null;
       this.#holeTries += 1;
-      void this.#tryHoles(epoch);
+      this.#queue({ pass: null, holes: true });
     }, jittered(backoffMs(this.#ctx.timing.retry, this.#holeTries + 1)));
     this.#holeTimer.unref?.();
   }
 
-  async #tryHoles(epoch: number): Promise<void> {
-    if (!this.#live(epoch)) return;
+  /** Each hole of the present link's, its file sent alone; a list asked for meanwhile goes before the next file. */
+  async #tryHoles(): Promise<void> {
+    const at = this.#ctx.link();
+    if (at === null) return;
+    const { epoch } = at;
     const release = this.#ctx.hold('the hosted store sync');
     try {
       for (const [sha256, hole] of [...this.#holes]) {
+        if (this.#again?.pass) {
+          this.#again.holes = true; // the rest after the list
+          return;
+        }
         if (hole.epoch !== epoch || this.#holes.get(sha256) !== hole) continue;
         const sent = await this.#sendFile(epoch, hole, sha256);
         if (sent === 'ended') return;
@@ -519,7 +572,6 @@ export class KindSync {
           this.#ctx.saved();
         }
       }
-      if ([...this.#holes.values()].some((hole) => hole.epoch === epoch)) this.#armHoles(epoch);
     } finally {
       release();
     }
@@ -546,6 +598,7 @@ export class KindSync {
     this.#held = stamp === null ? null : { stamp, body };
     this.#cache = null;
     const retry = this.#retry;
+    // a held read's deadline stays, with its tries, while a hole stands for this stamp
     if (retry !== null && (retry.what === 'pass' || retry.of !== stamp || this.#holes.size === 0)) this.#retry = null;
     this.#ctx.saved();
   }

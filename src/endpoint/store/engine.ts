@@ -112,7 +112,7 @@ export class StoreEngine {
       try {
         this.#unwatch.push(kind.watch(() => sync.request()));
       } catch (error) {
-        this.#deps.log(`endpoint: the store's ${kind.name} watch did not start (${(error as Error).message}); its slow pass stands in`);
+        this.#deps.log(`endpoint: the store's ${kind.name} watch did not start (${error instanceof Error ? error.name : typeof error}); its slow pass stands in`);
       }
     }
     this.#poll = setInterval(() => this.#each((sync) => sync.request()), this.#timing.pollMs);

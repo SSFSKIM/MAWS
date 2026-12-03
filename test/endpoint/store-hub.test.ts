@@ -2,7 +2,7 @@
 // hub's double is held to H0, not to this engine"): it answers every step of H0's transcripts (`STORE_TRANSCRIPTS`,
 // `pressTranscripts`) as they are written, each on a double of its own, and every answer it gives in shape passes the
 // guard of its call. A step it could not answer as written would be a disagreement between two readings of H0.
-import { isStoreAnswersAnswer, isStoreBytesAnswer, isStoreListAnswer, isStorePressesAnswer, isStoreRecordsAnswer, isStoreRefused, recordDigest, STORE_REFUSALS, type StoredPress } from 'org-protocol';
+import { isStoreAnswersAnswer, isStoreBytesAnswer, isStoreListAnswer, isStorePressesAnswer, isStoreRecordsAnswer, isStoreRefused, recordDigest, storeCallFits, STORE_REFUSALS, streamDigest, whoseDigest, type Press, type StoredPress, type StoreRecord } from 'org-protocol';
 import { StoreSigner } from '../../apps/org-protocol/test-support/store-signer.ts';
 import { pressTranscripts, STORE_FIXTURES, STORE_TRANSCRIPTS, type StoreTranscript } from '../../apps/org-protocol/vectors/store.ts';
 import { describe, expect, it } from 'vitest';
@@ -69,5 +69,43 @@ describe('the double’s own fences, beyond the transcripts', () => {
     expect(chunked.status).toBe(400);
     // the right length with bytes that are not its name's
     expect(await hub.step('bytes-put', null, { sha256: STORE_FIXTURES.file, data: new Uint8Array(2048) })).toEqual({ status: 422, answer: { error: 'hash-mismatch' } });
+  });
+
+  it('takes a press key once: a second press under it is not kept', async () => {
+    const signer = await StoreSigner.make();
+    const first: StoredPress = { press: await signer.native(), recorded: '2026-12-03T09:00:01.000Z' };
+    const second: StoredPress = { press: await signer.native({ record: 't-0002' }), recorded: '2026-12-03T09:00:02.000Z' };
+    const hub = new StoreHub();
+    expect(hub.record(first)).toBe(true);
+    expect(hub.record(second)).toBe(false);
+    hub.connect();
+    const { answer } = await hub.step('presses', { v: 1, after: null });
+    expect(answer).toEqual({ v: 1, presses: [first], more: false });
+  });
+
+  it('keeps a stream’s record once by its number, whatever id it is sent under', async () => {
+    const hub = new StoreHub();
+    hub.connect();
+    const whose = { of: 'machine' } as const;
+    const at = (id: string, text: string): StoreRecord => ({ envelope: { v: 1, kind: 'message', id, stream: { project: 'p1', writer: 'w1', seq: 1 }, whose, lapses: null, bytes: [] }, body: { text } });
+    const list = { v: 1, link: 1, list: 1, kind: 'message', status: { on: true, readOnly: false, set: null, private: [] }, form: 'streams', streams: [{ project: 'p1', writer: 'w1', whose: whoseDigest(whose), from: 1, to: 1, count: 1, digest: streamDigest([1]) }] };
+    expect((await hub.step('list', list)).status).toBe(200);
+    const first = at('p1/w1/1', 'the first');
+    const again = at('p1/w1/one', 'the same number again');
+    expect((await hub.step('records', { v: 1, link: 1, list: 1, kind: 'message', records: [first] })).status).toBe(200);
+    const { answer } = await hub.step('records', { v: 1, link: 1, list: 1, kind: 'message', records: [again] });
+    expect(answer).toMatchObject({ records: [{ id: 'p1/w1/one', taken: true, digest: recordDigest(first.envelope, first.body), lacks: [] }] });
+    expect(hub.records('message').map((r) => r.id)).toEqual(['p1/w1/1']);
+  });
+
+  it('hands as many presses as fit a call in bytes as well as in count', async () => {
+    const hub = new StoreHub();
+    hub.connect();
+    const stored = (i: number): StoredPress => ({ press: { key: `press-key-000${i}`, pad: 'x'.repeat(400_000) } as unknown as Press, recorded: `2026-12-03T09:00:0${i}.000Z` });
+    for (const i of [1, 2, 3]) hub.record(stored(i));
+    const { answer } = await hub.step('presses', { v: 1, after: null });
+    expect(answer).toMatchObject({ more: true });
+    expect((answer as { presses: unknown[] }).presses).toHaveLength(2);
+    expect(storeCallFits(answer)).toBe(true);
   });
 });

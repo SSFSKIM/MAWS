@@ -88,12 +88,19 @@ export function prepare(kind: StoreKind, read: KindRead): Prepared | { error: st
     }
     body = { kind: kind.name, status, form: 'streams', streams };
   }
+  // a records call names each record once (H0's guard of the call): two streams' records under one id would make a
+  // batch the hub refuses whole
+  if (new Set(records.map((r) => r.envelope.id)).size !== records.length) return { error: 'two records under one id' };
   const list = listOf(body, 1, 1);
   if (!isStoreList(list) || !storeCallFits(list)) return { error: 'a list past its bounds or out of shape' };
   return { body, records };
 }
 
-/** Whether a list's answer is the answer to `list`: its link, its number, its kind and form, and wants among its entries. */
+/**
+ * Whether a list's answer is the answer to `list`: its link, its number, its kind and form, and wants among its entries.
+ * A stream's want is held to the entry it answers, which H0's guard cannot see: the hub holds fewer than `count` of the
+ * stream, `after` is a number within the entry's range, and `held` records fit between `from` and `after`.
+ */
 export function answers(answer: StoreListAnswer, list: StoreList): boolean {
   if (answer.link !== list.link || answer.list !== list.list || answer.kind !== list.kind || answer.form !== list.form) return false;
   if (answer.form === 'whole' && list.form === 'whole') {
@@ -101,8 +108,13 @@ export function answers(answer: StoreListAnswer, list: StoreList): boolean {
     return answer.want.every((id) => ids.has(id));
   }
   if (answer.form === 'streams' && list.form === 'streams') {
-    const named = new Set(list.streams.map(streamName));
-    return answer.want.every((want) => named.has(streamName(want)));
+    const named = new Map(list.streams.map((s) => [streamName(s), s]));
+    return answer.want.every((want) => {
+      const entry = named.get(streamName(want));
+      if (entry === undefined) return false;
+      if (want.after === null) return want.held === 0;
+      return want.after >= entry.from && want.after <= entry.to && want.held >= 1 && want.held < entry.count && want.held <= want.after - entry.from + 1;
+    });
   }
   return false;
 }

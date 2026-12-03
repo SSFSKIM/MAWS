@@ -349,7 +349,9 @@ export class EndpointState {
   #listings: ListingsFile = {};
   #notified: NotifiedFile = {};
   #sheetCounted: SheetCountedFile | null = null;
-  #storeSynced: StoreSyncedFile | null = null;
+  /** Read at its first use (by the store's engine, which exists only where a kind was given); undefined until then. */
+  #storeSynced: StoreSyncedFile | null | undefined = undefined;
+  #uid: number | undefined = undefined;
   #webauthn: WebAuthnFile = {};
   #legacy: LegacyFile | null = null;
   #hosts: HostsFile = {};
@@ -395,8 +397,6 @@ export class EndpointState {
       const notified = read(FILES.notified, NotifiedSchema);
       // C6.3: kept by this module alone; one that does not hold its shape is nothing kept, never a refusal
       const sheetCounted = checkPrivateFile(join(dir, FILES.sheetCounted), options.uid) ? (SheetCountedSchema.safeParse(parseJson(fs.readFileSync(join(dir, FILES.sheetCounted), 'utf8'))).data ?? null) : null;
-      // the hosted store's H2: likewise
-      const storeSynced = checkPrivateFile(join(dir, FILES.storeSynced), options.uid) ? (StoreSyncedSchema.safeParse(parseJson(fs.readFileSync(join(dir, FILES.storeSynced), 'utf8'))).data ?? null) : null;
       const webauthn = read(FILES.webauthn, WebAuthnSchema);
       const legacy = read(FILES.legacy, LegacySchema);
       const hosts = read(FILES.hosts, HostsSchema);
@@ -429,7 +429,7 @@ export class EndpointState {
       state.#listings = listings ?? {};
       state.#notified = notified ?? {};
       state.#sheetCounted = sheetCounted;
-      state.#storeSynced = storeSynced;
+      state.#uid = options.uid;
       state.#webauthn = webauthn ?? {};
       state.#legacy = legacy;
       state.#hosts = hosts ?? {};
@@ -521,8 +521,24 @@ export class EndpointState {
   }
   /** What the hosted store's sync holds of each kind, where it was made under `of`; null otherwise (or when nothing is). */
   storeSynced(of: StoreOf): StoreSyncedFile['kinds'] | null {
-    const held = this.#storeSynced;
+    const held = this.#readStoreSynced();
     return held !== null && sameStoreOf(held.of, of) ? held.kinds : null;
+  }
+
+  /**
+   * `store-synced.json`, read once. It is read apart from the state's opening, and only where the store's engine asks:
+   * an endpoint given no kind never reads it, and one that cannot be read safely (not private, not a regular file, out
+   * of shape) is nothing held, never a refusal of the state; losing it costs one read.
+   */
+  #readStoreSynced(): StoreSyncedFile | null {
+    if (this.#storeSynced !== undefined) return this.#storeSynced;
+    const path = join(this.dir, FILES.storeSynced);
+    try {
+      this.#storeSynced = checkPrivateFile(path, this.#uid) ? (StoreSyncedSchema.safeParse(parseJson(fs.readFileSync(path, 'utf8'))).data ?? null) : null;
+    } catch {
+      this.#storeSynced = null;
+    }
+    return this.#storeSynced;
   }
   /** Each web-cards credential's last signature counter; empty when none was seen. */
   get webauthn(): WebAuthnFile {
