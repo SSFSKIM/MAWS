@@ -158,10 +158,11 @@ export class Queries {
       outcome = told(); // taken whatever the decision, or its failure
     }
     if (!decision.ok) return artifact !== undefined && decision.reason === 'unavailable' ? queried({ state: 'unavailable' }) : queried({ state: 'refused', reason: decision.reason });
-    // C8 (the branch review): a put whose second send's fate cannot be known now, told so only to whom may hear of it
-    if (answer.fateUnknown === true) return queried({ state: 'unavailable' });
-    if (outcome === null) return queried({ state: 'unavailable' });
     const { sheet, kept } = answer.binding;
+    // C8 (the branch review): a put whose second send's fate cannot be known now is `unavailable`, told only to whom the
+    // hand-over's check admits (its re-review): a keeper the caller does not stand on is refused as any reply is
+    if (answer.fateUnknown === true && sheet !== undefined) return this.#sheetReply(channel, sheet, kept, () => queried({ state: 'unavailable' }), queried);
+    if (outcome === null) return queried({ state: 'unavailable' });
     const reply = (shown: unknown) => queried({ state: answer.state as QueriedMessage['state'], ...(shown === undefined ? {} : { outcome: writeOutcome(channel, shown) }) });
     // C8 (M4's fix round): a sheet act's outcome names a successor, or any session, only as the asker may see it
     return sheet === undefined ? reply(outcome) : this.#sheetReply(channel, sheet, kept, (step) => reply(outcomeAsSeen(step, outcome, classFloor(channel.clientClass, 'view'))), queried);

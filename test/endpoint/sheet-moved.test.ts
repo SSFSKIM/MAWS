@@ -191,6 +191,83 @@ describe('a put the keeper change overtook (N28)', () => {
     expect(await a.query(action)).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true } } });
   });
 
+  // The branch review's re-review: a reseal whose retry has not run yet, while the original can still send it, is in flight
+  it('tells a reseal that arrives while the original still waits to send again that the put is in flight, not its first refusal', async () => {
+    const w = await sheetWorld();
+    const { A, a1 } = w.org;
+    const [X, Y] = [session(0xc8f5), session(0xc8f6)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
+    const a = await w.open(a1, A);
+    w.door.hold();
+    const before = machineOps(w);
+    const action = a.putAction(X, [answer('desk-0000c8f5')]);
+    const { done } = await a.act(action);
+    await until(() => machineOps(w) > before, 'the put handed on');
+    keptBy(w, X, Y, 1);
+    await heldAs(w, X, Y);
+    const judgedAgain = w.hold('sheet.session');
+    w.door.release();
+    await judgedAgain.reached; // the original's first send answered `moved`; its second waits on the standing
+    const resealed = await a.act(a.device.reseal(action));
+    expect(resealed.ack).toEqual({ state: 'accepted' });
+    expect(await resealed.done).toEqual({ state: 'in-progress' });
+    judgedAgain.release();
+    expect(await done).toMatchObject({ state: 'done', result: { ok: true, results: [{ key: 'desk-0000c8f5', state: 'queued' }] } });
+    expect(w.inbox(X).map((line) => line.key)).toEqual(['desk-0000c8f5']);
+  });
+
+  // The branch review's re-review: a reseal that ends while the original still runs leaves the original counted running
+  it('tells a query that the put is in flight after a reseal ended while the original still runs', async () => {
+    const w = await sheetWorld();
+    const { A, a1 } = w.org;
+    const [X, Y] = [session(0xc8f7), session(0xc8f8)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
+    const a = await w.open(a1, A);
+    w.door.hold();
+    const before = machineOps(w);
+    const action = a.putAction(X, [answer('desk-0000c8f7')]);
+    const { done } = await a.act(action);
+    await until(() => machineOps(w) > before, 'the put handed on');
+    // a reseal while the first door call runs: the ledger answers it in progress, and it ends
+    const resealed = await a.act(a.device.reseal(action));
+    expect(await resealed.done).toEqual({ state: 'in-progress' });
+    keptBy(w, X, Y, 1);
+    await heldAs(w, X, Y);
+    const judgedAgain = w.hold('sheet.session');
+    w.door.release();
+    await judgedAgain.reached;
+    expect(await a.query(action)).toEqual({ state: 'in-progress' });
+    judgedAgain.release();
+    expect(await done).toMatchObject({ state: 'done', result: { ok: true } });
+  });
+
+  // The branch review's re-review: a fate that cannot be known is told only past the hand-over's check
+  it('refuses a query whose second send’s fate cannot be read when the keeper moved to one the caller does not stand on by the hand-over', async () => {
+    const w = await sheetWorld();
+    const { A, B, a1 } = w.org;
+    const [X, Y, Z] = [session(0xc8f9), session(0xc8fa), session(0xc8fb)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
+    w.records.set({ lane: 'A', session: Z, owners: [B] });
+    const a = await w.open(a1, A);
+    const put = await overtaken(w, a, X, 'desk-0000c8f9', () => keptBy(w, X, Y, 1));
+    expect(put.done).toMatchObject({ state: 'done', result: { ok: true } });
+    await heldAs(w, X, Y);
+    // the query's second ledger read (the second send's) fails; its standing is prepared, and Z keeps the record before the hand-over
+    const derivedRead = w.hold('machine.opQuery', 2);
+    const prepared = w.hold('sheet.session', 3);
+    const asked = a.query(put.action);
+    await derivedRead.reached;
+    w.rejects.add('machine.opQuery');
+    derivedRead.release();
+    await Promise.race([prepared.reached, asked]);
+    keptBy(w, X, Z, 2, [Y]);
+    prepared.release();
+    expect(await asked).toEqual({ state: 'refused', reason: 'grade' });
+  });
+
   it('sends it at most once more: a second keeper change answers `busy`, with nothing appended and no third send', async () => {
     const w = await sheetWorld();
     const { A, a1 } = w.org;

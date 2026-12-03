@@ -222,16 +222,17 @@ export class Actions {
   readonly #pending = new WeakSet<ActMessage>();
   /**
    * C8 (the branch review): the puts whose act is still running, by `<member>\n<opId>`: from before the first send until
-   * the act ends, so a `moved` the ledger already holds may still be sent again (`retrying`).
+   * the act ends, so a `moved` the ledger already holds may still be sent again (`retrying`). Counted per key: a reseal
+   * shares its original's member and op id, and the original may still be running when the reseal ends.
    */
-  readonly #running = new Set<string>();
+  readonly #running = new Map<string, number>();
 
   /**
    * C8 (the branch review): whether `member`'s put `opId` is still running here, so a second send after a `moved` may
    * still come (a query tells it in flight, not the first refusal as final).
    */
   retrying(member: string, opId: string): boolean {
-    return this.#running.has(`${member}\n${opId}`);
+    return (this.#running.get(`${member}\n${opId}`) ?? 0) > 0;
   }
 
   constructor(private readonly ctx: ActionsContext) {
@@ -449,7 +450,7 @@ export class Actions {
       const release = this.#hold();
       let ended = false;
       const running = judged === undefined ? null : `${who.member}\n${action.opId}`;
-      if (running !== null) this.#running.add(running);
+      if (running !== null) this.#running.set(running, (this.#running.get(running) ?? 0) + 1);
       try {
         const kept = row.executor === 'pty-host' || KEPT_WITHOUT_ACTION.has(action.action) ? {} : { action };
         const target = onArtifact ? { target: artifactTarget(decision.artifact!) } : {};
@@ -480,14 +481,22 @@ export class Actions {
             // the branch review: the second send's own entry, read without a tombstone and taken only where its claim is
             // this act's, for a copy the ledger answered from an earlier one. Its target is left out of the match: the
             // copy is placed on the keeper now, where the first was placed on the session it named then, and the member
-            // and the action's fingerprint already say whose act it is
+            // and the action's fingerprint already say whose act it is. Told as the query tells it (its re-review): the
+            // entry's own outcome, or `in-progress`; `in-progress` too while no entry is there and another copy of the act
+            // still runs here, so it may still send; `unknown` for a lookup that failed or an entry left unfinished
+            // (`expired`); and null, the first refusal final, only where the second send is known not to have run (no
+            // entry and no other copy running, or another operation's entry, which refused it)
             const derived = async (): Promise<unknown> => {
+              const uncertain = { state: 'unknown', reason: 'unavailable' };
               const found = await dispatch('machine', 'machine.opQuery', { opId: movedOpId(op.opId), opCreated: op.opCreated, tombstoneIfAbsent: false }).catch(() => null);
-              if (found?.ok !== true || !isObject(found.value)) return null;
+              if (found?.ok !== true || !isObject(found.value)) return uncertain;
               const entry = found.value;
+              if (entry.state === 'not-received') return (this.#running.get(running!) ?? 0) > 1 ? { state: 'in-progress' } : null;
               const claim: Record<string, unknown> = { member: who.member, device: who.device, fingerprint, name: action.action };
-              if (!Object.keys(claim).every((field) => entry[field] === claim[field])) return null;
-              return entry.state === 'done' ? outcomeOf(entry.outcome) : entry.state === 'in-progress' ? { state: 'in-progress' } : null;
+              const mine = Object.keys(claim).every((field) => entry[field] === claim[field]);
+              if (entry.state === 'done') return mine ? outcomeOf(entry.outcome) : null;
+              if (entry.state === 'in-progress') return mine ? { state: 'in-progress' } : null;
+              return uncertain;
             };
             const again = await this.#putMoved(channel, action.opId, sheet, outcome, judged, moved, dispatch, (pair) => dispatch('machine', 'machine.op', { ...op, opId: movedOpId(op.opId), input: { ...opened, judged: pair } }).catch(unanswered), derived);
             // M4's fix round: a second `moved` is the latest evidence of the keeper, judged as any (never a third send)
@@ -498,7 +507,11 @@ export class Actions {
           if (!channel.closed) channel.send(doneMessage(channel, action.opId, told));
         }
       } finally {
-        if (running !== null) this.#running.delete(running);
+        if (running !== null) {
+          const left = (this.#running.get(running) ?? 1) - 1;
+          if (left > 0) this.#running.set(running, left);
+          else this.#running.delete(running);
+        }
         if (runId !== null) this.ctx.leases?.sendEnded(channel, runId, ended);
         release();
       }
