@@ -65,6 +65,45 @@ export function windowPlan(mode: 'measured' | 'counted', only = ''): PlannedWind
   return all.slice(0, last + 1).filter((w) => named.includes(w.name) || w.name !== 'floor').map((w) => ({ ...w, record: named.includes(w.name) }));
 }
 
+// ---- the run's switches (Interfaces §B) -----------------------------------------------------------------------------
+
+export interface LoadConfig {
+  mode: 'counted' | 'measured' | 'diag';
+  windows: PlannedWindow[];
+  sessions: number; // live sessions on the stub engine
+  tabs: number; // of them, in tabs
+  ab: boolean; // base, tested, base over the peer build
+  peerRoot: string | null; // the base build's checkout (MAWS_E2E_PEER_ROOT)
+  headProduct: string | null; // the commit the tested arm runs instead of the checkout (MAWS_LOAD_HEAD_PRODUCT; null: the checkout)
+}
+
+/**
+ * The run's switches (Interfaces §B), as the package scripts set them. Refused: a counted A/B/A, since the counted budget
+ * holds the tested build alone; and a mix the scene cannot build (load-scene.ts's buildLoad), which needs two resumed and
+ * two streaming sessions in tabs (four tabs) and an untabbed streamer (a session more than the tabs).
+ */
+export function loadConfig(env: Readonly<Record<string, string | undefined>>): LoadConfig {
+  const mode = env.MAWS_LOAD_DIAG === '1' ? 'diag' : env.MAWS_LOAD_PERF === '1' ? 'measured' : 'counted';
+  const int = (name: string, fallback: number) => {
+    const value = Number(env[name] ?? fallback);
+    if (!Number.isInteger(value) || value < 1) throw new Error(`${name} is not a count: ${env[name]}`);
+    return value;
+  };
+  const sessions = int('MAWS_LOAD_SESSIONS', 10);
+  const tabs = int('MAWS_LOAD_TABS', 5);
+  if (tabs < 4 || sessions <= tabs) throw new Error(`the scene needs at least four tabs and at least one session without a tab: ${sessions} sessions, ${tabs} tabs`);
+  if (mode === 'counted' && env.MAWS_LOAD_AB === '1') throw new Error('the counted scene runs the tested build alone, and its budget holds that build: MAWS_LOAD_COUNTS=1 cannot run as an A/B/A (MAWS_LOAD_AB=1)');
+  return {
+    mode,
+    windows: mode === 'diag' ? [] : windowPlan(mode, env.MAWS_LOAD_WINDOWS ?? ''),
+    sessions,
+    tabs,
+    ab: env.MAWS_LOAD_AB === '1',
+    peerRoot: env.MAWS_E2E_PEER_ROOT || null,
+    headProduct: env.MAWS_LOAD_HEAD_PRODUCT || null,
+  };
+}
+
 // ---- the summary's contract (Interfaces §B) --------------------------------------------------------------------------
 
 export interface Metric {
@@ -119,6 +158,13 @@ export interface Sample {
 
 // The roles kept out of MAWS's sum: the browser's tabs are summed apart, the stub engines are the scene's.
 const APART: Record<string, string> = { tab: 'tabs', stub: 'stubs' };
+
+/**
+ * The samples taken inside a window's clock, `from` to `to`. The time decides, not the sample's label: the label is set
+ * before the window's own state is set up and cleared only after its end reads and its directives drain, so a sample
+ * labelled with the window can fall outside it.
+ */
+export const samplesIn = (samples: readonly Sample[], from: number, to: number): Sample[] => samples.filter((x) => x.at >= from && x.at <= to);
 
 /** A window's CPU seconds per minute, wakeups per minute and footprint at its last sample, by role and summed. */
 export function windowMetrics(samples: readonly Sample[]): Record<string, Metric> {
@@ -358,6 +404,12 @@ export function countReadings(input: {
     'files.list': perMinute(byName.get('files.list') ?? 0),
     'spawn.git.status': perMinute(gitForms.filter(([name]) => name === 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
     'spawn.git.other': perMinute(gitForms.filter(([name]) => name !== 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
+    // each git form apart, per minute per root (gitPassCheck): a status pass's own three always, 0 when none ran
+    ...Object.fromEntries(STATUS_PASS_FORMS.map((form) => [`spawn.git.${form}`, 0])),
+    ...Object.fromEntries(gitForms.filter(([name]) => name !== 'spawn.git.status').map(([name, n]) => [name, perMinute(n) / roots])),
+    // git's wall time as a share of the window, every root together, and one status pass's share (gitShareCheck)
+    'git.time-share': round((byName.get('spawn.git.ms') ?? 0) / (seconds * 1_000)),
+    'git.pass-time-share': (byName.get('spawn.git.status') ?? 0) === 0 ? null : round((byName.get('spawn.git.ms') ?? 0) / byName.get('spawn.git.status')! / (seconds * 1_000)),
     'h4.unwanted.validations': deltasRead ? unshownDeltas('validate') : null,
     'h4.unwanted.listeners': deltasRead ? unshownDeltas('listener') : null,
     // read only when every ask batch was classified (once + not-once = batches): a skipped classification is no reading, never a zero
@@ -441,11 +493,14 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   'h4.asks.not-once': { window: 'stream', target: 0, pending: H4_FIRST_READ },
   'h4.unscanned': { window: 'stream', target: 0, pending: H4_FIRST_READ },
   // Acceptance 5, with the panel hidden: no panel-owned hold (M7 adds the holds gauges), no directory listed, and at most
-  // one `git status` per 5 s per visible root plus one full pass (three commands) a minute (M9)
+  // one `git status` per 5 s per visible root. The commands besides status are held per pass until M9 (gitPassCheck):
+  // the watcher waits 30 times its own sweep's time between sweeps (src/services/git/watcher.ts), so a faster machine
+  // makes more passes a minute, and a per-minute ceiling would measure the machine. M9's status-only re-check (Landing 3)
+  // brings the per-minute bound, one full pass (three commands) a minute.
   'holds.panel': { window: 'idle.panel-hidden', target: 0, pending: "M7's first e2e:load-counts run on a macOS lane" }, // read from the page's gauges (PANEL_OWNERS)
   'files.list': { window: 'idle.panel-hidden', target: 0, max: 30, since: FIRST_READ, allowance: 1 }, // the 2 s listing: a tick is one listing
   'spawn.git.status': { window: 'idle.panel-hidden', target: 12, max: 12, since: FIRST_READ }, // read at 5: within its target (a ceiling read here would allow its tick, 1)
-  'spawn.git.other': { window: 'idle.panel-hidden', target: 3, max: 17, since: FIRST_READ, allowance: 3 }, // a tick is one pass: rev-parse, stash, config
+  'spawn.git.other': { window: 'idle.panel-hidden', target: 3, pending: "M9's status-only re-check (Landing 3); until then gitPassCheck holds it per pass" },
 };
 
 /** The budget held against a run's readings by window: misses fail the run; pending entries assert nothing. */
@@ -465,6 +520,68 @@ export function budgetCheck(readings: Record<string, Record<string, number | nul
     else if (value <= entry.target && entry.max > entry.target) reached.push(`${at}: ${value} reaches its target ${entry.target}; record the target`);
   }
   return { misses, pending, reached };
+}
+
+// ---- the git status pass -------------------------------------------------------------------------------------------
+
+// What one status pass spawns besides `git status` (src/services/git/service.ts's status): `rev-parse` for the root,
+// `stash list`, and `config` for the remote's URL (the scene's checkout is detached, so it has no upstream).
+const STATUS_PASS_FORMS = ['rev-parse', 'stash', 'config'] as const;
+// The windows where git runs only as the watcher's passes: no session's tools or the panel's reads.
+const PASS_WINDOWS = ['idle', 'idle.panel-hidden'];
+// One tick of window phase: the window can hold one pass more or less as the passes fall against its edges.
+const PASS_TICK = 1;
+
+/**
+ * Each window's git commands are whole status passes (Acceptance 5 until M9): the commands besides status are three a
+ * pass, each of rev-parse, stash and config one a pass, and no other form runs. One tick of window phase is allowed each
+ * way: one pass for a form, three commands for their sum. Readings are per minute per root (countReadings). A reading
+ * written before the forms were counted apart is held on its sum alone.
+ */
+export function gitPassCheck(readings: Record<string, Record<string, number | null>>, windows: readonly string[] = PASS_WINDOWS): string[] {
+  const misses: string[] = [];
+  for (const name of windows) {
+    const at = readings[name];
+    const status = at?.['spawn.git.status'] ?? null;
+    const other = at?.['spawn.git.other'] ?? null;
+    if (status === null || other === null) {
+      misses.push(`git in ${name}: not read`);
+      continue;
+    }
+    const want = STATUS_PASS_FORMS.length;
+    if (Math.abs(other - want * status) > want * PASS_TICK) misses.push(`git in ${name}: ${other} commands a minute besides status against ${status} status passes (${want} a pass, within ${want * PASS_TICK})`);
+    for (const form of STATUS_PASS_FORMS) {
+      const n = at![`spawn.git.${form}`];
+      if (n !== undefined && n !== null && Math.abs(n - status) > PASS_TICK) misses.push(`git in ${name}: ${form} ${n} a minute against ${status} status passes (1 a pass, within ${PASS_TICK})`);
+    }
+    const foreign = Object.keys(at!)
+      .filter((key) => key.startsWith('spawn.git.'))
+      .map((key) => key.slice('spawn.git.'.length))
+      .filter((form) => form !== 'status' && form !== 'other' && !(STATUS_PASS_FORMS as readonly string[]).includes(form))
+      .sort();
+    for (const form of foreign) if ((at![`spawn.git.${form}`] ?? 0) > 0) misses.push(`git in ${name}: ${form} ${at![`spawn.git.${form}`]} a minute, not a status pass’s command`);
+  }
+  return misses;
+}
+
+// The watcher waits at least 30 times a sweep's own time before the next (RECHECK_SHARE in src/services/git/watcher.ts),
+// so its sweeps take at most 1/31 of the time.
+const GIT_TIME_SHARE = 1 / 31;
+
+/** Each window's git wall time is at most GIT_TIME_SHARE of it, plus one pass's share for window phase. */
+export function gitShareCheck(readings: Record<string, Record<string, number | null>>, windows: readonly string[] = PASS_WINDOWS): string[] {
+  const misses: string[] = [];
+  const pct = (share: number) => `${(share * 100).toFixed(1)}%`;
+  for (const name of windows) {
+    const share = readings[name]?.['git.time-share'] ?? null;
+    if (share === null) {
+      misses.push(`git in ${name}: its time not read`);
+      continue;
+    }
+    const pass = readings[name]?.['git.pass-time-share'] ?? 0;
+    if (share > GIT_TIME_SHARE + pass) misses.push(`git in ${name}: ${pct(share)} of the window, over 1/31 (${pct(GIT_TIME_SHARE)}) and one pass (${pct(pass)})`);
+  }
+  return misses;
 }
 
 // ---- the validity checks -------------------------------------------------------------------------------------------
@@ -706,10 +823,10 @@ export function baselineSpreads(baseline: LoadBaseline | { pending: string }): R
 
 // ---- the pinned product --------------------------------------------------------------------------------------------
 
-// The commit whose src/ a comparison's tested arm must run when MAWS_LOAD_HEAD_PRODUCT names none: Landing 1's merge
-// commit for its retrospective comparison (Design §1). The gate passes no environment of a caller's to a job, so the
-// commit that sets up that run pins it here, and the scene refuses to run on any other src/. null: no pin.
-export const LOAD_HEAD_PRODUCT: string | null = 'ede53b5b1be93ad62564b37a200962200519f991'; // Landing 1's merge (#981); the mini's job reads it here, as a quoted full sha
+// Landing 1's merge commit, the product its retrospective comparison measures (Design §1). A pin is opt-in: a comparison
+// runs the checkout itself unless MAWS_LOAD_HEAD_PRODUCT names a commit, so a landing's own comparison measures that
+// landing. Landing 1's look-back sets MAWS_LOAD_HEAD_PRODUCT to this; the mini's job reads it here, as a quoted full sha.
+export const LOAD_HEAD_PRODUCT: string | null = 'ede53b5b1be93ad62564b37a200962200519f991'; // Landing 1's merge (#981); never read as a default
 
 /**
  * Why a run is refused, or null: the tested arm's product must be the commit MAWS_LOAD_HEAD_PRODUCT names (Landing 1's

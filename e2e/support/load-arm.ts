@@ -22,12 +22,14 @@ import {
   probeGaps,
   probeRolesOf,
   promptAskCheck,
+  samplesIn,
   shownCheck,
   surfacesCheck,
   transcriptCheck,
   windowMetrics,
   windowStreamCheck,
   type Arm,
+  type LoadConfig,
   type Metric,
   type PlannedWindow,
   type SceneSessions,
@@ -39,7 +41,7 @@ import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import type { LoadPages } from './load-pages';
 import { median, p95 } from './load-page';
 import { buildLoad, engineIdOf, launchScene, type Scene, type SceneSession } from './load-scene';
-import { probeLines, stubStarts, type LoadConfig } from './load-scratch';
+import { probeLines, stubStarts } from './load-scratch';
 import { backToTabs, mainTabById, openSurface, sideColumn } from './shell';
 
 const SEC = 1_000;
@@ -99,7 +101,6 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
   const s = (role: SceneSession['role']) => scene.sessions.find((x) => x.role === role)!;
   const win = await app.browserWindow(page);
   let counters = await scene.reader.counters();
-  if (scene.measured) await scene.reader.longTasks();
 
   // which session is drawn now: the active tab's while the document is visible
   const sessionOfTab = new Map(scene.sessions.map((x) => [`session:${x.address}`, x.id as string]));
@@ -170,6 +171,8 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
       }
       hooks.streamFrom.at ??= from;
     }
+    // the clock's start: the long tasks counted from here (the window's own setup is not its jank), and a sample
+    if (scene.measured) await scene.reader.longTasks();
     await scene.sampler?.now();
     const end = from + w.seconds * SEC;
     const frames: number[] = [];
@@ -195,12 +198,12 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
     }
     if (w.name === 'stream.burst' && scene.measured) frames.push(...(await scene.reader.frames(Math.max(1, w.seconds - 3) * SEC)));
     await sleep(end - Date.now());
+    // the window's last sample, then the clock's end, so the sample falls inside the clock (a window reads only those)
+    await scene.sampler?.now();
     const to = Date.now();
-    // the end edge: the stubs' counts first, then the window's last sample and the page's counts; measured, its long
-    // tasks and the heap after a forced GC
+    // the end edge: the stubs' counts first, then the page's counts; measured, its long tasks and the heap after a forced GC
     const atEnd = await scene.stubs();
     await watching;
-    await scene.sampler?.now();
     const now = await scene.reader.counters();
     const renderer = now === null ? null : Object.fromEntries(Object.entries(now).map(([k, n]) => [k, n - (counters?.[k] ?? 0)]));
     counters = now;
@@ -392,7 +395,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     const readings: Record<string, Record<string, number | null>> = {};
     const windows: Record<string, { metrics: Record<string, Metric>; load: string | null }> = {};
     for (const run of recorded) {
-      const inWindow = scene.sampler ? scene.sampler.samples.filter((x) => x.window === run.name || (x.at >= run.from && x.at <= run.to)) : [];
+      const inWindow = scene.sampler ? samplesIn(scene.sampler.samples, run.from, run.to) : [];
       const metrics: Record<string, Metric> = scene.sampler ? { ...windowMetrics(inWindow) } : {};
       if (scene.sampler) {
         // DL-44: the machine's other work, which voids the window, and its 1-minute load, a column only

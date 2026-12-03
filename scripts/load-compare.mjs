@@ -12,8 +12,9 @@
 // the tolerance; only the flagged window is run again (`e2e:load-ab-idle` or `e2e:load-ab-stream`) unless its reading
 // depends on what ran before it (a flag in `cool` or the `floor`, or on a reading taken at the scene's end, P-mem and
 // P-heap), which repeats the whole scene (`e2e:load-ab`). `same`: anything else. `void`: an arm's window failed a validity
-// check or the machine's load passed the limit in it, so it is run again and says nothing meanwhile. `unavailable`: an
-// arm could not read the metric (a base without the probe reads only what the outside can see).
+// check or the machine's other work passed the limit in it, so it is run again and says nothing meanwhile. `unavailable`:
+// an arm could not read the metric (a base without the probe reads only what the outside can see). `missing`: the base
+// arms read a metric the tested arm did not, so the comparison has no tested reading for it.
 //
 // The verdict is exported for test/support/load.ts, which re-exports it (Interfaces §B); the summary's shape is that
 // file's LoadSummary, with `baseline.spreads` keyed `<window>/<metric>`.
@@ -79,7 +80,9 @@ const processOf = (metric) => (/^(cpu|mem)\./.test(metric) ? metric.slice(metric
 
 /**
  * The comparison's rows: for an A/B/A (arms base, head, base in run order) each primary metric's three readings, its
- * tolerance and verdict; for a single run its readings alone.
+ * tolerance and verdict; for a single run its readings alone. Every metric any arm read in the window has its row, so a
+ * metric the tested arm lacks prints as `missing` rather than dropping out; a void window keeps its reasons even when
+ * it holds no reading of the metric at all (a window with no CPU reading has no CPU metrics).
  */
 export function compare(summary) {
   const arms = [...summary.arms].sort((x, y) => x.order - y.order);
@@ -88,24 +91,31 @@ export function compare(summary) {
   const [first, head, last] = single ? [null, arms[0], null] : arms;
   const spreads = summary.baseline?.spreads ?? {};
   const rows = [];
+  const voids = new Map(); // window: the first primary metric naming it, and why it is void
   for (const { id, windows, metric: pattern } of PRIMARY) {
     for (const name of windows) {
-      const at = head.windows[name];
-      if (!at) continue;
-      for (const [metric, { unit }] of Object.entries(at.metrics)) {
-        if (!pattern.test(metric)) continue;
+      if (!arms.some((arm) => arm.windows[name])) continue;
+      const reasons = arms.flatMap((arm, i) => {
+        const w = arm.windows[name];
+        const label = single ? '' : `${ARM_LABELS[i]}: `;
+        return w?.valid === false ? (w.void.length > 0 ? w.void : ['invalid']).map((why) => `${label}${why}`) : [];
+      });
+      if (reasons.length > 0 && !voids.has(name)) voids.set(name, { id, reasons });
+      const units = new Map();
+      for (const arm of arms) for (const [metric, { unit }] of Object.entries(arm.windows[name]?.metrics ?? {})) if (pattern.test(metric) && !units.has(metric)) units.set(metric, unit);
+      for (const [metric, unit] of units) {
         const read = (arm) => arm?.windows[name]?.metrics[metric]?.value ?? null;
         const row = { id, window: name, metric, process: processOf(metric), unit, a1: read(first), a2: read(last), b: read(head) };
         if (single) {
-          rows.push(at.valid === false ? { ...row, reasons: at.void.length > 0 ? at.void : ['invalid'] } : row);
+          rows.push(reasons.length > 0 ? { ...row, reasons } : row);
           continue;
         }
-        const reasons = arms.flatMap((arm, i) => {
-          const w = arm.windows[name];
-          return w?.valid === false ? (w.void.length > 0 ? w.void : ['invalid']).map((why) => `${ARM_LABELS[i]}: ${why}`) : [];
-        });
         if (reasons.length > 0) {
           rows.push({ ...row, verdict: 'void', reasons });
+          continue;
+        }
+        if (!(metric in (head.windows[name]?.metrics ?? {}))) {
+          rows.push({ ...row, verdict: 'missing' });
           continue;
         }
         if (row.a1 === null || row.a2 === null || row.b === null) {
@@ -117,6 +127,9 @@ export function compare(summary) {
       }
     }
   }
+  // a void window no row printed (no arm read a primary metric there, as in a window with no CPU reading): one row for
+  // its reasons, so they are not lost
+  for (const [name, { id, reasons }] of voids) if (!rows.some((r) => r.window === name)) rows.push({ id, window: name, metric: null, process: '-', unit: '', a1: null, a2: null, b: null, ...(single ? {} : { verdict: 'void' }), reasons });
   return rows;
 }
 
@@ -138,7 +151,7 @@ export function lines(summary) {
       continue;
     }
     const cells = [row.a1, row.a2, row.b].map((v) => number(v, row.unit).padStart(9)).join('');
-    const tail = row.verdict === 'void' ? `void  ${row.reasons.join('; ')}` : row.verdict === 'unavailable' ? 'unavailable' : `${`tol ${number(row.tolerance, row.unit)}`.padEnd(10)}${row.verdict}${row.repeat ? `  repeat ${row.repeat}` : ''}`;
+    const tail = row.verdict === 'void' ? `void  ${row.reasons.join('; ')}` : row.verdict === 'unavailable' ? 'unavailable' : row.verdict === 'missing' ? 'missing  head did not read it' : `${`tol ${number(row.tolerance, row.unit)}`.padEnd(10)}${row.verdict}${row.repeat ? `  repeat ${row.repeat}` : ''}`;
     out.push(`${lead}${cells}  ${tail}`);
   }
   return out;
