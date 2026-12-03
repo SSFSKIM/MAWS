@@ -476,7 +476,7 @@ describe('what the phone sends', () => {
   });
 
   it('names the device by its record, its build `desk-web/<label>`, and keeps one Machine socket per machine until it is closed', () => {
-    expect(identity).toEqual({ org: 'org-cards', member: root.member, device: 'phone-1', clientClass: 'web-cards', channelKey: { privateKey: identity.channelKey.privateKey, pub: identity.channelKey.pub }, build: 'desk-web/dev', capabilities: ['rl2.sheet-cards'] });
+    expect(identity).toEqual({ org: 'org-cards', member: root.member, device: 'phone-1', clientClass: 'web-cards', channelKey: { privateKey: identity.channelKey.privateKey, pub: identity.channelKey.pub }, build: 'desk-web/dev', capabilities: ['rl2.sheet-cards', 'rl2.sheet-withdrawn'] });
     expect(identity.channelKey.privateKey.extractable).toBe(false);
     const socket = client.socketFor(machine.ref, 'http://127.0.0.1:9');
     expect(client.socketFor(machine.ref, 'http://127.0.0.1:9')).toBe(socket);

@@ -11,9 +11,9 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { endableClientRef } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { questionDigest } from '@shared/sheet/bind';
-import { SheetCardsBodySchema, type SheetCardsBody } from '@shared/sheet/cards';
+import { SHEET_WITHDRAWN, SheetCardsBodySchema, type SheetCardsBody } from '@shared/sheet/cards';
 import type { SheetLine, SheetQuestion } from '@shared/sheet/model';
-import { SheetViewPageSchema } from '@shared/sheet/view';
+import { SheetViewPageSchema, type SheetViewPage, type SheetViewWhole } from '@shared/sheet/view';
 import type { SessionRanks } from '../../src/endpoint/authorize';
 import type { RemoteChannel } from '../../src/endpoint/channels';
 import { Interest } from '../../src/endpoint/interest';
@@ -364,6 +364,33 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     await until(() => phone.part('d').whole !== null, 'the new engine session’s part');
     expect(phone.part('d').whole).toMatchObject({ session: NOW });
     expect(ids(phone, 'd')).toEqual(['q1', 'q2', 'q3']);
+  });
+});
+
+// The branch review: page 0 of a record that fell back lists the questions it withdrew (`withdrawn`), a field an older
+// phone's strict page schema refuses with the whole page. It goes only to a phone that listed `rl2.sheet-withdrawn`.
+describe('the questions a fallback withdrew, on a phone’s page', () => {
+  // the page as a phone before the field reads it: strict, with no `withdrawn`
+  const OLDER_PAGE = SheetViewPageSchema.omit({ withdrawn: true });
+  it('go to a phone that listed rl2.sheet-withdrawn, and an older phone reads every page of the same record', async () => {
+    // one phone a world, each opened on the same record: an older one, then one that lists the name
+    const read: { pages: SheetViewPage[]; whole: SheetViewWhole | null }[] = [];
+    for (const capabilities of [CARDS, [...CARDS, SHEET_WITHDRAWN]]) {
+      const w = await sheetWorld();
+      const { B, bw } = w.org;
+      const S = session(0x9a1);
+      seedRecord(w.home, 'fallback-asked', 'after', S);
+      await TERMINAL_STOPPED.place(w, S, { owners: [B] });
+      const phone = await w.open(bw, B, capabilities);
+      expect((await phone.cards('c', TERMINAL_STOPPED.sub(S))).t).toBe('subbed');
+      await until(() => phone.part('c').whole !== null, 'the sheet part');
+      read.push({ pages: phone.parts('c').flatMap((body) => (body.sheet.state === 'page' ? [body.sheet.page] : [])), whole: phone.part('c').whole });
+      await stopSheetWorlds();
+    }
+    const [older, newer] = read;
+    expect(older!.pages.length).toBeGreaterThan(0);
+    for (const page of older!.pages) expect(OLDER_PAGE.safeParse(page).success, JSON.stringify(page)).toBe(true);
+    expect(newer!.whole?.withdrawn).toEqual([{ id: 'q1', revision: 1, at: '2026-11-23T10:00:00.000Z', header: 'Auth method' }]);
   });
 });
 

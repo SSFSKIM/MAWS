@@ -40,7 +40,7 @@
 // is worked out again; at its take it goes only where the step judges that same provenance. A cut names no successor
 // (an outcome's `notDelivered` keeps its disposition without the id): the phone draws none.
 import { randomBytes } from 'node:crypto';
-import type { SheetCardsBody } from '@shared/sheet/cards';
+import { SHEET_WITHDRAWN, type SheetCardsBody } from '@shared/sheet/cards';
 import type { SheetViewPage } from '@shared/sheet/view';
 import type { SessionRanks } from './authorize';
 import type { RemoteChannel } from './channels';
@@ -109,6 +109,16 @@ type Part = {
 
 /** M4's fix round: a page as the phone is given it: no successor named (the step that admits none). */
 const withoutSuccessors = <T>(value: T): T => successorsAsSeen(() => ({ is: 'lost' }), value);
+/**
+ * C8 (the branch review): a page as this channel's phone reads it: page 0's `withdrawn` only for a phone that listed
+ * `rl2.sheet-withdrawn`; an older phone's strict page schema would refuse the whole page with it.
+ */
+const pageFor = (channel: { capabilities: readonly string[] }, page: SheetViewPage): SheetViewPage => {
+  if (page.withdrawn === undefined || channel.capabilities.includes(SHEET_WITHDRAWN)) return page;
+  const { withdrawn: _withdrawn, ...older } = page;
+  void _withdrawn;
+  return older;
+};
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isCount = (value: unknown, min: number): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
 /** A `sheet.cards` answer as the part reads it; C8: one that names no keeper is none. */
@@ -458,7 +468,7 @@ export class SheetCards implements CardsParts {
         cut = read.cut;
       }
       if (read.page < read.pages && !got.has(read.page)) {
-        got.set(read.page, { page: read, unreadable: answer.unreadable });
+        got.set(read.page, { page: pageFor(part.sub.channel, read), unreadable: answer.unreadable });
         fresh &&= answer.fresh;
       } else restarts += 1; // a page that adds nothing
       if (got.size === read.pages) {
