@@ -66,4 +66,37 @@ describe('the Files store’s holds', () => {
     await graceOver();
     expect(held()).toBeUndefined();
   });
+
+  // review round 1 (finding 2): what a hidden surface kept is its own, whichever hold goes last
+  it('keeps a hidden surface’s listing when another surface’s plain release is the last, in either order', async () => {
+    for (const order of ['kept first', 'plain first'] as const) {
+      fake = fakeClient();
+      store = createFilesStore(fake.client, { graceMs: GRACE });
+      const hidden = await watchedAndListed('files');
+      const other = store.getState().watch(S, DIR, 'viewer');
+      if (order === 'kept first') {
+        hidden.release(true);
+        other.release();
+      } else {
+        other.release();
+        hidden.release(true);
+      }
+      await graceOver();
+      expect(held(), order).toMatchObject({ status: 'ok' });
+      hidden.release();
+      expect(held(), `${order}: given back plainly`).toBeUndefined();
+    }
+  });
+
+  it('keeps the listing while another hidden surface still keeps it, when an older kept hold is given back', async () => {
+    const first = await watchedAndListed('files');
+    const second = store.getState().watch(S, DIR, 'viewer');
+    first.release(true);
+    second.release(true);
+    await graceOver();
+    first.release(); // the older one given back plainly
+    expect(held(), 'the second still keeps it').toMatchObject({ status: 'ok' });
+    second.release();
+    expect(held()).toBeUndefined();
+  });
 });

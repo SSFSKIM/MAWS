@@ -51,7 +51,6 @@ interface Watched {
   ready: Promise<void>;
   listAfter: boolean; // a listing was asked for while installing
   reinstall: boolean; // invalidated while installing: installed again once the in-flight install answers
-  keep: boolean; // the last release was a hidden surface's: the listing outlives the watch
 }
 
 // A bridge that throws is a failure with its message, so nothing stays in flight (as the git store does).
@@ -68,6 +67,10 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
   const watched = new Map<string, Watched>();
   const inflight = new Map<string, { again: boolean }>();
   const kept = new Set<string>(); // listings a hidden surface's release kept past their watch, no longer kept current
+  // review round 1: by key, the hold handles given back with `keep` and not yet given back plainly. Each hidden surface
+  // owns its keep, apart from who holds the watch, so another surface's plain release never drops what it kept.
+  const keepers = new Map<string, number>();
+  const keeping = (key: string) => (keepers.get(key) ?? 0) > 0;
   const owners = new Map<string, number>(); // holds by owner
   const own = (owner: string, by: number) => {
     if (!owners.has(owner)) gauge(`files.holds.${owner}`, () => owners.get(owner) ?? 0);
@@ -156,7 +159,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
           w.grace = null;
           if (w.state === 'failed') install(key, w); // a refused watch is tried again by the next holder
         } else {
-          w = { appSessionId, path, count: 1, grace: null, state: 'installing', ready: Promise.resolve(), listAfter: false, reinstall: false, keep: false };
+          w = { appSessionId, path, count: 1, grace: null, state: 'installing', ready: Promise.resolve(), listAfter: false, reinstall: false };
           watched.set(key, w);
           install(key, w);
         }
@@ -169,10 +172,12 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
           },
           release(keep = false) {
             if (released === 'kept' && !keep) {
-              // a kept listing given back plainly: dropped now, unless its directory is watched again
+              // a kept handle given back plainly: the listing goes once no handle keeps it, unless it is watched again
               released = 'yes';
-              held.keep = false;
-              if (kept.has(key) && !watched.has(key)) {
+              const left = (keepers.get(key) ?? 1) - 1;
+              if (left > 0) keepers.set(key, left);
+              else keepers.delete(key);
+              if (left <= 0 && kept.has(key) && !watched.has(key)) {
                 kept.delete(key);
                 drop(key);
               }
@@ -180,9 +185,9 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
             }
             if (released !== 'no') return;
             released = keep ? 'kept' : 'yes';
+            if (keep) keepers.set(key, (keepers.get(key) ?? 0) + 1);
             own(owner, -1);
             if (--held.count > 0) return;
-            held.keep = keep;
             held.grace = setTimeout(() => {
               held.grace = null;
               if (held.count > 0 || watched.get(key) !== held) return;
@@ -190,7 +195,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
               inflight.delete(key);
               // unwatched, so no longer kept current: listed afresh on the next expand; a hidden surface's listing stays
               // as it was drawn until it is watched again (or given back plainly)
-              if (held.keep) kept.add(key);
+              if (keeping(key)) kept.add(key);
               else drop(key);
               void held.ready.then(() => {
                 if (held.state === 'installed') void settled(client.invoke('files.unwatch', { appSessionId, path }));
@@ -244,6 +249,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         watched.clear();
         inflight.clear();
         kept.clear();
+        keepers.clear();
         set({ listings: new Map() });
       },
     };

@@ -103,6 +103,9 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
   const delay = options.diffDelayMs ?? GIT_DIFF_DELAY_MS;
   const watched = new Map<string, Watched>(); // by checkoutKey
   const kept = new Set<string>(); // by checkoutKey: entries a hidden surface's release kept, no longer kept current
+  // review round 1: by checkoutKey, the hold handles given back with `keep` and not yet given back plainly. Each hidden
+  // surface owns its keep, apart from who holds the watch, so another surface's plain release never drops what it kept.
+  const keepers = new Map<string, number>();
   const owners = new Map<string, number>(); // holds by owner
   const own = (owner: string, by: number) => {
     if (!owners.has(owner)) gauge(`git.holds.${owner}`, () => owners.get(owner) ?? 0);
@@ -225,13 +228,17 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
         let released: 'no' | 'kept' | 'yes' = 'no';
         return (keep = false) => {
           if (released === 'kept' && !keep) {
-            // a kept entry given back plainly: forgotten, unless a watch of it is current again
+            // a kept handle given back plainly: the entry is forgotten once no handle keeps it, unless it is watched again
             released = 'yes';
-            if (kept.has(key) && !watched.has(key)) forget(key);
+            const left = (keepers.get(key) ?? 1) - 1;
+            if (left > 0) keepers.set(key, left);
+            else keepers.delete(key);
+            if (left <= 0 && kept.has(key) && !watched.has(key)) forget(key);
             return;
           }
           if (released !== 'no') return;
           released = keep ? 'kept' : 'yes';
+          if (keep) keepers.set(key, (keepers.get(key) ?? 0) + 1);
           own(owner, -1);
           if (readsDiff) held.diffs -= 1;
           if (--held.count > 0) return;
@@ -242,7 +249,7 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
           if (entry.timer !== null) clearTimeout(entry.timer);
           // Kept, as it was, for a surface that is hidden; else forgotten: a re-mount shows nothing of this mount's branch
           // or sum, and no stale root takes a git.changed.
-          if (keep) kept.add(key);
+          if ((keepers.get(key) ?? 0) > 0) kept.add(key);
           else forget(key);
         };
       },

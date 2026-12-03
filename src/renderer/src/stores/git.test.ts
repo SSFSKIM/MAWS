@@ -351,4 +351,39 @@ describe('git store: holds by owner, a hidden surface’s release, and the diff 
     store.getState().watch(M, DIR, undefined, 'cards');
     expect(fake.pending('git.diff'), 'once, on return').toBe(1);
   });
+
+  // review round 1 (finding 2): what a hidden surface kept is its own, whichever hold goes last
+  it('keeps a hidden surface’s entry when another surface’s plain release is the last, in either order', async () => {
+    for (const order of ['kept first', 'plain first'] as const) {
+      const { fake, store, entry } = setup();
+      const hidden = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+      await fake.reply('git.watch', status());
+      const other = store.getState().watch(M, DIR, undefined, 'review', { diff: false });
+      if (order === 'kept first') {
+        hidden(true);
+        other();
+      } else {
+        other();
+        hidden(true);
+      }
+      await wait();
+      expect(entry()?.status, order).toEqual(status());
+      hidden();
+      expect(entry(), `${order}: given back plainly`).toBeUndefined();
+    }
+  });
+
+  it('keeps the entry while another hidden surface still keeps it, when an older kept hold is given back', async () => {
+    const { fake, store, entry } = setup();
+    const first = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    await fake.reply('git.watch', status());
+    const second = store.getState().watch(M, DIR, undefined, 'review', { diff: false });
+    first(true);
+    second(true);
+    await wait();
+    first();
+    expect(entry()?.status, 'the second still keeps it').toEqual(status());
+    second();
+    expect(entry()).toBeUndefined();
+  });
 });
