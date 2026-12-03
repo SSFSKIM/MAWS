@@ -142,8 +142,8 @@ runs:
         read -ra keep <<<"$KEEP"
         skip=$(node .github/scripts/setup-skip.mjs "${keep[@]}")
         echo "apt=$skip" >>"$GITHUB_OUTPUT"
-    - id: setup
-      uses: SSFSKIM/ci-kit/setup@v1
+    - uses: SSFSKIM/ci-kit/setup@v1
+      id: setup
       # A hosted Mac downloads the libreoffice cask each job, so a cask whose checksum Homebrew has not caught up with
       # fails every such job: LibreOffice re-uploaded the 26.8.3 DMGs on 2026-11-28 and `libreoffice` kept the old sha256
       # (runs 47072625871, 47083925192). There a failed setup is given one more try below, with LibreOffice taken from
