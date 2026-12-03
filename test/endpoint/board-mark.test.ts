@@ -7,6 +7,7 @@
 // the org's head gives them, for a device that listed `rl2.sheet` (the feed's `{items, silent}` shape) and one that did
 // not.
 import type { OrgState } from 'org-protocol';
+import type { HostResponse } from '@shared/ipc/host-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { boardItemId } from '@shared/attention/board-item';
 import { successor } from './org-fixtures';
@@ -195,5 +196,61 @@ describe.each<[string, string[]]>([
     expect(evs(b, 'att').map((e) => [e.seq, e.body])).toEqual([[1, change('app-1', [question(), permission('app-1', 'r1'), permission('app-1', 'r2')])]]);
     expect(frames(b)).toHaveLength(1);
     expect(JSON.stringify(b.inbox)).not.toContain('board:');
+  });
+
+  // The review of #994, finding 1: a sheet item held back while the bindings could not be read goes on the retry, so a
+  // change of marks alone must not send it sooner (its timing would tell a member who does not own the machine that a
+  // mark moved).
+  it('sends a member who does not own the machine a held-back sheet item on the retry, not sooner because a mark moved', async () => {
+    const m = await machine();
+    m.index.ready = false;
+    m.seed('app-1', [question(), permission('app-1', 'r1'), mark('app-1', 't1', TITLE)]);
+    const b = await openRemote(m.f, org.b1, org.B, { capabilities });
+    expect(await attentionFeed(b)).toEqual(snap([permission('app-1', 'r1')])); // the question held back, tried again on the retry
+    m.index.ready = true;
+    m.set('app-1', [question(), permission('app-1', 'r1'), mark('app-1', 't2')]);
+    await settle();
+    expect(frames(b)).toEqual([]);
+    await until(() => evs(b, 'att').length === 1, 'the held-back question, on the retry');
+    await settle();
+    expect(evs(b, 'att').map((e) => [e.seq, e.body])).toEqual([[1, change('app-1', [question(), permission('app-1', 'r1')])]]);
+    expect(frames(b)).toHaveLength(1);
+    expect(JSON.stringify(b.inbox)).not.toContain('board:');
+  });
+
+  // The review of #994, finding 2: a placement read a mark started while the member owned the machine, failing after
+  // they no longer do, is a read their feed no longer needs: it ends nothing.
+  it('does not end the feed of a member who stopped owning the machine when a placement read only a mark needed fails', async () => {
+    const m = await machine();
+    m.seed('app-1', [permission('app-1', 'r1')]);
+    const a = await openRemote(m.f, org.a1, org.A, { capabilities });
+    expect(await attentionFeed(a)).toEqual(snap([permission('app-1', 'r1')]));
+    // app-2's first placement read waits, then fails
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let first = true;
+    const dispatch = m.f.spine.dispatch.bind(m.f.spine);
+    m.f.spine.dispatch = async (name, input, client, reader): Promise<HostResponse | null> => {
+      if (first && name === 'session.get' && (input as { appSessionId?: string }).appSessionId === 'app-2') {
+        first = false;
+        await held;
+        return { t: 'res', id: '0', ok: false, error: { code: 'host_unavailable', message: 'away' } };
+      }
+      return dispatch(name, input, client, reader);
+    };
+    m.set('app-2', [mark('app-2', 't2')]); // a session holding only a mark: placed for its owner
+    await until(() => !first, 'app-2’s placement read');
+    await deliver(m.f, (s) => void (s.machines.find((x) => x.name === 'mini')!.owners = [org.B]));
+    await settle();
+    release();
+    await settle();
+    expect(frames(a)).toEqual([]);
+    // the feed is live: the permission's change is its first frame since the snapshot
+    m.set('app-1', [permission('app-1', 'r1'), permission('app-1', 'r2')]);
+    await until(() => evs(a, 'att').length === 1, 'the permission’s change');
+    await settle();
+    expect(evs(a, 'att').map((e) => [e.seq, e.body])).toEqual([[1, change('app-1', [permission('app-1', 'r1'), permission('app-1', 'r2')])]]);
+    expect(frames(a)).toHaveLength(1);
+    expect(JSON.stringify(a.inbox)).not.toContain('board:t2');
   });
 });
