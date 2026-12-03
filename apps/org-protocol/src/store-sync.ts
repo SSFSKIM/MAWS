@@ -27,6 +27,7 @@
 // A whole list's answer wants every record the hub lacks, holds under another digest, or holds under that digest and
 // not yet whole (a file of it missing). A stream list's answer is per stream: see `StoreStream`.
 import { canonicalize } from './canonical.ts';
+import { utf8 } from './keys.ts';
 import { sha256Hex } from './sha256.ts';
 import { exactly, isHex64, isListOf, isStoreCount, isStoreText, type Hex64 } from './store-shape.ts';
 import {
@@ -36,6 +37,7 @@ import {
   isStoreOwners,
   isStoreRecord,
   isStreamName,
+  STORE_CALL_MAX_BYTES,
   STORE_FILE_MAX_BYTES,
   STORE_LIST_MAX_ENTRIES,
   STORE_LIST_MAX_STREAMS,
@@ -94,7 +96,9 @@ export type StoreEntry = { id: string; digest: Hex64; whose: Hex64 };
  * numbers it holds equals `digest`, wants nothing; where it holds `count` or more and the digests differ, drops the
  * stream's copy and wants all (`after: null`, `held: 0`); where it holds fewer, names the highest number it holds and
  * how many it holds up to it (`after`, `held`). The machine sends what lies above `after` when it counts `held` records
- * of its own up to there, and the whole stream when it does not. The hub keeps a record once by its number.
+ * of its own up to there, and the whole stream when it does not. The hub keeps a record once by its number. A copy it
+ * stopped serving for its owners is dropped, not kept aside, so the records sent again replace it; and the hub takes a
+ * stream's record only where the digest of its envelope's `whose` is the entry's.
  */
 export type StoreStream = { project: string; writer: string; whose: Hex64; from: number; to: number; count: number; digest: Hex64 };
 type ListHead = { v: 1; link: number; list: number; kind: string; status: StoreStatus };
@@ -105,7 +109,8 @@ export type StoreStreamWant = { project: string; writer: string; after: number |
 type AnswerHead = { v: 1; link: number; list: number; kind: string };
 export type StoreListAnswer = (AnswerHead & { form: 'whole'; want: string[] }) | (AnswerHead & { form: 'streams'; want: StoreStreamWant[] });
 
-/** Records of one kind, in answer to the list they name; their sum within a call. */
+/** Records of one kind, in answer to the list they name; their sum within a call. A record over
+ * `STORE_RECORD_MAX_BYTES` does not fail the call: it is answered `too-large` by itself. */
 export type StoreRecordsCall = { v: 1; link: number; list: number; kind: string; records: StoreRecord[] };
 /** A record taken, with the files of it the hub lacks at that moment; or not taken: sent under another digest than the
  * list gave, not named by the list, or too large. */
@@ -147,11 +152,31 @@ function isStream(value: unknown): value is StoreStream {
 
 const isHead = (value: Record<string, unknown>): boolean => value.v === 1 && isStoreCount(value.link, 1) && isStoreCount(value.list, 1) && isStoreKind(value.kind);
 
+/** A list in either form. A kind that is off names nothing: `on: false` with a record or a stream says two things. */
 export function isStoreList(value: unknown): value is StoreList {
   const head = ['v', 'link', 'list', 'kind', 'status', 'form'];
-  if (exactly(value, [...head, 'entries'])) return value.form === 'whole' && isHead(value) && isStoreStatus(value.status) && isListOf(value.entries, STORE_LIST_MAX_ENTRIES, isEntry, (e) => e.id);
-  return exactly(value, [...head, 'streams']) && value.form === 'streams' && isHead(value) && isStoreStatus(value.status) && isListOf(value.streams, STORE_LIST_MAX_STREAMS, isStream, streamName);
+  let named: unknown[];
+  if (exactly(value, [...head, 'entries'])) {
+    const { entries } = value;
+    if (value.form !== 'whole' || !isListOf(entries, STORE_LIST_MAX_ENTRIES, isEntry, (e) => e.id)) return false;
+    named = entries;
+  } else if (exactly(value, [...head, 'streams'])) {
+    const { streams } = value;
+    if (value.form !== 'streams' || !isListOf(streams, STORE_LIST_MAX_STREAMS, isStream, streamName)) return false;
+    named = streams;
+  } else {
+    return false;
+  }
+  const { status } = value;
+  return isHead(value) && isStoreStatus(status) && (status.on || named.length === 0);
 }
+
+/**
+ * Whether `value`, as the JSON a call or an answer sends, is within `STORE_CALL_MAX_BYTES`. The guards hold a shape and
+ * its counts; the bytes of a whole batch (records, presses, answers) are held here, by whoever builds one, and by the
+ * hub where it reads a body.
+ */
+export const storeCallFits = (value: unknown): boolean => utf8(JSON.stringify(value)).length <= STORE_CALL_MAX_BYTES;
 
 function isStreamWant(value: unknown): value is StoreStreamWant {
   if (!exactly(value, ['project', 'writer', 'after', 'held']) || !isStreamName(value)) return false;

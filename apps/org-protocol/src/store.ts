@@ -80,6 +80,12 @@ export const isStoreId = (value: unknown): value is string => typeof value === '
 /** A press's key, a line's, a notice's id: the sheet's key grammar, which a UUID fits. */
 export const isStoreKey = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9._:-]{8,128}$/.test(value);
 
+/**
+ * A session, a project or a writer as the store names one: the characters ids and writers are made of, so a list's
+ * length in characters is its length in bytes and every name is one RFC 8785 can write.
+ */
+export const isStoreName = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max && /^[A-Za-z0-9._:~/@-]+$/.test(value);
+
 /** Member ids, sorted and none twice, at least one and at most `STORE_OWNERS_MAX`. */
 export function isStoreOwners(value: unknown): value is MemberId[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > STORE_OWNERS_MAX) return false;
@@ -91,8 +97,8 @@ export function isStoreWhose(value: unknown): value is StoreWhose {
   return (
     exactly(value, ['of', 'session', 'project', 'owners']) &&
     value.of === 'session' &&
-    isStoreText(value.session, 128) &&
-    (value.project === null || isStoreText(value.project, 64)) &&
+    isStoreName(value.session, 128) &&
+    (value.project === null || isStoreName(value.project, 64)) &&
     isStoreOwners(value.owners)
   );
 }
@@ -110,7 +116,7 @@ export function isStoreNotice(value: unknown): value is StoreNotice {
 }
 
 /** A stream: a writer in a project, since a writer's numbers start again in another project. */
-export const isStreamName = (value: Fields): boolean => isStoreText(value.project, 64) && isStoreText(value.writer, 160);
+export const isStreamName = (value: Fields): boolean => isStoreName(value.project, 64) && isStoreName(value.writer, 160);
 
 function isStreamAt(value: unknown): value is StoreStreamAt {
   return exactly(value, ['project', 'writer', 'seq']) && isStreamName(value) && isStoreCount(value.seq, 1);
@@ -133,12 +139,14 @@ export function isStoreEnvelope(value: unknown): value is StoreEnvelope {
 
 export const isStoreBody = (value: unknown): value is StoreBody => isJsonObject(value);
 
-/** An envelope and a body together within `STORE_RECORD_MAX_BYTES`. */
+/** An envelope and a body, whatever their size: `recordFits` says whether a record is one the hub takes whole. */
 export function isStoreRecord(value: unknown): value is StoreRecord {
-  if (!exactly(value, ['envelope', 'body'])) return false;
-  const { envelope, body } = value;
-  return isStoreEnvelope(envelope) && isStoreBody(body) && recordBytes(envelope, body) <= STORE_RECORD_MAX_BYTES;
+  return exactly(value, ['envelope', 'body']) && isStoreEnvelope(value.envelope) && isStoreBody(value.body);
 }
+
+/** Whether a record is within `STORE_RECORD_MAX_BYTES`. A machine sends a larger one as a stub; the hub answers one
+ * that came anyway `too-large`, by itself, and takes the rest of its call. */
+export const recordFits = (record: StoreRecord): boolean => recordBytes(record.envelope, record.body) <= STORE_RECORD_MAX_BYTES;
 
 export function isStoreStub(value: unknown): value is StoreStub {
   return exactly(value, ['stub', 'title', 'state']) && value.stub === 'too-large' && isStoreText(value.title, 240) && isStoreText(value.state, 64);

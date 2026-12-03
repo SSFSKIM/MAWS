@@ -2,7 +2,7 @@
 // two forms, the hub's answers, the records call, the refusals, the transcripts both sides replay, and RL1's two nudges.
 import { describe, expect, it } from 'vitest';
 import { isCapabilities, isNotify, isStoreAsk, isStoreReady, RL1_CAPABILITIES } from '../src/relay.ts';
-import { PUSH_CAPABILITIES, recordDigest, STORE_CALL_MAX_BYTES, STORE_LIST_MAX_ENTRIES, STORE_LIST_MAX_STREAMS, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_PRIVATE_NOTICES_MAX, STORE_RECORDS_MAX } from '../src/store.ts';
+import { isStoreRecord, PUSH_CAPABILITIES, recordDigest, recordFits, STORE_CALL_MAX_BYTES, STORE_LIST_MAX_ENTRIES, STORE_LIST_MAX_STREAMS, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_PRIVATE_NOTICES_MAX, STORE_RECORDS_MAX } from '../src/store.ts';
 import { isStoreAnswersAnswer, isStoreAnswersCall, isStorePressesAnswer, isStorePressesCall } from '../src/store-answer.ts';
 import {
   isStoreBytesAnswer,
@@ -15,6 +15,7 @@ import {
   STORE_PATHS,
   STORE_REFUSALS,
   storeBytesPath,
+  storeCallFits,
   streamDigest,
 } from '../src/store-sync.ts';
 import { pressTranscripts, STORE_FIXTURES, STORE_OTHER, STORE_OWNER, STORE_TRANSCRIPTS, type StoreStep } from '../vectors/store.ts';
@@ -46,6 +47,7 @@ describe('a list', () => {
       'a status with a key more': { status: { ...status, kinds: [] } },
       'a private count of zero': { status: { ...status, private: [{ owners: [STORE_OWNER], count: 0, notices: [] }] } },
       'one set of owners counted twice': { status: { ...status, private: [status.private[0], status.private[0]] } },
+      'a kind that is off and names a record': { status: { ...status, on: false } },
       'a private notice with a line': { status: { ...status, private: [{ owners: [STORE_OWNER], count: 1, notices: [{ id: 'private-0001', line: 'x' }] }] } },
     });
     const [stream] = streamList.streams;
@@ -56,6 +58,9 @@ describe('a list', () => {
       'a count of zero': { streams: [{ ...stream, count: 0 }] },
       'a digest that is not hexadecimal': { streams: [{ ...stream, digest: 'numbers' }] },
       'a project longer than a project is': { streams: [{ ...stream, project: 'p'.repeat(65) }] },
+      'a writer with a character a name has not': { streams: [{ ...stream, writer: 'mini/세션' }] },
+      'a writer that RFC 8785 cannot write': { streams: [{ ...stream, writer: 'mini/\ud800' }] },
+      'a kind that is off and names a stream': { status: { ...streamList.status, on: false } },
       'more streams than a list holds': { streams: Array.from({ length: STORE_LIST_MAX_STREAMS + 1 }, (_, i) => ({ ...stream, writer: `mini/s-${i}` })) },
     });
     expectRefused(isStoreListAnswer, streamAnswer, {
@@ -63,6 +68,7 @@ describe('a list', () => {
       'holding some of a stream it wants whole': { want: [{ ...streamAnswer.want[0], after: null, held: 1 }] },
     });
     expect(isStoreListAnswer({ ...streamAnswer, want: [{ ...streamAnswer.want[0], after: null, held: 0 }] })).toBe(true);
+    expect(isStoreList({ ...wholeList, status: { ...status, on: false }, entries: [] }), 'a kind that is off, with nothing named').toBe(true);
   });
 
   it('digests the numbers a stream keeps, whatever order they are given in', () => {
@@ -105,6 +111,12 @@ describe('the records call and the bytes', () => {
       'a record taken with no digest': { records: [{ id: 't-0001', taken: true, lacks: [] }] },
       'a record both taken and refused': { records: [{ id: 't-0001', taken: true, digest: recordDigest(task.envelope, task.body), lacks: [], why: 'too-large' }] },
     });
+    // a record too large to take does not fail its call: the hub answers it `too-large` by itself
+    const large = { envelope: { ...task.envelope, id: 't-large' }, body: { text: 'x'.repeat(600_000) } };
+    expect(isStoreRecord(large) && !recordFits(large) && recordFits(task)).toBe(true);
+    expect(isStoreRecordsCall({ ...recordsCall, records: [task, large] })).toBe(true);
+    expect(storeCallFits({ ...recordsCall, records: [task, large] })).toBe(true);
+    expect(storeCallFits({ ...recordsCall, records: [large, { ...large, envelope: { ...large.envelope, id: 't-larger' } }] })).toBe(false);
     expectRefused(isStoreRecordsCall, recordsCall, {
       'no record': { records: [] },
       'a record of another kind than the call’s': { kind: 'question' },
@@ -154,8 +166,11 @@ describe('the transcripts', () => {
 
   it('answer a list again from what is lacked then, and refuse what a newer list or link overtook', () => {
     const [twice, older, link] = STORE_TRANSCRIPTS;
-    expect(twice.steps[0].body).toEqual(twice.steps[2].body);
-    expect(twice.steps[0].answer).not.toEqual(twice.steps[2].answer);
+    expect(twice.steps.map((step) => step.call)).toEqual(['list', 'list', 'records', 'list', 'list']);
+    expect(twice.steps[1].body).toEqual(twice.steps[0].body);
+    expect(twice.steps[1].answer).toEqual(twice.steps[0].answer);
+    expect(twice.steps[3].body).toEqual(twice.steps[0].body);
+    expect(twice.steps[3].answer).not.toEqual(twice.steps[0].answer);
     expect(older.steps[2].answer).toEqual({ error: 'stale-list' });
     expect(link.steps[1].answer).toEqual({ error: 'stale-link' });
   });

@@ -22,8 +22,10 @@
 // machine's own state is the machine's: that it read the org's state afresh on its present link (before which no press
 // is checked at all), the member's standing, the read-only setting and the kind's switch.
 import { isWebAuthnAssertion, type WebAuthnAssertion } from './action.ts';
+import { canonicalize } from './canonical.ts';
 import { isPublicKey, isSig, keyId, signInput, signingInput, verifyInput, type B64, type Sig, type SigningKey } from './keys.ts';
 import { isIsoMillis, isMachineRef, isMemberId, type MemberId } from './names.ts';
+import { sha256Hex } from './sha256.ts';
 import {
   isStoreId,
   isStoreKey,
@@ -120,7 +122,7 @@ export function isPress(value: unknown): value is Press {
     isIsoMillis(value.signed) &&
     (value.certified === undefined || isCertifiedKey(value.certified)) &&
     isSig(value.sig);
-  return shaped && isJsonObject(value) && canonicalBytes(signedPart(value)) <= STORE_PRESS_MAX_BYTES;
+  return shaped && isJsonObject(value) && canonicalBytes(value) <= STORE_PRESS_MAX_BYTES;
 }
 
 export function isStoredPress(value: unknown): value is StoredPress {
@@ -133,6 +135,18 @@ function signedPart(press: object): Record<string, unknown> {
   delete body.sig;
   delete body.certified;
   return body;
+}
+
+/**
+ * The fingerprint of a press: SHA-256, hexadecimal, of the canonical text its signature covers. A press's key is its
+ * signer's to choose, so a key alone does not say which press it is: the hub takes a key once a machine and refuses a
+ * second press under it at its intake, and a machine remembers each key it answered with this fingerprint. A press
+ * handed under a known key with another fingerprint is neither applied nor answered with what the first was, which was
+ * cut for another act and perhaps another member; it can exist only where the hub broke its own rule, and ends when
+ * the hub expires it.
+ */
+export function pressFingerprint(press: UnsignedPress | Press): Hex64 {
+  return sha256Hex(canonicalize(signedPart(press)));
 }
 
 /** `signingInput('smns-store-press-v1', the press without sig and certified)`. */
@@ -158,8 +172,9 @@ const uncertified = (code: VerdictCode): CertifiedChecked => ({ ok: false, code 
  * A certified key checked against the org's state, and the device it resolves to. In order, each refusing with its
  * code: the shape, and dates that run forward for at most `STORE_CERT_MAX_MS` (`malformed`); the org is the state's
  * (`malformed`); the member is listed (`not-listed`); exactly one `web-cards` device of the member has a passkey with
- * the assertion's credential, and it is `device` where one is given (`unknown-signer`: the state holds device ids
- * apart and not credentials, so a credential two devices list resolves to neither); the passkey's relying party is one
+ * the assertion's credential, no other device in the org lists that credential or that passkey's key, and it is
+ * `device` where one is given (`unknown-signer`: the state holds device ids apart and not passkeys, so a passkey two
+ * devices list, a member's or two members', resolves to none of them); the passkey's relying party is one
  * of `sites`, compared as the whole string and never as a suffix (`origin`); the assertion verifies against that
  * passkey for the origin `https://<rpId>`, over the certificate's digest, with user verification and no counter, since
  * a passkey an account syncs reports none (`verifyAssertion`'s codes); `at` is within the dates (`expired`).
@@ -183,6 +198,8 @@ export async function checkCertified(certified: unknown, input: { state: OrgStat
   const device = found.length === 1 ? found[0] : undefined;
   const passkey = device?.passkey;
   if (device === undefined || passkey === undefined || (input.device !== undefined && device.id !== input.device)) return uncertified('unknown-signer');
+  const listed = input.state.members.flatMap((m) => m.devices).filter((d) => d.passkey !== undefined && (d.passkey.credentialId === passkey.credentialId || d.passkey.publicKey === passkey.publicKey));
+  if (listed.length !== 1) return uncertified('unknown-signer');
   if (!input.sites.includes(passkey.rpId)) return uncertified('origin');
   const verdict = await verifyAssertion(assertion, passkey, `https://${passkey.rpId}`, await certificateDigest(certificate));
   if (!verdict.ok) return uncertified(verdict.code);
@@ -190,7 +207,8 @@ export async function checkCertified(certified: unknown, input: { state: OrgStat
   return { ok: true, device };
 }
 
-export type PressChecked = { ok: true; device: Device } | { ok: false; refusal: PressRefusal; detail?: VerdictCode };
+/** `too-new` is the check's alone: a clock catches up, so a machine sends no such refusal (store-answer.ts). */
+export type PressChecked = { ok: true; device: Device } | { ok: false; refusal: PressRefusal | 'too-new'; detail?: VerdictCode };
 const unproven = (detail: VerdictCode): PressChecked => ({ ok: false, refusal: 'not-proven', detail });
 
 /**
@@ -204,9 +222,10 @@ const unproven = (detail: VerdictCode): PressChecked => ({ ok: false, refusal: '
  * than the form's, `bad-signature`).
  *
  * A certificate's dates are judged at `signed`, so a press that waited at the hub past its certificate's end is still
- * the owner's. `arriving` is the hub's check of a press as a page sends it, and holds it to the present instead:
- * `signed` within `STORE_CLOCK_MS` of `now` either way, and the certificate good at `now`. The browser sets `signed`,
- * so without it a browser whose certificate ended could keep pressing, backdated, with no new gesture.
+ * the owner's. `arriving` is the hub's check of a press as a page sends it, and holds it to the present as well:
+ * `signed` within `STORE_CLOCK_MS` of `now` either way, and the certificate good at `now` and at `signed` both, so the
+ * hub takes no press its machine would refuse. The browser sets `signed`, so without it a browser whose certificate
+ * ended could keep pressing, backdated, with no new gesture.
  */
 export async function checkPress(press: unknown, input: { state: OrgState; machine: string; sites: readonly string[]; now: number; arriving?: boolean }): Promise<PressChecked> {
   const { state, now } = input;
@@ -225,8 +244,10 @@ export async function checkPress(press: unknown, input: { state: OrgState; machi
   } else if (form === 'certified' && press.certified !== undefined) {
     const { certificate } = press.certified;
     if (certificate.org !== press.org || certificate.member !== press.member) return unproven('unknown-signer');
-    const checked = await checkCertified(press.certified, { state, sites: input.sites, at: arriving ? new Date(now).toISOString() : press.signed, device: device.id });
+    const checked = await checkCertified(press.certified, { state, sites: input.sites, at: press.signed, device: device.id });
     if (!checked.ok) return unproven(checked.code);
+    const present = new Date(now).toISOString();
+    if (arriving && (present < certificate.from || present > certificate.until)) return unproven('expired');
     pub = certificate.key;
   } else {
     return unproven('unknown-signer');

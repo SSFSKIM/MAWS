@@ -1,4 +1,81 @@
 {
- "about": "Presses signed in real browsers by apps/desk-web/e2e/store-press.spec.ts on the gate's runner, each by a key the page made and cannot export (docs/doperpowers/plans/2026-12-03-hosted-store-h0-contracts.md, acceptance 4). To make them again: run the e2e:desk-web gate, read the lines that begin STORE-BROWSER-PRESS from its log, and put the JSON object of each here. Test keys only.",
- "presses": []
+ "about": "Presses signed in real browsers by apps/desk-web/e2e/store-press.spec.ts on the gate's runner (run 47144095301), each by a key the page made and cannot export (docs/doperpowers/plans/2026-12-03-hosted-store-h0-contracts.md, acceptance 4). To make them again: run the e2e:desk-web gate, read the lines that begin STORE-BROWSER-PRESS from its log, and put the JSON object of each here. Test keys only.",
+ "presses": [
+  {
+   "browser": "chromium",
+   "pub": "BOm_uixC51sKiBvfwf1dlmmPfvcjzXtfQbOPM9_wPJgbhse5LwRhHKYsYhCNrCIOED4ofKYiJX9Xjo3AFraCcME",
+   "canonical": "{\"bound\":null,\"bytes\":[],\"device\":\"dev-browser\",\"key\":\"00000000-0000-4000-8000-000000000001\",\"kind\":\"task\",\"lines\":[{\"alpha\":[0.1,0,1e-7],\"key\":\"line-key-0001\",\"nested\":{\"a\":true,\"b\":null},\"text\":\"Done — 완료 🙂 \\\"quoted\\\"\\n\\u0007\",\"zeta\":1e+21}],\"machine\":\"mref-store-0000001\",\"member\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"org\":\"org-store\",\"record\":\"t-0001\",\"signed\":\"2026-12-03T09:00:00.000Z\",\"v\":1}",
+   "press": {
+    "v": 1,
+    "key": "00000000-0000-4000-8000-000000000001",
+    "org": "org-store",
+    "machine": "mref-store-0000001",
+    "member": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "device": "dev-browser",
+    "kind": "task",
+    "record": "t-0001",
+    "bound": null,
+    "lines": [
+     {
+      "zeta": 1e+21,
+      "key": "line-key-0001",
+      "text": "Done — 완료 🙂 \"quoted\"\n\u0007",
+      "alpha": [
+       0.1,
+       0,
+       1e-07
+      ],
+      "nested": {
+       "b": null,
+       "a": true
+      }
+     }
+    ],
+    "bytes": [],
+    "signed": "2026-12-03T09:00:00.000Z",
+    "sig": {
+     "kid": "SxP6KDC-hZ9TpQr97xXveA",
+     "value": "pPFUXSSWV9DQA1kWaUFJEkViYRKM8Rvj7TP_pBPqOlX_wIQptYbQc_X4kcMPdIczQKQ-BfkTFrw276wuDJ1yNA"
+    }
+   }
+  },
+  {
+   "browser": "webkit",
+   "pub": "BL60HXbPAG2cspxnAlXr68GKTvJDdyVN_LQF3ICrHqOaK51v4WLAzKkuieZ25JU9eIjkWEromkCvrtcIImbNL_s",
+   "canonical": "{\"bound\":null,\"bytes\":[],\"device\":\"dev-browser\",\"key\":\"00000000-0000-4000-8000-000000000001\",\"kind\":\"task\",\"lines\":[{\"alpha\":[0.1,0,1e-7],\"key\":\"line-key-0001\",\"nested\":{\"a\":true,\"b\":null},\"text\":\"Done — 완료 🙂 \\\"quoted\\\"\\n\\u0007\",\"zeta\":1e+21}],\"machine\":\"mref-store-0000001\",\"member\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"org\":\"org-store\",\"record\":\"t-0001\",\"signed\":\"2026-12-03T09:00:00.000Z\",\"v\":1}",
+   "press": {
+    "v": 1,
+    "key": "00000000-0000-4000-8000-000000000001",
+    "org": "org-store",
+    "machine": "mref-store-0000001",
+    "member": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "device": "dev-browser",
+    "kind": "task",
+    "record": "t-0001",
+    "bound": null,
+    "lines": [
+     {
+      "zeta": 1e+21,
+      "key": "line-key-0001",
+      "text": "Done — 완료 🙂 \"quoted\"\n\u0007",
+      "alpha": [
+       0.1,
+       0,
+       1e-07
+      ],
+      "nested": {
+       "b": null,
+       "a": true
+      }
+     }
+    ],
+    "bytes": [],
+    "signed": "2026-12-03T09:00:00.000Z",
+    "sig": {
+     "kid": "0Le3P98XzL87B6PUOwQm_g",
+     "value": "CHNnr-AhSpOA29F2TbjHWDx85m5M983pmnr9XOKOjxouM8xXbiG4e4UJ6vjSkif5rzG7A3McA7NnQ0rc_FZ7uw"
+    }
+   }
+  }
+ ]
 }

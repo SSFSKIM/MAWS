@@ -111,8 +111,9 @@ export const STORE_TRANSCRIPTS: StoreTranscript[] = [
     about: 'The answer to a list is lost. The machine sends the same list again and is answered again, from what the hub lacks at that moment; the same number with other content is refused.',
     steps: [
       { call: 'list', note: 'the list; its answer is lost on the way', body: wholeList, status: 200, answer: wholeAnswer },
-      { call: 'records', note: 'meanwhile one record of it arrived', body: { ...recordsCall, records: [task] }, status: 200, answer: { ...recordsAnswer, records: [recordsAnswer.records[0]] } },
-      { call: 'list', note: 'the same list again: answered from what is lacked now', body: wholeList, status: 200, answer: { ...wholeAnswer, want: ['t-0002'] } },
+      { call: 'list', note: 'the same list again: answered again, the same', body: wholeList, status: 200, answer: wholeAnswer },
+      { call: 'records', note: 'one of the two records it wants', body: { ...recordsCall, records: [task] }, status: 200, answer: { ...recordsAnswer, records: [recordsAnswer.records[0]] } },
+      { call: 'list', note: 'the same list once more, after a restart: answered from what is lacked now', body: wholeList, status: 200, answer: { ...wholeAnswer, want: ['t-0002'] } },
       { call: 'list', note: 'the same number with other content', body: { ...wholeList, entries: [entry(task)] }, status: 409, answer: refused('list-reused') },
     ],
   },

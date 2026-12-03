@@ -17,6 +17,7 @@ import {
   isStoredPress,
   PRESS_SIGNERS,
   PRESS_STATES,
+  pressFingerprint,
   pressSigningInput,
   signPress,
   type CertifiedKey,
@@ -82,6 +83,11 @@ describe('a press’s shape', () => {
     delete unsigned.sig;
     expect(pressSigningInput(press)).toEqual(signingInput(SIGNING_DOMAINS.storePress, unsigned));
     expect(pressSigningInput(certified)).toEqual(pressSigningInput(press));
+    // a press's fingerprint is of what its signature covers: the same for the same act, another for another under one key
+    expect(pressFingerprint(press)).toMatch(/^[0-9a-f]{64}$/);
+    expect(pressFingerprint(certified)).toBe(pressFingerprint(press));
+    expect(pressFingerprint(await signer.native({ record: 't-0002' }))).not.toBe(pressFingerprint(press));
+    expect(pressFingerprint(await signer.native({ member: SIGNER_OTHER, device: 'dev-other-mac' }, signer.keys.otherChannel))).not.toBe(pressFingerprint(press));
     expect(SIGNING_DOMAINS.storePress).toBe('smns-store-press-v1');
     expect(SIGNING_DOMAINS.storeCert).toBe('smns-store-cert-v1');
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', signingInput(SIGNING_DOMAINS.storeCert, signer.certificate())));
@@ -123,6 +129,10 @@ describe('what a verifier checks', () => {
     expect(await arriving(backdated, NOW)).toEqual(refusal('too-old'));
     const today = await signer.certified({}, ended);
     expect(await arriving(today, NOW)).toEqual(refusal('not-proven', 'expired'));
+    // signed a moment before its certificate begins: within the hub's minute, and a press every machine would refuse
+    const early = await signer.certified({ signed: iso(NOW - 30_000) });
+    expect(await arriving(early, NOW)).toEqual(refusal('not-proven', 'expired'));
+    expect(await check(early)).toEqual(refusal('not-proven', 'expired'));
   });
 
   it('refuses a signer the state does not list for the member', async () => {
@@ -203,6 +213,12 @@ describe('what a verifier checks', () => {
     const twice: OrgState = { ...signer.state, members: signer.state.members.map((m) => (m.id === SIGNER_OWNER ? { ...m, devices: [...m.devices, { ...m.devices[1], id: 'dev-browser-2' }] } : m)) };
     expect(await checkCertified(certified, { ...input, state: twice })).toEqual({ ok: false, code: 'unknown-signer' });
     expect(await checkPress(await signer.certified(), { ...at(), state: twice })).toEqual(refusal('not-proven', 'unknown-signer'));
+    // nor does a passkey another member's device lists too, under whatever credential id
+    const shared: OrgState = {
+      ...signer.state,
+      members: signer.state.members.map((m) => (m.id === SIGNER_OTHER ? { ...m, devices: [...m.devices, { ...signer.state.members[0].devices[1], id: 'dev-other-browser', passkey: { ...signer.browser.passkey, credentialId: base64urlEncode(Uint8Array.from([7, 7, 7, 7])) } }] } : m)),
+    };
+    expect(await checkCertified(certified, { ...input, state: shared })).toEqual({ ok: false, code: 'unknown-signer' });
     const gone: OrgState = { ...signer.state, members: signer.state.members.map((m) => ({ ...m, devices: m.devices.filter((d) => d.id !== 'dev-browser') })) };
     expect(await checkCertified(certified, { ...input, state: gone })).toEqual({ ok: false, code: 'unknown-signer' });
     expect(await checkPress(await signer.certified(), { ...at(), state: gone })).toEqual(refusal('not-proven', 'not-listed'));

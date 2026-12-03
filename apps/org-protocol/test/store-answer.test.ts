@@ -3,6 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { STORE_ANSWER_MAX_BYTES, STORE_RECORDS_MAX } from '../src/store.ts';
 import {
+  answerRef,
+  isHandedPress,
   isPressAnswer,
   isPressAnswerRef,
   isPressFate,
@@ -31,7 +33,9 @@ describe('an answer', () => {
   });
 
   it('names every refusal before the door, and the hub’s three ends', () => {
-    expect(PRESS_REFUSALS).toEqual(['malformed', 'not-here', 'not-proven', 'not-theirs', 'read-only', 'switched-off', 'old-door', 'file-missing', 'too-old', 'too-new']);
+    // `too-new` is not among them: a clock catches up, so a machine leaves such a press handed
+    expect(PRESS_REFUSALS).toEqual(['malformed', 'not-here', 'not-proven', 'not-theirs', 'read-only', 'switched-off', 'old-door', 'file-missing', 'too-old']);
+    expect(isPressAnswer({ ...head, part: 'refusal', refusal: 'too-new' })).toBe(false);
     expect(PRESS_ENDS).toEqual(['cancelled', 'expired', 'machine-gone']);
     for (const name of PRESS_REFUSALS) expect(isPressAnswer({ ...head, part: 'refusal', refusal: name }), name).toBe(true);
   });
@@ -58,14 +62,21 @@ describe('the two calls of a press’s road', () => {
     const signer = await StoreSigner.make();
     const stored = { press: await signer.native(), recorded: SIGNER_NOW };
     expectExact(isStorePressesCall, { v: 1, after: null });
-    expect(isStorePressesCall({ v: 1, after: key })).toBe(true);
-    expect(isStorePressesCall({ v: 1, after: 'short' })).toBe(false);
+    expectExact(isStorePressesCall, { v: 1, after: { recorded: SIGNER_NOW, key } });
+    expect(isStorePressesCall({ v: 1, after: key })).toBe(false);
+    expect(isStorePressesCall({ v: 1, after: { recorded: SIGNER_NOW, key: 'short' } })).toBe(false);
     expectExact(isStorePressesAnswer, { v: 1, presses: [stored], more: false });
     expect(isStorePressesAnswer({ v: 1, presses: [], more: false })).toBe(true);
     expect(isStorePressesAnswer({ v: 1, presses: [stored, stored], more: true })).toBe(false);
     expect(isStorePressesAnswer({ v: 1, presses: [{ press: stored.press }], more: false })).toBe(false);
+    expect(isStorePressesAnswer({ v: 1, presses: [], more: true }), 'more promised, and nothing to go on from').toBe(false);
+    // a press out of shape is the machine's to refuse by itself: the page holds its key and no more
+    const odd = { press: { key, v: 2, shape: 'of a later version' }, recorded: SIGNER_NOW };
+    expectExact(isHandedPress, odd);
+    expect(isStorePressesAnswer({ v: 1, presses: [stored, { ...odd, press: { ...odd.press, key: 'another-key-0002' } }], more: false })).toBe(true);
+    expect(isHandedPress({ press: { v: 1 }, recorded: SIGNER_NOW })).toBe(false);
     expectExact(isStoreAnswersCall, { v: 1, answers: [refusal, verdict] });
-    expectRefused(isStoreAnswersCall, { v: 1, answers: [receipt] }, { 'no answer': { answers: [] }, 'more answers than a call holds': { answers: Array.from({ length: STORE_RECORDS_MAX + 1 }, () => receipt) } });
+    expectRefused(isStoreAnswersCall, { v: 1, answers: [receipt] }, { 'one part sent twice': { answers: [receipt, { ...receipt, receipt: { other: true } }] }, 'no answer': { answers: [] }, 'more answers than a call holds': { answers: Array.from({ length: STORE_RECORDS_MAX + 1 }, (_, i) => ({ ...receipt, key: `press-key-${i}` })) } });
   });
 
   it('confirm an answer by its press, its part and, for a verdict, its line', () => {
@@ -74,6 +85,9 @@ describe('the two calls of a press’s road', () => {
     expect(isPressAnswerRef({ key, part: 'receipt', line: 'line-key-0001' })).toBe(false);
     expect(isPressAnswerRef({ key, part: 'verdict' })).toBe(false);
     expectExact(isStoreAnswersAnswer, { v: 1, confirmed: [{ key, part: 'refusal' }], gone: [{ key, part: 'verdict', line: 'line-key-0001' }] });
+    expect(isStoreAnswersAnswer({ v: 1, confirmed: [{ key, part: 'receipt' }], gone: [{ key, part: 'receipt' }] }), 'one part both confirmed and gone').toBe(false);
+    expect(isStoreAnswersAnswer({ v: 1, confirmed: [{ key, part: 'receipt' }, { key, part: 'receipt' }], gone: [] })).toBe(false);
+    expect([refusal, receipt, verdict].map(answerRef)).toEqual([{ key, part: 'refusal' }, { key, part: 'receipt' }, { key, part: 'verdict', line: 'line-key-0001' }]);
   });
 });
 
