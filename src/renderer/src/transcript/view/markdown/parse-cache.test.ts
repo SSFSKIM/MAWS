@@ -16,9 +16,10 @@ interface Tree {
 // A processor as unified hands it to a plugin at freeze: its parser already set by remark-parse.
 function processor(build: (text: string) => Tree = (text) => ({ type: 'root', children: [{ type: 'text', value: text.slice(0, 8), position: { start: { offset: 0 }, end: { offset: text.length } } }] })) {
   const calls: string[] = [];
-  const self = { parser: (text: string) => (calls.push(text), build(text)) as Tree | undefined };
+  // the processor's parser as unified calls it, with the text and its file (unused here)
+  const self: { parser: (text: string, file: unknown) => Tree | undefined } = { parser: (text) => (calls.push(text), build(text)) };
   (remarkParseCache as unknown as (this: typeof self) => void).call(self);
-  return { parse: (text: string) => self.parser(text, undefined as never) as Tree, calls };
+  return { parse: (text: string) => self.parser(text, undefined) as Tree, calls };
 }
 
 afterEach(() => setParseCache(true)); // on, and empty, for the next case

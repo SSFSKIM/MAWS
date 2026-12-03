@@ -18,7 +18,7 @@ import { PARSE_CACHE_CHARS, parseCacheSize, remarkParseCache, setParseCache } fr
 import { math } from './plugins';
 
 const enabled = process.env.MAWS_PERF === '1';
-const texts = (events: SessionEvent[]) => events.flatMap((e) => (e.kind === 'assistant.block.complete' && e.block.type === 'text' ? [e.block.text] : []));
+const texts = (events: SessionEvent[]): string[] => events.flatMap((e) => (e.kind === 'assistant.block.complete' && e.block.type === 'text' ? [String(e.block.text)] : []));
 // A static block's processor as Streamdown builds its parser: remark-parse, then the plugins Markdown.tsx hands it
 const processor = () => unified().use(remarkParse).use([remarkParseCache, ...STREAMDOWN_OPTIONS.remarkPlugins, math.remarkPlugin]).freeze();
 const gc = (globalThis as { gc?: () => void }).gc;
