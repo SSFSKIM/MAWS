@@ -187,6 +187,11 @@ export class KindSync {
     this.#holeTimer = null;
   }
 
+  /** The work asked for while this run goes (read through a call: it changes while the run awaits). */
+  #waiting(): Work | null {
+    return this.#again;
+  }
+
   #queue(work: Work): void {
     if (this.#active !== null) {
       this.#again = { pass: merged(this.#again?.pass ?? null, work.pass), holes: this.#again?.holes === true || work.holes };
@@ -207,7 +212,8 @@ export class KindSync {
           if (this.#active !== run) return;
           if (next.holes) {
             // a list asked for meanwhile goes first; the holes' tries follow it
-            if (this.#again?.pass) this.#again.holes = true;
+            const waiting = this.#waiting();
+            if (waiting?.pass) waiting.holes = true;
             else await this.#tryHoles();
           }
         } catch (error) {
