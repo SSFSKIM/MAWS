@@ -97,6 +97,38 @@ test('a flagged row names the group that repeats it; a void window says why; an 
   assert.match(lines(unavailable)[1], /n\/a +n\/a +70 .*unavailable$/);
 });
 
+test('a metric the base arms read and the tested arm lacks prints as a row that says so; a void window keeps its reason', () => {
+  const base = { cool: window({ 'cpu.renderer': [0.5, 's/min'], 'heap.renderer': [80, 'MiB'] }) };
+  const missing = summaryOf([arm('base', 0, base), arm('head', 1, { cool: window({}) }), arm('base', 2, base)]);
+  assert.deepEqual(compare(missing).map((r) => [r.id, r.metric, r.verdict]), [
+    ['P-idle', 'cpu.renderer', 'missing'],
+    ['P-heap', 'heap.renderer', 'missing'],
+  ]);
+  assert.deepEqual(lines(missing).slice(1), [
+    'P-idle    cool                  renderer      s/min      0.50     0.50      n/a  missing  head did not read it',
+    'P-heap    cool                  renderer      MiB          80       80      n/a  missing  head did not read it',
+  ]);
+  // the tested arm's CPU window void for want of a CPU reading, and none of its CPU rows: the reason is still printed
+  const voided = summaryOf([arm('base', 0, base), arm('head', 1, { cool: window({}, { valid: false, void: ['no CPU reading'] }) }), arm('base', 2, base)]);
+  assert.deepEqual(compare(voided).map((r) => [r.metric, r.verdict, r.reasons]), [
+    ['cpu.renderer', 'void', ['head: no CPU reading']],
+    ['heap.renderer', 'void', ['head: no CPU reading']],
+  ]);
+  assert.match(lines(voided)[1], /n\/a {2}void {2}head: no CPU reading$/);
+  // a void window where no arm read a primary metric: one row for it, with its reason
+  const bare = summaryOf([arm('base', 0, base), arm('head', 1, { ...base, stream: window({}, { valid: false, void: ['no CPU reading'] }) }), arm('base', 2, base)]);
+  assert.deepEqual(compare(bare).filter((r) => r.window === 'stream').map((r) => [r.id, r.metric, r.verdict, r.reasons]), [['P-stream', null, 'void', ['head: no CPU reading']]]);
+  assert.equal(lines(bare).at(-1), 'P-stream  stream                -                         n/a      n/a      n/a  void  head: no CPU reading');
+  const singleBare = summaryOf([arm('head', 0, { cool: window({}, { valid: false, void: ['no CPU reading'] }) })]);
+  assert.deepEqual(lines(singleBare).slice(1), ['P-idle    cool                  -                        n/a  void  no CPU reading']);
+  // a window the tested arm never recorded says so too
+  const absent = summaryOf([arm('base', 0, base), arm('head', 1, {}), arm('base', 2, base)]);
+  assert.deepEqual(compare(absent).map((r) => r.verdict), ['missing', 'missing']);
+  // a metric only one base arm read is unavailable, as before: the tested arm has it
+  const oneBase = summaryOf([arm('base', 0, base), arm('head', 1, base), arm('base', 2, { cool: window({ 'cpu.renderer': [0.5, 's/min'] }) })]);
+  assert.deepEqual(compare(oneBase).map((r) => [r.metric, r.verdict]), [['cpu.renderer', 'same'], ['heap.renderer', 'unavailable']]);
+});
+
 test('a single run prints its readings with no verdict, and a void window with its reason', () => {
   const summary = summaryOf([arm('head', 0, { stream: window({ 'cpu.renderer': [7.9, 's/min'] }) })]);
   assert.deepEqual(lines(summary), [`load-compare  single run  head ${'c'.repeat(8)}  variant 10x5 profile 1 harness`, 'P-stream  stream                renderer      s/min     7.90']);
