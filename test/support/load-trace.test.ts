@@ -3,7 +3,7 @@
 // children's), by the part of its name or, for a name of no part, of its nearest ancestor's; script is split into the
 // named phases by the sampled stacks; other threads and processes are left out; an incomplete set of switches is refused.
 import { describe, expect, test } from 'vitest';
-import { switchParts, switchSpans, switchSummary, topFunctionsOf, type TraceEvent } from './load-trace';
+import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from './load-trace';
 
 const X = (name: string, ts: number, dur: number, tid = 1, pid = 7): TraceEvent => ({ name, ph: 'X', ts, dur, pid, tid });
 const META: TraceEvent[] = [
@@ -218,5 +218,43 @@ describe('switchSpans: the switches the page marked', () => {
   test('a set short of the number asked for, or with a switch that never painted, is refused', () => {
     expect(() => switchSpans([mark('load-switch-from', 10), mark('load-switch-to', 20)], 7, 2)).toThrow(/1 complete switches of 2/);
     expect(() => switchSpans([mark('load-switch-from', 10), mark('load-switch-from', 30), mark('load-switch-to', 45)], 7, 2)).toThrow(/1 complete switches of 2/);
+  });
+});
+
+describe('switchParts: the long tasks a switch holds (perf-under-load M18)', () => {
+  test('a top-level task across the switch counts whole when over 50 ms; a nested event or a short task does not', () => {
+    const events: TraceEvent[] = [
+      ...META,
+      X('RunTask', 0, 60_000), // starts before the click, ends inside: 60 ms
+      X('FunctionCall', 1_000, 55_000), // nested: not a task of its own
+      X('RunTask', 70_000, 40_000), // 40 ms: not long
+      X('RunTask', 120_000, 80_000), // 80 ms, inside
+      X('RunTask', 300_000, 90_000), // after the switch
+      X('RunTask', 0, 500_000, 2), // another thread
+    ];
+    expect(switchParts(events, [{ from: 10_000, to: 250_000 }], 7)[0]).toEqual(expect.objectContaining({ longTasks: 2, longestTaskMs: 80 }));
+  });
+});
+
+describe('withMarkdown: the page’s markdown timers in a switch’s parts (perf-under-load M18)', () => {
+  const parts = { reactRenderMs: 40, scriptRestMs: 10 };
+  test('markdown is the passes, the highlighting and the parse; the parse leaves React’s render, the rest leaves script’s rest', () => {
+    expect(withMarkdown(parts, { passMs: 1, highlightMs: 3, parseMs: 25 })).toEqual({ reactRenderMs: 15, scriptRestMs: 6, markdownMs: 29, markdownParseMs: 25 });
+  });
+  test('neither goes below zero, and a withheld phase stays withheld', () => {
+    expect(withMarkdown(parts, { passMs: 8, highlightMs: 8, parseMs: 50 })).toEqual({ reactRenderMs: 0, scriptRestMs: 0, markdownMs: 66, markdownParseMs: 50 });
+    expect(withMarkdown({ reactRenderMs: null, scriptRestMs: null }, { passMs: 1, highlightMs: 0, parseMs: 2 })).toEqual({ reactRenderMs: null, scriptRestMs: null, markdownMs: 3, markdownParseMs: 2 });
+  });
+});
+
+describe('cacheReading: what the parse cache left of a switch (perf-under-load M18)', () => {
+  const part = (over: Record<string, number>) => ({ markdownMs: 5, reactRenderMs: 20, layoutMs: 12, paintMs: 3, longestTaskMs: 30, longTasks: 0, ...over });
+  test('a long task remains when the median switch holds one over 50 ms; the parts ranked, and the largest past markdown named', () => {
+    const out = cacheReading([part({ longestTaskMs: 70, longTasks: 1, markdownMs: 40 }), part({ longestTaskMs: 60, longTasks: 1, markdownMs: 30 }), part({})]);
+    // medians: markdown 30, React's render 20, layout 12, paint 3; the longest task 60 ms
+    expect(out).toEqual({ switches: 3, withLongTask: 2, longestTaskMs: 60, longTask: true, ranked: [['markdownMs', 30], ['reactRenderMs', 20], ['layoutMs', 12], ['paintMs', 3]], largest: 'markdownMs', nextLargest: 'reactRenderMs' });
+  });
+  test('no long task at the median: none remains', () => {
+    expect(cacheReading([part({}), part({ longestTaskMs: 90, longTasks: 1 }), part({})])).toMatchObject({ withLongTask: 1, longestTaskMs: 30, longTask: false, nextLargest: 'reactRenderMs' });
   });
 });

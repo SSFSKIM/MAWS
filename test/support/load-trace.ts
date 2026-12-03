@@ -92,7 +92,11 @@ export interface SwitchParts {
   paintMs: number;
   otherMs: number; // the main thread busy in events of no part
   waitMs: number; // the main thread idle inside the switch
+  longTasks: number; // perf-under-load M18: the main thread's top-level tasks over 50 ms that overlap the switch
+  longestTaskMs: number; // the longest top-level task that overlaps the switch, counted whole (0: none)
 }
+
+export const LONG_TASK_MS = 50;
 
 const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
 
@@ -154,11 +158,12 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
   if (!main) throw new Error(`the trace has no main thread for renderer ${rendererPid}`);
   // the main thread's complete events as a tree: an event's parent is the innermost earlier one whose span holds it
   const own = events.filter((e) => e.ph === 'X' && e.pid === rendererPid && e.tid === main.tid && typeof e.dur === 'number').sort((a, b) => a.ts - b.ts || b.dur! - a.dur!);
-  const nodes = own.map((e) => ({ e, part: partOf(e.name), children: [] as TraceEvent[] }));
+  const nodes = own.map((e) => ({ e, part: partOf(e.name), children: [] as TraceEvent[], top: false }));
   const stack: typeof nodes = [];
   for (const node of nodes) {
     while (stack.length > 0 && stack.at(-1)!.e.ts + stack.at(-1)!.e.dur! <= node.e.ts) stack.pop();
     const parent = stack.at(-1);
+    node.top = parent === undefined; // a task of its own: what a long-task observer would see
     if (parent) {
       parent.children.push(node.e);
       node.part ??= parent.part; // a name of no part takes its nearest ancestor's
@@ -182,9 +187,15 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
 
   return switches.map(({ from, to }) => {
     const parts: Record<Part, number> = { script: 0, layout: 0, paint: 0, other: 0 };
-    for (const { e, part, children } of nodes) {
+    let longTasks = 0;
+    let longest = 0;
+    for (const { e, part, children, top } of nodes) {
       const inside = overlap(e.ts, e.ts + e.dur!, from, to);
       if (inside === 0) continue;
+      if (top) {
+        longest = Math.max(longest, e.dur!);
+        if (e.dur! > LONG_TASK_MS * 1_000) longTasks += 1;
+      }
       const self = inside - children.reduce((sum, c) => sum + overlap(c.ts, c.ts + c.dur!, from, to), 0);
       parts[part ?? 'other'] += Math.max(0, self);
     }
@@ -234,6 +245,8 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
       paintMs: ms(parts.paint),
       otherMs: ms(parts.other),
       waitMs: ms(Math.max(0, to - from - busy)),
+      longTasks,
+      longestTaskMs: ms(longest),
     };
   });
 }
@@ -249,6 +262,25 @@ export function switchSpans(events: readonly TraceEvent[], rendererPid: number, 
   for (let i = 0; i + 1 < marks.length; i += 1) if (marks[i]!.name === 'load-switch-from' && marks[i + 1]!.name === 'load-switch-to') spans.push({ from: marks[i]!.ts, to: marks[i + 1]!.ts });
   if (spans.length !== expected) throw new Error(`the trace holds ${spans.length} complete switches of ${expected}`);
   return spans;
+}
+
+/**
+ * perf-under-load M18: a switch's parts with the page's markdown timers read around it. `markdownMs` is the whole-text
+ * passes, the highlighting and the parse (`time.markdown.pass`, `time.highlight`, `time.markdown.parse`), with the parse
+ * also on its own. The parse runs inside a component's render (Streamdown parses each block as it renders it), so it
+ * leaves React's render pass; the passes and the highlighting leave the rest of script, as before. Neither goes below
+ * zero, and a withheld phase (null) stays withheld.
+ */
+export function withMarkdown<P extends { reactRenderMs: number | null; scriptRestMs: number | null }>(parts: P, timers: { passMs: number; highlightMs: number; parseMs: number }): P & { markdownMs: number; markdownParseMs: number } {
+  const round = (v: number) => Math.round(v * 1_000) / 1_000;
+  const less = (v: number | null, by: number) => (v === null ? null : round(Math.max(0, v - by)));
+  return {
+    ...parts,
+    reactRenderMs: less(parts.reactRenderMs, timers.parseMs),
+    scriptRestMs: less(parts.scriptRestMs, timers.passMs + timers.highlightMs),
+    markdownMs: round(timers.passMs + timers.highlightMs + timers.parseMs),
+    markdownParseMs: round(timers.parseMs),
+  };
 }
 
 // The parts a switch spends, of which M18's entry reading is the largest: the wait (the main thread idle, which the
@@ -292,4 +324,24 @@ export function topFunctionsOf(parts: readonly Pick<SwitchParts, 'topFunctions' 
     .sort((a, b) => b.self - a.self)
     .slice(0, n)
     .map((f) => ({ name: f.name, file: f.file, selfMs: per(f.self), restMs: per(f.rest), restShare: rest === 0 ? 0 : Math.round((f.rest / rest) * 100) / 100 }));
+}
+
+/**
+ * perf-under-load M18's question of the switches to one session with the parse cache on: does a task over 50 ms remain
+ * (the median switch's longest top-level task is over it), and what is the largest part, and the largest past markdown,
+ * which is the part to take next if a long task remains. `ranked` is every spent part's median, largest first.
+ */
+export function cacheReading(parts: readonly Record<string, unknown>[]): { switches: number; withLongTask: number; longestTaskMs: number | null; longTask: boolean; ranked: [string, number][]; largest: string | null; nextLargest: string | null } {
+  const { medians } = switchSummary(parts);
+  const ranked = SPENT_PARTS.flatMap((k) => (typeof medians[k] === 'number' ? [[k, medians[k]] as [string, number]] : [])).sort((a, b) => b[1] - a[1]);
+  const longest = medians.longestTaskMs ?? null;
+  return {
+    switches: parts.length,
+    withLongTask: parts.filter((p) => typeof p.longTasks === 'number' && p.longTasks > 0).length,
+    longestTaskMs: longest,
+    longTask: longest !== null && longest > LONG_TASK_MS,
+    ranked,
+    largest: ranked[0]?.[0] ?? null,
+    nextLargest: ranked.find(([k]) => k !== 'markdownMs')?.[0] ?? null,
+  };
 }
