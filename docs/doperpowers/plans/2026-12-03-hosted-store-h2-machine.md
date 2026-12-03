@@ -57,7 +57,7 @@ The composite's H2 acceptance, cut into clauses. Each is seen in a named suite, 
 
 - **Nothing of MAWS is built, installed or run on the authoring MacBook, tests included.** Every check is a hosted gate: `scripts/ci-gate.sh` from the worktree tests the committed head on GitHub Actions (ci-kit's `ci-gate` refuses this repository). So the red and the green of each test-first cycle are gate runs, and a commit must already hold the whole of what the gate needs. The groups that run only on a Mac are run by the dispatching session on the pushed head (Concrete Steps).
 - **No new dependency.** A changed lockfile needs an install, which this machine does not run.
-- **The engine knows no kind.** No file of H2 under `src/` names a task, a question or a message, or imports from `src/services/sheet/`, `src/services/task-board/` or a kind's module. The one sheet import is `press-check.ts`'s of `sheet-standing.ts`.
+- **The engine knows no kind.** No file of H2 under `src/` names a task, a question or a message, or imports from `src/services/sheet/`, `src/services/task-board/` or a kind's module. The one sheet import that runs is `press-check.ts`'s of `sheet-standing.ts`; `store/kind.ts` imports `SheetKept` and `SheetStanding` from it as types alone, since `DoorContext` names them.
 - **The sheet's files and tests are unchanged** (the composite's H2 edge; acceptance 11's diff). `pruneSheetDirectory`, the sheet's notifier, `SheetCount` and `sheet-counted.json` are neither called nor written.
 - **The spine is loaded only for a difference.** A kind's `read`, `admit`, `known`, `stage`, `door` and `verdict` may load it; `stamp` and `watch` never do. The engine calls `read` only where a kind's stamp is not the one its held list was made under, or the hub wants a record it has no reason of its own to lack. The reason is in the code: a unit daemon re-executes after every release of the spine (`src/mawsd/spine-seam.ts`, "A unit daemon re-executes after a release"), so an engine that read at every start would load the spine at every start, and the machine would never be quiet.
 - **Nothing logs content.** A log line may carry a kind's name, a record's or a press's id or key, a refusal's name and a count; never a body, a line, a receipt, a title or a notice's line. The hub's requests are logged as `hub-http.ts` logs them.
@@ -262,6 +262,7 @@ export class StoreEngine {
   policyChanged(): void;
   enrollmentChanged(): void;                                 // as an end; everything held in memory is dropped
   syncs(kind: string): boolean;                              // a list of this kind sent on the present link was answered, and said on (M1)
+  link(): { epoch: number; fresh: boolean; sites: readonly string[] } | null;   // the present link, for M3's check context; null: none named
   stop(): Promise<void>;
 }
 export const STORE_TIMING: StoreTiming;
