@@ -104,7 +104,7 @@ function samplesOf(events: readonly TraceEvent[], pid: number, tid: number): { a
   // each sample runs to its profile's next; the last for the interval before it
   for (const { samples } of profiles.values()) {
     samples.forEach((s, i) => (s.end = i + 1 < samples.length ? samples[i + 1]!.at : s.at + (i > 0 ? s.at - samples[i - 1]!.at : 0)));
-    out.push(...samples);
+    for (const s of samples) out.push(s); // not a spread: a whole replay's samples overflow a call's arguments
   }
   return out.sort((a, b) => a.at - b.at);
 }

@@ -104,6 +104,18 @@ describe('switchParts: script split by the sampled stacks', () => {
     expect(switchParts(other, [{ from: 1_000, to: 11_000 }], 7)[0]).toEqual(expect.objectContaining({ validationMs: null, phaseCoverage: 0 }));
   });
 
+  test('a profile of a whole replay, hundreds of thousands of samples, is read without overflowing the stack', () => {
+    // a 40-minute diagnostics run samples every 125 µs: far more samples than a call's arguments can hold
+    const count = 400_000;
+    const big: TraceEvent[] = [
+      ...META,
+      X('FunctionCall', 1_000, 10_000),
+      { name: 'Profile', ph: 'P', ts: 0, pid: 7, tid: 1, id: '0x1', args: { data: { startTime: 1_000 } } },
+      { name: 'ProfileChunk', ph: 'P', ts: 0, pid: 7, tid: 1, id: '0x1', args: { data: { cpuProfile: { nodes: [node(1, '(root)'), node(5, 'applyEvents', 1)], samples: new Array<number>(count).fill(5) }, timeDeltas: new Array<number>(count).fill(0.025) } } },
+    ];
+    expect(() => switchParts(big, [{ from: 1_000, to: 11_000 }], 7)).not.toThrow();
+  });
+
   test('phases are withheld where the samples cover too little of the switch’s script, or there are none', () => {
     const unsampled = events.filter((e) => e.ph !== 'P');
     expect(switchParts(unsampled, [{ from: 1_000, to: 11_000 }], 7)[0]).toEqual(expect.objectContaining({ scriptMs: 10, validationMs: null, reduceMs: null, composerMs: null, queryMs: null, scriptRestMs: null, phaseCoverage: 0 }));
