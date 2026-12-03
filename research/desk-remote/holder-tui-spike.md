@@ -4,7 +4,7 @@ Written from the spike agent's hand-back. The agent's instructions barred it fro
 
 **Labels.** **M** = measured in this spike. **I** = inferred from the cited source or from the measurements, not exercised on its own.
 
-- **M:** The binary exercised was `/Users/new/.local/share/claude/versions/2.1.308` ("2.1.308 (Claude Code)"), on 2026-10-22, macOS Darwin 25.6.0.
+- **M:** The binary exercised was `/Users/new/.local/share/claude/versions/2.1.308` ("2.1.308 (Claude Code)"), on 2026-10-22, macOS Darwin xx.x.x.
 - **Source:** The engine-design reference is the **2.1.307** reprint, [cli.pretty.js](/Users/new/claude-code-bundle/2.1.307/cli.pretty.js). Section A's code facts are not measurements of 2.1.308.
 - **M:** The redirected experiments ran **plain Claude** inside a PTY owned by our own Python process, without `CLAUDE_CODE_SESSION_KIND=bg`. The engine's background supervisor is not on that path.
 - **M:** The earlier `--bg` branch was discontinued after the owner chose our own holder. Its findings about sharing one PTY's size and input carry over, and were reproduced under our holder.
