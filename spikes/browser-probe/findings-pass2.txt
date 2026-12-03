@@ -8,7 +8,7 @@ ENVIRONMENT AND METHOD
   5.0.0 and @electron/asar 3.4.1, all from the repository's node_modules (nothing was installed: the probe resolves
   them through a symlink, `ln -s <repo>/node_modules spikes/browser-probe/node_modules`, which the root ignore
   pattern `node_modules/` does not cover for a symlink, so it is created to run and removed at hand-back). macOS 26
-  (Darwin 25.6.0), arm64, a 120 Hz display at DPR 2, one-minute load 5 to 11.
+  (Darwin xx.x.x), arm64, a 120 Hz display at DPR 2, one-minute load 5 to 11.
   The probe app is spikes/browser-probe/pass2/main.mjs: a BrowserWindow built like src/main/window.ts (sandboxed
   renderer, contextIsolation, CSP header on the default session, setWindowOpenHandler deny, will-navigate denied,
   titleBarStyle hiddenInset, shown with showInactive as MAWS's e2e does) whose renderer (shell.html, a sandboxed
