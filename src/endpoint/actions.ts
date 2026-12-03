@@ -478,12 +478,14 @@ export class Actions {
           const moved = judged === undefined ? null : movedOf(outcome);
           if (judged !== undefined && moved !== null) {
             // the branch review: the second send's own entry, read without a tombstone and taken only where its claim is
-            // this act's (as the query reads it), for a copy the ledger answered from an earlier one
+            // this act's, for a copy the ledger answered from an earlier one. Its target is left out of the match: the
+            // copy is placed on the keeper now, where the first was placed on the session it named then, and the member
+            // and the action's fingerprint already say whose act it is
             const derived = async (): Promise<unknown> => {
               const found = await dispatch('machine', 'machine.opQuery', { opId: movedOpId(op.opId), opCreated: op.opCreated, tombstoneIfAbsent: false }).catch(() => null);
               if (found?.ok !== true || !isObject(found.value)) return null;
               const entry = found.value;
-              const claim: Record<string, unknown> = { member: who.member, device: who.device, fingerprint, target: `${SHEET_TARGET}${sheet}`, name: action.action };
+              const claim: Record<string, unknown> = { member: who.member, device: who.device, fingerprint, name: action.action };
               if (!Object.keys(claim).every((field) => entry[field] === claim[field])) return null;
               return entry.state === 'done' ? outcomeOf(entry.outcome) : entry.state === 'in-progress' ? { state: 'in-progress' } : null;
             };
