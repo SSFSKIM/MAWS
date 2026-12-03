@@ -306,6 +306,29 @@ describe('an answer at its hand-over (M4’s fix round)', () => {
     expect(await b.query(action)).toEqual({ state: 'refused', reason: 'grade' });
   });
 
+  // M4's fix round 3: nothing older stands in for the disk
+  it('tells a put the door took, its record unverifiable on the disk when the outcome goes, as unavailable, and its query alike', async () => {
+    const w = await sheetWorld();
+    const { A, B, b1 } = w.org;
+    const [X, Y] = [session(0xc8e1), session(0xc8e2)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'converse' }] });
+    w.records.set({ lane: 'A', session: Y, owners: [A] });
+    const b = await w.open(b1, B);
+    const held = w.hold('machine.op');
+    const action = b.putAction(X, [answer('desk-0000c8e1')]);
+    const { ack, done } = await b.act(action);
+    expect(ack).toEqual({ state: 'accepted' });
+    await held.reached; // the door took it under X
+    w.index.holdRecords([X, Y]); // the endpoint's inventory stays at X keeping its own
+    writeFileSync(join(w.home, 'sheet', X, 'state.json'), '{ not json'); // as an adoption the disk cannot pair yet
+    held.release();
+    expect(await done).toEqual({ state: 'unknown', reason: 'unavailable' });
+    expect(w.inbox(X).map((line) => line.key)).toEqual(['desk-0000c8e1']);
+    expect(await b.query(action)).toEqual({ state: 'unavailable' });
+    expect(w.asked.filter((asked) => asked === 'machine machine.op')).toHaveLength(1); // never sent again
+  });
+
   it('reads again a view the fallback overtook, so its outcome says it was not delivered', async () => {
     const w = await sheetWorld();
     const { A, a1 } = w.org;
