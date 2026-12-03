@@ -96,9 +96,9 @@ async function scene(ios = false, observedMeasurements = ios) {
         if (targets.has(content)) callback([resizeEntry(content, size(scroller))], observer);
       }
     }),
-    resizeRow: (edge: 'first' | 'last', delta = 40) => {
+    resizeRow: (edge: 'first' | 'last' | HTMLElement, delta = 40) => {
       const mounted = [...scroller.querySelectorAll<HTMLElement>('[data-index]')];
-      const row = edge === 'first' ? mounted[0] : mounted.at(-1)!;
+      const row = edge === 'first' ? mounted[0] : edge === 'last' ? mounted.at(-1)! : edge;
       const height = (heights.get(row) ?? 56) + delta;
       heights.set(row, height);
       act(() => {
@@ -797,6 +797,39 @@ async function anchored() {
   const run = () => { for (let i = 0; i < 3 && frames.length > 0; i += 1) act(() => { frames.shift()!(); fireEvent.scroll(s.scroller); }); };
   return { s, place, before, run };
 }
+
+// UX wave U3b, landing 2 (Mac shake-out 1): the virtualiser's own reconcile ends after one steady frame, and it does not
+// compensate a row that spans the top edge measured again (its growth is below the reader's anchor point); a jump to a
+// row's start with a gap holds that row at its gap while the rows above it settle, until the reader moves or the next
+// command
+it('a jump to a row’s start with its gap holds the row there while the row above it, across the top edge, measures again', async () => {
+  const s = await scene(false, true);
+  act(() => { fireEvent.wheel(s.scroller, { deltaY: -1 }); }); // the reader has left the end
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const top = this instanceof HTMLElement && this.hasAttribute('data-index') ? Number.parseFloat(this.style.top) - s.scroller.scrollTop : 0;
+    return new DOMRect(0, top, 390, 56);
+  });
+  const frames: (() => void)[] = [];
+  vi.stubGlobal('requestAnimationFrame', (step: () => void) => frames.push(step));
+  const run = () => { for (let i = 0; i < 20 && frames.length > 0; i += 1) act(() => { frames.shift()!(); fireEvent.scroll(s.scroller); }); };
+  const place = () => {
+    const element = s.scroller.querySelector<HTMLElement>('[data-row-id="scroll-row-30"]');
+    return element === null ? null : Number.parseFloat(element.style.top) - s.scroller.scrollTop;
+  };
+  const above = () => s.scroller.querySelector<HTMLElement>('[data-row-id="scroll-row-29"]')!;
+  act(() => s.handle.current!.scrollToIndex(30, 'start', 20));
+  act(() => { fireEvent.scroll(s.scroller); });
+  run();
+  expect(place()).toBe(20);
+  // the row above, its top above the list's top and its bottom 20 px under it: measured off its guess once (the
+  // virtualiser compensates a first measurement), then again 100 px taller (which it leaves)
+  s.resizeRow(above(), 10);
+  run();
+  expect(place()).toBe(20);
+  s.resizeRow(above(), 100);
+  run();
+  expect(place()).toBe(20);
+});
 
 it('keeps an anchored row at its place on screen when rows inserted above push it out of the mounted window', async () => {
   const a = await anchored();

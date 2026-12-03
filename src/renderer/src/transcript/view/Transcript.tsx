@@ -73,6 +73,8 @@ function placeRows(element: HTMLElement, startOf: (index: number) => number | un
   }
 }
 export const OVERSCAN = 6;
+// UX wave U3b, landing 2 (Mac shake-out 1): how long a jump to a row's start holds the row at its gap
+const JUMP_HOLD_MS = 1000;
 // Native key/scrollbar motion can finish after its input event; read that tail before retiring its short witness.
 const INPUT_SCROLL_SETTLE_MS = 250;
 
@@ -543,6 +545,23 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       padStart();
       virtualizer.scrollToIndex(index, { align, behavior: 'instant' });
       leaveIfAway(virtualizer.getTotalSize()); // P2-C
+      // UX wave U3b, landing 2 (Mac shake-out 1): a jump to a row's start at its gap holds the row there while the rows
+      // around it settle. The virtualiser's own reconcile ends after one steady frame, and it leaves a row across the top
+      // edge that measures again (its growth is below its anchor point), which pushed a prompt off its 20 px. Held until
+      // the reader's own input or the next command (`dropAnchor`), or for the tint's time.
+      const element = scrollRef.current;
+      const id = rowsRef.current[index]?.id;
+      if (align === 'start' && gap !== undefined && element !== null && id !== undefined) {
+        anchor.current = keepInPlace(element, JUMP_HOLD_MS, {
+          place: topInset.current + gap,
+          element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`),
+          start: () => {
+            const at = rowsRef.current.findIndex((row) => row.id === id);
+            return at === -1 ? null : (virtualizer.measurementsCache[at]?.start ?? null);
+          },
+          scrollTo: (offset) => virtualizer.scrollToOffset(offset, { behavior: 'instant' }),
+        });
+      }
     },
     scrollToEnd: () => {
       dropAnchor();
