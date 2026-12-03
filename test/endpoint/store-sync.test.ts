@@ -116,7 +116,7 @@ describe('a restart, an older link, a lost copy (acceptance 3)', () => {
     held.release();
     await until(() => mirrors(hub, kind), 'the hub holding what the machine holds');
     await d.idle();
-    const old = hub.calls('list').filter((s) => (s.body as StoreList).link === link - 1 && (s.body as StoreList).entries.length === 2);
+    const old = hub.calls('list').filter((s) => (s.body as Extract<StoreList, { form: 'whole' }>).link === link - 1 && (s.body as Extract<StoreList, { form: 'whole' }>).entries.length === 2);
     expect(old.map((s) => s.status)).toEqual([409]);
     expect(old[0].answer).toEqual({ error: 'stale-link' });
     expect(d.engine.link()).not.toBeNull();
