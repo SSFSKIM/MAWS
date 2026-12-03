@@ -171,11 +171,24 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
+/**
+ * A browser tab on another site, or on a sibling host under the same registrable domain, sends the member's Access
+ * cookie with its request. `workers.dev` is on the Public Suffix List, so every Worker under the account's subdomain
+ * (staging among them) is the same site as this one, and SameSite does not keep them apart. Such a request could write
+ * as the member, or open a socket and read their machines (a WebSocket is not held back by CORS). So the API answers a
+ * browser only from its own origin: `same-origin` (the hub's pages and their service worker) or `none` (an address the
+ * person typed). A native caller (the MAWS app, the endpoint, sminos) sends no `Sec-Fetch-Site` and is not affected.
+ */
+const FOREIGN_SITES = new Set(['same-site', 'cross-site']);
+
 async function route(request: Request, env: Env): Promise<Response> {
   const config = hubConfig(env);
   if (!config) return json(503, { error: 'not-configured' });
-  const registry = env.REGISTRY.get(env.REGISTRY.idFromName(config.org.id));
   const url = new URL(request.url);
+  if (url.pathname.startsWith('/api/') && FOREIGN_SITES.has(request.headers.get('Sec-Fetch-Site') ?? '')) {
+    return json(403, { error: 'foreign-site', message: 'the hub’s API answers a browser only from the hub’s own pages' });
+  }
+  const registry = env.REGISTRY.get(env.REGISTRY.idFromName(config.org.id));
   if (url.pathname === REDEEM_PATH) {
     return request.method === 'POST' ? answer(await registry.redeem(await body(request))) : json(405, { error: 'method-not-allowed' });
   }

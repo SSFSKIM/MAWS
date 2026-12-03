@@ -58,6 +58,31 @@ describe('the Worker admits only what Access signed and the Registry knows', () 
   });
 });
 
+describe('a browser on another site', () => {
+  it('is refused the API, writes, reads and sockets alike, before its assertion is read', async () => {
+    const assertion = await hub.human(ADMIN);
+    for (const site of ['same-site', 'cross-site']) {
+      for (const [path, method, headers] of [
+        ['/api/enrollments', 'POST', {}],
+        ['/api/me', 'GET', {}],
+        ['/api/registry/socket', 'GET', { Upgrade: 'websocket' }],
+      ] as const) {
+        const response = await hub.fetch(path, { assertion, method, headers: { 'Sec-Fetch-Site': site, ...headers } });
+        expect([site, path, response.status]).toEqual([site, path, 403]);
+        expect(await response.json()).toMatchObject({ error: 'foreign-site' });
+      }
+    }
+  });
+
+  it("is served from the hub's own pages and from a typed address, and a native caller that sends none is unchanged", async () => {
+    const assertion = await hub.human(ADMIN);
+    for (const site of ['same-origin', 'none', undefined]) {
+      const response = await hub.fetch('/api/me', { assertion, headers: site ? { 'Sec-Fetch-Site': site } : {} });
+      expect([site, response.status]).toEqual([site, 200]);
+    }
+  });
+});
+
 describe("a project's socket", () => {
   it('is refused for a project the registry does not hold', async () => {
     const response = await hub.fetch(`/api/projects/${PROJECT}/socket`, { assertion: await hub.human(ADMIN), headers: { Upgrade: 'websocket' } });
