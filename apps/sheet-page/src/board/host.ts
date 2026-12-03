@@ -7,11 +7,15 @@
 // and the door answers the same line again with its first verdict. A line is kept only while the door has given its act
 // no verdict, and only within one pairing (the store's `pairing()`, which moves at a pairing's change and at a proven
 // revocation, never at an ordinary reconnect): a line answered, or kept under another pairing, is a new line again.
-// Whether MAWS wakes a MAWS-run session is read from the board's last read each time it is asked. A key is a UUID in
+// Whether MAWS wakes a MAWS-run session is read from the board's last read each time it is asked, and whether the door
+// takes a reopen from the board's store (`takesReopen`, the Task Board's B6 §28, W19) likewise. A reopen line is gated by
+// that and not by `current`: new or let go before, it goes out only while a snapshot read of the present connection says
+// the door takes it (X2: an older door refuses the whole call, and the line's verdict would be lost); one held so stays
+// as it was under its key and goes again once that is so. A key is a UUID in
 // lower case from getRandomValues, which a page that is no secure context has (T21). A link opens in a new tab that has
 // no opener.
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
-import type { TaskBoardHost } from '../../../../src/renderer/src/task-board';
+import { BOARD_WORDS, verdictFor, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
 import type { BoardApi } from '../api';
 import { BOARD } from '../copy';
 
@@ -27,14 +31,16 @@ function newKey(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-// The door is done with a line once it gave its act a verdict, or refused the call whole (it never will take it)
-const settled = (key: string, result: BoardActResult) => (result.ok ? result.verdicts.some((verdict) => verdict.key === key) : result.why === 'refused');
+// The door is done with a line once it gave its act a verdict, a reopen's among them, or refused the call whole (it
+// never will take it)
+const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined : result.why === 'refused');
 
 export function pageBoardHost(deps: {
   api: Pick<BoardApi, 'act'>;
   current(task: string): boolean; // the board's store's P21
   pairing(): number; // the board's store's pairing, which a line is kept under
   wakesMaws(): boolean; // the board's last snapshot read's word, false where absent (P12)
+  takesReopen(): boolean; // the board's store's word that the door takes a reopen (B6's W19)
   open?: (url: string, target: string, features: string) => unknown;
 }): TaskBoardHost {
   const unanswered = new Map<string, BoardActLine>(); // each key let go and not yet answered, with the line it carried
@@ -47,8 +53,11 @@ export function pageBoardHost(deps: {
         under = deps.pairing();
       }
       const before = unanswered.get(line.key);
-      if (before === undefined && !deps.current(line.task)) return { ok: false, why: 'failed', message: BOARD.notRead };
       const going = before ?? line;
+      // a reopen, new or let go before, goes only to a door known on this connection to take it (X2); held, a line let go
+      // before stays under its key as it was, and goes again once the door is known to take it
+      if (going.act === 'reopen' && !deps.takesReopen()) return { ok: false, why: 'failed', message: BOARD_WORDS.reopenNotRead };
+      if (before === undefined && line.act !== 'reopen' && !deps.current(line.task)) return { ok: false, why: 'failed', message: BOARD.notRead };
       unanswered.set(going.key, going);
       const result = await deps.api.act([going]);
       if (settled(going.key, result) && unanswered.get(going.key) === going) unanswered.delete(going.key);
@@ -57,6 +66,9 @@ export function pageBoardHost(deps: {
     current: (task) => deps.current(task),
     get wakesMawsSessions() {
       return deps.wakesMaws();
+    },
+    get takesReopen() {
+      return deps.takesReopen();
     },
     openLink: (url) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer')),
   };

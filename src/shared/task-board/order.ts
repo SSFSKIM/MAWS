@@ -5,13 +5,16 @@
 import type { BoardTask } from './model';
 
 type Ordered = Pick<BoardTask, 'id' | 'class' | 'due'>;
+type Closed = Pick<BoardTask, 'closed'>;
 
 const RANK: Record<BoardTask['class'], number> = { blocking: 0, needed: 1, optional: 2 };
 const UNDATED = '9999-99-99'; // the command's own stand-in for no date, after every date
 
-// An id's number, compared as the command compares it: ids have no cap and no leading zero, so a longer number is the
-// larger one and numbers of one length compare as their digits do.
-function byNumber(a: string, b: string): number {
+/**
+ * Two ids by their numbers, as the command compares them: ids have no cap and no leading zero, so a longer number is the
+ * larger one and numbers of one length compare as their digits do.
+ */
+export function byNumber(a: string, b: string): number {
   const x = a.slice(1);
   const y = b.slice(1);
   return x.length !== y.length ? x.length - y.length : x < y ? -1 : x > y ? 1 : 0;
@@ -23,3 +26,6 @@ const dueOf = (task: Ordered): string => (task.class === 'needed' ? (task.due ??
 export function boardOrder<T extends Ordered>(tasks: readonly T[]): T[] {
   return [...tasks].sort((a, b) => RANK[a.class] - RANK[b.class] || (dueOf(a) < dueOf(b) ? -1 : dueOf(a) > dueOf(b) ? 1 : 0) || byNumber(a.id, b.id));
 }
+
+/** The closed tasks, most recently closed first (B2's K6): by the closing's `seq`, the reader's order kept for a tie. */
+export const closedOrder = <T extends Closed>(tasks: readonly T[]): T[] => [...tasks].sort((a, b) => (b.closed?.seq ?? 0) - (a.closed?.seq ?? 0));

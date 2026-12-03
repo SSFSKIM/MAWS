@@ -25,14 +25,12 @@ export const BOARD_WORDS = {
   // K16: nothing open, two lines in the list's place
   empty: 'No open tasks on this Mac',
   emptyNote: 'A session’s tasks for you appear here when it assigns one.',
-  noTag: (tag: string) => `No open task is tagged ${tag}.`, // own: a tag's filter that leaves nothing open
-  noClosedTag: (tag: string) => `No closed task is tagged ${tag}.`, // own: a tag's filter that leaves nothing closed
-  removeTag: (tag: string) => `Show every task, not only ${tag}`, // own: the filter chip's accessible name (K17)
   // K15: an act that came second, a note at the list's head until the person closes it
   second: {
     done: (id: string) => `${id} was already completed`,
     declined: (id: string) => `${id} was already declined`,
     withdrawn: (id: string) => `${id} was withdrawn by its session`,
+    open: (id: string) => `${id} was already reopened`, // B6's K28: a Reopen of a task already open
   },
   closeNote: 'Close', // own: the note's close button, its accessible name
   // K8: one field for the three acts
@@ -55,7 +53,8 @@ export const BOARD_WORDS = {
   gone: (asker: string) => `${asker} is not running. It reads what you did at its next start.`, // own: a terminal session that is gone
   unknown: (asker: string) => `This Mac cannot tell whether ${asker} is running. It reads what you did at its next start.`, // own: an `unknown` target
   // K12: a stale refusal, above the task's new text; the typed note stays
-  stale: { done: 'The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.', decline: 'The task changed before your Decline arrived, so nothing was applied. Your reason is kept. Read it again, then choose Decline.' }, // the decline's own
+  // B6's K28: a Reopen's, which keeps its reason in the field
+  stale: { done: 'The task changed before your Done arrived, so nothing was applied. Your note is kept. Read it again, then choose Done.', decline: 'The task changed before your Decline arrived, so nothing was applied. Your reason is kept. Read it again, then choose Decline.', reopen: 'The task changed before your Reopen arrived, so nothing was applied. Read it again, then choose Reopen.' }, // the decline's own
   unknownTask: 'This task is no longer on this Mac’s board, so nothing was applied.', // own: a verdict `unknown`
   keyReused: 'Nothing was applied. Press it again to send it anew.', // own: a verdict `refused` (a key used before)
   // An act that did not reach the door, or that it never answered (P11): the same line is offered again
@@ -84,7 +83,7 @@ export const BOARD_WORDS = {
   // K7, K13: the history, and under each of the person's acts one faint line on what was sent
   history: 'History', // own: the history's accessible name
   you: 'You', // K7: the person's acts in the history
-  acted: { done: 'marked it done', declined: 'declined it', comment: 'commented' },
+  acted: { done: 'marked it done', declined: 'declined it', comment: 'commented', reopen: 'reopened it' }, // "reopened it": B6's K27
   sentTo: (who: string) => `Sent to ${who}`, // K13
   woken: (asker: string) => `${asker} was woken for it`, // K13
   owed: (who: string) => `A notice to ${who} was recorded; its delivery was not confirmed then`, // own: sminos appended it, and its delivery had not answered when the sending was recorded
@@ -94,4 +93,32 @@ export const BOARD_WORDS = {
   shownAtStart: (asker: string) => `Shown to ${asker} at its start`, // own: the start line printed it
   endedLine: 'One line was written to the log of the project the conversation ended in', // own: an ended asker; the outcome records the append's time, not its project
   subagent: 'its subagent', // own: a subagent told whose name sminos did not give
+  // The Task Board's B6 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, "The look"): the
+  // toolbar (K19 to K21), the times on a row and the card's head (K22, K23), and what a view hides (K24, K25). The
+  // preview's words are marked by their settlement; the rest are B6's own, for the owner to see in its pictures.
+  search: 'Search', // own: the search field's placeholder
+  searchName: 'Search tasks', // own: the search field's accessible name
+  project: 'Project', // K19
+  priority: 'Priority', // K19: the class's filter
+  tag: 'Tag', // K19
+  all: 'All', // K21: each filter's first choice
+  chosen: (control: string, value: string) => `${control}: ${value}`, // own: a control's accessible name once its chosen value stands in its name's place (K19)
+  sort: (name: string) => `Sort: ${name}`, // K19
+  sorts: { board: 'Board order', updated: 'Recently updated', newest: 'Newest', oldest: 'Oldest', due: 'Due date', closed: 'Recently closed' }, // K20; "Recently closed" own
+  shownOf: (shown: number, total: number) => `${shown} of ${total} shown`, // own (K24)
+  blockingHidden: (count: number) => `${count} blocking hidden`, // own (K24)
+  showAll: 'Show all', // own (K24, K25)
+  noMatch: 'No task matches.', // own (K25)
+  updatedAge: (age: string) => `updated ${age}`, // K22: a row's first line, once its task changed after it was created
+  updatedBadge: (age: string) => `Updated ${age}`, // own (K22): "Updated" (K11) carrying the age
+  createdAge: (age: string) => `created ${age}`, // K22: a row's second line
+  closedAge: (age: string) => `closed ${age}`, // own (K22): a closed row's second line
+  createdAt: (when: string) => `Created ${when}`, // K23: the card's head
+  updatedAt: (when: string) => `Updated ${when}`, // K23
+  // Reopen on a closed card (K26 to K28; the second K15 note and the stale note are with their kin above)
+  reopenField: 'Why you reopen it (optional)', // K26: the one-line field's placeholder
+  reopenFieldName: (id: string) => `Your reason to reopen ${id}`, // own: the field's accessible name
+  reopen: 'Reopen', // K26
+  tooManyOpen: 'The board holds its most open tasks. Close one, then reopen this.', // K28: a refusal `too-many-open`
+  reopenNotRead: 'Reading the board again before a Reopen can be sent.', // own: a host that no longer knows the door takes one, at the press (W19)
 } as const;

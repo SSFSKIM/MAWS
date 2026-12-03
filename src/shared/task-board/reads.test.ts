@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BoardSnapshotSchema, type BoardRead, type BoardTask, type TaskRead } from './model';
-import { cardOf, chosenOf, createReader, type CardReads, type ReadMark, type ReadTrouble } from './reads';
+import { cardOf, chosenOf, createReader, takesReopenOf, type CardReads, type ReadMark, type ReadTrouble } from './reads';
 
 const LIST = BoardSnapshotSchema.parse(JSON.parse(readFileSync(join(__dirname, '../../../test/fixtures/task-board/set/examples/list.json'), 'utf8')));
 const T1 = LIST.tasks.find((task) => task.id === 't1')!;
@@ -51,6 +51,17 @@ describe('cardOf', () => {
     expect(cardOf(state, 't1')).toEqual({ task: DONE, seq: 4, current: false });
   });
 
+  it('carries the `set` of the one read the card is drawn from, and none where that read printed none (B6, §27; W18)', () => {
+    const six = (read: BoardRead): BoardRead => (read.ok ? { ...read, board: { ...read.board, set: 6 } } : read);
+    const later = task({ title: 'its own read, later' });
+    const marks = { board: mark(1), closed: mark(3), tasks: { t1: mark(2) } };
+    expect(cardOf(reads({ board: six(listed(3, [T1])), marks }), 't1')).toEqual({ task: T1, seq: 3, current: true, set: 6 });
+    expect(cardOf(reads({ board: six(listed(3, [T1])), tasks: { t1: own(4, later) }, marks }), 't1'), 'the own read printed no set').toEqual({ task: later, seq: 4, current: true });
+    expect(cardOf(reads({ board: listed(3, [T1]), tasks: { t1: { ok: true, seq: 4, task: later, set: 6 } }, marks }), 't1')).toEqual({ task: later, seq: 4, current: true, set: 6 });
+    expect(cardOf(reads({ board: listed(3, [T1]), closed: six(listed(5, [DONE])), marks }), 't1')).toEqual({ task: DONE, seq: 5, current: false, set: 6 });
+    expect(chosenOf({ ...reads({ board: six(listed(3, [T1])), marks }), taskTrouble: {} }, 't1')).toEqual({ task: T1, seq: 3, set: 6 });
+  });
+
   it('is null where no read carries the task; a read not had, and a task read that found none, carry nothing', () => {
     expect(cardOf(reads({ board: listed(3, [T1]), marks: { board: mark(1), closed: null, tasks: {} } }), 't404')).toBeNull();
     expect(cardOf(reads({ board: UNREAD, closed: UNREAD, tasks: { t1: { ok: true, task: null } } }), 't1')).toBeNull();
@@ -71,6 +82,33 @@ describe('chosenOf', () => {
     expect(chosenOf(chosen({ tasks: { t9: WORD } }), 't9')).toEqual(WORD);
     expect(chosenOf(chosen({ tasks: { t9: { ok: true, task: null } } }), 't9')).toBe('none');
     expect(chosenOf(chosen(), 't9')).toBeNull();
+  });
+});
+
+describe('takesReopenOf (B6’s W19)', () => {
+  const at = (set: number | undefined): BoardRead => ({ ok: true, board: { v: 1, seq: 3, tasks: [T1], ...(set !== undefined && { set }) } });
+
+  it('is true once a snapshot read carrying the set’s version 6 or more was started and applied in the open connection’s present generation', () => {
+    expect(takesReopenOf(reads({ board: at(6), marks: { board: mark(1), closed: null, tasks: {} } }))).toBe(true);
+    expect(takesReopenOf(reads({ board: at(7), marks: { board: mark(1), closed: null, tasks: {} } }))).toBe(true);
+  });
+
+  it('is false where that read says an older door: no set, or one under 6', () => {
+    expect(takesReopenOf(reads({ board: at(undefined), marks: { board: mark(1), closed: null, tasks: {} } }))).toBe(false);
+    expect(takesReopenOf(reads({ board: at(5), marks: { board: mark(1), closed: null, tasks: {} } }))).toBe(false);
+  });
+
+  it('is false for a read of an earlier generation, while no connection is open, and before any snapshot was had', () => {
+    expect(takesReopenOf(reads({ live: 2, board: at(6), marks: { board: mark(1, 1), closed: null, tasks: {} } })), 'kept from before a reconnect').toBe(false);
+    expect(takesReopenOf(reads({ board: at(6), marks: { board: mark(1, null), closed: null, tasks: {} } })), 'applied with no connection open').toBe(false);
+    expect(takesReopenOf(reads({ live: null, board: at(6), marks: { board: mark(1, null), closed: null, tasks: {} } }))).toBe(false);
+    expect(takesReopenOf(reads())).toBe(false);
+    expect(takesReopenOf(reads({ board: UNREAD, marks: { board: mark(1), closed: null, tasks: {} } })), 'the last snapshot read not had').toBe(false);
+  });
+
+  it('is decided by the snapshot alone: a task’s own read or the closed list at 6 does not vouch for the door', () => {
+    const closed = at(6);
+    expect(takesReopenOf(reads({ board: at(5), closed, tasks: { t1: { ok: true, seq: 4, task: T1, set: 6 } }, marks: { board: mark(1), closed: mark(2), tasks: { t1: mark(3) } } }))).toBe(false);
   });
 });
 
