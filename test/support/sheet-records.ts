@@ -53,6 +53,22 @@ export function stageOutcome(home: string, name: string, keys: readonly string[]
   writeFileSync(join(next, 'keys.json'), JSON.stringify(keys));
 }
 
+/**
+ * The tool's own step to a fixture's `after` on a record `seedRecord` seeded from its `before` (the question sheet's C8,
+ * M3: a keeper change, a fallback): the `after` inbox, of which the seeded one is a prefix, then its `state.json` by a
+ * rename, so no reader sees the new state before its lines. `as` as for `seedRecord`.
+ */
+export function stepToAfter(home: string, name: string, as?: string): void {
+  const fixture = fixtureSession(name);
+  const session = as ?? fixture;
+  const from = join(SHEET_FIXTURES, name, 'after', 'sheet', fixture);
+  const record = join(home, 'sheet', session);
+  copyFileSync(join(from, 'inbox.jsonl'), join(record, 'inbox.jsonl'));
+  const temporary = join(record, '.state.step.json');
+  writeFileSync(temporary, JSON.stringify({ ...(readJson(join(from, 'state.json')) as Record<string, unknown>), session }));
+  renameSync(temporary, join(record, 'state.json'));
+}
+
 export type StoredState = { seq: number; nextId: number; questions: Record<string, unknown>[]; closed: Record<string, unknown> } & Record<string, unknown>;
 
 /**

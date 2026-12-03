@@ -2,7 +2,7 @@
 // 2026-11-23-question-sheet-c3-maws-app.md §C; C2's I1 and I4, step 1): which sessions under a sminos home have a
 // record, and each record's model, read as one verified pair of `state.json` and the inbox's tail. A reader takes no
 // lock and writes nothing; it reads only `<home>/sheet/<session>`, a real directory named by a session id.
-import { constants } from 'node:fs';
+import { constants, statSync } from 'node:fs';
 import { lstat, open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SheetStateSchema, isSheetSession, type SheetModel, type SheetState, type StoredReference } from '@shared/sheet/model';
@@ -77,6 +77,23 @@ export async function recordStamp(home: string, session: string): Promise<string
     return st === null ? '-' : `${st.size}:${st.mtimeNs}`;
   };
   return `${await one('state.json')}|${await one('inbox.jsonl')}`;
+}
+
+/**
+ * C8 (M4's fix round 2): `recordStamp`, read synchronously: two `stat` calls, for a message's condition at its take,
+ * which cannot wait (src/endpoint/sheet-cards.ts, sheet-feed.ts).
+ */
+export function recordStampSync(home: string, session: string): string {
+  const record = join(sheetRoot(home), session);
+  const one = (name: string) => {
+    try {
+      const st = statSync(join(record, name), { bigint: true });
+      return `${st.size}:${st.mtimeNs}`;
+    } catch {
+      return '-';
+    }
+  };
+  return `${one('state.json')}|${one('inbox.jsonl')}`;
 }
 
 /** The file system as a reader touches it; a test moves a record under the reader through it. */

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { SheetCount, type SheetHoldings, type SheetRetry, type SheetWaiting, type SheetWaitingSource } from '../../src/endpoint/sheet-count';
 import type { SessionTarget } from '../../src/endpoint/sources';
-import { APP, APP2, T1, T2, world, type Files } from './sheet-notifier';
+import { APP, APP2, kept, T1, T2, world, type Files } from './sheet-notifier';
 
 /** A seam in the test's hands: what the service holds (`all`, null while the spine is cold), its inventories and the watch. */
 function seam() {
@@ -39,7 +39,7 @@ function seam() {
 }
 
 /** The source over a notifier world (over `files`, a restart's), bindings and records in the test's hands. */
-function counted(files?: Files) {
+function counted(files?: Files, keeperGraceMs?: number) {
   const w = world(files);
   const s = seam();
   let ready = true;
@@ -50,6 +50,7 @@ function counted(files?: Files) {
   const members = new Set<string>([T1, T2]); // the engine sessions sminos holds a member of
   const joinedTo = new Map<string, string>(); // each member's join, as Members keeps the first
   const released: string[] = [];
+  const keepers = new Map<string, string>(); // C8: each record's keeper, by its storage session, at generation 1
   const count = new SheetCount({
     sheets: s.source,
     bindings: {
@@ -58,6 +59,10 @@ function counted(files?: Files) {
         const bound = bindings.get(session);
         if (bound === 'throws') throw new Error('the binding cannot be read');
         return bound ?? null;
+      },
+      record: (session) => {
+        for (const [storage, keeper] of keepers) if (session === storage || session === keeper) return { storage, keeper, keeperGen: 1 };
+        return null;
       },
     },
     records: {
@@ -77,6 +82,7 @@ function counted(files?: Files) {
     retry: { get: () => null, set: () => {} },
     log: () => {},
     recheckRetryMs: [5],
+    ...(keeperGraceMs === undefined ? {} : { keeperGraceMs }),
   });
   return {
     w,
@@ -88,6 +94,7 @@ function counted(files?: Files) {
     joinedTo,
     members,
     released,
+    keepers,
     setReady: (on: boolean) => void (ready = on),
     recordChanged: (target: SessionTarget) => {
       for (const listener of [...recordListeners]) listener(target);
@@ -350,3 +357,200 @@ describe('the sheet source (§Q5)', () => {
   });
 });
 
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4): a sheet is told
+// by its storage session and placed by its record's keeper, so a keeper change moves it between listings and pushes nothing.
+describe('a moved conversation’s sheet (the question sheet’s C8, M4)', () => {
+  it('moves from the storage session’s listing to the keeper’s in two `settled` legs, its sum the same and nothing fresh', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q1'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    // T2 continues the conversation: a member, then T1's record kept by it
+    c.laneA.add(T2);
+    c.recordChanged({ lane: 'A', session: T2 });
+    expect(c.w.take()).toEqual([]);
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q1'], 's2'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([
+      [T1, 'settled', 0],
+      [T2, 'settled', 1],
+    ]);
+    c.w.confirmAll();
+    expect(kept(c.w, T1)).toMatchObject({ listing: T2, told: 1, sum: 1, ids: ['q1'], stamp: 's2' });
+    expect(c.w.notifier.sheetListing(T1)).toBe(T2);
+    c.count.stop();
+  });
+
+  // the fix round's finding 6: the count does not depend on which of the adoption and the keeper's record is heard first
+  it('stays told under the storage session’s listing while its keeper places nowhere yet, and moves in two `settled` legs once it does', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q1'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    // the adoption first: T1's record kept by T2, of which sminos holds no record yet
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q1'], 's2'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([]); // nothing of T1's part goes while T2 cannot be listed
+    expect(kept(c.w, T1)).toMatchObject({ listing: T1, told: 1, sum: 1, ids: ['q1'] });
+    // then T2's record: the sheet moves, its sum the same, nothing fresh
+    c.laneA.add(T2);
+    c.recordChanged({ lane: 'A', session: T2 });
+    expect(c.w.take(true)).toEqual([
+      [T1, 'settled', 0],
+      [T2, 'settled', 1],
+    ]);
+    c.w.confirmAll();
+    expect(kept(c.w, T1)).toMatchObject({ listing: T2, told: 1, sum: 1, ids: ['q1'] });
+    c.count.stop();
+  });
+
+  it('pushes no question a second time when the storage session’s listing is withdrawn while its push is in flight and the keeper’s is told', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q0'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    // a question asked: its push goes, and is not confirmed yet
+    c.s.set(T1, waiting(['q0', 'q1'], 's2'));
+    c.changed(T1, SUMMARY);
+    expect(c.w.take(true)).toEqual([[T1, 'waiting', 2]]);
+    // T1's listing withdrawn (its session left) with that push in flight; then T2 keeps the record
+    c.w.unlisted.add(T1);
+    c.w.notifier.withdrawn(T1, 'p1');
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 0]]);
+    c.laneA.add(T2);
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q0', 'q1'], 's3'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([[T2, 'settled', 2]]); // the same count, and no second push of q1
+    c.w.confirmAll();
+    expect(kept(c.w, T1)).toMatchObject({ listing: T2, told: 2, sum: 2, ids: ['q0', 'q1'] });
+    // read again after the hub took both frames: nothing pushes
+    c.s.set(T1, waiting(['q0', 'q1'], 's4'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([]);
+    c.count.stop();
+  });
+
+  // the fix round's re-review, 5: the hold publishes nothing new under the storage session's listing
+  it('holds the storage session’s listing at what it was told while its keeper places nowhere, and pushes a question asked meanwhile once, under the keeper', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q1'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    // T2 keeps the record before sminos holds a record of it, and asks q2 meanwhile
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q1', 'q2'], 's2'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([]); // no push to T1's owners, and T1's number as it was
+    expect(kept(c.w, T1)).toMatchObject({ listing: T1, told: 1, sum: 1, ids: ['q1'] });
+    // T2 placed: the sheet moves, and q2 pushes once, under T2
+    c.laneA.add(T2);
+    c.recordChanged({ lane: 'A', session: T2 });
+    expect(c.w.take(true)).toEqual([
+      [T1, 'settled', 0],
+      [T2, 'waiting', 2],
+    ]);
+    c.w.confirmAll();
+    expect(kept(c.w, T1)).toMatchObject({ listing: T2, told: 2, sum: 2, ids: ['q1', 'q2'] });
+    c.s.set(T1, waiting(['q1', 'q2'], 's3'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([]);
+    c.count.stop();
+  });
+
+  // M4's fix round 3: the hold's exits besides the keeper's placement
+  it('tells the storage session’s listing zero once the held sheet’s waiting set is read empty, its keeper still placed nowhere', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q1'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q1'], 's2'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([]);
+    // q1 answered under T2, which sminos still holds no record of
+    c.s.set(T1, waiting([], 's3'));
+    c.changed(T1, { open: 0, keeper: T2 });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 0]]);
+    c.count.stop();
+  });
+
+  it('places the held sheet nowhere once its grace runs out with the keeper never placed, and under the keeper if it places after', async () => {
+    const c = counted(undefined, 20);
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q1'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q1'], 's2'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 0]]); // T1's owners no longer count a question it does not keep
+    c.w.confirmAll();
+    c.laneA.add(T2);
+    c.recordChanged({ lane: 'A', session: T2 });
+    expect(c.w.take(true)).toEqual([[T2, 'settled', 1]]); // q1 was pushed already: nothing fresh
+    c.count.stop();
+  });
+
+  // the fix round's re-review, 6: a withdrawn listing's push is counted only at the hub's confirmation
+  it('pushes again a question whose frame the hub never took when its listing was withdrawn and the connection ended, for a sheet that did not move', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q0'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    c.s.set(T1, waiting(['q0', 'q1'], 's2'));
+    c.changed(T1, SUMMARY);
+    expect(c.w.take(true)).toEqual([[T1, 'waiting', 2]]);
+    c.w.unlisted.add(T1);
+    c.w.notifier.withdrawn(T1, 'p1');
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 0]]);
+    expect(kept(c.w, T1)?.ids).toEqual(['q0']); // q1's frame never confirmed: not counted
+    c.w.notifier.ended(); // the connection ended with that frame untaken
+    c.w.unlisted.delete(T1);
+    c.w.notifier.listed(T1);
+    expect(c.w.take(true)).toEqual([[T1, 'waiting', 2]]); // the push retried
+    c.count.stop();
+  });
+
+  it('counts a withdrawn listing’s push once the hub confirms its frame, so the keeper’s listing does not push it again', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q0'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    c.s.set(T1, waiting(['q0', 'q1'], 's2'));
+    c.changed(T1, SUMMARY);
+    expect(c.w.take(true)).toEqual([[T1, 'waiting', 2]]);
+    const pushed = c.w.frames;
+    c.w.unlisted.add(T1);
+    c.w.notifier.withdrawn(T1, 'p1');
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 0]]);
+    c.w.confirm(pushed); // the hub took the push, after the listing was withdrawn
+    expect(kept(c.w, T1)?.ids).toEqual(['q0', 'q1']);
+    c.w.notifier.ended(); // and the connection ended: what was confirmed stays counted
+    c.laneA.add(T2);
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q0', 'q1'], 's3'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([[T2, 'settled', 2]]);
+    c.count.stop();
+  });
+});

@@ -60,3 +60,22 @@ describe('SheetOverview', () => {
     expect(screen.getByText('No session has open questions')).toBeTruthy();
   });
 });
+
+// The question sheet's C8 (N23): a record that fell back stays listed for its life, so it can be opened again, whether it
+// holds answers not delivered or only a question withdrawn; an answer not delivered reads so and never as accepted.
+describe('SheetOverview, a record that fell back (C8)', () => {
+  const SUCCESSOR = '5eed0000-0000-4000-8000-0000000000a6';
+  const NOT_DELIVERED = summary('5eed0000-0000-4000-8000-0000000000a5', { open: 0, pending: 1, notDelivered: 2, movedTo: SUCCESSOR });
+  const WITHDRAWN_ALONE = summary('5eed0000-0000-4000-8000-0000000000a7', { open: 0, movedTo: SUCCESSOR });
+
+  it('lists it with its answers not delivered apart from those accepted, or as its conversation moved alone, and opens it under its own session', () => {
+    const onOpen = vi.fn();
+    render(<SheetOverview sessions={[NOT_DELIVERED, WITHDRAWN_ALONE]} onOpen={onOpen} />);
+    const row = (session: string) => document.querySelector<HTMLElement>(`[data-sheet-session="${session}"]`)!;
+    expect(row(NOT_DELIVERED.session).textContent).toContain('1 accepted · 2 not delivered · conversation moved');
+    expect(row(WITHDRAWN_ALONE.session).textContent).toContain('conversation moved');
+    expect(row(WITHDRAWN_ALONE.session).textContent).not.toContain('accepted');
+    fireEvent.click(within(row(WITHDRAWN_ALONE.session)).getByRole('button'));
+    expect(onOpen).toHaveBeenCalledWith(WITHDRAWN_ALONE.session);
+  });
+});

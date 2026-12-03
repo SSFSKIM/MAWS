@@ -76,12 +76,13 @@ const realClock: SheetTellerClock = {
 
 /** The table's row for one session from its model (§W, step 1): `main`, the answers pending for the main conversation;
  * `rest`, the answers pending for any other recipient and the answers queued in the inbox that no queued retract
- * cancels. A dismissal is in neither. */
+ * cancels. A dismissal is in neither. C8 (N22): nor is an answer held at a keeper change (no route takes it until its
+ * delivery before the change is settled) or one marked not delivered (never delivered), so MAWS rings for neither. */
 export function owedOf(appSessionId: AppSessionId, model: SheetModel): Row {
   const main: string[] = [];
   const rest: string[] = [];
   for (const outcome of model.pending) {
-    if (outcome.kind !== 'answer') continue;
+    if (outcome.kind !== 'answer' || outcome.seam !== undefined || outcome.notDelivered !== undefined) continue;
     (outcome.recipient === 'main' ? main : rest).push(outcome.key);
   }
   for (const line of model.sent) {

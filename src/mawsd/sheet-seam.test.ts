@@ -41,7 +41,7 @@ describe('the sheet seam, over the spine as it is loaded now', () => {
     ready = true;
     // one object with what `sheet.session` answers
     const bus = fakeBus();
-    registerSheetRemote({} as SheetService, bus.register, { bindings });
+    registerSheetRemote({ resolve: () => null } as unknown as SheetService, bus.register, { bindings }); // C8: no record, so each session keeps itself
     for (const session of [BOUND, SPAWNED, UNKNOWN]) {
       const answered = await bus.main('sheet.session', { session });
       const placement = answered.ok ? answered.value.placement : 'failed';

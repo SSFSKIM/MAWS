@@ -532,23 +532,47 @@ export const selectSheetSummary = (state: Pick<SheetsState, 'summaries' | 'remot
 
 // This Mac's records of an app session, by their summaries. Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md,
 // §6): a session the engine continued in its background host can join two, the old session's and its successor's; the
-// record's current engine session's comes first, then each earlier one's, newest first, then any other.
+// record's current engine session's comes first, then each earlier one's, newest first, then any other. The question
+// sheet's C8 (N20): first of all the record the current engine session keeps, which a moved conversation's record names
+// as its keeper under its storage session's key; two records stay two (a record that fell back, or a sminos before C8).
 function localSheets(state: Pick<SheetsState, 'summaries'>, appSessionId: AppSessionId, known?: SheetSessionKnown): string[] {
-  const joined: string[] = [];
-  for (const summary of state.summaries.values()) if (summary.appSessionId === appSessionId) joined.push(summary.session);
-  if (joined.length < 2 || known === undefined) return joined;
-  const order = [known.engineSession, ...[...(known.chain ?? [])].reverse()];
-  const rank = (session: string) => {
-    const at = order.indexOf(session);
+  const joined: SheetSummary[] = [];
+  for (const summary of state.summaries.values()) if (summary.appSessionId === appSessionId) joined.push(summary);
+  return ranked(joined, known?.engineSession ?? null, known);
+}
+
+// The engine sessions of a session's records in the order they are shown: the record the current engine session keeps
+// first, then the current engine session's own, then each earlier one's, newest first, then any other in the order given.
+function ranked(joined: readonly SheetSummary[], engineSession: string | null, known?: SheetSessionKnown): string[] {
+  if (joined.length < 2 || known === undefined) return joined.map((summary) => summary.session);
+  const order = [engineSession, ...[...(known.chain ?? [])].reverse()];
+  const rank = (summary: SheetSummary) => {
+    if (engineSession !== null && summary.keeper === engineSession) return -1;
+    const at = order.indexOf(summary.session);
     return at === -1 ? order.length : at;
   };
-  return joined.map((session, at) => ({ session, at })).sort((a, b) => rank(a.session) - rank(b.session) || a.at - b.at).map(({ session }) => session);
+  return joined.map((summary, at) => ({ summary, at })).sort((a, b) => rank(a.summary) - rank(b.summary) || a.at - b.at).map(({ summary }) => summary.session);
+}
+
+// Another machine's records of an app session, by that machine's summaries (the question sheet's C8, the branch review):
+// each summary that names the app session, ranked as this Mac's are, so a conversation that fell back keeps both its
+// records; and each record kept by the session's engine session (a terminal row's is its id's bare part), which the
+// machine lists under its index's app session, never the row's. Each is named by its storage session's address, the key
+// the machine's changes of that record name.
+function remoteSheets(state: Pick<SheetsState, 'remote'>, machine: MachineRef, appSessionId: AppSessionId, known?: SheetSessionKnown): string[] {
+  const engineSession = known?.terminal ? bareOf(appSessionId) : (known?.engineSession ?? null);
+  const joined: SheetSummary[] = [];
+  for (const summary of state.remote.get(machine)?.values() ?? []) {
+    if (summary.appSessionId === appSessionId || (engineSession !== null && summary.keeper === engineSession)) joined.push(summary);
+  }
+  return ranked(joined, engineSession, known).map((session) => addressOf(machine, session));
 }
 const localSheet = (state: Pick<SheetsState, 'summaries'>, appSessionId: AppSessionId, known?: SheetSessionKnown): string | null => localSheets(state, appSessionId, known)[0] ?? null;
 
 /**
  * The sheet key of an app session, null when it has none here. This Mac's: by its summary, as C3 built it. Another
- * machine's (Z13), in this order: that machine's summary whose `appSessionId` is the id; the id's bare part, where the
+ * machine's (Z13), in this order: that machine's summaries whose `appSessionId` is the id, or that the session's engine
+ * session keeps (C8), ranked as this Mac's are (`remoteSheets`); the id's bare part, where the
  * session is a terminal session (its row is its engine session id); the engine session its record names; else none.
  * The last two need no summary, and must not: a machine lists only sheets with something on them.
  */
@@ -558,16 +582,21 @@ export const selectSheetSession = (state: Pick<SheetsState, 'summaries' | 'remot
   if (state.local === null || !isAddress(appSessionId)) return null;
   const machine = machineOf(appSessionId);
   if (machine === state.local) return null;
-  for (const summary of state.remote.get(machine)?.values() ?? []) if (summary.appSessionId === appSessionId) return addressOf(machine, summary.session);
+  const there = remoteSheets(state, machine, appSessionId, known)[0];
+  if (there !== undefined) return there;
   if (known?.terminal) return addressOf(machine, bareOf(appSessionId));
   if (known?.engineSession) return addressOf(machine, known.engineSession);
   return null;
 };
 
-/** Board 940: every sheet key of an app session, `selectSheetSession`'s first; this Mac's can be more than one (a continued session's). */
+/** Board 940: every sheet key of an app session, `selectSheetSession`'s first; there can be more than one (a continued session's, a moved one's). */
 export const selectSheetSessions = (state: Pick<SheetsState, 'summaries' | 'remote' | 'local'>, appSessionId: AppSessionId, known?: SheetSessionKnown): string[] => {
   const here = localSheets(state, appSessionId, known);
   if (here.length > 0) return here;
+  if (state.local !== null && isAddress(appSessionId) && machineOf(appSessionId) !== state.local) {
+    const all = remoteSheets(state, machineOf(appSessionId), appSessionId, known);
+    if (all.length > 0) return all;
+  }
   const there = selectSheetSession(state, appSessionId, known);
   return there === null ? [] : [there];
 };
