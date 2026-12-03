@@ -158,6 +158,22 @@ describe('the streaming block highlights incrementally (perf-under-load M5a)', (
     expect(plugin.highlight({ code: body, language: 'go', themes: [...THEMES] })).toBe(result);
   });
 
+  // perf-under-load M5a's review (board 951): a large delta that completes many lines keeps the grammar state only after
+  // the last of them. When the fence then closes, every line it asks for is a kept line, so nothing is tokenized again,
+  // however sparse the kept states are.
+  it('answers the fence closing after one large delta from the kept lines, tokenizing nothing', async () => {
+    const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
+    const body = Array.from({ length: 40 }, (_, i) => (i % 9 === 0 ? `/* open ${i}` : i % 9 === 1 ? `   closed ${i} */` : `const v${i} = \`t${i}\`;`)).join('\n');
+    const cut = body.indexOf('\n', body.indexOf('\n') + 1) + 4; // two lines and a piece of the third
+    await highlight(plugin, body.slice(0, cut), 'ts');
+    await highlight(plugin, body.slice(0, cut + 1), 'ts'); // the fence streams: it is live
+    await highlight(plugin, `${body}\n\`\``, 'ts'); // the rest of the block in one delta, ending in two closing backticks
+    const { result, lines } = await counted(plugin, body, 'ts'); // the closing fence arrived: Streamdown strips it
+    expect(drawn(result)).toEqual(await whole(body, 'ts'));
+    expect(lines).toBe(0);
+    expect(plugin.cached().streams).toBe(0);
+  });
+
   it('keeps one cache entry for a streaming block, so a 500-line block leaves other blocks cached and the cache under its character bound', async () => {
     const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
     const other = await highlight(plugin, 'const kept = true;', 'ts');

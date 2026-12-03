@@ -170,7 +170,9 @@ export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, Th
   };
 
   // Tokenizes `code`, reusing the first `lines` lines of `base`: the lines from the first one that differs (or from the
-  // nearest earlier line whose grammar state is kept), then the open line. Offsets are the whole block's.
+  // nearest earlier line whose grammar state is kept), then the open line. When every line of `code` is a kept line
+  // (`lines > complete`, as when a fence closes), nothing is tokenized, however far back the last kept state is. Offsets
+  // are the whole block's.
   const tokenize = (highlighter: Highlighter, code: string, lang: string, light: string, dark: string, family: string, base: Kept | null, lines: number, key: string): { result: HighlightResult; kept: Kept } => {
     const { ends, nexts } = lineBreaks(code);
     const complete = ends.length; // every line of `code` but the last
@@ -181,8 +183,9 @@ export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, Th
       shift(result.tokens, offset);
       return { tokens: result.tokens as ThemedToken[][], state: lang === PLAIN ? NO_GRAMMAR : result.grammarState, look: { fg: result.fg, bg: result.bg, rootStyle: result.rootStyle } };
     };
+    const allKept = base !== null && lines > complete;
     let from = base === null ? 0 : Math.min(lines, complete);
-    while (from > 0 && base!.states[from - 1] === undefined) from -= 1;
+    if (!allKept) while (from > 0 && base!.states[from - 1] === undefined) from -= 1;
     let state = from > 0 ? base!.states[from - 1] : undefined;
     const kept = { tokens: base?.tokens.slice(0, from) ?? [], states: base?.states.slice(0, from) ?? [] };
     let look = base?.look;
@@ -197,7 +200,7 @@ export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, Th
       look = done.look;
     }
     let open: ThemedToken[];
-    if (base !== null && lines > complete) open = base.tokens[complete]; // its last line is a kept line, unchanged
+    if (allKept) open = base!.tokens[complete]; // its last line is a kept line, unchanged
     else {
       const start = complete > 0 ? nexts[complete - 1] : 0;
       const last = run(code.slice(start), state, start);
