@@ -39,7 +39,7 @@ import { contrastOf, countsMoved, deliveredDeltas, replayMismatch, replayState, 
 import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/support/load-profile.mjs';
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
-import { switchParts, switchSpans, switchSummary, type TraceEvent } from '../../test/support/load-trace';
+import { switchParts, switchSpans, switchSummary, topFunctionsOf, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
 import { invoke, value } from './c7-replay';
 import { REPO_ROOT } from './launch';
@@ -240,7 +240,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     // markdown timers read around each, and the target's `session.events` round trip timed after it
     const resumed = scene.sessions.find((s) => s.role === 'resumed' && s.tab)!;
     const shownOne = role(scene, 'shown');
-    const perSwitch: { clickMs: number; markdownMs: number; roundTrip: { ok: boolean; ms: number } }[] = [];
+    const perSwitch: { to: SceneSession['role']; clickMs: number; markdownMs: number; roundTrip: { ok: boolean; ms: number } }[] = [];
     const events = await traced(scene.page, async () => {
       for (let i = 0; i < SWITCHES; i += 1) {
         const to = i % 2 === 0 ? resumed : shownOne;
@@ -249,22 +249,30 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
         const after = (await scene.reader.counters()) ?? {};
         const timer = (k: string) => (after[k] ?? 0) - (before[k] ?? 0);
         await sleep(1_500); // the switch's own work settled before the probe's round trip
-        perSwitch.push({ clickMs, markdownMs: round(timer('time.markdown.pass') + timer('time.highlight')), roundTrip: await roundTrip(scene.page, to.id) });
+        perSwitch.push({ to: to.role, clickMs, markdownMs: round(timer('time.markdown.pass') + timer('time.highlight')), roundTrip: await roundTrip(scene.page, to.id) });
         await scene.page.mouse.move(700, 20);
       }
     });
     const rendererPid = await scene.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getOSProcessId());
     const spans = switchSpans(events, rendererPid, SWITCHES);
     if (perSwitch.length !== SWITCHES) throw new Error(`${perSwitch.length} switches read of ${SWITCHES}`);
+    // each switch with the session it goes to, by its role in the scene (never an id or a path)
     const parts = switchParts(events, spans, rendererPid).map((p, i) => {
-      const { markdownMs } = perSwitch[i]!;
-      return { ...p, markdownMs, scriptRestMs: p.scriptRestMs === null ? null : round(Math.max(0, p.scriptRestMs - markdownMs)) };
+      const { to, markdownMs } = perSwitch[i]!;
+      return { to, ...p, markdownMs, scriptRestMs: p.scriptRestMs === null ? null : round(Math.max(0, p.scriptRestMs - markdownMs)) };
     });
     // Design §1's phases a switch spends (validation and copy, reduce and derive, markdown, measurement and layout, the
     // composer's remount, query refetches; then paint, the rest of script and other work), the wait beside them, and the
     // round trip as a probe apart: a request of its own after the switch, so never a part and never the largest
     const { medians, largest } = switchSummary(parts);
-    write('switch', { unit: 'ms per switch', switches: parts.length, clickMs: perSwitch.map((p) => round(p.clickMs)), parts, medians, largest, roundTripProbe: roundTripSummary(perSwitch.map((p) => p.roundTrip)) });
+    // and per session switched to: its own medians and largest part, and the functions its switches spend script in
+    const bySession = Object.fromEntries(
+      [...new Set(parts.map((p) => p.to))].map((to) => {
+        const own = parts.filter((p) => p.to === to);
+        return [to, { switches: own.length, ...switchSummary(own), topFunctions: topFunctionsOf(own) }];
+      }),
+    );
+    write('switch', { unit: 'ms per switch', switches: parts.length, clickMs: perSwitch.map((p) => round(p.clickMs)), parts, medians, largest, bySession, topFunctions: topFunctionsOf(parts), roundTripProbe: roundTripSummary(perSwitch.map((p) => p.roundTrip)) });
 
     // owners: each daemon's heap by owning class, from a snapshot each process writes on request
     const bundles = readdirSync(join(REPO_ROOT, 'out', 'main')).filter((name) => name.endsWith('.js')).map((name) => join(REPO_ROOT, 'out', 'main', name));
