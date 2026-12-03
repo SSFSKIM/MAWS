@@ -53,6 +53,7 @@ interface WindowRun {
   frames: number[];
   switches: number[];
   renderer: Record<string, number> | null; // the page probe's counts over the window
+  gauges: Record<string, number> | null; // the page probe's gauges at its end edge (perf-under-load M7: the holds by owner)
   idle: string[]; // the sessions idle throughout it
   streams: { id: string; sent: SentDirective[]; before: StubCounts[]; atEnd: StubCounts[]; closed: StubCounts[] }[]; // each streamer's counts at the two edges, and once its directives closed
 }
@@ -174,6 +175,7 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
     const now = await scene.reader.counters();
     const renderer = now === null ? null : Object.fromEntries(Object.entries(now).map(([k, n]) => [k, n - (counters?.[k] ?? 0)]));
     counters = now;
+    const gauges = await scene.reader.gauges();
     const longTasks = scene.measured ? await scene.reader.longTasks() : null;
     const heapMiB = scene.measured ? await scene.reader.heapAfterGc() : null;
 
@@ -199,6 +201,7 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
       frames,
       switches,
       renderer,
+      gauges,
       idle: scene.sessions.map((x) => x.id as string).filter((id) => !streaming.has(id)),
       streams: streamers.map(({ x, profile }) => {
         const engine = engineIds.get(x.id)!;
@@ -369,7 +372,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
       if (run.switches.length > 0) metrics['switch.median'] = { value: median(run.switches), unit: 'ms' };
       if (probe) {
         const delta = probeDelta(lines, run.from, run.to);
-        const counted = countReadings({ counters: delta.counters, bytes: delta.bytes, renderer: run.renderer, seconds: delta.seconds || (run.to - run.from) / SEC, sessions, idle: run.idle, gaps: gapsOf(run), roots: 1 });
+        const counted = countReadings({ counters: delta.counters, bytes: delta.bytes, renderer: run.renderer, gauges: run.gauges, seconds: delta.seconds || (run.to - run.from) / SEC, sessions, idle: run.idle, gaps: gapsOf(run), roots: 1 });
         Object.assign(metrics, counted.metrics);
         readings[run.name] = counted.readings;
         // the daemons' heap and loop delay are sampled readings: the measured scene's only

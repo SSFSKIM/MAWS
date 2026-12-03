@@ -13,6 +13,8 @@ export interface PageReader {
   heapAfterGc(): Promise<number>;
   /** The page probe's counters now (cumulative), or null when the build has no page probe. */
   counters(): Promise<Record<string, number> | null>;
+  /** The page probe's gauges now (levels: the git and Files stores' holds by owner, perf-under-load M7), or null without it. */
+  gauges(): Promise<Record<string, number> | null>;
   /** Long tasks since the last call: their count and total ms. */
   longTasks(): Promise<{ count: number; ms: number }>;
   /** Frame intervals over `ms`, in ms. */
@@ -29,11 +31,16 @@ export async function pageReader(page: Page, o: { sampled: boolean }): Promise<P
       if (!probe) return null;
       return Object.fromEntries(Object.entries(probe.read().counters).map(([name, { n }]) => [name, n]));
     });
+  const gauges = async () =>
+    page.evaluate(() => {
+      const probe = (window as unknown as { __maws_loadProbe?: { read(): { gauges: Record<string, number> } } }).__maws_loadProbe;
+      return probe ? probe.read().gauges : null;
+    });
   if (!o.sampled) {
     const refuse = async (): Promise<never> => {
       throw new Error('the counted scene takes no sampled reading');
     };
-    return { heapAfterGc: refuse, counters, longTasks: refuse, frames: refuse, clickToPaint: refuse, detach: async () => {} };
+    return { heapAfterGc: refuse, counters, gauges, longTasks: refuse, frames: refuse, clickToPaint: refuse, detach: async () => {} };
   }
   const cdp: CDPSession = await page.context().newCDPSession(page);
   await cdp.send('HeapProfiler.enable');
@@ -57,6 +64,7 @@ export async function pageReader(page: Page, o: { sampled: boolean }): Promise<P
       return usedSize / 1_048_576;
     },
     counters,
+    gauges,
     async longTasks() {
       const now = await page.evaluate(() => ({ ...(window as unknown as { __loadLongTasks: { count: number; ms: number } }).__loadLongTasks }));
       const moved = { count: now.count - seen.count, ms: now.ms - seen.ms };

@@ -203,6 +203,14 @@ describe('the counted readings and their budget', () => {
     const unprobed = countReadings({ counters, bytes: {}, renderer: null, seconds: 60, sessions, idle: [], gaps: [], roots: 1 });
     expect(unprobed.readings['h4.unwanted.validations']).toBeNull();
   });
+  test('holds.panel: the holds the panel’s surfaces have at the window’s end, by the page’s gauges; none read is no reading', () => {
+    // perf-under-load M7 (board 951): Files, its file tabs (the side column's), Review and Source control own the panel's
+    // holds; the cards and anything else are not the panel's
+    const gauges = { 'git.holds.files': 1, 'git.holds.review': 1, 'git.holds.cards': 1, 'files.holds.files': 4, 'files.holds.viewer': 2, 'files.holds.other': 3, 'git.holds.scm': 0, timers: 9 };
+    expect(countReadings({ counters, bytes: {}, renderer: {}, gauges, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBe(8);
+    expect(countReadings({ counters, bytes: {}, renderer: {}, gauges: { 'git.holds.cards': 1 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBe(0);
+    expect(countReadings({ counters, bytes: {}, renderer: null, gauges: null, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBeNull();
+  });
   test('the idle set is every session idle in the window, a streamer while it is idle among them', () => {
     const idle = countReadings({ counters: { 'engine-host:status.out#s1': 3, 'engine-host:status.out#s4': 2 }, bytes: {}, renderer: {}, seconds: 60, sessions, idle: sessions.live, gaps: [], roots: 1 });
     expect(idle.readings['status.out.unchanged']).toBe(5);

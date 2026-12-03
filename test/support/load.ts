@@ -272,13 +272,14 @@ export function countReadings(input: {
   counters: Record<string, number>;
   bytes: Record<string, number>; // what the counters carried, as probeDelta keys them
   renderer: Record<string, number> | null; // null: the build has no page probe
+  gauges?: Record<string, number> | null; // the page probe's gauges at the window's end edge; null or absent: not read
   seconds: number;
   sessions: SceneSessions;
   idle: readonly string[]; // the sessions idle throughout this window, a streamer among them before its stream
   gaps: readonly string[]; // probeGaps: a role missing here leaves every reading unknown
   roots: number;
 }): { metrics: Record<string, Metric>; readings: Record<string, number | null> } {
-  const { counters, bytes, renderer, seconds, sessions, idle, gaps, roots } = input;
+  const { counters, bytes, renderer, gauges = null, seconds, sessions, idle, gaps, roots } = input;
   const metrics: Record<string, Metric> = {};
   const perSecond = (n: number) => round(n / seconds);
   const perMinute = (n: number) => round((n * 60) / seconds);
@@ -336,6 +337,8 @@ export function countReadings(input: {
     // read only when every ask batch was classified (once + not-once = batches): a skipped classification is no reading, never a zero
     'h4.asks.not-once': counted('ipc.ask.batches') > 0 && counted('ipc.ask.once') + counted('ipc.ask.not-once') === counted('ipc.ask.batches') ? counted('ipc.ask.not-once') : null,
     'h4.unscanned': arrived > 0 ? Math.abs(arrived - counted('ipc.prescan.session.eventBatch')) : null,
+    // perf-under-load M7: the holds the panel's surfaces keep at the window's end (a level, not a count over it)
+    'holds.panel': gauges === null ? null : sumOf(gauges, (name) => PANEL_OWNERS.some((owner) => name === `git.holds.${owner}` || name === `files.holds.${owner}`)),
   };
   if (gaps.length > 0) {
     // unknown, never zero: every reading, and every metric the processes' counters gave (the page's own stay)
@@ -354,6 +357,11 @@ export function countReadings(input: {
 export function h0Unmatched(received: Record<string, number>, written: Record<string, number>, streaming: readonly string[]): number {
   return streaming.filter((s) => (received[s] ?? 0) !== (written[s] ?? 0)).length;
 }
+
+// perf-under-load M7 (board 951): the owners of the side column's holds, by the gauges the git and Files stores keep by
+// owner (`git.holds.<owner>`, `files.holds.<owner>`): Files, its file tabs (the scene's are the side column's; a main-area
+// file tab shown would hold under `viewer` too), Review and Source control. The cards are the main region's.
+export const PANEL_OWNERS = ['files', 'viewer', 'review', 'scm'] as const;
 
 // ---- the counted budget --------------------------------------------------------------------------------------------
 
@@ -388,7 +396,7 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   'h4.unscanned': { window: 'stream', target: 0, pending: H4_FIRST_READ },
   // Acceptance 5, with the panel hidden: no panel-owned hold (M7 adds the holds gauges), no directory listed, and at most
   // one `git status` per 5 s per visible root plus one full pass (three commands) a minute (M9)
-  'holds.panel': { window: 'idle.panel-hidden', target: 0, pending: 'M7' },
+  'holds.panel': { window: 'idle.panel-hidden', target: 0, pending: "M7's first e2e:load-counts run on a macOS lane" }, // read from the page's gauges (PANEL_OWNERS)
   'files.list': { window: 'idle.panel-hidden', target: 0, max: 30, since: FIRST_READ, allowance: 1 }, // the 2 s listing: a tick is one listing
   'spawn.git.status': { window: 'idle.panel-hidden', target: 12, max: 12, since: FIRST_READ }, // read at 5: within its target (a ceiling read here would allow its tick, 1)
   'spawn.git.other': { window: 'idle.panel-hidden', target: 3, max: 17, since: FIRST_READ, allowance: 3 }, // a tick is one pass: rev-parse, stash, config
