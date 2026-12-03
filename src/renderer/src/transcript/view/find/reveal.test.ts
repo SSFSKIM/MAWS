@@ -305,6 +305,71 @@ describe('revealMatch', () => {
     expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled']);
   });
 
+  // Proof 14 runs 5 and 6: in a very long answer, the code blocks above the match are laid out at 200 px until they paint,
+  // then shrink; the row spans the top edge, so the list does not correct for it and the match slides up out of the band
+  describe('a match that moves after it is placed', () => {
+    const landedIn = (w: ReturnType<typeof world>) => {
+      const heard: { placements: number; steady: boolean }[] = [];
+      w.scroller.addEventListener(FIND_LANDED, (event) => {
+        heard.push((event as CustomEvent<{ placements: number; steady: boolean }>).detail);
+        w.log.push('landed');
+      });
+      return heard;
+    };
+
+    it('is placed again, and the reveal is done once it held still for a frame, with its placements counted', async () => {
+      const w = world('<div data-name="list"><p data-name="p">words</p></div>');
+      const heard = landedIn(w);
+      w.at(box(700, 720));
+      let frames = 0;
+      await revealAndTell(() => w.range('p'), { ...w.deps(), frame: async () => {
+        w.log.push('frame');
+        if ((frames += 1) === 1) w.at(box(440, 460)); // the blocks above it shrank as they painted
+      } });
+      expect(w.log).toEqual(['list 700..720', 'frame', 'list 440..460', 'frame', 'landed']);
+      expect(heard).toEqual([{ placements: 2, steady: true }]);
+    });
+
+    it('a match that still moves after eight frames: the reveal says it is done anyway, as not steady', async () => {
+      const w = world('<div data-name="list"><p data-name="p">words</p></div>');
+      const heard = landedIn(w);
+      let top = 700;
+      w.at(box(top, top + 20));
+      await revealAndTell(() => w.range('p'), { ...w.deps(), frame: async () => {
+        w.log.push('frame');
+        top -= 10;
+        w.at(box(top, top + 20));
+      } });
+      expect(w.log.filter((line) => line === 'frame')).toHaveLength(8);
+      expect(w.log.at(-1)).toBe('landed');
+      expect(heard).toEqual([{ placements: 9, steady: false }]);
+    });
+
+    it('a reader who scrolls while it is watched: no more placements, and the reveal says nothing', async () => {
+      const w = world('<div data-name="list"><p data-name="p">words</p></div>');
+      landedIn(w);
+      w.at(box(700, 720));
+      await revealAndTell(() => w.range('p'), { ...w.deps(), frame: async () => {
+        w.log.push('frame');
+        w.scroller.dispatchEvent(new Event('wheel'));
+        w.at(box(440, 460));
+      } });
+      expect(w.log).toEqual(['list 700..720', 'frame']);
+    });
+
+    it('a reveal that goes stale while it is watched: no more placements, and the reveal says nothing', async () => {
+      const w = world('<div data-name="list"><p data-name="p">words</p></div>');
+      landedIn(w);
+      w.at(box(700, 720));
+      await revealAndTell(() => w.range('p'), { ...w.deps(), frame: async () => {
+        w.log.push('frame');
+        w.goStale();
+        w.at(box(440, 460));
+      } });
+      expect(w.log).toEqual(['list 700..720', 'frame']);
+    });
+  });
+
   describe('a code block’s sticky copy control (R8)', () => {
     const block = '<div data-name="list"><div data-streamdown="code-block" data-name="block"><div><div data-streamdown="code-block-actions" data-name="control"><button>Copy</button></div></div><div data-streamdown="code-block-body" data-name="body"><pre><code><span data-name="p">match</span></code></pre></div></div></div>';
 
