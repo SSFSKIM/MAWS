@@ -50,7 +50,7 @@ All of these are written into the spec:
 
 | What | Where | Result |
 |---|---|---|
-| The whole gate set on the head | `scripts/ci-gate.sh --gates all --class1a pool` | __GATES__ |
+| The whole gate set | `scripts/ci-gate.sh --gates all --class1a pool` on `6e4f2f6eb` (run 47072625871); then the quick gates plus `e2e:document` and `e2e:presentations` on `dfd01ca00` (run 47083925192) | Green, except two causes. One flaky new test in unit 4/4: fixed in `dfd01ca00`, now green. Four jobs (`e2e:document`, `e2e:presentations`, packaged 1/2 and 2/2) fail in setup, because Homebrew's LibreOffice download doesn't match its checksum. Those jobs never reach a test, and none of them runs C8's code. |
 | The rig, 16 sets on doperpowers `e6b0c1d6f` | the second Mac, `node --test spikes/protocol-probe/bg-move.test.mjs` | 65 of 65 |
 | The live test with a real model, both moves | the second Mac, at `32492d5b3` | every step passed |
 | doperpowers, all three pull requests | doperpowers' ten gates | green at each head |
