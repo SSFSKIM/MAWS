@@ -328,6 +328,16 @@ describe('the validity checks', () => {
     expect(promptAskCheck([{ id: 's1', counts: [], liveSeconds: 125 }])).toMatchObject({ ok: false, detail: 's1 has no counts' });
     expect(promptAskCheck([{ id: 's1', counts: [counts()], liveSeconds: null }])).toMatchObject({ ok: false, detail: 's1 has no recorded start' });
   });
+  test('prompt asks: a process ended with an ask in flight leaves that one unanswered, and only that one', () => {
+    // the idle release ends a session 15 minutes after its last turn, which lands within the host's 4 s answer of its 30th
+    // ask (30 s apart): the release, not a missed answer, leaves it open; a live process answers every ask
+    const ended = (asked: number, answered: number) => counts({ prompts: { asked, answered }, exited: true });
+    expect(promptAskCheck([{ id: 's1', counts: [ended(30, 29)], liveSeconds: 905 }]).ok).toBe(true);
+    expect(promptAskCheck([{ id: 's1', counts: [ended(30, 28)], liveSeconds: 905 }])).toMatchObject({ ok: false, detail: 's1 answered 28 of 30' });
+    expect(promptAskCheck([{ id: 's1', counts: [counts({ prompts: { asked: 30, answered: 29 } })], liveSeconds: 905 }])).toMatchObject({ ok: false, detail: 's1 answered 29 of 30' });
+    // a resumed session's processes: each ended one may leave its own in flight, the live one none
+    expect(promptAskCheck([{ id: 's1', counts: [ended(4, 3), counts({ prompts: { asked: 4, answered: 4 } })], liveSeconds: 245 }]).ok).toBe(true);
+  });
   test('the transcripts: each streaming session’s file grew and the index reached its size', () => {
     expect(transcriptCheck([{ id: 's1', before: 10, after: 900, indexed: 900 }]).ok).toBe(true);
     expect(transcriptCheck([{ id: 's1', before: 10, after: 10, indexed: 10 }])).toMatchObject({ ok: false, detail: 's1 did not grow (10 bytes)' });

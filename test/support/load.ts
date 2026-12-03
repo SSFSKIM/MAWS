@@ -565,8 +565,10 @@ export function windowStreamCheck(window: { name: string; from: number; to: numb
 
 /**
  * Each live session's stub asked `ui_prompt_read` every 30 s of its life (one fewer for the attach after the start) and,
- * the asks drained before the verdict, was answered every time. A session with no counts file, or no recorded start
- * (`liveSeconds` null), is said: its life is unknown, never zero.
+ * the asks drained before the verdict, was answered every time. A process that ended (`exited`, the idle release among
+ * them) may leave the one ask it had in flight unanswered: the release can land inside the host's 4 s wait for an
+ * answer. A live process has no such excuse. A session with no counts file, or no recorded start (`liveSeconds` null),
+ * is said: its life is unknown, never zero.
  */
 export function promptAskCheck(sessions: readonly { id: string; counts: readonly StubCounts[]; liveSeconds: number | null }[]): Validity {
   const problems: string[] = [];
@@ -582,7 +584,8 @@ export function promptAskCheck(sessions: readonly { id: string; counts: readonly
     const asked = counts.reduce((sum, c) => sum + c.prompts.asked, 0);
     const answered = counts.reduce((sum, c) => sum + c.prompts.answered, 0);
     if (asked < Math.floor(liveSeconds / 30) - 1) problems.push(`${id} asked ${asked} in ${liveSeconds} s`);
-    if (answered !== asked) problems.push(`${id} answered ${answered} of ${asked}`);
+    const inFlight = counts.filter((c) => c.exited).length; // at most one open ask per ended process
+    if (answered > asked || answered < asked - inFlight) problems.push(`${id} answered ${answered} of ${asked}`);
   }
   return check('prompt asks', problems);
 }
