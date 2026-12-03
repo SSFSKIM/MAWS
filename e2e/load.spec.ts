@@ -32,11 +32,14 @@ import { runArm } from './support/load-arm';
 import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
 
-// One mode, validated once (two mode switches are refused here): how a run executes and how it is judged both follow it
+// One mode, validated once: loadConfig refuses two mode switches, so each switch below is the config's mode, and how a
+// run executes and how it is judged both follow it. The switches are read in this form because the gate's plan test
+// finds a measured spec's gate by it (.github/scripts/gate-plan.test.mjs).
 const config = loadConfig(process.env);
-const counted = config.mode === 'counted';
-const measured = config.mode === 'measured';
-const diag = config.mode === 'diag';
+const counted = process.env.MAWS_LOAD_COUNTS === '1';
+const measured = process.env.MAWS_LOAD_PERF === '1';
+const diag = process.env.MAWS_LOAD_DIAG === '1';
+if ((counted ? 'counted' : measured ? 'measured' : diag ? 'diag' : null) !== config.mode) throw new Error(`the load switches and the config disagree (${String(config.mode)})`);
 const armMinutes = config.windows.reduce((sum, w) => sum + w.seconds, 0) / 60 + 8; // the windows played and the load's setup
 const productMinutes = config.ab && config.headProduct !== null ? 20 : 0; // the pinned product's own build
 test.describe.configure({ timeout: (diag ? 90 : armMinutes * (config.ab ? 3 : 1) + productMinutes + 10) * 60_000 });
