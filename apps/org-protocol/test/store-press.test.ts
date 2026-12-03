@@ -194,6 +194,9 @@ describe('what a verifier checks', () => {
     expect(await checkCertified(certified, { ...input, device: 'dev-phone' })).toEqual({ ok: false, code: 'unknown-signer' });
     expect(await checkCertified(certified, { ...input, at: iso(NOW + 31 * DAY) })).toEqual({ ok: false, code: 'expired' });
     expect(await checkCertified(certified, { ...input, sites: [] })).toEqual({ ok: false, code: 'origin' });
+    // a host is matched whole: the passkey's relying party is a parent of this site's host, and certifies nothing for it
+    expect(await checkCertified(certified, { ...input, sites: ['app.site.test'] })).toEqual({ ok: false, code: 'origin' });
+    expect(await checkCertified(certified, { ...input, sites: ['SITE.TEST'] })).toEqual({ ok: false, code: 'origin' });
     expect(await checkCertified(certified, { ...input, sites: [SIGNER_HUB_HOST] })).toEqual({ ok: false, code: 'origin' });
     expect(await checkCertified(await signer.certify(signer.certificate(), { by: 'phone' }), { ...input, sites: [SIGNER_SITE_HOST, SIGNER_HUB_HOST] })).toMatchObject({ ok: true, device: { id: 'dev-phone' } });
     // one credential listed by two of the member's devices resolves to neither
