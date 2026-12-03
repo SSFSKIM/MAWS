@@ -43,7 +43,7 @@ import { branchReadOf, useBranchReads } from './branch-read';
 import { createHeldDiffs, diffKeys, followGitStatus, HELD_DIFF_REFRESH_MS, mapWith, mapWithout, settled, type DiffRead, type FileDiff, type ScopeDiff } from './held-diffs';
 import { readFailure, servesReads, useServesReads, type ReadError } from './reads';
 import { gitScopeFiles, indexDiffers, dividerOf, turnScopeFiles, type ReviewFile, type ReviewScope } from './review-model';
-import { useHoldsWhileShown } from '../../../app/shown'; // perf-under-load M7
+import { readable, useHoldsWhileShown, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 
 export type { FileDiff, ScopeDiff } from './held-diffs';
 
@@ -260,6 +260,9 @@ export function createReviewStore(
 }
 
 export const useReview = createReviewStore(ipc, { git: useGit, machines: useMachines, sessions: useSessions });
+// perf-under-load M7, group C fix (board 951): the store as a surface reads it while shown (`useWhileShown`); a hidden
+// Review hears nothing of a scope another surface keeps current, and reads it once when shown again
+export const reviewRead = readable(useReview);
 
 // ---- what a Review surface shows for a session's directory and a scope ----------------------------------------------
 
@@ -368,8 +371,8 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
   );
   const mayRead = known && serves === true;
   useEffect(() => useReview.getState().keepCommit(tab, commitTarget, mayRead), [tab, commitTarget, mayRead]);
-  const commitDiff = useReview((s) => (commitTarget ? diffOf(s, commitTarget) : undefined));
-  const checkedOnHead = useReview((s) => (commitTarget ? onHeadOf(s, commitTarget) : undefined));
+  const commitDiff = useWhileShown(reviewRead, (s) => (commitTarget ? diffOf(s, commitTarget) : undefined));
+  const checkedOnHead = useWhileShown(reviewRead, (s) => (commitTarget ? onHeadOf(s, commitTarget) : undefined));
   const head = status?.head ?? null;
   useEffect(() => useReview.getState().commitHead(tab, head), [tab, commitTarget, mayRead, head]); // after the keep, which starts a held commit's head afresh
 
@@ -383,7 +386,7 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
   }, [known, scope, machine, directory, mergeBase, reads, commitTarget, appSessionId]);
   const scopeKey = target && target.read !== 'git.commitDiff' ? keys.diff(target) : null;
   useHoldsWhileShown(scopeKey === null ? [] : [`${scopeKey}\n${appSessionId}`], () => useReview.getState().hold(target!)); // perf-under-load M7: while shown
-  const diff = useReview((s) => (target ? diffOf(s, target) : undefined));
+  const diff = useWhileShown(reviewRead, (s) => (target ? diffOf(s, target) : undefined));
   const commitInfo = useMemo<ReviewCommit>(() => {
     const answered = commitDiff?.status === 'ok' ? (commitDiff.commit ?? null) : null;
     return { target: commitTarget, commit: answered?.commit ?? null, onHead: checkedOnHead ?? answered?.onHead ?? null };
