@@ -351,10 +351,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
   const reach = deps.reach ?? NO_REACH;
   const directTarget = deps.directTarget ?? ((url: string) => url);
   const log = (line: string) => deps.log(`${ref}: ${line}`);
-  const logged = new Set<string>();
-  const once = (key: string, line: string) => {
-    if (logged.has(key)) return;
-    logged.add(key);
+  // Each key's line, with when it was written; cleared at `up`. `againAfter`: written again once that long has passed.
+  const logged = new Map<string, number>();
+  const once = (key: string, line: string, againAfter = Infinity) => {
+    const at = logged.get(key);
+    if (at !== undefined && now() - at < againAfter) return;
+    logged.set(key, now());
     log(line);
   };
 
@@ -526,7 +528,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
 
   async function viaDirect(signedIn: SignedIn, signal: AbortSignal): Promise<Channel | null> {
     const record = await deps.records.resolve(ref, signedIn);
-    if (record === null || signal.aborted) return null;
+    // The 12-03 mini swap: each way this returns null without a dial's verdict says why, once.
+    if (record === null) {
+      once('record', 'no endpoint record for this machine verifies, or none is held: no direct address to dial (logged once)');
+      return null;
+    }
+    if (signal.aborted) return null;
     const addresses = record.body.addresses.filter(isTailnetAddress);
     if (addresses.length < record.body.addresses.length && skippedRecord !== record.body.issued) {
       skippedRecord = record.body.issued;
@@ -546,7 +553,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     let won: { url: string; carrier: ByteDuplex };
     try {
       won = await raceDirect(addresses, timing.DIRECT_DIAL_MS, dialOne);
-    } catch {
+    } catch (error) {
+      // its words name no address (carriers.ts's `dialWords`)
+      if (!signal.aborted) {
+        const reason = errorWords(error);
+        once(`dials ${reason}`, `the direct dials failed: ${reason} (the endpoint record issued ${record.body.issued}; logged once per reason)`);
+      }
       return null;
     }
     if (signal.aborted) {
@@ -635,9 +647,12 @@ export function createRemoteLink(deps: RemoteLinkDeps): RemoteLink & { rename(na
     failedLine("today's", result.failed, scheduleRetry());
   }
 
-  /** §F: a failed attempt's line, once per lane and reason until the next `up`. */
+  /**
+   * §F: a failed attempt's line, once per lane and reason until the next `up`, and again each FAILED_LINE_AGAIN_MS while
+   * the link stays down, so a long outage stays in the log (the 12-03 mini swap: 18.5 minutes down, one line at the start).
+   */
   function failedLine(which: Carrier | "today's", reason: string, next: number | null): void {
-    once(`failed ${which} ${reason}`, `attempt failed (${which}): ${reason}; ${next === null ? 'no next attempt of its own' : `next in ${Math.round(next)} ms`}`);
+    once(`failed ${which} ${reason}`, `attempt failed (${which}): ${reason}; ${next === null ? 'no next attempt of its own' : `next in ${Math.round(next)} ms`}`, timing.FAILED_LINE_AGAIN_MS);
   }
 
   /** §F: one attempt's dial counter; each dial past the first is a catch-up's redial and writes its line. */

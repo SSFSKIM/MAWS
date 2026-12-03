@@ -260,9 +260,12 @@ async function harness(options: HarnessOptions = {}) {
   const recordOf = (addresses: string[]) => ({ body: { org: 'org-l', machine: o.ref, addresses, issued: new Date().toISOString() }, sig: { kid: 'k', alg: 'ES256', value: 'v' } }) as never;
   /** `gate.resolve`: the hub's record read waits until the test releases it (today's attempt, the lanes' background read). */
   const gate = { resolve: false, held: [] as Array<{ release(addresses?: string[]): void }>, resolves: 0 };
+  /** `held` false: no record verifies, and the hub's read answers null. */
+  const endpointRecord = { held: true };
   const records: EndpointRecords = {
     resolve: async () => {
       gate.resolves += 1;
+      if (!endpointRecord.held) return null;
       if (!gate.resolve) return recordOf(options.addresses ?? ['ws://100.64.1.2:47830']);
       const later = deferred<string[] | undefined>();
       gate.held.push({ release: (addresses) => later.resolve(addresses) });
@@ -403,6 +406,7 @@ async function harness(options: HarnessOptions = {}) {
     directPlan,
     stalledDials,
     signals,
+    endpointRecord,
   };
 }
 
@@ -487,6 +491,52 @@ describe('connecting', () => {
     await settle();
     expect(h.link.carrier()).toBe('relay');
     expect(h.logs.filter((l) => l.includes('not a tailnet'))).toHaveLength(1);
+  });
+});
+
+// The 12-03 mini swap: every direct dial failed for 18.5 minutes, and the log said one line at the start, none of why.
+describe('the log of a link that stays down', () => {
+  const linesWith = (h: { logs: string[] }, part: string) => h.logs.filter((line) => line.includes(part));
+
+  it('says why the direct dials failed, once per reason, and again when the reason changes', async () => {
+    const h = await harness({ hub: false });
+    h.net.direct = false;
+    await settle();
+    await advance(3000); // attempts at 0, 1 and 3 s, each dial refused
+    expect(h.directDials()).toHaveLength(3);
+    expect(linesWith(h, 'direct dials failed')).toEqual([`${h.o.ref}: the direct dials failed: no direct address opened (1 dialled: refused) (the endpoint record issued 2026-10-28T12:00:00.000Z; logged once per reason)`]);
+    h.directPlan.push('stall'); // the attempt at 7 s: its dial never answers, and the race times out at 8 s
+    await advance(5000);
+    expect(linesWith(h, 'direct dials failed')).toHaveLength(2);
+    expect(linesWith(h, 'direct dials failed')[1]).toMatch(/: the direct dials failed: no direct address opened within 1000 ms \(1 dialled: timed out\) \(the endpoint record issued /);
+    await advance(10_000); // attempts at 13 and 18 s, refused again
+    expect(h.directDials()).toHaveLength(6);
+    expect(linesWith(h, 'direct dials failed')).toHaveLength(2);
+  });
+
+  it('says once that no endpoint record verifies', async () => {
+    const h = await harness({ hub: false });
+    h.endpointRecord.held = false;
+    await settle();
+    await advance(3000);
+    expect(h.directDials()).toEqual([]);
+    expect(linesWith(h, 'endpoint record')).toEqual([`${h.o.ref}: no endpoint record for this machine verifies, or none is held: no direct address to dial (logged once)`]);
+    expect(linesWith(h, 'attempt failed')).toEqual([`${h.o.ref}: attempt failed (today's): no direct carrier, and no hub; next in 1000 ms`]);
+  });
+
+  it('writes a failed attempt’s line again 10 minutes on while the link stays down, and not sooner', async () => {
+    const h = await harness({ hub: false });
+    h.net.direct = false;
+    await settle();
+    expect(linesWith(h, 'attempt failed')).toEqual([`${h.o.ref}: attempt failed (today's): no direct carrier, and no hub; next in 1000 ms`]);
+    // past the resume window an attempt comes every 30 s: at 572 s, 9.5 minutes on, the same reason writes nothing
+    await advance(600_000);
+    expect(linesWith(h, 'attempt failed')).toHaveLength(1);
+    await advance(2000); // the attempt at 602 s, the first 10 minutes or more after the line
+    expect(linesWith(h, 'attempt failed')).toEqual([
+      `${h.o.ref}: attempt failed (today's): no direct carrier, and no hub; next in 1000 ms`,
+      `${h.o.ref}: attempt failed (today's): no direct carrier, and no hub; next in 30000 ms`,
+    ]);
   });
 });
 
