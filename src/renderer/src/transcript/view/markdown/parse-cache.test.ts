@@ -13,7 +13,7 @@ import remarkRehype from 'remark-rehype';
 import { unified, type Processor } from 'unified';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collectCounts } from '@shared/perf/counters';
-import { PARSE_CACHE_CHARS, PARSE_CACHE_ENTRY_CHARS, PARSE_CACHE_ENTRY_OBJECTS, PARSE_CACHE_OBJECTS, PARSE_MEASURE, parseCacheSize, remarkParseCache, setParseCache } from './parse-cache';
+import { PARSE_CACHE_CHARS, PARSE_CACHE_DEPTH, PARSE_CACHE_ENTRY_CHARS, PARSE_CACHE_ENTRY_OBJECTS, PARSE_CACHE_OBJECTS, PARSE_MEASURE, parseCacheSize, remarkParseCache, setParseCache } from './parse-cache';
 
 interface Tree {
   type: string;
@@ -184,6 +184,47 @@ describe('the parse cache', () => {
     expect(html(p, TEXT)).toBe(html(plain, TEXT));
     expect(html(p, TEXT)).toBe(html(plain, TEXT));
     expect(read()['markdown.cache.hit']?.n).toBe(1);
+  });
+
+  // perf-under-load M18's review (board 951): the check and the copy recurse once per level of the tree, so a tree deep
+  // enough overflowed the stack after its parse had succeeded and failed the reply. A tree past the depth bound is not
+  // kept: it is parsed every time and draws what it draws uncached.
+  it('keeps no tree deeper than its depth bound, and never fails the parse of one, however deep', () => {
+    // a chain of nested nodes, each a node and its children array: deep enough to overflow a recursive walk
+    const chain = (levels: number) => () => {
+      let tree: Record<string, unknown> = { type: 'text', value: 'v' };
+      for (let i = 0; i < levels; i += 1) tree = { type: 'blockquote', children: [tree] };
+      return tree as never;
+    };
+    const deep = processor(chain(PARSE_CACHE_ENTRY_OBJECTS));
+    expect(() => deep.parse('deep')).not.toThrow();
+    expect(() => deep.parse('deep')).not.toThrow();
+    expect(deep.calls).toEqual(['deep', 'deep']);
+    expect(parseCacheSize().entries).toBe(0);
+    // at the bound, kept; one level past it, parsed every time (the chain's depth in objects: two a level, and the leaf)
+    const levels = Math.floor((PARSE_CACHE_DEPTH - 1) / 2); // 2 * levels + 1 <= the bound < 2 * (levels + 1) + 1
+    const at = processor(chain(levels));
+    at.parse('at');
+    at.parse('at');
+    expect(at.calls).toEqual(['at']);
+    const past = processor(chain(levels + 1));
+    past.parse('past');
+    past.parse('past');
+    expect(past.calls).toEqual(['past', 'past']);
+    expect(parseCacheSize().entries).toBe(1);
+  });
+
+  it('a real remark tree past the depth bound draws what it draws uncached, every time', () => {
+    const p = unified().use(remarkParse).use(remarkParseCache).use(remarkRehype).freeze();
+    const plain = unified().use(remarkParse).use(remarkRehype).freeze();
+    const html = (proc: typeof p, text: string) => toHtml(proc.runSync(proc.parse(text)) as never);
+    const TEXT = `${'> '.repeat(PARSE_CACHE_DEPTH)}deep **quote**\n\nafter`; // a blockquote is two objects a level, and more
+    expect(html(p, TEXT)).toBe(html(plain, TEXT));
+    expect(html(p, TEXT)).toBe(html(plain, TEXT));
+    expect(parseCacheSize().entries).toBe(0);
+    const SHALLOW = `${'> '.repeat(12)}a **quote**`; // a quote nested twelve deep is kept
+    expect(html(p, SHALLOW)).toBe(html(plain, SHALLOW));
+    expect(parseCacheSize().entries).toBe(1);
   });
 
   it('switched off, parses every time and keeps nothing; switching it empties it', () => {

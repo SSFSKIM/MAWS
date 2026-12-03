@@ -10,8 +10,8 @@
 // Fail-closed: a tree is kept only if the check can vouch that a plain copy reproduces it exactly. Every object must be a
 // plain object or a plain array: no symbol keys, no accessors, no non-enumerable, read-only or inherited properties, no
 // holes or extra properties on an array, no object reached twice, and only strings, numbers, booleans, null and
-// undefined as values. Any other tree is not kept, and is parsed every time, as it was before the cache. remark-parse's
-// trees pass.
+// undefined as values, and no deeper than PARSE_CACHE_DEPTH. Any other tree is not kept, and is parsed every time, as it
+// was before the cache. remark-parse's trees pass.
 //
 // Only finished text reaches it: Markdown.tsx puts the plugin only where the caller says the text is finished, never in a
 // live block's list, so a streaming text is never kept.
@@ -38,6 +38,11 @@ export const PARSE_CACHE_CHARS = 400_000;
 export const PARSE_CACHE_ENTRY_CHARS = PARSE_CACHE_CHARS / 4;
 export const PARSE_CACHE_OBJECTS = 120_000;
 export const PARSE_CACHE_ENTRY_OBJECTS = PARSE_CACHE_OBJECTS / 4;
+// The deepest a kept tree may be, in nested objects and arrays. The check and the copy recurse once per level, so a tree
+// deep enough (thousands of nested quotes) would overflow the stack after its parse had succeeded and fail the reply.
+// A tree deeper than this is not kept, and is parsed every time. 500 is far past real replies (a list nested twelve deep
+// is 57) and far under the stack: the walk overflowed at about 3,000 levels.
+export const PARSE_CACHE_DEPTH = 500;
 export const PARSE_MEASURE = 'maws.markdown.parse'; // test/support/load-trace.ts `PARSE_SPAN` reads it
 
 interface Entry {
@@ -79,14 +84,15 @@ function plainProperty(of: object, key: string): boolean {
 }
 
 // A copy of `value`, or REJECT if a plain copy would not reproduce it exactly. `walk.objects` counts what it copied, and
-// the walk stops at `limit` objects (REJECT), so an oversized tree costs no more than the limit to refuse.
-function vouchedCopy(value: unknown, walk: { seen: Set<object>; objects: number; limit: number }): unknown {
+// the walk stops at `limit` objects (REJECT), so an oversized tree costs no more than the limit to refuse. `depth` is how
+// many objects enclose `value`; past PARSE_CACHE_DEPTH the walk stops too (REJECT), so it never runs out of stack.
+function vouchedCopy(value: unknown, walk: { seen: Set<object>; objects: number; limit: number }, depth = 0): unknown {
   if (value === null || value === undefined) return value;
   const type = typeof value;
   if (type === 'string' || type === 'number' || type === 'boolean') return value;
   if (type !== 'object') return REJECT; // a function, a symbol, a bigint
   const object = value as object;
-  if (walk.seen.has(object) || !Object.isExtensible(object)) return REJECT;
+  if (depth >= PARSE_CACHE_DEPTH || walk.seen.has(object) || !Object.isExtensible(object)) return REJECT;
   walk.seen.add(object);
   walk.objects += 1;
   if (walk.objects > walk.limit) return REJECT;
@@ -98,7 +104,7 @@ function vouchedCopy(value: unknown, walk: { seen: Set<object>; objects: number;
     const out = new Array<unknown>(object.length);
     for (let i = 0; i < object.length; i += 1) {
       if (!Object.hasOwn(object, i) || !plainProperty(object, String(i))) return REJECT;
-      const item = vouchedCopy(object[i], walk);
+      const item = vouchedCopy(object[i], walk, depth + 1);
       if (item === REJECT) return REJECT;
       out[i] = item;
     }
@@ -108,14 +114,15 @@ function vouchedCopy(value: unknown, walk: { seen: Set<object>; objects: number;
   const out: Record<string, unknown> = {};
   for (const key of keys) {
     if (typeof key !== 'string' || key === '__proto__' || !plainProperty(object, key)) return REJECT;
-    const item = vouchedCopy((object as Record<string, unknown>)[key], walk);
+    const item = vouchedCopy((object as Record<string, unknown>)[key], walk, depth + 1);
     if (item === REJECT) return REJECT;
     out[key] = item;
   }
   return out;
 }
 
-// A copy of a kept tree, whose shape the check vouched for: own enumerable string keys and dense arrays only.
+// A copy of a kept tree, whose shape the check vouched for: own enumerable string keys and dense arrays only, and no
+// deeper than PARSE_CACHE_DEPTH.
 function copy(value: unknown): unknown {
   if (typeof value !== 'object' || value === null) return value;
   if (Array.isArray(value)) {
