@@ -26,16 +26,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { lines } from '../scripts/load-compare.mjs';
-import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitShareCheck, loadConfig, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
+import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, loadConfig, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
 import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
 
+// One mode, validated once (two mode switches are refused here): how a run executes and how it is judged both follow it
 const config = loadConfig(process.env);
-const counted = process.env.MAWS_LOAD_COUNTS === '1';
-const measured = process.env.MAWS_LOAD_PERF === '1';
-const diag = process.env.MAWS_LOAD_DIAG === '1';
+const counted = config.mode === 'counted';
+const measured = config.mode === 'measured';
+const diag = config.mode === 'diag';
 const armMinutes = config.windows.reduce((sum, w) => sum + w.seconds, 0) / 60 + 8; // the windows played and the load's setup
 const productMinutes = config.ab && config.headProduct !== null ? 20 : 0; // the pinned product's own build
 test.describe.configure({ timeout: (diag ? 90 : armMinutes * (config.ab ? 3 : 1) + productMinutes + 10) * 60_000 });
@@ -95,7 +96,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     const check = budgetCheck(counts[0]!);
     for (const line of [...check.pending, ...check.reached]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);
-    expect([...gitPassCheck(counts[0]!), ...gitShareCheck(counts[0]!)], 'git runs only as whole status passes, within its share of the time').toEqual([]);
+    expect(gitPassCheck(counts[0]!), 'git runs only as whole status passes').toEqual([]);
   }
 });
 

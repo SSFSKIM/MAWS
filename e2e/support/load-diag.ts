@@ -38,7 +38,7 @@ import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { heapSummary } from '../../test/support/heap-summary';
-import { probeDelta, windowMetrics, type LoadConfig, type StubCounts } from '../../test/support/load';
+import { longTasksIn, probeDelta, windowMetrics, type LoadConfig, type StubCounts } from '../../test/support/load';
 import { contrastOf, countsMoved, deliveredDeltas, replayMismatch, replayState, roundTripSummary, slope, type DiagCounts, type Moved } from '../../test/support/load-diag-math';
 import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/support/load-profile.mjs';
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
@@ -145,15 +145,15 @@ async function contrast(scene: Scene, seconds: number, a: () => Promise<Played |
 }
 
 /** The probe's timers and the page's, ms per second over a replay, with the replay's long tasks. */
-async function replay(scene: Scene, seconds: number, start: () => Promise<Played>): Promise<{ timers: Record<string, number>; longTasks: { count: number; ms: number } }> {
+async function replay(scene: Scene, seconds: number, start: () => Promise<Played>): Promise<{ timers: Record<string, number>; longTasks: { count: number; ms: number } | null }> {
   const before = (await scene.reader.counters()) ?? {};
-  await scene.reader.longTasks(); // from here
+  await scene.reader.longTasks(); // the page's list emptied, so it holds this replay's alone
   const from = Date.now();
   const played = await start();
   await sleep(seconds * SEC + 2 * SEC);
   const to = Date.now();
   const after = (await scene.reader.counters()) ?? {};
-  const longTasks = await scene.reader.longTasks(); // every entry is a task over 50 ms
+  const longTasks = longTasksIn(await scene.reader.longTasks(), from, to); // every entry is a task over 50 ms; null: the page dropped some
   await sleep(1_500); // a probe period past the end, so each process's line covers it
   const delta = probeDelta(probeLines(scene.probeDir), from, to);
   const span = (to - from) / SEC;
@@ -161,7 +161,7 @@ async function replay(scene: Scene, seconds: number, start: () => Promise<Played
   for (const [name, n] of Object.entries(delta.counters)) if (name.split(':')[1]!.startsWith('time.')) timers[name] = round(n / (delta.seconds || span));
   for (const [name, n] of Object.entries(after)) if (name.startsWith('time.')) timers[`renderer:${name}`] = round((n - (before[name] ?? 0)) / span);
   await closed(scene, played);
-  return { timers, longTasks: { count: longTasks.count, ms: Math.round(longTasks.ms) } };
+  return { timers, longTasks: longTasks === null ? null : { count: longTasks.count, ms: Math.round(longTasks.ms) } };
 }
 
 /** A Chrome trace of the app window's renderer over `run`, with the V8 sampler's stacks. */

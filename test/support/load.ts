@@ -68,7 +68,7 @@ export function windowPlan(mode: 'measured' | 'counted', only = ''): PlannedWind
 // ---- the run's switches (Interfaces §B) -----------------------------------------------------------------------------
 
 export interface LoadConfig {
-  mode: 'counted' | 'measured' | 'diag';
+  mode: 'counted' | 'measured' | 'diag' | null; // null: no load run (the spec file loads in every e2e group, and skips)
   windows: PlannedWindow[];
   sessions: number; // live sessions on the stub engine
   tabs: number; // of them, in tabs
@@ -77,13 +77,19 @@ export interface LoadConfig {
   headProduct: string | null; // the commit the tested arm runs instead of the checkout (MAWS_LOAD_HEAD_PRODUCT; null: the checkout)
 }
 
+// The switch that asks for each mode. A run is one mode, and both how it runs and how it is judged follow that mode.
+const MODE_SWITCHES = { counted: 'MAWS_LOAD_COUNTS', measured: 'MAWS_LOAD_PERF', diag: 'MAWS_LOAD_DIAG' } as const;
+
 /**
- * The run's switches (Interfaces §B), as the package scripts set them. Refused: a counted A/B/A, since the counted budget
- * holds the tested build alone; and a mix the scene cannot build (load-scene.ts's buildLoad), which needs two resumed and
- * two streaming sessions in tabs (four tabs) and an untabbed streamer (a session more than the tabs).
+ * The run's switches (Interfaces §B), as the package scripts set them. Refused: two mode switches at once (a counted
+ * switch on a measured script would otherwise run measured and be judged counted); a counted A/B/A, since the counted
+ * budget holds the tested build alone; and a mix the scene cannot build (load-scene.ts's buildLoad), which needs two
+ * resumed and two streaming sessions in tabs (four tabs) and an untabbed streamer (a session more than the tabs).
  */
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): LoadConfig {
-  const mode = env.MAWS_LOAD_DIAG === '1' ? 'diag' : env.MAWS_LOAD_PERF === '1' ? 'measured' : 'counted';
+  const asked = (Object.keys(MODE_SWITCHES) as (keyof typeof MODE_SWITCHES)[]).filter((mode) => env[MODE_SWITCHES[mode]] === '1');
+  if (asked.length > 1) throw new Error(`one load mode a run: ${asked.map((mode) => `${MODE_SWITCHES[mode]}=1`).join(' and ')} are set together`);
+  const mode = asked[0] ?? null;
   const int = (name: string, fallback: number) => {
     const value = Number(env[name] ?? fallback);
     if (!Number.isInteger(value) || value < 1) throw new Error(`${name} is not a count: ${env[name]}`);
@@ -95,7 +101,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): L
   if (mode === 'counted' && env.MAWS_LOAD_AB === '1') throw new Error('the counted scene runs the tested build alone, and its budget holds that build: MAWS_LOAD_COUNTS=1 cannot run as an A/B/A (MAWS_LOAD_AB=1)');
   return {
     mode,
-    windows: mode === 'diag' ? [] : windowPlan(mode, env.MAWS_LOAD_WINDOWS ?? ''),
+    windows: mode === 'counted' || mode === 'measured' ? windowPlan(mode, env.MAWS_LOAD_WINDOWS ?? '') : [],
     sessions,
     tabs,
     ab: env.MAWS_LOAD_AB === '1',
@@ -322,6 +328,25 @@ export function probeGaps(lines: readonly ProbeLine[], from: number, to: number,
   return required.filter((role) => !(near(role, from - 2 * periodMs, from + 2 * periodMs) && near(role, to - 2 * periodMs, to)));
 }
 
+/**
+ * Where a window's counts start, once its own state is set at `after` (the side column hidden, say): the moment by which
+ * every role in `roles` has written a probe line at or after `after`; null while one has not. The probe cannot be asked
+ * for a line, so each role's next line is the fresh reading of its counters. probeDelta counts each role from its last
+ * line at or before a window's start, so with the start here a command that ended during the setup, a visible panel's
+ * last listing among them, is never the window's. What the edge cannot tell apart, since a counter moves when its command
+ * ends: a command that started after `after` and ended before the edge (within one probe period) is not counted, and one
+ * that started before `after` and is still running at the edge is.
+ */
+export function countEdge(lines: readonly ProbeLine[], after: number, roles: readonly string[]): number | null {
+  let edge = after;
+  for (const role of roles) {
+    const first = lines.filter((l) => l.role === role && l.at >= after).reduce<number | null>((min, l) => (min === null || l.at < min ? l.at : min), null);
+    if (first === null) return null;
+    edge = Math.max(edge, first);
+  }
+  return edge;
+}
+
 // ---- the counted readings ------------------------------------------------------------------------------------------
 
 export interface SceneSessions {
@@ -407,9 +432,8 @@ export function countReadings(input: {
     // each git form apart, per minute per root (gitPassCheck): a status pass's own three always, 0 when none ran
     ...Object.fromEntries(STATUS_PASS_FORMS.map((form) => [`spawn.git.${form}`, 0])),
     ...Object.fromEntries(gitForms.filter(([name]) => name !== 'spawn.git.status').map(([name, n]) => [name, perMinute(n) / roots])),
-    // git's wall time as a share of the window, every root together, and one status pass's share (gitShareCheck)
-    'git.time-share': round((byName.get('spawn.git.ms') ?? 0) / (seconds * 1_000)),
-    'git.pass-time-share': (byName.get('spawn.git.status') ?? 0) === 0 ? null : round((byName.get('spawn.git.ms') ?? 0) / byName.get('spawn.git.status')! / (seconds * 1_000)),
+    // the span the counts cover, so a check can turn a rate back into the count it was read from (gitPassCheck)
+    seconds,
     'h4.unwanted.validations': deltasRead ? unshownDeltas('validate') : null,
     'h4.unwanted.listeners': deltasRead ? unshownDeltas('listener') : null,
     // read only when every ask batch was classified (once + not-once = batches): a skipped classification is no reading, never a zero
@@ -453,7 +477,7 @@ const isPanelHold = (name: string) => PANEL_OWNERS.some((owner) => holdsOf(owner
  * counted run of the head build. The holds gauges came with M7, so an older build (an A/B run's base) has none, and a
  * measured run asserts nothing about them; checking there would void the arm for something it cannot show.
  */
-export function checksPanelHolds(mode: 'measured' | 'counted' | 'diag', build: 'base' | 'head'): boolean {
+export function checksPanelHolds(mode: LoadConfig['mode'], build: 'base' | 'head'): boolean {
   return mode === 'counted' && build === 'head';
 }
 
@@ -535,53 +559,65 @@ const PASS_TICK = 1;
 /**
  * Each window's git commands are whole status passes (Acceptance 5 until M9): the commands besides status are three a
  * pass, each of rev-parse, stash and config one a pass, and no other form runs. One tick of window phase is allowed each
- * way: one pass for a form, three commands for their sum. Readings are per minute per root (countReadings). A reading
- * written before the forms were counted apart is held on its sum alone.
+ * way: one pass for a form, three commands for their sum. The tick is a whole command, so it is held on counts: the
+ * readings are per minute per root over the span the probe's lines cover (countReadings' `seconds`, never exactly a
+ * minute), and are turned back into the counts they were read from. A reading written before the forms were counted
+ * apart is held on its sum alone.
  */
 export function gitPassCheck(readings: Record<string, Record<string, number | null>>, windows: readonly string[] = PASS_WINDOWS): string[] {
   const misses: string[] = [];
   for (const name of windows) {
     const at = readings[name];
-    const status = at?.['spawn.git.status'] ?? null;
-    const other = at?.['spawn.git.other'] ?? null;
+    const seconds = at?.seconds ?? null;
+    const counted = (key: string) => {
+      const rate = at?.[key];
+      return rate === undefined || rate === null || seconds === null ? null : Math.round(((rate * seconds) / 60) * 100) / 100;
+    };
+    const status = counted('spawn.git.status');
+    const other = counted('spawn.git.other');
     if (status === null || other === null) {
       misses.push(`git in ${name}: not read`);
       continue;
     }
+    const span = `in ${seconds} s`;
     const want = STATUS_PASS_FORMS.length;
-    if (Math.abs(other - want * status) > want * PASS_TICK) misses.push(`git in ${name}: ${other} commands a minute besides status against ${status} status passes (${want} a pass, within ${want * PASS_TICK})`);
+    if (Math.abs(other - want * status) > want * PASS_TICK) misses.push(`git in ${name}: ${other} commands besides status against ${status} status passes ${span} (${want} a pass, within ${want * PASS_TICK})`);
     for (const form of STATUS_PASS_FORMS) {
-      const n = at![`spawn.git.${form}`];
-      if (n !== undefined && n !== null && Math.abs(n - status) > PASS_TICK) misses.push(`git in ${name}: ${form} ${n} a minute against ${status} status passes (1 a pass, within ${PASS_TICK})`);
+      const n = counted(`spawn.git.${form}`);
+      if (n !== null && Math.abs(n - status) > PASS_TICK) misses.push(`git in ${name}: ${form} ${n} against ${status} status passes ${span} (1 a pass, within ${PASS_TICK})`);
     }
     const foreign = Object.keys(at!)
       .filter((key) => key.startsWith('spawn.git.'))
       .map((key) => key.slice('spawn.git.'.length))
       .filter((form) => form !== 'status' && form !== 'other' && !(STATUS_PASS_FORMS as readonly string[]).includes(form))
       .sort();
-    for (const form of foreign) if ((at![`spawn.git.${form}`] ?? 0) > 0) misses.push(`git in ${name}: ${form} ${at![`spawn.git.${form}`]} a minute, not a status pass’s command`);
+    for (const form of foreign) {
+      const n = counted(`spawn.git.${form}`) ?? 0;
+      if (n > 0) misses.push(`git in ${name}: ${form} ${n} ${span}, not a status pass’s command`);
+    }
   }
   return misses;
 }
 
-// The watcher waits at least 30 times a sweep's own time before the next (RECHECK_SHARE in src/services/git/watcher.ts),
-// so its sweeps take at most 1/31 of the time.
-const GIT_TIME_SHARE = 1 / 31;
+// ---- the long tasks ------------------------------------------------------------------------------------------------
 
-/** Each window's git wall time is at most GIT_TIME_SHARE of it, plus one pass's share for window phase. */
-export function gitShareCheck(readings: Record<string, Record<string, number | null>>, windows: readonly string[] = PASS_WINDOWS): string[] {
-  const misses: string[] = [];
-  const pct = (share: number) => `${(share * 100).toFixed(1)}%`;
-  for (const name of windows) {
-    const share = readings[name]?.['git.time-share'] ?? null;
-    if (share === null) {
-      misses.push(`git in ${name}: its time not read`);
-      continue;
-    }
-    const pass = readings[name]?.['git.pass-time-share'] ?? 0;
-    if (share > GIT_TIME_SHARE + pass) misses.push(`git in ${name}: ${pct(share)} of the window, over 1/31 (${pct(GIT_TIME_SHARE)}) and one pass (${pct(pass)})`);
-  }
-  return misses;
+/**
+ * The page's long tasks since its last read (e2e/support/load-page.ts): each task's start, on the wall clock the window
+ * edges are read on, and its length; and the start of the latest task the page dropped past its bound (null: none).
+ */
+export interface LongTaskRead {
+  entries: { at: number; ms: number }[];
+  droppedThrough: number | null;
+}
+
+/**
+ * A window's long tasks: those that started inside its clock, `from` to `to`, whenever the page was read. Null when the
+ * page dropped a task that could have started inside, since the count would be low, not known.
+ */
+export function longTasksIn(read: LongTaskRead, from: number, to: number): { count: number; ms: number } | null {
+  if (read.droppedThrough !== null && read.droppedThrough >= from) return null;
+  const inside = read.entries.filter((e) => e.at >= from && e.at <= to);
+  return { count: inside.length, ms: inside.reduce((sum, e) => sum + e.ms, 0) };
 }
 
 // ---- the validity checks -------------------------------------------------------------------------------------------

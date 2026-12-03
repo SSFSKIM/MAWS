@@ -14,7 +14,9 @@ import {
   h0Unmatched,
   unheldOwners,
   checksPanelHolds,
+  countEdge,
   cpuVoid,
+  longTasksIn,
   outsideCores,
   peakLoad,
   probeCheck,
@@ -55,7 +57,7 @@ interface WindowRun {
   from: number; // the clock's start: the window's own state set and, in a stream window, every directive observed started
   to: number; // the clock's end
   heapMiB: number | null; // sampled readings: the measured scene's only
-  longTasks: { count: number; ms: number } | null;
+  longTasks: { count: number; ms: number } | null; // the tasks that started inside the clock; null: not read, or the page dropped some
   frames: number[];
   switches: number[];
   renderer: Record<string, number> | null; // the page probe's counts over the window
@@ -171,8 +173,8 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
       }
       hooks.streamFrom.at ??= from;
     }
-    // the clock's start: the long tasks counted from here (the window's own setup is not its jank), and a sample
-    if (scene.measured) await scene.reader.longTasks();
+    // the clock's start, and a sample. The long tasks are chosen by their start time at the end edge, so one the first
+    // streamed batch causes before this line runs is the window's, and the window's own setup is not its jank.
     await scene.sampler?.now();
     const end = from + w.seconds * SEC;
     const frames: number[] = [];
@@ -208,7 +210,7 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
     const renderer = now === null ? null : Object.fromEntries(Object.entries(now).map(([k, n]) => [k, n - (counters?.[k] ?? 0)]));
     counters = now;
     const gauges = await scene.reader.gauges();
-    const longTasks = scene.measured ? await scene.reader.longTasks() : null;
+    const longTasks = scene.measured ? longTasksIn(await scene.reader.longTasks(), from, to) : null;
     const heapMiB = scene.measured ? await scene.reader.heapAfterGc() : null;
 
     // each directive's close: a reading apart from the edge's
@@ -388,6 +390,10 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     }
     validity.push(promptAskCheck(scene.sessions.map((x) => ({ id: x.id, counts: countsOf(counts, x), liveSeconds: liveSeconds(countsOf(counts, x)) }))));
     const recorded = runs.filter((r) => r.record);
+    // Each window's counts start from the first line every role wrote at or after its clock's start (countEdge), so a
+    // command its setup ran (the side column's last listing before it hid) is not counted in it. With no such line the
+    // clock's start stands, and probeGaps, judged on the clock, says which role is missing.
+    const countFrom = (r: WindowRun) => countEdge(lines, r.from, probeRolesOf(r.name)) ?? r.from;
     const gapsOf = (r: WindowRun) => probeGaps(lines, r.from, r.to, probeRolesOf(r.name), probeMs);
     if (probe) validity.push(probeCheck(recorded.map((r) => ({ name: r.name, gaps: gapsOf(r) })), recorded.every((r) => r.renderer !== null)));
 
@@ -403,15 +409,16 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
         metrics['machine.load1'] = { value: peakLoad(scene.sampler.host, run.from, run.to), unit: 'load' };
       }
       if (run.heapMiB !== null) metrics['heap.renderer'] = { value: Math.round(run.heapMiB * 100) / 100, unit: 'MiB' };
-      if (run.longTasks !== null) {
-        metrics['longtasks.count'] = { value: run.longTasks.count, unit: 'count' };
-        metrics['longtasks.ms'] = { value: Math.round(run.longTasks.ms), unit: 'ms' };
+      if (scene.measured) {
+        // null when the page dropped a task that may have been the window's: unknown, never a low count
+        metrics['longtasks.count'] = { value: run.longTasks?.count ?? null, unit: 'count' };
+        metrics['longtasks.ms'] = { value: run.longTasks === null ? null : Math.round(run.longTasks.ms), unit: 'ms' };
       }
       if (run.frames.length > 0) metrics['frame.p95'] = { value: p95(run.frames), unit: 'ms' };
       if (run.switches.length > 0) metrics['switch.median'] = { value: median(run.switches), unit: 'ms' };
       if (probe) {
-        const delta = probeDelta(lines, run.from, run.to);
-        const counted = countReadings({ counters: delta.counters, bytes: delta.bytes, renderer: run.renderer, gauges: run.gauges, seconds: delta.seconds || (run.to - run.from) / SEC, sessions, idle: run.idle, gaps: gapsOf(run), roots: 1 });
+        const delta = probeDelta(lines, countFrom(run), run.to);
+        const counted = countReadings({ counters: delta.counters, bytes: delta.bytes, renderer: run.renderer, gauges: run.gauges, seconds: delta.seconds || (run.to - countFrom(run)) / SEC, sessions, idle: run.idle, gaps: gapsOf(run), roots: 1 });
         Object.assign(metrics, counted.metrics);
         readings[run.name] = counted.readings;
         // the daemons' heap and loop delay are sampled readings: the measured scene's only

@@ -7,6 +7,10 @@
 // its sampled reads refuse.
 import type { CDPSession, Locator, Page } from '@playwright/test';
 import type { Counters } from '@shared/perf/counters';
+import type { LongTaskRead } from '../../test/support/load';
+
+// The long tasks the page keeps between two reads; past it the oldest are dropped, and the read says how far
+const LONG_TASKS_KEPT = 5_000;
 
 export interface PageReader {
   /** A forced GC, then the JS heap used, in MiB. */
@@ -15,8 +19,11 @@ export interface PageReader {
   counters(): Promise<Record<string, number> | null>;
   /** The page probe's gauges now (levels: the git and Files stores' holds by owner, perf-under-load M7), or null without it. */
   gauges(): Promise<Record<string, number> | null>;
-  /** Long tasks since the last call: their count and total ms. */
-  longTasks(): Promise<{ count: number; ms: number }>;
+  /**
+   * The long tasks the page saw since the last call, each with its start on the wall clock (the clock the windows' edges
+   * are read on), so a window selects its own by time (`longTasksIn`) whenever it reads them.
+   */
+  longTasks(): Promise<LongTaskRead>;
   /** Frame intervals over `ms`, in ms. */
   frames(ms: number): Promise<number[]>;
   /** Clicks `target` and answers the ms from the click to the first frame painted after `done` holds in the page. */
@@ -44,19 +51,18 @@ export async function pageReader(page: Page, o: { sampled: boolean }): Promise<P
   }
   const cdp: CDPSession = await page.context().newCDPSession(page);
   await cdp.send('HeapProfiler.enable');
-  await page.evaluate(() => {
-    const w = window as unknown as { __loadLongTasks?: { count: number; ms: number } };
+  await page.evaluate((kept) => {
+    const w = window as unknown as { __loadLongTasks?: { entries: { start: number; ms: number }[]; droppedThrough: number | null } };
     if (w.__loadLongTasks) return;
-    const totals = { count: 0, ms: 0 };
-    w.__loadLongTasks = totals;
+    const seen: { entries: { start: number; ms: number }[]; droppedThrough: number | null } = { entries: [], droppedThrough: null };
+    w.__loadLongTasks = seen;
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
-        totals.count += 1;
-        totals.ms += entry.duration;
+        seen.entries.push({ start: entry.startTime, ms: entry.duration });
+        if (seen.entries.length > kept) seen.droppedThrough = seen.entries.shift()!.start;
       }
     }).observe({ type: 'longtask', buffered: false });
-  });
-  let seen = { count: 0, ms: 0 };
+  }, LONG_TASKS_KEPT);
   return {
     async heapAfterGc() {
       await cdp.send('HeapProfiler.collectGarbage');
@@ -66,10 +72,16 @@ export async function pageReader(page: Page, o: { sampled: boolean }): Promise<P
     counters,
     gauges,
     async longTasks() {
-      const now = await page.evaluate(() => ({ ...(window as unknown as { __loadLongTasks: { count: number; ms: number } }).__loadLongTasks }));
-      const moved = { count: now.count - seen.count, ms: now.ms - seen.ms };
-      seen = now;
-      return moved;
+      // taken and cleared in one evaluation; each start moved from the page's monotonic clock to the wall clock by the
+      // offset between them now
+      return page.evaluate(() => {
+        const seen = (window as unknown as { __loadLongTasks: { entries: { start: number; ms: number }[]; droppedThrough: number | null } }).__loadLongTasks;
+        const wall = Date.now() - performance.now();
+        const read = { entries: seen.entries.map((e) => ({ at: wall + e.start, ms: e.ms })), droppedThrough: seen.droppedThrough === null ? null : wall + seen.droppedThrough };
+        seen.entries = [];
+        seen.droppedThrough = null;
+        return read;
+      });
     },
     async frames(ms) {
       return page.evaluate(
