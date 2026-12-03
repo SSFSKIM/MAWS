@@ -6,7 +6,7 @@
 // clipped to the switch), counted once, by the part its name belongs to: script, style and layout, paint; an event of no
 // part takes its nearest ancestor's, and one with none is other (a task wrapper's own time). The main thread idle inside
 // the switch is the wait. Script is split into Design §1's named phases by the V8 sampler's stacks in the same trace
-// (the `disabled-by-default-v8.cpu_profiler` category's Profile and ProfileChunk events on the main thread; the renderer
+// (the `disabled-by-default-v8.cpu_profiler` category's Profile event on the main thread and its ProfileChunks; the renderer
 // is built unminified, so its functions keep their names): each sample's time goes to the innermost frame that names a
 // phase in PHASES (validation and copy, reduce and derive, the composer's remount, query refetches, measurement), and
 // measurement in script is counted with style and layout. A sample counts only for the script time it overlaps (a
@@ -75,13 +75,17 @@ export interface SwitchParts {
 
 const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
 
-/** The main thread's sampled stacks: each sample's time and the innermost phase its stack names (null: none). */
+/**
+ * The main thread's sampled stacks: each sample's time and the innermost phase its stack names (null: none). Chrome writes
+ * the profile's `Profile` event on the profiled thread and its `ProfileChunk`s from the sampler's own thread
+ * (`v8:ProfEvntProc`), so a chunk belongs to the profile its process and id name, whatever thread wrote it.
+ */
 function samplesOf(events: readonly TraceEvent[], pid: number, tid: number): { at: number; end: number; phase: string | null }[] {
   const out: { at: number; end: number; phase: string | null }[] = [];
   const profiles = new Map<string, { at: number; nodes: Map<number, ProfileNode>; samples: { at: number; end: number; phase: string | null }[] }>();
   for (const e of events) {
-    if (e.ph !== 'P' || e.pid !== pid || e.tid !== tid || e.id === undefined) continue;
-    if (e.name === 'Profile') profiles.set(e.id, { at: e.args?.data?.startTime ?? e.ts, nodes: new Map(), samples: [] });
+    if (e.ph !== 'P' || e.pid !== pid || e.id === undefined) continue;
+    if (e.name === 'Profile' && e.tid === tid) profiles.set(e.id, { at: e.args?.data?.startTime ?? e.ts, nodes: new Map(), samples: [] });
     if (e.name !== 'ProfileChunk') continue;
     const profile = profiles.get(e.id);
     if (!profile) continue;
