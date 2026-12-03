@@ -189,8 +189,10 @@ export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, Th
     if (complete > from) {
       const start = from > 0 ? nexts[from - 1] : 0;
       const done = run(code.slice(start, ends[complete - 1]), state, start);
-      kept.tokens.push(...done.tokens);
-      kept.states.push(...new Array<undefined>(complete - from - 1), done.state);
+      // appended one by one: spreading a per-line array into a call passes V8's argument limit on a long block
+      for (const line of done.tokens) kept.tokens.push(line);
+      for (let i = from; i < complete - 1; i += 1) kept.states.push(undefined);
+      kept.states.push(done.state);
       state = done.state;
       look = done.look;
     }

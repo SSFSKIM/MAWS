@@ -257,3 +257,27 @@ describe('what the highlighter keeps (perf-under-load M5a, review round 1)', () 
     expect(characters).toBeLessThanOrEqual(CACHE_CHARACTERS);
   });
 });
+
+// perf-under-load M5a review round 2 (board 951): a block with very many lines still gets its answer (no per-line array
+// is spread into a call, which V8 caps at about 120,000 arguments); and a finished block that happens to extend a kept
+// request is a false match the plugin cannot tell apart, which may cost a saving but never a wrong colour.
+describe('the highlighter at the edges of what it can infer (perf-under-load M5a, review round 2)', () => {
+  it('delivers its answer for a block of 150,000 lines', async () => {
+    const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
+    const code = 'x\n'.repeat(150_000);
+    const answer = await highlight(plugin, code, 'text');
+    expect(answer.tokens).toHaveLength(150_001);
+  });
+
+  it('answers a history block that falsely extends a kept one as shiki answers the whole block', async () => {
+    const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
+    const start = '/* a comment\n   that stays open';
+    await highlight(plugin, start, 'ts'); // a block drawn earlier, kept as a candidate
+    const history = `${start}\n*/ const after = "a string";\nexport { after };`; // another block that starts with it
+    expect(drawn(await highlight(plugin, history, 'ts'))).toEqual(await whole(history, 'ts'));
+    // promoted as if it were streaming; a shorter block from history then reads as its fence closing
+    const shorter = `${start}\n*/ const after`;
+    expect(drawn(await highlight(plugin, shorter, 'ts'))).toEqual(await whole(shorter, 'ts'));
+    expect(plugin.cached().streams).toBe(0);
+  });
+});

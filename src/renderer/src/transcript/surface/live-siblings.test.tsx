@@ -9,7 +9,6 @@ import { status } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { resetSurfaceRegistry } from '../../engine-surface/registry';
 import { useSessions } from '../../stores/sessions';
-import { useTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../model/rows';
 import { api, builder } from '../model/test-events';
 import { Disclosures, TranscriptProvider } from '../view/context';
@@ -51,6 +50,7 @@ describe('two live blocks of one turn (perf-under-load M5a, review round 1)', ()
     );
     await act(async () => {});
     commits.clear();
+    const before = store.rows(); // the rows as they stand before the deltas
 
     const more = builder(new Date(b.at).toISOString());
     for (let i = 0; i < 5; i += 1) delta(more, 1, ` and more ${i}`);
@@ -59,7 +59,7 @@ describe('two live blocks of one turn (perf-under-load M5a, review round 1)', ()
 
     expect(commits.get(0) ?? 0, 'the first block’s row').toBe(0);
     expect(commits.get(1) ?? 0, 'the streaming row').toBeGreaterThanOrEqual(batch.length);
-    expect(useTranscriptStore.getState().rows(store.key)).toBe(store.rows()); // the rows did not move with text alone
+    expect(store.rows()).toBe(before); // the rows did not move with text alone
     // the streaming row's ask, answered, asks again with the text as it is now
     const asks = () => (fake.invoked('session.ui.render') as { component: string; instanceId: string; props: { text?: string } }[]).filter((ask) => ask.component === 'AssistantMessage' && ask.instanceId === live[1]!.id);
     const all = fake.invoked('session.ui.render') as { props: unknown }[];

@@ -150,7 +150,7 @@ interface CaseRun {
   readings: Readings;
   rows: Record<string, number>; // each sidebar row's renders (`counted`) and transcript row's commits (`profiledBy`) over the window
   attributed: AttributedCommit[]; // the window's commits, each with its step and the rows it drew
-  ticks: number; // the window's steps in which the clock crossed a whole second
+  ticks: string[]; // the window's steps in which the clock crossed a whole second, in order
   returned: ReturnPhases | null; // the commits of the return from covered or hidden, by phase
   caughtUp: string[]; // what the return left behind, for covered or hidden
   invalid: string[];
@@ -236,11 +236,12 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
   let heard = 0; // the batches main sent that reached a listener, before any filtering the page does
   let held = true;
   // perf-under-load M5a, review round 1: each step named, and whether the clock crosses a whole second in it (a tick)
-  let ticks = 0;
+  const ticks: string[] = [];
   const stepOf = (label: string) => {
     const tick = Math.floor((Date.now() + FRAME_MS) / 1_000) !== Math.floor(Date.now() / 1_000);
-    if (tick) ticks += 1;
-    markStep(`${label}${tick ? ' tick' : ''}`);
+    const step = `${label}${tick ? ' tick' : ''}`;
+    if (tick) ticks.push(step);
+    markStep(step);
   };
   takeAttributed();
   for (const [i, frame] of frames.entries()) {
@@ -453,15 +454,17 @@ describe('the render budget (perf-under-load M2)', () => {
   it('case A: each transcript commit draws the streaming row, the follow control, or the open turn’s line at a clock tick', () => {
     const { attributed, ticks } = runs.get('A')!;
     const streaming = `row assistant_text ${STREAMING_ROW_ID}`;
+    // the open turn's line: the divider of the streaming row's turn
+    const rows = useTranscriptStore.getState().entries[A_KEY()]!.rows;
+    const turn = rows.find((row) => row.id === STREAMING_ROW_ID)!.turnId;
+    const line = `row divider ${rows.find((row) => row.kind === 'divider' && row.turnId === turn)!.id}`;
     const transcript = attributed.filter((commit) => (commit.surfaces.transcript ?? 0) > 0);
-    const isLine = (name: string) => name.startsWith('row divider ');
-    const unexplained = transcript.filter((commit) => !commit.names.includes(streaming) && !commit.names.includes(FOLLOW_CONTROL) && !(commit.step.endsWith(' tick') && commit.names.some(isLine)));
+    const unexplained = transcript.filter((commit) => !commit.names.includes(streaming) && !commit.names.includes(FOLLOW_CONTROL) && !(commit.step.endsWith(' tick') && commit.names.includes(line)));
     expect(unexplained.map((commit) => `${commit.step}: ${commit.names.join(', ') || 'no row'}`)).toEqual([]);
-    const otherRows = transcript.flatMap((commit) => commit.names.filter((n) => n.startsWith('row ') && n !== streaming && !isLine(n)));
+    const otherRows = transcript.flatMap((commit) => commit.names.filter((n) => n.startsWith('row ') && n !== streaming && n !== line));
     expect(otherRows, 'rows a delta drew besides the streaming one').toEqual([]);
-    const lineSteps = attributed.filter((commit) => commit.names.some(isLine)).map((commit) => commit.step);
-    expect(lineSteps.filter((step) => !step.endsWith(' tick')), 'the open turn’s line drawn with no clock tick').toEqual([]);
-    expect(lineSteps.length, 'the open turn’s line drawn once at each clock tick').toBe(ticks);
+    // the line draws once in each step where the clock crossed a whole second, and in no other step
+    expect(attributed.filter((commit) => commit.names.includes(line)).map((commit) => commit.step), 'the open turn’s line, by step').toEqual(ticks);
     expect(transcript.filter((commit) => commit.names.includes(streaming)).length).toBeGreaterThanOrEqual(BATCHES);
   });
 
