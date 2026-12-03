@@ -404,6 +404,12 @@ export function countReadings(input: {
     'files.list': perMinute(byName.get('files.list') ?? 0),
     'spawn.git.status': perMinute(gitForms.filter(([name]) => name === 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
     'spawn.git.other': perMinute(gitForms.filter(([name]) => name !== 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
+    // each git form apart, per minute per root (gitPassCheck): a status pass's own three always, 0 when none ran
+    ...Object.fromEntries(STATUS_PASS_FORMS.map((form) => [`spawn.git.${form}`, 0])),
+    ...Object.fromEntries(gitForms.filter(([name]) => name !== 'spawn.git.status').map(([name, n]) => [name, perMinute(n) / roots])),
+    // git's wall time as a share of the window, every root together, and one status pass's share (gitShareCheck)
+    'git.time-share': round((byName.get('spawn.git.ms') ?? 0) / (seconds * 1_000)),
+    'git.pass-time-share': (byName.get('spawn.git.status') ?? 0) === 0 ? null : round((byName.get('spawn.git.ms') ?? 0) / byName.get('spawn.git.status')! / (seconds * 1_000)),
     'h4.unwanted.validations': deltasRead ? unshownDeltas('validate') : null,
     'h4.unwanted.listeners': deltasRead ? unshownDeltas('listener') : null,
     // read only when every ask batch was classified (once + not-once = batches): a skipped classification is no reading, never a zero
@@ -487,11 +493,14 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   'h4.asks.not-once': { window: 'stream', target: 0, pending: H4_FIRST_READ },
   'h4.unscanned': { window: 'stream', target: 0, pending: H4_FIRST_READ },
   // Acceptance 5, with the panel hidden: no panel-owned hold (M7 adds the holds gauges), no directory listed, and at most
-  // one `git status` per 5 s per visible root plus one full pass (three commands) a minute (M9)
+  // one `git status` per 5 s per visible root. The commands besides status are held per pass until M9 (gitPassCheck):
+  // the watcher waits 30 times its own sweep's time between sweeps (src/services/git/watcher.ts), so a faster machine
+  // makes more passes a minute, and a per-minute ceiling would measure the machine. M9's status-only re-check (Landing 3)
+  // brings the per-minute bound, one full pass (three commands) a minute.
   'holds.panel': { window: 'idle.panel-hidden', target: 0, pending: "M7's first e2e:load-counts run on a macOS lane" }, // read from the page's gauges (PANEL_OWNERS)
   'files.list': { window: 'idle.panel-hidden', target: 0, max: 30, since: FIRST_READ, allowance: 1 }, // the 2 s listing: a tick is one listing
   'spawn.git.status': { window: 'idle.panel-hidden', target: 12, max: 12, since: FIRST_READ }, // read at 5: within its target (a ceiling read here would allow its tick, 1)
-  'spawn.git.other': { window: 'idle.panel-hidden', target: 3, max: 17, since: FIRST_READ, allowance: 3 }, // a tick is one pass: rev-parse, stash, config
+  'spawn.git.other': { window: 'idle.panel-hidden', target: 3, pending: "M9's status-only re-check (Landing 3); until then gitPassCheck holds it per pass" },
 };
 
 /** The budget held against a run's readings by window: misses fail the run; pending entries assert nothing. */
@@ -511,6 +520,68 @@ export function budgetCheck(readings: Record<string, Record<string, number | nul
     else if (value <= entry.target && entry.max > entry.target) reached.push(`${at}: ${value} reaches its target ${entry.target}; record the target`);
   }
   return { misses, pending, reached };
+}
+
+// ---- the git status pass -------------------------------------------------------------------------------------------
+
+// What one status pass spawns besides `git status` (src/services/git/service.ts's status): `rev-parse` for the root,
+// `stash list`, and `config` for the remote's URL (the scene's checkout is detached, so it has no upstream).
+const STATUS_PASS_FORMS = ['rev-parse', 'stash', 'config'] as const;
+// The windows where git runs only as the watcher's passes: no session's tools or the panel's reads.
+const PASS_WINDOWS = ['idle', 'idle.panel-hidden'];
+// One tick of window phase: the window can hold one pass more or less as the passes fall against its edges.
+const PASS_TICK = 1;
+
+/**
+ * Each window's git commands are whole status passes (Acceptance 5 until M9): the commands besides status are three a
+ * pass, each of rev-parse, stash and config one a pass, and no other form runs. One tick of window phase is allowed each
+ * way: one pass for a form, three commands for their sum. Readings are per minute per root (countReadings). A reading
+ * written before the forms were counted apart is held on its sum alone.
+ */
+export function gitPassCheck(readings: Record<string, Record<string, number | null>>, windows: readonly string[] = PASS_WINDOWS): string[] {
+  const misses: string[] = [];
+  for (const name of windows) {
+    const at = readings[name];
+    const status = at?.['spawn.git.status'] ?? null;
+    const other = at?.['spawn.git.other'] ?? null;
+    if (status === null || other === null) {
+      misses.push(`git in ${name}: not read`);
+      continue;
+    }
+    const want = STATUS_PASS_FORMS.length;
+    if (Math.abs(other - want * status) > want * PASS_TICK) misses.push(`git in ${name}: ${other} commands a minute besides status against ${status} status passes (${want} a pass, within ${want * PASS_TICK})`);
+    for (const form of STATUS_PASS_FORMS) {
+      const n = at![`spawn.git.${form}`];
+      if (n !== undefined && n !== null && Math.abs(n - status) > PASS_TICK) misses.push(`git in ${name}: ${form} ${n} a minute against ${status} status passes (1 a pass, within ${PASS_TICK})`);
+    }
+    const foreign = Object.keys(at!)
+      .filter((key) => key.startsWith('spawn.git.'))
+      .map((key) => key.slice('spawn.git.'.length))
+      .filter((form) => form !== 'status' && form !== 'other' && !(STATUS_PASS_FORMS as readonly string[]).includes(form))
+      .sort();
+    for (const form of foreign) if ((at![`spawn.git.${form}`] ?? 0) > 0) misses.push(`git in ${name}: ${form} ${at![`spawn.git.${form}`]} a minute, not a status pass’s command`);
+  }
+  return misses;
+}
+
+// The watcher waits at least 30 times a sweep's own time before the next (RECHECK_SHARE in src/services/git/watcher.ts),
+// so its sweeps take at most 1/31 of the time.
+const GIT_TIME_SHARE = 1 / 31;
+
+/** Each window's git wall time is at most GIT_TIME_SHARE of it, plus one pass's share for window phase. */
+export function gitShareCheck(readings: Record<string, Record<string, number | null>>, windows: readonly string[] = PASS_WINDOWS): string[] {
+  const misses: string[] = [];
+  const pct = (share: number) => `${(share * 100).toFixed(1)}%`;
+  for (const name of windows) {
+    const share = readings[name]?.['git.time-share'] ?? null;
+    if (share === null) {
+      misses.push(`git in ${name}: its time not read`);
+      continue;
+    }
+    const pass = readings[name]?.['git.pass-time-share'] ?? 0;
+    if (share > GIT_TIME_SHARE + pass) misses.push(`git in ${name}: ${pct(share)} of the window, over 1/31 (${pct(GIT_TIME_SHARE)}) and one pass (${pct(pass)})`);
+  }
+  return misses;
 }
 
 // ---- the validity checks -------------------------------------------------------------------------------------------

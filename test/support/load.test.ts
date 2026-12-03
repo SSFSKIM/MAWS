@@ -14,6 +14,8 @@ import {
   budgetCheck,
   burstCheck,
   countReadings,
+  gitPassCheck,
+  gitShareCheck,
   h0Unmatched,
   loadConfig,
   samplesIn,
@@ -221,6 +223,7 @@ describe('the counted readings and their budget', () => {
     'mawsd:spawn.git.status': 24,
     'mawsd:spawn.git.rev-parse': 4,
     'mawsd:spawn.git.remote': 2,
+    'mawsd:spawn.git.ms': 1_200,
     'mawsd:files.list': 6,
   };
   test('each hop by session per second, the unshown share of the shown session’s batches, and spawns per minute', () => {
@@ -237,6 +240,10 @@ describe('the counted readings and their budget', () => {
     expect(r.readings['status.out.unchanged']).toBe(2);
     expect(r.readings['spawn.git.status']).toBe(24);
     expect(r.readings['spawn.git.other']).toBe(6);
+    expect(r.readings['spawn.git.rev-parse']).toBe(4); // each git form apart, per minute per root
+    expect(r.readings['spawn.git.remote']).toBe(2);
+    expect(r.readings['git.time-share']).toBe(0.02); // 1.2 s of git in a 60 s window
+    expect(r.readings['git.pass-time-share']).toBe(0.0008); // one of its 24 passes
     expect(r.readings['files.list']).toBe(6);
   });
   // perf-under-load M3 (Acceptance 4, H4): the page's counts by session and by declared kind
@@ -299,6 +306,8 @@ describe('the counted readings and their budget', () => {
     expect(r.metrics['h0.frames#s1']).toEqual({ value: null, unit: '/s' });
     expect(r.metrics['h2.bytes#s1']).toEqual({ value: null, unit: 'B/s' });
     expect(r.metrics['spawn.git.status']).toEqual({ value: null, unit: '/min' });
+    expect(r.readings['spawn.git.rev-parse']).toBeNull();
+    expect(r.readings['git.time-share']).toBeNull();
     expect(r.metrics['h4.payloads']).toEqual({ value: null, unit: '/s' });
   });
   test('H0 over the run, the host drained: a streaming session whose rows reached the host other than exactly as its stub wrote them', () => {
@@ -327,7 +336,7 @@ describe('the counted readings and their budget', () => {
     ]);
     // the timer-driven entries: the 2 s listing, and the git pass's three commands other than status; one tick each
     const allowed = Object.fromEntries(Object.entries(LOAD_COUNT_BUDGET).flatMap(([key, entry]) => ('allowance' in entry ? [[key, entry.allowance]] : [])));
-    expect(allowed).toEqual({ 'files.list': 1, 'spawn.git.other': 3 });
+    expect(allowed).toEqual({ 'files.list': 1 });
   });
   test('the budget holds the first counted run on a macOS lane (037356305) as read: no miss, nothing left to record, pending only what M3 and M7 add', () => {
     // that run's readings in the windows the budget names (e2e:load-counts, counts.json)
@@ -339,7 +348,13 @@ describe('the counted readings and their budget', () => {
     const check = budgetCheck(first);
     expect(check.misses).toEqual([]);
     expect(check.reached).toEqual([]);
-    expect(check.pending.map((line) => line.slice(0, line.indexOf(' in ')))).toEqual(['h4.unwanted.validations', 'h4.unwanted.listeners', 'h4.asks.not-once', 'h4.unscanned', 'holds.panel']);
+    expect(check.pending.map((line) => line.slice(0, line.indexOf(' in ')))).toEqual(['h4.unwanted.validations', 'h4.unwanted.listeners', 'h4.asks.not-once', 'h4.unscanned', 'holds.panel', 'spawn.git.other']);
+  });
+  test('spawn.git.other has no per-minute ceiling until M9: the watcher passes more often on a faster machine, so it is held per pass', () => {
+    const entry = LOAD_COUNT_BUDGET['spawn.git.other']!;
+    expect(entry).toMatchObject({ window: 'idle.panel-hidden', target: 3 });
+    expect('pending' in entry && entry.pending).toMatch(/M9/);
+    expect(LOAD_COUNT_BUDGET['spawn.git.status']).toMatchObject({ window: 'idle.panel-hidden', target: 12, max: 12 }); // the 5 s floor stays
   });
   test('the budget names a window and a target for every counted bound, and records no ceiling it has not read', () => {
     for (const [key, entry] of Object.entries(LOAD_COUNT_BUDGET)) {
@@ -347,6 +362,43 @@ describe('the counted readings and their budget', () => {
       expect(Number.isFinite(entry.target), key).toBe(true);
       expect('pending' in entry || ('max' in entry && /^[0-9a-f]{7,40}$/.test(entry.since)), key).toBe(true);
     }
+  });
+});
+
+describe('the git status pass (A-7)', () => {
+  // the counted runs' per-minute readings, typed from their counts.json: 037356305 (M1's first) and 7a984b41a (Landing 2)
+  const firstIdle = { 'spawn.git.status': 3.99, 'spawn.git.other': 11.97 };
+  const landing2Idle = { 'spawn.git.status': 7.99, 'spawn.git.other': 23.97 };
+  // stash and config one a pass, as status; the other forms as read (their sum is the 47 a minute the budget failed on)
+  const landing2Hidden = { 'spawn.git.status': 10.99, 'spawn.git.rev-parse': 18.98, 'spawn.git.stash': 10.99, 'spawn.git.config': 10.99, 'spawn.git.ls-files': 4, 'spawn.git.check-ignore': 2, 'spawn.git.other': 46.96 };
+  test('a pass is rev-parse, status, stash and config: the clean runs pass at any pass rate', () => {
+    expect(gitPassCheck({ idle: firstIdle }, ['idle'])).toEqual([]);
+    expect(gitPassCheck({ idle: firstIdle, 'idle.panel-hidden': { 'spawn.git.status': 4.9942, 'spawn.git.other': 16.9802 } })).toEqual([]); // 037356305's, its sum alone: 17 against 15, within the tick
+    expect(gitPassCheck({ idle: landing2Idle }, ['idle'])).toEqual([]); // twice the passes of 037356305, the same composition
+    expect(gitPassCheck({ idle: landing2Idle, 'idle.panel-hidden': { ...landing2Hidden, 'spawn.git.rev-parse': 10.99, 'spawn.git.ls-files': 0, 'spawn.git.check-ignore': 0, 'spawn.git.other': 32.97 } })).toEqual([]);
+  });
+  test('Landing 2’s hidden panel fails on the Files listing’s rev-parse, ls-files and check-ignore, each named', () => {
+    expect(gitPassCheck({ idle: landing2Idle, 'idle.panel-hidden': landing2Hidden })).toEqual([
+      'git in idle.panel-hidden: 46.96 commands a minute besides status against 10.99 status passes (3 a pass, within 3)',
+      'git in idle.panel-hidden: rev-parse 18.98 a minute against 10.99 status passes (1 a pass, within 1)',
+      'git in idle.panel-hidden: check-ignore 2 a minute, not a status pass’s command',
+      'git in idle.panel-hidden: ls-files 4 a minute, not a status pass’s command',
+    ]);
+  });
+  test('one tick of window phase each way: a form within one of status, the rest within three; a window not read is a miss', () => {
+    const pass = (status: number, o: Record<string, number>) => ({ 'spawn.git.status': status, 'spawn.git.rev-parse': status, 'spawn.git.stash': status, 'spawn.git.config': status, ...o });
+    expect(gitPassCheck({ idle: pass(10, { 'spawn.git.rev-parse': 11, 'spawn.git.config': 9, 'spawn.git.other': 30 }) }, ['idle'])).toEqual([]);
+    expect(gitPassCheck({ idle: pass(10, { 'spawn.git.stash': 11.02, 'spawn.git.other': 31.02 }) }, ['idle'])).toEqual(['git in idle: stash 11.02 a minute against 10 status passes (1 a pass, within 1)']);
+    expect(gitPassCheck({ idle: pass(10, { 'spawn.git.other': 26.9 }) }, ['idle'])).toEqual(['git in idle: 26.9 commands a minute besides status against 10 status passes (3 a pass, within 3)']);
+    expect(gitPassCheck({ idle: { 'spawn.git.status': 0, 'spawn.git.other': 0 } }, ['idle'])).toEqual([]); // no pass, nothing else
+    expect(gitPassCheck({ idle: { 'spawn.git.status': null, 'spawn.git.other': null } }, ['idle'])).toEqual(['git in idle: not read']);
+    expect(gitPassCheck({}, ['idle'])).toEqual(['git in idle: not read']);
+  });
+  test('git’s time is at most 1/31 of the window, the watcher’s own share, and one pass of window phase', () => {
+    expect(gitShareCheck({ idle: { 'git.time-share': 0.035, 'git.pass-time-share': 0.003 } }, ['idle'])).toEqual([]); // under 0.0323 + 0.003
+    expect(gitShareCheck({ idle: { 'git.time-share': 0.036, 'git.pass-time-share': 0.003 } }, ['idle'])).toEqual(['git in idle: 3.6% of the window, over 1/31 (3.2%) and one pass (0.3%)']);
+    expect(gitShareCheck({ idle: { 'git.time-share': 0, 'git.pass-time-share': null } }, ['idle'])).toEqual([]); // no git at all
+    expect(gitShareCheck({ idle: { 'git.time-share': null, 'git.pass-time-share': null } }, ['idle'])).toEqual(['git in idle: its time not read']);
   });
 });
 

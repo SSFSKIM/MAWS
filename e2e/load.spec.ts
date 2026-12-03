@@ -1,8 +1,8 @@
 // The load scene (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1; Interfaces §B): the owner's
 // supervising load built on the stub engine, in two forms from this one file, and the diagnostics.
 //
-//   e2e:load-counts   the counted scene: `settle` and a minute of each window it counts; asserts every validity check
-//                     and LOAD_COUNT_BUDGET (test/support/load.ts), never a time. A macOS lane only, never Linux: there
+//   e2e:load-counts   the counted scene: `settle` and a minute of each window it counts; asserts every validity check,
+//                     LOAD_COUNT_BUDGET and the git status pass (test/support/load.ts), never a time. A macOS lane only, never Linux: there
 //                     the watch tree prunes and a hidden window is not macOS's, so its git and hidden-window counts
 //                     would be another product's.
 //   e2e:load          the measured scene once (about 28 minutes), recording the sampled metrics; asserts validity only.
@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { lines } from '../scripts/load-compare.mjs';
-import { LOAD_BASELINE, baselineSpreads, budgetCheck, loadConfig, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
+import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitShareCheck, loadConfig, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
 import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
@@ -95,6 +95,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     const check = budgetCheck(counts[0]!);
     for (const line of [...check.pending, ...check.reached]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);
+    expect([...gitPassCheck(counts[0]!), ...gitShareCheck(counts[0]!)], 'git runs only as whole status passes, within its share of the time').toEqual([]);
   }
 });
 
