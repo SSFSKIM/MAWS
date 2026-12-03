@@ -134,7 +134,7 @@ export function listenForFrame(open: boolean): void {
     const activation = (navigator as { userActivation?: { isActive: boolean } }).userActivation;
     const record: FrameRecord = { at: Date.now(), fromFrame: element !== null && event.source === element.contentWindow, data, isActive: activation ? activation.isActive : null, activeIsFrame: element !== null && document.activeElement === element, opened: false };
     if (open && record.fromFrame && typeof data.open === 'string') {
-      let url: URL | null = null;
+      let url: URL | null;
       try {
         url = new URL(data.open);
       } catch {

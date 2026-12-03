@@ -13,7 +13,7 @@ import type { TaskBoardFiles, TaskBoardService } from '../../services/task-board
 import { TASK_BOARD_DEFAULT_ON } from '../../services/task-board/on';
 import type { BoardActResult, BoardFileRead, BoardRead, TaskRead } from '@shared/task-board/model';
 import { ATTACHED_PAGE_BYTES, VIDEO_MAX, type AttachedKind } from '@shared/attached-files/kinds';
-import { BOARD_READS, HOST, JSON_BODY, ORIGIN, bearer, boardAct, boardFile, boardRead, boardStage, exchangeBytes, framesOf, jsonOf, macOf, nonce, pairedTab, parse, request, standing, type Answer, type Tab } from '../../../test/support/sheet-page-client';
+import { BOARD_READS, HOST, JSON_BODY, ORIGIN, bearer, boardAct, boardFile as fileRead, boardRead, boardStage, exchangeBytes, framesOf, jsonOf, macOf, nonce, pairedTab, parse, request, standing, type Answer, type Tab } from '../../../test/support/sheet-page-client';
 import type { BoardAccess } from './board-access';
 import { ACT_BODY_MAX } from './board-routes';
 import { registrationName } from './registration';
@@ -640,14 +640,14 @@ describe('a file’s read (J1 a)', () => {
     const port = await listening(made);
     const browser = await paired(made, port);
     for (const accept of [[], [['Accept', 'image/png']], [['Accept', 'text/html']]] as [string, string][][]) {
-      const answer = await boardFile(port, ID, [bearer(browser.credential), ...accept]);
+      const answer = await fileRead(port, ID, [bearer(browser.credential), ...accept]);
       expect(answer.status).toBe(200);
       expect(answer.headers['content-type']).toEqual(['image/webp']);
       expect(answer.headers['cache-control']).toEqual(['no-store']);
       expect(answer.body.equals(PNG)).toBe(true);
     }
     filePages = [];
-    const answer = await boardFile(port, 'cd'.repeat(32), [bearer(browser.credential)]);
+    const answer = await fileRead(port, 'cd'.repeat(32), [bearer(browser.credential)]);
     expect(answer.status).toBe(200);
     expect(answer.headers['content-type']).toEqual(['video/webm']);
     expect(answer.headers['content-length']).toEqual([String(big.length)]);
@@ -661,13 +661,13 @@ describe('a file’s read (J1 a)', () => {
     const made = page();
     const port = await listening(made);
     const browser = await paired(made, port);
-    const gone = await boardFile(port, ID, [bearer(browser.credential)]);
+    const gone = await fileRead(port, ID, [bearer(browser.credential)]);
     expect(gone.status).toBe(404);
     expect(gone.headers['content-type']).toEqual(['text/plain; charset=utf-8']);
     calls = [];
-    for (const id of [ID.toUpperCase(), ID.slice(2), `${ID}.png`, '..%2Fstate.json']) expect((await boardFile(port, id, [bearer(browser.credential)])).status, id).toBe(404);
+    for (const id of [ID.toUpperCase(), ID.slice(2), `${ID}.png`, '..%2Fstate.json']) expect((await fileRead(port, id, [bearer(browser.credential)])).status, id).toBe(404);
     expect(calls).toEqual([]);
-    const failed = await boardFile(port, 'f'.repeat(64), [bearer(browser.credential)]);
+    const failed = await fileRead(port, 'f'.repeat(64), [bearer(browser.credential)]);
     expect(failed.status).toBe(503);
     expect(jsonOf(failed)).toEqual({ why: 'failed' });
   });
@@ -679,7 +679,7 @@ describe('a file’s read (J1 a)', () => {
     const made = page();
     const port = await listening(made);
     const browser = await paired(made, port);
-    const answer = await boardFile(port, ID, [bearer(browser.credential)]);
+    const answer = await fileRead(port, ID, [bearer(browser.credential)]);
     expect(answer.status).toBe(200);
     expect(answer.headers['content-length']).toEqual([String(big.length)]);
     expect(answer.body.length).toBeLessThan(big.length); // at most the first page reached it before the connection ended
@@ -693,9 +693,9 @@ describe('a file’s read (J1 a)', () => {
     const port = await listening(on);
     const browser = await paired(on, port);
     calls = [];
-    expect((await boardFile(port, ID, [])).status).toBe(401);
-    expect((await boardFile(port, ID, [bearer('Q'.repeat(43))])).status).toBe(401);
-    expect((await boardFile(port, ID, [['Origin', `http://localhost:${port}`], bearer(browser.credential)])).status).toBe(403);
+    expect((await fileRead(port, ID, [])).status).toBe(401);
+    expect((await fileRead(port, ID, [bearer('Q'.repeat(43))])).status).toBe(401);
+    expect((await fileRead(port, ID, [['Origin', `http://localhost:${port}`], bearer(browser.credential)])).status).toBe(403);
     expect((await request(port, 'POST', `/api/tasks/files/${ID}`, [HOST(port), ORIGIN(port), bearer(browser.credential)], 'x')).status).toBe(405);
     expect((await request(port, 'GET', '/api/tasks/files', [HOST(port), bearer(browser.credential)])).status).toBe(405);
     expect(calls).toEqual([]);
@@ -703,8 +703,8 @@ describe('a file’s read (J1 a)', () => {
     const off = page({}, { MAWS_TASK_BOARD: '0' });
     const offPort = await listening(off);
     const offBrowser = await paired(off, offPort);
-    expect((await boardFile(offPort, ID, [bearer(offBrowser.credential)])).status).toBe(404);
-    expect((await boardFile(offPort, ID, [bearer('Q'.repeat(43))])).status).toBe(401); // the credential first
+    expect((await fileRead(offPort, ID, [bearer(offBrowser.credential)])).status).toBe(404);
+    expect((await fileRead(offPort, ID, [bearer('Q'.repeat(43))])).status).toBe(401); // the credential first
     expect(calls).toEqual([]);
   });
 });

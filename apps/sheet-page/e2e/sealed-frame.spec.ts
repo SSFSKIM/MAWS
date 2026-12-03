@@ -67,6 +67,7 @@ test.describe('a sealed frame on the page', () => {
     const records = recordsOf(page);
     await page.goto(`${mawsd.url}/`);
     await mawsd.pair(page);
+    const pageUrl = page.url();
     const httpsOrigin = `https://${PUBLIC}:${https.port}`;
     const httpOrigin = `http://${PUBLIC}:${http.port}`;
     const link = `${httpsOrigin}/opened`;
@@ -90,7 +91,7 @@ test.describe('a sealed frame on the page', () => {
     expect(height.data.height).toBeGreaterThan(0);
 
     // nothing moved: the page's address, the frame's, and no tab more; no popup, top navigation or form went out
-    expect(page.url()).toBe(`${mawsd.url}/`);
+    expect(page.url()).toBe(pageUrl);
     expect(page.frames().map((frame) => frame.url())).toContain(url);
     expect(context.pages()).toHaveLength(1);
 
@@ -109,7 +110,7 @@ test.describe('a sealed frame on the page', () => {
     expect(tab.url()).toBe(link);
     expect(await tab.evaluate(() => ({ opener: window.opener as unknown, referrer: document.referrer, origin: self.origin, stored: (localStorage.setItem('k', 'v'), localStorage.getItem('k')) }))).toEqual({ opener: null, referrer: '', origin: httpsOrigin, stored: 'v' });
     expect(records.all.filter((record) => record.data.open === link)).toHaveLength(1); // posted once
-    expect(page.url()).toBe(`${mawsd.url}/`); // the press moved no page
+    expect(page.url()).toBe(pageUrl); // the press moved no page
     expect(page.frames().map((frame) => frame.url())).toContain(url);
 
     // a post the frame's script makes just after a press on the parent outside it (on its window's blur) finds the
