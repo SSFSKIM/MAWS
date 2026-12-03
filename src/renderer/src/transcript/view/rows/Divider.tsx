@@ -9,7 +9,7 @@
 // plugin hooking the Spinner site replaces the working label's text (engine-surface/spinner.ts), nothing else.
 import { Dialog, Popover } from 'radix-ui';
 import { rowId } from '../../model/keys';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { ticks, useTranscriptStore, workingDurationMs, useTranscriptEntry } from '../../../stores/transcript';
 import { dividerHead, turnSummaryCopy } from '../../model/copy';
 import { isPersistentRow } from '../../model/derive';
@@ -19,6 +19,7 @@ import { useSpinnerText } from '../../../engine-surface/spinner'; // R2
 import type { CellId, Row, RowId, TurnId } from '../../model/rows';
 import { rowElementId, useTranscriptContext, useWorkMotion } from '../context';
 import { Chevron, LineCounts } from './parts';
+import { useSecondClock } from '../../../app/second-clock'; // perf-under-load M7
 import { CLOSE_MOTION, OPEN_MOTION } from '../../../ui/disclosure';
 import { UnavailableButton } from '../../../ui/tip'; // ticket 815
 import { Backdrop } from '../../../sessions/scrim'; // board 523 (U11a): the one scrim
@@ -36,15 +37,9 @@ function useDuration(row: DividerRowData | undefined, storeKey: string): number 
   const working = row?.state === 'working';
   const live = useTranscriptStore((state) => ticks(state, storeKey));
   const frozen = useTranscriptEntry(storeKey, (entry) => (working && startedAt !== undefined && !live ? workingDurationMs(entry, startedAt, 0, false) : null));
-  const [now, setNow] = useState(Date.now);
-  const ticking = working && frozen === null;
-  useEffect(() => {
-    if (!ticking) return;
-    // Report can introduce a summary into an already-mounted disclosure; sample its clock as it opens.
-    const frame = requestAnimationFrame(() => setNow(Date.now()));
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => { cancelAnimationFrame(frame); clearInterval(timer); };
-  }, [ticking, startedAt]);
+  // perf-under-load M7 (board 951): the rows' one clock, aligned to whole seconds and stopped while the row is not shown; a
+  // summary the report introduces into a mounted disclosure reads it as it opens
+  const now = useSecondClock(working && frozen === null);
   return row === undefined ? 0 : working ? (frozen ?? workingDurationMs(useTranscriptStore.getState().entries[storeKey], row.startedAt, now)) : completedMs(row);
 }
 
