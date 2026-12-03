@@ -68,7 +68,7 @@ import { openChosenFor } from './open-chosen';
 import { folderFromEnd, measureIn } from './path-cut';
 import { FILES_ROW_HEIGHT, indent, rowFonts, useWidth } from './row-metrics';
 import { listingKey, useFiles } from './store';
-import { useHoldsWhileShown } from '../../../app/shown'; // perf-under-load M7
+import { useHoldsWhileShown, useShown } from '../../../app/shown'; // perf-under-load M7
 import { closeAnswered, fileKey, fileOfTab, FILES_TOOL_ID, keep, sideFileOf, type FilesTabParams } from './tabs';
 import { basename, expandTo, firstRoot, roleOf, rootsFor, rowsOf, sameFile, workingRoot, type ListedRow, type RootRole, type TreeRow } from './tree';
 import { FILE_WIDTH_MIN, treeOf, treePlace, TREE_WIDTH_DEFAULT, TREE_WIDTH_MIN, useTreeState } from './tree-state';
@@ -411,10 +411,13 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
     const hold = useFiles.getState().watch(appSessionId, key.slice(key.indexOf('\n') + 1), 'files');
     return (keep) => hold.release(keep);
   });
+  // perf-under-load M7, group C fix (board 951): and again when the tool is shown again, for a folder whose listing went
+  // while it was hidden (invalidated in the grace), so no expanded folder is left blank
+  const onScreen = useShown();
   useEffect(() => {
-    if (shown === '') return;
+    if (shown === '' || !onScreen) return;
     for (const path of shown.split('\0')) if (!useFiles.getState().listing(appSessionId, path)) useFiles.getState().list(appSessionId, path);
-  }, [appSessionId, shown]);
+  }, [appSessionId, shown, onScreen]);
 
   // UX wave U6b-3a (M2 decision 1): the git store's watch of the working folder, the drawn tree's while it is drawn, and
   // the status it holds; none: no Changed group and no mark (decision 3).
@@ -444,6 +447,8 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
     const set = statusSet(status);
     const last = seen.current;
     seen.current = { key: gitKey, set };
+    // perf-under-load M7, group C fix (board 951): hidden, the folders it asks for are in their grace, which the store
+    // lists only when they are held again
     if (last === null || last.key !== gitKey || last.set === set || shown === '' || !firstToRelist(status, appSessionId)) return;
     for (const path of shown.split('\0')) if (pathUnder(status.repoRoot, path) !== null) useFiles.getState().list(appSessionId, path);
   }, [status, gitKey, shown, appSessionId]);

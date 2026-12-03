@@ -54,6 +54,7 @@ interface Watched {
   listAfter: boolean; // a listing was asked for while installing
   reinstall: boolean; // invalidated while installing: installed again once the in-flight install answers
   generation: number; // perf-under-load M7: this watch's number (`WatchHold.generation`)
+  missed: boolean; // perf-under-load M7: a listing was asked while nobody held the folder (its grace): listed when it is held again
 }
 
 // A bridge that throws is a failure with its message, so nothing stays in flight (as the git store does).
@@ -94,6 +95,14 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
     const list = (appSessionId: AppSessionId, path: string | null) => {
       const key = listingKey(appSessionId, path);
       const w = watched.get(key);
+      // perf-under-load M7, group C fix (board 951): nobody draws a folder in its grace, nor a kept listing, so neither is
+      // listed (a watch answering after its holder hid, a change, a new git status). A folder in its grace is listed once
+      // when it is held again; a kept listing, when its folder is watched again.
+      if (kept.has(key)) return;
+      if (w !== undefined && w.count === 0) {
+        w.missed = true;
+        return;
+      }
       if (w?.state === 'installing') {
         w.listAfter = true;
         if (!get().listings.has(key)) put(key, { status: 'loading' });
@@ -161,8 +170,12 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
           if (w.grace !== null) clearTimeout(w.grace);
           w.grace = null;
           if (w.state === 'failed') install(key, w); // a refused watch is tried again by the next holder
+          if (w.missed) {
+            w.missed = false;
+            list(appSessionId, path);
+          }
         } else {
-          w = { appSessionId, path, count: 1, grace: null, state: 'installing', ready: Promise.resolve(), listAfter: false, reinstall: false, generation: ++generations };
+          w = { appSessionId, path, count: 1, grace: null, state: 'installing', ready: Promise.resolve(), listAfter: false, reinstall: false, generation: ++generations, missed: false };
           watched.set(key, w);
           install(key, w);
         }
