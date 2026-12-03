@@ -55,6 +55,7 @@ export interface GitStore {
   answered(machine: MachineRef, directory: string): Promise<void>;
   applyChanged(event: EventPayload<'git.changed'>, machine: MachineRef): void; // every watched directory of the root on that machine takes the status and re-runs git.diff
   retryUnanswered(machine: MachineRef): void; // that machine's host was heard again (host.status): its watches it could not answer are asked again
+  reset(): void; // tests: forget every entry, hold and release still finishing, without unwatching
 }
 
 // The entry of a checkout, or none for a session with no folder: the index stores '' for a session whose folder it does
@@ -119,6 +120,9 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
     if (!owners.has(owner)) gauge(`git.holds.${owner}`, () => owners.get(owner) ?? 0);
     owners.set(owner, (owners.get(owner) ?? 0) + by);
   };
+  // bumped by `reset` (board 951): a watch's answer, or a release, from before it touches nothing after it. Without it a
+  // release waiting on a watch that never answers (a test's fake) would hold every later watch of the checkout back.
+  let epoch = 0;
   // whether the diff of a watched directory is read: a current hold draws it
   const reads = (w: Watched) => [...w.holds.values()].some((hold) => hold.diffs > 0);
 
@@ -190,13 +194,14 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
     // One git.watch for the hold; `landed` follows the latest, so a release unwatches after it.
     const install = (key: string, w: Watched, hold: Hold) => {
       hold.unanswered = false;
+      const at = epoch;
       const current = () => watched.get(key) === w && w.holds.get(holdKey(hold.session)) === hold;
       // Landing 2 confirming review (board 951): a watch queued behind a release is sent only if its hold is still
       // current, so one let go meanwhile costs no watch and no unwatch, and the next holder's goes right after the release
       const send = () => (current() ? settled(client.invoke('git.watch', { directory: w.directory }, pathTarget(w.machine, hold.session))) : null);
       const before = leaving.get(key);
       hold.landed = (before === undefined ? Promise.resolve(send()) : before.then(send)).then((result) => {
-        if (result === null) return; // never sent: nothing for main to give back
+        if (result === null || at !== epoch) return; // never sent, or forgotten by a reset: nothing to give back
         hold.watching = result.ok;
         if (!current()) return;
         if (!result.ok) {
@@ -240,8 +245,10 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
         own(owner, 1);
         const entry = w;
         const held = hold;
+        const born = epoch;
         let released: 'no' | 'kept' | 'yes' = 'no';
         return (keep = false) => {
+          if (born !== epoch) return; // made before a reset: what it held is forgotten
           if (released === 'kept' && !keep) {
             // a kept handle given back plainly: the entry is forgotten once no handle keeps it, unless it is watched again
             released = 'yes';
@@ -292,6 +299,17 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
 
       retryUnanswered(machine) {
         for (const [key, w] of watched) if (w.machine === machine) for (const hold of w.holds.values()) if (hold.unanswered) install(key, w, hold);
+      },
+
+      reset() {
+        epoch += 1;
+        for (const w of watched.values()) if (w.timer !== null) clearTimeout(w.timer);
+        watched.clear();
+        kept.clear();
+        keepers.clear();
+        leaving.clear();
+        for (const owner of owners.keys()) owners.set(owner, 0);
+        set({ entries: new Map() });
       },
     };
   });

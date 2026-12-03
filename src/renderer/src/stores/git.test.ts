@@ -215,6 +215,27 @@ describe('git store', () => {
     expect(fake.invoked('git.unwatch')).toHaveLength(2);
   });
 
+  // board 951: the store is one per page, so tests start it over with `reset`. A release still waiting on a watch that
+  // never answered (a test's fake that holds it) is forgotten, so the next test's watch is not queued behind it.
+  it('forgets on reset a release waiting on an unanswered watch: the next watch goes at once', async () => {
+    const { fake, store, entry } = setup();
+    const stuck = store.getState().watch(M, DIR, undefined, 'review', { diff: false }); // never answered
+    stuck();
+    store.getState().reset();
+    expect(store.getState().holds()).toMatchObject({ review: 0 });
+    const next = store.getState().watch(M, DIR, undefined, 'review', { diff: false });
+    await wait();
+    expect(fake.invoked('git.watch'), 'sent at once').toHaveLength(2);
+    await fake.reply('git.watch', status({ branch: 'old' }), 0); // the forgotten watch's late answer lands nowhere
+    expect(entry()).toBeUndefined();
+    await fake.reply('git.watch', status({ branch: 'next' }));
+    expect(entry()?.status?.branch).toBe('next');
+    stuck(); // a release from before the reset touches nothing
+    next();
+    await wait();
+    expect(fake.invoked('git.unwatch')).toEqual([{ directory: DIR }]);
+  });
+
   it('gives a failed watch back with no unwatch, so none can end the watch that replaces it', async () => {
     const { fake, store, entry } = setup({ holdUnwatch: true });
     const hidden = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
