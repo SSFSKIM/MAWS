@@ -50,6 +50,31 @@ export function profiled<P extends object>(surface: Surface, Component: Componen
   return Profiled;
 }
 
+const rendered = new Map<string, number>();
+
+/** The renders of each `counted` component since the last `takeRenders`, by the name its `nameOf` gave. */
+export function takeRenders(): Record<string, number> {
+  const taken = Object.fromEntries(rendered);
+  rendered.clear();
+  return taken;
+}
+
+/**
+ * `Component` with each of its renders counted under `nameOf(props)` (perf-under-load M7, review round 1): its own body
+ * runs inside the wrapper, so a render its own subscription starts is counted as well as one its parent starts, which a
+ * `Profiler` around a list cannot tell apart from its rows'. Left uncompiled, so the compiler keeps no render from it.
+ */
+export function counted<P extends object>(Component: (props: P) => ReactNode, nameOf: (props: P) => string): (props: P) => ReactNode {
+  function Counted(props: P): ReactNode {
+    'use no memo';
+    const name = nameOf(props);
+    rendered.set(name, (rendered.get(name) ?? 0) + 1);
+    return Component(props);
+  }
+  Counted.displayName = Component.name;
+  return Counted;
+}
+
 // ---- the scene ---------------------------------------------------------------------------------------------------------
 
 export const PROJECT = 'p-render' as ProjectId;
@@ -157,9 +182,11 @@ export interface SceneMain {
    * What main sends for `count` frames of a streaming session, one frame's events apiece: its next batch, and with
    * `shell`, what the session's status and digest publish beside it. Those vary only in what no one reads on screen:
    * the status's `lastEventSeq` moves to the batch's last event every frame, and every tenth frame the digest is
-   * published again with its revision raised and its content unchanged.
+   * published again with its revision raised and its content unchanged. With `missed` (perf-under-load M7, review round
+   * 1), what a hidden window misses that it would draw: each frame also carries C's append (`nextAppend`), and each
+   * tenth digest a changed `activity`.
    */
-  frames(id: string, count: number, opts: { shell: boolean }): Sent[][];
+  frames(id: string, count: number, opts: { shell: boolean; missed?: boolean }): Sent[][];
   /** The commands the page asked that main does not answer here, with how often. */
   unanswered: Map<string, number>;
 }
@@ -273,13 +300,15 @@ export function sceneMain(root: string): SceneMain {
     pathForFile: () => '',
   } as unknown as PreloadBridge;
   const revisions = new Map<string, number>(); // each digest's, after the snapshot's 1
-  const frames: SceneMain['frames'] = (id, count, { shell }) =>
+  const frames: SceneMain['frames'] = (id, count, { shell, missed = false }) =>
     nextBatches(id, count).map((batch, i) => {
       const frame: Sent[] = [{ name: 'session.eventBatch', payload: batch }];
       if (!shell) return frame;
       const status = { ...engine.status(id as AppSessionId), lastEventSeq: batch.events.at(-1)!.seq };
       frame.push({ name: 'session.status', payload: { appSessionId: id, status } });
-      if (i % 10 === 9) frame.push({ name: 'session.digest', payload: digest(id, { phase: 'working', revision: revisions.set(id, (revisions.get(id) ?? 1) + 1).get(id)! }) });
+      const revision = () => revisions.set(id, (revisions.get(id) ?? 1) + 1).get(id)!;
+      if (i % 10 === 9) frame.push({ name: 'session.digest', payload: digest(id, { phase: 'working', revision: revision(), ...(missed && { activity: `Writing part ${i + 1}` }) }) });
+      if (missed) frame.push({ name: 'session.changed', payload: nextAppend() });
       return frame;
     });
   const send = (name: string, payload: unknown): number => {

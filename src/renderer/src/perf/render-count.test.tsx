@@ -22,7 +22,7 @@ import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
 import { collectCounts } from '@shared/perf/counters';
 import { at } from '../../../../test/support/machine';
 import { BATCHES, CLIENT_READINGS, RENDER_BUDGET, RENDER_CASES, RETURN_ALLOWANCE, RETURN_CASES, SURFACES, type Ceiling, type Reading, type RenderCase, type Surface } from '../../../../test/support/render-budget';
-import { CHANNEL_PROJECT, nextAppend, nextBatches, PROJECT, sceneMain, SESSIONS, streamedText, takeCommits, type SceneMain, type Sent } from '../../../../test/support/render-count';
+import { CHANNEL_PROJECT, nextAppend, nextBatches, PROJECT, sceneMain, SESSIONS, streamedText, takeCommits, takeRenders, type SceneMain, type Sent } from '../../../../test/support/render-count';
 import { panelHost } from '../panel/host';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
@@ -38,6 +38,23 @@ vi.mock('../sidebar/Sidebar', async (original) => {
   const { profiled } = await import('../../../../test/support/render-count');
   const module = await original<typeof import('../sidebar/Sidebar')>();
   return { ...module, Sidebar: profiled('sidebar', module.Sidebar) };
+});
+// The sidebar's rows, each render counted by its row (perf-under-load M7, review round 1): an append renders its own
+// session's row alone, never the list's rows nor a sibling's, which the whole sidebar's count cannot tell apart.
+vi.mock('../sidebar/SessionRow', async (original) => {
+  const { counted } = await import('../../../../test/support/render-count');
+  const module = await original<typeof import('../sidebar/SessionRow')>();
+  return { ...module, SessionRow: counted(module.SessionRow, ({ record }) => `session row ${record.appId}`) };
+});
+vi.mock('../sidebar/ProjectRow', async (original) => {
+  const { counted } = await import('../../../../test/support/render-count');
+  const module = await original<typeof import('../sidebar/ProjectRow')>();
+  return {
+    ...module,
+    ProjectRow: counted(module.ProjectRow, ({ entry }) => `project row ${entry.key}`),
+    ShowMoreRow: counted(module.ShowMoreRow, ({ id }) => `show more ${id}`),
+    HiddenRow: counted(module.HiddenRow, ({ id }) => `hidden row ${id}`),
+  };
 });
 vi.mock('../main/TabStrip', async (original) => {
   const { profiled } = await import('../../../../test/support/render-count');
@@ -116,6 +133,7 @@ type Pass = 'panel' | 'cards';
 type Readings = Partial<Record<Reading, number>>;
 interface CaseRun {
   readings: Readings;
+  rows: Record<string, number>; // each sidebar row's renders over the window (`counted`)
   returned: Partial<Record<Surface, number>> | null; // the commits of the return from covered or hidden
   caughtUp: string[]; // what the return left behind, for covered or hidden
   invalid: string[];
@@ -147,8 +165,10 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
   invalid.push(...unmounted(passOf).map((surface) => `${surface} not mounted at the window's start`));
   const frames: Sent[][] =
     name === 'C' ? Array.from({ length: BATCHES }, () => [{ name: 'session.changed', payload: nextAppend() }])
-    : main.frames(name === 'B' ? SESSIONS.b : SESSIONS.a, BATCHES, { shell: name !== 'B' }); // B stays deltas alone, M3's case
-  const last = name === 'C' ? (frames.at(-1)![0].payload as { record: { updatedAt: string } }).record.updatedAt : null;
+    : main.frames(name === 'B' ? SESSIONS.b : SESSIONS.a, BATCHES, { shell: name !== 'B', missed: name === 'A, hidden' }); // B stays deltas alone, M3's case
+  // the last append a frame carries: C's case's own, and the hidden case's (it carries one a frame beside A's stream)
+  const appendOf = (frame: Sent[]) => (frame.find((sent) => sent.name === 'session.changed')?.payload as { record: { updatedAt: string } } | undefined)?.record.updatedAt ?? null;
+  const last = appendOf(frames.at(-1)!);
   const lastAt = name === 'C' ? null : Date.parse((frames.at(-1)![0].payload as { events: { at: string }[] }).events.at(-1)!.at);
   // main's journal holds what it has delivered, never a frame still to come: a re-read mid-window must not catch up
   if (name !== 'C') {
@@ -156,6 +176,7 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
     if ((await journalSeq(main, name === 'B' ? SESSIONS.b : SESSIONS.a)) >= first) invalid.push("main's journal holds the window's frames before they are sent");
   }
   takeCommits();
+  takeRenders();
   const stop = collectCounts();
   let heard = 0; // the batches main sent that reached a listener, before any filtering the page does
   let held = true;
@@ -175,6 +196,7 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
     held &&= stateHolds(name);
   }
   const commits = takeCommits();
+  const rows = takeRenders();
   const counts = stop();
   if (!held) invalid.push(`the case's state (${name}) did not hold through the window`);
   invalid.push(...unmounted(passOf).map((surface) => `${surface} not mounted at the window's end`));
@@ -182,7 +204,8 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
   const probed = name !== 'C' && counts['ipc.in.session.eventBatch'] !== undefined;
   const client = probed ? Object.fromEntries(CLIENT_READINGS.map((reading) => [reading, counts[`${reading}.session.eventBatch`]?.n ?? 0])) : {};
   if (name === 'B' && heard !== BATCHES) invalid.push(`B's batches reached the page ${heard} times, not ${BATCHES}`);
-  if (name === 'C' && useSessions.getState().records.get(at(SESSIONS.c) as AppSessionId)?.updatedAt !== last) invalid.push(`C's last append (${last}) is not its record's`);
+  if (last !== null && useSessions.getState().records.get(at(SESSIONS.c) as AppSessionId)?.updatedAt !== last) invalid.push(`C's last append (${last}) is not its record's`);
+  if (name === 'A, hidden' && useSessions.getState().digests.get(at(SESSIONS.a) as AppSessionId)?.activity !== `Writing part ${BATCHES}`) invalid.push("A's last digest change is not its digest's");
   if (name !== 'B' && name !== 'C' && heard !== BATCHES) invalid.push(`A's batches reached the page ${heard} times, not ${BATCHES}`);
   if (name !== 'B' && name !== 'C' && storeAt() !== lastAt) invalid.push(`A's store holds events to ${storeAt()}, not its last delta's ${lastAt}`);
   if (name === 'A' && !paneShows()) invalid.push("A's pane does not draw the end of its answer");
@@ -197,7 +220,7 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
     if (!paneShows()) caughtUp.push("A's pane does not draw the end of its answer");
   }
   await pass(1_000);
-  return { readings: { ...commits, ...client }, returned, caughtUp, invalid };
+  return { readings: { ...commits, ...client }, rows, returned, caughtUp, invalid };
 }
 
 // What each pass has on screen, so a pass that counted an unmounted surface cannot read as quiet.
@@ -273,6 +296,7 @@ beforeAll(async () => {
     const first = runs.get(name)!;
     runs.set(name, {
       readings: { ...first.readings, cards: run.readings.cards },
+      rows: first.rows,
       returned: first.returned && { ...first.returned, cards: run.returned!.cards },
       caughtUp: [...first.caughtUp, ...run.caughtUp.map((why) => `(cards pass) ${why}`)],
       invalid: [...first.invalid, ...run.invalid.map((why) => `(cards pass) ${why}`)],
@@ -326,6 +350,14 @@ describe('the render budget (perf-under-load M2)', () => {
       expect(run.invalid, 'the case did not run its workload').toEqual([]);
       expect(over(run.readings, RENDER_BUDGET[name])).toEqual([]);
     });
+
+  // perf-under-load M7, review round 1 (board 951): the sidebar's rows by name, apart from the whole surface's count
+  it('case C: each append renders its own session’s row once, and no project row, list row or sibling row', () => {
+    expect(runs.get('C')!.rows).toEqual({ [`session row ${at(SESSIONS.c)}`]: BATCHES });
+  });
+  it('case A, hidden: no sidebar row renders, though C appends and A’s digest changes every tenth frame', () => {
+    expect(runs.get('A, hidden')!.rows).toEqual({});
+  });
 
   for (const name of RETURN_CASES)
     it(`return from ${name}: A caught up, and each surface drew its latest state at most once`, () => {

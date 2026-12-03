@@ -7,7 +7,7 @@
 // the card column off. Settings is a dialog over the window, through which the main region stays visible, so it covers
 // nothing. `session.setVisible` still reports what it reports (focus-gated, main's attended set); this is the renderer's
 // own reading of the same screen, with the document's and the covering page's state added.
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 /**
  * Whether what is under a host is on screen, as a store: a host's scope is the same object while it is mounted, so what
@@ -90,6 +90,30 @@ export const useDocumentShown = (): boolean => useSyncExternalStore(DOCUMENT.sub
 export function useShown(): boolean {
   const placed = useContext(Placed);
   return useDocumentShown() && placed;
+}
+
+/** A store a surface reads from: a zustand store's `getState` and `subscribe`. */
+export interface ReadableStore<S> {
+  getState(): S;
+  subscribe(listener: () => void): () => void;
+}
+
+/**
+ * `select` over `store`, read while what calls it is shown. Hidden, it holds the last value it showed and hears no
+ * write, so nothing draws; shown again, it reads the store once. `select` must give an equal (`Object.is`) value for an
+ * unchanged state, as a zustand selector does.
+ */
+export function useWhileShown<S, T>(store: ReadableStore<S>, select: (state: S) => T): T {
+  const shown = useShown();
+  const held = useRef<{ value: T } | null>(null);
+  const subscribe = useCallback((listener: () => void) => (shown ? store.subscribe(listener) : () => {}), [store, shown]);
+  const snapshot = () => {
+    if (!shown && held.current !== null) return held.current.value;
+    const value = select(store.getState());
+    if (held.current === null || !Object.is(held.current.value, value)) held.current = { value };
+    return held.current.value;
+  };
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
 /** What a hold gives back: with `keep`, what it read stays as it was (a surface that is hidden); without, it goes. */

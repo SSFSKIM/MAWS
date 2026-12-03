@@ -2,6 +2,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { FRESHNESS, useObservedFacts } from '../../sessions/observed';
 import { openComposerWidget, useComposerStore } from '../../stores/composer';
 import { useSessions } from '../../stores/sessions';
+import { useWhileShown } from '../../app/shown'; // perf-under-load M7
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../ui/tip';
 import { num } from '../../widgets/parts';
 import { FloatingCard, type CardFold } from './FloatingCard';
@@ -17,8 +18,9 @@ const DETAILS = `${actionClass} ${UNAVAILABLE_LOOK} aria-disabled:border-transpa
 const DETAILS_UNAVAILABLE = 'Open the session to inspect its context';
 
 export function Context({ appSessionId, directory, fold }: { appSessionId: AppSessionId; directory: string; fold: CardFold }) {
-  const live = useSessions((s) => s.engine.get(appSessionId)?.process === 'ready');
-  const sampled = useSessions((s) => s.digests.get(appSessionId)?.context ?? null);
+  // perf-under-load M7 (board 951): the samples hold still while the card is not shown, and are read once on return
+  const live = useWhileShown(useSessions, (s) => s.engine.get(appSessionId)?.process === 'ready');
+  const sampled = useWhileShown(useSessions, (s) => s.digests.get(appSessionId)?.context ?? null);
   const observed = useObservedFacts(appSessionId, { enabled: !live }).facts?.contextUsage ?? null;
   const usage = live ? sampled : (observed?.value ?? sampled);
   const hasComposer = useComposerStore((s) => !!s.focusTargets.get(appSessionId)?.openWidget);

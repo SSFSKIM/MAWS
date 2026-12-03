@@ -10,7 +10,8 @@ import { PinIcon } from '../app/IconButton';
 import { MachineChip } from '../app/MachineChip';
 import { greyWords, useMachineMark } from '../app/machine-mark';
 import { RowHideButton, SessionOverflow } from './menus';
-import { useNow } from '../app/use-now';
+import { nowClock } from '../app/use-now';
+import { useWhileShown } from '../app/shown'; // perf-under-load M7
 import { GlyphMark } from '../attention/GlyphMark';
 import { glyphFor } from '../attention/glyph';
 import { selectPendingOf, useAttention } from '../stores/attention';
@@ -34,21 +35,22 @@ export function SessionRow({ record: ranked, level, nested, indented = false }: 
   const id = ranked.appId;
   // perf-under-load M7 (board 951): the list hands the record as it ranks it, which may hold an earlier last-record time
   // (stores/sessions.ts, `selectListRecords`); the row draws the record as it is, so an append renders this row alone
-  const record = useSessions((s) => s.records.get(id)) ?? ranked;
-  const digest = useSessions((s) => s.digests.get(id));
-  const seenAt = useSessions((s) => selectSeenAt(s, id)); // P5 O7 M10: a remote record's activity past the record
-  const listing = useSessions((s) => s.listed.get(id)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
+  // Review round 1: the row's live reads hold still while the window is hidden, and read once when it shows again
+  const record = useWhileShown(useSessions, (s) => s.records.get(id)) ?? ranked;
+  const digest = useWhileShown(useSessions, (s) => s.digests.get(id));
+  const seenAt = useWhileShown(useSessions, (s) => selectSeenAt(s, id)); // P5 O7 M10: a remote record's activity past the record
+  const listing = useWhileShown(useSessions, (s) => s.listed.get(id)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
   // E3 start: a side thread or fork nested under its parent (level 3 and deeper, its real depth for assistive tech) is
   // indented one step whatever its depth, marked `↳` and captioned by its anchor's label; one listed as a root says
   // whose it is (the parent's title when the store holds it)
-  const parentTitle = useSessions((s) => {
+  const parentTitle = useWhileShown(useSessions, (s) => {
     const parent = record.lineage === null ? undefined : s.records.get(record.lineage.parentAppSessionId);
     return parent === undefined ? null : displayTitle(parent);
   });
   const caption = lineageCaption(record, nested, parentTitle);
   // E3 end
-  const pending = useAttention((s) => selectPendingOf(s, id));
-  const now = useNow();
+  const pending = useWhileShown(useAttention, (s) => selectPendingOf(s, id));
+  const now = useWhileShown(nowClock, (at) => at);
   const tree = useTree();
   const nodeId = sessionNodeId(id);
   const glyph = glyphFor(record, digest ?? null, pending, listing);

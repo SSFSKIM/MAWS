@@ -12,7 +12,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { GitStatus } from '@shared/ipc/schema/git';
 import { useMachineMark, type MachineMark } from '../../app/machine-mark';
-import { useHoldsWhileShown } from '../../app/shown';
+import { useHoldsWhileShown, useShown } from '../../app/shown';
 import { checkoutKey, machineFor } from '../../ipc/machine';
 import { panelHost } from '../../panel/host';
 import { changeLine } from '../../panel/summary/derive';
@@ -70,10 +70,14 @@ export function SourceControlPage({ appSessionId, directory, ui, visible }: Sour
   const entry = useGit((s) => s.entries.get(checkoutKey(machine, directory)));
   const status = entry?.status ?? null;
   const repoRoot = status?.repoRoot ?? null;
+  // perf-under-load M7 (board 951): the branch poll runs while the page is on screen, the window not hidden included
+  // (the tool's `visible` says only whether a page covers it or the column is collapsed)
+  const shown = useShown();
+  const onScreen = visible && shown;
   useEffect(() => {
-    if (serves !== true || repoRoot === null || !visible) return;
+    if (serves !== true || repoRoot === null || !onScreen) return;
     return useBranchReads.getState().hold({ machine, repoRoot, directory, session: appSessionId });
-  }, [serves, repoRoot, visible, machine, directory, appSessionId]);
+  }, [serves, repoRoot, onScreen, machine, directory, appSessionId]);
   const read = useBranchReads((s) => (repoRoot !== null ? branchReadOf(s, machine, repoRoot) : undefined));
 
   if (status === null || entry === undefined) {
