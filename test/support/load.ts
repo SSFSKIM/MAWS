@@ -359,7 +359,9 @@ export function h0Unmatched(received: Record<string, number>, written: Record<st
 
 export type CountBudgetEntry = { window: string; target: number } & ({ max: number; since: string } | { pending: string });
 
-const FIRST_COUNTED_RUN = "M1's first e2e:load-counts run on a macOS lane";
+// M1's first e2e:load-counts run on a macOS lane, whose readings set the ceilings below. A per-minute reading is a whole
+// count over a window a few milliseconds past its minute (29.97 is 30 listings), so its ceiling is that whole count.
+const FIRST_READ = '037356305';
 const H4_FIRST_READ = "M3's first e2e:load-counts run on a macOS lane";
 
 // For each counted bound of Acceptance, read in the window it names: the target once the tree has reached it, until then
@@ -367,13 +369,13 @@ const H4_FIRST_READ = "M3's first e2e:load-counts run on a macOS lane";
 // no head has produced it. Shares and rates are per minute or per cent as countReadings states.
 export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   // Acceptance 3: no status for a session whose state did not change, in `idle` (M10)
-  'status.out.unchanged': { window: 'idle', target: 0, pending: FIRST_COUNTED_RUN },
+  'status.out.unchanged': { window: 'idle', target: 0, max: 34, since: FIRST_READ },
   // Acceptance 4, H0: each streaming session's frames reach the engine host as its stub emitted them
-  'h0.unmatched': { window: 'stream', target: 0, pending: FIRST_COUNTED_RUN },
+  'h0.unmatched': { window: 'stream', target: 0, max: 0, since: FIRST_READ }, // at its target from the first reading
   // Acceptance 4, H1 to H3: an unshown session's batches at most a quarter of the shown session's (M11)
-  'h1.unshown-share': { window: 'stream', target: 25, pending: FIRST_COUNTED_RUN },
-  'h2.unshown-share': { window: 'stream', target: 25, pending: FIRST_COUNTED_RUN },
-  'h3.unshown-share': { window: 'stream', target: 25, pending: FIRST_COUNTED_RUN },
+  'h1.unshown-share': { window: 'stream', target: 25, max: 100, since: FIRST_READ },
+  'h2.unshown-share': { window: 'stream', target: 25, max: 100, since: FIRST_READ },
+  'h3.unshown-share': { window: 'stream', target: 25, max: 100, since: FIRST_READ },
   // Acceptance 4, H4: a batch of deltas alone with no mounted reader costs one pre-scan and no validation or listener run;
   // a prompt ask batch reaches its declared listener exactly once; every batch that arrives is pre-scanned (counts over
   // the window). M3 adds the counters; the first counted run that reaches them records each with its head.
@@ -384,9 +386,9 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   // Acceptance 5, with the panel hidden: no panel-owned hold (M7 adds the holds gauges), no directory listed, and at most
   // one `git status` per 5 s per visible root plus one full pass (three commands) a minute (M9)
   'holds.panel': { window: 'idle.panel-hidden', target: 0, pending: 'M7' },
-  'files.list': { window: 'idle.panel-hidden', target: 0, pending: FIRST_COUNTED_RUN },
-  'spawn.git.status': { window: 'idle.panel-hidden', target: 12, pending: FIRST_COUNTED_RUN },
-  'spawn.git.other': { window: 'idle.panel-hidden', target: 3, pending: FIRST_COUNTED_RUN },
+  'files.list': { window: 'idle.panel-hidden', target: 0, max: 30, since: FIRST_READ },
+  'spawn.git.status': { window: 'idle.panel-hidden', target: 12, max: 12, since: FIRST_READ }, // read at 5: within its target
+  'spawn.git.other': { window: 'idle.panel-hidden', target: 3, max: 17, since: FIRST_READ },
 };
 
 /** The budget held against a run's readings by window: misses fail the run; pending entries assert nothing. */

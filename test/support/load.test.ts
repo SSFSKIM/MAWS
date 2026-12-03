@@ -232,6 +232,18 @@ describe('the counted readings and their budget', () => {
     expect(check.pending).toEqual(['a in idle: pending until M3']);
     expect(check.reached).toEqual(['c in stream: 20 reaches its target 25; record the target']);
   });
+  test('the budget holds the first counted run on a macOS lane (037356305) as read: no miss, nothing left to record, pending only what M3 and M7 add', () => {
+    // that run's readings in the windows the budget names (e2e:load-counts, counts.json)
+    const first = {
+      idle: { 'status.out.unchanged': 34 },
+      stream: { 'h0.unmatched': 0, 'h1.unshown-share': 100, 'h2.unshown-share': 100, 'h3.unshown-share': 100, 'h4.unwanted.validations': null, 'h4.unwanted.listeners': null, 'h4.asks.not-once': null, 'h4.unscanned': null },
+      'idle.panel-hidden': { 'files.list': 29.965, 'spawn.git.status': 4.9942, 'spawn.git.other': 16.9802 },
+    };
+    const check = budgetCheck(first);
+    expect(check.misses).toEqual([]);
+    expect(check.reached).toEqual([]);
+    expect(check.pending.map((line) => line.slice(0, line.indexOf(' in ')))).toEqual(['h4.unwanted.validations', 'h4.unwanted.listeners', 'h4.asks.not-once', 'h4.unscanned', 'holds.panel']);
+  });
   test('the budget names a window and a target for every counted bound, and records no ceiling it has not read', () => {
     for (const [key, entry] of Object.entries(LOAD_COUNT_BUDGET)) {
       expect(COUNTED_WINDOWS.map((w) => w.name), key).toContain(entry.window);
