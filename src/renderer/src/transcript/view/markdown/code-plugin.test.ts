@@ -75,7 +75,7 @@ const FIXTURES: Record<string, string> = {
   json: ['{', '  "name": "maws",', '  "nested": {', '    "list": [1, 2.5, true, null],', '    "text": "a \\"quoted\\" word"', '  }', '}'].join('\n'),
   bash: ['cat <<EOF > out.txt', 'line one $HOME', 'line two', 'EOF', 'for i in $(seq 1 3); do', '  echo "row $i"', 'done | wc -l'].join('\n'),
   html: ['<!-- a comment', '     over lines -->', '<style>', '  .card { color: red; }', '</style>', '<script>', '  const x = { a: 1 };', '</script>', '<p class="x">text</p>'].join('\n'),
-  css: ['/* a comment', '   over lines */', '.card > h2:hover {', '  color: #ff0000;', '  margin: 0 auto;', '}', '@media (min-width: 600px) { .card { display: grid; } }'].join('\n'),
+  css: ['/* a comment', '   over lines */', '.card > h2:hover {', '  color: red;', '  margin: 0 auto;', '}', '@media (min-width: 600px) { .card { display: grid; } }'].join('\n'),
   sql: ['/* report', '   query */', "SELECT name, 'it''s' AS quote", 'FROM sessions', 'WHERE id IN (1, 2, 3)', '  AND note = \'a', 'b\';'].join('\n'),
 };
 const LANGUAGES = Object.keys(FIXTURES) as BundledLanguage[];
