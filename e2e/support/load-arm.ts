@@ -13,6 +13,7 @@ import {
   countReadings,
   h0Unmatched,
   unheldOwners,
+  checksPanelHolds,
   loadVoid,
   probeCheck,
   probeDelta,
@@ -65,7 +66,8 @@ interface WindowHooks {
   streamFrom: { at: number | null };
   transcriptBefore: Map<string, number>;
   burst: { painted: boolean; written: boolean } | null;
-  panelUnheld: string[] | null; // the panel owners holding nothing just before the side column hid; null: no gauges
+  checkHolds: boolean; // whether this arm checks the panel's holds before the collapse (`checksPanelHolds`)
+  panelUnheld: string[] | null; // the panel owners holding nothing just before the side column hid; null: not checked
 }
 
 // perf-under-load M7, review round 1 (board 951): before the side column hides, each panel surface the scene built is
@@ -123,7 +125,8 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
     scene.label.window = w.record ? w.name : null;
     // the window's own state, before its clock
     if (w.name === 'floor') await hidePanels(page);
-    if (w.name === 'idle.panel-hidden') {
+    if (w.name === 'idle.panel-hidden' && !hooks.checkHolds) await sideColumn(page).getByRole('button', { name: 'Hide side column', exact: true }).click();
+    if (w.name === 'idle.panel-hidden' && hooks.checkHolds) {
       hooks.panelUnheld = [];
       for (const { owner, show } of HELD_BEFORE_COLLAPSE) {
         await show(page);
@@ -133,8 +136,7 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
           await sleep(250);
           gauges = await scene.reader.gauges();
         }
-        if (gauges === null) hooks.panelUnheld = null;
-        else hooks.panelUnheld?.push(...unheldOwners(gauges, [owner]));
+        hooks.panelUnheld.push(...unheldOwners(gauges, [owner])); // no gauges on the head build is no holds
       }
       await sideColumn(page).getByRole('button', { name: 'Hide side column', exact: true }).click();
     }
@@ -341,7 +343,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
   let leftover: unknown;
   let result: ArmResult;
   try {
-    const hooks: WindowHooks = { shownReadings: [], switchSpans: [], streamFrom: { at: null }, transcriptBefore: new Map(), burst: null, panelUnheld: null };
+    const hooks: WindowHooks = { shownReadings: [], switchSpans: [], streamFrom: { at: null }, transcriptBefore: new Map(), burst: null, checkHolds: checksPanelHolds(o.config.mode, o.build), panelUnheld: null };
     const started = Date.now();
     const runs = await playWindows(scene, o.config.windows.filter((w) => w.name === 'floor'), hooks);
     await buildLoad(scene, o);

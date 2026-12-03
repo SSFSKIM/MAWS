@@ -370,6 +370,15 @@ const isPanelHold = (name: string) => PANEL_OWNERS.some((owner) => holdsOf(owner
  * The owners in `owners` that hold nothing by `gauges` (perf-under-load M7, review round 1): read before the side column
  * is hidden, so a `holds.panel` of 0 after it means the holds were given back, not that they were never taken.
  */
+/**
+ * Whether an arm checks the panel's holds before the side column hides (perf-under-load M7, review round 2): only a
+ * counted run of the head build. The holds gauges came with M7, so an older build (an A/B run's base) has none, and a
+ * measured run asserts nothing about them; checking there would void the arm for something it cannot show.
+ */
+export function checksPanelHolds(mode: 'measured' | 'counted' | 'diag', build: 'base' | 'head'): boolean {
+  return mode === 'counted' && build === 'head';
+}
+
 export function unheldOwners(gauges: Record<string, number> | null, owners: readonly string[]): string[] {
   return owners.filter((owner) => !holdsOf(owner).some((name) => (gauges?.[name] ?? 0) > 0));
 }

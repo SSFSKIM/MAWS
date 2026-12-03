@@ -16,6 +16,7 @@ import {
   countReadings,
   h0Unmatched,
   unheldOwners,
+  checksPanelHolds,
   loadVoid,
   probeDelta,
   probeCheck,
@@ -214,6 +215,13 @@ describe('the counted readings and their budget', () => {
     expect(countReadings({ counters, bytes: {}, renderer: {}, gauges: { 'git.holds.cards': 1 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBeNull();
     expect(countReadings({ counters, bytes: {}, renderer: {}, gauges: { timers: 3 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBeNull();
     expect(countReadings({ counters, bytes: {}, renderer: {}, gauges: { 'git.holds.review': 0, 'git.holds.cards': 1 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBe(0);
+  });
+  // perf-under-load M7, review round 2 (board 951): an older build has no holds gauges, so the check must not run there
+  test('checksPanelHolds: only a counted run of the head build, where the gauges must exist', () => {
+    expect(checksPanelHolds('counted', 'head')).toBe(true);
+    expect(checksPanelHolds('counted', 'base')).toBe(false);
+    expect(checksPanelHolds('measured', 'head')).toBe(false);
+    expect(checksPanelHolds('measured', 'base')).toBe(false);
   });
   test('unheldOwners: the owners named that hold nothing by the gauges, before the side column is hidden', () => {
     expect(unheldOwners({ 'files.holds.files': 3, 'git.holds.files': 1, 'files.holds.viewer': 1, 'git.holds.review': 1 }, ['files', 'viewer', 'review'])).toEqual([]);
