@@ -25,6 +25,13 @@ async function until(check: () => boolean, what: string, ms = 10_000): Promise<v
   throw new Error(`never: ${what}`);
 }
 const machineOps = (w: SheetWorld) => w.asked.filter((asked) => asked === 'machine machine.op').length;
+/** A query's answer once it is no longer in progress: the door's line lands in the inbox before the ledger records the act done. */
+async function settled(query: () => Promise<unknown>, ms = 10_000): Promise<unknown> {
+  for (const end = Date.now() + ms; ; await sleep(10)) {
+    const answer = await query();
+    if ((answer as { state?: unknown }).state !== 'in-progress' || Date.now() >= end) return answer;
+  }
+}
 
 /** X's record kept by `keeper` at `keeperGen` (the keepers before it named), as sminos's adoption writes it. */
 const keptBy = (w: SheetWorld, storage: string, keeper: string, keeperGen: number, formerKeepers?: string[]) =>
@@ -188,7 +195,7 @@ describe('a put the keeper change overtook (N28)', () => {
     expect(await a.query(action)).toEqual({ state: 'in-progress' });
     judgedAgain.release();
     expect(await done).toMatchObject({ state: 'done', result: { ok: true, results: [{ key: 'desk-0000c8f3', state: 'queued' }] } });
-    expect(await a.query(action)).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true } } });
+    expect(await settled(() => a.query(action))).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true } } });
   });
 
   // The branch review's re-review: a reseal whose retry has not run yet, while the original can still send it, is in flight
@@ -215,7 +222,7 @@ describe('a put the keeper change overtook (N28)', () => {
     void done; // the reseal shares the op id: the device's `done` of the original reads the first one either sends
     judgedAgain.release();
     await until(() => w.inbox(X).some((line) => line.key === 'desk-0000c8f5'), 'the second send landed');
-    expect(await a.query(action)).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true, results: [{ key: 'desk-0000c8f5', state: 'queued' }] } } });
+    expect(await settled(() => a.query(action))).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true, results: [{ key: 'desk-0000c8f5', state: 'queued' }] } } });
     expect(w.inbox(X).map((line) => line.key)).toEqual(['desk-0000c8f5']);
   });
 
@@ -244,7 +251,7 @@ describe('a put the keeper change overtook (N28)', () => {
     void done; // as above: the original's `done` is read by its query
     judgedAgain.release();
     await until(() => w.inbox(X).some((line) => line.key === 'desk-0000c8f7'), 'the second send landed');
-    expect(await a.query(action)).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true } } });
+    expect(await settled(() => a.query(action))).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true } } });
   });
 
   // The branch review's re-review: a fate that cannot be known is told only past the hand-over's check
