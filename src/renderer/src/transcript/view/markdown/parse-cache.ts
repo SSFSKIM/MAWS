@@ -41,7 +41,7 @@ export const PARSE_CACHE_ENTRY_OBJECTS = PARSE_CACHE_OBJECTS / 4;
 // The deepest a kept tree may be, in nested objects and arrays. The check and the copy recurse once per level, so a tree
 // deep enough (thousands of nested quotes) would overflow the stack after its parse had succeeded and fail the reply.
 // A tree deeper than this is not kept, and is parsed every time. 500 is far past real replies (a list nested twelve deep
-// is 57) and far under the stack: the walk overflowed at about 3,000 levels.
+// is 57) and far under the stack: the review saw the walk overflow at about 3,100 nested objects.
 export const PARSE_CACHE_DEPTH = 500;
 export const PARSE_MEASURE = 'maws.markdown.parse'; // test/support/load-trace.ts `PARSE_SPAN` reads it
 
