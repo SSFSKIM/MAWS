@@ -199,7 +199,8 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   function readClosed(): void {
     reader.run(reads.closed, () => closedShown && onScreen(), () => asked(() => client.invoke('taskBoard.closed', {})), (answer, mark) => {
       if (!answer.ok) return set({ closedTrouble: answer.trouble });
-      set({ closed: answer.value, closedTrouble: null, marks: { ...get().marks, closed: mark } });
+      const closed = sameValue(get().closed, answer.value) ? get().closed : answer.value; // M7: as the board's
+      set({ closed, closedTrouble: null, marks: { ...get().marks, closed: mark } });
     });
   }
 
