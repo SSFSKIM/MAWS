@@ -2,10 +2,16 @@
 // processor it is attached to; these cases attach it to a stand-in processor whose parser counts its calls, so what is
 // pinned is the cache's own contract: a hit is an equal tree that shares nothing with the kept one, each processor keeps
 // its own entries, the character bound and the per-entry cap hold, the least recently used entry goes first, the switch
-// turns it all off, and the parse is timed as `time.markdown.parse`.
-import { afterEach, describe, expect, it } from 'vitest';
+// turns it all off, and the parse is timed as `time.markdown.parse`. Round 1 (the M18 review): the weight bound (objects
+// in the kept trees, which is what the heap pays for, beside source characters), and a check that keeps only trees whose
+// exact shape a plain copy reproduces, run end to end through a real remark processor.
+import { toHtml } from 'hast-util-to-html';
+import remarkParse from 'remark-parse';
+import remarkRehype from 'remark-rehype';
+import { unified, type Processor } from 'unified';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collectCounts } from '@shared/perf/counters';
-import { PARSE_CACHE_CHARS, PARSE_CACHE_ENTRY_CHARS, parseCacheSize, remarkParseCache, setParseCache } from './parse-cache';
+import { PARSE_CACHE_CHARS, PARSE_CACHE_ENTRY_CHARS, PARSE_CACHE_ENTRY_OBJECTS, PARSE_CACHE_OBJECTS, PARSE_MEASURE, parseCacheSize, remarkParseCache, setParseCache } from './parse-cache';
 
 interface Tree {
   type: string;
@@ -50,17 +56,17 @@ describe('the parse cache', () => {
     expect(b.parse('same').children[0]!.value).toBe('b:same');
     expect(b.parse('same').children[0]!.value).toBe('b:same');
     expect([a.calls, b.calls]).toEqual([['same'], ['same']]);
-    expect(parseCacheSize()).toEqual({ entries: 2, chars: 8 });
+    expect(parseCacheSize()).toEqual({ entries: 2, chars: 8, objects: 2 * 6 }); // each tree: the root, its children array, a text node, its position and two points
   });
 
   it('never holds more than its character bound in all, evicting the least recently used first', () => {
     const p = processor();
     const quarter = (c: string) => c.repeat(PARSE_CACHE_ENTRY_CHARS);
     for (const c of 'abcd') p.parse(quarter(c)); // exactly the bound
-    expect(parseCacheSize()).toEqual({ entries: 4, chars: PARSE_CACHE_CHARS });
+    expect(parseCacheSize()).toMatchObject({ entries: 4, chars: PARSE_CACHE_CHARS });
     p.parse(quarter('a')); // a hit: `a` is now the most recently used, `b` the least
     p.parse(quarter('e')); // one over the bound: `b` goes
-    expect(parseCacheSize()).toEqual({ entries: 4, chars: PARSE_CACHE_CHARS });
+    expect(parseCacheSize()).toMatchObject({ entries: 4, chars: PARSE_CACHE_CHARS });
     p.calls.length = 0;
     for (const c of 'acde') p.parse(quarter(c));
     expect(p.calls).toEqual([]); // all four kept
@@ -75,16 +81,106 @@ describe('the parse cache', () => {
     p.parse(long);
     p.parse(long);
     expect(p.calls).toHaveLength(2);
-    expect(parseCacheSize()).toEqual({ entries: 0, chars: 0 });
+    expect(parseCacheSize()).toEqual({ entries: 0, chars: 0, objects: 0 });
   });
 
-  it('keeps no tree that is not plain data, since a plain copy of it would not be the parser’s tree', () => {
-    class Point { constructor(readonly offset: number) {} }
-    const shared = { offset: 0 };
-    const odd = processor((text) => ({ type: 'root', children: [], data: text === 'class' ? new Point(1) : { a: shared, b: shared } }));
-    for (const text of ['class', 'class', 'shared', 'shared']) odd.parse(text);
-    expect(odd.calls).toEqual(['class', 'class', 'shared', 'shared']);
+  // A tree of `n` objects for a short text: a root with n - 2 leaves in its children array
+  const heavy = (n: number) => processor((text) => ({ type: 'root', children: Array.from({ length: n - 2 }, () => ({ type: 'x' })) as never, data: undefined, value: text }) as never);
+
+  it('never holds more objects in its trees than its weight bound, however short the texts, evicting the least recently used first', () => {
+    const p = heavy(PARSE_CACHE_ENTRY_OBJECTS);
+    for (const c of 'abcd') p.parse(c); // four quarter-weight trees: exactly the bound, in four characters
+    expect(parseCacheSize()).toEqual({ entries: 4, chars: 4, objects: PARSE_CACHE_OBJECTS });
+    p.parse('a'); // a hit: `b` is now the least recently used
+    p.parse('e'); // over the weight bound: `b` goes
+    expect(parseCacheSize()).toEqual({ entries: 4, chars: 4, objects: PARSE_CACHE_OBJECTS });
+    p.calls.length = 0;
+    for (const c of 'acdeb') p.parse(c);
+    expect(p.calls).toEqual(['b']);
+  });
+
+  it('keeps no tree over a quarter of the weight bound', () => {
+    const p = heavy(PARSE_CACHE_ENTRY_OBJECTS + 1);
+    p.parse('short');
+    p.parse('short');
+    expect(p.calls).toHaveLength(2);
+    expect(parseCacheSize()).toEqual({ entries: 0, chars: 0, objects: 0 });
+  });
+
+  // Shapes a plain copy would not reproduce exactly: each must be parsed every time and never kept (fail-closed)
+  const node = (extra: (n: Record<string, unknown>) => void) => () => {
+    const n: Record<string, unknown> = { type: 'text', value: 'v' };
+    extra(n);
+    return { type: 'root', children: [n] } as never;
+  };
+  class Point { constructor(readonly offset: number) {} }
+  const shared = { offset: 0 };
+  const REJECTED: [string, () => Tree][] = [
+    ['an instance of a class', () => ({ type: 'root', children: [], data: new Point(1) })],
+    ['an object referenced twice', () => ({ type: 'root', children: [], data: { a: shared, b: shared } })],
+    ['a symbol key', node((n) => (n[Symbol('mark') as never] = 1))],
+    ['an accessor', node((n) => Object.defineProperty(n, 'value', { get: () => 'v', enumerable: true, configurable: true }))],
+    ['a non-enumerable property', node((n) => Object.defineProperty(n, 'hidden', { value: 1, writable: true, configurable: true }))],
+    ['a read-only property', node((n) => Object.defineProperty(n, 'value', { writable: false }))],
+    ['a frozen node', node((n) => Object.freeze(n))],
+    ['an own __proto__ key', node((n) => Object.defineProperty(n, '__proto__', { value: { evil: true }, enumerable: true, writable: true, configurable: true }))],
+    ['an object with no prototype', () => ({ type: 'root', children: [Object.assign(Object.create(null), { type: 'text', value: 'v' })] })],
+    ['an inherited property', () => ({ type: 'root', children: [Object.setPrototypeOf({ type: 'text' }, { value: 'v' })] })],
+    ['a sparse array', () => {
+      const children: unknown[] = [];
+      children[1] = { type: 'text', value: 'v' }; // index 0 is a hole
+      return { type: 'root', children } as never;
+    }],
+    ['an extra property on an array', () => ({ type: 'root', children: Object.assign([{ type: 'text', value: 'v', position: { start: { offset: 0 }, end: { offset: 1 } } }], { extra: 1 }) })],
+    ['a function', () => ({ type: 'root', children: [], data: () => 1 })],
+    ['a bigint', () => ({ type: 'root', children: [], data: 1n })],
+  ];
+  it.each(REJECTED)('keeps no tree with %s: it is parsed every time, never a hit, never an entry', (_name, build) => {
+    const p = processor(build);
+    const read = collectCounts();
+    const first = p.parse('odd');
+    const second = p.parse('odd');
+    const counts = read();
+    expect(p.calls).toEqual(['odd', 'odd']);
+    expect(counts['markdown.cache.hit']).toBeUndefined();
     expect(parseCacheSize().entries).toBe(0);
+    expect(second).not.toBe(first); // each the parser's own tree
+  });
+
+  it('a tree it cannot vouch for, through a real remark processor, is parsed every time and draws what it draws uncached', () => {
+    // a parser that marks each root with a symbol key, as a plugin attached before the cache might
+    const marked = (cache: boolean) => {
+      let parses = 0;
+      const marking = function (this: Processor) {
+        const parse = this.parser!;
+        this.parser = (text, file) => {
+          parses += 1;
+          const tree = parse(text, file);
+          (tree as unknown as Record<symbol, number>)[Symbol.for('maws.test')] = 1;
+          return tree;
+        };
+      };
+      const full = unified().use(remarkParse).use(marking).use(cache ? [remarkParseCache] : []).use(remarkRehype).freeze();
+      return { html: (text: string) => toHtml(full.runSync(full.parse(text)) as never), parses: () => parses };
+    };
+    const TEXT = '# Title\n\n- one\n- **two**\n\n| a | b |\n| - | - |\n| 1 | 2 |';
+    const cached = marked(true);
+    const plain = marked(false);
+    expect(cached.html(TEXT)).toBe(plain.html(TEXT));
+    expect(cached.html(TEXT)).toBe(plain.html(TEXT));
+    expect(cached.parses()).toBe(2);
+    expect(parseCacheSize().entries).toBe(0);
+  });
+
+  it('a tree remark-parse builds is kept, and its hit draws what a fresh parse draws', () => {
+    const p = unified().use(remarkParse).use(remarkParseCache).use(remarkRehype).freeze();
+    const plain = unified().use(remarkParse).use(remarkRehype).freeze();
+    const html = (proc: typeof p, text: string) => toHtml(proc.runSync(proc.parse(text)) as never);
+    const TEXT = '# Title\n\n- one\n- **two** [link](https://example.com)\n\n> quote\n\n```ts\nconst a = 1;\n```';
+    const read = collectCounts();
+    expect(html(p, TEXT)).toBe(html(plain, TEXT));
+    expect(html(p, TEXT)).toBe(html(plain, TEXT));
+    expect(read()['markdown.cache.hit']?.n).toBe(1);
   });
 
   it('switched off, parses every time and keeps nothing; switching it empties it', () => {
@@ -92,7 +188,7 @@ describe('the parse cache', () => {
     p.parse('kept');
     expect(parseCacheSize().entries).toBe(1);
     setParseCache(false);
-    expect(parseCacheSize()).toEqual({ entries: 0, chars: 0 });
+    expect(parseCacheSize()).toEqual({ entries: 0, chars: 0, objects: 0 });
     p.parse('kept');
     p.parse('kept');
     expect(p.calls).toEqual(['kept', 'kept', 'kept']);
@@ -119,5 +215,22 @@ describe('the parse cache', () => {
     expect(counts['markdown.cache.miss']?.n).toBe(1);
     expect(counts['markdown.cache.hit']?.n).toBe(1); // the switched-off parse counts neither
     expect(counts['time.markdown.parse']!.n).toBeGreaterThanOrEqual(4); // two real parses of 2 ms, and the hit's copy
+  });
+
+  it('marks each parse as a `performance.measure` span while the probe counts, so a trace places it; nothing otherwise', () => {
+    const measure = vi.spyOn(performance, 'measure');
+    try {
+      const p = processor();
+      p.parse('unprobed');
+      expect(measure).not.toHaveBeenCalled();
+      const read = collectCounts();
+      p.parse('probed');
+      p.parse('probed'); // a hit is marked too: its copy is the parse's cost now
+      read();
+      expect(measure.mock.calls.map(([name]) => name)).toEqual([PARSE_MEASURE, PARSE_MEASURE]);
+      expect(performance.getEntriesByName(PARSE_MEASURE)).toHaveLength(0); // cleared as made: the page's buffer never grows
+    } finally {
+      measure.mockRestore();
+    }
   });
 });
