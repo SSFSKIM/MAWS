@@ -357,6 +357,67 @@ describe('revealMatch', () => {
       expect(w.log).toEqual(['list 700..720', 'frame']);
     });
 
+    // The list raises LIST_COMMANDED on its scroller for every command, the reveal's own placements included
+    const commanding = (w: ReturnType<typeof world>) => {
+      const deps = w.deps();
+      return { ...deps, list: { scrollElement: w.scroller, reveal: (rect: { top: number; bottom: number }, avoid?: { top: number; bottom: number }) => {
+        deps.list.reveal(rect, avoid);
+        w.scroller.dispatchEvent(new Event(LIST_COMMANDED));
+      } } };
+    };
+
+    it('its own placements are not a move of the reader’s: a match placed again still lands', async () => {
+      const w = world('<div data-name="list"><p data-name="p">words</p></div>');
+      const heard = landedIn(w);
+      w.at(box(700, 720));
+      let frames = 0;
+      await revealAndTell(() => w.range('p'), { ...commanding(w), frame: async () => {
+        w.log.push('frame');
+        if ((frames += 1) === 1) w.at(box(440, 460));
+      } });
+      expect(w.log).toEqual(['list 700..720', 'frame', 'list 440..460', 'frame', 'landed']);
+      expect(heard).toEqual([{ placements: 2, steady: true }]);
+    });
+
+    it('another command of the list while it is watched (Jump to latest): no more placements, and the reveal says nothing', async () => {
+      const w = world('<div data-name="list"><p data-name="p">words</p></div>');
+      landedIn(w);
+      w.at(box(700, 720));
+      await revealAndTell(() => w.range('p'), { ...commanding(w), frame: async () => {
+        w.log.push('frame');
+        w.scroller.dispatchEvent(new Event(LIST_COMMANDED)); // a button outside the scroller moved the list
+        w.at(box(440, 460));
+      } });
+      expect(w.log).toEqual(['list 700..720', 'frame']);
+    });
+
+    it('a match that moves under a closed fold while it is watched: the fold opens, the reveal waits for it, places the match, and only then checks it holds still', async () => {
+      const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
+      const heard = landedIn(w);
+      w.boxes.set(w.el('bubble'), box(100, 400));
+      w.at(box(300, 320)); // inside the collapsed preview
+      let frames = 0;
+      await revealAndTell(() => w.range('p'), { ...w.deps({ onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)) }), frame: async () => {
+        w.log.push('frame');
+        if ((frames += 1) === 1) w.at(box(600, 620)); // an image above it loaded: the match is pushed under the fold's edge
+      } });
+      expect(w.log).toEqual(['list 300..320', 'frame', 'open bubble:u1', 'settled', 'list 600..620', 'frame', 'landed']);
+      expect(heard).toEqual([{ placements: 2, steady: true }]);
+    });
+
+    it('a fold opened while it is watched, during whose opening the reader moved the list: nothing more, and the reveal says nothing', async () => {
+      const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
+      landedIn(w);
+      w.boxes.set(w.el('bubble'), box(100, 400));
+      w.at(box(300, 320));
+      let frames = 0;
+      await revealAndTell(() => w.range('p'), { ...w.deps({ onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)), moved: true }), frame: async () => {
+        w.log.push('frame');
+        if ((frames += 1) === 1) w.at(box(600, 620));
+      } });
+      expect(w.log).toEqual(['list 300..320', 'frame', 'open bubble:u1', 'settled']);
+    });
+
     it('a reveal that goes stale while it is watched: no more placements, and the reveal says nothing', async () => {
       const w = world('<div data-name="list"><p data-name="p">words</p></div>');
       landedIn(w);
