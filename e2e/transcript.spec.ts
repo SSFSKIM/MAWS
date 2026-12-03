@@ -2883,15 +2883,30 @@ test('prompt keys: after a chord in the transcript ↓ and ↑ move between mess
   await harnessReady(page);
   await loadAll(page, PROMPTS);
   // with nothing focused, ↓ and then ↑ from turn 30: the list's offset and the focus after each, read once with the keys
-  // off (the transcript mounted as before this landing) and once with them on, from the same place
+  // off (the transcript mounted as before this landing) and once with them on, from the same place and the same history:
+  // a click on a message first, then nothing focused, since Chromium sends a scroll key with nothing focused to the
+  // scroller last clicked in (the first Mac run read 0 px without that click and a 40 px line with it). Whether any
+  // handler took the key (`prevented`) tells the browser's own scroll from the keys' step.
   const unfocused = async () => {
     await toTurn(page, 30);
+    const row = promptRow(page, 30);
+    await mounted(page, row);
+    await row.locator('.transcript-user-bubble').click();
     await blurAll(page);
     const start = await scrollerTop(page);
     const after = async (key: string) => {
+      await page.evaluate(() => {
+        const seen = window as unknown as { __u3b2Prevented?: boolean };
+        seen.__u3b2Prevented = false;
+        window.addEventListener('keydown', (event) => { seen.__u3b2Prevented = event.defaultPrevented; }, { once: true });
+      });
       await page.keyboard.press(key);
       await settle(page, 300);
-      return { moved: Math.round((await scrollerTop(page)) - start), body: await page.evaluate(() => document.activeElement === document.body) };
+      return {
+        moved: Math.round((await scrollerTop(page)) - start),
+        body: await page.evaluate(() => document.activeElement === document.body),
+        prevented: await page.evaluate(() => (window as unknown as { __u3b2Prevented?: boolean }).__u3b2Prevented === true),
+      };
     };
     return { down: await after('ArrowDown'), up: await after('ArrowUp') };
   };
@@ -2931,6 +2946,7 @@ test('prompt keys: after a chord in the transcript ↓ and ↑ move between mess
   expect(now.down, `with nothing focused ↓ does what it did before the keys (${JSON.stringify(before)})`).toEqual(before.down);
   expect(now.up, `with nothing focused ↑ does what it did before the keys (${JSON.stringify(before)})`).toEqual(before.up);
   expect(now.down.body && now.up.body, 'with nothing focused the arrows focus no message').toBe(true);
+  expect(now.down.prevented || now.up.prevented, 'with nothing focused no handler of the keys takes an arrow').toBe(false);
   expect(harness.consoleErrors()).toEqual([]);
 });
 
