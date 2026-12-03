@@ -307,7 +307,8 @@ export class Terminals {
     const plugin = dir === null ? '' : ` --plugin-dir ${quote(dir)}`;
     const debug = options.debugFile === undefined ? '' : ` --debug-file ${quote(options.debugFile)}`;
     this.launch(name, `${quote(this.cfg.claude)}${plugin} --model ${quote(this.cfg.model)} --permission-mode ${quote(this.permissionMode)}${debug} ${args.map(quote).join(' ')}`, options);
-    const { pid, sid } = await until(`${name}'s session`, 120_000, () => presences(this.s).find((p) => !known.has(p.pid)) ?? null, () => this.pane(name));
+    // a background host's worker or spare (the question sheet's C8: a moved session's) is never the pane's own session
+    const { pid, sid } = await until(`${name}'s session`, 120_000, () => presences(this.s).find((p) => !known.has(p.pid) && p.kind !== 'bg') ?? null, () => this.pane(name));
     const identity = processIdentity(pid);
     if (identity !== null) this.engines.set(pid, identity);
     await until(`${name}'s bridge`, 90_000, () => ping(this.s, sid), () => this.pane(name));
@@ -333,6 +334,16 @@ export class Terminals {
     });
     this.engines.set(pid, identity);
     return seen;
+  }
+
+  /**
+   * A pane running `claude attach <session>`, a client of a background session, as a person reopens one that
+   * `/background` took off its terminal (the question sheet's C8). The engine finds the session by the first eight
+   * characters of its id, and refuses the whole id. The client registers no session of its own, so nothing is waited
+   * for here; closeAll's end of the tmux server ends it.
+   */
+  attach(name: string, session: string, options: PaneOptions = {}): void {
+    this.launch(name, `${quote(this.cfg.claude)} attach ${quote(session.slice(0, 8))}`, options);
   }
 
   /** Text typed into the pane and sent, as a person types a prompt. */
@@ -380,14 +391,17 @@ export class Terminals {
   }
 }
 
-/** (pid, session id) of each live process's presence record in the config directory, as the engine writes it. */
-export function presences(s: Scratch): { pid: number; sid: string }[] {
+/**
+ * (pid, session id, kind) of each live process's presence record in the config directory, as the engine writes it; `kind`
+ * is `bg` for a background host's worker or spare.
+ */
+export function presences(s: Scratch): { pid: number; sid: string; kind?: string }[] {
   const dir = join(s.config, 'sessions');
   if (!existsSync(dir)) return [];
   return readdirSync(dir).flatMap((name) => {
     try {
-      const rec = JSON.parse(readFileSync(join(dir, name), 'utf8')) as { pid?: number; sessionId?: string };
-      return rec.pid && rec.sessionId && alive(rec.pid) ? [{ pid: rec.pid, sid: rec.sessionId }] : [];
+      const rec = JSON.parse(readFileSync(join(dir, name), 'utf8')) as { pid?: number; sessionId?: string; kind?: string };
+      return rec.pid && rec.sessionId && alive(rec.pid) ? [{ pid: rec.pid, sid: rec.sessionId, ...(typeof rec.kind === 'string' ? { kind: rec.kind } : {}) }] : [];
     } catch {
       return [];
     }
