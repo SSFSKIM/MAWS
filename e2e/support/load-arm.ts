@@ -12,6 +12,7 @@ import {
   burstCheck,
   countReadings,
   h0Unmatched,
+  unheldOwners,
   loadVoid,
   probeCheck,
   probeDelta,
@@ -64,7 +65,17 @@ interface WindowHooks {
   streamFrom: { at: number | null };
   transcriptBefore: Map<string, number>;
   burst: { painted: boolean; written: boolean } | null;
+  panelUnheld: string[] | null; // the panel owners holding nothing just before the side column hid; null: no gauges
 }
+
+// perf-under-load M7, review round 1 (board 951): before the side column hides, each panel surface the scene built is
+// shown in turn and must hold something by the gauges, so `holds.panel` reading 0 after means the holds were given back,
+// not never taken. Source control is not in the scene. Files is shown last: the tool in view as the column hides.
+const HELD_BEFORE_COLLAPSE: readonly { owner: string; show(page: Page): Promise<void> }[] = [
+  { owner: 'viewer', show: (page) => sideColumn(page).locator('[data-side-strip]').getByRole('tab', { name: 'ids.ts', exact: true }).click() },
+  { owner: 'review', show: (page) => openSurface(page, 'Review') },
+  { owner: 'files', show: (page) => openSurface(page, 'Files') },
+];
 
 const STREAM_WINDOWS = new Set(['stream', 'stream.burst', 'stream.board', 'stream.window-hidden']);
 
@@ -112,7 +123,21 @@ export async function playWindows(scene: Scene, windows: readonly PlannedWindow[
     scene.label.window = w.record ? w.name : null;
     // the window's own state, before its clock
     if (w.name === 'floor') await hidePanels(page);
-    if (w.name === 'idle.panel-hidden') await sideColumn(page).getByRole('button', { name: 'Hide side column', exact: true }).click();
+    if (w.name === 'idle.panel-hidden') {
+      hooks.panelUnheld = [];
+      for (const { owner, show } of HELD_BEFORE_COLLAPSE) {
+        await show(page);
+        const heldBy = Date.now() + 10 * SEC;
+        let gauges = await scene.reader.gauges();
+        while (gauges !== null && unheldOwners(gauges, [owner]).length > 0 && Date.now() < heldBy) {
+          await sleep(250);
+          gauges = await scene.reader.gauges();
+        }
+        if (gauges === null) hooks.panelUnheld = null;
+        else hooks.panelUnheld?.push(...unheldOwners(gauges, [owner]));
+      }
+      await sideColumn(page).getByRole('button', { name: 'Hide side column', exact: true }).click();
+    }
     if (w.name === 'stream.board') {
       await page.locator('[data-region="sidebar"] [data-tasks-row]').click();
       await expect(page.locator('[data-region="page"][data-destination="taskBoard"] [data-task-list]')).toBeVisible({ timeout: 30 * SEC });
@@ -316,7 +341,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
   let leftover: unknown;
   let result: ArmResult;
   try {
-    const hooks: WindowHooks = { shownReadings: [], switchSpans: [], streamFrom: { at: null }, transcriptBefore: new Map(), burst: null };
+    const hooks: WindowHooks = { shownReadings: [], switchSpans: [], streamFrom: { at: null }, transcriptBefore: new Map(), burst: null, panelUnheld: null };
     const started = Date.now();
     const runs = await playWindows(scene, o.config.windows.filter((w) => w.name === 'floor'), hooks);
     await buildLoad(scene, o);
@@ -343,6 +368,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     const starts = new Map(stubStarts(scene.startsFile).map((x) => [x.launch, x.at]));
     const liveSeconds = (list: readonly StubCounts[]): number | null => (list.some((c) => !starts.has(c.launch)) ? null : Math.round(list.reduce((sum, c) => sum + Math.max(0, c.at - starts.get(c.launch)!) / SEC, 0)));
     const validity: Validity[] = [surfacesCheck(scene.facts)];
+    if (hooks.panelUnheld !== null) validity.push({ check: 'panel holds before the collapse', ok: hooks.panelUnheld.length === 0, detail: hooks.panelUnheld.length === 0 ? 'held' : `${hooks.panelUnheld.join(', ')} held nothing before the side column hid` });
     for (const run of runs.filter((r) => r.streams.length > 0)) validity.push({ ...windowStreamCheck(run, run.streams, expected), check: `streams in ${run.name}` });
     if (hooks.streamFrom.at !== null) {
       const indexedAt = Date.now() + 15 * SEC;

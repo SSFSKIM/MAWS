@@ -15,6 +15,7 @@ import {
   burstCheck,
   countReadings,
   h0Unmatched,
+  unheldOwners,
   loadVoid,
   probeDelta,
   probeCheck,
@@ -208,8 +209,16 @@ describe('the counted readings and their budget', () => {
     // holds; the cards and anything else are not the panel's
     const gauges = { 'git.holds.files': 1, 'git.holds.review': 1, 'git.holds.cards': 1, 'files.holds.files': 4, 'files.holds.viewer': 2, 'files.holds.other': 3, 'git.holds.scm': 0, timers: 9 };
     expect(countReadings({ counters, bytes: {}, renderer: {}, gauges, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBe(8);
-    expect(countReadings({ counters, bytes: {}, renderer: {}, gauges: { 'git.holds.cards': 1 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBe(0);
     expect(countReadings({ counters, bytes: {}, renderer: null, gauges: null, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBeNull();
+    // perf-under-load M7, review round 1: gauges that name no panel owner were never instrumented for it, so no reading
+    expect(countReadings({ counters, bytes: {}, renderer: {}, gauges: { 'git.holds.cards': 1 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBeNull();
+    expect(countReadings({ counters, bytes: {}, renderer: {}, gauges: { timers: 3 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBeNull();
+    expect(countReadings({ counters, bytes: {}, renderer: {}, gauges: { 'git.holds.review': 0, 'git.holds.cards': 1 }, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['holds.panel']).toBe(0);
+  });
+  test('unheldOwners: the owners named that hold nothing by the gauges, before the side column is hidden', () => {
+    expect(unheldOwners({ 'files.holds.files': 3, 'git.holds.files': 1, 'files.holds.viewer': 1, 'git.holds.review': 1 }, ['files', 'viewer', 'review'])).toEqual([]);
+    expect(unheldOwners({ 'files.holds.files': 3, 'git.holds.review': 0 }, ['files', 'viewer', 'review'])).toEqual(['viewer', 'review']);
+    expect(unheldOwners(null, ['files'])).toEqual(['files']);
   });
   test('the idle set is every session idle in the window, a streamer while it is idle among them', () => {
     const idle = countReadings({ counters: { 'engine-host:status.out#s1': 3, 'engine-host:status.out#s4': 2 }, bytes: {}, renderer: {}, seconds: 60, sessions, idle: sessions.live, gaps: [], roots: 1 });

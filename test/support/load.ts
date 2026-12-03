@@ -337,8 +337,9 @@ export function countReadings(input: {
     // read only when every ask batch was classified (once + not-once = batches): a skipped classification is no reading, never a zero
     'h4.asks.not-once': counted('ipc.ask.batches') > 0 && counted('ipc.ask.once') + counted('ipc.ask.not-once') === counted('ipc.ask.batches') ? counted('ipc.ask.not-once') : null,
     'h4.unscanned': arrived > 0 ? Math.abs(arrived - counted('ipc.prescan.session.eventBatch')) : null,
-    // perf-under-load M7: the holds the panel's surfaces keep at the window's end (a level, not a count over it)
-    'holds.panel': gauges === null ? null : sumOf(gauges, (name) => PANEL_OWNERS.some((owner) => name === `git.holds.${owner}` || name === `files.holds.${owner}`)),
+    // perf-under-load M7: the holds the panel's surfaces keep at the window's end (a level, not a count over it); gauges
+    // that name no panel owner were never fed by one, so they give no reading, never a 0
+    'holds.panel': gauges === null || !Object.keys(gauges).some(isPanelHold) ? null : sumOf(gauges, isPanelHold),
   };
   if (gaps.length > 0) {
     // unknown, never zero: every reading, and every metric the processes' counters gave (the page's own stay)
@@ -362,6 +363,16 @@ export function h0Unmatched(received: Record<string, number>, written: Record<st
 // owner (`git.holds.<owner>`, `files.holds.<owner>`): Files, its file tabs (the scene's are the side column's; a main-area
 // file tab shown would hold under `viewer` too), Review and Source control. The cards are the main region's.
 export const PANEL_OWNERS = ['files', 'viewer', 'review', 'scm'] as const;
+const holdsOf = (owner: string) => [`git.holds.${owner}`, `files.holds.${owner}`];
+const isPanelHold = (name: string) => PANEL_OWNERS.some((owner) => holdsOf(owner).includes(name));
+
+/**
+ * The owners in `owners` that hold nothing by `gauges` (perf-under-load M7, review round 1): read before the side column
+ * is hidden, so a `holds.panel` of 0 after it means the holds were given back, not that they were never taken.
+ */
+export function unheldOwners(gauges: Record<string, number> | null, owners: readonly string[]): string[] {
+  return owners.filter((owner) => !holdsOf(owner).some((name) => (gauges?.[name] ?? 0) > 0));
+}
 
 // ---- the counted budget --------------------------------------------------------------------------------------------
 
