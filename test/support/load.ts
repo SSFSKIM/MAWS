@@ -9,7 +9,7 @@
 // asserts its validity and LOAD_COUNT_BUDGET. A reading no head produces yet is pending, with the milestone or run that
 // will first produce it, and is never read as zero.
 import { verdict as stopRule } from '../../scripts/load-compare.mjs';
-import { IDLE_RUN, loadPair } from './daemon-idle';
+import type { CpuTimes } from './daemon-idle';
 
 export const verdict = stopRule;
 
@@ -114,6 +114,7 @@ export interface Sample {
   at: number;
   window: string | null;
   procs: ProcSample[];
+  machine?: CpuTimes; // every core's cumulative times (os.cpus(), summed, in ms) at the sample; absent in samples older than the rule below
 }
 
 // The roles kept out of MAWS's sum: the browser's tabs are summed apart, the stub engines are the scene's.
@@ -167,27 +168,52 @@ export function windowMetrics(samples: readonly Sample[]): Record<string, Metric
 
 const round = (value: number, places = 4) => Math.round(value * 10 ** places) / 10 ** places;
 
-// ---- the machine's load --------------------------------------------------------------------------------------------
+// ---- the machine's other work ---------------------------------------------------------------------------------------
+
+// The cores other work may use before a window is void (DL-44): the measured lane's steady background is about 2.1
+// cores of its 10 (l2diag3 to l2diag5, the scene's own tree left out), and a window is void only when other work adds
+// more than about one more core on average.
+export const OUTSIDE_LIMIT_CORES = 3.4;
+
+const busyMs = (t: CpuTimes) => t.user + t.nice + t.sys + t.irq;
 
 /**
- * Why a window is void on the machine's load, or null when it is not: the measured lane's rule (test/support/daemon-idle.ts,
- * IDLE_RUN): void when the 1-minute load reaches 5 at a reading and the 30 s pair reaches 4.7. The reading just before
- * the window counts toward it, since the 1-minute load carries it.
+ * The cores the rest of the machine used over a window, on average: every core's busy time between the window's first
+ * and last sample, less the CPU time of the scene's own tree (each process from its first to its last reading in the
+ * window, stubs and browser tabs included), over the window's span. Null when the samples carry no two machine readings.
  */
-export function loadVoid(host: readonly { at: number; load1: number }[], from: number, to: number): string | null {
+export function outsideCores(samples: readonly Sample[]): number | null {
+  const timed = [...samples].filter((s) => s.machine !== undefined).sort((x, y) => x.at - y.at);
+  if (timed.length < 2) return null;
+  const first = timed[0]!;
+  const last = timed.at(-1)!;
+  const spanMs = last.at - first.at;
+  if (spanMs <= 0) return null;
+  const seen = new Map<number, { from: number; to: number }>();
+  for (const sample of timed)
+    for (const p of sample.procs) {
+      if (p.cpuMs === null) continue;
+      const was = seen.get(p.pid);
+      seen.set(p.pid, { from: was?.from ?? p.cpuMs, to: p.cpuMs });
+    }
+  let treeMs = 0;
+  for (const { from, to } of seen.values()) treeMs += to - from;
+  return round((busyMs(last.machine!) - busyMs(first.machine!) - treeMs) / spanMs, 2);
+}
+
+/** Why a window is void on the machine's other work, or null when it is not (DL-44). */
+export function cpuVoid(samples: readonly Sample[]): string | null {
+  const cores = outsideCores(samples);
+  if (cores === null) return 'no CPU reading';
+  return cores > OUTSIDE_LIMIT_CORES ? `other work used ${cores.toFixed(1)} cores (limit ${OUTSIDE_LIMIT_CORES})` : null;
+}
+
+/** The highest 1-minute load inside a window, the reading just before it included: a column, read by no verdict. */
+export function peakLoad(host: readonly { at: number; load1: number }[], from: number, to: number): number | null {
   const sorted = [...host].sort((x, y) => x.at - y.at);
   const before = sorted.filter((h) => h.at <= from).at(-1);
   const inside = [...(before ? [before] : []), ...sorted.filter((h) => h.at > from && h.at <= to)];
-  if (inside.length === 0) return 'no load reading';
-  const loads = inside.map((h) => h.load1);
-  const peak = Math.max(...loads);
-  if (peak < IDLE_RUN.maxLoad) return null;
-  if (loads.length >= 3) {
-    const pair = loadPair(loads);
-    if (pair < IDLE_RUN.pairLoad) return null;
-    return `load ${peak.toFixed(1)} (30 s pair ${pair.toFixed(1)})`;
-  }
-  return `load ${peak.toFixed(1)}`;
+  return inside.length === 0 ? null : Math.max(...inside.map((h) => h.load1));
 }
 
 // ---- the probe's counters ------------------------------------------------------------------------------------------

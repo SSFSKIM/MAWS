@@ -2,13 +2,14 @@
 // the measured scene records"): every 5 s, for every process of the tree, its physical footprint, CPU time and wakeups
 // through test/support/daemon-idle.ts's reader; the app's own processes labelled from app.getAppMetrics() and the web
 // contents that live in them, the detached ones from the process table by argv0, stub engines and browser tab renderers
-// labelled apart; and the machine's 1-minute load every 30 s. A base build without the probe is read the same way, so
-// these are the readings both arms of Landing 1's comparison carry.
+// labelled apart; with every sample, the cores' cumulative times, from which a window's other work follows (DL-44); and
+// the machine's 1-minute load every 30 s, a column no verdict reads. A base build without the probe is read the same
+// way, so these are the readings both arms of Landing 1's comparison carry.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import type { ElectronApplication } from '@playwright/test';
-import { readFootprints } from '../../test/support/daemon-idle';
+import { cpuTimes, readFootprints } from '../../test/support/daemon-idle';
 import { failureOf, type FailedOperation } from '../../test/support/load-failure';
 import type { ProcSample, Sample } from '../../test/support/load';
 
@@ -60,12 +61,13 @@ export function processTable(): { pid: number; command: string }[] {
 
 /** One sample of every labelled process: footprint, CPU in ms and wakeups, cumulative; null where the reader failed. */
 export function readSample(procs: readonly { pid: number; role: string }[], at: number, window: string | null): Sample {
-  if (procs.length === 0) return { at, window, procs: [] };
+  if (procs.length === 0) return { at, window, procs: [], machine: cpuTimes() };
   const { processes, machine } = readFootprints(procs.map((p) => p.pid));
   const { numer, denom } = machine.timebase;
   return {
     at,
     window,
+    machine: cpuTimes(), // read just after the tree, so the window's other work is the machine's less the tree's (DL-44)
     procs: procs.map(({ pid, role }): ProcSample => {
       const read = processes.get(pid);
       if (!read || 'errno' in read) return { pid, role, footprintKiB: null, cpuMs: null, wakeups: null };

@@ -14,7 +14,9 @@ import {
   h0Unmatched,
   unheldOwners,
   checksPanelHolds,
-  loadVoid,
+  cpuVoid,
+  outsideCores,
+  peakLoad,
   probeCheck,
   probeDelta,
   probeGaps,
@@ -390,7 +392,13 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     const readings: Record<string, Record<string, number | null>> = {};
     const windows: Record<string, { metrics: Record<string, Metric>; load: string | null }> = {};
     for (const run of recorded) {
-      const metrics: Record<string, Metric> = scene.sampler ? { ...windowMetrics(scene.sampler.samples.filter((x) => x.window === run.name || (x.at >= run.from && x.at <= run.to))) } : {};
+      const inWindow = scene.sampler ? scene.sampler.samples.filter((x) => x.window === run.name || (x.at >= run.from && x.at <= run.to)) : [];
+      const metrics: Record<string, Metric> = scene.sampler ? { ...windowMetrics(inWindow) } : {};
+      if (scene.sampler) {
+        // DL-44: the machine's other work, which voids the window, and its 1-minute load, a column only
+        metrics['machine.outside'] = { value: outsideCores(inWindow), unit: 'cores' };
+        metrics['machine.load1'] = { value: peakLoad(scene.sampler.host, run.from, run.to), unit: 'load' };
+      }
       if (run.heapMiB !== null) metrics['heap.renderer'] = { value: Math.round(run.heapMiB * 100) / 100, unit: 'MiB' };
       if (run.longTasks !== null) {
         metrics['longtasks.count'] = { value: run.longTasks.count, unit: 'count' };
@@ -411,7 +419,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
           metrics[`loop.p99.${role}`] = { value: Math.max(...own.map((l) => l.loop.p99)), unit: 'ms' };
         }
       }
-      windows[run.name] = { metrics, load: scene.sampler ? loadVoid(scene.sampler.host, run.from, run.to) : null };
+      windows[run.name] = { metrics, load: scene.sampler ? cpuVoid(inWindow) : null };
     }
     if (probe && hooks.streamFrom.at !== null && readings.stream) {
       // H0 over the run, the host drained: its stream rows by session at its last line, against what each stub wrote

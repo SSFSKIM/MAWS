@@ -1,5 +1,5 @@
 // test/support/load.ts (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1, Interfaces §B): the
-// windows, the summary's arithmetic, the load rule, the probe's counters per window, the counted readings and their
+// windows, the summary's arithmetic, the machine rule, the probe's counters per window, the counted readings and their
 // budget (a pending count asserting nothing), each validity check failing on a fixture that breaks it, an arm made void
 // by a failed check, the baseline's spreads, and the refusal of a comparison whose product differs from the pinned commit.
 import { describe, expect, test } from 'vitest';
@@ -17,7 +17,10 @@ import {
   h0Unmatched,
   unheldOwners,
   checksPanelHolds,
-  loadVoid,
+  cpuVoid,
+  outsideCores,
+  OUTSIDE_LIMIT_CORES,
+  peakLoad,
   probeDelta,
   probeCheck,
   probeGaps,
@@ -85,16 +88,39 @@ describe('the sampled metrics of a window', () => {
   });
 });
 
-describe('the load rule', () => {
-  const series = (loads: number[]) => loads.map((load1, i) => ({ at: i * 30_000, load1 }));
-  test('a window under the limit throughout is valid; sustained load voids it; a short burst does not', () => {
-    expect(loadVoid(series([2, 2.5, 3, 2]), 0, 90_000)).toBeNull();
-    expect(loadVoid(series([4, 5.6, 6.0, 6.2, 6.1]), 0, 120_000)).toMatch(/^load 6\.2 \(30 s pair \d\.\d\)$/);
-    expect(loadVoid(series([3, 5.2, 4.4, 3.8]), 0, 90_000)).toBeNull(); // one interval high, the pair under 4.7
+describe('the machine rule (DL-44)', () => {
+  // ten cores; `busy` the machine's busy cores over each 30 s interval, `tree` the scene's own tree's
+  const series = (busy: number[], tree: number[]): Sample[] => {
+    let busyMs = 0;
+    let treeMs = 0;
+    return [0, ...busy].map((_, i) => {
+      if (i > 0) {
+        busyMs += busy[i - 1]! * 30_000;
+        treeMs += tree[i - 1]! * 30_000;
+      }
+      return { at: i * 30_000, window: 'idle', procs: [{ pid: 1, role: 'main', footprintKiB: 1, cpuMs: treeMs, wakeups: 0 }], machine: { user: busyMs, nice: 0, sys: 0, idle: 10 * 30_000 * i - busyMs, irq: 0 } };
+    });
+  };
+  test('other work is the machine’s busy cores less the scene’s own tree, averaged over the window', () => {
+    expect(outsideCores(series([3, 3, 3], [1, 1, 1]))).toBe(2);
+    expect(outsideCores(series([2, 6, 2], [0, 0, 0]))).toBe(3.33);
   });
-  test('a reading just before the window counts toward it; none at all is said', () => {
-    expect(loadVoid(series([6, 6, 6, 6]), 15_000, 90_000)).toMatch(/^load 6\.0/);
-    expect(loadVoid([], 0, 60_000)).toBe('no load reading');
+  test('the scene’s own work never voids a window; other work over the limit on average does; a short burst does not', () => {
+    expect(cpuVoid(series([8, 8, 8], [6, 6, 6]))).toBeNull(); // a stream window: busy, but the tree's own
+    expect(cpuVoid(series([4, 4, 4], [0, 0, 0]))).toBe(`other work used 4.0 cores (limit ${OUTSIDE_LIMIT_CORES})`);
+    expect(cpuVoid(series([2, 2, 2, 2, 2, 2, 2, 7], [0, 0, 0, 0, 0, 0, 0, 0]))).toBeNull(); // one burst, the average 2.6
+  });
+  test('a process the window sees part of counts what it used while seen; no machine reading is said', () => {
+    const seen = series([3, 3], [1, 1]);
+    seen[2]!.procs.push({ pid: 2, role: 'stub', footprintKiB: 1, cpuMs: 30_000, wakeups: 0 });
+    expect(outsideCores(seen)).toBe(2);
+    expect(cpuVoid(seen.map(({ machine: _, ...s }) => s))).toBe('no CPU reading');
+  });
+  test('the 1-minute load is a column: the peak inside, the reading just before included', () => {
+    const host = [3, 6, 2, 2].map((load1, i) => ({ at: i * 30_000, load1 }));
+    expect(peakLoad(host, 15_000, 90_000)).toBe(6);
+    expect(peakLoad(host, 45_000, 90_000)).toBe(6);
+    expect(peakLoad([], 0, 60_000)).toBeNull();
   });
 });
 
@@ -363,9 +389,9 @@ describe('the validity checks', () => {
     expect(burstCheck({ painted: false, written: true })).toMatchObject({ ok: false, detail: 'the fence’s last line is not in the shown session’s transcript view' });
     expect(burstCheck({ painted: true, written: false })).toMatchObject({ ok: false, detail: 'the fence’s last line is not in the shown session’s transcript file' });
   });
-  test('an arm that fails a check is void in every window; a window past the load limit is void alone', () => {
-    const windows = { idle: { metrics: {}, load: null }, stream: { metrics: {}, load: 'load 6.0 (30 s pair 5.1)' } };
-    expect(armWindows(windows, [{ check: 'frame mix', ok: true, detail: '' }])).toEqual({ idle: { valid: true, void: [], metrics: {} }, stream: { valid: false, void: ['load 6.0 (30 s pair 5.1)'], metrics: {} } });
+  test('an arm that fails a check is void in every window; a window past the machine limit is void alone', () => {
+    const windows = { idle: { metrics: {}, load: null }, stream: { metrics: {}, load: 'other work used 4.2 cores (limit 3.4)' } };
+    expect(armWindows(windows, [{ check: 'frame mix', ok: true, detail: '' }])).toEqual({ idle: { valid: true, void: [], metrics: {} }, stream: { valid: false, void: ['other work used 4.2 cores (limit 3.4)'], metrics: {} } });
     expect(armWindows(windows, [{ check: 'frame mix', ok: false, detail: 's1 delta 300 of 340' }]).idle).toEqual({ valid: false, void: ['frame mix: s1 delta 300 of 340'], metrics: {} });
   });
 });
