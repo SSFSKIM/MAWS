@@ -91,6 +91,9 @@ export interface TranscriptStore {
   // once, and lets go of nothing when another source has replaced that attachment since.
   hold(key: string): () => void;
   drop(key: string): void; // release every attachment and forget the state, and the key's agent lookup
+  // perf-under-load M4 (board 951): hears each key whose state the store lets go, a detached key it evicts or one
+  // dropped, after the notice that says so; the returned function stops it.
+  onForgotten(listener: (key: string) => void): () => void;
   // L197: the agents the host knows beyond the key's loaded turns (MAWS: the session's task graph, transcript/view/
   // agent-lookup.ts; the desk: its tree), naming a message to or from one no loaded turn launched. Kept for the key
   // across its restarts and resets, until set again; undefined clears it.
@@ -312,6 +315,7 @@ interface Attached {
   agentId: AgentId | null;
   count: number;
   attachment: Attachment | null;
+  starting: boolean; // attached and published, its hydration not yet started (perf-under-load M4, round 2)
   settled: Promise<void>;
   offReset: (() => void) | null;
   offRebuild: (() => void) | null; // the long-transcript window: the source's rebuild subscription
@@ -337,6 +341,10 @@ export function createTranscriptStore() {
   // perf-under-load M4: the keys no holder attaches, oldest detach first; and what each evicted key kept
   const detached = new Set<string>();
   const evicted = new Map<string, { ui: TranscriptUi; following: boolean }>();
+  const forgetting = new Set<(key: string) => void>();
+  const forgotten = (keys: Iterable<string>) => {
+    for (const key of keys) for (const listener of [...forgetting]) listener(key);
+  };
   let reachRun = 0;
   return create<TranscriptStore>()((setState, get, api) => {
     // perf-under-load M0 (board 951; Interfaces §A): every write's notification of the store's subscribers, timed
@@ -524,14 +532,22 @@ export function createTranscriptStore() {
         // cannot recognise. The reducer state starts over in a staged state installed once the snapshot has applied;
         // what the reader opened is kept, keyed by ids that resolve again when the history is in the same form. An
         // evicted key starts over the same way, under the choices it kept.
-        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, settled: Promise.resolve(), offReset: null, offRebuild: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null };
-        // Counted before the key says it is hydrating (round 1 of perf-under-load M4), so a subscriber of that notice,
-        // lane B's hold waiting to acquire, finds it attached while the read is out.
+        // Counted, with a settlement still to come, before the key says it is hydrating (perf-under-load M4, rounds 1
+        // and 2): a subscriber of that notice (lane B's hold waiting to acquire) finds it attached, and one who joins
+        // there waits for the hydration as the first holder does.
+        let settle!: () => void;
+        const settled = new Promise<void>((resolve) => (settle = resolve));
+        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, starting: true, settled, offReset: null, offRebuild: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null };
         attachments.set(key, attached);
         if (!kept) {
           const state = fresh(key, options.agentId ?? null, chosen?.ui);
           set({ entries: { ...get().entries, [key]: { state, rows: rowsOf(state), phase: 'hydrating', error: null, following: chosen?.following ?? true, sendFollowRequest: 0, working: false, clock: null, jump: null } } });
         } else put(key, { phase: 'hydrating', error: null });
+        // A subscriber of that notice let it go (a detach, a drop, another source): nothing is started for it.
+        if (attachments.get(key) !== attached) {
+          settle();
+          return settled;
+        }
         // A reset (a child source switching from its live stream to its disk transcript): the key starts over.
         attached.offReset = source.onReset?.(() => {
           if (attachments.get(key) !== attached) return;
@@ -549,12 +565,14 @@ export function createTranscriptStore() {
           put(key, { phase: 'hydrating', error: null });
           hydrate(key, attached);
         }) ?? null;
-        return hydrate(key, attached);
+        attached.starting = false;
+        void hydrate(key, attached).then(settle);
+        return settled;
       },
 
       retry(key) {
         const attached = attachments.get(key);
-        if (!attached || attached.attachment) return attached?.settled ?? Promise.resolve();
+        if (!attached || attached.attachment || attached.starting) return attached?.settled ?? Promise.resolve();
         put(key, { phase: 'hydrating', error: null });
         return hydrate(key, attached);
       },
@@ -569,17 +587,20 @@ export function createTranscriptStore() {
         detached.delete(key);
         detached.add(key);
         let entries: Record<string, TranscriptEntry> | null = null;
+        const gone: string[] = [];
         for (const oldest of detached) {
           if (detached.size <= DETACHED_KEPT) break;
           detached.delete(oldest);
-          const gone = entry(oldest);
-          if (!gone) continue;
-          evicted.set(oldest, { ui: readerChoices(gone.state.ui), following: gone.following });
+          const left = entry(oldest);
+          if (!left) continue;
+          evicted.set(oldest, { ui: readerChoices(left.state.ui), following: left.following });
           entries ??= { ...get().entries };
           delete entries[oldest];
+          gone.push(oldest);
         }
         // UX wave U5a (Decision Log 52): `attached(key)` changed, so a selector that reads it is asked again
         set(entries === null ? {} : { entries });
+        forgotten(gone);
       },
 
       hold(key) {
@@ -604,6 +625,12 @@ export function createTranscriptStore() {
         const entries = { ...get().entries };
         delete entries[key];
         set({ entries });
+        forgotten([key]);
+      },
+
+      onForgotten(listener) {
+        forgetting.add(listener);
+        return () => forgetting.delete(listener);
       },
 
       setAgents(key, agents) {

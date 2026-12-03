@@ -1071,3 +1071,73 @@ it('attach is attached at its first notice, while the read is still out', () => 
   off();
   expect(heard[0]).toBe(true);
 });
+
+// Round 2 (perf-under-load M4, board 951): the first notice shows a key that is attached but not yet hydrating. Whoever
+// hears it may join the attachment, or let it go, and the attach honours both.
+describe('the first notice of an attach', () => {
+  // A source whose snapshot waits for the test, and which counts its live subscriptions.
+  function slowSource() {
+    let answer: (events: SessionEvent[]) => void = () => {};
+    let subscriptions = 0;
+    let reads = 0;
+    const source: TranscriptSource = {
+      subscribe() {
+        subscriptions += 1;
+        return () => (subscriptions -= 1);
+      },
+      snapshot: () => {
+        reads += 1;
+        return new Promise<SessionEvent[]>((resolve) => (answer = resolve));
+      },
+    };
+    return { source, answer: (events: SessionEvent[] = []) => answer(events), subscriptions: () => subscriptions, reads: () => reads };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('a holder who joins or retries at that notice waits for the one hydration, as the first holder does', async () => {
+    for (const join of ['attach', 'retry'] as const) {
+      const store = createTranscriptStore();
+      const slow = slowSource();
+      let joined: Promise<void> | null = null;
+      let asked = false;
+      const off = store.subscribe(() => {
+        if (asked || !store.getState().attached('k')) return;
+        asked = true;
+        joined = join === 'attach' ? store.getState().attach('k', slow.source) : store.getState().retry('k');
+      });
+      const first = store.getState().attach('k', slow.source);
+      off();
+      let done = false;
+      void joined!.then(() => (done = true));
+      await settle();
+      expect(done, `${join}: not before the read is answered`).toBe(false);
+      slow.answer();
+      await first;
+      await joined;
+      expect(store.getState().entries.k?.phase, join).toBe('live');
+      expect(slow.reads(), `${join}: one read`).toBe(1);
+      expect(slow.subscriptions(), `${join}: one subscription`).toBe(1);
+    }
+  });
+
+  it('a holder who lets the key go at that notice leaves nothing subscribed, and the attach still resolves', async () => {
+    for (const letGo of ['detach', 'drop', 'replace'] as const) {
+      const store = createTranscriptStore();
+      const slow = slowSource();
+      const other = slowSource();
+      let done = false;
+      const off = store.subscribe(() => {
+        if (done || !store.getState().attached('k')) return;
+        done = true;
+        if (letGo === 'detach') store.getState().detach('k');
+        else if (letGo === 'drop') store.getState().drop('k');
+        else void store.getState().attach('k', other.source);
+      });
+      const first = store.getState().attach('k', slow.source);
+      off();
+      await first;
+      expect(slow.subscriptions(), letGo).toBe(0);
+      expect(store.getState().attached('k'), letGo).toBe(letGo === 'replace');
+    }
+  });
+});

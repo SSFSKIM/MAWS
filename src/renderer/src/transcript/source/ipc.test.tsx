@@ -20,7 +20,7 @@ import { builder, tool, uuid } from '../model/test-events';
 import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../view/context';
 import { RowView } from '../view/rows/Row';
 import { Transcript } from '../view/Transcript';
-import { ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNREACHABLE_REASK_MS } from './ipc';
+import { ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNATTACHED_SOURCE_MS, UNREACHABLE_REASK_MS } from './ipc';
 import type { TranscriptSource } from './types';
 import { HISTORY_GAP, HISTORY_OMITTED, HISTORY_TOO_LARGE } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED
 import { useMachines } from '../../stores/machines'; // P5 O7 M2
@@ -1398,6 +1398,9 @@ describe('child source provenance', () => {
     answer(fake, 'fs.agentEvents', { events: disk, complete: true });
     await expect(snapshot).resolves.toEqual(disk);
     expect(fake.calls.map((call) => call.name)).toEqual(['session.events', 'session.events', 'fs.agentEvents', 'fs.agentEvents']);
+    // the source cache's grace for a source the store never attached is the one timer left (perf-under-load M4)
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(UNATTACHED_SOURCE_MS);
     expect(vi.getTimerCount()).toBe(0);
   });
 

@@ -18,7 +18,7 @@ import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
 import { builder } from '../transcript/model/test-events';
-import { ipcSourceOver } from '../transcript/source/ipc';
+import { ipcSourceOver, UNATTACHED_SOURCE_MS } from '../transcript/source/ipc';
 import { applyRemoteSession, applyRemoteSettled, resetRemoteLaneBStore, SETTLE_BACKSTOP_MS } from './remote-session';
 import { remoteSessionState } from './test-support/remote-session';
 import type { RemoteAnswer, RemoteSession } from '@shared/ipc/schema/remote';
@@ -44,15 +44,9 @@ function fakeClient() {
   const emit = <N extends EventName>(name: N, payload: EventPayload<N>, machine: MachineRef = TEST_MACHINE) => {
     for (const listener of [...(listeners.get(name) ?? [])]) listener(payload, { machine });
   };
-  return { client, calls, emit };
+  const subscriptions = () => listeners.get('session.eventBatch')?.size ?? 0;
+  return { client, calls, emit, subscriptions };
 }
-
-// The hook reads its session's source through `ipcSource`; here it is the fake client's.
-const fake = vi.hoisted(() => ({ current: null as ReturnType<typeof fakeClient> | null }));
-vi.mock('../transcript/source/ipc', async (original) => {
-  const module = await original<typeof import('../transcript/source/ipc')>();
-  return { ...module, ipcSource: (appSessionId: AppSessionId) => module.ipcSourceOver(fake.current!.client, appSessionId) };
-});
 
 const REMOTE = addressOf(OTHER_MACHINE, 'app-t' as AppSessionId);
 const LOCAL = at('app-l' as AppSessionId);
@@ -114,7 +108,6 @@ const tab = (key: AppSessionId = REMOTE) => renderHook(() => useRemoteTranscript
 
 beforeEach(() => {
   f = fakeClient();
-  fake.current = f;
   resetRemoteLaneBStore();
   answer = null;
   linkState = 'up';
@@ -316,6 +309,45 @@ describe('the hold', () => {
     expect(attached()).toBe(false);
   });
 
+  // perf-under-load M4, round 2 (board 951): a tab mounted while its machine is away, past the source cache's grace for a
+  // source obtained and never attached, then the pane's at the return: the tab holds the pane's attachment and brings no
+  // source of its own, so the key has one subscription and the pane's source is the one whose pages are read.
+  it('a tab mounted offline past the cache’s grace holds the pane’s own source at the return', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    lose();
+    let hold: ReturnType<typeof tab> | null = tab();
+    let shown: ReturnType<typeof pane> | null = null;
+    try {
+      vi.advanceTimersByTime(UNATTACHED_SOURCE_MS + 1);
+      useTranscriptStore.getState().setLive('another-session', true); // the store's other writes go on meanwhile
+      useTranscriptStore.getState().setLive('another-session', null);
+      roster('up');
+      settledWord();
+      const paneSource = ipcSourceOver(f.client, REMOTE);
+      shown = pane();
+      reads()[0]!.answer({ ok: true, value: { events: history, lastSeq: history.length, complete: true, earlier: history[0]!.id } } as never);
+      await shown.hydrated;
+      await settle();
+      expect(entry().phase).toBe('live');
+      expect(f.subscriptions(), 'one subscription').toBe(1);
+      expect(reads(), 'one read').toHaveLength(1);
+      expect(paneSource.older!.state.getState().more, 'the pane’s source has the older pages').toBe(true);
+      paneSource.older!.loadOlder();
+      expect(reads()).toHaveLength(2);
+      expect(reads()[1]!.input).toMatchObject({ before: history[0]!.id });
+      shown.unmount();
+      shown = null;
+      expect(attached(), 'held while the pane is unmounted').toBe(true);
+      hold.unmount();
+      hold = null;
+      expect(attached()).toBe(false);
+    } finally {
+      shown?.unmount();
+      hold?.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('a local session’s tab holds nothing', async () => {
     const shown = pane(LOCAL);
     const hold = tab(LOCAL);
@@ -383,7 +415,6 @@ describe('a held key not whole at the return', () => {
   it('whose hydration was still out at the loss waits for it, and reads again only if it failed', async () => {
     for (const outcome of ['failed', 'answered'] as const) {
       f = fakeClient();
-      fake.current = f;
       useTranscriptStore.getState().drop(REMOTE);
       roster('up');
       settledWord();

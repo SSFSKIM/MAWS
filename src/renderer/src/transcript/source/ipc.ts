@@ -1168,43 +1168,40 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
 // state in the store.
 const sources = new WeakMap<MawsBridge, Map<string, TranscriptSource>>();
 
-// perf-under-load M4 (board 951): a cached source is let go with its key's state: once the store, having held the key,
-// holds neither its entry nor an attachment (an evicted detached key, a dropped one), or once a source obtained and never
-// attached has waited `UNATTACHED_SOURCE_MS`. One store subscription, kept only while a source is cached, sweeps them at
-// each store notice; it reaches each client by a weak reference, so the cache keeps no client alive (a source holds its
-// client, and the WeakMap above lets both go together).
+// perf-under-load M4 (board 951): a cached source is let go with its key's state: when the store lets the key go (a
+// detached key it evicts, one dropped: its `onForgotten`), and, for a source obtained and never attached, when
+// `UNATTACHED_SOURCE_MS` ends with the store holding nothing of the key. Each source is reached by its key, and each
+// client by a weak reference, so the cache keeps no client alive (a source holds its client, and the WeakMap above lets
+// both go together) and nothing is scanned as the store writes.
 export const UNATTACHED_SOURCE_MS = 60_000;
 interface Cached {
   client: WeakRef<MawsBridge>;
   source: WeakRef<TranscriptSource>;
-  key: string;
-  obtained: number;
-  held: boolean; // the store has held the key since
 }
-const cached = new Set<Cached>();
-let offSweep: (() => void) | null = null;
-function sweepSources(): void {
-  const store = useTranscriptStore.getState();
-  for (const item of cached) {
-    const client = item.client.deref();
-    const source = item.source.deref();
-    const known = client === undefined ? undefined : sources.get(client);
-    if (source === undefined || known?.get(item.key) !== source) {
-      cached.delete(item);
-      continue;
-    }
-    if (store.entries[item.key] !== undefined || store.attached(item.key)) {
-      item.held = true;
-      continue;
-    }
-    if (!item.held && Date.now() - item.obtained < UNATTACHED_SOURCE_MS) continue;
-    known.delete(item.key);
-    cached.delete(item);
+const cached = new Map<string, Set<Cached>>(); // by key
+let offForgotten: (() => void) | null = null;
+function letGo(key: string, item: Cached): void {
+  const client = item.client.deref();
+  const known = client === undefined ? undefined : sources.get(client);
+  if (known !== undefined && known.get(key) === item.source.deref()) known.delete(key);
+  const items = cached.get(key);
+  items?.delete(item);
+  if (items?.size === 0) cached.delete(key);
+  if (cached.size === 0) {
+    offForgotten?.();
+    offForgotten = null;
   }
-  if (cached.size === 0 && offSweep !== null) {
-    offSweep();
-    offSweep = null;
-  }
+}
+function cache(client: MawsBridge, key: string, source: TranscriptSource): void {
+  const item: Cached = { client: new WeakRef(client), source: new WeakRef(source) };
+  cached.set(key, (cached.get(key) ?? new Set()).add(item));
+  offForgotten ??= useTranscriptStore.getState().onForgotten((forgotten) => {
+    for (const each of [...(cached.get(forgotten) ?? [])]) letGo(forgotten, each);
+  });
+  setTimeout(() => {
+    const store = useTranscriptStore.getState();
+    if (store.entries[key] === undefined && !store.attached(key)) letGo(key, item);
+  }, UNATTACHED_SOURCE_MS);
 }
 
 // P5 O7 M2: where a held gap goes, and whether an event of the history is at or after it: an event of the gap's launch
@@ -1228,8 +1225,7 @@ export function ipcSourceOver(client: MawsBridge, appSessionId: AppSessionId, ag
   let source = known.get(key);
   if (!source) {
     known.set(key, (source = agentId === undefined ? sessionSource(client, appSessionId) : childSource(client, appSessionId, agentId)));
-    cached.add({ client: new WeakRef(client), source: new WeakRef(source), key, obtained: Date.now(), held: false });
-    offSweep ??= useTranscriptStore.subscribe(sweepSources);
+    cache(client, key, source);
   }
   return source;
 }

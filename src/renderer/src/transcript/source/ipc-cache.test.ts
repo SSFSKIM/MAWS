@@ -1,6 +1,6 @@
 // perf-under-load M4 (board 951; the spec's Design §6, "Retention is bounded"): the module keeps one source per key and
 // client, and lets it go with the key's state: when the store evicts a detached key or drops it, and, for a source
-// obtained and never attached, after a grace. What a source holds (a long transcript's history pager) goes with it.
+// obtained and never attached, when its grace ends with the store holding nothing of the key. What a source holds (a long transcript's history pager) goes with it.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -51,15 +51,28 @@ describe('the source cache', () => {
     expect(ipcSourceOver(client, APP)).not.toBe(source);
   });
 
-  it('lets a source obtained and never attached go once its grace has passed', async () => {
+  // Round 2: the grace is a timer of its own; nothing else need write to the store for it to end.
+  it('lets a source obtained and never attached go once its grace has passed, with nothing else written meanwhile', () => {
     vi.useFakeTimers();
     const { client } = fakeClient();
     const source = ipcSourceOver(client, APP);
     vi.advanceTimersByTime(UNATTACHED_SOURCE_MS - 1);
-    await useTranscriptStore.getState().attach(others[0]!, fixed());
     expect(ipcSourceOver(client, APP)).toBe(source);
-    vi.advanceTimersByTime(2);
-    await useTranscriptStore.getState().attach(others[1]!, fixed());
+    vi.advanceTimersByTime(1);
+    expect(ipcSourceOver(client, APP)).not.toBe(source);
+  });
+
+  it('keeps a source past its grace while the store holds its key, and lets it go when the store does', () => {
+    vi.useFakeTimers();
+    const { client } = fakeClient();
+    const source = ipcSourceOver(client, APP);
+    void useTranscriptStore.getState().attach(APP, source); // the real source: its read stays out
+    vi.advanceTimersByTime(UNATTACHED_SOURCE_MS * 2);
+    expect(ipcSourceOver(client, APP)).toBe(source);
+    useTranscriptStore.getState().detach(APP);
+    vi.advanceTimersByTime(UNATTACHED_SOURCE_MS * 2);
+    expect(ipcSourceOver(client, APP), 'detached, its state kept').toBe(source);
+    useTranscriptStore.getState().drop(APP);
     expect(ipcSourceOver(client, APP)).not.toBe(source);
   });
 });
