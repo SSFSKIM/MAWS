@@ -378,6 +378,10 @@ export function createFindController(deps: FindDeps): FindController {
   function pump(): void {
     void run();
   }
+  // The count and the marks run in a task of their own, after a yield that follows the pass's last unit (Proof 14 on a
+  // Mac: the task that ran the last unit, a turn's derivation or an answer's drawing, went on into the count and the jump
+  // and missed its budget). A keystroke or a close in between moves the generation, and the count is then not shown. A
+  // pass asked for while the count ran starts after a yield, so it does not share the count's task either.
   async function run(): Promise<void> {
     if (pumping) {
       again = true;
@@ -385,11 +389,18 @@ export function createFindController(deps: FindDeps): FindController {
     }
     pumping = true;
     try {
+      let counting = false; // the last turn of the loop ran a count
       do {
+        if (counting) await deps.clock.yield();
+        counting = false;
         again = false;
         const pass = generation;
-        const result = await runPass(units, deps.clock, () => pass !== generation || !opened);
-        if (result !== 'done' || !opened || pass !== generation) continue;
+        const stale = () => pass !== generation || !opened;
+        const result = await runPass(units, deps.clock, stale);
+        if (result !== 'done' || stale() || (assembled === null && !walk?.counting)) continue;
+        await deps.clock.yield();
+        if (stale()) continue;
+        counting = true;
         if (assembled !== null) show(assembled);
         else if (walk?.counting) settleWalk(); // a recount already showed the page's rows, or it brought none
       } while (again && opened);
@@ -461,7 +472,7 @@ export function createFindController(deps: FindDeps): FindController {
       resume = null;
     } else ({ index: current, replaced: go } = keepCurrent(before, current, result));
     if (walk?.counting) return settleWalk(go);
-    finish(go);
+    finish(go, 'later');
   }
   // What a row is known by across a rebuild: its id, and each searched part's target. An older page can give a row
   // another id (the first turn of a window that started mid-turn, a run keyed by its first call when the page brings an
@@ -481,16 +492,18 @@ export function createFindController(deps: FindDeps): FindController {
     if (newest >= 0 || !earlier()) endWalk();
     if (newest >= 0) {
       current = newest;
-      return finish(true);
+      return finish(true, 'later');
     }
-    finish(replaced);
+    finish(replaced, 'later');
     if (walk !== null) askPage();
   }
-  function finish(go: boolean): void {
+  // The count and the marks shown, and the current match gone to when `go`: after a count, in a task of its own (`later`);
+  // at a step, whose count is known, in the key's own task
+  function finish(go: boolean, when: 'now' | 'later'): void {
     publishViews();
     emit();
     const match = counted?.matches[current];
-    if (go && match !== undefined) void goTo(match);
+    if (go && match !== undefined) void goTo(match, when);
   }
 
   // ---- Going to a match: what it opens is held, and what the last one held is closed unless this one needs it
@@ -583,8 +596,20 @@ export function createFindController(deps: FindDeps): FindController {
     store.getState().toggleStretch(storeKey, line.stretch);
     for (const key of entry()?.state.ui.openStretches ?? []) if (!before.has(key)) hold.push({ kind: 'stretch', key, turns: new Set(match.turnId === null ? [] : [match.turnId]) });
   }
-  async function goTo(match: Match): Promise<void> {
+  async function goTo(target: Match, when: 'now' | 'later'): Promise<void> {
     const seq = (going += 1);
+    const stale = () => seq !== going || !opened;
+    let match = target;
+    if (when === 'later') {
+      // a jump after a count waits for a task of its own. A keystroke, a step, a close or a recount that went to another
+      // match moved `going` meanwhile; a recount may also have left the current match elsewhere, or none, without a jump
+      // of its own. It goes only while its words are still the current match, as that recount placed them.
+      await deps.clock.yield();
+      if (stale()) return;
+      const now = counted?.matches[current];
+      if (now === undefined || now.row !== target.row || now.scope !== target.scope || now.nth !== target.nth) return;
+      match = now;
+    }
     const folded = counted?.folded;
     if (folded === null || folded === undefined) return;
     release(match);
@@ -600,7 +625,6 @@ export function createFindController(deps: FindDeps): FindController {
       for (const key of after.ui.expandedGroups) if (!folds.groups.has(key)) hold.push({ kind: 'group', key, row: match.row });
       for (const key of after.ui.openStretches ?? []) if (!folds.stretches.has(key)) hold.push({ kind: 'stretch', key, turns: new Set(match.turnId === null ? [] : [match.turnId]) });
     }
-    const stale = () => seq !== going || !opened;
     // the match's range in the mounted row as it is drawn now
     // its place among the ranges: the part's own where the row draws all the part's matches, else, in a closed head,
     // its place among the matches the head shows
@@ -803,7 +827,7 @@ export function createFindController(deps: FindDeps): FindController {
       }
       if (counted === null || counted.matches.length === 0) return;
       current = (current + direction + counted.matches.length) % counted.matches.length;
-      finish(true);
+      finish(true, 'now');
     },
     searchEarlier() {
       if (!opened || counted === null || active === null || walk !== null || !earlier()) return;
