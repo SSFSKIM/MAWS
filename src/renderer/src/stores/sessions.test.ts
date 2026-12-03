@@ -1,4 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// perf-under-load M7, review round 2 (board 951): the list projection's work is counted, not timed, so a shared CI
+// lane cannot make it flaky: each record comparison and each activity read
+const work = vi.hoisted(() => ({ compared: 0, ranked: 0 }));
+vi.mock('./same', async (original) => {
+  const module = await original<typeof import('./same')>();
+  return { ...module, sameValue: (...args: Parameters<typeof module.sameValue>) => ((work.compared += 1), module.sameValue(...args)) };
+});
+vi.mock('../overview/derive', async (original) => {
+  const module = await original<typeof import('../overview/derive')>();
+  return { ...module, lastActivity: (...args: Parameters<typeof module.lastActivity>) => ((work.ranked += 1), module.lastActivity(...args)) };
+});
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { digest, humanTurn, project, record, remoteRow, status } from '../../../../test/support/builders';
@@ -470,9 +482,21 @@ describe('the quiet shell: writes that change nothing shown, and the list projec
     store.getState().applyList({ sessions: many, revision: 1 }, M);
     const list = selectListRecords(store.getState());
     store.getState().applyList({ sessions: many.map((r) => ({ ...r })), revision: 2 }, M); // the same records, parsed again
-    const started = performance.now();
+    work.compared = 0;
     expect(selectListRecords(store.getState())).toBe(list);
-    expect(performance.now() - started).toBeLessThan(250);
+    expect(work.compared, 'one comparison a record').toBeLessThanOrEqual(many.length);
+  });
+
+  it('appends to many sessions at once are checked in linear work', () => {
+    const store = createSessionsStore();
+    const many = Array.from({ length: 5_000 }, (_, i) => record(`s${i}`, { projectId: P, updatedAt: at(i % 50) }));
+    store.getState().applyList({ sessions: many, revision: 1 }, M);
+    selectListRecords(store.getState());
+    store.getState().applyList({ sessions: many.map((r) => ({ ...r, updatedAt: at(60) })), revision: 2 }, M); // every one appended
+    [work.compared, work.ranked] = [0, 0];
+    selectListRecords(store.getState());
+    expect(work.compared, 'a few comparisons a record').toBeLessThanOrEqual(3 * many.length);
+    expect(work.ranked, 'a few activity reads a record').toBeLessThanOrEqual(3 * many.length);
   });
 
   it('a list read over a state written whole (tests, harnesses) is that state', () => {
