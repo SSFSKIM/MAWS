@@ -50,6 +50,7 @@ class Stub:
     def __init__(self, hold, busy_sub=False, agents=1):
         self.busy_sub = busy_sub
         self.sub_ask = False
+        self.sub_sheet = None       # a "PROBE-SUB sheet" agent's call of the question sheet's tool, then a held request
         self.end_with_message = False
         self.long_reply = False
         self.asked = False
@@ -68,6 +69,7 @@ class Stub:
         self.tools = None
         self.pauses = {}            # id(blocks) -> seconds to pause after the first text delta (STREAM n)
         self.streaming = []         # when a paused reply's first part was sent
+        self.dropped = []           # when a held reply found its request given up (the engine closed the connection)
         stub = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -118,11 +120,17 @@ class Stub:
                     self.close_connection = True
                 elif body.get("stream"):
                     data = sse(mid, body.get("model"), blocks, stop).encode()
-                    self.send_response(200)
-                    self.send_header("content-type", "text/event-stream")
-                    self.send_header("content-length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
+                    try:
+                        self.send_response(200)
+                        self.send_header("content-type", "text/event-stream")
+                        self.send_header("content-length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                    except (BrokenPipeError, ConnectionResetError):
+                        # the engine gave up the request while its reply was held (a request cut at a move): the reply
+                        # has no reader, which is what the scenario made; it is counted, not raised
+                        stub.dropped.append(time.time())
+                        self.close_connection = True
                 else:
                     self._json(200, {"id": mid, "type": "message", "role": "assistant", "model": body.get("model"),
                                      "content": blocks, "stop_reason": stop, "stop_sequence": None,
@@ -144,6 +152,14 @@ class Stub:
                 self.requests.append((t, "side", raw))
             return [{"type": "text", "text": "ok"}], "end_turn"
         first = text_of(msgs[0].get("content")) if msgs else ""
+        if "PROBE-SUB sheet" in first and self.sub_sheet is not None:
+            with self.lock:
+                self.requests.append((t, "sub", raw))
+            if "toolu_subask" not in raw:
+                return [{"type": "tool_use", "id": "toolu_subask", "name": "mcp__sminos__AskUserQuestion",
+                         "input": self.sub_sheet}], "tool_use"
+            self.release.wait(self.hold)
+            return [{"type": "text", "text": "sub done"}], "end_turn"
         if "PROBE-SUB quick" in first:
             with self.lock:
                 self.requests.append((t, "sub", raw))
