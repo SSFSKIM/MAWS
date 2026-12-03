@@ -802,7 +802,7 @@ async function anchored() {
 // compensate a row that spans the top edge measured again (its growth is below the reader's anchor point); a jump to a
 // row's start with a gap holds that row at its gap while the rows above it settle, until the reader moves or the next
 // command
-it('a jump to a row’s start with its gap holds the row there while the row above it, across the top edge, measures again', async () => {
+async function held() {
   const s = await scene(false, true);
   act(() => { fireEvent.wheel(s.scroller, { deltaY: -1 }); }); // the reader has left the end
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
@@ -812,23 +812,83 @@ it('a jump to a row’s start with its gap holds the row there while the row abo
   const frames: (() => void)[] = [];
   vi.stubGlobal('requestAnimationFrame', (step: () => void) => frames.push(step));
   const run = () => { for (let i = 0; i < 20 && frames.length > 0; i += 1) act(() => { frames.shift()!(); fireEvent.scroll(s.scroller); }); };
-  const place = () => {
-    const element = s.scroller.querySelector<HTMLElement>('[data-row-id="scroll-row-30"]');
+  const place = (n = 30) => {
+    const element = s.scroller.querySelector<HTMLElement>(`[data-row-id="scroll-row-${n}"]`);
     return element === null ? null : Number.parseFloat(element.style.top) - s.scroller.scrollTop;
   };
-  const above = () => s.scroller.querySelector<HTMLElement>('[data-row-id="scroll-row-29"]')!;
-  act(() => s.handle.current!.scrollToIndex(30, 'start', 20));
+  const row = (n: number) => s.scroller.querySelector<HTMLElement>(`[data-row-id="scroll-row-${n}"]`)!;
+  // a jump to row 30 at 20 px, settled, and the row above (across the top edge) measured off its guess once, which the
+  // virtualiser compensates: from here, that row measuring again is left to the hold
+  const jump = () => {
+    act(() => s.handle.current!.scrollToIndex(30, 'start', 20));
+    act(() => { fireEvent.scroll(s.scroller); });
+    run();
+    expect(place()).toBe(20);
+    s.resizeRow(row(29), 10);
+    run();
+    expect(place()).toBe(20);
+  };
+  const remeasure = () => {
+    s.resizeRow(row(29), 100);
+    run();
+  };
+  return { s, run, place, row, jump, remeasure };
+}
+
+it('a jump to a row’s start with its gap holds the row there while the row above it, across the top edge, measures again', async () => {
+  const h = await held();
+  h.jump();
+  h.remeasure();
+  expect(h.place()).toBe(20);
+});
+
+// The hold never fights another owner of the scroll (the hold's medium review): it ends at any key, at a focus moved to
+// anything in the list but the row it holds, and with the find bar's inset; it is not armed while the list follows its
+// end or the reader drags its scroll bar. Each case: the row above measuring again moves the row, as without a hold.
+for (const [name, act_] of [
+  ['a key (Tab to a row’s action)', () => act(() => { fireEvent.keyDown(document.body, { key: 'Tab' }); })],
+  ['a focus moved to a control in the list', (h: Awaited<ReturnType<typeof held>>) => {
+    const control = h.row(31).appendChild(document.createElement('button'));
+    act(() => { control.focus(); });
+  }],
+  ['the find bar’s inset', (h: Awaited<ReturnType<typeof held>>) => act(() => h.s.handle.current!.setTopInset(52))],
+] as const) {
+  it(`the hold ends at ${name}`, async () => {
+    const h = await held();
+    h.jump();
+    const before = h.place()!;
+    act_(h);
+    const at = h.place()!;
+    h.remeasure();
+    expect(h.place(), `the row stood at ${before}, then ${at}`).toBe(at + 100);
+  });
+}
+
+it('the hold is not armed while the reader drags the scroll bar', async () => {
+  const h = await held();
+  act(() => { fireEvent.pointerDown(h.s.scroller, { button: 0, pointerId: 7, pointerType: 'mouse' }); });
+  h.jump();
+  h.remeasure();
+  expect(h.place()).toBe(120);
+});
+
+it('the hold is not armed by a jump the list’s end clamps, which keeps the list following: the end stays followed', async () => {
+  const s = await scene(false, true);
+  const frames: (() => void)[] = [];
+  vi.stubGlobal('requestAnimationFrame', (step: () => void) => frames.push(step));
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const top = this instanceof HTMLElement && this.hasAttribute('data-index') ? Number.parseFloat(this.style.top) - s.scroller.scrollTop : 0;
+    return new DOMRect(0, top, 390, 56);
+  });
+  act(() => s.handle.current!.scrollToIndex(58, 'start', 20)); // the last rows: the end clamps it
   act(() => { fireEvent.scroll(s.scroller); });
-  run();
-  expect(place()).toBe(20);
-  // the row above, its top above the list's top and its bottom 20 px under it: measured off its guess once (the
-  // virtualiser compensates a first measurement), then again 100 px taller (which it leaves)
-  s.resizeRow(above(), 10);
-  run();
-  expect(place()).toBe(20);
-  s.resizeRow(above(), 100);
-  run();
-  expect(place()).toBe(20);
+  expect(s.handle.current!.following).toBe(true);
+  s.resizeRow('last', 200); // the answer at the end grows: followed
+  await act(async () => {}); // the observer's delivery is done
+  s.reportContentSize();
+  for (let i = 0; i < 20 && frames.length > 0; i += 1) act(() => { frames.shift()!(); fireEvent.scroll(s.scroller); });
+  expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
+  expect(s.handle.current!.following).toBe(true);
 });
 
 it('keeps an anchored row at its place on screen when rows inserted above push it out of the mounted window', async () => {

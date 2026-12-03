@@ -15,9 +15,10 @@ export interface Anchored {
   // UX wave U3b, landing 2 (Mac shake-out 1): where to keep the row, in px under the scroller's top (a jump's landing),
   // instead of where it stands now; kept within what the list can scroll, so a row the list's end holds lower stays
   place?: number;
+  yielded?: () => boolean; // another owner has the scroll (the reader's drag of the scroll bar): it ends at that frame
 }
 
-export function keepInPlace(scroller: HTMLElement, ms: number, { element, start = () => null, scrollTo = (offset) => { scroller.scrollTop = offset; }, frame = (step) => requestAnimationFrame(step), place }: Anchored): () => void {
+export function keepInPlace(scroller: HTMLElement, ms: number, { element, start = () => null, scrollTo = (offset) => { scroller.scrollTop = offset; }, frame = (step) => requestAnimationFrame(step), place, yielded = () => false }: Anchored): () => void {
   const offsetOf = (row: HTMLElement) => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   const mounted = element();
   const first = start();
@@ -34,7 +35,9 @@ export function keepInPlace(scroller: HTMLElement, ms: number, { element, start 
   let done = false;
   const stop = () => { done = true; };
   const step = () => {
-    if (done) return;
+    // past its time, or once another owner has the scroll, a frame reads and writes nothing (a frame delayed in a hidden
+    // window would put back a place the reader has long left)
+    if (done || performance.now() >= until || yielded()) return stop();
     const row = element();
     if (row !== null && rendered !== null) {
       const moved = offsetOf(row) - rendered;
@@ -46,8 +49,7 @@ export function keepInPlace(scroller: HTMLElement, ms: number, { element, start 
       if (at === null || placed === null) return stop(); // gone from the list
       if (at - placed !== scroller.scrollTop) to(at - placed);
     }
-    if (performance.now() < until) frame(step);
-    else stop();
+    frame(step);
   };
   frame(step);
   return stop;

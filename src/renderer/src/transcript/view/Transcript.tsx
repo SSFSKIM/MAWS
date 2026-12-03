@@ -170,10 +170,19 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // board ticket 789: the stop of the row kept in place while a turn's work opens or folds above it, until it ends; an
   // explicit jump ends it first, or the next frame would put the reader back at the row
   const anchor = useRef<(() => void) | null>(null);
+  // UX wave U3b, landing 2 (Mac shake-out 1): a jump's hold of its row at its gap, and that row; it yields to every
+  // other owner of the scroll: what ends an anchor, and any key, a focus moved in the list to anything but the row it
+  // holds, and the find bar's inset
+  const hold = useRef<{ stop: () => void; row: string } | null>(null);
+  const dropHold = useCallback(() => {
+    hold.current?.stop();
+    hold.current = null;
+  }, []);
   const dropAnchor = useCallback(() => {
     anchor.current?.();
     anchor.current = null;
-  }, []);
+    dropHold();
+  }, [dropHold]);
   useEffect(() => dropAnchor, [dropAnchor]);
   const changeFollow = useCallback((next: boolean) => {
     if (followingRef.current === next) return;
@@ -364,6 +373,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       touchY = next;
     };
     const key = (event: KeyboardEvent) => {
+      dropHold(); // any key: a Tab may bring a row's action into view, a key may scroll another list
       const editor = event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]');
       const pageKey = ['PageUp', 'PageDown', 'Home', 'End'].includes(event.key);
       const navigation = !editor && (event.key.startsWith('Arrow') || event.key === ' ');
@@ -375,6 +385,13 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       observeEnd();
       armMovement(); // body/editor focus and nested containment do not tell us which list the browser will scroll
     };
+    // a focus moved to anything in the list but the row a jump holds (which the jump focuses itself) ends the hold
+    const focusIn = (event: FocusEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target !== null && target.hasAttribute('data-message') && target.closest('[data-row-id]')?.getAttribute('data-row-id') === hold.current?.row) return;
+      dropHold();
+    };
+    element.addEventListener('focusin', focusIn, true);
     const observer = new ResizeObserver(() => { readScroll(virtualizer.getTotalSize()); });
     observer.observe(element);
     element.addEventListener('scroll', scrolled, { passive: true, capture: true });
@@ -398,8 +415,9 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       element.removeEventListener('touchstart', touchStart, true);
       element.removeEventListener('touchmove', touchMove, true);
       window.removeEventListener('keydown', key, true);
+      element.removeEventListener('focusin', focusIn, true);
     };
-  }, [dropAnchor, moved, readScroll, releaseFollow, remember, virtualizer]);
+  }, [dropAnchor, dropHold, moved, readScroll, releaseFollow, remember, virtualizer]);
 
   // Follow the committed DOM end with an absolute offset, not an index target that can chase later measurements.
   // This command accounts for current sizes, retiring any anchor compensation it already absorbed. Releasing follow
@@ -547,12 +565,13 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       leaveIfAway(virtualizer.getTotalSize()); // P2-C
       // UX wave U3b, landing 2 (Mac shake-out 1): a jump to a row's start at its gap holds the row there while the rows
       // around it settle. The virtualiser's own reconcile ends after one steady frame, and it leaves a row across the top
-      // edge that measures again (its growth is below its anchor point), which pushed a prompt off its 20 px. Held until
-      // the reader's own input or the next command (`dropAnchor`), or for the tint's time.
+      // edge that measures again (its growth is below its anchor point), which pushed a prompt off its 20 px. Held for
+      // the tint's time at most, and never against another owner of the scroll (`hold`): not armed while the list
+      // follows its end (a jump the end clamps) or the reader drags the scroll bar, which also ends it.
       const element = scrollRef.current;
       const id = rowsRef.current[index]?.id;
-      if (align === 'start' && gap !== undefined && element !== null && id !== undefined) {
-        anchor.current = keepInPlace(element, JUMP_HOLD_MS, {
+      if (align === 'start' && gap !== undefined && element !== null && id !== undefined && !followingRef.current && scrollbarPointer.current === null) {
+        const stop = keepInPlace(element, JUMP_HOLD_MS, {
           place: topInset.current + gap,
           element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`),
           start: () => {
@@ -560,7 +579,9 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
             return at === -1 ? null : (virtualizer.measurementsCache[at]?.start ?? null);
           },
           scrollTo: (offset) => virtualizer.scrollToOffset(offset, { behavior: 'instant' }),
+          yielded: () => scrollbarPointer.current !== null,
         });
+        hold.current = { stop, row: id };
       }
     },
     scrollToEnd: () => {
@@ -600,6 +621,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       return rect ? { top: rect.top + topInset.current, bottom: rect.bottom, left: rect.left, right: rect.right } : { top: 0, bottom: 0, left: 0, right: 0 };
     },
     setTopInset: (px) => {
+      dropHold(); // the hold's place was under the old inset
       const element = scrollRef.current;
       if (element && px !== topInset.current) shifted.current = Math.max(0, (shifted.current ?? element.scrollTop) + px - topInset.current);
       topInset.current = px;

@@ -65,6 +65,29 @@ describe('keepInPlace', () => {
     expect(s.scrolls).toEqual([1180, 4800]);
   });
 
+  it('a frame that runs past its time reads and writes nothing (a frame delayed in a hidden window never snaps back)', () => {
+    const s = scene();
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    keepInPlace(s.scroller, 500, { element: () => s.row, frame: s.frame, scrollTo: s.scrollTo });
+    s.grow(240);
+    now += 2000;
+    s.frames.shift()!();
+    expect(s.scrolls).toEqual([]);
+    expect(s.frames).toEqual([]);
+  });
+
+  it('a frame once `yielded` says another owner has the scroll reads and writes nothing, and ends it', () => {
+    const s = scene();
+    let dragging = false;
+    keepInPlace(s.scroller, 500, { element: () => s.row, frame: s.frame, scrollTo: s.scrollTo, yielded: () => dragging });
+    dragging = true;
+    s.grow(240);
+    s.frames.shift()!();
+    expect(s.scrolls).toEqual([]);
+    expect(s.frames).toEqual([]);
+  });
+
   it('its stop ends it: the list stops it at the reader’s own scroll input and before its own jumps', () => {
     const s = scene();
     const stop = keepInPlace(s.scroller, 500, { element: () => s.row, frame: s.frame, scrollTo: s.scrollTo });
