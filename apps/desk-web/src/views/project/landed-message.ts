@@ -193,7 +193,7 @@ export function useLandOnMessage(root: HTMLElement | null, transcript: Landable,
           );
       }
     };
-    const off = useTranscriptStore.subscribe(settle);
+    const off = useTranscriptStore.keyed.subscribe(transcript.key, settle); // perf-under-load M4 (board 951): its key's notices alone
     settle();
     return () => {
       done = true;

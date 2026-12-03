@@ -7,7 +7,7 @@
 // are bridged into the turn the model is answering (`streaming-rows.ts`).
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref, type RefObject } from 'react';
 import { useStore } from 'zustand';
-import { useTranscriptStore } from '../../../../../src/renderer/src/stores/transcript';
+import { useTranscriptEntry, useTranscriptStore } from '../../../../../src/renderer/src/stores/transcript';
 import type { Row } from '../../../../../src/renderer/src/transcript/model/rows';
 import type { TranscriptActions } from '../../../../../src/renderer/src/transcript/view/context';
 import { Transcript, type TranscriptListHandle, type TranscriptProps } from '../../../../../src/renderer/src/transcript/view/Transcript';
@@ -97,7 +97,7 @@ export type RowIndex = (id: string) => number;
 
 /** The transcript's rows and stream, and what its subscription's disruptions say. */
 export function TranscriptPane({ controller, state, variant, actions, list, ownerLane, extraTail = NO_ROWS, renderRequest, rowIndex, atRest = false }: PaneProps) {
-  const rows = useTranscriptStore((s) => s.entries[controller.key]?.rows ?? NO_ROWS);
+  const rows = useTranscriptEntry(controller.key, (entry) => entry?.rows ?? NO_ROWS);
   const lapsed = useAccess((s) => s.lapsed);
   const since = useSince();
   const turn = ownerLane ? latestTurn(rows) : null;
