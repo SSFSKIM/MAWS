@@ -473,10 +473,11 @@ export function createViewerStore(client: MawsBridge) {
   let lastIncarnation = 0;
   const mounted = new Map<string, number>();
   // perf-under-load M7 (board 951; the spec's Design §6): a tab's folder is watched while the tab is shown. A tab no longer
-  // shown gives its hold back (`givenBack`; the hold stays named, so a read waiting on it still lands), and the watch goes
-  // after the Files tree's grace; shown again, it watches again, and when that watch had gone (`fresh`) the tab is read
-  // once, after the watch answers (`rewatched`), since a change made meanwhile was not heard.
-  const givenBack = new Set<string>();
+  // shown gives its hold back (`givenBack` notes the watch's number; the hold stays named, so a read waiting on it still
+  // lands), and the watch goes after the Files tree's grace. Shown again, the tab watches again. If the folder's watch now
+  // has another number, the old one went meanwhile, whoever watched the folder again first, so a change may have been
+  // missed: the tab is read once, after the watch answers (`rewatched`).
+  const givenBack = new Map<string, number>(); // by tab: the number of the watch given back (`WatchHold.generation`)
   const rewatched = new Set<string>();
   const hidden = new Map<string, number>(); // mounted views of the tab that are not shown (`hide`)
   const stale = new Map<string, LoadCause>(); // tabs to read at their next mount, and why (an event's reason wins)
@@ -1042,16 +1043,17 @@ export function createViewerStore(client: MawsBridge) {
       if (!showing) {
         if (holds.has(tabId) && !givenBack.has(tabId)) {
           holds.get(tabId)!.release();
-          givenBack.add(tabId);
+          givenBack.set(tabId, holds.get(tabId)!.generation);
         }
         return;
       }
       const entry = get().entries.get(tabId);
       if (!givenBack.has(tabId) || entry === undefined || entry.appSessionId === null) return;
+      const was = givenBack.get(tabId);
       givenBack.delete(tabId);
       const hold = useFiles.getState().watch(entry.appSessionId, dirname(entry.path), 'viewer');
       holds.set(tabId, hold);
-      if (!hold.fresh) return;
+      if (hold.generation === was) return; // the same watch throughout: nothing was missed
       rewatched.add(tabId);
       if (!loadLive(tabId)) void readAgain(tabId, entry, 'event'); // a read on show already out (a frame's revisit) is the one
     };
@@ -1194,11 +1196,13 @@ export function createViewerStore(client: MawsBridge) {
           // not for a line moved under a view that stays mounted (a person's open reads through `revisit`), nor for a view
           // the agent's show drew again (it reads nothing new); and again when the agent's mark changes, a read in flight
           // under the other mark superseded, since its admission differs (one still opening is opened again)
+          const was = givenBack.get(tabId);
           if (givenBack.delete(tabId) && entry.appSessionId !== null) {
-            // perf-under-load M7: shown again; its folder watched again, and read once when that watch had gone
+            // perf-under-load M7: shown again; its folder watched again, and read once, after the watch answers, when the
+            // watch it gave back had gone meanwhile, whoever watched the folder again first
             const hold = useFiles.getState().watch(entry.appSessionId, dirname(entry.path), 'viewer');
             holds.set(tabId, hold);
-            if (hold.fresh) {
+            if (hold.generation !== was) {
               rewatched.add(tabId);
               if (!stale.has(tabId)) stale.set(tabId, 'event');
             }

@@ -100,6 +100,24 @@ describe('a file tab not shown', () => {
     expect(useFiles.getState().holds()).toMatchObject({ viewer: 1 });
   });
 
+  // review round 1 (finding 1): the folder watched again by someone else first, a change made while nobody watched it
+  // still has to be read, though the tab's own watch starts nothing
+  it('reads once when shown again after another holder watched the folder again first', async () => {
+    const disk = installDisk({ [path(0)]: '0\n' });
+    const off = open();
+    await settle();
+    act(off);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(WATCH_GRACE_MS)));
+    expect(disk.callsOf('files.unwatch')).toEqual([expect.objectContaining({ path: '/r' })]);
+    disk.files[path(0)] = 'changed\n'; // unheard: nothing watches the folder
+    const tree = useFiles.getState().watch(A, '/r', 'files'); // the Files tree watches it again first
+    await settle();
+    act(() => void useViewer.getState().mount(KEY(0), { appSessionId: A, path: path(0), line: null }));
+    await settle();
+    expect(text()).toBe('changed\n');
+    tree.release();
+  });
+
   it('shown again within the grace, reads nothing and keeps the watch', async () => {
     const disk = installDisk({ [path(0)]: '0\n' });
     act(open());

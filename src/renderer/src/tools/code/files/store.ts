@@ -25,7 +25,9 @@ export const WATCH_GRACE_MS = 5000;
 // a release without `keep`, even after one with it, drops the listing as before when nobody holds the directory.
 export interface WatchHold {
   readonly ready: Promise<void>; // settles when the watch has answered (installed or refused); after an `invalidated`, the re-install
-  readonly fresh: boolean; // perf-under-load M7: this hold started the folder's watch, so a change made before it was not heard
+  // perf-under-load M7: the folder's watch this hold joined, numbered each time a watch of the folder begins. A holder that
+  // finds a number other than the one it gave back missed whatever changed while nobody watched the folder.
+  readonly generation: number;
   release(keep?: boolean): void;
 }
 
@@ -51,6 +53,7 @@ interface Watched {
   ready: Promise<void>;
   listAfter: boolean; // a listing was asked for while installing
   reinstall: boolean; // invalidated while installing: installed again once the in-flight install answers
+  generation: number; // perf-under-load M7: this watch's number (`WatchHold.generation`)
 }
 
 // A bridge that throws is a failure with its message, so nothing stays in flight (as the git store does).
@@ -70,6 +73,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
   // review round 1: by key, the hold handles given back with `keep` and not yet given back plainly. Each hidden surface
   // owns its keep, apart from who holds the watch, so another surface's plain release never drops what it kept.
   const keepers = new Map<string, number>();
+  let generations = 0; // the last watch's number, over every folder
   const keeping = (key: string) => (keepers.get(key) ?? 0) > 0;
   const owners = new Map<string, number>(); // holds by owner
   const own = (owner: string, by: number) => {
@@ -152,21 +156,20 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         let w = watched.get(key);
         kept.delete(key); // watched again: listed again once the watch answers (`install`), the kept listing drawn till then
         own(owner, 1);
-        const fresh = w === undefined; // a watch begun: nothing was heard before it (a refused one heard nothing either)
         if (w) {
           w.count += 1;
           if (w.grace !== null) clearTimeout(w.grace);
           w.grace = null;
           if (w.state === 'failed') install(key, w); // a refused watch is tried again by the next holder
         } else {
-          w = { appSessionId, path, count: 1, grace: null, state: 'installing', ready: Promise.resolve(), listAfter: false, reinstall: false };
+          w = { appSessionId, path, count: 1, grace: null, state: 'installing', ready: Promise.resolve(), listAfter: false, reinstall: false, generation: ++generations };
           watched.set(key, w);
           install(key, w);
         }
         const held = w;
         let released: 'no' | 'kept' | 'yes' = 'no';
         return {
-          fresh,
+          generation: held.generation,
           get ready() {
             return held.ready;
           },
