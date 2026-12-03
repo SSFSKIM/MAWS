@@ -330,6 +330,22 @@ describe('revealMatch', () => {
       expect(heard).toEqual([{ placements: 2, steady: true }]);
     });
 
+    // Proof 14 run 7's trace at 177d86d40: the match sat still for a frame at 330.6, the reveal said it was done, and the
+    // content above it then shrank (code blocks under `content-visibility: auto` keep their 200 px placeholder for two
+    // frames after a scroll, then take their own height) and left it at 80.1, under the bar, at the same scroll offset
+    it('a match that holds still for two frames and then moves is placed again: it must hold still for three frames in a row', async () => {
+      const w = world('<div data-name="list"><p data-name="p">words</p></div>');
+      const heard = landedIn(w);
+      w.at(box(700, 720));
+      let frames = 0;
+      await revealAndTell(() => w.range('p'), { ...w.deps(), frame: async () => {
+        w.log.push('frame');
+        if ((frames += 1) === 3) w.at(box(80, 97)); // the placeholders above it took their own height
+      } });
+      expect(w.log).toEqual(['list 700..720', 'frame', 'frame', 'frame', 'list 80..97', 'frame', 'frame', 'frame', 'landed']);
+      expect(heard).toEqual([{ placements: 2, steady: true }]);
+    });
+
     it('a match that still moves after eight frames: the reveal says it is done anyway, as not steady', async () => {
       const w = world('<div data-name="list"><p data-name="p">words</p></div>');
       const heard = landedIn(w);
