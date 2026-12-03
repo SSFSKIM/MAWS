@@ -424,6 +424,21 @@ describe('another machine’s sheets', () => {
     expect(selectSheetSession(state, at(V) as AppSessionId, terminal)).toBeNull();
   });
 
+  // The branch review: a terminal row that keeps another session's record finds it under that record's own key, which
+  // the machine's changes name; and a conversation that moved keeps both of its records on that machine, ranked as here
+  it('finds the record a terminal session keeps under the record’s own key, and keeps every record of a moved conversation', () => {
+    const run = elsewhere('app-run') as AppSessionId;
+    const state = {
+      local: TEST_MACHINE,
+      summaries: new Map<string, SheetSummary>(),
+      remote: new Map([[OTHER_MACHINE, new Map([[S, summary(S, { appSessionId: elsewhere('app-index') as AppSessionId, keeper: T })], [V, summary(V, { appSessionId: run, moved: true })], [A, summary(A, { appSessionId: run })]])]]),
+    };
+    expect(selectSheetSession(state, elsewhere(T) as AppSessionId, { terminal: true, engineSession: null }), 'the record T keeps').toBe(elsewhere(S));
+    expect(selectSheetSession(state, elsewhere('app-cold') as AppSessionId, { terminal: false, engineSession: T }), 'by its record’s engine session').toBe(elsewhere(S));
+    expect(selectSheetSessions(state, run, { terminal: false, engineSession: A, chain: [V] }), 'the current engine session’s first').toEqual([elsewhere(A), elsewhere(V)]);
+    expect(selectShownSheet(state, run, { terminal: false, engineSession: A, chain: [V] }, elsewhere(V)), 'the one an open names').toBe(elsewhere(V));
+  });
+
   it('reads a session no summary was ever said for, its view and its lookup of the questions its watchers name', async () => {
     const fake = fakeClient();
     const off = await serving(fake);

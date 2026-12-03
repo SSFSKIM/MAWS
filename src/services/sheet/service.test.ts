@@ -669,6 +669,20 @@ describe('bodies and uploads, confined to the record', () => {
     expect(await t.service.body(OTHER, { upload: 'uploads/sketch.png' })).toEqual({ kind: 'gone' });
   });
 
+  // The branch review: a remote body comes of one verified read, and a read that verified no model (a record this build
+  // cannot read) gives no bytes, an upload's included; this Mac's own reader of uploads is as it was
+  it('gives a remote caller no upload of a record no model was verified for, and this Mac its bytes as before', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    const state = join(t.record(TWO), 'state.json');
+    writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, 'utf8')), v: 2 }));
+    mkdirSync(join(t.record(TWO), 'uploads'));
+    writeFileSync(join(t.record(TWO), 'uploads', 'sketch.png'), PNG);
+    await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(1));
+    expect(await t.service.verifiedBody(TWO, { upload: 'uploads/sketch.png' })).toEqual({ fresh: true, model: null, body: { kind: 'gone' } });
+    expect(await t.service.body(TWO, { upload: 'uploads/sketch.png' })).toEqual({ kind: 'image', mediaType: 'image/png', data: PNG.toString('base64') });
+  });
+
   it('is gone for a file under uploads/ whose bytes are not its name’s raster type', async () => {
     const t = start();
     seedRecord(t.home, 'two-surfaces');
@@ -835,11 +849,12 @@ describe('a moved conversation’s record (the question sheet’s C8)', () => {
     expect(await t.service.put(Y, [answer('maws-00000002', ['OAuth'])], { keeper: Z, keeperGen: 2 })).toMatchObject({ ok: true });
   });
 
-  it('refuses a put to a record that fell back with the door’s sentence, which names the session the conversation moved on to', async () => {
+  // The branch review: the successor is the door's structured output, never its standard error
+  it('refuses a put to a record that fell back with the session the conversation moved on to, from the door’s output', async () => {
     const t = start();
     const fell = seedRecord(t.home, 'fallback-asked', 'after');
     const successor = caseOf('fallback-asked').as!;
     const result = await t.service.put(fell, [answer('maws-00000001', ['OAuth'])]);
-    expect(result).toEqual({ ok: false, why: 'refused', message: `sheet put: ${fell}'s conversation moved on to ${successor}; its sheet takes no more answers` });
+    expect(result).toEqual({ ok: false, why: 'refused', message: 'This sheet’s conversation moved on to another session; its sheet takes no more answers.', successor });
   });
 });

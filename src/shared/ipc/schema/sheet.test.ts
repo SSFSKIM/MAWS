@@ -14,6 +14,17 @@ const SESSION = '5eed0000-0000-4000-8000-000000000004';
 const summary = { session: SESSION, appSessionId: null, title: null, live: null, seq: 2, open: 1, queued: 0, pending: 0, hidden: 0, oldestAskedAt: '2026-11-23T09:59:00.000Z', unreadable: false };
 
 describe('the sheet namespace on the wire', () => {
+  // The branch review: page 0 of a view lists the questions a fallback withdrew, at most 200, each header within 60
+  it('takes a view’s withdrawn questions, bounded', () => {
+    const page = { v: 1, session: SESSION, exists: true, seq: 1, cut: '0'.repeat(32), page: 0, pages: 1, items: [], door: { known: false } };
+    const entry = (n: number) => ({ id: `q${n}`, revision: 1, at: '2026-11-23T10:00:00.000Z', header: 'Auth method' });
+    expect(validateCommandOutput('sheet.view', { ...page, withdrawn: [entry(1)] }).ok).toBe(true);
+    expect(validateCommandOutput('sheet.view', { ...page, withdrawn: Array.from({ length: 200 }, (_, i) => entry(i + 1)) }).ok).toBe(true);
+    expect(validateCommandOutput('sheet.view', { ...page, withdrawn: Array.from({ length: 201 }, (_, i) => entry(i + 1)) }).ok).toBe(false);
+    expect(validateCommandOutput('sheet.view', { ...page, withdrawn: [{ ...entry(1), header: 'h'.repeat(61) }] }).ok).toBe(false);
+    expect(validateCommandOutput('sheet.cards', { page: { ...page, withdrawn: [entry(1)] }, unreadable: false, fresh: true }).ok).toBe(true);
+  });
+
   it('is the machine’s, ten commands and one event, and the event is among the machine host’s', () => {
     expect(Object.fromEntries(Object.entries(commands).map(([name, spec]) => [name, spec.owner]))).toEqual({
       'sheet.list': 'machine', 'sheet.read': 'machine', 'sheet.put': 'machine', 'sheet.body': 'machine', 'sheet.upload': 'machine',
@@ -59,6 +70,10 @@ describe('the sheet namespace on the wire', () => {
     }
     expect(validateCommandOutput('sheet.put', { ok: true, results: [{ key: 'maws-00000001', state: 'queued' }, { key: 'maws-00000002', state: 'applied', kind: 'answer', at: '2026-11-23T10:00:00.000Z', verdict: 'applied' }] }).ok).toBe(true);
     expect(validateCommandOutput('sheet.put', { ok: false, why: 'busy', message: 'The sheet was busy; send again.' }).ok).toBe(true);
+    // the branch review: a fallback's refusal names the session the conversation moved on to; no other refusal does
+    expect(validateCommandOutput('sheet.put', { ok: false, why: 'refused', message: 'moved on', successor: SESSION }).ok).toBe(true);
+    expect(validateCommandOutput('sheet.put', { ok: false, why: 'busy', message: 'moved on', successor: SESSION }).ok).toBe(false);
+    expect(validateCommandOutput('sheet.put', { ok: false, why: 'refused', message: 'moved on', successor: 'x' }).ok).toBe(false);
     expect(validateCommandOutput('sheet.body', { kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }).ok).toBe(true);
     expect(validateCommandOutput('sheet.body', { kind: 'image', mediaType: 'image/svg+xml', data: '' }).ok).toBe(false);
     expect(validateCommandOutput('sheet.upload', { ok: true, path: 'uploads/maws-0.png' }).ok).toBe(true);
@@ -106,6 +121,11 @@ const C8_ADDED = [
   'commands.sheet.session.input.properties.verify',
   'commands.sheet.session.output.properties.verified',
   ...['commands.sheet.view.output.properties.items', 'commands.sheet.cards.output.properties.page.properties.items'].flatMap((items) => [`${items}.items.anyOf.5.properties.seam`, `${items}.items.anyOf.5.properties.notDelivered`]),
+  // the branch review: a view's page 0 lists the questions a fallback withdrew, and a put refused by a fallback names the
+  // session the conversation moved on to
+  'commands.sheet.view.output.properties.withdrawn',
+  'commands.sheet.cards.output.properties.page.properties.withdrawn',
+  'commands.sheet.put.output.oneOf.1.properties.successor',
 ];
 
 // The manifest less C8's additions, each found where the classifier names it. An entry's name holds dots, so the path

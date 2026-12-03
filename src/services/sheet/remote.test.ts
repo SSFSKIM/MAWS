@@ -145,6 +145,23 @@ describe('a page of the view', () => {
 
 // A10 at the cut, on records built here (the pin is never edited): what alone exceeds the bound still lets a small open
 // question be listed, and answered
+// The branch review: page 0 of a record that fell back lists the questions it withdrew, the view's and the phone's
+// alike; a record with none lists nothing, so its pages are as they were
+describe('the questions a fallback withdrew, on a page', () => {
+  it('are on page 0 of the view and of the phone’s cut, and on no page of a record that withdrew none', async () => {
+    const t = start();
+    const fell = seedRecord(t.home, 'fallback-asked', 'after');
+    seedRecord(t.home, 'two-surfaces');
+    const listed = [{ id: 'q1', revision: 1, at: '2026-11-23T10:00:00.000Z', header: 'Auth method' }];
+    expect((await viewPage(t.service, fell, 0)).withdrawn).toEqual(listed);
+    expect((await viewPage(t.service, fell, 1)).withdrawn).toBeUndefined();
+    expect((await cardsPage(t.service, fell, 0)).page.withdrawn).toEqual(listed);
+    expect(await viewPage(t.service, TWO, 0)).not.toHaveProperty('withdrawn');
+    const { model } = modelOfView((takePage(null, await viewPage(t.service, fell, 0)) as { whole: SheetViewWhole }).whole)!;
+    expect(Object.keys(model.closed)).toEqual(['q1']);
+  });
+});
+
 describe('the view of a record past the bound', () => {
   it('lists the open question of a record whose closed history alone passes 4 MiB, in one page, and takes its answer', async () => {
     const t = start();

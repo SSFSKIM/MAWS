@@ -28,7 +28,7 @@ import type { ServiceHandler } from '@shared/spine/bus';
 import { BOUND_REFUSED, checkBound, type SheetBound } from '@shared/sheet/bind';
 import { cardsItems, cardsReferences } from '@shared/sheet/cards';
 import { SHEET_BINDING_UNREAD, keeperOf, type SheetBody, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
-import { NEUTRAL_DOOR, SHEET_LOOKUP_ENTRY_BYTES, cutPages, viewItems, type SheetLookup, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
+import { NEUTRAL_DOOR, SHEET_LOOKUP_ENTRY_BYTES, cutPages, viewItems, withdrawnOf, type SheetLookup, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
 import type { SheetProvenance, SheetService, VerifiedRead } from './service';
 
 /** C8: the provenance an answer names: the record's as it was read, all of it, or none (a record that cannot be read). */
@@ -126,7 +126,9 @@ async function pageOf(service: Pick<SheetService, 'read' | 'door'>, session: str
   if (model === null) return { page: { v: 1, session, exists: false, seq: 0, cut: cutOf([[]]), page, pages: 1, items: [], door: NEUTRAL_DOOR }, model };
   const pages = cutPages(itemsOf(model));
   const answerable = model.open.length > 0 || model.hidden.length > 0;
-  return { page: { v: 1, session, exists: true, seq: model.seq, cut: cutOf(pages), page, pages: pages.length, items: pages[page] ?? [], door: answerable ? service.door() : NEUTRAL_DOOR }, model };
+  // C8 (the branch review): page 0 lists the questions the fallback withdrew, which no item holds; none, no field
+  const withdrawn = page === 0 ? withdrawnOf(model) : [];
+  return { page: { v: 1, session, exists: true, seq: model.seq, cut: cutOf(pages), page, pages: pages.length, items: pages[page] ?? [], door: answerable ? service.door() : NEUTRAL_DOOR, ...(withdrawn.length > 0 ? { withdrawn } : {}) }, model };
 }
 
 /**

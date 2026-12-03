@@ -56,7 +56,7 @@ afterEach(() => {
   resetPanelStores();
   resetSheetStore();
   useMachines.setState({ machines: new Map() });
-  useSessions.setState({ listed: new Map() });
+  useSessions.setState({ listed: new Map(), records: new Map() });
 });
 
 const sideTools = () => surfaceTabs(useLayout.getState(), SHOWN).map((tab) => tab.toolId);
@@ -561,6 +561,60 @@ describe('the side sheet of a session on another machine', () => {
     await act(() => fake.reply('sheet.view', page(ENGINE, [openItem(NOTICES)], { cut: '0'.repeat(31) + '4' })));
     expect(cards()).toEqual(['q5']);
     warn.mockRestore();
+  });
+
+  // The branch review: a moved item opens the terminal row of the session that keeps X's record (Y). Its sheet is X's
+  // record under X's own key, the key the machine's changes of X name, so a revision and X's removal reach what is shown.
+  it('shows a terminal session the record it keeps under that record’s own key, and follows its revision and its removal', async () => {
+    const X = ENGINE;
+    const Y = TERMINAL;
+    const terminal = addressOf(OTHER_MACHINE, Y) as AppSessionId;
+    const kept = (extra: Partial<SheetSummary> = {}) => remoteSummary({ session: X, appSessionId: addressOf(OTHER_MACHINE, 'app-index') as AppSessionId, keeper: Y, ...extra });
+    await serving(kept());
+    useSessions.setState({ listed: new Map([[terminal, { lane: 'A' } as never]]) });
+    mount({ at: 'q5', session: addressOf(OTHER_MACHINE, X) }, 'sheet:kept', terminal);
+    expect(fake.invoked('sheet.view')).toEqual([{ session: X, page: 0 }]);
+    await act(() => fake.reply('sheet.view', page(X, [openItem(NOTICES)])));
+    expect(cards()).toEqual(['q5']);
+    act(() => fake.event('sheet.changed', { session: X, summary: kept({ seq: 2 }) }, OTHER_MACHINE)); // a revision
+    expect(fake.invoked('sheet.view').at(-1)).toEqual({ session: X, page: 0 });
+    await act(() => fake.reply('sheet.view', page(X, [openItem(CLASH), openItem(NOTICES)], { cut: '0'.repeat(31) + '2' })));
+    expect(cards()).toEqual(['q4', 'q5']);
+    act(() => fake.event('sheet.changed', { session: X, summary: null }, OTHER_MACHINE)); // X's record goes
+    expect(cards()).toEqual([]);
+    expect(fake.invoked('sheet.view').at(-1), 'the row’s own sheet then').toEqual({ session: Y, page: 0 });
+  });
+
+  // The branch review: an earlier link opened after a fallback, nothing of the sheet remembered here, draws the questions
+  // the fallback withdrew from the view itself
+  it('draws the questions a fallback withdrew from the view, with nothing remembered here', async () => {
+    await serving(remoteSummary({ open: 0, movedTo: TERMINAL }));
+    mount(undefined, 'sheet:fell', REMOTE);
+    expect(fake.invoked('sheet.view')).toEqual([{ session: ENGINE, page: 0 }]);
+    await act(() => fake.reply('sheet.view', page(ENGINE, [], { withdrawn: [{ id: 'q1', revision: 1, at: AT, header: 'Auth method' }] })));
+    expect(document.querySelector('[data-sheet-withdrawn="q1"]')?.textContent).toContain(SHEET_WORDS.moved.withdrawn);
+    expect(document.querySelector('[data-sheet-withdrawn="q1"]')?.textContent).toContain('Auth method');
+    expect(screen.queryByText(SHEET_WORDS.empty)).toBeNull();
+  });
+
+  // The branch review: after a fallback the machine publishes X's closed record and Y's live one under one app session;
+  // both are kept, Y's first, an open naming Y's question shows Y's, and the entry for the other record is the machine's
+  it('keeps both records of a conversation that moved on another machine, shows the one an open names, and links the other', async () => {
+    const X = ENGINE;
+    const Y = TERMINAL;
+    useSessions.setState({ records: new Map([[REMOTE, record(REMOTE, { engineSessionId: Y as never, continuedFrom: [X as never] })]]) });
+    await serving(remoteSummary({ open: 0, moved: true }), remoteSummary({ session: Y, open: 1 }));
+    mount({ at: 'q5', session: addressOf(OTHER_MACHINE, Y) }, 'sheet:both', REMOTE);
+    expect(fake.invoked('sheet.view').at(-1)).toEqual({ session: Y, page: 0 });
+    await act(() => fake.reply('sheet.view', page(Y, [openItem(NOTICES)])));
+    expect(cards()).toEqual(['q5']);
+    const others = () => [...document.querySelectorAll('[data-sheet-other]')].map((entry) => entry.getAttribute('data-sheet-other'));
+    expect(others()).toEqual([addressOf(OTHER_MACHINE, X)]);
+    fireEvent.click(document.querySelector('[data-sheet-other]')!);
+    expect(fake.invoked('sheet.view').at(-1)).toEqual({ session: X, page: 0 });
+    await act(() => fake.reply('sheet.view', page(X, [], { withdrawn: [{ id: 'q1', revision: 1, at: AT }] })));
+    expect(document.querySelector('[data-sheet-withdrawn="q1"]')).not.toBeNull();
+    expect(others(), 'and one back').toEqual([addressOf(OTHER_MACHINE, Y)]);
   });
 
   it('counts the open questions of the machine’s summary on its tab', async () => {

@@ -343,8 +343,18 @@ export const SheetPutResultSchema = z.discriminatedUnion('ok', [
   // a reader that knows no `moved` reads as "send again" (an enum's new value is no minor's change), and no other `why`
   // carries it (a check the wire's rendering does not show, so the manifest is as it was)
   z
-    .object({ ok: z.literal(false), why: z.enum(['unavailable', 'no-sheet', 'refused', 'busy', 'failed']), message: z.string(), moved: z.strictObject({ keeper: SheetSessionIdSchema, keeperGen: Int0 }).optional() })
-    .refine((refusal) => refusal.moved === undefined || refusal.why === 'busy', { message: 'Only a busy refusal names where the record moved.', path: ['moved'] }),
+    .object({
+      ok: z.literal(false),
+      why: z.enum(['unavailable', 'no-sheet', 'refused', 'busy', 'failed']),
+      message: z.string(),
+      moved: z.strictObject({ keeper: SheetSessionIdSchema, keeperGen: Int0 }).optional(),
+      // C8 (the branch review): a put refused because the record fell back (the door's exit 5) names the session the
+      // conversation moved on to, from the door's printed object; the endpoint tells it only to a caller who views that
+      // session's sheet. Only a `refused` refusal carries it
+      successor: SheetSessionIdSchema.optional(),
+    })
+    .refine((refusal) => refusal.moved === undefined || refusal.why === 'busy', { message: 'Only a busy refusal names where the record moved.', path: ['moved'] })
+    .refine((refusal) => refusal.successor === undefined || refusal.why === 'refused', { message: 'Only a refused put names where the conversation went.', path: ['successor'] }),
 ]);
 export type SheetPutResult = z.infer<typeof SheetPutResultSchema>;
 

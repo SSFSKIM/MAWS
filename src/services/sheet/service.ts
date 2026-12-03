@@ -617,7 +617,10 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
         if (!verified.fresh) return { fresh: false };
         const model = verified.model;
         if (model !== null && admits !== undefined && !admits(model)) return { fresh: true, model, body: null };
-        const body = 'upload' in of || model !== null ? await bodyFrom(storage, model, of) : GONE;
+        // the branch review: a read that verified no model (no record, or one this build cannot read) gives no bytes, an
+        // upload's included, so nothing goes out under the default pair a record no read verified would be given
+        if (model === null) return { fresh: true, model: null, body: GONE };
+        const body = await bodyFrom(storage, model, of);
         // the bytes are the record's that read verified only while the address names that record, its provenance as read
         const now = entries.get(storage)?.model ?? null;
         if (storageOf(asked) === storage && sameProvenance(now, model)) return { fresh: true, model, body };

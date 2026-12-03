@@ -111,24 +111,26 @@ function tabInView(appSessionId: AppSessionId, tabId: string): boolean {
   return !groups.hidden && (groups.upper.shown?.id === tabId || groups.lower?.shown?.id === tabId);
 }
 
-// C8: the session's records on this Mac other than the one shown, each an entry by its storage session (above)
+// C8: the session's records other than the one shown, each an entry by its sheet key (above): this Mac's by their
+// summaries here, another machine's by that machine's (the branch review: a conversation that moved there keeps both)
 function OtherSheets({ appSessionId, shown, onShow }: { appSessionId: AppSessionId; shown: string | null; onShow(session: string): void }) {
   const known = useSheetKnown(appSessionId);
-  const keys = useSheets((s) => selectSheetSessions(s, appSessionId, known).filter((key) => !isAddress(key) && key !== shown).join('\n'));
+  const keys = useSheets((s) => selectSheetSessions(s, appSessionId, known).filter((key) => key !== shown).join('\n'));
   const summaries = useSheets((s) => s.summaries);
+  const remote = useSheets((s) => s.remote);
   const others = keys === '' ? [] : keys.split('\n').flatMap((key) => {
-    const summary = summaries.get(key);
-    return summary !== undefined && listed(summary) ? [summary] : [];
+    const summary = selectSheetSummary({ summaries, remote }, key);
+    return summary !== null && listed(summary) ? [{ key, summary }] : [];
   });
   if (others.length === 0) return null;
   return (
     <nav aria-label={SHEET_WORDS.moved.others} data-sheet-others="" className="flex min-w-0 shrink-0 flex-col gap-0.5 border-b border-border px-3 py-2">
-      {others.map((summary) => (
+      {others.map(({ key, summary }) => (
         <button
-          key={summary.session}
+          key={key}
           type="button"
-          data-sheet-other={summary.session}
-          onClick={() => onShow(summary.session)}
+          data-sheet-other={key}
+          onClick={() => onShow(key)}
           className="flex min-w-0 items-baseline gap-2 rounded-sm px-1.5 py-0.5 text-left text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2"
         >
           <span className="shrink-0 text-fg">{SHEET_WORDS.overview.untitled(summary.session)}</span>

@@ -9,7 +9,7 @@
 //
 // The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, §T5, §T7, N28):
 // the session asked may be a record's keeper or a former keeper, which the door resolves; exit 5 (the record fell back:
-// nothing appended) is a refusal with the door's own sentence, which names where the conversation went; and a put the
+// nothing appended) is a refusal that names where the conversation went (`successor`, from the door's printed object); and a put the
 // endpoint judged names the keeper and generation it was judged for, which the door appends under only while they are
 // the record's (exit 6, `moved`, with the record's pair, nothing appended).
 import { execFile } from 'node:child_process';
@@ -92,10 +92,10 @@ export async function putLines(cli: SminosCli, session: string, lines: readonly 
       return { ok: false, why: 'refused', message: firstLine(run.stderr) || 'The sminos command refused the lines; nothing was appended.' };
     case 3:
       return { ok: false, why: 'no-sheet', message: 'This session has no question sheet on this Mac.' };
-    case 5: // C8: the record fell back; the door's sentence names the session the conversation moved on to, which a remote
-      // put (one that names a keeper) is not told in it (M4's fix round: a successor is named only to a caller who views
-      // its sheet, and this sentence is the record's alone): it hears the disposition
-      return { ok: false, why: 'refused', message: (judged === undefined ? firstLine(run.stderr) : '') || FELL_BACK };
+    case 5: // C8: the record fell back. The session the conversation moved on to is taken from the door's printed object
+      // (`successor`), never from its standard error, so each caller is told it as it may see it: the endpoint names it
+      // only to a caller who views that session's sheet. The door checks a stale judged pair (exit 6) before this exit.
+      return fellBackOf(run.stdout, session);
     case 6: // C8: only a put that named a keeper is answered so
       return judged === undefined ? FAILED : movedOf(run.stdout, session);
     case 75:
@@ -103,6 +103,21 @@ export async function putLines(cli: SminosCli, session: string, lines: readonly 
     default:
       return FAILED;
   }
+}
+
+// Exit 5's standard output: `{ session, fallback: { successor, why } }`. The successor is taken only when the output
+// names the session asked and a successor in a session's form; otherwise the refusal names nobody.
+function fellBackOf(stdout: string, session: string): SheetPutResult {
+  const refusal: SheetPutResult = { ok: false, why: 'refused', message: FELL_BACK };
+  let printed: unknown;
+  try {
+    printed = JSON.parse(stdout);
+  } catch {
+    return refusal;
+  }
+  const { session: named, fallback } = (printed ?? {}) as { session?: unknown; fallback?: { successor?: unknown } };
+  const successor = fallback?.successor;
+  return named === session && typeof successor === 'string' && isSheetSession(successor) ? { ...refusal, successor } : refusal;
 }
 
 const FAILED: SheetPutResult = { ok: false, why: 'failed', message: 'The sminos command could not append the lines; send again.' };
