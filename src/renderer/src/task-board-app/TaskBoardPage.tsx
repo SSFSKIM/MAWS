@@ -8,20 +8,21 @@
 import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useLayout } from '../stores/layout';
-import { cardOf, chosenOf, taskBoard, useTaskBoard, wakesMawsOf } from '../stores/task-board';
+import { cardOf, chosenOf, takesReopenOf, taskBoard, useTaskBoard, wakesMawsOf } from '../stores/task-board';
 import { TaskBoard, type TaskBoardHost } from '../task-board';
 import { TASKS } from './copy';
 import { windowTaskBoardHost } from './host';
 
 // The window's host, answering what the board draws from the store with what the page read and subscribed to: whether
-// the chosen card's read is current, and whether MAWS wakes its sessions. A new host when either moves, so the board
-// draws again for it.
-function withRead(base: TaskBoardHost, task: string | null, current: boolean, wakes: boolean): TaskBoardHost {
+// the chosen card's read is current, whether MAWS wakes its sessions, and whether the door takes a reopen. A new host
+// when any of them moves, so the board draws again for it.
+function withRead(base: TaskBoardHost, task: string | null, current: boolean, wakes: boolean, takesReopen: boolean): TaskBoardHost {
   return {
     newKey: () => base.newKey(),
     act: (line) => base.act(line),
     current: (id) => (id === task ? current : base.current(id)),
     wakesMawsSessions: wakes,
+    takesReopen,
     openLink: (url) => base.openLink(url),
   };
 }
@@ -40,7 +41,9 @@ export function TaskBoardPage({ task }: { task: string | null }) {
   // to both and hands the board a host that gives them, so the board draws again when either moves.
   const chosenCurrent = useTaskBoard((s) => task !== null && (cardOf(s, task)?.current ?? false));
   const wakes = useTaskBoard(wakesMawsOf);
-  const host = useMemo(() => withRead(windowTaskBoardHost(), task, chosenCurrent, wakes), [task, chosenCurrent, wakes]);
+  const takesReopen = useTaskBoard(takesReopenOf);
+  const view = useTaskBoard((s) => s.view);
+  const host = useMemo(() => withRead(windowTaskBoardHost(), task, chosenCurrent, wakes, takesReopen), [task, chosenCurrent, wakes, takesReopen]);
   useEffect(() => taskBoard.show({ task }), [task]);
   useEffect(() => () => taskBoard.show(null), []);
 
@@ -60,7 +63,7 @@ export function TaskBoardPage({ task }: { task: string | null }) {
       card={(id) => (id === task ? chosenCard : chosenOf(useTaskBoard.getState(), id))}
       chosen={task}
       onChoose={(chosen) => useLayout.getState().openDestination({ kind: 'taskBoard', task: chosen })}
-      view={state.view}
+      view={view}
       onView={taskBoard.setView}
       host={host}
       memory={memory}
