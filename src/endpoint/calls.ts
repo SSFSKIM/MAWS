@@ -106,6 +106,7 @@ import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artifacts';
 import { holdsToSchema, type SessionRanks } from './authorize';
+import { marksFor } from './board-mark';
 import type { ChannelCursors } from './channel-cursors';
 import { PlacementBook, publish, readViewable, viewable, type EntrySession } from './channel-view';
 import { writeBytes } from './bytes';
@@ -795,8 +796,9 @@ export class Calls {
     if (!response.ok) return done(unavailable(response.error.code));
     const output = response.value ?? null;
     // the question sheet's C6.1 (N23): a sheet item is placed on its own engine session, so `attention.list`'s app
-    // sessions are read only for its other items, and a sheet the caller cannot view costs no read and fails none
-    const placing = m.name === 'attention.list' && Array.isArray(output) ? output.filter((item) => sheetSessionOf(item) === null) : output;
+    // sessions are read only for its other items, and a sheet the caller cannot view costs no read and fails none; nor
+    // does a blocking task's mark the caller is not sent (MAWS #994: board-mark.ts)
+    const placing = m.name === 'attention.list' && Array.isArray(output) ? marksFor(output, ranks.ownsMachine()).filter((item) => sheetSessionOf(item) === null) : output;
     const sessions = [...new Set(filter.sessions(placing, asked))];
     let placed: Map<string, Placement>;
     try {
@@ -815,9 +817,10 @@ export class Calls {
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
       const kept = (id: string | null) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade));
       // a sheet item goes where the check admits it on its own engine session in this step (one the check cannot judge,
-      // the bindings unreadable, is withheld: N23), any other item by its app session's placements; the sessions by the
-      // earliest item of each kept, ties by their ids, each one's items in the machine's order (`bySession`)
-      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(output.filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admits(sheetStep(sheetSessionOf(item)!, 'view'))))) : [] };
+      // the bindings unreadable, is withheld: N23), any other item by its app session's placements, a blocking task's
+      // mark only to one of the machine's owners (MAWS #994); the sessions by the earliest item of each kept, ties by
+      // their ids, each one's items in the machine's order (`bySession`)
+      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admits(sheetStep(sheetSessionOf(item)!, 'view'))))) : [] };
       return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked) };
     };
   }
