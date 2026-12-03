@@ -68,7 +68,7 @@ describe('the store’s link', () => {
       expect(m.welcome.capabilities).not.toContain('store');
       const from = m.rl1.frames.length;
       m.rl1.send([{ t: 'store-ready' } as never]);
-      expect(await m.rl1.next((f) => f.t === 'refusal', 'the refusal', from)).toMatchObject({ frame: 'store-ready', status: 400, error: 'bad-shape' });
+      expect(await m.rl1.next((f) => (f.t as string) === 'refusal', 'the refusal', from)).toMatchObject({ frame: 'store-ready', status: 400, error: 'bad-shape' });
       expect(m.asks).toHaveLength(0);
     } finally {
       await hub.registryLacks(null);

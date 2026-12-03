@@ -23,8 +23,12 @@ import {
   type Hex64,
   type StoreList,
   type StoreListAnswer,
+  type StoreRecord,
   type StoreRecordsAnswer,
   type StoreRecordsCall,
+  type StoreRecordTaken,
+  type StoreStream,
+  type StoreStreamWant,
 } from 'org-protocol';
 import { DAY_MS, SILENCE_MS } from './store-times';
 
@@ -63,8 +67,16 @@ CREATE TABLE IF NOT EXISTS files (sha256 TEXT PRIMARY KEY, state TEXT NOT NULL, 
 `;
 
 /** The held copy of a record (shown or erased), and the arriving one. */
+const HELD = 0;
+const ARRIVING = 1;
 
+type Row = { kind: string; id: string; slot: number; erased: number; digest: string; whose: string; project: string | null; writer: string | null; seq: number | null };
+type ListRow = { kind: string; link: number; list: number; digest: string; form: string; status: string; listed: number };
+type StreamRow = { project: string; writer: string; whose: string; low: number; high: number; count: number; digest: string };
+type FileState = 'arriving' | 'held' | 'leaving';
 
+const ROW = 'kind, id, slot, erased, digest, whose, project, writer, seq';
+const streamKey = (s: { project: string | null; writer: string | null }) => `${s.project}\n${s.writer}`;
 
 /** What a seam reads of the copy (the suites' Store). */
 export type CopyView = {
@@ -82,62 +94,379 @@ export class StoreCopy {
     this.migrate();
   }
 
+  /** The tables, made where they are missing: at construction, and again once a purge has emptied the object. */
   migrate(): void {
     this.storage.sql.exec(SCHEMA);
   }
 
+  private get sql() {
+    return this.storage.sql;
+  }
+
+  private get kv() {
+    return this.storage.kv;
+  }
+
+  // ---- The machine's clock -------------------------------------------------------------------------------------
+
+  /** A store call under the machine's credential: its silence starts again from `now`. */
   hear(now: number): void {
-    this.storage.kv.put('heard', now);
+    this.kv.put('heard', now);
   }
 
+  /** Whether the copy holds a list of any kind (`store-ask`'s `lists` is its negation). */
   holdsList(): boolean {
-    return false;
+    return this.sql.exec('SELECT 1 FROM lists LIMIT 1').toArray().length > 0;
   }
 
+  /**
+   * Applies what the clock has made due by `now`, in the order of the due times: every copy past its `lapses` is erased,
+   * and a machine silent `SILENCE_MS` loses its copy, its lists and its files (marked leaving, for the alarm to delete),
+   * `max-link` kept. Every entry of the object runs this first, a member's read and a machine's call alike, so a late
+   * alarm serves nothing that has lapsed.
+   */
   due(now: number): void {
-    void now;
+    const lapsed = this.sql
+      .exec<Row & { lapses: number }>(`SELECT ${ROW}, lapses FROM records WHERE erased = 0 AND lapses IS NOT NULL AND lapses <= ? ORDER BY lapses, slot`, now)
+      .toArray();
+    for (const row of lapsed) {
+      // An earlier erasure in this step may have taken the row already (an arriving copy's takes the held one).
+      if (this.copy(row.kind, row.id, row.slot)?.erased !== 0) continue;
+      this.erase(row, row.lapses);
+    }
+    const heard = this.kv.get<number>('heard');
+    if (heard !== undefined && heard + SILENCE_MS <= now && this.holdsAnything()) this.dropCopy(heard + SILENCE_MS);
   }
 
+  private holdsAnything(): boolean {
+    return this.sql.exec("SELECT 1 FROM lists UNION ALL SELECT 1 FROM records UNION ALL SELECT 1 FROM files WHERE state != 'leaving' LIMIT 1").toArray().length > 0;
+  }
+
+  /** The silent machine's copy goes: its lists, records and names now, its files marked leaving. */
+  private dropCopy(at: number): void {
+    this.storage.transactionSync(() => {
+      for (const table of ['lists', 'entries', 'streams', 'records', 'names']) this.sql.exec(`DELETE FROM ${table}`);
+      this.sql.exec("UPDATE files SET state = 'leaving'");
+      this.kv.put('silent', at);
+    });
+  }
+
+  // ---- Lists ---------------------------------------------------------------------------------------------------
+
+  /**
+   * A list, once the relay's half of the fence has passed it (the object asks the relay before this step). Refused
+   * `stale-link` below the highest link a list was installed on (the fence's second half), `stale-list` below the held
+   * list's number on its link, `list-reused` for the held number with other text; the held number with the same text
+   * is answered again from what the copy lacks now, nothing installed. Any other list is installed: see `install`.
+   */
   takeList(list: StoreList, now: number): Answer<StoreListAnswer> {
-    void [list, now, canonicalize, sha256Hex, streamDigest, DAY_MS, SILENCE_MS];
-    return refused('stale-link', 'not built');
+    if (list.link < (this.kv.get<number>('max-link') ?? 0)) return refused('stale-link', 'a list was taken on a newer link');
+    const held = this.listRow(list.kind);
+    const digest = sha256Hex(canonicalize(list));
+    if (held && held.link === list.link) {
+      if (list.list < held.list) return refused('stale-list', `the list taken last for ${list.kind} on this link is ${held.list}`);
+      if (list.list === held.list) return digest === held.digest ? ok(this.answer(list, null)) : refused('list-reused', `list ${held.list} was taken with other content`);
+    }
+    return ok(this.storage.transactionSync(() => this.install(list, digest, now)));
   }
 
+  private listRow(kind: string): ListRow | undefined {
+    return this.sql.exec<ListRow>('SELECT kind, link, list, digest, form, status, listed FROM lists WHERE kind = ?', kind).toArray()[0];
+  }
+
+  /**
+   * Installs `list` as its kind's: every copy the list does not name goes, and so does a copy that disagrees with its
+   * entry (a shown one of another `whose`, an erased or arriving one of another digest, any arriving copy of a stream
+   * kind). The list's entries are written where they differ from the ones held, so a list that changes nothing writes
+   * the list's own row alone.
+   */
+  private install(list: StoreList, digest: string, now: number): StoreListAnswer {
+    const { kind } = list;
+    if (list.form === 'whole') {
+      const entries = new Map(list.entries.map((e) => [e.id, e]));
+      const before = new Map(this.sql.exec<{ id: string; digest: string; whose: string }>('SELECT id, digest, whose FROM entries WHERE kind = ?', kind).toArray().map((e) => [e.id, e]));
+      for (const [id, e] of entries) {
+        const b = before.get(id);
+        if (!b || b.digest !== e.digest || b.whose !== e.whose) this.sql.exec('INSERT OR REPLACE INTO entries (kind, id, digest, whose) VALUES (?, ?, ?, ?)', kind, id, e.digest, e.whose);
+      }
+      for (const id of before.keys()) if (!entries.has(id)) this.sql.exec('DELETE FROM entries WHERE kind = ? AND id = ?', kind, id);
+      this.sql.exec('DELETE FROM streams WHERE kind = ?', kind);
+      for (const row of this.rows(kind)) {
+        const e = entries.get(row.id);
+        const drop =
+          !e ||
+          row.seq !== null ||
+          (row.slot === HELD && (row.erased === 1 ? row.digest !== e.digest : row.whose !== e.whose)) ||
+          (row.slot === ARRIVING && row.digest !== e.digest);
+        if (drop) this.removeCopy(row.kind, row.id, row.slot, now);
+      }
+    } else {
+      const streams = new Map(list.streams.map((s) => [streamKey(s), s]));
+      const before = new Map(this.streamRows(kind).map((s) => [streamKey(s), s]));
+      for (const [key, s] of streams) {
+        const b = before.get(key);
+        if (!b || b.whose !== s.whose || b.low !== s.from || b.high !== s.to || b.count !== s.count || b.digest !== s.digest) {
+          this.sql.exec(
+            'INSERT OR REPLACE INTO streams (kind, project, writer, whose, low, high, count, digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            kind, s.project, s.writer, s.whose, s.from, s.to, s.count, s.digest,
+          );
+        }
+      }
+      for (const [key, b] of before) if (!streams.has(key)) this.sql.exec('DELETE FROM streams WHERE kind = ? AND project = ? AND writer = ?', kind, b.project, b.writer);
+      this.sql.exec('DELETE FROM entries WHERE kind = ?', kind);
+      // An arriving copy belongs to the list it was taken under: a stream listed again without its number never shows it.
+      for (const row of this.rows(kind)) {
+        const s = row.seq === null ? undefined : streams.get(streamKey(row));
+        if (row.slot === ARRIVING || !s || row.seq! < s.from || row.seq! > s.to) this.removeCopy(row.kind, row.id, row.slot, now);
+      }
+    }
+    this.sql.exec(
+      'INSERT OR REPLACE INTO lists (kind, link, list, digest, form, status, listed) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      kind, list.link, list.list, digest, list.form, JSON.stringify(list.status), now,
+    );
+    if (list.link > (this.kv.get<number>('max-link') ?? 0)) this.kv.put('max-link', list.link);
+    if (this.kv.get('silent') !== undefined) this.kv.delete('silent');
+    return this.answer(list, now);
+  }
+
+  /**
+   * What the copy wants for `list`. A whole list wants every entry the copy does not hold whole or erased under the
+   * entry's digest. A stream list wants, for each stream, nothing when the digest of the numbers held (whole or erased)
+   * is the entry's; all of it (`after: null`) when its copies are of another `whose`, or when as many numbers are held as
+   * the entry counts and the digests differ, the stream's copy dropped first when `now` is given (an install, at that
+   * time); else what lies above the highest number held.
+   */
+  private answer(list: StoreList, now: number | null): StoreListAnswer {
+    const head = { v: 1 as const, link: list.link, list: list.list, kind: list.kind };
+    const held = this.sql.exec<Row>(`SELECT ${ROW} FROM records WHERE kind = ? AND slot = ?`, list.kind, HELD).toArray();
+    if (list.form === 'whole') {
+      const digests = new Map(held.map((r) => [r.id, r.digest]));
+      return { ...head, form: 'whole', want: list.entries.filter((e) => digests.get(e.id) !== e.digest).map((e) => e.id) };
+    }
+    const byStream = new Map<string, Row[]>();
+    for (const row of held) if (row.seq !== null) byStream.set(streamKey(row), [...(byStream.get(streamKey(row)) ?? []), row]);
+    const want: StoreStreamWant[] = [];
+    for (const s of list.streams) {
+      const w = this.streamWant(list.kind, s, byStream.get(streamKey(s)) ?? [], now);
+      if (w) want.push(w);
+    }
+    return { ...head, form: 'streams', want };
+  }
+
+  private streamWant(kind: string, s: StoreStream, copies: Row[], now: number | null): StoreStreamWant | null {
+    const all = { project: s.project, writer: s.writer, after: null, held: 0 };
+    const drop = () => {
+      if (now !== null) for (const c of copies) this.removeCopy(kind, c.id, c.slot, now);
+      return all;
+    };
+    if (copies.some((c) => c.whose !== s.whose)) return drop();
+    const seqs = copies.map((c) => c.seq!);
+    if (streamDigest(seqs) === s.digest) return null;
+    if (seqs.length >= s.count) return drop();
+    if (seqs.length === 0) return all;
+    return { project: s.project, writer: s.writer, after: Math.max(...seqs), held: seqs.length };
+  }
+
+  private streamRows(kind: string): StreamRow[] {
+    return this.sql.exec<StreamRow>('SELECT project, writer, whose, low, high, count, digest FROM streams WHERE kind = ?', kind).toArray();
+  }
+
+  // ---- Records -------------------------------------------------------------------------------------------------
+
+  /** A records call: refused `stale-list` unless it names its kind's held list; then each record by itself. */
   takeRecords(call: StoreRecordsCall, now: number): Answer<StoreRecordsAnswer> {
-    void [call, now, recordDigest, recordFits, whoseDigest, STORE_FILE_MAX_BYTES];
-    return refused('stale-list', 'not built');
+    const held = this.listRow(call.kind);
+    if (!held || held.link !== call.link || held.list !== call.list) return refused('stale-list', `the records name a list that is not the latest taken for ${call.kind}`);
+    const records = this.storage.transactionSync(() => call.records.map((record) => this.takeRecord(held.form, call.kind, record, now)));
+    return ok({ v: 1, link: call.link, list: call.list, kind: call.kind, records });
   }
 
+  /**
+   * One record: `too-large` over `STORE_RECORD_MAX_BYTES`; `not-listed` where the list does not name it; `other-digest`
+   * where it is not the record the list named. A record the copy holds already under its digest (or, in a stream, at its
+   * number) changes nothing. One already past its `lapses` is taken as erased. Any other becomes the arriving copy, with
+   * the files the copy lacks as `lacks`, and is shown at once when it lacks none.
+   */
+  private takeRecord(form: string, kind: string, record: StoreRecord, now: number): StoreRecordTaken {
+    const { envelope, body } = record;
+    const id = envelope.id;
+    if (!recordFits(record)) return { id, taken: false, why: 'too-large' };
+    if (envelope.kind !== kind) return { id, taken: false, why: 'not-listed' };
+    const digest = recordDigest(envelope, body);
+    const whose = whoseDigest(envelope.whose);
+    let held: Row | undefined;
+    const at = envelope.stream;
+    if (form === 'whole') {
+      if (at !== undefined) return { id, taken: false, why: 'not-listed' };
+      const e = this.sql.exec<{ digest: string; whose: string }>('SELECT digest, whose FROM entries WHERE kind = ? AND id = ?', kind, id).toArray()[0];
+      if (!e) return { id, taken: false, why: 'not-listed' };
+      if (digest !== e.digest || whose !== e.whose) return { id, taken: false, why: 'other-digest' };
+      held = this.copy(kind, id, HELD);
+    } else {
+      if (at === undefined) return { id, taken: false, why: 'not-listed' };
+      const s = this.sql.exec<StreamRow>('SELECT project, writer, whose, low, high, count, digest FROM streams WHERE kind = ? AND project = ? AND writer = ?', kind, at.project, at.writer).toArray()[0];
+      if (!s || at.seq < s.low || at.seq > s.high) return { id, taken: false, why: 'not-listed' };
+      if (whose !== s.whose) return { id, taken: false, why: 'other-digest' };
+      // A stream's record is kept once by its number.
+      const numbered = this.sql.exec<Row>(`SELECT ${ROW} FROM records WHERE kind = ? AND project = ? AND writer = ? AND seq = ? AND slot = ?`, kind, at.project, at.writer, at.seq, HELD).toArray()[0];
+      if (numbered) return { id, taken: true, digest: numbered.digest, lacks: [] };
+      for (const other of this.sql.exec<{ id: string }>('SELECT id FROM records WHERE kind = ? AND project = ? AND writer = ? AND seq = ? AND slot = ? AND id != ?', kind, at.project, at.writer, at.seq, ARRIVING, id).toArray()) {
+        this.removeCopy(kind, other.id, ARRIVING, now);
+      }
+    }
+    if (held && held.digest === digest) return { id, taken: true, digest, lacks: [] };
+    this.removeCopy(kind, id, ARRIVING, now);
+    const lapses = envelope.lapses === null ? null : Date.parse(envelope.lapses);
+    const where = { project: at?.project ?? null, writer: at?.writer ?? null, seq: at?.seq ?? null };
+    if (lapses !== null && lapses <= now) {
+      this.removeCopy(kind, id, HELD, now);
+      this.insertErased({ kind, id, slot: HELD, erased: 1, digest, whose, ...where });
+      return { id, taken: true, digest, lacks: [] };
+    }
+    this.sql.exec(
+      'INSERT INTO records (kind, id, slot, erased, digest, whose, project, writer, seq, lapses, envelope, body) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)',
+      kind, id, ARRIVING, digest, whose, where.project, where.writer, where.seq, lapses, JSON.stringify(envelope), JSON.stringify(body),
+    );
+    for (const file of envelope.bytes) {
+      this.sql.exec('INSERT OR REPLACE INTO names (sha256, kind, id, slot, size) VALUES (?, ?, ?, ?, ?)', file.sha256, kind, id, ARRIVING, file.size);
+      this.sql.exec('UPDATE files SET unnamed = NULL WHERE sha256 = ?', file.sha256);
+    }
+    const lacks = envelope.bytes.map((b) => b.sha256).filter((sha) => this.fileState(sha) !== 'held');
+    if (lacks.length === 0) this.promote(kind, id, now);
+    return { id, taken: true, digest, lacks };
+  }
+
+  private rows(kind: string): Row[] {
+    return this.sql.exec<Row>(`SELECT ${ROW} FROM records WHERE kind = ?`, kind).toArray();
+  }
+
+  private copy(kind: string, id: string, slot: number): Row | undefined {
+    return this.sql.exec<Row>(`SELECT ${ROW} FROM records WHERE kind = ? AND id = ? AND slot = ?`, kind, id, slot).toArray()[0];
+  }
+
+  private insertErased(row: Row): void {
+    this.sql.exec(
+      'INSERT INTO records (kind, id, slot, erased, digest, whose, project, writer, seq, lapses, envelope, body) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, NULL, NULL, NULL)',
+      row.kind, row.id, HELD, row.digest, row.whose, row.project, row.writer, row.seq,
+    );
+  }
+
+  /** A copy past its `lapses` is erased: the held copy becomes its id, digest and number (an arriving one's digest, when
+   * it is the arriving copy that lapsed), its text and files gone. */
+  private erase(row: Row, at: number): void {
+    this.removeCopy(row.kind, row.id, HELD, at);
+    if (row.slot === ARRIVING) this.removeCopy(row.kind, row.id, ARRIVING, at);
+    this.insertErased(row);
+  }
+
+  /** The arriving copy, now whole, becomes the shown one, replacing the held copy before it. */
+  private promote(kind: string, id: string, now: number): void {
+    this.removeCopy(kind, id, HELD, now);
+    this.sql.exec('UPDATE records SET slot = ? WHERE kind = ? AND id = ? AND slot = ?', HELD, kind, id, ARRIVING);
+    this.sql.exec('UPDATE names SET slot = ? WHERE kind = ? AND id = ? AND slot = ?', HELD, kind, id, ARRIVING);
+  }
+
+  /** Removes a copy and its names; a file it was the last to name is unnamed from `at`. */
+  private removeCopy(kind: string, id: string, slot: number, at: number): void {
+    const shas = this.sql.exec<{ sha256: string }>('SELECT sha256 FROM names WHERE kind = ? AND id = ? AND slot = ?', kind, id, slot).toArray().map((r) => r.sha256);
+    this.sql.exec('DELETE FROM names WHERE kind = ? AND id = ? AND slot = ?', kind, id, slot);
+    this.sql.exec('DELETE FROM records WHERE kind = ? AND id = ? AND slot = ?', kind, id, slot);
+    for (const sha of shas) {
+      this.sql.exec('UPDATE files SET unnamed = ? WHERE sha256 = ? AND unnamed IS NULL AND NOT EXISTS (SELECT 1 FROM names WHERE sha256 = ?)', at, sha, sha);
+    }
+  }
+
+  // ---- Files ---------------------------------------------------------------------------------------------------
+
+  private fileState(sha: string): FileState | undefined {
+    return this.sql.exec<{ state: FileState }>('SELECT state FROM files WHERE sha256 = ?', sha).toArray()[0]?.state;
+  }
+
+  /**
+   * An upload's leave, judged before the bucket is touched: `not-wanted` unless a shown or arriving copy names the file,
+   * `too-large` over `STORE_FILE_MAX_BYTES`, `bad-shape` unless `length` (the request's `Content-Length`) is the size a
+   * copy gives it. The file's row is written as arriving before the answer (a held one stays held). A leaving row is
+   * the object's to settle before this step.
+   */
   admit(sha: Hex64, length: number | null): Answer<true> {
-    void [sha, length, ok];
-    return refused('not-wanted', 'not built');
+    const sizes = this.sql.exec<{ size: number }>('SELECT size FROM names WHERE sha256 = ?', sha).toArray().map((r) => r.size);
+    if (sizes.length === 0 || this.fileState(sha) === 'leaving') return refused('not-wanted', 'no record the hub holds for this machine names the file');
+    if (length !== null && length > STORE_FILE_MAX_BYTES) return refused('too-large', `a file is at most ${STORE_FILE_MAX_BYTES} bytes`);
+    if (length === null || !sizes.includes(length)) return refused('bad-shape', 'Content-Length is required, and is the size the record gives the file');
+    this.sql.exec("INSERT INTO files (sha256, state, size, unnamed) VALUES (?, 'arriving', NULL, NULL) ON CONFLICT (sha256) DO NOTHING", sha);
+    return ok(true);
   }
 
+  /**
+   * The bucket holds the file's bytes, as the Worker wrote them: its row is held, and every arriving copy that now lacks
+   * nothing is shown. False where the row is leaving (the bytes are being deleted) or gone (only a purge or the
+   * collector removes a row, and nothing tracks the bytes after either): the Worker then deletes what it wrote.
+   */
   held(sha: Hex64, size: number, now: number): boolean {
-    void [sha, size, now];
-    return false;
+    const state = this.fileState(sha);
+    if (state === undefined || state === 'leaving') return false;
+    this.storage.transactionSync(() => {
+      this.sql.exec("UPDATE files SET state = 'held', size = ? WHERE sha256 = ?", size, sha);
+      const waiting = this.sql.exec<{ kind: string; id: string }>('SELECT DISTINCT kind, id FROM names WHERE sha256 = ? AND slot = ?', sha, ARRIVING).toArray();
+      for (const { kind, id } of waiting) {
+        const lacking = this.sql
+          .exec("SELECT 1 FROM names n LEFT JOIN files f ON f.sha256 = n.sha256 WHERE n.kind = ? AND n.id = ? AND n.slot = ? AND (f.state IS NULL OR f.state != 'held') LIMIT 1", kind, id, ARRIVING)
+          .toArray().length > 0;
+        if (!lacking) this.promote(kind, id, now);
+      }
+    });
+    return true;
   }
 
+  /** Of `shas` (every file when not given), those whose rows are leaving. */
   leaving(shas?: readonly string[]): string[] {
-    void shas;
-    return [];
+    if (shas === undefined) return this.sql.exec<{ sha256: string }>("SELECT sha256 FROM files WHERE state = 'leaving'").toArray().map((r) => r.sha256);
+    return [...new Set(shas)].filter((sha) => this.fileState(sha) === 'leaving');
   }
 
+  /** The bytes of `shas` are deleted from the bucket: their rows go, where they are still leaving. */
   left(shas: readonly string[]): void {
-    void shas;
+    for (const sha of shas) this.sql.exec("DELETE FROM files WHERE sha256 = ? AND state = 'leaving'", sha);
   }
 
+  /** Marks leaving every file no copy has named for a day, and answers every file leaving. */
   collect(now: number): string[] {
-    void now;
-    return [];
+    this.sql.exec("UPDATE files SET state = 'leaving' WHERE state != 'leaving' AND unnamed IS NOT NULL AND unnamed <= ?", now - DAY_MS);
+    return this.leaving();
   }
 
+  /**
+   * The soonest time something falls due, in the object's clock: a copy's `lapses`, the machine's silence while it holds
+   * anything, a file's day, and now for a file leaving where a bucket is bound to delete it from; null for none.
+   */
   nextDue(now: number, canDelete: boolean): number | null {
-    void [now, canDelete];
-    return null;
+    const due: number[] = [];
+    const lapses = this.sql.exec<{ at: number | null }>('SELECT MIN(lapses) AS at FROM records WHERE erased = 0').one().at;
+    if (lapses !== null) due.push(lapses);
+    const heard = this.kv.get<number>('heard');
+    if (heard !== undefined && this.holdsAnything()) due.push(heard + SILENCE_MS);
+    const unnamed = this.sql.exec<{ at: number | null }>("SELECT MIN(unnamed) AS at FROM files WHERE state != 'leaving'").one().at;
+    if (unnamed !== null) due.push(unnamed + DAY_MS);
+    if (canDelete && this.leaving().length > 0) due.push(now);
+    return due.length === 0 ? null : Math.min(...due);
   }
 
+  // ---- Reads ---------------------------------------------------------------------------------------------------
+
+  /** What the copy holds and shows, for a seam. */
   view(): CopyView {
-    return { lists: [], records: [], files: [], maxLink: null, heard: null, silent: null, rows: 0 };
+    const count = (table: string) => this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`).one().n;
+    return {
+      lists: this.sql.exec<CopyView['lists'][number]>('SELECT kind, link, list, form, listed FROM lists ORDER BY kind').toArray(),
+      records: this.sql
+        .exec<Row>(`SELECT ${ROW} FROM records ORDER BY kind, id, slot`)
+        .toArray()
+        .map((r) => ({ kind: r.kind, id: r.id, state: r.slot === ARRIVING ? 'arriving' : r.erased === 1 ? 'erased' : 'shown', digest: r.digest, seq: r.seq })),
+      files: this.sql.exec<CopyView['files'][number]>('SELECT sha256, state, size, unnamed FROM files ORDER BY sha256').toArray(),
+      maxLink: this.kv.get<number>('max-link') ?? null,
+      heard: this.kv.get<number>('heard') ?? null,
+      silent: this.kv.get<number>('silent') ?? null,
+      rows: ['lists', 'entries', 'streams', 'records', 'names', 'files'].reduce((sum, table) => sum + count(table), 0),
+    };
   }
 }

@@ -180,7 +180,7 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
   const picked = workerOptions as Pick<V4WorkerOptions, 'durableObjects' | 'compatibilityDate' | 'compatibilityFlags' | 'bindings' | 'assets' | 'r2Buckets'>;
   let port = 0;
   let store = options.store;
-  const storeVars = () => (store ? { STORE_ON: 'on', STORE_SITES: store.sites.join(',') } : {});
+  const storeVars = (): Record<string, string> => (store ? { STORE_ON: 'on', STORE_SITES: store.sites.join(',') } : {});
   const start = async () => {
     const mf = new Miniflare(
       convertV4MiniflareOptions({
