@@ -181,3 +181,7 @@ export function isNotify(frame: unknown): frame is NotifyFrame {
     isCount(frame.pending, 0)
   );
 }
+
+// The hosted store's two nudges (docs/doperpowers/plans/2026-12-03-hosted-store-h0-contracts.md). Not built yet.
+export const isStoreReady = (_frame: unknown): boolean => false;
+export const isStoreAsk = (_frame: unknown): boolean => false;
