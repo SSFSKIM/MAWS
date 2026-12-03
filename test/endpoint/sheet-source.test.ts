@@ -431,6 +431,86 @@ describe('a moved conversation’s sheet (the question sheet’s C8, M4)', () =>
     expect(c.w.take(true)).toEqual([[T2, 'settled', 2]]); // the same count, and no second push of q1
     c.w.confirmAll();
     expect(kept(c.w, T1)).toMatchObject({ listing: T2, told: 2, sum: 2, ids: ['q0', 'q1'] });
+    // read again after the hub took both frames: nothing pushes
+    c.s.set(T1, waiting(['q0', 'q1'], 's4'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([]);
+    c.count.stop();
+  });
+
+  // the fix round's re-review, 5: the hold publishes nothing new under the storage session's listing
+  it('holds the storage session’s listing at what it was told while its keeper places nowhere, and pushes a question asked meanwhile once, under the keeper', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q1'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    // T2 keeps the record before sminos holds a record of it, and asks q2 meanwhile
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q1', 'q2'], 's2'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([]); // no push to T1's owners, and T1's number as it was
+    expect(kept(c.w, T1)).toMatchObject({ listing: T1, told: 1, sum: 1, ids: ['q1'] });
+    // T2 placed: the sheet moves, and q2 pushes once, under T2
+    c.laneA.add(T2);
+    c.recordChanged({ lane: 'A', session: T2 });
+    expect(c.w.take(true)).toEqual([
+      [T1, 'settled', 0],
+      [T2, 'waiting', 2],
+    ]);
+    c.w.confirmAll();
+    expect(kept(c.w, T1)).toMatchObject({ listing: T2, told: 2, sum: 2, ids: ['q1', 'q2'] });
+    c.s.set(T1, waiting(['q1', 'q2'], 's3'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([]);
+    c.count.stop();
+  });
+
+  // the fix round's re-review, 6: a withdrawn listing's push is counted only at the hub's confirmation
+  it('pushes again a question whose frame the hub never took when its listing was withdrawn and the connection ended, for a sheet that did not move', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q0'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    c.s.set(T1, waiting(['q0', 'q1'], 's2'));
+    c.changed(T1, SUMMARY);
+    expect(c.w.take(true)).toEqual([[T1, 'waiting', 2]]);
+    c.w.unlisted.add(T1);
+    c.w.notifier.withdrawn(T1, 'p1');
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 0]]);
+    expect(kept(c.w, T1)?.ids).toEqual(['q0']); // q1's frame never confirmed: not counted
+    c.w.notifier.ended(); // the connection ended with that frame untaken
+    c.w.unlisted.delete(T1);
+    c.w.notifier.listed(T1);
+    expect(c.w.take(true)).toEqual([[T1, 'waiting', 2]]); // the push retried
+    c.count.stop();
+  });
+
+  it('counts a withdrawn listing’s push once the hub confirms its frame, so the keeper’s listing does not push it again', () => {
+    const c = counted();
+    c.laneA.add(T1);
+    c.count.start();
+    c.s.load({ [T1]: waiting(['q0'], 's1') });
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 1]]);
+    c.w.confirmAll();
+    c.s.set(T1, waiting(['q0', 'q1'], 's2'));
+    c.changed(T1, SUMMARY);
+    expect(c.w.take(true)).toEqual([[T1, 'waiting', 2]]);
+    const pushed = c.w.frames;
+    c.w.unlisted.add(T1);
+    c.w.notifier.withdrawn(T1, 'p1');
+    expect(c.w.take(true)).toEqual([[T1, 'settled', 0]]);
+    c.w.confirm(pushed); // the hub took the push, after the listing was withdrawn
+    expect(kept(c.w, T1)?.ids).toEqual(['q0', 'q1']);
+    c.w.notifier.ended(); // and the connection ended: what was confirmed stays counted
+    c.laneA.add(T2);
+    c.keepers.set(T1, T2);
+    c.s.set(T1, waiting(['q0', 'q1'], 's3'));
+    c.changed(T1, { ...SUMMARY, keeper: T2 });
+    expect(c.w.take(true)).toEqual([[T2, 'settled', 2]]);
     c.count.stop();
   });
 });

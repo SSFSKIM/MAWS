@@ -45,6 +45,12 @@ type SheetHold = {
   gone: boolean;
   /** The frames sent for it on the current connection and not yet confirmed, oldest first. */
   flights: SheetFlight[];
+  /**
+   * The question sheet's C8 (M4; the fix round's finding 6, its re-review's 6): what frames in flight to a listing since
+   * withdrawn carried, kept until this connection's confirmation names their frame (then counted, as any frame's ids
+   * are) or the connection ends (then dropped: the push is retried as before). Meanwhile no listing reads them as fresh.
+   */
+  withdrawnFlights: Array<{ frame: number; ids: readonly string[] }>;
   kept: SheetKept | null;
 };
 
@@ -72,7 +78,7 @@ export class SheetTally {
     this.#given.clear();
     const kept = this.#store?.read()?.sheets ?? null;
     this.#baseline = kept === null;
-    for (const [session, entry] of Object.entries(kept ?? {})) this.#sheets.set(session, { observed: null, seen: null, gone: false, flights: [], kept: { ...entry, ids: [...entry.ids] } });
+    for (const [session, entry] of Object.entries(kept ?? {})) this.#sheets.set(session, { observed: null, seen: null, gone: false, flights: [], withdrawnFlights: [], kept: { ...entry, ids: [...entry.ids] } });
   }
 
   /**
@@ -111,7 +117,7 @@ export class SheetTally {
     const fresh: string[] = [];
     for (const hold of this.#sheets.values()) {
       if (hold.observed?.listing !== listing) continue;
-      for (const id of hold.observed.ids) if (!hold.kept?.ids.includes(id) && !hold.flights.some((flight) => flight.ids.includes(id))) fresh.push(id);
+      for (const id of hold.observed.ids) if (!hold.kept?.ids.includes(id) && !hold.flights.some((flight) => flight.ids.includes(id)) && !hold.withdrawnFlights.some((flight) => flight.ids.includes(id))) fresh.push(id);
     }
     return fresh;
   }
@@ -162,6 +168,7 @@ export class SheetTally {
     for (const hold of this.#sheets.values()) {
       for (const flight of hold.flights) again.add(flight.on);
       hold.flights = [];
+      hold.withdrawnFlights = [];
     }
     return again;
   }
@@ -270,6 +277,15 @@ export class SheetTally {
   confirmed(upTo: number): void {
     let moved = false;
     for (const [session, hold] of this.#sheets) {
+      // C8: a withdrawn listing's frame the hub took: its ids are counted now, its listing's part stays zero
+      const taken = hold.withdrawnFlights.filter((flight) => flight.frame <= upTo);
+      if (taken.length > 0) {
+        hold.withdrawnFlights = hold.withdrawnFlights.filter((flight) => flight.frame > upTo);
+        const live = hold.observed?.live ?? null;
+        const ids = union(hold.kept?.ids ?? [], taken.flatMap((flight) => flight.ids)).filter((id) => live === null || live.includes(id));
+        hold.kept = { ...(hold.kept ?? { listing: null, told: 0, sum: 0, stamp: null }), ids };
+        moved = true;
+      }
       while (hold.flights.length > 0 && hold.flights[0]!.frame <= upTo) {
         const flight = hold.flights.shift()!;
         moved = true;
@@ -294,18 +310,15 @@ export class SheetTally {
    * `listing` was withdrawn: what the sheets held of it is zero at the hub, and nothing of them is in flight there. Their
    * counted ids stay (listed again, it restates its number without a push); a stamp goes where the hub held a part, since
    * the hub holds that observation nowhere now. The question sheet's C8 (M4, the fix round's finding 6): the ids a frame
-   * in flight there carried were pushed, so they are counted with the frames dropped: a sheet that moves to another
-   * listing (a keeper change) does not push the same question there again.
+   * in flight there carried are kept apart (`withdrawnFlights`) until that frame's confirmation counts them or the
+   * connection's end drops them, so a sheet that moves to another listing meanwhile (a keeper change) does not push the
+   * same question there again, and a push the hub never took is retried as before.
    */
   withdrawn(listing: string): void {
     let moved = false;
     for (const hold of this.#sheets.values()) {
-      const pushed = hold.flights.filter((flight) => flight.on === listing).flatMap((flight) => flight.ids);
+      for (const flight of hold.flights) if (flight.on === listing && flight.ids.length > 0) hold.withdrawnFlights.push({ frame: flight.frame, ids: flight.ids });
       hold.flights = hold.flights.filter((flight) => flight.on !== listing);
-      if (pushed.some((id) => !(hold.kept?.ids.includes(id) ?? false))) {
-        hold.kept = { ...(hold.kept ?? { listing: null, told: 0, sum: 0, stamp: null }), ids: union(hold.kept?.ids ?? [], pushed) };
-        moved = true;
-      }
       if (hold.kept?.listing !== listing || (hold.kept.told === 0 && hold.kept.sum === 0)) continue;
       hold.kept = { ...hold.kept, told: 0, sum: 0, stamp: hold.kept.told > 0 ? null : hold.kept.stamp };
       moved = true;
@@ -338,7 +351,7 @@ export class SheetTally {
   #hold(session: string): SheetHold {
     let hold = this.#sheets.get(session);
     if (hold === undefined) {
-      hold = { observed: null, seen: null, gone: false, flights: [], kept: null };
+      hold = { observed: null, seen: null, gone: false, flights: [], withdrawnFlights: [], kept: null };
       this.#sheets.set(session, hold);
     }
     return hold;

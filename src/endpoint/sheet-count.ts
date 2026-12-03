@@ -36,8 +36,10 @@
 // is listed under the session that keeps it. A keeper change is a move between listings, which the tally tells by its
 // legs; nothing in it reads as fresh, so no push is sent for it. A keeper that places nowhere yet (sminos has not
 // restated it: an adoption heard before the keeper's record) is a placement still to come, not a listing gone: the sheet
-// stays told under the listing it holds until the keeper places, so the count does not depend on which of the two is
-// heard first (the fix round's finding 6). A sheet that holds no listing yet is placed nowhere as before.
+// is held at what its listing was last told, and nothing read of it meanwhile is given to the notifier, so the count
+// does not depend on which of the two is heard first and a question the keeper asks meanwhile is pushed once, to the
+// keeper's listing, when it places (the fix round's finding 6, and its re-review's 5). A sheet that holds no listing yet
+// is placed nowhere as before.
 import type { Notifier } from './notify';
 import { Deferral } from './sheet-handover';
 import type { RecordSource, SessionTarget } from './sources';
@@ -179,12 +181,13 @@ export class SheetCount {
     else this.#keepers.set(session, keeper);
     if (listing === null) this.#nowhere.add(session);
     else this.#nowhere.delete(session);
-    // C8: a sheet whose keeper places nowhere yet keeps its listing, its join and its held listing as they stand: what it
-    // holds is told there as before, and it moves once the keeper places
+    // C8: a sheet whose keeper places nowhere yet keeps its listing, its join and its held listing as they stand, and the
+    // notifier holds what that listing was last told of it: what was read now is the keeper's to tell, once it places
+    // (its stamp not taken meanwhile, so the watch keeps its difference)
     if (place.pending === true) {
       this.#pending.add(session);
       this.#placed.set(session, listing);
-      return this.#ctx.notifier.sheet(session, listing, waiting.ids, waiting.live, waiting.stamp);
+      return;
     }
     this.#pending.delete(session);
     // C6.3's walk (M4): a member is joined on its sheet's account only while the sheet holds a waiting question, the one
