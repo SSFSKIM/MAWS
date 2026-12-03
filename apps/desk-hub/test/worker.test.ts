@@ -91,7 +91,7 @@ describe('a browser on another site', () => {
   it("is served from the hub's own pages and from a typed address, and a native caller that sends neither header is unchanged", async () => {
     const assertion = await hub.human(ADMIN);
     for (const headers of [
-      { 'Sec-Fetch-Site': 'same-origin' },
+      { 'Sec-Fetch-Site': 'same-origin' } as Record<string, string>,
       { 'Sec-Fetch-Site': 'none' },
       { Origin: 'https://hub.test' },
       {},
