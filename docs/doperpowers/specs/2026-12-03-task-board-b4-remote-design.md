@@ -89,7 +89,7 @@ A capability, `rl2.tasks`, is listed by an endpoint that offers these and by a d
 
 - the tasks of one list (the open ones, or those closed within their 30 days), each as the reader gives it, in the board's own order, cut into pages by their encoded size with no task split;
 - a task that alone is too large for a page arrives as a stub, with its id, title, class, state, revision, times and target, and its card says it is too large to show on this device and offers no act, since nothing of it was read; the tasks after it still arrive;
-- each page names the cut it belongs to and how many pages that cut has, and a surface takes the pages as a board only when it holds every page of one cut, keeping what it had until then;
+- each page names the cut it belongs to, how many pages that cut has and the store's `seq` it was read at (which a `seen` names), and a surface takes the pages as a board only when it holds every page of one cut, keeping what it had until then;
 - a caller that names the cut it holds is answered that nothing changed, in a few bytes, so a surface can ask again on the reader's interval (the parent's X3: at most five seconds while a board shows) for what changes with no write: a session stopping, a thread ending.
 
 The cut is named by a digest of the view and not by the store's `seq`, which does not move when an asker's state does. The feed tells that the state changed; a surface then reads the view it shows.
@@ -268,6 +268,7 @@ B7 is being built while this is written. Its second landing changes the card, it
 ## Risks & Mitigations
 
 - **The class's first reach beyond a session.** A page the endpoint does not trust is given a machine's whole board. It is admitted only for an owner; it reads only what its member already sees at the machine; each act is one line under one assertion; and the rows it is admitted to are B4.1's, reviewed before the class touches them.
+- **What the phone reads, it reads with no gesture.** An assertion guards each act, not a read, as for the cards and the sheet today. So a hub that served other code to an owner's paired phone could read that owner's machines' open tasks and those closed within their 30 days, bodies, notes and comments with them, where today it could read what waits on their sessions. A task's body is an agent's guide and should hold no secret, and a note is the owner's own. Narrowing the phone to open tasks alone, with no Closed tab and no Reopen there, is the smaller reach, and the endpoint's holder may ask for it at B4.3.
 - **A count is what a non-owner sees.** With the recommended push, one number a machine reaches every member's app. It says that tasks wait and nothing else, as a session's count does today; B4.4's acceptance reads what the hub holds.
 - **B7 beside this unit.** Three children share files with B7's second landing. They wait for it rather than merge around it; the price is that the app's and the phone's boards cannot start before B7 has landed, where a board per machine could (section 6).
 - **A real phone is the owner's.** No gate can press Face ID or receive a push on a locked phone. The suites use a virtual authenticator; the gesture and the notification are the owner's sitting before B4.3 and B4.4 ship.
