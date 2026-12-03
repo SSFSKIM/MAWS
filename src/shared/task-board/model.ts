@@ -353,13 +353,13 @@ export type BoardStageRefusal = z.infer<typeof BoardStageRefusalSchema>;
 
 /**
  * B7's §32: what a step of a staging answers: a commit the file staged, a begin the upload's name, an append and a drop
- * nothing more; or why it was refused. The commit's member first, then the begin's: a branch is read openly, so the
- * barest would take any answer.
+ * nothing more; or why it was refused. The three answers are closed, so each takes only its own shape: a malformed `file`
+ * or `upload` is no bare `{ ok: true }`.
  */
 export const BoardStageSchema = z.union([
-  z.object({ ok: z.literal(true), file: BoardStagedSchema.shape.file }),
-  z.object({ ok: z.literal(true), upload: z.string() }),
-  z.object({ ok: z.literal(true) }),
+  z.strictObject({ ok: z.literal(true), file: z.strictObject(BoardStagedSchema.shape.file.shape) }),
+  z.strictObject({ ok: z.literal(true), upload: z.string() }),
+  z.strictObject({ ok: z.literal(true) }),
   BoardStageRefusalSchema,
 ]);
 export type BoardStage = z.infer<typeof BoardStageSchema>;

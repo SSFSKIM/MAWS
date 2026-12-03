@@ -6,9 +6,14 @@
 //
 // - Held copies (Y19): a file's bytes as the command printed them, its kind read from those bytes (never from a record or
 //   a name), pages answered from the copy. One run of the command a file while it is held; a copy idle `idleMs` (two
-//   minutes) is dropped, and the copies held are at most HELD_MAX_BYTES together, the least lately read dropped first.
-// - Uploads (Y20): bytes a surface hands piece by piece before they are staged. At most UPLOADS_MAX open; one idle
-//   `idleMs` (ten minutes) is dropped; one past VIDEO_MAX is refused and dropped.
+//   minutes) is dropped. The bound is kept while copies fill, not only once they are full: a fill sets aside the most a
+//   file may hold (VIDEO_MAX) before its file is opened, so the copies held and the room set aside are at most
+//   HELD_MAX_BYTES together, at most HELD_MAX_BYTES / VIDEO_MAX fills run at once, and a miss past them waits its turn.
+//   Room is made by dropping the least lately read copy first.
+// - Uploads (Y20): bytes a surface hands piece by piece before they are staged. An upload holds one of UPLOADS_MAX places
+//   from its begin until its file is closed, after its commit or its drop; one idle `idleMs` (ten minutes) is dropped;
+//   one past VIDEO_MAX is refused and dropped. A piece whose write failed marks its upload failed, and its commit then
+//   starts nothing.
 import { randomBytes } from 'node:crypto';
 import { mkdir, open, unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -41,23 +46,66 @@ export async function namelessFile(dir: string): Promise<FileHandle> {
 
 const closing = (handle: FileHandle): void => void handle.close().catch(() => {});
 
+/** Opens a file for a copy or an upload: namelessFile, or the tests' stand-in for one. */
+export type OpenCopy = (dir: string) => Promise<FileHandle>;
+
+/** `bytes` written whole at `at`: a write may take fewer bytes than it was handed, so it is asked again for the rest. */
+export async function writeAll(handle: Pick<FileHandle, 'write'>, bytes: Uint8Array, at: number): Promise<void> {
+  for (let done = 0; done < bytes.length; ) {
+    const { bytesWritten } = await handle.write(bytes, done, bytes.length - done, at + done);
+    if (bytesWritten <= 0) throw new Error('a write took no bytes');
+    done += bytesWritten;
+  }
+}
+
+// `into` filled from `at` as far as the file goes; answers how many bytes were read
+async function readFull(handle: Pick<FileHandle, 'read'>, into: Buffer, at: number): Promise<number> {
+  let done = 0;
+  while (done < into.length) {
+    const { bytesRead } = await handle.read(into, done, into.length - done, at + done);
+    if (bytesRead === 0) break;
+    done += bytesRead;
+  }
+  return done;
+}
+
 /** What filling a copy came to: the bytes written, or why there are none. */
 export type Fetched = { ok: true; bytes: number } | { ok: false; why: 'gone' | 'failed' };
 
 export interface HeldCopies {
   /** A page of the file `id`, run for once while it is held: `length` bytes from `offset` (fewer at its end). */
   page(id: string, offset: number, length: number): Promise<BoardFileRead>;
+  /** The bytes the copies hold and the room set aside for the fills under way, which never passes the bound. */
+  usage(): number;
   stop(): void;
 }
 
 type Held = { handle: FileHandle; kind: AttachedKind; bytes: number; used: number; idle?: NodeJS.Timeout };
 
-export function createHeldCopies(deps: { dir: string; idleMs: number; fetch(id: string, into: FileHandle): Promise<Fetched>; now?: () => number }): HeldCopies {
+export function createHeldCopies(deps: {
+  dir: string;
+  idleMs: number;
+  /** Writes the file's bytes into `into`, at most `reserve` of them. */
+  fetch(id: string, into: FileHandle): Promise<Fetched>;
+  now?: () => number;
+  open?: OpenCopy;
+  maxBytes?: number; // the tests' seam: HELD_MAX_BYTES
+  reserve?: number; // the tests' seam: what one fill sets aside, VIDEO_MAX
+}): HeldCopies {
   const now = deps.now ?? Date.now;
+  const openCopy = deps.open ?? namelessFile;
+  const maxBytes = deps.maxBytes ?? HELD_MAX_BYTES;
+  const reserve = deps.reserve ?? VIDEO_MAX;
+  const fillsMax = Math.max(1, Math.floor(maxBytes / reserve));
+  const failed: BoardFileRead = { ok: false, why: 'failed' };
   const held = new Map<string, Held>();
   const fetching = new Map<string, Promise<Held | BoardFileRead>>();
+  let filling = 0; // fills holding a turn, each with `reserve` bytes set aside
+  const waiting: ((turn: boolean) => void)[] = []; // fills waiting for a turn
   let stopped = false;
 
+  const heldBytes = (): number => [...held.values()].reduce((sum, copy) => sum + copy.bytes, 0);
+  const usage = (): number => heldBytes() + filling * reserve;
   const drop = (id: string): void => {
     const copy = held.get(id);
     if (copy === undefined) return;
@@ -71,91 +119,109 @@ export function createHeldCopies(deps: { dir: string; idleMs: number; fetch(id: 
     copy.idle = setTimeout(() => drop(id), deps.idleMs);
     copy.idle.unref();
   };
-  // Room for `bytes` more: the least lately read dropped first
-  const makeRoom = (bytes: number): void => {
-    let total = [...held.values()].reduce((sum, copy) => sum + copy.bytes, 0);
-    for (const [id, copy] of [...held.entries()].sort(([, a], [, b]) => a.used - b.used)) {
-      if (total + bytes <= HELD_MAX_BYTES) break;
-      total -= copy.bytes;
+  // A turn to fill: one of `fillsMax`, or a wait for one a finished fill hands on; false once stopped
+  const turn = async (): Promise<boolean> => {
+    if (filling < fillsMax) {
+      filling += 1;
+      return true;
+    }
+    return new Promise<boolean>((resolve) => waiting.push(resolve));
+  };
+  const handOn = (): void => {
+    const next = waiting.shift();
+    if (next === undefined) return void (filling -= 1);
+    makeRoom(); // the turn passes to the next fill, its room set aside now rather than when it resumes
+    next(true);
+  };
+  // Room for this fill's reserve beside the others': the least lately read copies dropped first. Always enough once
+  // every copy is dropped, since filling * reserve <= maxBytes
+  const makeRoom = (): void => {
+    for (const [id] of [...held.entries()].sort(([, a], [, b]) => a.used - b.used)) {
+      if (usage() <= maxBytes) return;
       drop(id);
     }
   };
 
   async function fill(id: string): Promise<Held | BoardFileRead> {
-    let handle: FileHandle;
-    try {
-      handle = await namelessFile(deps.dir);
-    } catch {
-      return { ok: false, why: 'failed' };
-    }
+    if (!(await turn())) return failed;
+    let handle: FileHandle | undefined;
     let kept = false;
     try {
+      if (stopped) return failed;
+      makeRoom();
+      handle = await openCopy(deps.dir);
       const fetched = await deps.fetch(id, handle);
       if (!fetched.ok) return fetched;
+      if (fetched.bytes > reserve) return { ok: false, why: 'gone' }; // more than any kind's bound
       const head = Buffer.alloc(Math.min(ATTACHED_HEAD_BYTES, fetched.bytes));
-      await handle.read(head, 0, head.length, 0);
+      await readFull(handle, head, 0);
       const kind = kindOfBytes(head);
       if (kind === null || fetched.bytes > boundOf(kind)) return { ok: false, why: 'gone' }; // bytes of no kind, or past their bound
-      if (stopped) return { ok: false, why: 'failed' };
-      makeRoom(fetched.bytes);
+      if (stopped) return failed;
       const copy: Held = { handle, kind, bytes: fetched.bytes, used: now() };
-      held.set(id, copy);
+      held.set(id, copy); // its reserve becomes its bytes, never more
       touch(id, copy);
       kept = true;
       return copy;
     } catch {
-      return { ok: false, why: 'failed' };
+      return failed;
     } finally {
-      if (!kept) closing(handle);
+      if (!kept && handle !== undefined) await handle.close().catch(() => {}); // its bytes gone before its room is
+      handOn();
     }
   }
 
   return {
     async page(id, offset, length) {
-      if (stopped) return { ok: false, why: 'failed' };
+      if (stopped) return failed;
       let copy = held.get(id);
       if (copy === undefined) {
-        let filling = fetching.get(id);
-        if (filling === undefined) {
-          filling = fill(id).finally(() => fetching.delete(id));
-          fetching.set(id, filling);
+        let filled = fetching.get(id);
+        if (filled === undefined) {
+          filled = fill(id).finally(() => fetching.delete(id));
+          fetching.set(id, filled);
         }
-        const filled = await filling;
-        if ('ok' in filled) return filled;
-        copy = filled;
+        const answer = await filled;
+        if ('ok' in answer) return answer;
+        copy = answer;
       }
       touch(id, copy);
       const from = Math.min(offset, copy.bytes);
       const page = Buffer.alloc(Math.min(length, ATTACHED_PAGE_BYTES, copy.bytes - from));
       try {
-        const { bytesRead } = await copy.handle.read(page, 0, page.length, from);
-        return { ok: true, kind: copy.kind, bytes: copy.bytes, content: page.subarray(0, bytesRead).toString('base64') };
+        const read = await readFull(copy.handle, page, from);
+        return { ok: true, kind: copy.kind, bytes: copy.bytes, content: page.subarray(0, read).toString('base64') };
       } catch {
-        drop(id); // closed under the read by an idle drop or a stop: asked again, it is run for again
-        return { ok: false, why: 'failed' };
+        if (held.get(id) === copy) drop(id); // closed under the read by a drop or a stop: asked again, it is run for again
+        return failed;
       }
     },
+    usage,
     stop() {
       stopped = true;
+      for (const next of waiting.splice(0)) next(false);
       for (const id of [...held.keys()]) drop(id);
     },
   };
 }
 
-/** An upload taken for its commit: its file, written whole, and how many bytes it holds. */
-export type Taken = { handle: FileHandle; bytes: number };
+/**
+ * An upload taken for its commit: its file, written whole unless a piece's write failed (`failed`), and how many bytes
+ * it holds. Its place is held until `close`, which the caller runs once the command is done with the file.
+ */
+export type Taken = { handle: FileHandle; bytes: number; failed: boolean; close(): Promise<void> };
 
 export interface Uploads {
   begin(): Promise<{ ok: true; upload: string } | BoardStageRefusal>;
-  /** One piece after the last; past VIDEO_MAX the upload is refused and dropped. */
+  /** One piece after the last; past VIDEO_MAX the upload is refused and dropped; a write that failed drops it too. */
   append(upload: string, piece: Uint8Array): Promise<{ ok: true } | BoardStageRefusal>;
-  /** The upload out of the table, once its pieces are written; null where none is open. The caller closes its file. */
+  /** The upload out of the table, once its pieces' writes are settled; null where none is open. */
   take(upload: string): Promise<Taken | null>;
   drop(upload: string): void;
   stop(): void;
 }
 
-type Open = { handle: FileHandle; bytes: number; writing: Promise<unknown>; idle: NodeJS.Timeout };
+type Open = { handle: FileHandle; bytes: number; writing: Promise<void>; failed: boolean; idle: NodeJS.Timeout };
 
 // Each a sentence a card can show, holding no path.
 export const UPLOAD_WORDS = {
@@ -165,49 +231,58 @@ export const UPLOAD_WORDS = {
   failed: 'The file could not be attached; try again.',
 } as const;
 
-export function createUploads(deps: { dir: string; idleMs: number }): Uploads {
-  const open = new Map<string, Open>();
-  let making = 0; // uploads begun whose file is still being made
+export function createUploads(deps: { dir: string; idleMs: number; open?: OpenCopy }): Uploads {
+  const openCopy = deps.open ?? namelessFile;
+  const table = new Map<string, Open>();
+  let places = 0; // uploads begun whose file is not yet closed
   let stopped = false;
 
+  const free = async (handle: FileHandle): Promise<void> => {
+    await handle.close().catch(() => {});
+    places -= 1;
+  };
   const drop = (upload: string): void => {
-    const at = open.get(upload);
+    const at = table.get(upload);
     if (at === undefined) return;
-    open.delete(upload);
+    table.delete(upload);
     clearTimeout(at.idle);
-    void at.writing.finally(() => closing(at.handle));
+    void at.writing.then(() => free(at.handle)); // the place is free once the file is closed, its writes settled first
   };
   const idle = (upload: string): NodeJS.Timeout => {
     const timer = setTimeout(() => drop(upload), deps.idleMs);
     timer.unref();
     return timer;
   };
+  const refusal = (why: 'busy' | 'gone' | 'failed', message: string): BoardStageRefusal => ({ ok: false, why, message });
 
   return {
     async begin() {
-      if (stopped) return { ok: false, why: 'failed', message: UPLOAD_WORDS.failed };
-      if (open.size + making >= UPLOADS_MAX) return { ok: false, why: 'busy', message: UPLOAD_WORDS.busy };
-      making += 1; // its place held while its file is made
+      if (stopped) return refusal('failed', UPLOAD_WORDS.failed);
+      if (places >= UPLOADS_MAX) return refusal('busy', UPLOAD_WORDS.busy);
+      places += 1; // held from here, while its file is made
       let handle: FileHandle;
       try {
-        handle = await namelessFile(deps.dir);
+        handle = await openCopy(deps.dir);
       } catch {
-        return { ok: false, why: 'failed', message: UPLOAD_WORDS.failed };
-      } finally {
-        making -= 1;
+        places -= 1;
+        return refusal('failed', UPLOAD_WORDS.failed);
       }
       if (stopped) {
-        closing(handle);
-        return { ok: false, why: 'failed', message: UPLOAD_WORDS.failed };
+        await free(handle);
+        return refusal('failed', UPLOAD_WORDS.failed);
       }
       const upload = randomBytes(16).toString('base64url');
-      open.set(upload, { handle, bytes: 0, writing: Promise.resolve(), idle: idle(upload) });
+      table.set(upload, { handle, bytes: 0, writing: Promise.resolve(), failed: false, idle: idle(upload) });
       return { ok: true, upload };
     },
 
     async append(upload, piece) {
-      const at = open.get(upload);
-      if (at === undefined) return { ok: false, why: 'gone', message: UPLOAD_WORDS.gone };
+      const at = table.get(upload);
+      if (at === undefined) return refusal('gone', UPLOAD_WORDS.gone);
+      if (at.failed) {
+        drop(upload);
+        return refusal('failed', UPLOAD_WORDS.failed);
+      }
       if (at.bytes + piece.length > VIDEO_MAX) {
         drop(upload);
         return { ok: false, why: 'too-large', message: UPLOAD_WORDS.tooLarge };
@@ -216,31 +291,36 @@ export function createUploads(deps: { dir: string; idleMs: number }): Uploads {
       at.idle = idle(upload);
       const offset = at.bytes;
       at.bytes += piece.length;
-      const written = at.writing.then(() => at.handle.write(piece, 0, piece.length, offset));
-      at.writing = written.catch(() => {});
+      const written = at.writing.then(() => {
+        if (at.failed) throw new Error('an earlier piece failed');
+        return writeAll(at.handle, piece, offset);
+      });
+      at.writing = written.catch(() => {
+        at.failed = true; // set before anything awaiting `writing` goes on, a commit's take among them
+      });
       try {
         await written;
         return { ok: true };
       } catch {
         drop(upload);
-        return { ok: false, why: 'failed', message: UPLOAD_WORDS.failed };
+        return refusal('failed', UPLOAD_WORDS.failed);
       }
     },
 
     async take(upload) {
-      const at = open.get(upload);
+      const at = table.get(upload);
       if (at === undefined) return null;
-      open.delete(upload);
+      table.delete(upload);
       clearTimeout(at.idle);
       await at.writing;
-      return { handle: at.handle, bytes: at.bytes };
+      return { handle: at.handle, bytes: at.bytes, failed: at.failed, close: () => free(at.handle) };
     },
 
     drop,
 
     stop() {
       stopped = true;
-      for (const upload of [...open.keys()]) drop(upload);
+      for (const upload of [...table.keys()]) drop(upload);
     },
   };
 }

@@ -283,5 +283,9 @@ describe('the service’s answers with files (B7’s §32)', () => {
     expect(BoardStageSchema.parse({ ok: true, upload: 'u1' })).toEqual({ ok: true, upload: 'u1' });
     expect(BoardStageSchema.parse({ ok: true })).toEqual({ ok: true });
     for (const why of ['busy', 'gone', 'too-large', 'kind', 'full', 'old-sminos', 'failed']) expect(BoardStageSchema.safeParse({ ok: false, why, message: 'm' }).success, why).toBe(true);
+    // a malformed commit's or begin's answer is not taken for a bare acknowledgement
+    for (const answer of [{ ok: true, file: { id: 'x', kind: 'image/png', bytes: 1 } }, { ok: true, file: null }, { ok: true, upload: 7 }, { ok: true, file: { ...(staged as { file: object }).file, extra: 1 } }, { ok: true, upload: 'u1', file: (staged as { file: object }).file }]) {
+      expect(BoardStageSchema.safeParse(answer).success, JSON.stringify(answer)).toBe(false);
+    }
   });
 });

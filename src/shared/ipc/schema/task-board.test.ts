@@ -177,6 +177,7 @@ describe('the taskBoard namespace at the set’s version 7', () => {
       expect(validateCommandOutput('taskBoard.stage', answer).ok, JSON.stringify(answer)).toBe(true);
     }
     expect(validateCommandOutput('taskBoard.stage', { ok: false, why: 'locked', message: 'A sentence.' }).ok).toBe(false);
+    for (const answer of [{ ok: true, file: { id: 'x', kind: 'image/png', bytes: 1 } }, { ok: true, upload: 7 }]) expect(validateCommandOutput('taskBoard.stage', answer).ok, JSON.stringify(answer)).toBe(false);
   });
 
   it('answers a reader of version 7 with `files: true`, its files on a task, a comment and an outcome, and `fileMissing` beside the verdicts', () => {

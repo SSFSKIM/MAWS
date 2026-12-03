@@ -14,6 +14,7 @@ import { FAKE_SMINOS_BOARD, TASK_BOARD_SET, boardStep, heardCalls, installedStan
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
 import { BoardWaitingSchema } from '@shared/task-board/model';
 import { BOARD_OUTPUT_MAX, boardEnvironment } from './cli';
+import { namelessFile } from './files';
 import { createTaskBoardService, type TaskBoardServiceDeps } from './service';
 
 const scratch: string[] = [];
@@ -640,6 +641,7 @@ describe('the board’s service and files', { timeout: 30_000 }, () => {
     expect(await board.stageBegin()).toMatchObject({ ok: false, why: 'busy' });
     const first = open[0] as { upload: string };
     board.stageDrop(first.upload);
+    await sleep(50); // its place is free once its file is closed
     const again = await board.stageBegin();
     expect(again.ok).toBe(true);
     const big = (open[1] as { upload: string }).upload;
@@ -648,6 +650,66 @@ describe('the board’s service and files', { timeout: 30_000 }, () => {
     expect(await board.stageAppend(big, Buffer.alloc(1))).toMatchObject({ ok: false, why: 'too-large' });
     expect(await board.stageCommit(big)).toMatchObject({ ok: false, why: 'gone' });
     expect(await board.stageBytes(Buffer.alloc(64 * ATTACHED_PAGE_BYTES + 1))).toMatchObject({ ok: false, why: 'too-large' });
+    board.stop();
+  });
+
+  it('counts a staging under way, the page’s whole body among them, against the four places until its file is closed', async () => {
+    const slow = shellStandIn(`cat > /dev/null; sleep 1; echo '{"v":1,"set":7,"file":{"id":"${sha(PNG)}","kind":"image/png","bytes":${PNG.length}}}'`);
+    const { board } = service(slow);
+    const commits = [1, 2, 3].map(async () => {
+      const begun = (await board.stageBegin()) as { upload: string };
+      await board.stageAppend(begun.upload, PNG);
+      return board.stageCommit(begun.upload);
+    });
+    const whole = board.stageBytes(PNG);
+    await sleep(300); // all four under way in the command
+    expect(await board.stageBegin()).toMatchObject({ ok: false, why: 'busy' });
+    expect(await board.stageBytes(PNG)).toMatchObject({ ok: false, why: 'busy' });
+    expect((await Promise.all([...commits, whole])).every((answer) => answer.ok)).toBe(true);
+    expect(await board.stageBegin()).toMatchObject({ ok: true });
+    board.stop();
+  });
+
+  it('starts nothing for a commit whose piece’s write failed under it, nor for a body whose write took no bytes', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const failing: { fail?: () => void } = {}; // the write under way, failed by the test
+    const openCopy = async (dir: string) => {
+      const real = await namelessFile(dir);
+      return new Proxy(real, {
+        get(target, key) {
+          if (key === 'write') {
+            return () =>
+              new Promise((_resolve, reject) => {
+                failing.fail = () => reject(new Error('the disk is full'));
+              });
+          }
+          const value = Reflect.get(target, key, target) as unknown;
+          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+    };
+    const board = createTaskBoardService({
+      home: Promise.resolve(tempDir()),
+      shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, FAKE_SMINOS_BOARD_HEARD: heard }),
+      env: {},
+      configHome: Promise.resolve(join(tempDir(), 'no-config')),
+      copies: join(tempDir(), 'copies'),
+      locate: { underTest: true },
+      openCopy,
+    });
+    const begun = (await board.stageBegin()) as { upload: string };
+    const appended = board.stageAppend(begun.upload, PNG);
+    await sleep(10);
+    const committed = board.stageCommit(begun.upload); // taken while the write is under way
+    await sleep(10);
+    failing.fail!();
+    expect(await committed).toMatchObject({ ok: false, why: 'failed' });
+    expect(await appended).toMatchObject({ ok: false, why: 'failed' });
+    const whole = board.stageBytes(PNG);
+    await sleep(10);
+    failing.fail!();
+    expect(await whole).toMatchObject({ ok: false, why: 'failed' });
+    expect(heardCalls(heard).filter((call) => call.argv[1] === 'stage')).toEqual([]);
     board.stop();
   });
 

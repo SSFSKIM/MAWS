@@ -33,7 +33,7 @@ import { BoardFileMissingSchema, BoardReopenVerdictSchema, BoardShownSchema, Boa
 import { locateCommand, locateSminos, type LocateDeps, type Located, type ProofCache, type SminosCli } from '../sheet/locate';
 import { SHEET_TIMING } from '../sheet/timing';
 import { boardEnvironment, runBoard, type BoardInput, type BoardRun, type BoardSink } from './cli';
-import { createHeldCopies, createUploads, FILE_TIMING, namelessFile, UPLOAD_WORDS, type Fetched } from './files';
+import { createHeldCopies, createUploads, FILE_TIMING, UPLOAD_WORDS, writeAll, type Fetched, type OpenCopy } from './files';
 import { BOARD_TIMING, type BoardTiming } from './timing';
 import { WAKE } from './waker';
 
@@ -45,6 +45,7 @@ export interface TaskBoardServiceDeps {
   copies: string; // B7: the daemon's own directory where the nameless copies of files and uploads are made, never under the sminos home
   timing?: Partial<ServiceTiming>; // the tests' seam, over BOARD_TIMING, the waker's WAKE.doorAgainMs and FILE_TIMING
   locate?: Pick<LocateDeps, 'underTest' | 'systemRoot'>; // the tests' seam: the locator's own
+  openCopy?: OpenCopy; // the tests' seam: how a copy's or an upload's file is opened (namelessFile)
   // B3's M4 (Q7): whether MAWS starts a MAWS-run session an act asked to wake, which a board read carries as `wakesMaws`;
   // null, or absent (B2's page with no waker, the wake switch off), and a read carries none
   wakes?: () => boolean | null;
@@ -352,14 +353,14 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
   // B7 (Y19): a file's bytes as `sminos task file` prints them, written into the copy as they come, at most VIDEO_MAX. A
   // file the store does not hold (3), a sminos that knows no `file` (2) and bytes past every bound are `gone`
   async function fetchFile(id: string, into: FileHandle): Promise<Fetched> {
-    const ran = await run(['task', 'file', id], '', timing.readMs, undefined, { max: VIDEO_MAX, write: (piece, at) => into.write(piece, 0, piece.length, at) });
+    const ran = await run(['task', 'file', id], '', timing.readMs, undefined, { max: VIDEO_MAX, write: (piece, at) => writeAll(into, piece, at) });
     if (ran === 'not-allowed' || 'ok' in ran || ran.timedOut) return { ok: false, why: 'failed' };
     if (ran.overflowed) return { ok: false, why: 'gone' };
     if (ran.code === 0) return { ok: true, bytes: ran.written ?? 0 };
     return ran.code === 2 || ran.code === 3 ? { ok: false, why: 'gone' } : { ok: false, why: 'failed' };
   }
-  const held = createHeldCopies({ dir: deps.copies, idleMs: timing.heldIdleMs, fetch: fetchFile });
-  const uploads = createUploads({ dir: deps.copies, idleMs: timing.uploadIdleMs });
+  const held = createHeldCopies({ dir: deps.copies, idleMs: timing.heldIdleMs, fetch: fetchFile, ...(deps.openCopy && { open: deps.openCopy }) });
+  const uploads = createUploads({ dir: deps.copies, idleMs: timing.uploadIdleMs, ...(deps.openCopy && { open: deps.openCopy }) });
 
   // B7 (Y20): the bytes of `fd`, read from its start, handed to `sminos task stage -`, its exit read by §32's table: 2
   // with the bound named is too large, 2 from a sminos that knows no `stage` is an older sminos, any other 2 is no kind;
@@ -384,6 +385,19 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
         return { ok: false, why: 'busy', message: STAGE_WORDS.locked };
       default:
         return { ok: false, why: 'failed', message: STAGE_WORDS.failed };
+    }
+  }
+
+  // A staging's commit: the upload's file handed to `sminos task stage -` unless a piece's write failed, when nothing is
+  // started; the file is closed, and its place freed, whatever the command answered
+  async function commit(upload: string, allowed?: () => boolean): Promise<BoardStageCommit> {
+    const taken = await uploads.take(upload);
+    if (taken === null) return { ok: false, why: 'gone', message: STAGE_WORDS.gone };
+    try {
+      if (taken.failed) return { ok: false, why: 'failed', message: STAGE_WORDS.failed };
+      return await stageFrom(taken.handle.fd, allowed);
+    } finally {
+      await taken.close();
     }
   }
 
@@ -482,35 +496,17 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
 
     stageBegin: () => uploads.begin(),
     stageAppend: (upload, piece) => uploads.append(upload, piece),
-    async stageCommit(upload, allowed) {
-      const taken = await uploads.take(upload);
-      if (taken === null) return { ok: false, why: 'gone', message: STAGE_WORDS.gone };
-      try {
-        return await stageFrom(taken.handle.fd, allowed);
-      } finally {
-        await taken.handle.close().catch(() => {});
-      }
-    },
+    stageCommit: commit,
     stageDrop: (upload) => uploads.drop(upload),
+    // The page's route stages a whole body as one upload of one piece, so it takes a place as any upload does. Each write
+    // is at its position, so the file's offset, which the command reads from, stays 0
     async stageBytes(bytes, allowed) {
       if (bytes.length > VIDEO_MAX) return { ok: false, why: 'too-large', message: STAGE_WORDS.tooLarge };
-      let handle: FileHandle;
-      try {
-        handle = await namelessFile(deps.copies);
-      } catch {
-        return { ok: false, why: 'failed', message: STAGE_WORDS.failed };
-      }
-      try {
-        await handle.write(bytes, 0, bytes.length, 0); // at its position: the file's offset, which the command reads from, stays 0
-      } catch {
-        await handle.close().catch(() => {});
-        return { ok: false, why: 'failed', message: STAGE_WORDS.failed };
-      }
-      try {
-        return await stageFrom(handle.fd, allowed);
-      } finally {
-        await handle.close().catch(() => {});
-      }
+      const begun = await uploads.begin();
+      if (!begun.ok) return begun;
+      const appended = await uploads.append(begun.upload, bytes);
+      if (!appended.ok) return appended;
+      return commit(begun.upload, allowed);
     },
 
     stop() {
