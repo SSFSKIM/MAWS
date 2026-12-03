@@ -462,14 +462,42 @@ describe('review store', () => {
     expect(diffOf(store.getState(), target)?.status, 'what it read stays drawn').toBe('ok');
     const again = store.getState().hold(target);
     expect(diffOf(store.getState(), target)?.status, 'drawn until the read answers').toBe('ok');
-    store.getState().refresh(target); // the tool shown again asks too: one read
-    await vi.advanceTimersByTimeAsync(0);
+    store.getState().refresh(target); // the tool shown again asks too: one read, after the refresh's window
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS);
     expect(main.callsOf('git.diff')).toHaveLength(2);
     off(); // the kept hold given back plainly, its target held again: nothing goes
     expect(diffOf(store.getState(), target)?.status).toBe('ok');
     again(true);
     again();
     expect(diffOf(store.getState(), target)).toBeUndefined();
+  });
+
+  // review round 1 (finding 3): hidden, edited, shown again: the hold taken again and the watch's changed answer are one read
+  it('shown again after an edit while hidden, reads once for both the return and the watch’s changed status', async () => {
+    vi.useFakeTimers();
+    let files = APP_FILES;
+    const main = diffMain(() => ({ patch: APP_PATCH, files }));
+    const store = createReviewStore(createClient(() => main.bridge));
+    const target: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null };
+    const off = store.getState().hold(target);
+    await vi.advanceTimersByTimeAsync(0);
+    off(true); // hidden
+    files = APP_FILES.map((file) => ({ ...file, insertions: file.insertions + 7 })); // an edit while hidden
+    const again = store.getState().hold(target); // shown again
+    store.getState().refresh(target); // the tool's own ask on show
+    await vi.advanceTimersByTimeAsync(10);
+    store.getState().statusChanged(checkoutKey(TEST_MACHINE, DIR)); // the watch taken again answers a changed status
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 3);
+    expect(main.callsOf('git.diff'), 'one read on return').toHaveLength(2);
+    expect(diffOf(store.getState(), target)).toMatchObject({ status: 'ok' });
+    const drawn = diffOf(store.getState(), target);
+    expect(drawn?.status === 'ok' && drawn.files[0]?.insertions, 'the edit drawn').toBe(APP_FILES[0].insertions + 7);
+    // a real change heard while that read is out is still read
+    store.getState().statusChanged(checkoutKey(TEST_MACHINE, DIR));
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 3);
+    expect(main.callsOf('git.diff')).toHaveLength(3);
+    again();
+    off();
   });
 
   it('re-reads a held scope once, 250 ms after the last new status for its directory, and once more for a change during a read', async () => {

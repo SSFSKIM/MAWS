@@ -100,7 +100,7 @@ interface Held<T> {
   answered: boolean; // it answered once: a kept target is not read again (UX wave U5b-2)
   failed: boolean; // its last read failed (UX wave U5b-2: what `retryFailed` and a kept target's refresh ask again)
   owed: boolean; // a read `may` refused (Decision Log 49), asked by `resume`
-  returned: boolean; // held again after a kept release, its read in flight: a refresh asked with it is that read (M7)
+  returned: boolean; // held again after a kept release, its read due or in flight: a refresh asked with it is that read (M7)
 }
 
 // A bridge that throws (not a command's failure answer) is a failure too, so nothing stays in flight.
@@ -241,8 +241,11 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
         const returned = kept.delete(key); // a hidden surface's, shown again: what it read stays drawn until this read answers
         h = { target, holders: [holder], timer: null, reading: false, again: false, answered: false, failed: false, owed: false, returned };
         held.set(key, h);
-        if (!returned) set((s) => ({ diffs: mapWith(s.diffs, key, { status: 'loading' }) }));
-        void read(key);
+        if (!returned) {
+          set((s) => ({ diffs: mapWith(s.diffs, key, { status: 'loading' }) }));
+          void read(key);
+        } else schedule(h, key); // review round 1: after the refresh's window, so the watch taken again with it, when it
+        // answers a changed status (an edit made while hidden), is this same read and not a second one
       }
       const mine = h;
       let released: 'no' | 'kept' | 'yes' = 'no';
@@ -274,7 +277,7 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
     refresh(target) {
       const key = keys.diff(target);
       const h = held.get(key);
-      if (h?.returned && h.reading) return; // held again after a kept release: its read is this one
+      if (h?.returned && (h.reading || h.timer !== null)) return; // held again after a kept release: its read is this one
       if (h && (!keeps(h) || h.failed)) void read(key); // a kept target only when its read failed
     },
 
