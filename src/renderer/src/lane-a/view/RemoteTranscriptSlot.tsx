@@ -6,7 +6,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useStore } from 'zustand';
 import { useSessionControls } from '../../session/controls/controls-for';
 import { turnAtRest } from '../../session/controls/types';
-import { useTranscriptStore } from '../../stores/transcript';
+import { useTranscriptEntry } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
 import { ipcRewind } from '../../transcript/source/ipc';
 import { useAgentLookup } from '../../transcript/view/agent-lookup';
@@ -53,7 +53,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
   // Older rows when the reader reaches the top, while what is drawn does not fill the pane, and after a page that drew
   // nothing new; the reader's place kept through each (the desk's own rules, lifted with the plane transcript).
   const list = useRef<TranscriptListHandle>(null);
-  const rows = useTranscriptStore((s) => s.entries[storeKey]?.rows ?? NO_ROWS);
+  const rows = useTranscriptEntry(storeKey, (entry) => entry?.rows ?? NO_ROWS);
   const tail = useRef(streaming.tail);
   useLayoutEffect(() => {
     tail.current = streaming.tail;

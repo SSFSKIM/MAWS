@@ -20,6 +20,7 @@ import { ipc } from '../ipc/client';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore, type Row } from '../transcript';
+import { useTranscriptEntry } from '../stores/transcript'; // perf-under-load M4
 import { REWIND, WIDGET_TITLE } from './copy';
 import { useDormant } from './read';
 import { WidgetFrame } from './WidgetFrame';
@@ -37,7 +38,7 @@ export function rewindTargets(rows: readonly { kind: string }[]): (UserRow & { m
 export function RewindWidget({ appSessionId, close }: { appSessionId: AppSessionId; args: string; close(): void }) {
   const status = useSessions((s) => s.engine.get(appSessionId) ?? null);
   const dormant = useDormant(appSessionId); // P2-A: a rewind needs the engine; Load now starts it
-  const rows = useTranscriptStore((s) => (s.entries[appSessionId]?.rows ?? NO_ROWS) as readonly { kind: string }[]);
+  const rows = useTranscriptEntry(appSessionId, (entry) => (entry?.rows ?? NO_ROWS) as readonly { kind: string }[]);
   const targets = rewindTargets(rows);
   const [picked, pick] = useState<MessageUuid | null>(null);
   const [what, setWhat] = useState<What>('conversation');

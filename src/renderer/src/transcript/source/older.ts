@@ -65,9 +65,70 @@ export function withOmittedBar<P extends { events: SessionEvent[]; omitted?: { e
   return { ...page, events: [...page.events, bar] };
 }
 
+// perf-under-load M4 (board 951; the spec's Design §6, "Retention is bounded"): the history a pager holds, in order,
+// less each completed block's deltas after its first. The complete carries the block's whole text, so a rebuild derives
+// the same rows without them; the first stays, since it places the row and starts a thinking block's clock. A block is
+// its delta's identity (`<apiMessageId>:<blockIndex>`) and type, as the reducer pairs a complete with the deltas it
+// completes; a delta naming no message, or a block that never completes (a turn's end cut it), keeps every delta. A
+// dropped delta leaves a hole, and the holes are swept once they are half of what is held.
+class HeldHistory {
+  private events: (SessionEvent | null)[] = [];
+  private holes = 0;
+  private open = new Map<string, { type: string; later: number[] }>(); // each streaming block's later deltas, by position
+
+  replace(events: readonly SessionEvent[]): void {
+    this.events = [];
+    this.holes = 0;
+    this.open.clear();
+    this.add(events);
+  }
+
+  add(events: readonly SessionEvent[]): void {
+    for (const event of events) this.note(event);
+  }
+
+  list(): SessionEvent[] {
+    this.sweep();
+    return this.events as SessionEvent[];
+  }
+
+  private note(event: SessionEvent): void {
+    const at = this.events.push(event) - 1;
+    if (event.kind === 'assistant.block.delta' && event.apiMessageId !== null) {
+      const identity = `${event.apiMessageId}:${event.blockIndex}`;
+      const block = this.open.get(identity);
+      if (block?.type === event.blockType) block.later.push(at);
+      else if (block === undefined) this.open.set(identity, { type: event.blockType, later: [] });
+      return;
+    }
+    if (event.kind !== 'assistant.block.complete') return;
+    const identity = `${event.apiMessageId}:${event.blockIndex}`;
+    const block = this.open.get(identity);
+    if (block?.type !== event.block.type) return;
+    this.open.delete(identity);
+    for (const later of block.later) this.events[later] = null;
+    this.holes += block.later.length;
+    if (this.holes > 1024 && this.holes * 2 > this.events.length) this.sweep();
+  }
+
+  private sweep(): void {
+    if (this.holes === 0) return;
+    const moved = new Map<number, number>();
+    const kept: SessionEvent[] = [];
+    this.events.forEach((event, at) => {
+      if (event === null) return;
+      moved.set(at, kept.length);
+      kept.push(event);
+    });
+    for (const block of this.open.values()) block.later = block.later.map((at) => moved.get(at)!);
+    this.events = kept;
+    this.holes = 0;
+  }
+}
+
 export class HistoryPager implements OlderPages {
   readonly state = createStore<OlderPagesState>(() => ({ more: false, loadingOlder: false, olderFailed: null, revision: 0 }));
-  private held: SessionEvent[] = []; // the store's history in order, kept only while older history remains
+  private readonly held = new HeldHistory(); // the store's history in order, kept only while older history remains
   private earlier: EventId | null = null;
   private rebuilt: SessionEvent[] | null = null; // the history a rebuild's snapshot answers
   private readonly rebuilds = new Set<() => void>();
@@ -87,20 +148,20 @@ export class HistoryPager implements OlderPages {
   started(events: SessionEvent[], earlier: EventId | null, cronHistory: readonly SessionEvent[] = NO_EVENTS): void {
     this.generation += 1;
     this.earlier = earlier;
-    this.held = earlier === null ? [] : [...events];
+    this.held.replace(earlier === null ? [] : events);
     this.state.setState({ more: earlier !== null, loadingOlder: false, olderFailed: null, cronHistory: earlier === null ? NO_EVENTS : cronHistory });
   }
 
   // Events the source handed the store after its snapshot.
   delivered(events: readonly SessionEvent[]): void {
-    if (this.earlier !== null) this.held.push(...events);
+    if (this.earlier !== null) this.held.add(events);
   }
 
   // The history a rebuild's snapshot answers, once; null for a snapshot that asks the host.
   takeRebuilt(): SessionEvent[] | null {
     const events = this.rebuilt;
     this.rebuilt = null;
-    if (events !== null) this.held = this.earlier === null ? [] : [...events];
+    if (events !== null) this.held.replace(this.earlier === null ? [] : events);
     return events;
   }
 
@@ -199,7 +260,7 @@ export class HistoryPager implements OlderPages {
   // Older events joined the history: they go before all of it, and the store rebuilds the key.
   private take(earlier: EventId | null, events: SessionEvent[]): void {
     this.earlier = earlier;
-    const history = [...this.place(events, this.earlier === null), ...this.held];
+    const history = [...this.place(events, this.earlier === null), ...this.held.list()];
     // With no store attached the page is let go: the next snapshot asks the host for the newest window again (the
     // batches of the time between were never held).
     this.rebuilt = this.rebuilds.size > 0 ? history : null;

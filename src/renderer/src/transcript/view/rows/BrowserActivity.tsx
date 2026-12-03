@@ -4,7 +4,7 @@
 // label, an excerpt, an address) is rendered as plain text.
 import type { BrowserActivity } from '@shared/browser/activity';
 import type { AppSessionId } from '@shared/graph/ids';
-import { useTranscriptStore } from '../../../stores/transcript';
+import { useTranscriptEntry } from '../../../stores/transcript';
 import { useBrowserActivity } from '../../../tools/browser/agent/activity';
 import { attachmentOf, type BrowserActivityAttachment } from '../../model/browser-activity';
 import { browserActivityLine } from '../../model/copy';
@@ -16,7 +16,7 @@ import { BrowserIcon } from './icons';
 // batch that changed nothing here re-renders nothing.
 export function useBrowserActivityAttachment(storeKey: string, appSessionId: AppSessionId | null): BrowserActivityAttachment {
   const activities = useBrowserActivity(appSessionId);
-  return useTranscriptStore((store) => attachmentOf(store.entries[storeKey]?.state ?? null, appSessionId, activities));
+  return useTranscriptEntry(storeKey, (entry) => attachmentOf(entry?.state ?? null, appSessionId, activities));
 }
 
 function ActivityLine({ activity }: { activity: BrowserActivity }) {

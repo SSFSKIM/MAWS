@@ -13,7 +13,7 @@ import { useEffect } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { sessionsInFront } from '../request-card/show-waiting';
 import { useLayout } from '../stores/layout';
-import { useTranscriptStore } from '../stores/transcript';
+import { useTranscriptStore, useTranscriptEntry } from '../stores/transcript';
 import { blockedCallsOf, type BlockedEntry } from '../transcript/model/blocked-list';
 import { BareCount } from '../ui/count';
 import { Tip, UNAVAILABLE_LOOK } from '../ui/tip';
@@ -28,7 +28,7 @@ const MUTED = 'm-0 text-ui-sm text-fg-muted';
 const COMMAND = 'block max-h-[calc(12*1.6em+12px)] w-full overflow-auto rounded-sm border border-border bg-bg px-2.5 py-1.5 text-left font-mono text-code leading-[1.6] whitespace-pre-wrap [overflow-wrap:anywhere] text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';
 
 export function BlockedCard({ appSessionId }: { appSessionId: AppSessionId }) {
-  const blocks = useTranscriptStore((s) => blockedCallsOf(s.entries[appSessionId]).unapproved);
+  const blocks = useTranscriptEntry(appSessionId, (entry) => blockedCallsOf(entry).unapproved);
   const shown = blocks.length > 0;
   useEffect(() => (shown ? holdSession(appSessionId) : undefined), [shown, appSessionId]);
   if (!shown) return null;

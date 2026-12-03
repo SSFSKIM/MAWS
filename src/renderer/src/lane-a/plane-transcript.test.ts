@@ -441,7 +441,7 @@ describe('the main transcript through the session plane', () => {
     plane.snapshot(script, early);
     await settle();
     const counts: number[] = [];
-    const off = store.subscribe((s) => counts.push(s.entries[controller.key]?.rows.length ?? 0));
+    const off = store.keyed.subscribe(controller.key, () => void counts.push(store.getState().entries[controller.key]?.rows.length ?? 0));
     plane.current.listener.interrupted();
     plane.snapshot(script, script.length, 4); // much later: its oldest row is newer than every held one
     await settle();

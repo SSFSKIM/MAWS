@@ -12,7 +12,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { headingOf } from '@shared/attention/headings';
 import type { AgentId, AppSessionId, AttentionId } from '@shared/graph/ids';
 import { useAttention } from '../stores/attention';
-import { useTranscriptStore } from '../transcript';
+import { useTranscriptEntry } from '../stores/transcript'; // perf-under-load M4
 import { useEndSettling, useWaitingView } from '../transcript/view/waiting-view';
 import { Muted, TONE_CLASS } from './controls';
 import { requesterName } from './requester';
@@ -27,7 +27,7 @@ export function EndRegion({ appSessionId, agentId }: { appSessionId: AppSessionI
   const view = useWaitingView();
   const settling = useEndSettling();
   const deliveries = useAttention((s) => s.deliveries);
-  const rows = useTranscriptStore((s) => s.entries[appSessionId]?.rows);
+  const rows = useTranscriptEntry(appSessionId, (entry) => entry?.rows);
   const atEnd = view.placed.filter((p) => p.place === 'end' && deliveries.get(p.item.id)?.phase !== 'closed').map((p) => p.item);
   const open = atEnd.find((item) => item.id === view.open) ?? null;
   const others = atEnd.filter((item) => item !== open);

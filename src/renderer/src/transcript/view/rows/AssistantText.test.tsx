@@ -5,7 +5,7 @@ import { at } from '../../../../../../test/support/machine';
 import { status } from '../../../../../../test/support/builders';
 import { resetSurfaceRegistry } from '../../../engine-surface/registry';
 import { useSessions } from '../../../stores/sessions';
-import { useTranscriptStore } from '../../../stores/transcript';
+import { useTranscriptStore, useTranscriptEntry } from '../../../stores/transcript';
 import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../context';
 import { RowView } from './Row';
 import { act, cleanup, render } from '@testing-library/react';
@@ -111,7 +111,7 @@ it('keeps extension presentation when it rewrites the native text to empty', asy
   const fake = fakeClient(); window.maws = fake.client as unknown as PreloadBridge;
   useSessions.setState({ engine: new Map([[id, { ...status(id), uiSurface: { clientId: 'maws-main' } }]]) });
   function View() {
-    const rows = useTranscriptStore((s) => s.entries[id].rows);
+    const rows = useTranscriptEntry(id, (entry) => entry!.rows);
     return <TranscriptProvider value={{ storeKey: id, variant: 'session', actions: NO_ACTIONS, rewind: null, renderRequest: null, disclosures: new Disclosures(), idPrefix: 'd1' }}>
       {rows.map((row) => <RowView key={row.id} row={row} />)}
     </TranscriptProvider>;

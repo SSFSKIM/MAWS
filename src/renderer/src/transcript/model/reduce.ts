@@ -2,7 +2,8 @@
 // architecture*). One TurnState per turn, copy-on-write per batch so untouched turns are shared between states; a
 // turn's `version` bumps on every structural change and derive.ts memoises rows on it. Only events that change what
 // the transcript shows are retained on a turn (the journal keeps the rest, reachable by `seq`); every applied event
-// id lands in `seen`, which is the hydration deduplication and the retraction index.
+// id lands in `seen`, which is the hydration deduplication and the retraction index; a streamed block's delta ids leave it
+// when the block completes (`deltas`; perf-under-load M4).
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, ApiMessageId, EventId, MessageUuid, RequestId, SessionId, TaskId, ToolUseId } from '@shared/graph/ids';
 import type { AppSessionId } from '@shared/graph/ids'; // E3
@@ -182,7 +183,14 @@ export interface TranscriptState {
   loose: SessionEvent[]; // events outside any turn (boundaries between turns, process exit, reconnects)
   hidden: (HiddenBranch & { branches: Map<RowId, HiddenBranch> }) | null; // all hidden turns (for row muting), with each rewind boundary’s own branch; fromTurn is the latest target
   pending: Map<RequestId, SessionEvent>; // unresolved requests (U2's groupInput reads them; UX wave U1b: no row is made from them)
-  seen: Set<EventId>; // every applied event id
+  seen: Set<EventId>; // every applied event id but a completed block's deltas (`deltas`)
+  // perf-under-load M4 (board 951; the spec's Design §6): the id set no longer grows with every delta. `open` holds each
+  // streaming block's delta ids by its identity (`<apiMessageId>:<blockIndex>`); when the block completes they leave
+  // `seen` and the identity joins `done`, one entry a block, so a late copy of one of its deltas (a snapshot overlapping
+  // the live batches it was held with) is dropped before it is routed: routed, it would open a block, or a turn, of its
+  // own. A delta naming no message keeps its id, since the block it extends depends on where it lands. Shared along the
+  // lineage, like `seen`.
+  deltas: { open: Map<string, EventId[]>; done: Set<string> };
   echoUuids: Set<MessageUuid>; // uuids of bash_echo messages, so a turn.started naming one is dropped
   ui: TranscriptUi;
   // Additive internals. `current` is the open turn receiving unrouted events. `placement` puts each loose event after
@@ -226,7 +234,7 @@ export interface PluginStatus {
 
 export function createState(sessionId: SessionId | null, agentId: AgentId | null): TranscriptState {
   return {
-    sessionId, agentId, turns: new Map(), order: [], loose: [], hidden: null, pending: new Map(), seen: new Set(), echoUuids: new Set(),
+    sessionId, agentId, turns: new Map(), order: [], loose: [], hidden: null, pending: new Map(), seen: new Set(), deltas: { open: new Map(), done: new Set() }, echoUuids: new Set(),
     ui: { assistantInk: new Set(), expandedTurns: new Set(), collapsedTurns: new Set(), expandedGroups: new Set(), expandedCells: new Set(), revealedBoundaries: new Set(), receipts: new Map(), spills: new Map(), global: 0, stamps: new Map(), version: 0 },
     current: null, cwd: null, pluginStatus: new Map(), placement: new Map(),
     index: { toolUses: new Map(), tasks: new Map(), requests: new Map(), hooks: new Map(), messages: new Map(), pluginIssues: new Set(), arrivals: new Map(), endArrivals: new Map(), answers: new Map(), sheet: emptySheetIndex() },
@@ -565,7 +573,7 @@ export function applyEvents(previous: TranscriptState, events: SessionEvent[]): 
   const { state } = batch;
   const running = runningTurn(state);
   for (const event of events) {
-    if (state.seen.has(event.id)) continue;
+    if (state.seen.has(event.id) || lateDelta(state, event)) continue;
     state.seen.add(event.id);
     if (event.parentToolUseId !== null && state.agentId === null) applyChild(batch, event);
     else apply(batch, event);
@@ -573,6 +581,10 @@ export function applyEvents(previous: TranscriptState, events: SessionEvent[]): 
   if (runningTurn(state) !== running) batch.rederiveWaiting();
   return state;
 }
+
+// perf-under-load M4: a copy of a delta whose block completed (its id has left `seen`)
+const lateDelta = (state: TranscriptState, event: SessionEvent): boolean =>
+  event.kind === 'assistant.block.delta' && event.apiMessageId !== null && state.deltas.done.has(blockIdentityOf(event.apiMessageId, event.blockIndex));
 
 function applyChild(batch: Batch, event: SessionEvent): void {
   const parent = toolUseOf(event.parentToolUseId!);
@@ -737,8 +749,10 @@ function apply(batch: Batch, event: SessionEvent): void {
       const piece = event.textDelta ?? event.thinkingDelta ?? event.inputJsonDelta ?? '';
       const identity = blockIdentityOf(apiMessageId, event.blockIndex);
       const entry = turn.live.get(identity);
+      if (entry?.completed) return;
+      if (event.apiMessageId !== null) heldDelta(state, identity, event.id); // perf-under-load M4
       if (entry) {
-        if (!entry.completed) turn.live.set(identity, { ...entry, buffer: type === 'tool_use' ? entry.buffer + piece : appendStripped(entry.buffer, piece), ...(type === 'text' && { sourceText: (entry.sourceText ?? '') + piece }) });
+        turn.live.set(identity, { ...entry, buffer: type === 'tool_use' ? entry.buffer + piece : appendStripped(entry.buffer, piece), ...(type === 'text' && { sourceText: (entry.sourceText ?? '') + piece }) });
         return;
       }
       turn.live.set(identity, {
@@ -756,7 +770,7 @@ function apply(batch: Batch, event: SessionEvent): void {
       turn.lastApiMessageId = event.apiMessageId;
       index.messages.set(event.messageUuid, turn.id);
       const type = blockTypeOf(event.block.type);
-      if (type !== null) completeBlock(turn, event, type);
+      if (type !== null) completeBlock(turn, event, type, state);
       batch.push(turn, event);
       return;
     }
@@ -1204,7 +1218,7 @@ export function closedByUnseenExit(turn: TurnState, at: string): TurnState {
 // else with the earliest uncompleted entry of the same message and block type (the split-envelope case, where each
 // assistant envelope carries a single locally indexed block); the entry's identity stays the row's. A block that never
 // streamed registers a completed entry under its own identity, taking the next free index if that one is used.
-function completeBlock(turn: TurnState, event: Event<'assistant.block.complete'>, type: LiveBlock['blockType']): void {
+function completeBlock(turn: TurnState, event: Event<'assistant.block.complete'>, type: LiveBlock['blockType'], state: TranscriptState): void {
   const identity = blockIdentityOf(event.apiMessageId, event.blockIndex);
   let entry = turn.live.get(identity);
   if (!entry || entry.blockType !== type || entry.completed) {
@@ -1214,6 +1228,7 @@ function completeBlock(turn: TurnState, event: Event<'assistant.block.complete'>
   }
   if (entry) {
     const key = blockIdentityOf(entry.apiMessageId!, entry.blockIndex);
+    releaseDeltas(state, key); // perf-under-load M4
     turn.live.set(key, { ...entry, buffer: type === 'tool_use' ? entry.buffer : blockContent(event.block), ...(type === 'text' && { sourceText: String(event.block.text ?? '') }), completed: true, isApiErrorMessage: event.isApiErrorMessage, completeEventId: event.id, completedAt: event.at, messageUuid: event.messageUuid, model: event.model, ...(event.thinkingDurationMs !== undefined && { recordedMs: event.thinkingDurationMs }) });
     return;
   }
@@ -1225,6 +1240,20 @@ function completeBlock(turn: TurnState, event: Event<'assistant.block.complete'>
     completed: true, isApiErrorMessage: event.isApiErrorMessage, markerEventId: null, completeEventId: event.id, completedAt: event.at, messageUuid: event.messageUuid, model: event.model,
     ...(event.thinkingDurationMs !== undefined && { recordedMs: event.thinkingDurationMs }),
   });
+}
+
+// perf-under-load M4: a streaming block's delta id, held in `seen` until the block completes.
+function heldDelta(state: TranscriptState, identity: string, id: EventId): void {
+  const ids = state.deltas.open.get(identity);
+  if (ids) ids.push(id);
+  else state.deltas.open.set(identity, [id]);
+}
+
+// perf-under-load M4: the block completed: its delta ids leave `seen`, and a late copy of one is dropped by its identity.
+function releaseDeltas(state: TranscriptState, identity: string): void {
+  for (const id of state.deltas.open.get(identity) ?? []) state.seen.delete(id);
+  state.deltas.open.delete(identity);
+  state.deltas.done.add(identity);
 }
 
 // *Revisable log*, rewind: every turn from the target's onward leaves `order` (kept in `turns`), the boundary row sits

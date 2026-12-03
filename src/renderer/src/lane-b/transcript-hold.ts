@@ -91,7 +91,7 @@ export function holdRemoteTranscript(appSessionId: AppSessionId): () => void {
       });
     }
   };
-  const offTranscripts = useTranscriptStore.subscribe(check);
+  const offTranscripts = useTranscriptStore.keyed.subscribe(key, check); // perf-under-load M4: its key's notices alone
   const offMachines = useMachines.subscribe(check);
   const offStreams = useRemoteLaneB.subscribe(check);
   check();

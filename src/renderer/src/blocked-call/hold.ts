@@ -51,7 +51,7 @@ function holdTranscript(key: AppSessionId): () => void {
       taking = false;
     }
   };
-  const offStore = useTranscriptStore.subscribe(() => take(false));
+  const offStore = useTranscriptStore.keyed.subscribe(key, () => take(false)); // perf-under-load M4: its key's notices alone
   if (isRemoteLaneA(key)) {
     void import('../lane-a/remote-source').then(({ holdRemoteTranscript, remoteTranscriptOf }) => {
       if (ended) return;

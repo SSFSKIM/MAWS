@@ -16,7 +16,7 @@ import type { PanelToolContext } from '../../../panel/tool';
 import { useSessionControls } from '../../../session/controls/controls-for'; // P5 O9
 import { selectPendingOf, useAttention } from '../../../stores/attention';
 import { useLaneAAgents } from '../../../stores/lane-a';
-import { useTranscriptStore } from '../../../transcript';
+import { activityOf, useTranscriptEntry } from '../../../stores/transcript'; // perf-under-load M4
 import { HeadingParts, headingText } from '../background/Group';
 import { SUBAGENTS_COPY, type PanelHeading } from '../copy';
 import { elapsedOf, formatAgo } from '../model/elapsed';
@@ -56,7 +56,7 @@ export function AgentList({ appSessionId, handle, expanded, shown, expandedFolds
   const live = (controls === null || controls.turn() === null) && ctx.status !== null;
   const reported = useLaneAAgents(appSessionId)?.some((agent) => agent.status !== undefined && agent.status !== 'unknown') ?? false;
   // The roster: the newest listing's Teammates, from the transcript's activity (both paths, every launch).
-  const activity = useTranscriptStore((s) => s.activity(appSessionId));
+  const activity = useTranscriptEntry(appSessionId, activityOf);
   const roster = useMemo(() => teammatesOf(activity), [activity]);
 
   const rows = useMemo((): Record<ListSection, TreeRow[]> => {

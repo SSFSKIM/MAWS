@@ -10,7 +10,7 @@
 import { Dialog, Popover } from 'radix-ui';
 import { rowId } from '../../model/keys';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { ticks, useTranscriptStore, workingDurationMs } from '../../../stores/transcript';
+import { ticks, useTranscriptStore, workingDurationMs, useTranscriptEntry } from '../../../stores/transcript';
 import { dividerHead, turnSummaryCopy } from '../../model/copy';
 import { isPersistentRow } from '../../model/derive';
 import { latestPluginLine } from '../../model/plugins';
@@ -34,7 +34,8 @@ const completedMs = turnDurationMs;
 function useDuration(row: DividerRowData | undefined, storeKey: string): number {
   const startedAt = row?.startedAt;
   const working = row?.state === 'working';
-  const frozen = useTranscriptStore((state) => (working && startedAt !== undefined && !ticks(state, storeKey) ? workingDurationMs(state.entries[storeKey], startedAt, 0, false) : null));
+  const live = useTranscriptStore((state) => ticks(state, storeKey));
+  const frozen = useTranscriptEntry(storeKey, (entry) => (working && startedAt !== undefined && !live ? workingDurationMs(entry, startedAt, 0, false) : null));
   const [now, setNow] = useState(Date.now);
   const ticking = working && frozen === null;
   useEffect(() => {
@@ -66,8 +67,8 @@ export function useDividerSummary(row: DividerRowData | undefined, open: boolean
   const { storeKey, idPrefix, variant } = useTranscriptContext();
   const durationMs = useDuration(row, storeKey);
   // A string, so the divider re-renders only when the work area's rows change, not with every batch.
-  const controls = useTranscriptStore((state) => {
-    const rows = open ? state.entries[storeKey]?.rows : undefined;
+  const controls = useTranscriptEntry(storeKey, (entry) => {
+    const rows = open ? entry?.rows : undefined;
     return rows && row ? workAreaRowIds(rows, row).map((id) => rowElementId(idPrefix, id)).join(' ') : '';
   });
   // R2: a plugin hooking the Spinner gives the working label its text (a session's own transcript, never a child's)
@@ -83,7 +84,7 @@ export function useDividerSummary(row: DividerRowData | undefined, open: boolean
 export function DividerRow({ row }: { row: DividerRowData }) {
   const { storeKey } = useTranscriptContext();
   // UX wave U2b (decision 8): while the to-human view is in force MAWS folds no turn, so its line folds nothing
-  const unfolding = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.noTurnFold === true);
+  const unfolding = useTranscriptEntry(storeKey, (entry) => entry?.state.ui.noTurnFold === true);
   return unfolding ? <TurnLine row={row} /> : <FoldingDividerRow row={row} />;
 }
 
@@ -156,7 +157,7 @@ export function DividerDetails({ row, durationMs }: { row: DividerRowData; durat
 
 // R1: a string, so the divider re-renders only when the line itself changes.
 export function PluginStatusLine({ storeKey }: { storeKey: string }) {
-  const line = useTranscriptStore((state) => latestPluginLine(state.entries[storeKey]?.state.pluginStatus));
+  const line = useTranscriptEntry(storeKey, (entry) => latestPluginLine(entry?.state.pluginStatus));
   if (line === null) return null;
   return (
     <p className="transcript-plugin-status" title={line}>
@@ -194,8 +195,8 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
   const [error, setError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const receipt = rowId.receipt(row.turnId!);
-  const restoreState = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.receipts.get(receipt)?.state ?? 'applied');
-  const working = useTranscriptStore((state) => [...(state.entries[storeKey]?.state.turns.values() ?? [])].some((turn) => turn.state === 'open'));
+  const restoreState = useTranscriptEntry(storeKey, (entry) => entry?.state.ui.receipts.get(receipt)?.state ?? 'applied');
+  const working = useTranscriptEntry(storeKey, (entry) => [...(entry?.state.turns.values() ?? [])].some((turn) => turn.state === 'open'));
   const busy = checking || restoreState === 'undoing';
   const preview = async () => {
     if (!rewind || rewind.unavailable || busy || working) return;

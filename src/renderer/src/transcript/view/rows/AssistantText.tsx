@@ -5,14 +5,14 @@
 // owner's presenter, which draws a completed text only for a mark that closes.
 import { assistantPresentation, MarkedText } from '../../../owner/to-human/Presenter';
 import { hasMessages } from '../../../owner/to-human/message-ink';
-import { liveBuffer, useTranscriptStore } from '../../../stores/transcript';
+import { liveBuffer, useTranscriptEntry } from '../../../stores/transcript';
 import type { Row } from '../../model/rows';
 import { useTranscriptContext } from '../context';
 import { Markdown } from '../markdown/Markdown';
 
 export function AssistantTextRow({ row, text }: { row: Extract<Row, { kind: 'assistant_text' }>; text?: string }) {
   const { storeKey } = useTranscriptContext();
-  const buffer = useTranscriptStore((state) => liveBuffer(state.entries[storeKey], row));
+  const buffer = useTranscriptEntry(storeKey, (entry) => liveBuffer(entry, row));
   const markdown = text ?? buffer ?? row.markdown;
   if (!row.live && markdown.trim() === '') return null;
   const streaming = row.live ? assistantPresentation(markdown, true) : null;

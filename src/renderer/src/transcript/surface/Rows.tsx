@@ -20,7 +20,7 @@ import { ipc } from '../../ipc/client'; // UX wave U2b
 import { drawsEngine, firstEngineRef, hasInk } from '../../engine-surface/tree';
 import { hasClosedMarks } from '../../owner/to-human/message-ink';
 import { expandedTurnRows, turnRows } from '../model/derive';
-import { liveBuffer, useTranscriptStore } from '../../stores/transcript';
+import { liveBuffer, useTranscriptStore, useTranscriptEntry } from '../../stores/transcript';
 import type { Row } from '../model/rows';
 import { AgentMessageRow } from '../view/rows/AgentMessage'; // UX wave U3
 import { AssistantTextRow } from '../view/rows/AssistantText';
@@ -93,9 +93,9 @@ function FollowingNotice({ row, appSessionId, instanceId }: { row: Extract<Row, 
 function useAssistantInput(row: Extract<Row, { kind: 'assistant_text' }>) {
   const { storeKey } = useTranscriptContext();
   const appSessionId = useOwnerChannelSurface(); // local comment threads never ask the attached session's surface
-  const turn = useTranscriptStore((s) => row.turnId === null ? undefined : s.entries[storeKey]?.state.turns.get(row.turnId));
-  const live = useTranscriptStore((s) => liveBuffer(s.entries[storeKey], row));
-  const revealed = useTranscriptStore((s) => s.entries[storeKey]?.state.ui.revealed); // UX wave U3
+  const turn = useTranscriptEntry(storeKey, (entry) => row.turnId === null ? undefined : entry?.state.turns.get(row.turnId));
+  const live = useTranscriptEntry(storeKey, (entry) => liveBuffer(entry, row));
+  const revealed = useTranscriptEntry(storeKey, (entry) => entry?.state.ui.revealed); // UX wave U3
   const input = assistantInput({ ...row, markdown: live ?? row.markdown }, turn, revealed);
   const attached = useSurfaceAttached(appSessionId);
   const text = live ?? row.markdown;
@@ -110,8 +110,8 @@ function useAssistantInput(row: Extract<Row, { kind: 'assistant_text' }>) {
 // the fold; tool/group sites still wait for expansion. Shared registry addresses mean one ask per text block.
 export function FoldedAssistantProbes({ row }: { row: Extract<Row, { kind: 'divider' }> }) {
   const { storeKey } = useTranscriptContext();
-  const ownRows = useTranscriptStore((s) => {
-    const state = s.entries[storeKey]?.state;
+  const ownRows = useTranscriptEntry(storeKey, (entry) => {
+    const state = entry?.state;
     return !row.expanded && state && row.turnId !== null ? turnRows(state, row.turnId) : undefined;
   });
   return useMemo(() => {

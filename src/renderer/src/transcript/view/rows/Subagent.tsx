@@ -8,7 +8,7 @@
 // failed child's goes while the others keep ticking. The touch rule (ticket 830): where nothing points, the details
 // whose owners are drawn stand under the line, one a line: in a grouped row the drawn glyphs' (past four, the rest once
 // `+N` opens them), else every working agent's, which the line or its words carry.
-import { ticks, useTranscriptStore, workingDurationMs } from '../../../stores/transcript';
+import { ticks, useTranscriptStore, workingDurationMs, useTranscriptEntry } from '../../../stores/transcript';
 import { useDisclosureMotion } from '../../../ui/disclosure';
 import { Tip } from '../../../ui/tip';
 import { TouchFact } from '../../../ui/touch-fact';
@@ -83,7 +83,7 @@ function MoreGlyphs({ more, agents, details, open }: { more: boolean; agents: Su
 
 export function SubagentRow({ row }: { row: SubagentRowData }) {
   const { storeKey, actions } = useTranscriptContext();
-  const turn = useTranscriptStore((state) => (row.turnId === null ? undefined : state.entries[storeKey]?.state.turns.get(row.turnId)));
+  const turn = useTranscriptEntry(storeKey, (entry) => (row.turnId === null ? undefined : entry?.state.turns.get(row.turnId)));
   const working = !DONE.has(row.status);
   const live = useTranscriptStore((state) => ticks(state, storeKey));
   const now = useTicker(working && live);

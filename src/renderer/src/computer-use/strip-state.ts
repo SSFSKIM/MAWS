@@ -31,7 +31,7 @@ import { useSessionControls } from '../session/controls/controls-for';
 import { turnAtRest } from '../session/controls/types';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
-import { ticks, useTranscriptStore } from '../stores/transcript';
+import { ticks, useTranscriptStore, useTranscriptEntry } from '../stores/transcript';
 import type { TurnId } from '../transcript/model/rows';
 import { readComputerUse, type ComputerUseCall, type ComputerUseReading } from './reading';
 
@@ -203,7 +203,7 @@ const serverGoneOf = (status: EngineSessionStatus | undefined): boolean =>
 
 /** The strip's state for a session's full pane, and its Dismiss. */
 export function useComputerUse(appSessionId: AppSessionId): { state: StripState; dismiss(): void } {
-  const transcript = useTranscriptStore((s) => s.entries[appSessionId]?.state ?? null); // a session's main transcript is keyed by its id on every route
+  const transcript = useTranscriptEntry(appSessionId, (entry) => entry?.state ?? null); // a session's main transcript is keyed by its id on every route
   const ticking = useTranscriptStore((s) => ticks(s, appSessionId));
   const atRest = turnAtRest(useSessionControls(appSessionId)?.turn()); // a terminal session's port says no turn runs, and knows it
   const pending = useAttention((s) => selectPendingOf(s, appSessionId));

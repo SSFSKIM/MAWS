@@ -5,7 +5,7 @@
 import { useMemo } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { Icon } from '../../app/IconButton';
-import { useTranscriptStore } from '../../stores/transcript';
+import { useTranscriptEntry, activityOf } from '../../stores/transcript';
 import type { TurnActivity } from '../../transcript';
 import { SUMMARY_COPY } from '../copy';
 import { absolutePath, displayPath, sourcesOf, type Source } from './derive';
@@ -17,12 +17,12 @@ import { openFile } from '../../tools/code/open-file'; // UX wave U6b-1: beside 
 // The session's activity as C6 derives it whatever the reader disclosed; null while this page holds no entry for it.
 // Stable while no turn changed, so a disclosure change re-renders nothing that reads it.
 export function useSessionActivity(appSessionId: AppSessionId): TurnActivity[] | null {
-  return useTranscriptStore((s) => (s.entries[appSessionId] ? s.activity(appSessionId) : null));
+  return useTranscriptEntry(appSessionId, (entry) => (entry ? activityOf(entry) : null));
 }
 
 // What the part lists, or the note it says in its place: one rule, which `useHasSources` reads too.
 function useSourceList(appSessionId: AppSessionId): { sources: Source[] | null; note: string | null } {
-  const phase = useTranscriptStore((s) => s.entries[appSessionId]?.phase);
+  const phase = useTranscriptEntry(appSessionId, (entry) => entry?.phase);
   const activity = useSessionActivity(appSessionId);
   const sources = useMemo(() => (activity ? sourcesOf(activity) : null), [activity]);
   const note =

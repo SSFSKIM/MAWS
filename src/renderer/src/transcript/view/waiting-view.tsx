@@ -18,7 +18,7 @@ import type { AgentId, AppSessionId, AttentionId, ToolUseId } from '@shared/grap
 import { placeWaiting, type Placed } from '@shared/attention/waiting';
 import { isAddress } from '@shared/machine/address';
 import { selectWaitingForms, selectWaitingRequests, useAttention, type Settling } from '../../stores/attention';
-import { useTranscriptStore } from '../../stores/transcript';
+import { useTranscriptStore, useTranscriptEntry } from '../../stores/transcript';
 import { END_ROW, endRequestId } from '../model/keys';
 import type { Row, RowId } from '../model/rows';
 import { rowElementId } from './context';
@@ -122,7 +122,7 @@ export function useTranscriptWaiting({ storeKey, agent, rows, list, idPrefix }: 
 
   // §B: the calls that hold a waiting form, told to the store before paint, and again whenever the key's state starts
   // over (its ui is then a new object); an equal set changes nothing there.
-  const ui = useTranscriptStore((s) => s.entries[storeKey]?.state.ui);
+  const ui = useTranscriptEntry(storeKey, (entry) => entry?.state.ui);
   useLayoutEffect(() => {
     if (session !== null && ui !== undefined) useTranscriptStore.getState().setWaitingForms(storeKey, forms);
   }, [storeKey, session, forms, ui]);
@@ -243,7 +243,7 @@ export function useTranscriptWaiting({ storeKey, agent, rows, list, idPrefix }: 
   // session's waiting forms (else a form whose row is about to be drawn would still read as placed at the end). Until
   // its history is read the transcript is not offered to a caller outside either (`waitingViewsOf`), so such a caller
   // waits for it in the same way.
-  const phase = useTranscriptStore((s) => s.entries[storeKey]?.phase);
+  const phase = useTranscriptEntry(storeKey, (entry) => entry?.phase);
   const read = session !== null && phase !== undefined && phase !== 'hydrating';
   const ready = read && sameCalls(ui?.waitingForms ?? NO_CALLS, forms);
   useEffect(() => {

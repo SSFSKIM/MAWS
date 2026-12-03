@@ -51,7 +51,7 @@ export function openAnchor(appSessionId: AppSessionId, anchor: Pick<ItemAnchor, 
     });
     return true;
   };
-  const off = useTranscriptStore.subscribe(() => void (settle() && quiet()));
+  const off = useTranscriptStore.keyed.subscribe(key, () => void (settle() && quiet())); // perf-under-load M4: its key's notices alone
   const timer = setTimeout(() => !done && stop(), ANCHOR_WAIT_MS);
   // The wait is over; the jump, if it started, runs on in the store.
   function quiet() {

@@ -16,7 +16,7 @@ import { useStore } from 'zustand';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { LANE_A_WORDS } from '../../session/controls/lane-a';
 import { QuietSpinner } from '../../ui/spinner';
-import { useTranscriptStore } from '../../stores/transcript';
+import { useTranscriptEntry } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
 import type { TranscriptActions } from '../../transcript/view/context';
 import { Transcript, type TranscriptListHandle, type TranscriptProps } from '../../transcript/view/Transcript';
@@ -70,7 +70,7 @@ export function RemoteAgentTranscript({ appSessionId, agentId, actions, renderRe
   const sheetSession = useSheetKnown(appSessionId); // the question sheet's C6.2 (Z13): a subagent's sheet rows read the session's sheet
   const tail = useMemo(() => streamingRows(state.streaming, since), [state.streaming, since]);
   const list = useRef<TranscriptListHandle>(null);
-  const rows = useTranscriptStore((s) => s.entries[transcript.key]?.rows ?? NO_ROWS);
+  const rows = useTranscriptEntry(transcript.key, (entry) => entry?.rows ?? NO_ROWS);
   const drawnTail = useRef(tail);
   useLayoutEffect(() => {
     drawnTail.current = tail;

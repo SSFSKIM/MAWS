@@ -10,7 +10,7 @@ import { headingOf } from '@shared/attention/headings';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { ToolUseId } from '@shared/graph/ids';
 import { selectWaitingByCall, useAttention } from '../../../stores/attention';
-import { useTranscriptStore } from '../../../stores/transcript';
+import { useTranscriptStore, useTranscriptEntry } from '../../../stores/transcript';
 import { DisclosureBody } from '../../../ui/disclosure';
 import { waitingLabel } from '../../model/copy';
 import { heldByPermission, runLine, runSegments, type RunLine, type RunSegment } from '../../model/groups';
@@ -40,9 +40,9 @@ export function GroupRow({ row, renderCell, followCell }: { row: GroupRowData; r
   // decision 21: only an open turn of a session's own transcript is held by a permission that names none of its calls.
   // Read as one boolean, so a batch of the open turn re-renders no run, and the turn's calls are read only while
   // something waits.
-  const held = useTranscriptStore((state) => {
+  const held = useTranscriptEntry(storeKey, (entry) => {
     if (variant !== 'session' || row.turnId === null || waiting.size === 0) return false;
-    const turn = state.entries[storeKey]?.state.turns.get(row.turnId);
+    const turn = entry?.state.turns.get(row.turnId);
     return turn?.state === 'open' && heldByPermission(waiting, callsOfTurn(turn));
   });
   const line = runLine(row.cells, waiting, held);

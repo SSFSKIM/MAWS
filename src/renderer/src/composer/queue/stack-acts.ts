@@ -25,7 +25,7 @@ import { useHosts } from '../../stores/hosts';
 import { toast } from '../../stores/notices';
 import { useQueueStore } from '../../stores/queue';
 import { useSessions } from '../../stores/sessions';
-import { useTranscriptStore, type TranscriptEntry } from '../../stores/transcript';
+import { useTranscriptStore, type TranscriptEntry, useTranscriptEntry } from '../../stores/transcript';
 import { isBusy } from '../submit/submit-state';
 import { HOST_UPDATING, useHostHasThisWire } from './host-wire';
 import { STACK_WORDS, type Read, type StackRow, type TakenRow, type Unread, type WaitingRow } from './stack';
@@ -69,7 +69,7 @@ function readOfEntry(entry: TranscriptEntry | undefined): Read {
 export const readOf = (appSessionId: AppSessionId): Read => readOfEntry(useTranscriptStore.getState().entries[appSessionId]);
 /** The same, followed in a render. */
 export function useRead(appSessionId: AppSessionId): Read {
-  const entry = useTranscriptStore((s) => s.entries[appSessionId]);
+  const entry = useTranscriptEntry(appSessionId, (entry) => entry);
   return useMemo(() => readOfEntry(entry), [entry]);
 }
 

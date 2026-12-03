@@ -11,7 +11,7 @@ import { useMemo } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { FRESHNESS, useLoadedPlugins, type Freshness } from '../../sessions/observed'; // P2-A
 import { useSessions } from '../../stores/sessions';
-import { useTranscriptStore } from '../../stores/transcript';
+import { useTranscriptEntry } from '../../stores/transcript';
 import { PLUGIN, pluginLines } from '../../transcript';
 import { ReloadControls, useReloads } from '../../widgets/plugins/reload';
 import { SUMMARY_COPY } from '../copy';
@@ -33,7 +33,7 @@ function Header({ appSessionId, loaded, freshness }: { appSessionId: AppSessionI
 }
 
 export function Plugins({ appSessionId, embedded = false }: { appSessionId: AppSessionId; embedded?: boolean }) {
-  const status = useTranscriptStore((s) => s.entries[appSessionId]?.state.pluginStatus);
+  const status = useTranscriptEntry(appSessionId, (entry) => entry?.state.pluginStatus);
   const lines = useMemo(() => (status ? pluginLines(status) : []), [status]);
   const { plugins, freshness } = useLoadedPlugins(appSessionId); // P2-A
   const loaded = plugins.length;

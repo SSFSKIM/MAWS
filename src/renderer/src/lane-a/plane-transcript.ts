@@ -96,7 +96,7 @@ import { normalizeInterruptRow, withInterruptEnd } from './source/interrupt';
 import { drawingOf, drawingsDiffer, isResponse, NONE_OFF, ownerInput, undoneEvents, type Drawing } from './source/off-chain';
 
 /** What the adapter reads of MAWS's transcript store: whether a row's events have been applied under a key. */
-export type TranscriptStoreApi = Pick<ReturnType<typeof createTranscriptStore>, 'getState' | 'subscribe'>;
+export type TranscriptStoreApi = Pick<ReturnType<typeof createTranscriptStore>, 'getState' | 'keyed'>;
 
 export type PlaneTranscriptState = {
   /** The source MAWS's view attaches under `key`; a new one when the transcript is rebuilt (older rows, a new subscription). */
@@ -434,7 +434,7 @@ export class PlaneTranscript {
 
   open(): void {
     if (this.subscription) return;
-    this.offStore ??= this.store.subscribe(() => {
+    this.offStore ??= this.store.keyed.subscribe(this.key, () => { // perf-under-load M4: its key's notices alone
       if (this.settleLanded()) this.publish();
       this.firstRowsDrawn();
     });

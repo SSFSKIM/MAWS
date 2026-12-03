@@ -12,7 +12,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { status } from '../../../../../test/support/builders';
 import { resetSurfaceRegistry } from '../../engine-surface/registry';
 import { useSessions } from '../../stores/sessions';
-import { useTranscriptStore } from '../../stores/transcript';
+import { useTranscriptStore, useTranscriptEntry } from '../../stores/transcript';
 import { runOfOneId } from '../model/groups';
 import { builder } from '../model/test-events';
 import { Disclosures, TranscriptProvider } from '../view/context';
@@ -49,7 +49,7 @@ const callsOf = (ask: Ask | undefined) => (ask?.props.calls as { tool_use_id: st
 
 // The session's rows as the window draws them, re-drawn as the derivation changes them, where the surface is attached
 function Rows({ storeKey }: { storeKey: string }) {
-  const rows = useTranscriptStore((state) => state.entries[storeKey]?.rows ?? []);
+  const rows = useTranscriptEntry(storeKey, (entry) => entry?.rows ?? []);
   return <>{rows.map((row) => <div key={row.id} data-row={row.id}><RowView row={row} /></div>)}</>;
 }
 async function mount(events: SessionEvent[]) {

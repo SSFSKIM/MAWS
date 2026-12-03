@@ -222,7 +222,7 @@ function readAgainAtReturn(key: string, machine: MachineRef): void {
     });
   };
   const offMachines = useMachines.subscribe(check);
-  const offTranscripts = useTranscriptStore.subscribe(check);
+  const offTranscripts = useTranscriptStore.keyed.subscribe(key, check); // perf-under-load M4: its key's notices alone
   check();
 }
 
@@ -334,7 +334,7 @@ function readAgainAtReady(key: string, after: number): void {
     void transcripts().retry(key);
   };
   const offHosts = useHosts.subscribe(check);
-  const offTranscripts = useTranscriptStore.subscribe(check);
+  const offTranscripts = useTranscriptStore.keyed.subscribe(key, check); // perf-under-load M4: its key's notices alone
   check();
 }
 
@@ -1165,7 +1165,8 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
 }
 
 // One source per key and client: C5's agent tab and C8's drill-in mount the same source, hence one attachment and one
-// state in the store.
+// state in the store. perf-under-load M4 (board 951): a source is let go with its key's state, once the store holds
+// neither the key's entry nor an attachment of it (an evicted detached key, a dropped one), so what it holds goes too.
 const sources = new WeakMap<MawsBridge, Map<string, TranscriptSource>>();
 
 // P5 O7 M2: where a held gap goes, and whether an event of the history is at or after it: an event of the gap's launch
@@ -1187,7 +1188,16 @@ export function ipcSourceOver(client: MawsBridge, appSessionId: AppSessionId, ag
   let known = sources.get(client);
   if (!known) sources.set(client, (known = new Map()));
   let source = known.get(key);
-  if (!source) known.set(key, (source = agentId === undefined ? sessionSource(client, appSessionId) : childSource(client, appSessionId, agentId)));
+  if (!source) {
+    const made = (source = agentId === undefined ? sessionSource(client, appSessionId) : childSource(client, appSessionId, agentId));
+    known.set(key, made);
+    const off = useTranscriptStore.keyed.subscribe(key, () => {
+      const store = useTranscriptStore.getState();
+      if (store.entries[key] !== undefined || store.attached(key)) return;
+      off();
+      if (known.get(key) === made) known.delete(key);
+    });
+  }
   return source;
 }
 

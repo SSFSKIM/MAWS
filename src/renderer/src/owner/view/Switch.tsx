@@ -12,7 +12,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { focusedSession } from '../../composer/ComposerAppKeys';
 import type { TranscriptUi } from '../../transcript/model/reduce';
-import { useTranscriptStore } from '../../stores/transcript';
+import { useTranscriptStore, useTranscriptEntry } from '../../stores/transcript';
 import { toast } from '../../stores/notices'; // M5
 import { MOD_DRAWS_NOTICE, SWITCH } from './copy';
 import { reportViewOf } from './mirror';
@@ -27,8 +27,8 @@ const drawsInForce = (ui: Pick<TranscriptUi, 'ownerLane' | 'noTurnFold' | 'modDr
 
 export function ViewSwitch({ appSessionId }: { appSessionId: AppSessionId }) {
   const key = appSessionId; // the session transcript's store key (`ipcSource`, the plane transcript's alike)
-  const shown = useTranscriptStore((s) => {
-    const ui = s.entries[key]?.state?.ui;
+  const shown = useTranscriptEntry(key, (entry) => {
+    const ui = entry?.state?.ui;
     return drawsInForce(ui) ? (reportViewOf(ui) ? 'report' : 'transcript') : null;
   });
   if (shown === null) return null;

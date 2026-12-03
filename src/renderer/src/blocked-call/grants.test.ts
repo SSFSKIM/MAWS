@@ -496,10 +496,11 @@ describe('the grant that is out (Design 4)', () => {
     const id = at('follows') as AppSessionId;
     ready(id);
     const offs: ReturnType<typeof vi.fn>[] = [];
-    for (const store of [useTranscriptStore, useQueueStore, useLaneA, useSessions, useMachines] as { subscribe: (listener: () => void) => () => void }[]) {
+    // the session's hold follows its own key of the transcript store (perf-under-load M4)
+    for (const store of [useTranscriptStore, useQueueStore, useLaneA, useSessions, useMachines, useTranscriptStore.keyed] as { subscribe: (...args: unknown[]) => () => void }[]) {
       const subscribe = store.subscribe.bind(store);
-      vi.spyOn(store, 'subscribe').mockImplementation((listener: () => void) => {
-        const off = vi.fn(subscribe(listener));
+      vi.spyOn(store, 'subscribe').mockImplementation((...args: unknown[]) => {
+        const off = vi.fn(subscribe(...args));
         offs.push(off);
         return off;
       });

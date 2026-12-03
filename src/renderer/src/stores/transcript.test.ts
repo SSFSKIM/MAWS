@@ -8,7 +8,7 @@ import { api, BASH_RESULT, builder, request, tool, uuid } from '../transcript/mo
 import type { TranscriptSource } from '../transcript/source/types';
 import { synthesise } from '../../../../test/support/synth-transcript';
 import { turnDerivations } from '../transcript/model/derive';
-import { createTranscriptStore, liveBuffer } from './transcript';
+import { createTranscriptStore, DETACHED_KEPT, liveBuffer } from './transcript';
 import { runOfOneId } from '../transcript/model/groups';
 
 // A source whose snapshot is fixed and whose batches the test pushes.
@@ -78,13 +78,14 @@ describe('transcript store', () => {
   });
 
   // UX wave U5a (Decision Log 52): a selector over `attached` (the refusal dialog's) hears the last holder go
-  it('the last detach tells the store’s subscribers that the key is no longer attached; an earlier one tells nothing', async () => {
+  // perf-under-load M4: the key's readers, by its entry set again
+  it('the last detach tells the key’s readers that the key is no longer attached; an earlier one tells nothing', async () => {
     const store = createTranscriptStore();
     const fake = pushSource(twoTurns().events);
     await store.getState().attach(KEY, fake.source);
     await store.getState().attach(KEY, fake.source); // a second holder of the same source
     const heard: boolean[] = [];
-    const off = store.subscribe((state) => heard.push(state.attached(KEY)));
+    const off = store.keyed.subscribe(KEY, () => heard.push(store.getState().attached(KEY)));
     store.getState().detach(KEY);
     expect(heard).toEqual([]);
     store.getState().detach(KEY);
@@ -924,5 +925,74 @@ describe('a run’s toggle beside a run of one of the same call', () => {
     const group = store.getState().rows(KEY).find((row) => row.kind === 'group');
     expect([lone().runExpanded, group?.kind === 'group' && group.expanded]).toEqual([true, false]);
     expect(runOfOneId(lone())).not.toBe(rowId.group(cellId.tool(tool('x')))); // a key of its turn's, not the run's site id
+  });
+});
+
+// perf-under-load M4 (board 951; the spec's Design §6, "Retention is bounded"): a detached transcript keeps its derived
+// state only while it is among the 16 most recently shown keys. An evicted key keeps what the reader opened and where
+// they follow, drops its events and rows, and hydrates on return as on its first open.
+describe('detached transcripts', () => {
+  const keyOf = (n: number) => `detached-${n}`;
+  async function opened(store: ReturnType<typeof createTranscriptStore>, key: string) {
+    await store.getState().attach(key, pushSource(twoTurns().events).source);
+  }
+
+  it('the seventeenth detached key drops the oldest’s events and rows and keeps its reader state', async () => {
+    expect(DETACHED_KEPT).toBe(16);
+    const store = createTranscriptStore();
+    await opened(store, keyOf(0));
+    const first = store.getState().entries[keyOf(0)]!.state.order[0]!;
+    store.getState().toggleTurn(keyOf(0), first); // the reader opens the first turn
+    store.getState().setFollowing(keyOf(0), false); // and reads back up the transcript
+    const opens = store.getState().rows(keyOf(0)).length;
+    store.getState().detach(keyOf(0));
+    for (let n = 1; n < DETACHED_KEPT; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    expect(store.getState().entries[keyOf(0)]).toBeDefined(); // sixteen detached: all kept
+    await opened(store, keyOf(DETACHED_KEPT));
+    store.getState().detach(keyOf(DETACHED_KEPT));
+    expect(store.getState().entries[keyOf(0)]).toBeUndefined();
+    expect(store.getState().rows(keyOf(0))).toEqual([]);
+    for (let n = 1; n <= DETACHED_KEPT; n++) expect(store.getState().entries[keyOf(n)]).toBeDefined();
+    // on return it opens through its loading state, with what the reader opened and where they follow
+    const fake = pushSource(twoTurns().events);
+    const attaching = store.getState().attach(keyOf(0), fake.source);
+    expect(store.getState().entries[keyOf(0)]).toMatchObject({ phase: 'hydrating', rows: [], following: false });
+    await attaching;
+    expect(store.getState().rows(keyOf(0))).toHaveLength(opens);
+    expect(store.getState().entries[keyOf(0)]!.state.ui.expandedTurns.has(first)).toBe(true);
+  });
+
+  it('counts a key from its last detach: one shown again since is kept, and an attached key is never let go', async () => {
+    const store = createTranscriptStore();
+    await opened(store, 'held');
+    for (let n = 0; n <= DETACHED_KEPT; n++) {
+      if (n === DETACHED_KEPT) {
+        await store.getState().attach(keyOf(0), pushSource(twoTurns().events).source); // the oldest, shown again
+        store.getState().detach(keyOf(0));
+      }
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    expect(store.getState().entries[keyOf(0)]).toBeDefined();
+    expect(store.getState().entries[keyOf(1)]).toBeUndefined(); // the oldest detach
+    expect(store.getState().entries.held).toBeDefined();
+    expect(store.getState().attached('held')).toBe(true);
+  });
+
+  it('a key dropped is forgotten whole: it returns with no reader state', async () => {
+    const store = createTranscriptStore();
+    await opened(store, keyOf(0));
+    store.getState().setFollowing(keyOf(0), false);
+    store.getState().detach(keyOf(0));
+    for (let n = 1; n <= DETACHED_KEPT; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    store.getState().drop(keyOf(0));
+    void store.getState().attach(keyOf(0), pushSource([]).source);
+    expect(store.getState().entries[keyOf(0)]!.following).toBe(true);
   });
 });

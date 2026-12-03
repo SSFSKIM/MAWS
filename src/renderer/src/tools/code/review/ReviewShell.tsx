@@ -31,7 +31,7 @@ import { machineFor } from '../../../ipc/machine';
 import { CommentCardHost, type CardFrame } from '../../../side/card/CardHost';
 import { focusAtEnd } from '../../../side/card/CommentCard';
 import { leaveCard, useCommentCard } from '../../../side/card/store';
-import { useTranscriptStore } from '../../../transcript';
+import { NO_TRANSCRIPT_ROWS, useTranscriptEntry } from '../../../stores/transcript'; // perf-under-load M4
 import { QuietSpinner } from '../../../ui/spinner';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../../ui/tip';
 import { REFUSAL, REVIEW_COPY } from '../copy';
@@ -420,7 +420,7 @@ export function scopeWordsOf(scope: ReviewScope | null, data: ReviewData, listed
 // transcript whose divider lists files; with none it is disabled with its reason.
 function ScopeChips({ ui, data, scope, appSessionId }: { ui: StoreApi<ReviewUi>; data: ReviewData; scope: ReviewScope | null; appSessionId: AppSessionId }) {
   const turnId = useStore(ui, (s) => s.turnId);
-  const latest = useTranscriptStore((s) => latestTurnWithFiles(s.rows(appSessionId)));
+  const latest = useTranscriptEntry(appSessionId, (entry) => latestTurnWithFiles(entry?.rows ?? NO_TRANSCRIPT_ROWS));
   const group = useRef<HTMLDivElement>(null);
   // The chip just pressed from the keyboard (the word cut's M3 panel): its scope's words come with its press, under the
   // focus that pressed it, and a `Tip` shows content that arrives under focus only on the next focus (its pinned rule, so

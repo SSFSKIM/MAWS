@@ -13,7 +13,7 @@ import { useSurfaceSite } from '../../engine-surface/site';
 import type { SiteAnswer } from '../../engine-surface/registry';
 import { drawsEngine, firstEngineRef, hasInk } from '../../engine-surface/tree';
 import type { AskedSite } from '@shared/engine/surface';
-import { liveBuffer, useTranscriptStore } from '../../stores/transcript';
+import { liveBuffer, useTranscriptEntry } from '../../stores/transcript';
 import { turnRows } from '../model/derive';
 import type { Cell, Row, RowId, TurnId } from '../model/rows';
 import { useDisclosure, useTranscriptContext } from '../view/context';
@@ -72,7 +72,7 @@ const NO_PROPS: Record<string, unknown> = {};
 function useRowAsk(row: Row | undefined): Ask | null {
   const { storeKey } = useTranscriptContext();
   const { state, turn } = useTranscriptSurface(row ?? NOTHING);
-  const live = useTranscriptStore((s) => (row?.kind === 'assistant_text' ? liveBuffer(s.entries[storeKey], row) : undefined));
+  const live = useTranscriptEntry(storeKey, (entry) => (row?.kind === 'assistant_text' ? liveBuffer(entry, row) : undefined));
   const [expanded] = useDisclosure(`line:${row?.id ?? ''}`);
   if (row === undefined || state === undefined) return null;
   const revealed = state.ui.revealed;

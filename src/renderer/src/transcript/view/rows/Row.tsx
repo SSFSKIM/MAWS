@@ -5,7 +5,7 @@
 // opens or folds the work area (motion.ts); board ticket 850: so does a row of a stretch its record line opens or folds,
 // and of a branch its rewind's line reveals or hides.
 import { useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
-import { useTranscriptStore } from '../../../stores/transcript';
+import { useTranscriptEntry } from '../../../stores/transcript';
 import { useDisclosureMotion } from '../../../ui/disclosure';
 import { NOT_IN_CONTEXT } from '../../model/copy';
 import type { Row } from '../../model/rows';
@@ -100,8 +100,7 @@ export function RowView({ row }: { row: Row }) {
 
 function RowFrame({ row, frameRef, children }: { row: Row; frameRef?: Ref<HTMLDivElement>; children: ReactNode }) {
   const { idPrefix, storeKey } = useTranscriptContext();
-  const mark = useTranscriptStore((state) => {
-    const entry = state.entries[storeKey];
+  const mark = useTranscriptEntry(storeKey, (entry) => {
     if (row.turnId === null || !(entry?.state.hidden?.turns.includes(row.turnId) ?? false)) return null;
     return opensTurn(row, entry?.rows) ? 'opens' : 'muted';
   });
