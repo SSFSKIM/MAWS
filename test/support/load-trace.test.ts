@@ -3,7 +3,7 @@
 // children's), by the part of its name or, for a name of no part, of its nearest ancestor's; script is split into the
 // named phases by the sampled stacks; other threads and processes are left out; an incomplete set of switches is refused.
 import { describe, expect, test } from 'vitest';
-import { switchParts, switchSpans, switchSummary, type TraceEvent } from './load-trace';
+import { switchParts, switchSpans, switchSummary, topFunctionsOf, type TraceEvent } from './load-trace';
 
 const X = (name: string, ts: number, dur: number, tid = 1, pid = 7): TraceEvent => ({ name, ph: 'X', ts, dur, pid, tid });
 const META: TraceEvent[] = [
@@ -124,6 +124,76 @@ describe('switchParts: script split by the sampled stacks', () => {
   });
 });
 
+describe('switchParts: what the script is, by name', () => {
+  // React's own frames as its built renderer keeps them (react-dom 19's client, unminified in the harness build): a render
+  // pass under renderRootSync, a commit under commitRoot, the passive effects under flushPassiveEffects
+  const frame = (id: number, functionName: string, parent?: number, url = '') => ({ id, callFrame: { functionName, url }, ...(parent === undefined ? {} : { parent }) });
+  const ASSETS = 'file:///private/var/folders/x/T/maws-build/out/renderer/assets';
+  const events: TraceEvent[] = [
+    ...META,
+    X('FunctionCall', 1_000, 10_000),
+    { name: 'Profile', ph: 'P', ts: 0, pid: 7, tid: 1, id: '0x1', args: { data: { startTime: 1_000 } } },
+    {
+      name: 'ProfileChunk',
+      ph: 'P',
+      ts: 0,
+      pid: 7,
+      tid: 3,
+      id: '0x1',
+      args: {
+        data: {
+          cpuProfile: {
+            nodes: [
+              frame(1, '(root)'),
+              frame(2, 'performWorkOnRoot', 1, `${ASSETS}/ui-abc.js`),
+              frame(3, 'renderRootSync', 2, `${ASSETS}/ui-abc.js`),
+              frame(4, 'TranscriptRow', 3, `${ASSETS}/index-def.js`), // a component's own render: React's render pass
+              frame(5, 'ComposerBody', 3, `${ASSETS}/index-def.js`), // an inner phase names it: the composer, not React
+              frame(6, 'commitRoot', 2, `${ASSETS}/ui-abc.js`),
+              frame(7, 'commitMutationEffectsOnFiber', 6, `${ASSETS}/ui-abc.js`),
+              frame(8, 'flushPassiveEffects', 1, `${ASSETS}/ui-abc.js`),
+              frame(9, 'useLayoutRows', 8, `${ASSETS}/index-def.js`), // an effect's body: commit and effects
+              frame(10, 'parseSomething', 1, `${ASSETS}/index-def.js`), // outside React: the rest of script
+              frame(11, '(garbage collector)', 1),
+            ],
+            samples: [4, 4, 4, 5, 7, 9, 10, 10, 11, 4],
+          },
+          timeDeltas: [0, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000],
+        },
+      },
+    },
+  ];
+
+  test('React’s render pass and its commit with the effects, each to its own phase; the composer still the composer', () => {
+    const [parts] = switchParts(events, [{ from: 1_000, to: 11_000 }], 7);
+    // samples 1 to 3 and 10 a row's render (4 ms), 4 the composer (1), 5 a mutation and 6 an effect (2), 7 and 8 script
+    // outside React (2), 9 the collector (1)
+    expect(parts).toEqual(expect.objectContaining({ scriptMs: 10, reactRenderMs: 4, reactCommitMs: 2, composerMs: 1, scriptRestMs: 3, phaseCoverage: 1 }));
+  });
+
+  test('the top functions by self time inside script: a name and a file’s basename, never a path, with each one’s share of the unnamed rest', () => {
+    const [parts] = switchParts(events, [{ from: 1_000, to: 11_000 }], 7);
+    expect(parts!.topFunctions).toEqual([
+      { name: 'TranscriptRow', file: 'index-def.js', selfMs: 4, restMs: 0, restShare: 0 },
+      { name: 'parseSomething', file: 'index-def.js', selfMs: 2, restMs: 2, restShare: 0.67 },
+      { name: 'ComposerBody', file: 'index-def.js', selfMs: 1, restMs: 0, restShare: 0 },
+      { name: 'commitMutationEffectsOnFiber', file: 'ui-abc.js', selfMs: 1, restMs: 0, restShare: 0 },
+      { name: 'useLayoutRows', file: 'index-def.js', selfMs: 1, restMs: 0, restShare: 0 },
+      { name: '(garbage collector)', file: '', selfMs: 1, restMs: 1, restShare: 0.33 },
+    ]);
+    expect(JSON.stringify(parts!.topFunctions)).not.toMatch(/\//);
+  });
+
+  test('per session: the switches’ top functions summed and averaged per switch, the largest first', () => {
+    const [a] = switchParts(events, [{ from: 1_000, to: 11_000 }], 7);
+    const top = topFunctionsOf([a!, a!], 2);
+    expect(top).toEqual([
+      { name: 'TranscriptRow', file: 'index-def.js', selfMs: 4, restMs: 0, restShare: 0 },
+      { name: 'parseSomething', file: 'index-def.js', selfMs: 2, restMs: 2, restShare: 0.67 },
+    ]);
+  });
+});
+
 describe('switchSummary: the medians, and the largest of the parts a switch spends', () => {
   const part = (over: Partial<Record<string, number | null>>) => ({ totalMs: 50, validationMs: 1, reduceMs: 2, markdownMs: 3, layoutMs: 4, composerMs: 5, queryMs: 1, paintMs: 1, scriptRestMs: 2, otherMs: 1, waitMs: 30, ...over });
   test('the median of each part over the switches that have it; the largest among the spent parts, not the wait', () => {
@@ -133,6 +203,9 @@ describe('switchSummary: the medians, and the largest of the parts a switch spen
   });
   test('no largest while a phase is withheld from every switch', () => {
     expect(switchSummary([part({ composerMs: null })]).largest).toBeNull();
+  });
+  test('the parts that are not numbers (the top functions) stay out of the medians', () => {
+    expect(switchSummary([{ ...part({}), topFunctions: [] } as never]).medians).not.toHaveProperty('topFunctions');
   });
 });
 

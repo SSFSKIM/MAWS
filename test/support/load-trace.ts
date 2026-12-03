@@ -8,12 +8,14 @@
 // the switch is the wait. Script is split into Design §1's named phases by the V8 sampler's stacks in the same trace
 // (the `disabled-by-default-v8.cpu_profiler` category's Profile event on the main thread and its ProfileChunks; the renderer
 // is built unminified, so its functions keep their names): each sample's time goes to the innermost frame that names a
-// phase in PHASES (validation and copy, reduce and derive, the composer's remount, query refetches, measurement), and
-// measurement in script is counted with style and layout. A sample counts only for the script time it overlaps (a
+// phase in PHASES (validation and copy, reduce and derive, the composer's remount, query refetches, measurement, and
+// React's own render pass and commit with its effects), and measurement in script is counted with style and layout. A sample counts only for the script time it overlaps (a
 // sample's stack can stand over an idle stretch), and runs to the next sample, the last for one sampling interval.
 // Where the samples cover less than PHASE_COVERAGE of the switch's script time, the phases are withheld (null) rather
 // than guessed. Markdown parse is the page probe's own timers, which the diagnostic reads around each switch. What no
-// phase names stays `scriptRestMs`, so a reader sees how much of script the names cover. Only part names and times leave.
+// phase names stays `scriptRestMs`, so a reader sees how much of script the names cover. Each switch also names its top
+// functions by self time inside script (the sampled leaf frame), each with how much of `scriptRestMs` it is, so the unnamed
+// rest has names. Only part names, function names, a file's basename and times leave (DL-12: no path).
 //
 // Trace events are the protocol's: complete events (`ph: 'X'`) with `ts` and `dur` in microseconds, the main thread
 // (`CrRendererMain`) named by its `thread_name` metadata event.
@@ -48,13 +50,29 @@ const partOf = (name: string): Part | null => (SCRIPT.has(name) ? 'script' : LAY
 // Design §1's phases of a switch, by the renderer's own function names at this head (src/renderer/src/ipc/client.ts's
 // validation and addressing lift, the transcript model's and stores' apply/fold/reduce/derive functions, the composer's
 // components, TanStack Query's fetch path and the app's query hooks, any measuring function). The innermost match wins.
-export const PHASES: { phase: 'validation' | 'reduce' | 'composer' | 'query' | 'measure'; name: RegExp }[] = [
+// React's own work (react-dom 19's client, whose function names the unminified harness build keeps): its render pass,
+// under the root's render loop, and its commit with the layout and passive effects. A frame of the app's own inside them
+// (a component, an effect) is theirs unless an inner phase names it. The root's `performWorkOnRoot` holds both, so it is
+// neither.
+export const PHASES: { phase: 'validation' | 'reduce' | 'composer' | 'query' | 'measure' | 'reactRender' | 'reactCommit'; name: RegExp }[] = [
   { phase: 'validation', name: /^(validateCommandOutput|validateEventPayload|validateCommandInput|lift)$/ },
   { phase: 'measure', name: /measure|^getBoundingClientRect$/i },
   { phase: 'reduce', name: /^(apply|fold|reduce|derive)[A-Z]\w*$/ },
   { phase: 'composer', name: /^Composer\w*$/ },
   { phase: 'query', name: /^#?(executeFetch|fetchOptimistic|fetchQuery|refetch|onQueryUpdate|useCommand|useQuery|useBaseQuery|useQueries)$/ },
+  { phase: 'reactRender', name: /^(renderRootSync|renderRootConcurrent|workLoopSync|workLoopConcurrentByScheduler|performUnitOfWork|beginWork|completeWork|completeUnitOfWork|renderWithHooks)$/ },
+  { phase: 'reactCommit', name: /^(commitRoot|flushPendingEffects|flushPassiveEffects|flushMutationEffects|flushLayoutEffects|flushSpawnedWork|commit[A-Za-z]*OnFiber|recursivelyTraverse[A-Za-z]*Effects)$/ },
 ];
+
+// The top functions a switch names, by self time inside its script
+export const TOP_FUNCTIONS = 8;
+export interface TopFunction {
+  name: string; // the frame's function name, `(anonymous)` for none
+  file: string; // its script's basename, never a path ('' for V8's own frames)
+  selfMs: number; // its sampled self time inside the switch's script
+  restMs: number; // of which in no named phase
+  restShare: number; // restMs as a share of the switch's scriptRestMs
+}
 
 export const PHASE_COVERAGE = 0.9;
 
@@ -65,7 +83,10 @@ export interface SwitchParts {
   reduceMs: number | null;
   composerMs: number | null;
   queryMs: number | null;
+  reactRenderMs: number | null; // React's render pass (components' own render included)
+  reactCommitMs: number | null; // React's commit and its layout and passive effects
   scriptRestMs: number | null; // script no phase names
+  topFunctions: TopFunction[] | null; // null where the phases are withheld
   phaseCoverage: number; // the share of the switch's script time the samples cover
   layoutMs: number; // style, layout and measurement
   paintMs: number;
@@ -80,9 +101,11 @@ const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, 
  * the profile's `Profile` event on the profiled thread and its `ProfileChunk`s from the sampler's own thread
  * (`v8:ProfEvntProc`), so a chunk belongs to the profile its process and id name, whatever thread wrote it.
  */
-function samplesOf(events: readonly TraceEvent[], pid: number, tid: number): { at: number; end: number; phase: string | null }[] {
-  const out: { at: number; end: number; phase: string | null }[] = [];
-  const profiles = new Map<string, { at: number; nodes: Map<number, ProfileNode>; samples: { at: number; end: number; phase: string | null }[] }>();
+type Sampled = { at: number; end: number; phase: string | null; leaf: string };
+const basename = (url: string | undefined) => (url ? (url.split(/[?#]/)[0]!.split('/').pop() ?? '') : '');
+function samplesOf(events: readonly TraceEvent[], pid: number, tid: number): Sampled[] {
+  const out: Sampled[] = [];
+  const profiles = new Map<string, { at: number; nodes: Map<number, ProfileNode>; samples: Sampled[] }>();
   for (const e of events) {
     if (e.ph !== 'P' || e.pid !== pid || e.id === undefined) continue;
     if (e.name === 'Profile' && e.tid === tid) profiles.set(e.id, { at: e.args?.data?.startTime ?? e.ts, nodes: new Map(), samples: [] });
@@ -98,7 +121,9 @@ function samplesOf(events: readonly TraceEvent[], pid: number, tid: number): { a
         const name = n.callFrame.functionName;
         phase = PHASES.find((p) => p.name.test(name))?.phase ?? null;
       }
-      profile.samples.push({ at: profile.at, end: profile.at, phase });
+      const top = profile.nodes.get(id)?.callFrame;
+      const leaf = `${top?.functionName || '(anonymous)'}\u0000${basename(top?.url)}`;
+      profile.samples.push({ at: profile.at, end: profile.at, phase, leaf });
     });
   }
   // each sample runs to its profile's next; the last for the interval before it
@@ -164,19 +189,33 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
       parts[part ?? 'other'] += Math.max(0, self);
     }
     // each sample's time inside the switch and inside script, by its phase; what the samples cover of script
-    const phases: Record<string, number> = { validation: 0, reduce: 0, composer: 0, query: 0, measure: 0 };
+    const phases: Record<string, number> = { validation: 0, reduce: 0, composer: 0, query: 0, measure: 0, reactRender: 0, reactCommit: 0 };
+    const leaves = new Map<string, { self: number; rest: number }>();
     let covered = 0;
     for (const s of samples) {
       if (s.end <= from || s.at >= to) continue;
       const t = within(Math.max(s.at, from), Math.min(s.end, to), script);
+      if (t === 0) continue;
       covered += t;
       if (s.phase !== null) phases[s.phase]! += t;
+      const leaf = leaves.get(s.leaf) ?? { self: 0, rest: 0 };
+      leaf.self += t;
+      if (s.phase === null) leaf.rest += t;
+      leaves.set(s.leaf, leaf);
     }
     const coverage = parts.script === 0 ? 1 : covered / parts.script;
     const known = coverage >= PHASE_COVERAGE;
     const measure = known ? Math.min(phases.measure!, parts.script) : 0;
     const scriptOwn = parts.script - measure;
-    const named = phases.validation! + phases.reduce! + phases.composer! + phases.query!;
+    const named = phases.validation! + phases.reduce! + phases.composer! + phases.query! + phases.reactRender! + phases.reactCommit!;
+    const rest = Math.max(0, scriptOwn - named);
+    const topFunctions = [...leaves]
+      .sort((a, b) => b[1].self - a[1].self)
+      .slice(0, TOP_FUNCTIONS)
+      .map(([key, { self, rest: r }]) => {
+        const [name, file] = key.split('\u0000') as [string, string];
+        return { name, file, selfMs: ms(self), restMs: ms(r), restShare: rest === 0 ? 0 : Math.round((r / rest) * 100) / 100 };
+      });
     const busy = parts.script + parts.layout + parts.paint + parts.other;
     const phase = (us: number) => (known ? ms(us) : null);
     return {
@@ -186,7 +225,10 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
       reduceMs: phase(phases.reduce!),
       composerMs: phase(phases.composer!),
       queryMs: phase(phases.query!),
-      scriptRestMs: phase(Math.max(0, scriptOwn - named)),
+      reactRenderMs: phase(phases.reactRender!),
+      reactCommitMs: phase(phases.reactCommit!),
+      scriptRestMs: phase(rest),
+      topFunctions: known ? topFunctions : null,
       phaseCoverage: Math.round(coverage * 100) / 100,
       layoutMs: ms(parts.layout + measure),
       paintMs: ms(parts.paint),
@@ -211,11 +253,11 @@ export function switchSpans(events: readonly TraceEvent[], rendererPid: number, 
 
 // The parts a switch spends, of which M18's entry reading is the largest: the wait (the main thread idle, which the
 // round trip and any other awaited answer fill) and the total are read beside them, not among them.
-export const SPENT_PARTS = ['validationMs', 'reduceMs', 'markdownMs', 'layoutMs', 'composerMs', 'queryMs', 'paintMs', 'scriptRestMs', 'otherMs'] as const;
+export const SPENT_PARTS = ['validationMs', 'reduceMs', 'markdownMs', 'layoutMs', 'composerMs', 'queryMs', 'reactRenderMs', 'reactCommitMs', 'paintMs', 'scriptRestMs', 'otherMs'] as const;
 
 /** The median of each part over the switches that have it (null where none has), and the largest spent part, if known. */
-export function switchSummary(parts: readonly Record<string, number | null>[]): { medians: Record<string, number | null>; largest: string | null } {
-  const keys = [...new Set(parts.flatMap((p) => Object.keys(p)))];
+export function switchSummary(parts: readonly Record<string, unknown>[]): { medians: Record<string, number | null>; largest: string | null } {
+  const keys = [...new Set(parts.flatMap((p) => Object.keys(p)))].filter((k) => k !== 'topFunctions'); // a list, not a part
   const medians: Record<string, number | null> = {};
   for (const k of keys) {
     const values = parts.map((p) => p[k]).filter((v): v is number => typeof v === 'number').sort((a, b) => a - b);
@@ -225,4 +267,29 @@ export function switchSummary(parts: readonly Record<string, number | null>[]): 
   const spent = SPENT_PARTS.filter((k) => k in medians);
   const largest = spent.some((k) => medians[k] === null) ? null : ([...spent].sort((a, b) => medians[b]! - medians[a]!)[0] ?? null);
   return { medians, largest };
+}
+
+/**
+ * The top functions over several switches (a session's): each function's self and unnamed time per switch, averaged over
+ * `parts` (a switch that did not name it counts zero), its share of their unnamed rest, the largest `n` first. Each
+ * switch names its own top TOP_FUNCTIONS only, so a function below that in every switch is not among them.
+ */
+export function topFunctionsOf(parts: readonly Pick<SwitchParts, 'topFunctions' | 'scriptRestMs'>[], n = TOP_FUNCTIONS): TopFunction[] {
+  const sums = new Map<string, { name: string; file: string; self: number; rest: number }>();
+  let rest = 0;
+  for (const p of parts) {
+    rest += p.scriptRestMs ?? 0;
+    for (const f of p.topFunctions ?? []) {
+      const key = `${f.name}\u0000${f.file}`;
+      const sum = sums.get(key) ?? { name: f.name, file: f.file, self: 0, rest: 0 };
+      sum.self += f.selfMs;
+      sum.rest += f.restMs;
+      sums.set(key, sum);
+    }
+  }
+  const per = (x: number) => Math.round((x / Math.max(1, parts.length)) * 100) / 100;
+  return [...sums.values()]
+    .sort((a, b) => b.self - a.self)
+    .slice(0, n)
+    .map((f) => ({ name: f.name, file: f.file, selfMs: per(f.self), restMs: per(f.rest), restShare: rest === 0 ? 0 : Math.round((f.rest / rest) * 100) / 100 }));
 }
