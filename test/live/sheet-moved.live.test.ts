@@ -44,10 +44,9 @@ import { daemonPaths } from '@shared/daemon/files';
 import type { SheetLine } from '@shared/sheet/model';
 import { TestDevice } from '../../apps/org-protocol/test-support/test-device.ts';
 import {
-  Daemon, envelopes, idle, inboxLines, liveConfig, messagesAfter, presences, recordDir, removeScratch, ROOT, settle, sheetCalls, sminos, spendOf, Terminals, transcriptRows, until, writeScratch,
+  Daemon, envelopes, idle, inboxLines, liveConfig, messagesAfter, processIdentity, recordDir, removeScratch, ROOT, settle, sheetCalls, sminos, spendOf, Terminals, transcriptRows, until, writeScratch,
   type LiveConfig, type Scratch, type TranscriptRow,
 } from '../../apps/sheet-page/e2e/live';
-import { readLock } from '../../src/engine-host/supervisor-files';
 import { reachMachine, type MachineLink } from '../../src/mawsd/machine-client';
 import { dialDirect } from '../endpoint/carriers';
 import { ADMIN, credentials, ORG } from '../endpoint/miniflare-hub';
@@ -81,9 +80,16 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('a moved conversation’s sheet, 
   it('through ← and through /background, the daemon, the endpoint and a paired phone follow the record to the session that continues', async () => {
     const rt: {
       browser: Browser | null; context: BrowserContext | null; phone: Phone | null; fake: FakeSminos | null; link: MachineLink | null; socket: WebSocket | null; org: Org | null;
-      daemon: Daemon | null; terminals: Terminals | null; supervisor: () => number | undefined;
-    } = { browser: null, context: null, phone: null, fake: null, link: null, socket: null, org: null, daemon: null, terminals: null, supervisor: () => undefined };
-    const roots = new Set<number>(); // every engine, the engine host and the daemon: the teardown ends each one's whole tree
+      daemon: Daemon | null; terminals: Terminals | null;
+    } = { browser: null, context: null, phone: null, fake: null, link: null, socket: null, org: null, daemon: null, terminals: null };
+    // every engine, the engine host and the daemon, each with its identity when added (its start time and command): the
+    // teardown ends the whole tree of each one whose pid still holds that process
+    const roots = new Map<number, string>();
+    const addRoot = (pid: number) => {
+      if (roots.has(pid)) return; // the identity first seen stands: a pid freed and reused since is no one's to end
+      const identity = processIdentity(pid);
+      if (identity !== null) roots.set(pid, identity);
+    };
     let failure: unknown = null;
     let cfg: LiveConfig | null = null;
     let s: Scratch | null = null;
@@ -181,10 +187,15 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('a moved conversation’s sheet, 
         if (!answer.ok) throw new Error(`${name}: ${answer.error.code}: ${answer.error.message}`);
         return answer.value;
       };
-      /** The attention items of the record stored under `x`: the index asked first (a discovery read wakes the engine host). */
-      const itemsOf = async (x: string): Promise<Item[]> => {
+      /**
+       * The sheet's attention items that concern any of `sids`: an item of a record stored under one, or one placed on one.
+       * The index is asked first (a discovery read wakes the engine host).
+       */
+      const itemsOf = async (...sids: string[]): Promise<Item[]> => {
         await call('session.list', {}, 20_000).catch(() => undefined);
-        return ((await call('attention.list', undefined)) as Item[]).filter((item) => item.id.startsWith(`sheet:${x}:`)).map(({ id, appSessionId, sessionId }) => ({ id, appSessionId, sessionId }));
+        return ((await call('attention.list', undefined)) as Item[])
+          .filter((item) => item.id.startsWith('sheet:') && sids.some((sid) => item.id.startsWith(`sheet:${sid}:`) || item.sessionId === sid))
+          .map(({ id, appSessionId, sessionId }) => ({ id, appSessionId, sessionId }));
       };
       /** The last address the pane's line above the prompt names, and its count. */
       const bandOf = (pane: string): { count: number; url: string } | null => {
@@ -252,7 +263,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('a moved conversation’s sheet, 
         );
         port = await freePort();
         await daemon.start({ MAWS_ENDPOINT_DIRECT: '1', MAWS_ENDPOINT_PORT: String(port), NODE_OPTIONS: `--require ${preload}`, MAWS_MACHINE_NAME: MACHINE });
-        roots.add(daemon.pid!);
+        addRoot(daemon.pid!);
         const endpoint = await enrolMachine(org, daemon, MACHINE);
         ref = endpoint.ref;
         // both registrations alive, each with its marker holding the daemon's pid (N27)
@@ -303,7 +314,6 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('a moved conversation’s sheet, 
         if (!reached.ok) throw new Error(`machine.sock: ${reached.state}: ${reached.why}`);
         rt.link = reached.link;
         await call('session.projects.add', { directory: scratch.work });
-        rt.supervisor = () => readLock(join(scratch.profile, 'supervisor'))?.pid;
         // the phone: Chromium at a phone's viewport, signed in as the org's admin, paired through the Device panel
         rt.browser = await chromium.launch({ headless: true });
         rt.context = await rt.browser.newContext({ ...PHONE });
@@ -336,7 +346,7 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('a moved conversation’s sheet, 
           const opened = await terminals.open(pane, [], { debugFile: debugOf(pane), env: { CLAUDE_CODE_DEBUG_LOGS_DIR: workersOf(pane), DEBUG_SDK: '1' } });
           panes.push(pane);
           X = opened.sid;
-          roots.add(opened.pid);
+          addRoot(opened.pid);
           member(X, sheetMember(X, 'idle', B));
           pushedBefore = (await rt.org!.pushesFor(X)).length;
           await terminals.say(pane, REPEAT + ASK_ONE);
@@ -353,8 +363,19 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('a moved conversation’s sheet, 
           }, () => daemon.log().slice(-4_000));
           item = items[0]!;
           expect(item.id, 'the item is sheet:<X>:q1').toBe(`sheet:${X}:q1`);
+          // B, granted on X, reads q1 there before the move: step 4's refusals are then a loss of access, not a device that
+          // never could read
+          const b = await nativeDevice(B, keys!.b1);
+          let bRead: unknown;
+          try {
+            const whole = await b.whole(X);
+            expect(whole, 'B reads q1 under X before the move').toMatchObject({ ok: true, whole: { exists: true, items: expect.arrayContaining([expect.objectContaining({ part: 'open', question: expect.objectContaining({ id: 'q1', revision: 1 }) })]) } });
+            bRead = whole.ok ? { session: whole.whole.session === X ? 'X' : whole.whole.session, items: whole.whole.items.length } : whole;
+          } finally {
+            b.channel.close('done');
+          }
           const band = bandOf(pane);
-          return { result: asked.result, pushes: 1, board: 1, item: { id: 'sheet:<X>:q1', sessionId: item.sessionId === X ? '<X>' : item.sessionId }, band: band && { count: band.count, names: band.url.endsWith(`/s/${X}`) ? 'X' : band.url } };
+          return { result: asked.result, pushes: 1, board: 1, item: { id: 'sheet:<X>:q1', sessionId: item.sessionId === X ? '<X>' : item.sessionId }, b: bRead, band: band && { count: band.count, names: band.url.endsWith(`/s/${X}`) ? 'X' : band.url } };
         }, { model: true });
 
         // ---- 2. the move: within N10's wait the record names Y; the count, the push and the item as they were; the listing
@@ -370,16 +391,35 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('a moved conversation’s sheet, 
           }
           const t0 = performance.now();
           terminals.keys(pane, how === 'left' ? 'Left' : 'Enter');
-          // the record naming Y, read every 50 ms: the As run table's time
-          let named: string | null = null;
-          for (const end = t0 + 30_000; named === null && performance.now() < end; await sleep(50)) named = keeperOf(X);
-          if (named === null) throw new Error(`the record never named a keeper within 30 s of ${label}: ${terminals.pane(pane).slice(-2_000)}`);
-          Y = named;
-          appendFileSync(join(config.out, 'sessions.private.jsonl'), `${JSON.stringify({ move: how, x: X, y: Y })}\n`);
+          // `sminos sheet show` under X, asked again 50 ms after each answer until one names a keeper: the As run table's time
+          // is the moment that first answer came back, so it holds the show's own run
+          type Shown = { session: string; keeper?: string; keeperGen?: number };
+          const show = (): Shown | null => {
+            const r = sminos(scratch, ['sheet', 'show', '--session', X, '--json']);
+            try {
+              return r.status === 0 ? (JSON.parse(r.stdout) as Shown) : null;
+            } catch {
+              return null;
+            }
+          };
+          let shown: Shown | null = null;
+          let shows = 0;
+          for (const end = t0 + 30_000; performance.now() < end; await sleep(50)) {
+            const got = show();
+            shows += 1;
+            if (got?.keeper !== undefined && got.keeper !== X) {
+              shown = got;
+              break;
+            }
+          }
           const ms = round(performance.now() - t0);
+          if (shown === null) throw new Error(`\`sminos sheet show\` never named a keeper within 30 s of ${label}: ${terminals.pane(pane).slice(-2_000)}`);
+          Y = shown.keeper!;
+          appendFileSync(join(config.out, 'sessions.private.jsonl'), `${JSON.stringify({ move: how, x: X, y: Y })}\n`);
           asRun[how === 'left' ? 'leftToKeeperMs' : 'backgroundToKeeperMs'] = ms;
-          const shown = JSON.parse(sminos(scratch, ['sheet', 'show', '--session', X, '--json']).stdout) as { session: string; keeper?: string; keeperGen?: number };
           expect(shown, '`sminos sheet show` under X names Y its keeper at generation 1').toMatchObject({ session: X, keeper: Y, keeperGen: 1 });
+          expect(ms, `the first show naming Y within N10's wait of ${label}`).toBeLessThanOrEqual(MOVE_WAIT_MS);
+          expect(keeperOf(X), 'the record names the same keeper').toBe(Y);
           expect(existsSync(recordDir(scratch, Y)), 'no directory of Y’s').toBe(false);
           if (before !== null) expect(incarnation().equals(before), 'the record’s .incarnation as before').toBe(true);
           // sminos states Y as it states a session the conversation continued in; X stays listed, as M4's suite has it
@@ -403,15 +443,17 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('a moved conversation’s sheet, 
           await sleep(5_000);
           expect((await rt.org!.pushesFor(X)).length - pushedBefore, 'the hub still holds one push').toBe(1);
           expect(await rt.org!.pushesFor(Y), 'and none for Y').toEqual([]);
-          const items = await until('the item under its app session', 60_000, async () => {
-            const got = await itemsOf(X);
-            return got.length === 1 && got[0]!.appSessionId === item!.appSessionId ? got : null;
-          }, () => 'the items read otherwise');
-          expect(items.map((i) => i.id), 'the item keeps its id').toEqual([`sheet:${X}:q1`]);
+          // across both sessions, one item: it keeps its id and its app session, and is placed on Y
+          let read: Item[] = [];
+          const items = await until('the one item, placed on Y', 60_000, async () => {
+            read = await itemsOf(X, Y);
+            return read.length === 1 && read[0]!.sessionId === Y ? read : null;
+          }, () => `the items read ${JSON.stringify(read).replaceAll(X, '<X>').replaceAll(Y, '<Y>')}`);
+          expect(items, 'one item between X and Y: sheet:<X>:q1, under its app session, on Y').toEqual([{ id: `sheet:${X}:q1`, appSessionId: item!.appSessionId, sessionId: Y }]);
           return {
             ms, bound: MOVE_WAIT_MS, keeper: '<Y>', keeperGen: shown.keeperGen, incarnation: before === null ? 'not minted' : 'as before',
             hub: after.map((f) => ({ X: f.pending[X]?.pending ?? null, Y: f.pending[Y] === undefined ? null : `${f.pending[Y].pending} ${f.pending[Y].kind}` })),
-            counted: { listing: '<Y>', told: counted(X)?.told }, pushes: 1, item: { id: 'sheet:<X>:q1', sessionId: items[0]!.sessionId === Y ? '<Y>' : items[0]!.sessionId === X ? '<X>' : items[0]!.sessionId, appSession: 'unchanged' },
+            counted: { listing: '<Y>', told: counted(X)?.told }, pushes: 1, item: { id: 'sheet:<X>:q1', sessionId: '<Y>', appSession: 'unchanged', between: items.length }, shows,
           };
         });
 
@@ -523,11 +565,18 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('a moved conversation’s sheet, 
           expect(receipts.length, 'the card read accepted after the press').toBeGreaterThanOrEqual(1);
           const deliveredAt = Date.parse(stateOf(X).closed.q1!.deliveredAt!);
           expect(origin + receipts[0]!, 'no later than the delivery').toBeLessThanOrEqual(deliveredAt);
-          await until('the card gone from the sheet', 60_000, async () => ((await sheetOf(p).locator('[data-sheet-question="q1"], [data-sheet-outcome="q1"]').count()) === 0 ? true : null));
+          // the card gone, and Y's cards view, connected, back to its normal empty state: the sheet not drawn at all
+          const list = p.getByTestId('channel-cards-list');
+          await until('Y’s connected cards view empty', 60_000, async () =>
+            (await list.getAttribute('data-connected').catch(() => null)) === 'true' && (await list.getByText('Nothing waits in this session.', { exact: true }).count()) === 1 && (await sheetOf(p).count()) === 0 ? true : null);
           await p.screenshot({ path: join(config.out, `${at}5-${how}-answered.png`), fullPage: true });
+          // delivery blocks, not envelopes: one block in Y carries the key, and it holds q1 with the text typed on the phone
+          const blocksOf = (sid: string) => envelopes(rowsOf(sid)).flatMap((e) => e.blocks).filter((b) => b.keys.includes(key));
+          const inYBlocks = blocksOf(Y);
+          expect(inYBlocks, 'Y’s transcript holds the answer’s delivery once').toHaveLength(1);
+          expect(inYBlocks[0]!.answered, 'the one block carries q1 with the phone’s text').toEqual([expect.objectContaining({ id: 'q1', text: answer })]);
+          expect(blocksOf(X), 'X’s none').toEqual([]);
           const inY = carrying(Y, key);
-          expect(inY.length, 'Y’s transcript holds the envelope once').toBe(1);
-          expect(carrying(X, key), 'X’s none').toEqual([]);
           const kept = stateOf(X);
           expect(kept.pending ?? [], 'nothing is pending').toEqual([]);
           expect(kept.closed.q1, 'q1 closed answered, under its key').toMatchObject({ how: 'answered', key });
@@ -579,15 +628,22 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('a moved conversation’s sheet, 
       await attempt('the hub socket', () => rt.socket?.close());
       await attempt('the fake sminos', () => rt.fake?.close());
       await attempt('the process trees', async () => {
+        // Beside the roots added at their start: what runs now under the scratch (by command or working directory) or names
+        // its background host, each with its identity read now. Pids the records name (the presence records, the supervisor's
+        // lock) are not taken on their word, since a pid freed and reused belongs to someone else: each process they name
+        // runs under the scratch (the engines' working directory, the supervisor's lock in its command), so it is among
+        // these while it is still the one they named.
+        const ours = new Set<number>();
         if (s) {
-          for (const p of processesUnder(s.root)) for (const m of p.command.matchAll(/\/cc-daemon-\d+\/[0-9a-f]{8}\//g)) hosts.add(m[0]);
-          for (const p of presences(s)) roots.add(p.pid);
+          for (const p of processesUnder(s.root)) {
+            ours.add(p.pid);
+            for (const m of p.command.matchAll(/\/cc-daemon-\d+\/[0-9a-f]{8}\//g)) hosts.add(m[0]);
+          }
         }
-        const host = rt.supervisor();
-        if (host !== undefined) roots.add(host);
-        if (typeof rt.daemon?.pid === 'number') roots.add(rt.daemon.pid);
-        for (const p of hostProcesses()) roots.add(p.pid);
-        ended.push(...(await endTrees([...roots])));
+        for (const p of hostProcesses()) ours.add(p.pid);
+        for (const pid of ours) addRoot(pid);
+        // only roots whose pid still holds the process added
+        ended.push(...(await endTrees([...roots].filter(([pid, identity]) => processIdentity(pid) === identity).map(([pid]) => pid))));
       });
       await attempt('the terminals', () => rt.terminals?.closeAll());
       await attempt('the background host', async () => {
@@ -597,27 +653,33 @@ describe.skipIf(process.env.MAWS_LIVE !== '1')('a moved conversation’s sheet, 
       await attempt('the daemon', () => rt.daemon?.stop());
       await attempt('the hub', () => rt.org?.stop());
       // ---- 7. everything stopped: nothing runs under the scratch root, and nothing of its background host ---------------
-      if (cfg && s) {
-        const root = s.root;
-        let left: { pid: number; command: string }[] = [];
-        try {
-          await settle('nothing running under the scratch or its background host', 20_000, () => (processesUnder(root).length === 0 && hostProcesses().length === 0 ? true : null));
-        } catch {
-          left = [...processesUnder(root), ...hostProcesses()];
-          for (const { pid } of left) {
-            try {
-              process.kill(pid, 'SIGKILL');
-            } catch {
-              // gone
+      try {
+        if (cfg && s) {
+          const root = s.root;
+          let left: { pid: number; command: string }[] = [];
+          try {
+            await settle('nothing running under the scratch or its background host', 20_000, () => (processesUnder(root).length === 0 && hostProcesses().length === 0 ? true : null));
+          } catch {
+            left = [...processesUnder(root), ...hostProcesses()];
+            for (const { pid } of left) {
+              try {
+                process.kill(pid, 'SIGKILL');
+              } catch {
+                // gone
+              }
             }
+            failed.push(`step 7: ${left.length} process(es) still ran after the teardown: ${left.map((p) => p.command.replaceAll(root, '<scratch>').slice(0, 200)).join(' | ')}`);
           }
-          failed.push(`step 7: ${left.length} process(es) still ran after the teardown: ${left.map((p) => p.command.replaceAll(root, '<scratch>').slice(0, 200)).join(' | ')}`);
+          appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step: '7-stopped', ok: left.length === 0, left: left.length, hosts: hosts.size, ended: ended.map((p) => p.command.replaceAll(root, '<scratch>').slice(0, 160)) })}\n`);
         }
-        appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step: '7-stopped', ok: left.length === 0, left: left.length, hosts: hosts.size, ended: ended.map((p) => p.command.replaceAll(root, '<scratch>').slice(0, 160)) })}\n`);
-      }
-      if (s) {
-        const scratch = s;
-        await attempt('the scratch', () => removeScratch(scratch));
+      } catch (error) {
+        failed.push(`step 7: ${String(error)}`);
+      } finally {
+        // the scratch, which holds the gateway's environment file, goes whatever step 7 did
+        if (s) {
+          const scratch = s;
+          await attempt('the scratch', () => removeScratch(scratch));
+        }
       }
       if (cfg && existsSync(cfg.out)) appendFileSync(join(cfg.out, 'steps.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), step: 'teardown', ok: failed.length === 0, failed })}\n`);
       if (failure === null && failed.length > 0) failure = new Error(`the teardown failed: ${failed.join('; ')}`);
