@@ -16,7 +16,7 @@ Verdict.
     a lever), H7 (the search made to fail after an adoption), H8's transition for an answer given after the move, H9
     (after an adoption and before one), H10, H11, H12, H16 (as the rig can place it), H17 (the record, the terminal's
     `show`, the refused put), H18, H19 (live: N1's second form makes the row), and the rows of §T8 the rig can make.
-  H8 under N29 (the sminos of M2b): an answer sent to a background agent about 1.5 s before ←, while the agent waited
+  H8 under N29 (the sminos of M2b and M2c): an answer sent to a background agent about 1.5 s before ←, while the agent waited
     on the model, is no longer lost. The send is not taken as delivery; when the agent is cut at the move, X's module
     gives the answer to the main conversation, where it lands once and never reaches the agent, and the record reads
     it delivered only after that landing (answer 6). Before M2b the same answer was recorded delivered and reached no
@@ -39,9 +39,10 @@ Method.
   in the run's report; the export rewrites each to x.y.z and refuses a file whose name or contents still names one,
   a machine path (the engine's per-account temporary folder and the bridges' socket folder are rewritten to
   /scratch/), the account or the machine.
-  sminos is loaded from a checkout of the doperpowers repository at M2b's merge, which follows the merge of M1 and M2
-  that the spec calls <new>; `sheet-cleanup` also runs the daemon of a checkout from before C8 (<old>,
-  BGMOVE_SMINOS_OLD). An earlier recording, under <new> itself (before M2b), is named as such where it is cited.
+  sminos is loaded from a checkout of the doperpowers repository at M2c's merge, which follows M2b's and the merge of
+  M1 and M2 that the spec calls <new>; `sheet-cleanup` also runs the daemon of a checkout from before C8 (<old>,
+  BGMOVE_SMINOS_OLD). The recordings before this one, under <new> itself (before M2b) and under M2b's merge, are
+  named as such where they are cited.
   Every `sheet` scenario runs with SMINOS_QUESTION_SHEET set, the stand-in surface registered (its
   surfaces/mawsd.json, and the marker surfaces/mawsd.keepers beside it, written first: N27), the sheet's tool allowed,
   and a `perl` shim first on PATH.
@@ -116,16 +117,17 @@ Answers.
 6. A background agent's questions (set `sheet-agent`; H8). A background agent asks q1 and q2 on the sheet (each
    `asker` its agentId) and then waits on the model.
      - q1 answered under X's address about 1.5 s before ←: X's module sends it to the agent, and the record keeps it
-       pending, sent. 53 ms after ←, X's module finds the agent cut: "the subagent <id> was cut: its transcript holds
+       pending, sent. 49 ms after ←, X's module finds the agent cut: "the subagent <id> was cut: its transcript holds
        no landing of 1 sent answer; it goes to the main conversation". At the adoption the record holds q1 pending for
        the main conversation; it lands there once (Y's next route) and never in the agent's transcript (H8's second
        half: an outcome pending for the agent at the move goes to the main conversation, not to the agent again).
-     - q2 answered under Y's address after the adoption reaches the agent, which goes on in Y, once: a user row in
-       the agent's transcript (the file under X's folder that Y links), with Y's session id. When the agent ended,
-       about 4 ms after that row was written, the module's search did not find it ("ended: its transcript holds no
-       landing of 1 sent answer"), so q2 went to the main conversation too, once. That is a race in M2b: the end of an
-       agent settles a sent answer without the grace a read past the row's write needs. M2c removes it; the sets its
-       change touches, `sheet-agent` among them, are recorded again on M2c, and q2 must then reach the agent only.
+     - q2 answered under Y's address after the adoption reaches the agent, which goes on in Y, once, and nowhere
+       else: a user row in the agent's transcript (the file under X's folder that Y links), with Y's session id. Y's
+       module finds that row when the agent ends ("the subagent <id>'s transcript holds 1 sent answer: delivered"),
+       and the main conversation never gets q2.
+     - Under M2b's merge, q2 reached the main conversation too, once: the agent ended about 4 ms after its row was
+       written, and the end's search, read without the grace a read past the row's write needs, did not find it. M2c
+       gives the end that grace; this recording, on M2c, is the one that shows q2 in the agent only.
      - The record read neither answer delivered before its first landing row.
      - In the earlier recording under <new> (the merge of M1 and M2, before M2b), the same q1 was recorded delivered by
        the send and reached no transcript: the agent's request was cut at the move and resumed in Y without it. That
@@ -250,13 +252,14 @@ credited from a recording where every part is this version's.
     on the rig.
   This version everywhere: the acceptance, every `sheet` set.
 
-As run (one observation each, this recording: sminos at M2b's merge).
-  ← to the record naming Y: 1.60 to 2.10 s over eight idle moves (sheet 1.86, sheet-under-y 1.80, sheet-parked 1.64,
-  sheet-agent 2.10, sheet-resumed 1.60, sheet-wake 1.65, sheet-log 1.69, sheet-chain 1.95), and Z's 1.46 s after ← in
-  the second terminal; with a tool running at ←, 6.63 s. Beside MOVE_WAIT_MS 3,000.
-  /background to the record naming Y: 1.71 s.
-  A /fork's start with a record near: 3.81 s from the fork's first logged line to its choice (4.55 s from the Enter
+As run (one observation each, this recording: sminos at M2c's merge).
+  ← to the record naming Y: 1.39 to 1.83 s over eight idle moves (sheet 1.39, sheet-under-y 1.41, sheet-parked 1.67,
+  sheet-agent 1.65, sheet-resumed 1.56, sheet-wake 1.83, sheet-log 1.80, sheet-chain 1.59), and Z's adoption 1.28 s
+  after ← in the second terminal; with a tool running at ←, 6.59 s. Beside MOVE_WAIT_MS 3,000.
+  /background to the record naming Y: 1.33 s.
+  A /fork's start with a record near: 3.77 s from the fork's first logged line to its choice (4.63 s from the Enter
   of /fork). Beside MOVE_WAIT_MS 3,000.
-  An answer under X's address to its line in Y's transcript: 949 ms (←), 958 ms (/background), 658 ms (X resumed);
-  the line put right after it, 1.20 s from the answer. Under Y's address: 976 ms, and 1.28 s for the line after it.
+  An answer under X's address to its line in Y's transcript: 954 ms (←), 923 ms (/background); the line put right
+  after it, 1.20 s and 1.15 s from the answer. Under Y's address: 985 ms, and 1.22 s for the line after it. X resumed:
+  658 ms in the recording under M2b's merge, not measured by this one.
   No step spent a model call.
