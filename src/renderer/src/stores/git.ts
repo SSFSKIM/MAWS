@@ -50,6 +50,9 @@ export interface GitStore {
   entries: Map<string, GitEntry>; // by checkoutKey(machine, workingFolder(session).path)
   watch(machine: MachineRef, directory: string, session?: AppSessionId, owner?: string, options?: GitWatchOptions): GitRelease; // ref-counted here; the first watcher invokes git.watch, then git.diff when dirty and read
   holds(): Record<string, number>; // the holds by owner now (the load probe's gauges)
+  // perf-under-load M7, review round 2: settles once every watch of the checkout asked so far has answered (and its status
+  // been taken); at once when nothing watches it. A surface shown again waits on it to read once, after the watch's answer
+  answered(machine: MachineRef, directory: string): Promise<void>;
   applyChanged(event: EventPayload<'git.changed'>, machine: MachineRef): void; // every watched directory of the root on that machine takes the status and re-runs git.diff
   retryUnanswered(machine: MachineRef): void; // that machine's host was heard again (host.status): its watches it could not answer are asked again
 }
@@ -255,6 +258,11 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
       },
 
       holds: () => Object.fromEntries(owners),
+
+      answered(machine, directory) {
+        const w = watched.get(checkoutKey(machine, directory));
+        return w === undefined ? Promise.resolve() : Promise.all([...w.holds.values()].map((hold) => hold.landed)).then(() => {});
+      },
 
       applyChanged({ repoRoot, status }, machine) {
         for (const [key, w] of watched) {

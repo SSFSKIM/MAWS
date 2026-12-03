@@ -67,6 +67,9 @@ export interface HeldDiffSpec<T> {
   kept?(target: T): boolean;
   // Decision Log 49: whether a new read of the target may be asked now; absent, always. A read it refuses is owed (`resume`)
   may?(target: T): boolean;
+  // perf-under-load M7, review round 2: settles once the status watch of the target's checkout has answered. A target held
+  // again after a kept release reads after it, so the watch's changed status is that read; absent, after the refresh window
+  answered?(target: T): Promise<void>;
 }
 
 // perf-under-load M7 (board 951; the spec's Design §6): a hold given back with `keep` (a surface that is hidden) lets its
@@ -101,6 +104,7 @@ interface Held<T> {
   failed: boolean; // its last read failed (UX wave U5b-2: what `retryFailed` and a kept target's refresh ask again)
   owed: boolean; // a read `may` refused (Decision Log 49), asked by `resume`
   returned: boolean; // held again after a kept release, its read due or in flight: a refresh asked with it is that read (M7)
+  waiting: boolean; // held again, its read waiting for the checkout's watch to answer (`answered`): a new status is that read
 }
 
 // A bridge that throws (not a command's failure answer) is a failure too, so nothing stays in flight.
@@ -239,13 +243,25 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
       if (h) h.holders.push(holder);
       else {
         const returned = kept.delete(key); // a hidden surface's, shown again: what it read stays drawn until this read answers
-        h = { target, holders: [holder], timer: null, reading: false, again: false, answered: false, failed: false, owed: false, returned };
+        h = { target, holders: [holder], timer: null, reading: false, again: false, answered: false, failed: false, owed: false, returned, waiting: false };
         held.set(key, h);
         if (!returned) {
           set((s) => ({ diffs: mapWith(s.diffs, key, { status: 'loading' }) }));
           void read(key);
-        } else schedule(h, key); // review round 1: after the refresh's window, so the watch taken again with it, when it
-        // answers a changed status (an edit made while hidden), is this same read and not a second one
+        } else if (spec.answered === undefined) schedule(h, key);
+        else {
+          // review round 2: after the checkout's watch, taken again in the same commit, has answered (a microtask later, so
+          // every effect of that commit has asked its watch), however long it takes: its changed status (an edit made while
+          // hidden) is this same read and not a second one
+          const mine = h;
+          mine.waiting = true;
+          void Promise.resolve()
+            .then(() => spec.answered!(mine.target))
+            .then(() => {
+              mine.waiting = false;
+              if (held.get(key) === mine) void read(key);
+            });
+        }
       }
       const mine = h;
       let released: 'no' | 'kept' | 'yes' = 'no';
@@ -277,12 +293,13 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
     refresh(target) {
       const key = keys.diff(target);
       const h = held.get(key);
-      if (h?.returned && (h.reading || h.timer !== null)) return; // held again after a kept release: its read is this one
+      if (h?.returned && (h.waiting || h.reading || h.timer !== null)) return; // held again after a kept release: its read is this one
       if (h && (!keeps(h) || h.failed)) void read(key); // a kept target only when its read failed
     },
 
     reread(match) {
-      for (const [key, h] of held) if (match(h.target) && !keeps(h)) schedule(h, key); // a kept target never on a new status
+      // a kept target never on a new status; one waiting for its watch's answer reads after it anyway
+      for (const [key, h] of held) if (match(h.target) && !keeps(h) && !h.waiting) schedule(h, key);
     },
 
     loadFile,

@@ -16,6 +16,7 @@ import { addressOf } from '@shared/machine/address';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { createClient } from '../../../ipc/client';
 import { checkoutKey } from '../../../ipc/machine';
+import { createGitStore } from '../../../stores/git'; // perf-under-load M7
 import { connectPanelEvents } from '../../../ipc/events';
 import { panelHost, registerPanelTool } from '../../../panel/host';
 import { filesTool } from '../files/FilesTool'; // UX wave U6b-1
@@ -498,6 +499,54 @@ describe('review store', () => {
     expect(main.callsOf('git.diff')).toHaveLength(3);
     again();
     off();
+  });
+
+  // perf-under-load M7, review round 2 (board 951): a remote watch can answer long after the debounce; the return read
+  // waits for it, so its changed status is that read and not a second one, and a change heard after it is still read
+  it('shown again, reads once when the watch taken again answers after the debounce, and again for a later change', async () => {
+    vi.useFakeTimers();
+    let files = APP_FILES;
+    let watchReply: ReturnType<typeof deferred<void>> | null = null;
+    const dirty = (insertions: number) => statusOf({ dirty: true, files: [{ path: 'src/app.ts', oldPath: null, index: '.', worktree: 'M', untracked: false }], head: `h${insertions}` });
+    let status = dirty(2);
+    const main = installFakeMain(async (name) => {
+      if (name === 'git.diff') return ok({ patch: APP_PATCH, files });
+      if (name === 'git.watch') {
+        if (watchReply) await watchReply.promise;
+        return ok(status);
+      }
+      return ok();
+    });
+    const client = createClient(() => main.bridge);
+    const git = createGitStore(client);
+    const store = createReviewStore(client, { git });
+    const target: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null };
+    const showReview = () => [git.getState().watch(TEST_MACHINE, DIR, undefined, 'review', { diff: false }), store.getState().hold(target)];
+    const [watch, scope] = showReview();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(main.callsOf('git.diff')).toHaveLength(1);
+    watch(true); // hidden
+    scope(true);
+    files = APP_FILES.map((file) => ({ ...file, insertions: file.insertions + 7 })); // an edit while hidden
+    status = dirty(9);
+    watchReply = deferred<void>(); // a slow watch, answered past the debounce
+    const [again, scopeAgain] = showReview();
+    store.getState().refresh(target); // the tool's own ask on show
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 4);
+    expect(main.callsOf('git.diff'), 'nothing read before the watch answers').toHaveLength(1);
+    watchReply.resolve();
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 4);
+    expect(main.callsOf('git.diff'), 'one read for the return and the watch’s changed status').toHaveLength(2);
+    const drawn = diffOf(store.getState(), target);
+    expect(drawn?.status === 'ok' && drawn.files[0]?.insertions, 'the edit drawn').toBe(APP_FILES[0].insertions + 7);
+    // a change heard after that is a new read
+    git.getState().applyChanged({ repoRoot: DIR, status: dirty(11), reason: 'worktree' }, TEST_MACHINE);
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 4);
+    expect(main.callsOf('git.diff')).toHaveLength(3);
+    again();
+    scopeAgain();
+    watch();
+    scope();
   });
 
   it('re-reads a held scope once, 250 ms after the last new status for its directory, and once more for a change during a read', async () => {

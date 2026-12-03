@@ -113,7 +113,8 @@ export function createReviewStore(
   const may = (t: DiffTarget): boolean => machines === undefined || t.read === 'git.diff' || servesReads(t.machine, machines.getState().machines) === true;
   const store = create<ReviewStore>()((set, get) => {
     // a commit's diff is kept (decision 17): read once, and asked again only where it failed
-    const heldDiffs = createHeldDiffs(client, set, { keys, input: diffInput, read: readOf, kept: (t) => t.read === 'git.commitDiff', may });
+    const answered = options.git && ((t: DiffTarget) => options.git!.getState().answered(t.machine, t.directory)); // perf-under-load M7
+    const heldDiffs = createHeldDiffs(client, set, { keys, input: diffInput, read: readOf, kept: (t) => t.read === 'git.commitDiff', may, ...(answered && { answered }) });
     const checking = new Map<string, { again: boolean }>(); // a membership check in flight, by the commit's diffKey
     const owedChecks = new Set<string>(); // Decision Log 49: a membership check `may` refused, by the commit's diffKey
     const kept = new Map<object, { key: string; target: DiffTarget; release: () => void; head: string | null }>(); // by tab
