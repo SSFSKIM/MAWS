@@ -46,14 +46,17 @@ const M3_READ_AT = '1a4276f38';
 // M7's (perf-under-load M7, board 951): the quiet shell's head, where every ceiling it lowered was read again.
 const M7_READ_AT = '97d8594b8';
 const m7 = (max: number, target: number | string): Ceiling => ({ target, max, since: M7_READ_AT });
+// M7's review round 1: the transcript's and the composer's freeze, read again at its head.
+const M7R1_READ_AT = 'b045f41d8';
+const m7r1 = (max: number, target: number | string): Ceiling => ({ target, max, since: M7R1_READ_AT });
 
 // What the transcript may commit while its session streams, and the sidebar for an append (Interfaces §D, A and C): the
 // streaming row's subtree and the follow control, and the appended session's own row. A whole surface's count cannot
 // tell those apart from the rest of it, so the target is stated, not counted, until a milestone counts the parts.
 const STREAMING_ROW = 'the streaming row and the follow control only';
 const OWN_ROW = "the appended session's own row only";
-// M7: C's sidebar reads 100 at M7_READ_AT, and a diagnostic of which component began each render found C's own
-// `SessionRow` alone, once an append; the whole surface's count cannot say so, so its ceiling stays the count.
+// M7: C's sidebar reads 100, every one C's own `SessionRow`; the whole surface's count cannot say so, so its ceiling
+// stays the count, and render-count.test.tsx counts each row apart and holds case C to that row alone.
 
 export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>> = {
   A: { sidebar: m7(0, 0), tabs: m7(0, 0), transcript: m7(132, STREAMING_ROW), composer: at(100, 0), channel: at(0, 0), cards: m7(0, 0), panel: m7(0, 0) },
@@ -66,9 +69,8 @@ export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>
     'ipc.listener': { target: 0, max: 0, since: M3_READ_AT },
   },
   C: { sidebar: at(100, OWN_ROW), tabs: m7(0, 0), transcript: at(3, 0), composer: at(0, 0), channel: m7(0, 0), cards: at(0, 0), panel: at(0, 0) },
-  // the transcript and the composer of a covered or hidden pane still commit: their freeze is the transcript hook's (M7's As-built)
-  'A, covered': { sidebar: m7(0, 0), tabs: m7(0, 0), transcript: m7(110, 0), composer: at(100, 0), channel: at(0, 0), cards: m7(0, 0), panel: m7(0, 0) },
-  'A, hidden': { sidebar: m7(0, 0), tabs: m7(0, 0), transcript: m7(124, 0), composer: at(100, 0), channel: at(0, 0), cards: m7(0, 0), panel: m7(0, 0) },
+  'A, covered': { sidebar: m7(0, 0), tabs: m7(0, 0), transcript: m7r1(0, 0), composer: m7r1(0, 0), channel: at(0, 0), cards: m7(0, 0), panel: m7(0, 0) },
+  'A, hidden': { sidebar: m7(0, 0), tabs: m7(0, 0), transcript: m7r1(0, 0), composer: m7r1(0, 0), channel: at(0, 0), cards: m7(0, 0), panel: m7(0, 0) },
 };
 
 /**
