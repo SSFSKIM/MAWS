@@ -36,6 +36,7 @@ import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, TaskRead } from '@shared/task-board/model';
 import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../task-board';
+import { sameValue } from './same'; // perf-under-load M7
 
 export type { ReadMark, ReadTrouble } from '@shared/task-board/reads';
 
@@ -188,7 +189,9 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
         set({ trouble: answer.trouble });
         return readPlaced();
       }
-      set({ board: answer.value, trouble: null, marks: { ...get().marks, board: mark } });
+      // perf-under-load M7 (board 951): the same board again keeps the snapshot held, so nothing that reads it re-derives
+      const board = sameValue(get().board, answer.value) ? get().board : answer.value;
+      set({ board, trouble: null, marks: { ...get().marks, board: mark } });
       readPlaced();
     });
   }

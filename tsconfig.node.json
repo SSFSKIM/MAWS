@@ -107,6 +107,7 @@
     "src/renderer/src/stores/org-projects.ts",
     "src/renderer/src/stores/registry.ts", // the project registry's M11: org-projects.ts and sessions.ts import it
     "src/renderer/src/stores/sessions.ts",
+    "src/renderer/src/stores/same.ts", // perf-under-load M7: sessions.ts keeps a write that says nothing new as held
     "src/renderer/src/attention/derive.ts",
     "src/renderer/src/attention/glyph.ts",
     "src/renderer/src/overview/derive.ts",

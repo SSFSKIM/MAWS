@@ -26,7 +26,7 @@ import { ipc } from '../ipc/client';
 import { useHubAccess, type HubAccess } from '../stores/hub-access';
 import { QuietSpinner } from '../ui/spinner';
 import { Tip } from '../ui/tip';
-import { useSessions } from '../stores/sessions';
+import { selectListRecords, useSessions } from '../stores/sessions';
 import { CHANNEL } from './copy';
 import { Composer } from './Composer';
 import { EntryRow } from './Entries';
@@ -44,7 +44,7 @@ export function ChannelView({ project }: { project: string }) {
   const channel = useChannel(project);
   const me = useHubAccess((s) => s.member);
   const access = useHubAccess((s) => s.access);
-  const records = useSessions((s) => s.records);
+  const records = useSessions((s) => selectListRecords(s).records); // perf-under-load M7: the names, as the sidebar's list reads them
   const listed = useSessions((s) => s.listed);
   const { held } = channel;
   const entries: StreamEntry[] =

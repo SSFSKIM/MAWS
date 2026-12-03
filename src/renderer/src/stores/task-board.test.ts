@@ -127,6 +127,20 @@ describe('the page’s reads', () => {
     expect(fake.pending('taskBoard.board')).toBe(0);
   });
 
+  // perf-under-load M7 (board 951): a read that finds the board as it was keeps the snapshot, so nothing re-derives
+  it('keeps the snapshot it holds when a read answers the same board, and takes one that differs', async () => {
+    await linked();
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', read([T1, T2], 3));
+    const held = s().board;
+    fake.event('taskBoard.changed', ON(4));
+    await fake.reply('taskBoard.board', read([T1, T2], 3));
+    expect(s().board).toBe(held);
+    fake.event('taskBoard.changed', ON(5));
+    await fake.reply('taskBoard.board', read([T1], 5));
+    expect(s().board).toEqual(read([T1], 5));
+  });
+
   it('reads every BOARD_SHOWN_MS while the window is visible and the page open, and once when it is shown again', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }); // the fake client settles on a real timeout
     await linked();

@@ -506,15 +506,16 @@ export function selectWaitingAgents(state: Pick<AttentionState, 'bySession'>, ap
 // machine's listed rows stand in for records (`listed`, the sessions store's, memoised by identity), and the rows split
 // in two: `selectNeedsYou`'s are live, the ones every count and ⌘⇧J read; `selectGreyedNeedsYou`'s are a greyed
 // machine's, drawn after them and counted nowhere.
-type RecordsInput = { records: Map<AppSessionId, SessionRecord>; recordsVersion: number; listed?: ReadonlyMap<AppSessionId, ListedSession> };
+type RecordsInput = { records: ReadonlyMap<AppSessionId, SessionRecord>; recordsVersion: number; listed?: ReadonlyMap<AppSessionId, ListedSession> };
 type AttentionInput = Pick<AttentionState, 'bySession' | 'version' | 'greyed'>;
-interface RowsMemo { attention: number; records: number; listed: RecordsInput['listed']; live: NeedsYouRow[]; greyed: NeedsYouRow[] }
+interface RowsMemo { attention: number; records: number; map: RecordsInput['records']; listed: RecordsInput['listed']; live: NeedsYouRow[]; greyed: NeedsYouRow[] }
 const rowsMemo = new WeakMap<object, RowsMemo>();
 function needsYouRows(state: AttentionInput, sessions: RecordsInput): RowsMemo {
   const memo = rowsMemo.get(state.bySession);
-  if (memo && memo.attention === state.version && memo.records === sessions.recordsVersion && memo.listed === sessions.listed) return memo;
+  // the map by identity as well (perf-under-load M7): the sidebar passes its list's records and their own version
+  if (memo && memo.attention === state.version && memo.records === sessions.recordsVersion && memo.map === sessions.records && memo.listed === sessions.listed) return memo;
   const rows = needsYou(state.bySession, sessions.records, { listed: sessions.listed, greyed: state.greyed });
-  const next = { attention: state.version, records: sessions.recordsVersion, listed: sessions.listed, live: rows.filter((r) => !r.greyed), greyed: rows.filter((r) => r.greyed) };
+  const next = { attention: state.version, records: sessions.recordsVersion, map: sessions.records, listed: sessions.listed, live: rows.filter((r) => !r.greyed), greyed: rows.filter((r) => r.greyed) };
   rowsMemo.set(state.bySession, next);
   return next;
 }

@@ -36,7 +36,7 @@ import { selectGreyedNeedsYou, selectNeedsYou, useAttention } from '../stores/at
 import { useSpawnedHere } from '../sessions/spawned-here'; // P5 O7 M8
 import { pageOpen, tabOnScreen, useLayout, type LayoutState } from '../stores/layout';
 import { openArtifacts } from '../main/artifacts'; // P3-G
-import { selectHiddenProjects, selectProjectOrder, useSessions } from '../stores/sessions';
+import { selectHiddenProjects, selectListDigests, selectListRecords, selectProjectOrder, useSessions } from '../stores/sessions';
 import { usePeople } from '../stores/people'; // P5 O8 M5
 import { useHidden } from '../stores/hidden'; // UX wave U7, O-16
 import { openDialog } from '../sessions/dialogs';
@@ -91,9 +91,10 @@ const RANK_CLOCK_MS = 5 * 60_000;
 
 function SidebarBody() {
   const searchChord = useChordHint('palette.open');
-  const records = useSessions((s) => s.records);
-  const recordsVersion = useSessions((s) => s.recordsVersion);
-  const digests = useSessions((s) => s.digests);
+  // perf-under-load M7 (board 951): the list reads the records and digests as it ranks them, so a session's stream (its
+  // transcript's appends, its digest's live words) changes no list; each row reads its own record and digest
+  const { records, version: recordsVersion } = useSessions(selectListRecords);
+  const digests = useSessions(selectListDigests);
   const listedSessions = useSessions((s) => s.listed); // P5 O8 M2
   const turnsSeen = useSessions((s) => s.turnsSeen); // P5 O7 M10
   const reconnecting = useSessions((s) => s.reconnecting); // UX wave U7, ticket 407: a read of this Mac's sessions is refused

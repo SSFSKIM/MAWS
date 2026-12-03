@@ -23,7 +23,7 @@ import { RequestCard } from '../request-card';
 import { displayTitle, listedTitle } from '../sessions/title';
 import { useAttention } from '../stores/attention';
 import { selectOrgIndex } from '../stores/org-projects';
-import { useSessions } from '../stores/sessions';
+import { selectListRecords, useSessions } from '../stores/sessions';
 import { selectSheetHeld, useSheets } from '../stores/sheet';
 import { SheetInPlace } from '../tools/sheet/SheetInPlace';
 import { CHANNEL } from './copy';
@@ -32,7 +32,7 @@ import { heldSheets, waitingFor } from './project';
 export function Waiting({ project }: { project: string }) {
   const bySession = useAttention((s) => s.bySession);
   const greyed = useAttention((s) => s.greyed);
-  const records = useSessions((s) => s.records);
+  const records = useSessions((s) => selectListRecords(s).records); // perf-under-load M7 (board 951): the row a record files under, which no append moves
   const projects = useSessions((s) => s.projects);
   const listed = useSessions((s) => s.listed);
   const index = useSessions((s) => selectOrgIndex(s, ipc.localMachine));

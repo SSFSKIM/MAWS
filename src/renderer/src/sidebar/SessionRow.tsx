@@ -30,8 +30,11 @@ export const SESSION_DRAG_TYPE = 'application/x-maws-session';
 // The left inset: one step for each of nested under its lineage parent and indented under the Hidden row (UX wave U7).
 export const rowInset = (nested: boolean, indented: boolean): string => ['px-[7px]', 'pr-[7px] pl-[30px]', 'pr-[7px] pl-[53px]'][Number(nested) + Number(indented)];
 
-export function SessionRow({ record, level, nested, indented = false }: { record: SessionRecord; level: number; nested: boolean; indented?: boolean }) {
-  const id = record.appId;
+export function SessionRow({ record: ranked, level, nested, indented = false }: { record: SessionRecord; level: number; nested: boolean; indented?: boolean }) {
+  const id = ranked.appId;
+  // perf-under-load M7 (board 951): the list hands the record as it ranks it, which may hold an earlier last-record time
+  // (stores/sessions.ts, `selectListRecords`); the row draws the record as it is, so an append renders this row alone
+  const record = useSessions((s) => s.records.get(id)) ?? ranked;
   const digest = useSessions((s) => s.digests.get(id));
   const seenAt = useSessions((s) => selectSeenAt(s, id)); // P5 O7 M10: a remote record's activity past the record
   const listing = useSessions((s) => s.listed.get(id)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
@@ -76,7 +79,7 @@ export function SessionRow({ record, level, nested, indented = false }: { record
         // I2: a click replaces the focused pane's session; ⌘-click and a middle-click open a tab of its own (Chrome's rule)
         onClick={(event) => useLayout.getState().openSession(id, event.metaKey ? { how: 'tab' } : {})}
         onAuxClick={(event) => event.button === 1 && useLayout.getState().openSession(id, { how: 'tab' })}
-        className={`group/session relative flex h-(--row-h) cursor-default items-center gap-[5px] rounded-sm ${rowInset(nested, indented)} outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 ${selected ? 'bg-bg-active' : ''}`}
+        className={`group/session relative flex h-(--row-h) [content-visibility:auto] [contain-intrinsic-size:auto_var(--row-h)] cursor-default items-center gap-[5px] rounded-sm ${rowInset(nested, indented)} outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 ${selected ? 'bg-bg-active' : ''}`}
       >
         {workingWorktree(record) !== null && <span data-testid="row-branch" role="img" aria-label="Worktree" className="shrink-0 text-ui-sm text-fg-faint">⎇</span>}
         {/* E3 */}

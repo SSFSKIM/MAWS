@@ -23,7 +23,7 @@ import { useLayout } from '../stores/layout';
 import { activeTab, currentSet } from '../stores/layout-model';
 import { branchLabel } from '../sessions/branch-label';
 import { workingBranch } from '@shared/sessions/working-folder'; // UX wave U8c-2
-import { useSessions, type ListedSession } from '../stores/sessions';
+import { selectListRecords, useSessions, type ListedSession } from '../stores/sessions';
 import { Icon, IconButton, SidebarIcon } from './IconButton';
 import { HiddenHeading } from '../ui/hidden-heading';
 import { NamedGlyph } from '../ui/glyph';
@@ -106,8 +106,7 @@ export function Toolbar() {
   const geometry = useShellGeometry();
   const overlay = useShellView((s) => s.sidebarOverlay);
   const tab = useLayout((s) => activeTab(s.main));
-  const records = useSessions((s) => s.records);
-  const recordsVersion = useSessions((s) => s.recordsVersion);
+  const { records, version: recordsVersion } = useSessions(selectListRecords); // perf-under-load M7: no append moves the count
   const listed = useSessions((s) => s.listed); // P5 O7 M6: another machine's listed rows count
   const waiting = useAttention((s) => selectNeedsYou(s, { records, recordsVersion, listed }).filter((row) => row.tier === 1).length);
   const tone = useAttention((s) => waitingTone(selectNeedsYou(s, { records, recordsVersion, listed }).filter((row) => row.tier === 1))); // L5

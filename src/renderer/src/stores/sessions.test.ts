@@ -4,7 +4,7 @@ import { addressOf } from '@shared/machine/address';
 import { digest, humanTurn, project, record, remoteRow, status } from '../../../../test/support/builders';
 import { ev } from '../../../../test/support/events';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
-import { createSessionsStore, selectProjectOrder, selectSeenAt, selectSessionsOf, selectSortedSessions } from './sessions';
+import { createSessionsStore, selectListDigests, selectListRecords, selectProjectOrder, selectSeenAt, selectSessionsOf, selectSortedSessions } from './sessions';
 
 // The store does not read machines from ids (membership is recorded from the call that wrote it), so the one-machine
 // cases keep bare ids; the two-machine cases use addresses, as the shell writes them.
@@ -355,5 +355,108 @@ describe('what this window did to another machine’s session', () => {
     // what the machine says next still wins
     expect(store.getState().applyChanged({ record: record(B1, { archived: true, title: { text: 'From the machine', source: 'user' } }), cause: 'live', revision: 4 }, OTHER_MACHINE)).toBe(true);
     expect(store.getState().records.get(B1)).toMatchObject({ archived: true, title: { text: 'From the machine' } });
+  });
+});
+
+// perf-under-load M7 (board 951; the spec's Design §6, "The quiet shell"): what moves only while a session streams writes
+// nothing a reader of the whole store would render again for, and the sidebar's list reads a projection that ignores it.
+describe('the quiet shell: writes that change nothing shown, and the list projection', () => {
+  const at = (minutes: number) => new Date(Date.parse('2026-09-28T10:00:00.000Z') + minutes * 60_000).toISOString();
+  const P = 'p' as ProjectId;
+  const C = 'c' as AppSessionId;
+  const seeded = () => {
+    const store = createSessionsStore();
+    store.getState().applyList({ sessions: [record('a', { projectId: P, updatedAt: at(30) }), record('b', { projectId: P, updatedAt: at(20) }), record('c', { projectId: P, updatedAt: at(10) })], revision: 1 }, M);
+    store.getState().applyDigests([digest('a'), digest('b'), digest('c')], M);
+    return store;
+  };
+  let revision = 10;
+  const change = (store: ReturnType<typeof createSessionsStore>, id: string, over: Parameters<typeof record>[1]) => {
+    const held = store.getState().records.get(id as AppSessionId)!;
+    store.getState().applyChanged({ record: { ...held, ...over }, cause: 'facts', revision: ++revision }, M);
+  };
+
+  it('keeps a status whose event seq alone moved, and answers the seq', () => {
+    const store = createSessionsStore();
+    const first = status('a', { engineState: 'running', turn: humanTurn });
+    store.getState().applyStatus({ appSessionId: A, status: { ...first, lastEventSeq: 4 } }, M);
+    const engine = store.getState().engine;
+    store.getState().applyStatus({ appSessionId: A, status: { ...first, lastEventSeq: 9 } }, M);
+    expect(store.getState().engine).toBe(engine);
+    expect(store.getState().lastEventSeq(A)).toBe(9);
+    store.getState().applyStatus({ appSessionId: A, status: { ...first, lastEventSeq: 11, pendingRequests: 1 } }, M);
+    expect(store.getState().engine).not.toBe(engine);
+    expect(store.getState().engine.get(A)).toMatchObject({ pendingRequests: 1, lastEventSeq: 11 });
+    expect(store.getState().lastEventSeq(A)).toBe(11);
+  });
+
+  it('keeps a digest republished with its revision alone raised, and still refuses one older than that revision', () => {
+    const store = createSessionsStore();
+    store.getState().applyDigest(digest('a', { phase: 'working', revision: 2 }), M);
+    const digests = store.getState().digests;
+    store.getState().applyDigest(digest('a', { phase: 'working', revision: 5 }), M);
+    expect(store.getState().digests).toBe(digests);
+    store.getState().applyDigest(digest('a', { phase: 'idle', revision: 4 }), M);
+    expect(store.getState().digests.get(A)?.phase).toBe('working');
+    store.getState().applyDigest(digest('a', { phase: 'idle', revision: 6 }), M);
+    expect(store.getState().digests.get(A)).toMatchObject({ phase: 'idle', revision: 6 });
+  });
+
+  it('the list ignores an append to a session already first among its siblings', () => {
+    const store = seeded();
+    const list = selectListRecords(store.getState());
+    change(store, 'a', { updatedAt: at(31) });
+    change(store, 'a', { updatedAt: at(32) });
+    expect(selectListRecords(store.getState())).toBe(list);
+    expect(store.getState().records.get(A)?.updatedAt).toBe(at(32)); // the record itself is current, for its own row
+  });
+
+  it('the list ignores an append to a session whose digest carries its turn times, wherever it ranks', () => {
+    const store = seeded();
+    store.getState().applyDigest(digest('c', { phase: 'working', turnStartedAt: at(5), revision: 2 }), M);
+    const list = selectListRecords(store.getState());
+    change(store, 'c', { updatedAt: at(40) });
+    expect(selectListRecords(store.getState())).toBe(list);
+  });
+
+  it('the list takes an append that moves a session up, and a change of title, pin, archive or project', () => {
+    const store = seeded();
+    let list = selectListRecords(store.getState());
+    change(store, 'c', { updatedAt: at(25) }); // passes b
+    expect(selectListRecords(store.getState())).not.toBe(list);
+    expect(selectListRecords(store.getState()).records.get(C)?.updatedAt).toBe(at(25));
+    for (const over of [{ title: { text: 'renamed', source: 'user' as const } }, { pinned: true }, { archived: true }, { projectId: 'q' as ProjectId }]) {
+      list = selectListRecords(store.getState());
+      change(store, 'a', over);
+      expect(selectListRecords(store.getState()), JSON.stringify(over)).not.toBe(list);
+      expect(selectListRecords(store.getState()).version).toBeGreaterThan(list.version);
+    }
+  });
+
+  it('the list catches a held append up once another session overtakes what it held', () => {
+    const store = seeded();
+    change(store, 'a', { updatedAt: at(35) }); // a, first, held at 30 in the list
+    change(store, 'b', { updatedAt: at(33) }); // b passes a's held 30, not its 35
+    const list = selectListRecords(store.getState()).records;
+    expect(list.get(A)?.updatedAt).toBe(at(35));
+    expect(list.get(B)?.updatedAt).toBe(at(33));
+  });
+
+  it('the list ignores a digest’s streaming fields, and takes its phase and turn times', () => {
+    const store = seeded();
+    let digests = selectListDigests(store.getState());
+    store.getState().applyDigest(digest('a', { activity: 'Running tests', lastAssistantLine: 'Done.', cost: { totalUsd: 1, sinceSeenUsd: 1 }, context: { percent: 3, totalTokens: 10, maxTokens: 100, autoCompactThreshold: null }, childAgents: { active: 1, done: 0 }, revision: 2 }), M);
+    expect(selectListDigests(store.getState())).toBe(digests);
+    expect(store.getState().digests.get(A)?.activity).toBe('Running tests');
+    store.getState().applyDigest(digest('a', { phase: 'working', turnStartedAt: at(40), revision: 3 }), M);
+    expect(selectListDigests(store.getState())).not.toBe(digests);
+    digests = selectListDigests(store.getState());
+    expect(digests.get(A)).toMatchObject({ phase: 'working', turnStartedAt: at(40) });
+  });
+
+  it('a list read over a state written whole (tests, harnesses) is that state', () => {
+    const store = seeded();
+    store.setState({ records: new Map([[A, record('a', { title: { text: 'set whole', source: 'user' } })]]) });
+    expect([...selectListRecords(store.getState()).records.values()].map((r) => r.title.text)).toEqual(['set whole']);
   });
 });
