@@ -342,6 +342,11 @@ export interface TranscriptContextValue {
   answerActions?: AnswerActionsSource; // additive (UX wave U3b): absent outside a mounted transcript, which places none
   editAbove?: EditAboveSource; // additive (UX wave U3b, landing 2): absent outside a mounted transcript, whose rows keep today's Edit
   findMarks?: FindMarks; // additive (UX wave U3b, landing 2, M10): absent outside a mounted transcript, whose rows are never marked
+  // additive (UX wave U3b, landing 2): set only on find's off-screen drawing of a row (view/find/words.ts), whose words
+  // are all it is for. Its markdown draws code unhighlighted and a mermaid fence as code, and starts neither the
+  // highlighter nor mermaid's import: neither changes the words find reads (decision 27), and both cost a task find
+  // cannot split (decision 29)
+  offscreen?: true;
   // additive (board ticket 789): keep a row where it is on screen for the given time while rows above it open or close;
   // the mounted list's, absent outside one
   keepInPlace?: (rowId: RowId, ms: number) => void;

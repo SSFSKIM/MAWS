@@ -34,7 +34,7 @@ class SearchedFoldsOpen extends Disclosures {
   override isOpen = (id: string) => SEARCHED_FOLDS.some((fold) => id.startsWith(fold));
 }
 const detachedContext = (): TranscriptContextValue => ({
-  storeKey: '', variant: 'session', actions: NO_ACTIONS, rewind: null, renderRequest: null, disclosures: new SearchedFoldsOpen(), idPrefix: 'find', presentation: 'local',
+  storeKey: '', variant: 'session', actions: NO_ACTIONS, rewind: null, renderRequest: null, disclosures: new SearchedFoldsOpen(), idPrefix: 'find', presentation: 'local', offscreen: true,
 });
 
 const NO_LINE: CallLineOf = () => '';
