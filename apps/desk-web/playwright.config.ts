@@ -24,5 +24,7 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { browserName: 'chromium', channel: process.env.DESK_E2E_CHANNEL ?? (process.platform === 'darwin' ? 'chrome' : undefined) } },
     ...(webkit ? [{ name: 'phone-webkit', grep: /@layout/, use: { ...devices['iPhone 13'] } }] : []),
+    // The hosted store's press, signed by WebKit's own WebCrypto as well as Chromium's (e2e/store-press.spec.ts).
+    ...(webkit ? [{ name: 'store-webkit', testMatch: /store-press\.spec\.ts$/, use: { ...devices['iPhone 13'] } }] : []),
   ],
 });
