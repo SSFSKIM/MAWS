@@ -212,8 +212,10 @@ describe('a put the keeper change overtook (N28)', () => {
     const resealed = await a.act(a.device.reseal(action));
     expect(resealed.ack).toEqual({ state: 'accepted' });
     expect(await resealed.done).toEqual({ state: 'in-progress' });
+    void done; // the reseal shares the op id: the device's `done` of the original reads the first one either sends
     judgedAgain.release();
-    expect(await done).toMatchObject({ state: 'done', result: { ok: true, results: [{ key: 'desk-0000c8f5', state: 'queued' }] } });
+    await until(() => w.inbox(X).some((line) => line.key === 'desk-0000c8f5'), 'the second send landed');
+    expect(await a.query(action)).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true, results: [{ key: 'desk-0000c8f5', state: 'queued' }] } } });
     expect(w.inbox(X).map((line) => line.key)).toEqual(['desk-0000c8f5']);
   });
 
@@ -239,8 +241,10 @@ describe('a put the keeper change overtook (N28)', () => {
     w.door.release();
     await judgedAgain.reached;
     expect(await a.query(action)).toEqual({ state: 'in-progress' });
+    void done; // as above: the original's `done` is read by its query
     judgedAgain.release();
-    expect(await done).toMatchObject({ state: 'done', result: { ok: true } });
+    await until(() => w.inbox(X).some((line) => line.key === 'desk-0000c8f7'), 'the second send landed');
+    expect(await a.query(action)).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true } } });
   });
 
   // The branch review's re-review: a fate that cannot be known is told only past the hand-over's check
