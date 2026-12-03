@@ -15,6 +15,8 @@ import {
   burstCheck,
   countReadings,
   h0Unmatched,
+  loadConfig,
+  samplesIn,
   unheldOwners,
   checksPanelHolds,
   cpuVoid,
@@ -60,6 +62,29 @@ describe('windows', () => {
   });
 });
 
+describe('the run’s switches', () => {
+  const env = (o: Record<string, string> = {}) => ({ MAWS_LOAD_PERF: '1', ...o });
+  test('the tested arm is the checkout itself unless MAWS_LOAD_HEAD_PRODUCT pins a product', () => {
+    expect(loadConfig(env()).headProduct).toBeNull();
+    expect(loadConfig(env({ MAWS_LOAD_AB: '1' })).headProduct).toBeNull();
+    expect(loadConfig(env({ MAWS_LOAD_HEAD_PRODUCT: '' })).headProduct).toBeNull();
+    expect(loadConfig(env({ MAWS_LOAD_AB: '1', MAWS_LOAD_HEAD_PRODUCT: 'a'.repeat(40) })).headProduct).toBe('a'.repeat(40));
+  });
+  test('a counted run is the tested build alone: with an A/B/A it is refused', () => {
+    expect(() => loadConfig({ MAWS_LOAD_COUNTS: '1', MAWS_LOAD_AB: '1' })).toThrow(/counted scene .* A\/B\/A/);
+    expect(loadConfig({ MAWS_LOAD_COUNTS: '1' }).ab).toBe(false);
+    expect(loadConfig(env({ MAWS_LOAD_AB: '1' })).ab).toBe(true);
+  });
+  test('the scene takes only a mix it can build: four tabs or more, and at least one session without a tab', () => {
+    const variant = (sessions: number, tabs: number) => loadConfig(env({ MAWS_LOAD_SESSIONS: String(sessions), MAWS_LOAD_TABS: String(tabs) }));
+    for (const [sessions, tabs] of [[10, 5], [20, 10], [5, 4], [10, 9]] as const) expect(variant(sessions, tabs)).toMatchObject({ sessions, tabs });
+    expect(() => variant(10, 3)).toThrow(/10 sessions, 3 tabs/); // the background streamer would have no tab
+    expect(() => variant(10, 10)).toThrow(/10 sessions, 10 tabs/); // no untabbed streamer
+    expect(() => variant(4, 4)).toThrow(/4 sessions, 4 tabs/);
+    expect(() => variant(10, 0)).toThrow(/MAWS_LOAD_TABS is not a count/);
+  });
+});
+
 describe('the sampled metrics of a window', () => {
   const proc = (pid: number, role: string, footprintKiB: number, cpuMs: number, wakeups = 0) => ({ pid, role, footprintKiB, cpuMs, wakeups });
   const samples: Sample[] = [
@@ -79,6 +104,16 @@ describe('the sampled metrics of a window', () => {
     expect(m['mem.maws']).toEqual({ value: 102 + 220 + 42, unit: 'MiB' });
     expect(m['mem.tabs']).toEqual({ value: 50, unit: 'MiB' });
     expect(m['wakeups.main']).toEqual({ value: 60, unit: '/min' });
+  });
+  test('a window reads only the samples inside its clock: a sample labelled with it but taken before or after does not count, nor give the footprint', () => {
+    // the label is set before the window's own state is set up and cleared after its end reads and its directives drain
+    const setup: Sample = { at: -20_000, window: 'idle', procs: [proc(1, 'main', 90 * 1024, 0), proc(2, 'renderer', 150 * 1024, 0)] };
+    const drain: Sample = { at: 90_000, window: 'idle', procs: [proc(1, 'main', 300 * 1024, 2_200), proc(2, 'renderer', 400 * 1024, 7_000)] };
+    const inside = samplesIn([setup, ...samples, drain], 0, 60_000);
+    expect(inside).toEqual(samples);
+    expect(windowMetrics(inside)['cpu.main']).toEqual({ value: 1.2, unit: 's/min' }); // the quiet drain would have diluted it to 0.8
+    expect(windowMetrics(inside)['mem.main']).toEqual({ value: 102, unit: 'MiB' }); // the drain's 300 is after the clock
+    expect(samplesIn([{ ...samples[0]!, window: null }], 0, 60_000)).toHaveLength(1); // the time decides, not the label
   });
   test('a reading the reader could not take is unavailable, never zero; one sample gives no rate', () => {
     const gone = samples.map((s) => ({ ...s, procs: s.procs.map((p) => (p.role === 'main' ? { ...p, cpuMs: null, footprintKiB: null } : p)) }));
@@ -434,7 +469,7 @@ describe('the pinned product', () => {
     expect(productRefusal('a'.repeat(40), git(1))).toBe(`src/ differs from the pinned product ${'a'.repeat(40)} (MAWS_LOAD_HEAD_PRODUCT): this comparison would not measure that product, so it is refused`);
     expect(productRefusal('a'.repeat(40), git(128, 'fatal: bad object'))).toMatch(/cannot compare src\/ with the pinned product .*: fatal: bad object/);
   });
-  test('the pin, when set, is a full commit id, as the mini’s job reads it', () => {
-    expect(LOAD_HEAD_PRODUCT === null || /^[0-9a-f]{40}$/.test(LOAD_HEAD_PRODUCT)).toBe(true);
+  test('Landing 1’s product, which its look-back pins through MAWS_LOAD_HEAD_PRODUCT, is a full commit id, as the mini’s job reads it', () => {
+    expect(LOAD_HEAD_PRODUCT).toMatch(/^[0-9a-f]{40}$/);
   });
 });

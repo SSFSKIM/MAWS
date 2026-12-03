@@ -8,8 +8,8 @@
 //   e2e:load          the measured scene once (about 28 minutes), recording the sampled metrics; asserts validity only.
 //   e2e:load-stress   the same at 20 sessions and 10 tabs (Landing 3).
 //   e2e:load-ab       base, tested, base over the whole measured scene, the base the peer build (MAWS_E2E_PEER_ROOT,
-//                     built from the commit `--peer-exact` names), the tested arm the pinned product's own build when one
-//                     is pinned (LOAD_HEAD_PRODUCT); -idle and -stream record `settle` and the idle or the stream windows,
+//                     built from the commit `--peer-exact` names), the tested arm this checkout, or the pinned product's
+//                     own build when MAWS_LOAD_HEAD_PRODUCT names one; -idle and -stream record `settle` and the idle or the stream windows,
 //                     to repeat a flagged window, playing the windows before them unrecorded so the scene has aged as it
 //                     had in the whole scene.
 //   e2e:load-diag     the diagnostics, replays outside every compared window (e2e/support/load-diag.ts).
@@ -26,13 +26,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { lines } from '../scripts/load-compare.mjs';
-import { LOAD_BASELINE, baselineSpreads, budgetCheck, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
+import { LOAD_BASELINE, baselineSpreads, budgetCheck, loadConfig, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
-import { gitIn, headCommit, loadConfig, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
+import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
 
-const config = loadConfig();
+const config = loadConfig(process.env);
 const counted = process.env.MAWS_LOAD_COUNTS === '1';
 const measured = process.env.MAWS_LOAD_PERF === '1';
 const diag = process.env.MAWS_LOAD_DIAG === '1';

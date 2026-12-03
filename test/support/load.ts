@@ -65,6 +65,45 @@ export function windowPlan(mode: 'measured' | 'counted', only = ''): PlannedWind
   return all.slice(0, last + 1).filter((w) => named.includes(w.name) || w.name !== 'floor').map((w) => ({ ...w, record: named.includes(w.name) }));
 }
 
+// ---- the run's switches (Interfaces §B) -----------------------------------------------------------------------------
+
+export interface LoadConfig {
+  mode: 'counted' | 'measured' | 'diag';
+  windows: PlannedWindow[];
+  sessions: number; // live sessions on the stub engine
+  tabs: number; // of them, in tabs
+  ab: boolean; // base, tested, base over the peer build
+  peerRoot: string | null; // the base build's checkout (MAWS_E2E_PEER_ROOT)
+  headProduct: string | null; // the commit the tested arm runs instead of the checkout (MAWS_LOAD_HEAD_PRODUCT; null: the checkout)
+}
+
+/**
+ * The run's switches (Interfaces §B), as the package scripts set them. Refused: a counted A/B/A, since the counted budget
+ * holds the tested build alone; and a mix the scene cannot build (load-scene.ts's buildLoad), which needs two resumed and
+ * two streaming sessions in tabs (four tabs) and an untabbed streamer (a session more than the tabs).
+ */
+export function loadConfig(env: Readonly<Record<string, string | undefined>>): LoadConfig {
+  const mode = env.MAWS_LOAD_DIAG === '1' ? 'diag' : env.MAWS_LOAD_PERF === '1' ? 'measured' : 'counted';
+  const int = (name: string, fallback: number) => {
+    const value = Number(env[name] ?? fallback);
+    if (!Number.isInteger(value) || value < 1) throw new Error(`${name} is not a count: ${env[name]}`);
+    return value;
+  };
+  const sessions = int('MAWS_LOAD_SESSIONS', 10);
+  const tabs = int('MAWS_LOAD_TABS', 5);
+  if (tabs < 4 || sessions <= tabs) throw new Error(`the scene needs at least four tabs and at least one session without a tab: ${sessions} sessions, ${tabs} tabs`);
+  if (mode === 'counted' && env.MAWS_LOAD_AB === '1') throw new Error('the counted scene runs the tested build alone, and its budget holds that build: MAWS_LOAD_COUNTS=1 cannot run as an A/B/A (MAWS_LOAD_AB=1)');
+  return {
+    mode,
+    windows: mode === 'diag' ? [] : windowPlan(mode, env.MAWS_LOAD_WINDOWS ?? ''),
+    sessions,
+    tabs,
+    ab: env.MAWS_LOAD_AB === '1',
+    peerRoot: env.MAWS_E2E_PEER_ROOT || null,
+    headProduct: env.MAWS_LOAD_HEAD_PRODUCT || null,
+  };
+}
+
 // ---- the summary's contract (Interfaces §B) --------------------------------------------------------------------------
 
 export interface Metric {
@@ -119,6 +158,13 @@ export interface Sample {
 
 // The roles kept out of MAWS's sum: the browser's tabs are summed apart, the stub engines are the scene's.
 const APART: Record<string, string> = { tab: 'tabs', stub: 'stubs' };
+
+/**
+ * The samples taken inside a window's clock, `from` to `to`. The time decides, not the sample's label: the label is set
+ * before the window's own state is set up and cleared only after its end reads and its directives drain, so a sample
+ * labelled with the window can fall outside it.
+ */
+export const samplesIn = (samples: readonly Sample[], from: number, to: number): Sample[] => samples.filter((x) => x.at >= from && x.at <= to);
 
 /** A window's CPU seconds per minute, wakeups per minute and footprint at its last sample, by role and summed. */
 export function windowMetrics(samples: readonly Sample[]): Record<string, Metric> {
@@ -706,10 +752,10 @@ export function baselineSpreads(baseline: LoadBaseline | { pending: string }): R
 
 // ---- the pinned product --------------------------------------------------------------------------------------------
 
-// The commit whose src/ a comparison's tested arm must run when MAWS_LOAD_HEAD_PRODUCT names none: Landing 1's merge
-// commit for its retrospective comparison (Design §1). The gate passes no environment of a caller's to a job, so the
-// commit that sets up that run pins it here, and the scene refuses to run on any other src/. null: no pin.
-export const LOAD_HEAD_PRODUCT: string | null = 'ede53b5b1be93ad62564b37a200962200519f991'; // Landing 1's merge (#981); the mini's job reads it here, as a quoted full sha
+// Landing 1's merge commit, the product its retrospective comparison measures (Design §1). A pin is opt-in: a comparison
+// runs the checkout itself unless MAWS_LOAD_HEAD_PRODUCT names a commit, so a landing's own comparison measures that
+// landing. Landing 1's look-back sets MAWS_LOAD_HEAD_PRODUCT to this; the mini's job reads it here, as a quoted full sha.
+export const LOAD_HEAD_PRODUCT: string | null = 'ede53b5b1be93ad62564b37a200962200519f991'; // Landing 1's merge (#981); never read as a default
 
 /**
  * Why a run is refused, or null: the tested arm's product must be the commit MAWS_LOAD_HEAD_PRODUCT names (Landing 1's

@@ -1,44 +1,12 @@
-// The load scene's scratch (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1): what the scene
-// reads from its switches, the project folder (a linked git worktree of this repository, `node_modules` present and a
-// few uncommitted edits, so the git watch, the common `.git` watch and Review have real work), the probe's line files,
-// and the stub engines' counts files. Nothing here drives the app.
+// The load scene's scratch (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1): the project
+// folder (a linked git worktree of this repository, `node_modules` present and a few uncommitted edits, so the git watch,
+// the common `.git` watch and Review have real work), the probe's line files, and the stub engines' counts files. The
+// run's switches are test/support/load.ts's loadConfig. Nothing here drives the app.
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LOAD_HEAD_PRODUCT, windowPlan, type PlannedWindow, type ProbeLine, type StubCounts } from '../../test/support/load';
+import type { ProbeLine, StubCounts } from '../../test/support/load';
 import { REPO_ROOT } from './launch';
-
-export interface LoadConfig {
-  mode: 'counted' | 'measured' | 'diag';
-  windows: PlannedWindow[];
-  sessions: number; // live sessions on the stub engine
-  tabs: number; // of them, in tabs
-  ab: boolean; // base, tested, base over the peer build
-  peerRoot: string | null; // the base build's checkout (MAWS_E2E_PEER_ROOT)
-  headProduct: string | null; // the commit whose src/ the tested arm must be (MAWS_LOAD_HEAD_PRODUCT, else LOAD_HEAD_PRODUCT)
-}
-
-/** The run's switches (Interfaces §B), as the package scripts set them. */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): LoadConfig {
-  const mode = env.MAWS_LOAD_DIAG === '1' ? 'diag' : env.MAWS_LOAD_PERF === '1' ? 'measured' : 'counted';
-  const int = (name: string, fallback: number) => {
-    const value = Number(env[name] ?? fallback);
-    if (!Number.isInteger(value) || value < 1) throw new Error(`${name} is not a count: ${env[name]}`);
-    return value;
-  };
-  const sessions = int('MAWS_LOAD_SESSIONS', 10);
-  const tabs = int('MAWS_LOAD_TABS', 5);
-  if (tabs > sessions || sessions < 4 || tabs < 3) throw new Error(`the scene needs at least four sessions and three tabs, no more tabs than sessions: ${sessions} sessions, ${tabs} tabs`);
-  return {
-    mode,
-    windows: mode === 'diag' ? [] : windowPlan(mode, env.MAWS_LOAD_WINDOWS ?? ''),
-    sessions,
-    tabs,
-    ab: env.MAWS_LOAD_AB === '1',
-    peerRoot: env.MAWS_E2E_PEER_ROOT || null,
-    headProduct: env.MAWS_LOAD_HEAD_PRODUCT || LOAD_HEAD_PRODUCT,
-  };
-}
 
 // The edits left uncommitted in the checkout: two tracked files changed and one file added, so its status and Review's
 // diff are not empty.
