@@ -10,7 +10,7 @@
 // when the stored or the received counter is non-zero, and zero to zero passes, since an authenticator that keeps no
 // counter always sends zero (RL §5.10, "where the authenticator keeps one"); replay stays bounded by the action's nonce
 // and `opId`.
-import { actionDigest, isAction, type Action } from './action.ts';
+import { actionDigest, isAction, type Action, type WebAuthnAssertion } from './action.ts';
 import { base64urlDecode, base64urlEncode } from './base64url.ts';
 import { importPublicKey, utf8, type B64 } from './keys.ts';
 import { accept, refuse, type Verdict } from './verdict.ts';
@@ -66,18 +66,17 @@ function clientData(bytes: Uint8Array<ArrayBuffer>): { type?: unknown; challenge
 }
 
 /**
- * `a.webauthn` checked against the device's passkey, the origin the verifier serves the phone's code from, and the
- * counter it last stored for the credential (0 for none). On success it answers the received counter, which the
- * verifier stores.
+ * An assertion checked against a passkey, the origin the page that made it is served from, and the challenge it must
+ * be over: every check of the header but the counter, which is the caller's (an action's verifier stores one; a press
+ * key's certificate has none, store-press.ts). On success it answers the counter the authenticator sent.
  */
-export async function verifyWebAuthn(
-  a: Action,
+export async function verifyAssertion(
+  assertion: WebAuthnAssertion,
   passkey: { credentialId: B64; publicKey: B64; rpId: string },
   origin: string,
-  lastCounter: number,
+  challenge: Uint8Array,
 ): Promise<Verdict & { counter?: number }> {
-  if (!isAction(a) || a.webauthn === undefined) return refuse('malformed');
-  const { credentialId, authenticatorData, clientDataJSON, signature } = a.webauthn;
+  const { credentialId, authenticatorData, clientDataJSON, signature } = assertion;
   if (credentialId !== passkey.credentialId) return refuse('unknown-signer');
   const authData = decode(authenticatorData);
   const client = decode(clientDataJSON);
@@ -93,13 +92,29 @@ export async function verifyWebAuthn(
 
   const data = clientData(client);
   if (data === null || data.type !== 'webauthn.get') return refuse('malformed');
-  if (data.challenge !== base64urlEncode(await actionDigest(a))) return refuse('challenge');
+  if (data.challenge !== base64urlEncode(challenge)) return refuse('challenge');
   if (data.origin !== origin) return refuse('origin');
   if (!equal(authData.subarray(0, 32), await sha256(utf8(passkey.rpId)))) return refuse('rp-id');
   const flags = authData[32];
   if (!(flags & FLAG_USER_PRESENT)) return refuse('user-presence');
   if (!(flags & FLAG_USER_VERIFIED)) return refuse('user-verification');
-  const counter = new DataView(authData.buffer, authData.byteOffset).getUint32(33);
-  if ((counter !== 0 || lastCounter !== 0) && counter <= lastCounter) return refuse('counter');
-  return { ...accept(), counter };
+  return { ...accept(), counter: new DataView(authData.buffer, authData.byteOffset).getUint32(33) };
+}
+
+/**
+ * `a.webauthn` checked against the device's passkey, the origin the verifier serves the phone's code from, and the
+ * counter it last stored for the credential (0 for none). On success it answers the received counter, which the
+ * verifier stores.
+ */
+export async function verifyWebAuthn(
+  a: Action,
+  passkey: { credentialId: B64; publicKey: B64; rpId: string },
+  origin: string,
+  lastCounter: number,
+): Promise<Verdict & { counter?: number }> {
+  if (!isAction(a) || a.webauthn === undefined) return refuse('malformed');
+  const verdict = await verifyAssertion(a.webauthn, passkey, origin, await actionDigest(a));
+  if (!verdict.ok || verdict.counter === undefined) return verdict;
+  if ((verdict.counter !== 0 || lastCounter !== 0) && verdict.counter <= lastCounter) return refuse('counter');
+  return verdict;
 }

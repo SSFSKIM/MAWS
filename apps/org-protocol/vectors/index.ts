@@ -15,6 +15,8 @@ import type { KeyName, VectorSet } from './scenario.ts';
 import channelRule from './channel-rule.json' with { type: 'json' };
 import keys from './keys.json' with { type: 'json' };
 import rule from './project-rule.json' with { type: 'json' };
+import storeBrowser from './store-browser.json' with { type: 'json' };
+import type { BrowserPress } from './store-replay.ts';
 import vectors from './vectors.json' with { type: 'json' };
 
 export type VectorKey = { pub: string; kid: string; jwk: JsonWebKey };
@@ -50,3 +52,9 @@ export type ChannelRuleVectors = { about: string; version: number; ids: ChannelI
 export const CHANNEL_RULE = channelRule as unknown as ChannelRuleVectors;
 export { A, B, KEY_NAMES, ORG, PROJECT, REF_MINI, REF_NEWCOMER, REF_VM1, REF_VM_BUILD, type Case, type DualCase, type EnrollmentCase, type KeyName, type PairingVector, type ProvisioningVector, type VectorSet } from './scenario.ts';
 export { replayVectors } from './replay.ts';
+
+// The hosted store's fixtures (store.ts): its records, lists, calls and answers, the transcripts of the failures both
+// sides agree on, and the presses real browsers signed (store-browser.json), which `replayBrowserPresses` verifies.
+export const STORE_BROWSER = storeBrowser as unknown as { about: string; presses: BrowserPress[] };
+export { pressTranscripts, STORE_FIXTURES, STORE_MACHINE, STORE_ORG, STORE_OTHER, STORE_OWNER, STORE_PINNED, STORE_TRANSCRIPTS, type StoreStep, type StoreTranscript } from './store.ts';
+export { replayBrowserPresses, type BrowserPress } from './store-replay.ts';
