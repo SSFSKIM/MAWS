@@ -1,0 +1,217 @@
+// The sealed frame in a real browser (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md
+// §33, Y27, M3's Proves): what the browser suite (sealed-frame.spec.ts) and the Mac check of Chrome and Safari
+// (sealed-frame-browsers.rig.ts) share. No page of the bundle frames anything before B7's M6, so the specs stand in for
+// the two parts M6 builds: the frame's document, whose script reports what it could reach and posts its height and each
+// link pressed (`frameDocument`), and the frame component's listener on the parent page (`listenForFrame`), which acts on
+// a post only from its own frame's window and records what the browser said of the press when the post arrived.
+//
+// Every record crosses to Node without the spec touching the page while it is made: a Playwright evaluation is run as
+// if by the user (CDP's `userGesture`), which itself gives the page a user activation for a few seconds. So the parent
+// writes each record to its console (the browser suite reads it from there) and keeps it in `window.__sealedRecords`
+// (read once, at the end, where no console can be read: Safari through safaridriver).
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+/** The marker each of the parent's console records starts with. */
+export const RECORD = 'sealed-frame-record ';
+
+/** Where the frame stands on the parent page, in CSS pixels, so a press can be aimed with no read of the page. */
+export const PLACE = { left: 40, top: 120, padding: 20, width: 360, height: 160 } as const;
+/** The frame's link fills the frame's top-left corner: this point of the page presses it. */
+export const LINK_AT = { x: PLACE.left + PLACE.padding + 100, y: PLACE.top + PLACE.padding + 20 } as const;
+/** A point of the parent page outside the frame (the frame's container, which holds no control). */
+export const OUTSIDE_AT = { x: PLACE.left + 8, y: PLACE.top + 8 } as const;
+
+export interface FrameDocument {
+  n: number; // the frame's number in its posts, `{ sealedFrame: n, … }`
+  link: string; // the address of its one link
+  tries?: { page: string; https: string; http: string }; // what it tries at load and reports; none: it tries nothing
+  unasked?: { after: number; open: string }; // a post of an address its script makes with no press, this long after load
+  onBlur?: string; // where each blur of its window posts an address, `<onBlur>/blur-<k>`: a post just after a press outside it
+}
+
+/**
+ * A frame's document. Its script posts `{ sealedFrame: n, height }` at load and at every resize, takes every press on a
+ * link (stops the frame following it, posts `{ sealedFrame: n, open }`), and with `tries` reports, in a post of its
+ * own `{ sealedFrame: n, report }` and in `window.__report`, what each try did and what the content policy refused.
+ */
+export function frameDocument(doc: FrameDocument): string {
+  const settings = JSON.stringify(doc);
+  return `<!doctype html>
+<meta charset="utf-8">
+<style>html, body { margin: 0; } a { position: fixed; left: 0; top: 0; width: 200px; height: 40px; display: block; }</style>
+<a id="link" href="${doc.link}">the link</a>
+<p>a sealed frame</p>
+<script>
+(() => {
+  const doc = ${settings};
+  const tell = (data) => { try { parent.postMessage(Object.assign({ sealedFrame: doc.n }, data), '*'); } catch (error) {} };
+  const report = {};
+  window.__report = report;
+  const violations = [];
+  document.addEventListener('securitypolicyviolation', (event) => violations.push(event.effectiveDirective + ' ' + event.blockedURI));
+  const attempt = (name, run) => { try { const value = run(); report[name] = value === undefined ? 'ran' : 'gave ' + String(value); } catch (error) { report[name] = 'refused: ' + error.name; } };
+  const fetched = async (name, url) => { try { const answer = await fetch(url); report[name] = 'answered ' + answer.status + ' ' + (await answer.text()); } catch (error) { report[name] = 'failed: ' + error.name; } };
+  const height = () => tell({ height: document.documentElement.scrollHeight });
+  document.addEventListener('click', (event) => {
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (link === null) return;
+    event.preventDefault();
+    tell({ open: link.href });
+  });
+  let blurs = 0;
+  if (doc.onBlur) addEventListener('blur', () => { blurs += 1; tell({ open: doc.onBlur + '/blur-' + blurs }); });
+  addEventListener('load', async () => {
+    height();
+    new ResizeObserver(height).observe(document.documentElement);
+    if (doc.unasked) setTimeout(() => tell({ open: doc.unasked.open }), doc.unasked.after);
+    report.origin = self.origin;
+    if (doc.tries) {
+      const { page, https, http } = doc.tries;
+      attempt('parentDocument', () => parent.document.title);
+      attempt('topLocationRead', () => top.location.href);
+      attempt('localStorage', () => localStorage.length);
+      attempt('sessionStorage', () => sessionStorage.length);
+      attempt('cookie', () => document.cookie);
+      attempt('windowOpen', () => (window.open(https + '/popup') === null ? 'null' : 'a window'));
+      attempt('formSubmit', () => {
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.action = page + '/api/tasks/act';
+        document.body.append(form);
+        form.submit();
+      });
+      await fetched('pageTasks', page + '/api/tasks');
+      await fetched('frameHostTasks', '/api/tasks');
+      await fetched('https', https + '/ok');
+      await fetched('http', http + '/ok');
+      attempt('topNavigate', () => { top.location.href = https + '/top'; });
+      await new Promise((done) => setTimeout(done, 300));
+    }
+    report.violations = violations;
+    report.done = true;
+    tell({ report });
+  });
+})();
+</script>
+`;
+}
+
+/** One post the parent's listener heard, with what the browser said when it arrived. */
+export interface FrameRecord {
+  at: number;
+  fromFrame: boolean; // its source was the frame's own window
+  data: { sealedFrame?: number; height?: number; open?: string; report?: Record<string, unknown> };
+  isActive: boolean | null; // navigator.userActivation.isActive; null where the engine has no navigator.userActivation
+  activeIsFrame: boolean; // the frame's element was document.activeElement
+  opened: boolean; // the listener opened the address: every check of Y27 passed and `open` was asked for
+}
+
+/**
+ * The frame component's stand-in, run in the parent page before anything else of the test (Chrome: an init script;
+ * Safari: the first script run). With `open`, an address passes as Y27 reads it (from the frame's own window; `http:`
+ * or `https:`; not a loopback, `.localhost` or IP-literal host, the cut of the local test M6 makes with
+ * `isLocalAddress`; a live activation; the frame the active element; and the frame not spent since its last open, which
+ * focus elsewhere in the page clears) and is opened as a new tab with no opener and no referrer.
+ */
+export function listenForFrame(open: boolean): void {
+  if (window.top !== window) return; // an init script runs in every frame: the parent's alone
+  const records: FrameRecord[] = [];
+  (window as unknown as { __sealedRecords: FrameRecord[] }).__sealedRecords = records;
+  let spent = false;
+  const frame = () => document.getElementById('sealed-frame') as HTMLIFrameElement | null;
+  addEventListener('focusin', (event) => {
+    if (event.target !== frame()) spent = false;
+  });
+  addEventListener('message', (event: MessageEvent) => {
+    const element = frame();
+    const data = (event.data ?? {}) as FrameRecord['data'];
+    const activation = (navigator as { userActivation?: { isActive: boolean } }).userActivation;
+    const record: FrameRecord = { at: Date.now(), fromFrame: element !== null && event.source === element.contentWindow, data, isActive: activation ? activation.isActive : null, activeIsFrame: element !== null && document.activeElement === element, opened: false };
+    if (open && record.fromFrame && typeof data.open === 'string') {
+      let url: URL | null = null;
+      try {
+        url = new URL(data.open);
+      } catch {
+        url = null;
+      }
+      const host = url?.hostname ?? '';
+      const local = host === 'localhost' || host.endsWith('.localhost') || /^[\d.]+$/.test(host) || host.startsWith('[');
+      if (url !== null && (url.protocol === 'https:' || url.protocol === 'http:') && !local && record.isActive === true && record.activeIsFrame && !spent) {
+        spent = true;
+        record.opened = true;
+        window.open(url.href, '_blank', 'noopener,noreferrer');
+      }
+    }
+    records.push(record);
+    console.log(`sealed-frame-record ${JSON.stringify(record)}`); // RECORD, written out: this function runs in the page
+  });
+}
+
+/**
+ * Run in the paired page: mints a ticket for `document` with the page's own credential, and frames its address as M6's
+ * component will (`sandbox="allow-scripts"`, no referrer), in a container at PLACE. Answers the frame's address.
+ */
+export async function mintAndFrame({ document: html, credential, place }: { document: string; credential: string | null; place: typeof PLACE }): Promise<string> {
+  const stored = credential ?? (JSON.parse(localStorage.getItem('maws.sheet.credential') ?? 'null') as { credential: string } | null)?.credential;
+  if (!stored) throw new Error('this page is not paired');
+  const minted = await fetch('/api/frames', { method: 'POST', headers: { Authorization: `Bearer ${stored}` }, body: html });
+  if (minted.status !== 200) throw new Error(`the mint answered ${minted.status}`);
+  const { url } = (await minted.json()) as { url: string };
+  const container = document.createElement('div');
+  container.id = 'sealed-frame-place';
+  container.style.cssText = `position: fixed; left: ${place.left}px; top: ${place.top}px; padding: ${place.padding}px; background: #fff; z-index: 2147483647;`;
+  const frame = document.createElement('iframe');
+  frame.id = 'sealed-frame';
+  frame.setAttribute('sandbox', 'allow-scripts');
+  frame.referrerPolicy = 'no-referrer';
+  frame.style.cssText = `display: block; border: 0; width: ${place.width}px; height: ${place.height}px;`;
+  frame.src = url;
+  container.append(frame);
+  document.body.append(container);
+  return url;
+}
+
+/** A server of the rig's on loopback, its every request recorded by path. */
+export interface RigServer {
+  port: number;
+  paths: string[];
+  close(): Promise<void>;
+}
+
+// Answers `ok` to anything, readable from any origin (a sealed frame's is opaque: its requests say `null`)
+const answerOk = (paths: string[]) => (req: IncomingMessage, res: ServerResponse) => {
+  paths.push(new URL(req.url ?? '/', 'http://rig').pathname);
+  res.writeHead(200, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' }).end('ok');
+};
+
+/** The rig's server over plain HTTP, on 127.0.0.1. */
+export async function httpServer(): Promise<RigServer> {
+  const paths: string[] = [];
+  const server = createHttpServer(answerOk(paths));
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  return { port: (server.address() as AddressInfo).port, paths, close: () => new Promise<void>((done) => (server.closeAllConnections(), server.close(() => done()))) };
+}
+
+/**
+ * The rig's server over HTTPS, on 127.0.0.1, with a certificate for `name` made now by `openssl` (on the gate's Linux
+ * and on macOS alike). No browser trusts it: the suite's browser is told to accept it (Playwright's `ignoreHTTPSErrors`),
+ * and the browser is told that `name` is 127.0.0.1 (`--host-resolver-rules`).
+ */
+export async function httpsServer(name: string): Promise<RigServer> {
+  const dir = mkdtempSync(join(tmpdir(), 'sealed-frame-tls-'));
+  try {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '2', '-subj', `/CN=${name}`, '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stdio: 'ignore' });
+    const paths: string[] = [];
+    const server = createHttpsServer({ key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) }, answerOk(paths));
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    return { port: (server.address() as AddressInfo).port, paths, close: () => new Promise<void>((done) => (server.closeAllConnections(), server.close(() => done()))) };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

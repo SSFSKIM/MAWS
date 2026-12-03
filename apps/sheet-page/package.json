@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
     "e2e": "pnpm -w run build:main-preload && vite build && playwright test",
-    "e2e:board-live": "pnpm -w run build:main-preload && vite build && playwright install chromium && playwright test --config board-live.config.ts e2e/board-live.rig.ts"
+    "e2e:board-live": "pnpm -w run build:main-preload && vite build && playwright install chromium && playwright test --config board-live.config.ts e2e/board-live.rig.ts",
+    "check:sealed-frame-browsers": "pnpm -w run build:main-preload && vite build && playwright test --config sealed-frame-browsers.config.ts"
   },
   "dependencies": {
     "@noble/hashes": "1.8.0",
