@@ -142,11 +142,14 @@ const close = (a: Box | null, b: Box | null) => a !== null && b !== null && Math
  *  and resolves when its rectangle is the same as the frame before, or after `STEADY_FRAMES` frames. Content above the
  *  match can still change size after it is placed (a code block laid out at its 200 px placeholder shrinks when it first
  *  paints), and when that content is in a row that spans the list's top edge the list does not correct for it.
- *  Resolves to null, with nothing more placed, as soon as the reveal went stale or the reader (or a command of the
- *  list's handle, during a fold's opening) moved the list: their place is then theirs. */
+ *  If the match moves under a closed fold while it is watched, the fold is opened and waited for, and the match placed,
+ *  before it can count as still. Resolves to null, with nothing more placed, as soon as the reveal went stale, the reader
+ *  moved the list, or another command of the list moved it (anything but the reveal's own placements, such as Jump to
+ *  latest): the list's place is then theirs. */
 export async function revealMatch(resolve: () => Range | null, deps: RevealDeps): Promise<Revealed | null> {
   const geometry = deps.geometry ?? DOM_GEOMETRY;
   let placements = 0;
+  let placing = false; // true while the reveal's own `list.reveal` runs: the list command it raises is the reveal's
   const counted: RevealDeps = {
     ...deps,
     list: {
@@ -155,7 +158,12 @@ export async function revealMatch(resolve: () => Range | null, deps: RevealDeps)
       },
       reveal: (rect, avoid) => {
         placements += 1;
-        deps.list.reveal(rect, avoid);
+        placing = true;
+        try {
+          deps.list.reveal(rect, avoid);
+        } finally {
+          placing = false;
+        }
       },
     },
   };
@@ -178,33 +186,52 @@ export async function revealMatch(resolve: () => Range | null, deps: RevealDeps)
     const settled = resolve();
     if (settled !== null) pass(settled, counted, geometry);
   }
-  return steady(resolve, counted, geometry, () => placements);
+  return steady(resolve, counted, geometry, () => placements, () => placing);
 }
 
 /** Frames a placed match is watched for, at most, before the reveal says it is done though it still moves. */
 export const STEADY_FRAMES = 8;
 
-// The match watched until it holds still for a frame, placed again each frame it moved. A reader's own move ends the
-// watch (a command of the list's handle does not: the reveal's own placements raise one).
-async function steady(resolve: () => Range | null, deps: RevealDeps, geometry: RevealGeometry, placements: () => number): Promise<Revealed | null> {
+// The match watched until it holds still for a frame, placed again each frame it moved. The watch ends, with nothing
+// more placed, when the reader moves the list, or when any command of the list's handle that is not the reveal's own
+// placement moves it (Jump to latest is a button outside the scroller: its command is the only sign of it). A move that
+// puts the match under a closed fold opens the fold, waits for it to finish opening as the first placement does, and
+// places the match; only a frame after that can say it holds still.
+async function steady(resolve: () => Range | null, deps: RevealDeps, geometry: RevealGeometry, placements: () => number, placing: () => boolean): Promise<Revealed | null> {
   let moved = false;
+  const heard = () => void (moved = true);
+  const commanded = () => {
+    if (!placing()) moved = true;
+  };
   const scroller = deps.list.scrollElement;
-  const stop = scroller === null ? () => {} : watchReaderIntent(scroller, () => void (moved = true));
+  const stop = scroller === null ? () => {} : watchReaderIntent(scroller, heard);
+  scroller?.addEventListener(LIST_COMMANDED, commanded);
+  const rectOf = (range: Range | null) => (range === null ? null : geometry.rect(range));
   try {
-    const current = resolve();
-    let last = current === null ? null : geometry.rect(current);
+    let last = rectOf(resolve());
     for (let frame = 0; frame < STEADY_FRAMES; frame += 1) {
       await deps.frame();
       if (moved || deps.stale()) return null;
-      const range = resolve();
-      const rect = range === null ? null : geometry.rect(range);
-      if (close(rect, last)) return { placements: placements(), steady: true };
-      if (range !== null) pass(range, deps, geometry);
-      last = range === null ? null : geometry.rect(range);
+      let range = resolve();
+      if (close(rectOf(range), last)) return { placements: placements(), steady: true };
+      if (range === null) {
+        last = null;
+        continue;
+      }
+      let result = pass(range, deps, geometry);
+      if (result === 'opened') {
+        if (await deps.settle()) return null; // the reader or a command moved the list while the fold opened
+        if (moved || deps.stale()) return null;
+        range = resolve();
+        result = range === null ? 'again' : pass(range, deps, geometry);
+      }
+      // only a match placed whole can be held still; one still under a fold or with no rectangle is looked at again
+      last = result === 'done' ? rectOf(range) : null;
     }
     return { placements: placements(), steady: false };
   } finally {
     stop();
+    scroller?.removeEventListener(LIST_COMMANDED, commanded);
   }
 }
 

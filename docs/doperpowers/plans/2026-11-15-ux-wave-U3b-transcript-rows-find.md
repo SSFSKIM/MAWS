@@ -1053,7 +1053,9 @@ export function revealMatch(resolve: () => Range | null, deps: RevealDeps): Prom
 // as built (step 1c, 2026-12-03): it returns `Promise<Revealed | null>`, `Revealed = { placements; steady }`. Once the match
 //   is placed, the reveal checks it every frame and places it again if it moved. It finishes when the match is where it
 //   was the frame before, or after 8 frames (`steady: false`). It returns null, and places nothing more, if the reveal goes
-//   stale or the reader scrolls. `revealAndTell` then raises `transcript-find-landed` on the list's scroller, as a
+//   stale, the reader scrolls, or any list command that is not the reveal's own placement moves the list (Jump to latest).
+//   A match that moves under a closed fold during the check opens the fold, waits for it, and is placed again before it
+//   can count as still (step 1c's review). `revealAndTell` then raises `transcript-find-landed` on the list's scroller, as a
 //   `CustomEvent` whose `detail` is the `Revealed`.
 ```
 
