@@ -190,6 +190,31 @@ describe('git store', () => {
     shown();
   });
 
+  // Landing 2 confirming review (board 951): a watch queued behind a slow release, whose holder let it go before it was
+  // sent, is never sent, so panel switches do not stack watch and unwatch round trips ahead of the last holder's watch
+  it('sends no queued watch whose holder let it go before it was sent, and the last holder’s right after the release', async () => {
+    const { fake, store, entry } = setup({ holdUnwatch: true });
+    const first = store.getState().watch(M, DIR, undefined, 'review', { diff: false });
+    await fake.reply('git.watch', status());
+    first(true); // hidden: its unwatch is slow
+    await wait();
+    expect(fake.invoked('git.unwatch')).toHaveLength(1);
+    const shown = store.getState().watch(M, DIR, undefined, 'review', { diff: false }); // shown: queued behind the release
+    shown(true); // hidden again before it was sent
+    const last = store.getState().watch(M, DIR, undefined, 'review', { diff: false }); // shown again
+    await wait();
+    expect(fake.invoked('git.watch'), 'nothing sent while the release is out').toHaveLength(1);
+    await fake.reply('git.unwatch', undefined);
+    await wait();
+    expect(fake.invoked('git.watch'), 'the last holder’s alone').toHaveLength(2);
+    expect(fake.invoked('git.unwatch'), 'nothing given back for the watch never sent').toHaveLength(1);
+    await fake.reply('git.watch', status({ branch: 'next' }));
+    expect(entry()?.status?.branch).toBe('next');
+    last();
+    await wait();
+    expect(fake.invoked('git.unwatch')).toHaveLength(2);
+  });
+
   it('gives a failed watch back with no unwatch, so none can end the watch that replaces it', async () => {
     const { fake, store, entry } = setup({ holdUnwatch: true });
     const hidden = store.getState().watch(M, DIR, undefined, 'files', { diff: false });

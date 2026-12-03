@@ -190,11 +190,15 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
     // One git.watch for the hold; `landed` follows the latest, so a release unwatches after it.
     const install = (key: string, w: Watched, hold: Hold) => {
       hold.unanswered = false;
-      const send = () => settled(client.invoke('git.watch', { directory: w.directory }, pathTarget(w.machine, hold.session)));
+      const current = () => watched.get(key) === w && w.holds.get(holdKey(hold.session)) === hold;
+      // Landing 2 confirming review (board 951): a watch queued behind a release is sent only if its hold is still
+      // current, so one let go meanwhile costs no watch and no unwatch, and the next holder's goes right after the release
+      const send = () => (current() ? settled(client.invoke('git.watch', { directory: w.directory }, pathTarget(w.machine, hold.session))) : null);
       const before = leaving.get(key);
-      hold.landed = (before === undefined ? send() : before.then(send)).then((result) => {
+      hold.landed = (before === undefined ? Promise.resolve(send()) : before.then(send)).then((result) => {
+        if (result === null) return; // never sent: nothing for main to give back
         hold.watching = result.ok;
-        if (watched.get(key) !== w || w.holds.get(holdKey(hold.session)) !== hold) return;
+        if (!current()) return;
         if (!result.ok) {
           hold.unanswered = UNANSWERED.has(result.error.code);
           if (get().entries.get(key)?.status && !kept.has(key)) return; // another hold's status stands (a kept one is no current status)

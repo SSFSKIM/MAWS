@@ -391,7 +391,11 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
   const commitDiff = useWhileShown(reviewRead, (s) => (commitTarget ? diffOf(s, commitTarget) : undefined));
   const checkedOnHead = useWhileShown(reviewRead, (s) => (commitTarget ? onHeadOf(s, commitTarget) : undefined));
   const head = status?.head ?? null;
-  useEffect(() => useReview.getState().commitHead(tab, head), [tab, commitTarget, mayRead, head]); // after the keep, which starts a held commit's head afresh
+  // after the keep, which starts a held commit's head afresh. Landing 2 confirming review (board 951): only while shown, so
+  // a hidden Review asks no membership check; shown again, the head it then sees is compared once with the last it saw
+  useEffect(() => {
+    if (visible) useReview.getState().commitHead(tab, head);
+  }, [tab, commitTarget, mayRead, head, visible]);
 
   const target = useMemo<DiffTarget | null>(() => {
     if (!known || scope === null || scope === 'turn') return null;
@@ -411,9 +415,11 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
 
   // Last turn: the store key holding the turn, then the turn's activity entry, which C6 keeps while the turn is
   // unchanged, so another turn streaming recomputes nothing here; the divider is read with it.
-  const turnKey = useTranscriptStore((s) => (scope === 'turn' && turnId !== null ? turnKeyOf(s.entries, appSessionId, turnId) : null));
-  // board 951, sweep#5: the tab keeps that key past the transcript store's eviction (no cleanup: hidden, the tab keeps it)
-  useEffect(() => useReview.getState().keepTurn(tab, turnKey), [tab, turnKey]);
+  // board 951, sweep#5: the tab keeps the key holding its saved turn past the transcript store's eviction (no cleanup:
+  // hidden, the tab keeps it), whichever scope is shown, since Last turn chosen again returns to that turn
+  const savedKey = useTranscriptStore((s) => (turnId !== null ? turnKeyOf(s.entries, appSessionId, turnId) : null));
+  useEffect(() => useReview.getState().keepTurn(tab, savedKey), [tab, savedKey]);
+  const turnKey = scope === 'turn' ? savedKey : null;
   const activity = useTranscriptStore((s): TurnActivity | null => (turnKey !== null ? (s.activity(turnKey).find((a) => a.turnId === turnId) ?? null) : null));
   const turn = useMemo(() => {
     if (turnKey === null || turnId === null) return null;

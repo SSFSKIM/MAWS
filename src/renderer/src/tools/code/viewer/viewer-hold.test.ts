@@ -187,6 +187,39 @@ describe('a file tab not shown', () => {
     expect(useFiles.getState().holds()).toMatchObject({ viewer: 1 });
   });
 
+  // Landing 2 confirming review (board 951): a hide and show inside the grace takes another handle of the same watch.
+  // A read waiting on the handle given back carries on with the new one: a fresh tab's first read, and the read an
+  // invalidated folder owes once its watch is installed again.
+  it('reads a fresh tab once its first watch answers, though it was hidden and shown again meanwhile', async () => {
+    const installing = installDisk({ [path(0)]: '0\n' }).hold('files.watch');
+    open();
+    const shown = useViewer.getState().hide(KEY(0));
+    act(shown); // shown again inside the grace: the same watch
+    installing.release();
+    await settle();
+    expect(useViewer.getState().entries.get(KEY(0))?.status).toBe('ready');
+    expect(text()).toBe('0\n');
+  });
+
+  it('reads an invalidated folder’s file once its watch is installed again, though the tab was hidden and shown again meanwhile', async () => {
+    const disk = installDisk({ [path(0)]: '0\n' });
+    open();
+    await settle();
+    expect(text()).toBe('0\n');
+    disk.files[path(0)] = 'changed\n';
+    const reinstalling = disk.hold('files.watch');
+    const invalidated = { appSessionId: A, path: '/r', kind: 'invalidated' } as never;
+    act(() => {
+      useFiles.getState().applyChanged(invalidated); // main dropped the watch: the store installs it again
+      useViewer.getState().applyChanged(invalidated);
+    });
+    const shown = useViewer.getState().hide(KEY(0));
+    act(shown); // inside the grace: the same watch
+    reinstalling.release();
+    await settle();
+    expect(text()).toBe('changed\n');
+  });
+
   // scalpel-4#3: a line update mounts the view again while it is still hidden
   it('takes no watch back when mounted again while hidden', async () => {
     installDisk({ [path(0)]: '0\n' });
