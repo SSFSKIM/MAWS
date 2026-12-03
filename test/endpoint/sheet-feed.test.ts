@@ -90,7 +90,7 @@ function scene(options: { listed?: boolean; backlogBytes?: number } = {}) {
           state.verifies += 1;
           if (state.verifyFails) {
             await wait(1); // a read of the disk, which takes its time
-            return { t: 'res', id: '0', ok: false, error: { code: 'busy', message: 'the record could not be verified now' } };
+            return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'the record could not be verified now' } };
           }
           state.stale.delete(session);
           state.onVerify(session);
