@@ -9,6 +9,7 @@
 // endpoint `open [id][the app's payload]`, and answers the app `open [id][the tag, u32]`. A refused open is answered
 // the same, then `close [id][reason]` at once. `close`'s payload is a u16 reason (`CHANNEL_CLOSE`).
 import { isMachineRef } from './names.ts';
+import { STORE_SITES_MAX } from './store.ts';
 import type { EndpointRecord, Listing, ProjectsRecord, Signed } from './types.ts';
 
 /** RL1's version, carried in the endpoint's `hello`; a hub refuses a major it does not speak. */
@@ -108,9 +109,12 @@ export type Rl1Welcome = { t: 'welcome'; generation: number; heartbeat_ms: numbe
  * passes no audience stream down to an sminos that does not advertise it, so the hub may serve it streams. `projects`
  * (the project registry, Interfaces §C), on the welcome alone: the hub keeps the machine's `projects` record and hands
  * this connection every machine's (`projects-all` pages after the welcome, then `projects` as each is stored); a
- * connection welcomed without it is sent no record.
+ * connection welcomed without it is sent no record. `store` (the hosted store, store-sync.ts): on the welcome, the hub
+ * keeps a store, which it says only once its Registry answers the read of a machine's owners (one deploy brings the
+ * hub's parts up at different moments); on the hello, the endpoint syncs and takes presses. A machine sends nothing of
+ * the store to a hub that has not said it, and the hub no `store-ask` to an endpoint that has not.
  */
-export const RL1_CAPABILITIES = { audience: 'audience', projects: 'projects' } as const;
+export const RL1_CAPABILITIES = { audience: 'audience', projects: 'projects', store: 'store' } as const;
 /** The capabilities this hub's welcome advertises whatever its Registry object runs. `projects` is added per connection,
  * once the Registry has answered that it keeps projects records. */
 export const HUB_CAPABILITIES: readonly string[] = [RL1_CAPABILITIES.audience];
@@ -136,8 +140,26 @@ export type ProjectsRecordFrame = { t: 'projects'; record: Signed<ProjectsRecord
  * the final one (an empty page when it holds none): after an endpoint's welcome, and to an app after the listings. */
 export type ProjectsPageFrame = { t: 'projects-all'; records: Signed<ProjectsRecord>[]; last: boolean };
 export type NotifyKind = 'waiting' | 'wrote' | 'settled';
-/** A session's state: `waiting` and `wrote` push to its listed owners' devices; `pending` is its count for badges. */
-export type NotifyFrame = { t: 'notify'; session: string; project: string; kind: NotifyKind; pending: number };
+/** What moved a `notify`'s count: a sheet question, a message, or a live request (a permission prompt). */
+export type NotifyCause = 'question' | 'message' | 'request';
+/**
+ * A session's state: `waiting` and `wrote` push to its listed owners' devices; `pending` is its count for badges.
+ * `cause` (the hosted store's design, section 8) lets the hub leave a question's or a message's push unsent to a
+ * subscription that reads the store's notice for it, and keep sending a live request's; an endpoint of before sends
+ * none, and a hub of before passes over it.
+ */
+export type NotifyFrame = { t: 'notify'; session: string; project: string; kind: NotifyKind; pending: number; cause?: NotifyCause };
+/** The hosted store's nudge up, with nothing of a record: the endpoint, welcomed with `store`, is ready to be asked. */
+export type StoreReadyFrame = { t: 'store-ready' };
+/**
+ * The hosted store's nudge down, with nothing of a record. `link` is this connection's number at the relay, which
+ * every list names (store-sync.ts): the relay sends the frame only on the socket whose connection it names, once that
+ * socket is welcomed, and every reconnect gets one of its own. `lists`: the hub holds nothing for the machine, or lost
+ * a kind, and asks for its lists. `presses`: a press waits. `sites`: the hosted site's hosts, from the hub's own deploy
+ * settings, lowercase; a certificate is taken only from a passkey whose relying party is one of them (store-press.ts).
+ * The hub sends it in answer to `store-ready`, when a press arrives, and when it finds it holds nothing.
+ */
+export type StoreAskFrame = { t: 'store-ask'; link: number; lists: boolean; presses: boolean; sites: string[] };
 /** The org state advanced to `version`: the endpoint reads `GET /machine/org/state?since=<held>`. */
 export type StateNotice = { t: 'state'; version: number };
 /** The hub refused a text frame (`frame` its `t`), and keeps the socket: `422 not-on-rl1` for a DX4/DX6 session-plane
@@ -178,10 +200,37 @@ export function isNotify(frame: unknown): frame is NotifyFrame {
     isText(frame.session, 256) &&
     isText(frame.project, 256) &&
     (frame.kind === 'waiting' || frame.kind === 'wrote' || frame.kind === 'settled') &&
-    isCount(frame.pending, 0)
+    isCount(frame.pending, 0) &&
+    (!('cause' in frame) || frame.cause === 'question' || frame.cause === 'message' || frame.cause === 'request')
   );
 }
 
-// The hosted store's two nudges (docs/doperpowers/plans/2026-12-03-hosted-store-h0-contracts.md). Not built yet.
-export const isStoreReady = (_frame: unknown): boolean => false;
-export const isStoreAsk = (_frame: unknown): boolean => false;
+/** Exactly the keys of `keys`, on a plain object. */
+const only = (frame: unknown, keys: readonly string[]): frame is Record<string, unknown> => {
+  if (!isObject(frame)) return false;
+  const proto: unknown = Object.getPrototypeOf(frame);
+  const own = Object.keys(frame);
+  return (proto === Object.prototype || proto === null) && own.length === keys.length && keys.every((key) => own.includes(key));
+};
+
+/** A host as a passkey's relying party names one: lowercase labels, no scheme, port or path. */
+export const isSiteHost = (value: unknown): value is string => typeof value === 'string' && value.length <= 253 && /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(value);
+
+export function isStoreReady(frame: unknown): frame is StoreReadyFrame {
+  return only(frame, ['t']) && frame.t === 'store-ready';
+}
+
+export function isStoreAsk(frame: unknown): frame is StoreAskFrame {
+  if (!only(frame, ['t', 'link', 'lists', 'presses', 'sites']) || frame.t !== 'store-ask') return false;
+  const { sites } = frame;
+  return (
+    isCount(frame.link, 1) &&
+    typeof frame.lists === 'boolean' &&
+    typeof frame.presses === 'boolean' &&
+    Array.isArray(sites) &&
+    sites.length <= STORE_SITES_MAX &&
+    sites.every(isSiteHost) &&
+    new Set(sites).size === sites.length
+  );
+}
+

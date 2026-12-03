@@ -1,0 +1,4 @@
+{
+ "about": "Presses signed in real browsers by apps/desk-web/e2e/store-press.spec.ts on the gate's runner, each by a key the page made and cannot export (docs/doperpowers/plans/2026-12-03-hosted-store-h0-contracts.md, acceptance 4). To make them again: run the e2e:desk-web gate, read the lines that begin STORE-BROWSER-PRESS from its log, and put the JSON object of each here. Test keys only.",
+ "presses": []
+}
