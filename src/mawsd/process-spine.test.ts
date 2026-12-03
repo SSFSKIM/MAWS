@@ -230,11 +230,15 @@ function writeRingReplay(): string {
   return fixture;
 }
 
-// The engine host's journal rows for a session, every launch's
+// The engine host's journal rows for a session, every launch's. The journal is live: its last line may still be being
+// written ("Unterminated string in JSON" on 12-02), so only the lines up to the last newline are read.
 function journalOf(appSessionId: AppSessionId): Row[] {
   const dir = join(profile, 'engine-host', 'journal', appSessionId);
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((name) => name.endsWith('.jsonl')).flatMap((name) => rowsOf(join(dir, name)));
+  const whole = (text: string) => text.slice(0, text.lastIndexOf('\n') + 1);
+  return readdirSync(dir)
+    .filter((name) => name.endsWith('.jsonl'))
+    .flatMap((name) => whole(readFileSync(join(dir, name), 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line) as Row));
 }
 const ringsOf = (rows: Row[]) => rows.filter((row) => row.direction === 'out' && row.frame.type === 'user' && (row.frame.message as { content?: unknown }).content === SHEET_RING);
 const tellerLines = () => lines.filter((line) => line.startsWith('[sheet teller]'));
@@ -304,6 +308,9 @@ describe.skipIf(!existsSync(MAWSD))('a session with no process, answered from ou
     expect(readLock(join(profile, 'supervisor'))!.pid).not.toBe(pid);
     expect(daemon!.hosts.snapshot('engine-host').state).toBe('ready');
     expect(lines).toContain(`[sessions] acquire ${appSessionId} (resume)`);
+    // the teller logs its start once the acquisition's answer reaches the spine, which can be after the host has
+    // journalled the ring (owed.ts: `log` follows `acquire`), so its line is waited for
+    await until(() => tellerLines().length > 0, 'the teller’s start line', 5_000);
     expect(tellerLines()).toEqual([`[sheet teller] ${appSessionId}: started for its sheet`]);
     // one ring, the host's own frame after its sheet_ring row, and no second once the answer has landed
     await until(() => journalOf(appSessionId).some((row) => row.direction === 'in' && row.frame.type === 'system' && row.frame.subtype === 'session_state_changed' && row.frame.state === 'idle'), 'the ring’s turn ended');
@@ -337,6 +344,9 @@ describe.skipIf(!existsSync(MAWSD))('a session with no process, answered from ou
     await until(() => ringsOf(journalOf(appSessionId)).length > 0, 'the ring', START_BOUND_MS);
     landSheetAnswers(home);
     expect(Date.now() - answered).toBeLessThan(START_BOUND_MS);
+    // the teller logs its start once the acquisition's answer reaches the spine, which can be after the host has
+    // journalled the ring (owed.ts: `log` follows `acquire`), so its line is waited for
+    await until(() => tellerLines().length > 0, 'the teller’s start line', 5_000);
     expect(tellerLines()).toEqual([`[sheet teller] ${appSessionId}: started for its sheet`]);
     // `want` resolved from the welcome already current: nothing asked of the daemon, the same host and the one link
     expect(logs.filter((line) => WANTS.test(line))).toEqual([]);
