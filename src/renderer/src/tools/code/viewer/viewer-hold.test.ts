@@ -128,4 +128,79 @@ describe('a file tab not shown', () => {
     expect(disk.calls.slice(calls).map((call) => call.name)).toEqual([]);
     expect(useFiles.getState().holds()).toMatchObject({ viewer: 1 });
   });
+
+  // perf-under-load M7, group C fix (board 951; sweep#3): a change heard while the tab is hidden (another holder, the
+  // Files tree, still watches the folder) is read when the tab is shown again, not while nobody sees it
+  it('reads a change heard while hidden only when shown again', async () => {
+    const disk = installDisk({ [path(0)]: '0\n' });
+    open();
+    await settle();
+    const tree = useFiles.getState().watch(A, '/r', 'files'); // the tree keeps the folder watched
+    const shown = useViewer.getState().hide(KEY(0));
+    disk.files[path(0)] = 'changed\n';
+    const reads = disk.callsOf('files.read').length;
+    act(() => useViewer.getState().applyChanged({ appSessionId: A, path: path(0), kind: 'changed' } as never));
+    await settle();
+    expect(disk.callsOf('files.read'), 'hidden: nothing read').toHaveLength(reads);
+    act(shown);
+    await settle();
+    expect(disk.callsOf('files.read')).toHaveLength(reads + 1);
+    expect(text()).toBe('changed\n');
+    tree.release();
+  });
+
+  // scalpel-2#5: a read sent before the watch went may carry the bytes from before the gap
+  it('reads again after the watch answers when shown, though a read sent before the gap is still out', async () => {
+    const disk = installDisk({ [path(0)]: '0\n' });
+    open();
+    await settle();
+    const slow = disk.hold('files.read');
+    act(() => useViewer.getState().applyChanged({ appSessionId: A, path: path(0), kind: 'changed' } as never)); // a read now, answered late
+    await settle();
+    const shown = useViewer.getState().hide(KEY(0));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(WATCH_GRACE_MS)));
+    expect(disk.callsOf('files.unwatch')).toEqual([expect.objectContaining({ path: '/r' })]);
+    disk.files[path(0)] = 'changed\n'; // unheard
+    act(shown);
+    await settle();
+    slow.release(); // the old read lands its old bytes
+    await settle();
+    expect(text()).toBe('changed\n');
+  });
+
+  // scalpel-4#2: hidden and shown again while the new watch installs: the same watch, and the read it owes still made
+  it('still reads once after a gap when hidden and shown again before the new watch answers', async () => {
+    const disk = installDisk({ [path(0)]: '0\n' });
+    open();
+    await settle();
+    const first = useViewer.getState().hide(KEY(0));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(WATCH_GRACE_MS)));
+    disk.files[path(0)] = 'changed\n'; // unheard
+    const installing = disk.hold('files.watch');
+    act(first); // shown: a new watch, which has not answered yet
+    const second = useViewer.getState().hide(KEY(0)); // hidden again at once
+    act(second); // and shown, the same watch taken again
+    await settle();
+    installing.release();
+    await settle();
+    expect(text()).toBe('changed\n');
+    expect(useFiles.getState().holds()).toMatchObject({ viewer: 1 });
+  });
+
+  // scalpel-4#3: a line update mounts the view again while it is still hidden
+  it('takes no watch back when mounted again while hidden', async () => {
+    installDisk({ [path(0)]: '0\n' });
+    const off = open();
+    await settle();
+    const shown = useViewer.getState().hide(KEY(0));
+    expect(useFiles.getState().holds()).toMatchObject({ viewer: 0 });
+    act(off); // the line changed: the view unmounts and mounts again, its hide still standing
+    const again = useViewer.getState().mount(KEY(0), { appSessionId: A, path: path(0), line: 3 });
+    await settle();
+    expect(useFiles.getState().holds(), 'hidden: no watch').toMatchObject({ viewer: 0 });
+    act(shown);
+    await settle();
+    expect(useFiles.getState().holds()).toMatchObject({ viewer: 1 });
+    act(again);
+  });
 });
