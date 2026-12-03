@@ -12,3 +12,4 @@ export { PartJoiner, type Headers } from './socket.ts';
 export { p1363ToDer, SoftwareAuthenticator, type AssertOptions } from './authenticator.ts';
 export { duplexPair, TamperRelay, type Direction, type Tamper } from './tamper-relay.ts';
 export { TestDevice, type ActionFields } from './test-device.ts';
+export { SIGNER_HUB_HOST, SIGNER_MACHINE, SIGNER_NOW, SIGNER_ORG, SIGNER_OTHER, SIGNER_OWNER, SIGNER_SITE_HOST, StoreSigner } from './store-signer.ts';
