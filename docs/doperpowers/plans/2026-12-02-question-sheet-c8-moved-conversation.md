@@ -629,11 +629,12 @@ The live rig, a real model:
 
 | observation | value | beside which bound | on which heads |
 |---|---|---|---|
-| ← to the record naming Y | M2's live check: 1.66 to 2.08 s (ten runs) | `MOVE_WAIT_MS` 3,000 | doperpowers `827d3d0a4`, `165a4797d` |
-| `/background` to the record naming Y | M2's live check: 1.25 to 1.70 s (ten runs) | `MOVE_WAIT_MS` 3,000 | doperpowers `827d3d0a4`, `165a4797d` |
-| a `/fork`'s start with a record near | | `MOVE_WAIT_MS` 3,000 | |
-| an answer under X to its line in Y's transcript | | none: reported | |
-| the spend of every live run | M2's live check, every iteration: US$0.0548 (gateway ledger) | US$0.25 | doperpowers `827d3d0a4` to `653bd1d5a` |
+| ← to the record naming Y | M2's live check: 1.66 to 2.08 s (ten runs); M5's MAWS live run: 1.83 s | `MOVE_WAIT_MS` 3,000 | doperpowers `827d3d0a4`, `165a4797d`; MAWS `af8b3fb43` on doperpowers `e6b0c1d6f` |
+| `/background` to the record naming Y | M2's live check: 1.25 to 1.70 s (ten runs); M5's MAWS live run: 1.31 s | `MOVE_WAIT_MS` 3,000 | as above |
+| a `/fork`'s start with a record near | the rig's `sheet-fork` (one observation, in the findings) | `MOVE_WAIT_MS` 3,000 | doperpowers `e6b0c1d6f` |
+| an answer under X to its line in Y's transcript | the rig, from the command's start to the delivering row's own stamp: 447 ms (← under X), 447 ms (`/background`), 503 ms (X resumed), 461 ms (under Y), 626 to 672 ms (the line put right after) | none: reported | doperpowers `e6b0c1d6f` |
+| the phone's answer to its line in Y's transcript | M5's MAWS live run: 578 ms (←), 529 ms (`/background`) | none: reported | MAWS `af8b3fb43` |
+| the spend of every live run | US$0.1152 in all (gateway ledger): M2's live check US$0.0548; M2b's US$0.0351; M2c's US$0.0114; M5's MAWS live run US$0.0140 (two full attempts). The rig spends none: its model is a stub | US$0.25 | doperpowers `827d3d0a4` to `e6b0c1d6f`; MAWS `af8b3fb43` |
 
 **The landing.** After M5's steps have passed on the head: the branch review (high), then the pull request for M3, M4 and M5's rig and recordings with `--gates all` on its head. It is merged by the dispatcher. Two orders bind a machine's swap to a build from it, beyond C6.4's. The plugin on that machine is at M2's version or later before the build is, since a build that addresses a sheet by its keeper needs a door that resolves one (§T8's row for an earlier door). And the build writes the markers, so it is the swap that lets a move be followed on a machine where MAWS serves sheets: until it, the merged sminos changes nothing there.
 
