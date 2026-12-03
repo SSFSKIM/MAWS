@@ -14,7 +14,7 @@ const dir = new URL('./fixtures/uxwave/bg-move/', import.meta.url);
 const read = (path) => readFileSync(new URL(path, dir), 'utf8');
 const exists = (path) => existsSync(new URL(path, dir));
 const list = (path) => (exists(path) ? readdirSync(new URL(path, dir)).sort() : []);
-const runOf = (set) => JSON.parse(read(`${set}/run.json`));
+const runOf = (set) => ({ ...JSON.parse(read(`${set}/run.json`)), set });
 const PROJECT = 'config/projects/-scratch-work';
 const rowsOf = (set, sid) => read(`${set}/${PROJECT}/${sid}.jsonl`).trim().split('\n').map((line) => JSON.parse(line));
 const transcripts = (set) => list(`${set}/${PROJECT}/`).filter((name) => name.endsWith('.jsonl')).map((name) => name.slice(0, -6));
@@ -536,9 +536,61 @@ const hasRecord = (set, sid) => exists(`${set}/sminos/sheet/${sid}/state.json`);
 const markOf = (run, what) => timeline(run, what).at(-1);
 const short = (sid) => sid.slice(0, 8);
 const fileOf = (sid) => `-scratch-work/${sid}.jsonl`;
-// The evidence, read whole: a set whose transcripts could not all be read proves nothing.
+// What a row delivered to the model, as the rig's reader takes it (sheetevidence.py, `payloads`): its message's
+// content (a string, or each block's text and each tool result's text) and a hook attachment's content.
+function payloads(row) {
+  const out = [];
+  const content = row.message?.content;
+  if (typeof content === 'string') out.push(content);
+  else if (Array.isArray(content)) {
+    for (const block of content) {
+      if (!block || typeof block !== 'object') continue;
+      if (typeof block.text === 'string') out.push(block.text);
+      if (typeof block.content === 'string') out.push(block.content);
+      else if (Array.isArray(block.content)) out.push(...block.content.filter((b) => typeof b?.text === 'string').map((b) => b.text));
+    }
+  }
+  const att = row.attachment?.content;
+  if (typeof att === 'string') out.push(att);
+  else if (Array.isArray(att)) out.push(...att.filter((c) => typeof c === 'string'));
+  return out;
+}
+const ENVELOPE = /<sheet-delivery>([\s\S]*?)<\/sheet-delivery>/g;
+// Every envelope in the committed transcripts of a set (each .jsonl under config/projects/; a link the background
+// host made is committed as a note, not a file), echo rows left out, one entry per occurrence.
+function exportedEnvelopes(set) {
+  const out = [];
+  const walk = (rel) => {
+    for (const name of list(`${set}/config/projects/${rel}`)) {
+      const path = `${rel}${name}`;
+      if (name.endsWith('.jsonl')) {
+        read(`${set}/config/projects/${path}`).split('\n').forEach((line, i) => {
+          if (!line.trim()) return;
+          const row = JSON.parse(line);
+          if (row.type === 'api-request-blob') return;
+          let n = 0;
+          for (const text of payloads(row)) {
+            for (const m of text.matchAll(ENVELOPE)) out.push(`${path} ${i} ${n++} ${(JSON.parse(m[1]).keys ?? []).join(',')}`);
+          }
+        });
+      } else if (!name.includes('.')) walk(`${path}/`);
+    }
+  };
+  walk('');
+  return out.sort();
+}
+// The evidence, read whole: a set whose transcripts could not all be read proves nothing. Its envelopes were counted
+// in the live transcripts before the recorder copied them, while the engines still ran; the committed copies must
+// hold exactly those envelopes, so a delivery written in between fails here instead of hiding in the set.
+const exportChecked = new Set();
 function evidenceOf(run) {
   assert.deepEqual(run.evidence.unreadable, [], 'every transcript row was read');
+  if (!exportChecked.has(run.set)) {
+    const counted = run.evidence.rows.filter((d) => !d.echo && !d.link)
+      .map((d) => `${d.file} ${d.line} ${d.occurrence} ${d.keys.join(',')}`).sort();
+    assert.deepEqual(exportedEnvelopes(run.set), counted, `${run.set}: the committed transcripts hold the envelopes counted`);
+    exportChecked.add(run.set);
+  }
   return run.evidence;
 }
 // A key's rows: every envelope naming it exactly, less the two kinds of repeat the engine makes of a row: its echo of
@@ -734,6 +786,9 @@ test('sheet-agent: H8 (N29): q1, sent to the background agent about 1.5 s before
   const move = markOf(run, 'move');
   assert.ok(before.key === run.before && before.t < move.t);
   assert.deepEqual(before.sheets[ids.x].pending.map((p) => [p.key, p.recipient?.agentId]), [[run.before, agent]]);
+  // the state at the move itself: q1 sent to the agent, not taken (the send is not delivery)
+  assert.deepEqual(markOf(run, 'before-move').state.pending.map((p) => [p.key, p.recipient?.agentId, p.taken]),
+    [[run.before, agent, false]]);
   // the first state that names Y still holds q1 pending
   const keeper = markOf(run, 'keeper');
   assert.ok(keeper.state.pending.includes(run.before));
@@ -823,6 +878,16 @@ test('sheet-wake: H10: a line put under Y with the nudge dropped is delivered by
   assert.ok(markOf(run, 'return').t < restarted.accepted && restarted.accepted < route.t);
   assert.deepEqual([restarted.state.verdicts[run.stopped], restarted.state.pending.includes(run.stopped)], ['applied', true]);
   assert.deepEqual(canonicalIn(markOf(run, 'after-start').carryingKey), [], 'no idle turn took it');
+  // and no turn started at all between Y's restart and the route: the stub (the only model) got no request for a
+  // conversation in that window, and the first it got after the restart is the route's own prompt
+  const turns = run.stub.filter((request) => request.kind === 'main' && request.t > restarted.accepted);
+  assert.ok(turns.length >= 1 && turns[0].t > route.t, JSON.stringify(turns.slice(0, 2)));
+  assert.ok(turns[0].markers.includes('MKAFTERSTOP'), JSON.stringify(turns[0]));
+  // Y's own debug log agrees: after the line put while Y was stopped, one turn starts in Y's process, the route's
+  const putAt = sheetRecord('sheet-wake', ids.x).verdicts[run.stopped].at;
+  const yTurns = Object.values(run.debugTurns).filter((v) => v.session === ids.y)
+    .flatMap((v) => v.turns).filter((t) => / start$/.test(t.line) && t.at > putAt);
+  assert.equal(yTurns.length, 1, JSON.stringify(yTurns));
   assert.equal(onceIn(run, run.stopped, ids.y).kind, 'tool.call');
   assert.deepEqual(sheetRecord('sheet-wake', ids.x).pending, []);
 });
@@ -885,7 +950,9 @@ test('sheet-log: H16 as the rig can show it: q1\'s question was written under X\
 });
 
 // H17's record, read through `show --json` under X's address: the fallback naming Y and why; q1 withdrawn with its
-// reason; the dismissal accepted before the move and not delivered, naming Y.
+// reason; the dismissal accepted before the move and not delivered, naming Y. Both fallback sets hold a dismissal as
+// the outcome pending at the move, so they show a pending dismissal reading not delivered, before and after X is
+// resumed; an accepted answer reading not delivered is not in them (see the note below).
 function fellBack(shown, ids, why, dismissed) {
   assert.deepEqual([shown.fallback.successor, shown.fallback.why, shown.open], [ids.y, why, []]);
   assert.deepEqual([shown.closed.q1.how, shown.closed.q1.reason], ['withdrawn', 'moved']);
@@ -1026,16 +1093,16 @@ test('sheet-chain: N1: /background typed after the return writes no row in Y; �
 
 // H20: each row of §T8 (the spec's table of what a mix of an earlier and a later sminos and MAWS does), with the
 // evidence that observes each premise: a recording that sets the premise up (a lever standing in for the earlier
-// part, seen holding, for the transition it holds), or the staged test that does, or an earlier recording. A premise is
-// never credited from a recording where every part is this version's.
-const EACH_WAIT = 'M1 test_sheet_moved.py Adoption.test_each_wait_holds_both_transitions_back';
+// part, seen holding, for the transition it holds), or the staged test that does, or an earlier recording; a row with
+// none of them says so (`notVerified`). A premise is never credited from a recording where every part is this
+// version's.
 const T8 = [
   { row: 'before M2, both sessions', earlier: 'the `sheet` set as recorded at 9296f33e6 under the sminos before C8 (findings-uxwave-940-bg-move.txt, answer 14)' },
   { row: 'before M2 in X\'s process, this version in Y\'s: ← makes both transitions wait while X\'s terminal lives (N8)',
     rig: [{ set: 'sheet-waits', why: (run) => `an earlier module runs ${short(run.old)}`, due: 'adopt' },
       { set: 'sheet-fallback-today', why: (run) => `an earlier module runs ${short(run.old)}`, due: 'fallback' }] },
   { row: 'before M2 in X\'s process, this version in Y\'s: /background, Y adopts at its start',
-    staged: `${EACH_WAIT} (an earlier module's wait ends with its process); no recording sets an earlier module in X under /background` },
+    notVerified: 'no recording sets an earlier module in X under /background, and no staged test covers /background with one' },
   { row: 'an earlier daemon running: both transitions wait (N9)',
     rig: [{ set: 'sheet-cleanup', why: () => 'an earlier sminos daemon runs', due: 'adopt' },
       { set: 'sheet-fallback-asked', why: () => 'an earlier sminos daemon runs', due: 'fallback' }] },
@@ -1048,7 +1115,7 @@ const T8 = [
   { row: 'this version everywhere: the acceptance', acceptance: 'sheet' },
 ];
 test('H20: every row of §T8 names its evidence; each premise a recording sets up holds there, its lever seen holding for that transition', () => {
-  for (const entry of T8) assert.ok(entry.rig || entry.staged || entry.earlier || entry.acceptance, entry.row);
+  for (const entry of T8) assert.ok(entry.rig || entry.staged || entry.earlier || entry.acceptance || entry.notVerified, entry.row);
   for (const { rig } of T8.filter((entry) => entry.rig)) {
     for (const { set, why, due } of rig) leverHeld(runOf(set), why(runOf(set)), due);
   }
@@ -1072,6 +1139,11 @@ test('H20: every row of §T8 names its evidence; each premise a recording sets u
 //   H16: M1 TheProjection.test_after_a_move_src_names_x_the_writer_is_y_and_nothing_is_written_twice,
 //     .test_a_projection_x_cut_after_its_append_is_finished_by_y_without_a_second_line,
 //     .test_a_projection_paused_before_an_adoption_and_the_keepers_after_it_write_once.
+//   H17, an accepted answer (with picks) the fallback leaves not delivered, and the record reading so: M1
+//     test_sheet_step.py Replay.test_every_published_fixture_replays, its case `fallback-asked` (page-2601a005, an
+//     answer with picks accepted after readAt, and page-2601a004, a subagent's, sent): the real step runs the
+//     fallback and the record it writes must equal the published one, where each carries `notDelivered`. It checks
+//     the record, not what `show` prints for it.
 //   H17, an outcome held reading delivered: M2 sheet-move.test.ts "a fallback found due at a pass: the history before
 //     the row is searched for every key, and the event names the keys searched and found with it".
 //   H17, a subagent's outcome saying so: M1 TheProbe.test_a_record_that_fell_back and the set's fallback vectors.

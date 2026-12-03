@@ -15,11 +15,12 @@ Verdict.
     H1, H2, H3 (under X's address after ← and after /background, and under Y's), H4, H5, H6 (with the condition made by
     a lever), H7 (the search made to fail after an adoption), H8's transition for an answer given after the move, H9
     (after an adoption and before one, and Y adopting at its own later start), H10, H11, H12, H16 (as the rig can
-    place it), H17 (the record, the terminal's `show`, the refused put, in both forms and after X is resumed), H18,
-    H19 (live: N1's second form makes the row), and the rows of §T8 the rig can make.
+    place it), H17 for a pending dismissal (the record, the terminal's `show`, the refused put, in both forms and after
+    X is resumed; an accepted answer left not delivered is not in either set), H18, H19 (live: N1's second form makes
+    the row), and the rows of §T8 the rig can make.
   H8 under N29 (the sminos of M2b and M2c): an answer sent to a background agent about 1.5 s before ←, while the
-    agent waited on the model, is no longer lost. The send is not taken as delivery; when the agent is cut at the move, X's module
-    gives the answer to the main conversation, where it lands once and never reaches the agent, and the record reads
+    agent waited on the model, is no longer lost. The send is not taken as delivery; when the agent is cut at the
+    move, X's module gives the answer to the main conversation, where it lands once and never reaches the agent, and the record reads
     it delivered only after that landing (answer 6). Before M2b the same answer was recorded delivered and reached no
     transcript; that recording was the evidence for N29.
   Not verified on the rig: the sub-parts listed under "Not on the rig", with the staged suites the spec assigns them
@@ -150,8 +151,9 @@ Answers.
      - A line put under Y's address with the nudge dropped (`sminos sheet put --no-wait`, its argv recorded) is in Y's
        transcript within seconds, Y's module saying it landed it, on the plugin's prompt.
      - `claude stop` on Y's job; a line put while Y is stopped answers queued. The return starts Y again: before any
-       route opens, the record holds the line applied and pending; no idle turn takes it; Y's next turn carries it
-       once.
+       route opens, the record holds the line applied and pending; no turn starts until the rig's prompt (the stub
+       gets no request for a conversation in between, and Y's debug log shows one turn start after the put, the
+       prompt's); that turn carries it once.
 10. Cleanup (set `sheet-cleanup`; H12, H11).
      - H12: a daemon of the checkout before C8 runs (its run.lock naming it, no sheet.json) and the marker is taken
        away: Y's probe and line wait on "an earlier sminos daemon runs", seen holding with that daemon running before
@@ -176,7 +178,8 @@ Answers.
    delivered, naming Y. X's terminal then ended and X resumed: today's tool, "this conversation moved on to <Y8>", and
    `show` and its JSON read the same as before the resume, the dismissal still not delivered. A later put under X's
    address exits 5 with {successor: Y, why: asked}, its text naming Y, and appends nothing: the record and its inbox
-   are as before it. No keeper, no pointer, and the dismissal is in no transcript.
+   are as before it. No keeper, no pointer, and the dismissal is in no transcript. The outcome pending at the move is
+   a dismissal in this set and in 13: an accepted answer left not delivered is not recorded ("Not on the rig").
 13. The fallback, Y having taken today's tool (set `sheet-fallback-today`; H17). The receipt without `fence` and the
    surface's registration stopped: Y's choice is today's tool ("no surface is alive"), .today/<Y> on disk, the move
    due to fall back (why `today`) and waiting on X's module, seen holding before X's terminal ends. Y's next pass falls
@@ -222,7 +225,12 @@ sheet-delivery.test.ts, in doperpowers at <new>). Not verified here: this list i
     TheProjection's `test_after_a_move_src_names_x_the_writer_is_y_and_nothing_is_written_twice`,
     `test_a_projection_x_cut_after_its_append_is_finished_by_y_without_a_second_line`,
     `test_a_projection_paused_before_an_adoption_and_the_keepers_after_it_write_once`.
-  H17: an outcome the conversation holds reading delivered: M2, "a fallback found due at a pass: the history before
+  H17: an accepted answer (with picks) the fallback leaves not delivered, and the record reading so: M1,
+    test_sheet_step.py's Replay `test_every_published_fixture_replays`, its case `fallback-asked`. There the real step
+    runs the fallback over three pending answers: one with picks accepted after readAt (page-2601a005), a subagent's
+    sent one (page-2601a004) and a text answer (page-2601a003). The record it writes must equal the published one,
+    where each carries `notDelivered`. It checks the record, not what `show` prints; the rig's two sets hold a
+    dismissal, not an answer. An outcome the conversation holds reading delivered: M2, "a fallback found due at a pass: the history before
     the row is searched for every key, and the event names the keys searched and found with it"; one that had been a
     subagent's saying so: M1, TheProbe's `test_a_record_that_fell_back` and the set's fallback vectors; with no
     evidence written, or a call only staged, nothing withdrawn: M1, WhatIsDue's `test_each_case`,
@@ -240,9 +248,10 @@ credited from a recording where every part is this version's.
     before C8 (findings-uxwave-940-bg-move.txt, answer 14): the question stays on X's record, Y's sheet starts empty.
   Before M2 in X's process, this version in Y's, ←: both transitions wait while X's terminal lives. Rig: the receipt
     lever, the adoption's wait in `sheet-waits` and the fallback's in `sheet-fallback-today`.
-  Before M2 in X's process, this version in Y's, /background: Y adopts at its start. Staged: M1, Adoption's
-    `test_each_wait_holds_both_transitions_back` (an earlier module's wait ends with its process). No recording sets an
-    earlier module in X under /background (`sheet-slash` runs this version in both).
+  Before M2 in X's process, this version in Y's, /background: Y adopts at its start. Not verified: no recording sets
+    an earlier module in X under /background (`sheet-slash` runs this version in both), and no staged test covers
+    /background with one (Adoption's `test_each_wait_holds_both_transitions_back` waits and then adopts, but not
+    under /background).
   An earlier daemon running: both transitions wait. Rig: a daemon of the checkout before C8, the adoption's wait in
     `sheet-cleanup` and the fallback's in `sheet-fallback-asked`.
   An earlier MAWS, its surface alive: both transitions wait. Rig: the marker lever, the adoption's wait in
@@ -260,7 +269,14 @@ As run (one observation each, this recording: sminos at M2c's merge).
   /background to the record naming Y: 1.33 s.
   A /fork's start with a record near: 3.77 s from the fork's first logged line to its choice (4.63 s from the Enter
   of /fork). Beside MOVE_WAIT_MS 3,000.
-  An answer under X's address to its line in Y's transcript: 954 ms (←), 923 ms (/background); the line put right
-  after it, 1.20 s and 1.15 s from the answer. Under Y's address: 985 ms, and 1.22 s for the line after it. X resumed:
-  658 ms in the recording under M2b's merge, not measured by this one.
+  An answer to its line in Y's transcript, from the start of the door's command to the timestamp of the row that
+  delivers it: under X's address 447 ms (←), 447 ms (/background) and 503 ms (X resumed); under Y's address 461 ms. A
+  line put right after the answer, from the start of its own command: 653, 626 and 672 ms. Most of it is the door's own
+  run (about 450 ms); the row follows the door's acceptance by 31 to 37 ms for an answer, and by 385 to 410 ms for the
+  line put after it. The command's start is the recorder's mark just before it, put on the rows' clock through the
+  bridges' stamped stream lines (to within about 30 ms).
+  The rig's own figures in these sets, `answerToLine` and `keyInY`, are upper bounds: the time from the command's start
+  to the rig's first observation of the row, polled every 50 ms. They read 954, 923 and 985 ms for the answers, 1.20,
+  1.15 and 1.22 s for the lines put after them, and 644 ms for X resumed (`sheet-resumed`'s `keyInY`). The rig now
+  records the row-timestamp figure itself, for the next recording.
   No step spent a model call.

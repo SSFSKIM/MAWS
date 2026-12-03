@@ -4,7 +4,7 @@ them, the envelopes every transcript row carries, the module's debug lines, and 
 
 Each function takes the scenario's Recorder `r` (its rig, its clock `t0`, its `mark`). Nothing here starts a scenario.
 """
-import datetime, glob, hashlib, json, os, re, shutil, subprocess, threading, time
+import datetime, glob, hashlib, json, os, re, shlex, shutil, subprocess, threading, time
 
 import bgmove as bg
 
@@ -310,7 +310,8 @@ def perl_shim(root):
     shim = os.path.join(root, "perl-shim-%d" % int(time.time() * 1000))
     os.makedirs(shim)
     with open(os.path.join(shim, "perl"), "w") as f:
-        f.write('#!/bin/sh\n[ -e "%s/fails" ] && exit 2\nexec %s "$@"\n' % (shim, real))
+        f.write('#!/bin/sh\n[ -e %s ] && exit 2\nexec %s "$@"\n' % (shlex.quote(os.path.join(shim, "fails")),
+                                                              shlex.quote(real)))
     os.chmod(os.path.join(shim, "perl"), 0o755)
     path = ":".join(p for p in os.environ["PATH"].split(":") if "cmux" not in p)
     return shim + ":" + path, os.path.join(shim, "fails")
@@ -537,7 +538,8 @@ def holding(evidence, key):
 
 def landed(r, sid, key, since, seconds=60):
     """When an envelope naming `key` exactly is first in a row of `sid`'s own transcript (not the engine's echo),
-    waited for: ms after `since`, or None."""
+    waited for: ms after `since`, or None. An upper bound: the rig polls every 50 ms, so this is the time to its first
+    observation of the row; `key_row` gives the row's own timestamp."""
     end = time.time() + seconds
     while time.time() < end:
         for path in glob.glob(os.path.join(r.cfg, "projects", "*", sid + ".jsonl")):
@@ -561,6 +563,21 @@ def _json(text):
         return True
     except ValueError:
         return False
+
+
+def key_row(r, sid, key):
+    """The timestamp of the first row of `sid`'s own transcript that delivers an envelope naming `key` exactly (not
+    the engine's echo), ms after the first move; None when there is none."""
+    def keys(raw):
+        try:
+            return json.loads(raw).get("keys") or []
+        except (ValueError, AttributeError):
+            return []
+
+    def delivers(row):
+        return row.get("type") != "api-request-blob" and any(
+            key in keys(m.group(1)) for t in payloads(row) for m in ENVELOPE.finditer(t))
+    return row_time(r, sid, delivers)
 
 
 def row_time(r, sid, pred):

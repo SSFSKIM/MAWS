@@ -33,9 +33,9 @@ import bgmove as bg  # noqa: E402
 import bgexport  # noqa: E402
 from sheetevidence import (  # noqa: E402
     SHEET_TOOL, Surface, Watch, answer, cleared_notes, daemon_files, deliveries, dismiss, door,
-    fenced, holding, inbox_lines, iso, landed, lever_held, lines_of, log_events, perl_fails, perl_shim, probe, put,
-    record_files, refs_of, rig_key, row_time, sheet_lines, sheets, show, show_text, sminos, state_of, transcripts_of,
-    unfenced, waits_seen)
+    fenced, holding, inbox_lines, iso, key_row, landed, lever_held, lines_of, log_events, ms, perl_fails, perl_shim,
+    probe, put, record_files, refs_of, rig_key, row_time, sheet_lines, sheets, show, show_text, sminos, state_of,
+    transcripts_of, unfenced, waits_seen)
 
 FIXTURES = os.path.realpath(os.path.join(HERE, "..", "fixtures", "uxwave", "bg-move"))
 DENSE_S = 10.0      # a move delayed by a running turn parks about 6 s after the keypress
@@ -1008,6 +1008,16 @@ def settled(r, what, **details):
     r.mark(what, sheets=sheets(r), files=record_files(r), **details)
 
 
+def to_line(r, y, keys, starts):
+    """For each name, the ms from its command's start (`starts`, ms after the first move) to the timestamp of the first
+    row of Y's transcript that delivers its key: the row's own time, not when the rig saw it."""
+    out = {}
+    for name, key in keys.items():
+        row = key_row(r, y, key)
+        out[name] = None if row is None else row - starts[name]
+    return out
+
+
 def sheet_extra(r, y, watches=(), **more):
     """What every sheet set's run.json adds: the successor, the records and the files beside them, every transcript
     row's envelope and the adoption's context (`evidence`), the module's `sheet:` lines, and each watch's states."""
@@ -1045,12 +1055,16 @@ def sheet_move(r, how="left", at="x"):
     settled(r, "adopted", recordBefore=before, recordAfter=snapshot(r, x))
     shown = {"x": show(r, x), "y": show(r, y)}
     addr = y if at == "y" else x
-    since = time.time()
+    starts = {"q1": ms(r, time.time())}
     k1, a1 = answer(r, addr, "q1", "Alpha")
+    starts["q2"] = ms(r, time.time())
     k2, a2 = put(r, addr, "q2", "Gamma")
-    took = {"q1": landed(r, y, k1, since), "q2": landed(r, y, k2, since)}
+    for k in (k1, k2):
+        landed(r, y, k, time.time())
+    took = to_line(r, y, {"q1": k1, "q2": k2}, starts)
     r.quiet(3.0)
-    settled(r, "answered", address=addr, keys=[k1, k2], doors={"q1": a1["door"], "q2": a2}, answerToLine=took)
+    settled(r, "answered", address=addr, keys=[k1, k2], doors={"q1": a1["door"], "q2": a2}, answerToLine=took,
+            starts=starts)
     # a turn of the successor's, as Q14 recorded one
     since = time.time()
     r.deliver(y, 1, "MKSUCC the person's words for the successor")
@@ -1447,11 +1461,13 @@ def sheet_resumed(r):
     choice = resumed(r, "resumed", x)
     time.sleep(3.0)
     settled(r, "x-resumed", choice=choice, recordBefore=before, recordAfter=snapshot(r, x))
-    since = time.time()
+    start = ms(r, time.time())
     key, res = answer(r, x, "q1", "Alpha")
-    took = landed(r, y, key, since) if key else None
+    if key:
+        landed(r, y, key, time.time())
+    took = to_line(r, y, {"q1": key}, {"q1": start})["q1"] if key else None
     r.quiet(3.0)
-    settled(r, "answered", key=key, door=res["door"], keyInY=took)
+    settled(r, "answered", key=key, door=res["door"], keyInY=took, start=start)
     return sheet_extra(r, y, [("x", w)], answered=key)
 
 
@@ -1565,6 +1581,15 @@ def sheet_cleanup(r):
                            cwd=r.rig.work, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     r.wait(lambda: daemon_files(r)["run.lock"], 20)
     r.mark("old-daemon", pid=old.pid, files=daemon_files(r))
+    try:
+        return cleanup(r, s, old)
+    finally:
+        if old.poll() is None:
+            old.kill()
+            old.wait(20)
+
+
+def cleanup(r, s, old):
     r.start()
     asked(r, Q1)
     x = r.x
