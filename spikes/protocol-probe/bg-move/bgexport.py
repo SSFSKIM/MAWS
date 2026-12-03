@@ -3,8 +3,11 @@
 A run's releases (the engine's, each sminos plugin's) are read when the run starts and kept in the run's folder only
 (private.json, never exported); the export rewrites each to x.y.z wherever it was written. Machine paths are rewritten
 to /scratch/: the run's own folders, the engine's per-account temporary folder (/tmp/claude-<uid>/), and the bridges'
-socket folder. Every file's name and contents are then checked, and the export refuses a file that still names a
-machine path, the account, the machine, or a release.
+socket folder. The host's OS release, which the engine writes into every transcript ("osVersion":"Darwin <release>" and
+" - OS Version: Darwin <release>"), has each digit rewritten to x (Darwin xx.x.x), the same rule as harness.mjs's redact()
+and the committed fixtures, so a rewritten file keeps its length. Every file's name and contents are then checked, and
+the export refuses a file that still names a machine path, the account, the machine, a release, or the host's OS
+release.
 """
 import json, os, re, shutil, socket, subprocess
 
@@ -13,6 +16,8 @@ PRIVATE = "private.json"
 
 # Machine paths a set may not keep once the run's own are rewritten: any absolute path under one of these roots.
 MACHINE_PATH = re.compile(r"(?<![A-Za-z0-9_.-])/(?:Users|home|private|tmp|var|Volumes|opt/homebrew)/")
+# The host's OS release as the engine reports it, in the JSON field and in prose; each digit becomes x.
+OS_RELEASE = re.compile(r"\bDarwin [0-9]+(?:\.[0-9]+)+")
 # Rewritten wherever they occur: the engine's per-account temporary folder and the bridges' socket folder.
 GENERIC = [(re.compile(r"(?:/private)?/tmp/claude-[0-9]+/"), "/scratch/engine-tmp/"),
            (re.compile(r"(?:/private)?/tmp/cc-socks/"), "/scratch/sockets/")]
@@ -87,6 +92,7 @@ def leaks(text, paths, releases):
     bad = [paths["home"], "/var/folders/"] + machine_names() + list(releases)
     found = [b for b in bad if b and b in text]
     found += sorted(set(m.group(0) for m in MACHINE_PATH.finditer(text)))
+    found += sorted(set(m.group(0) for m in OS_RELEASE.finditer(text)))
     found += [m for m in re.findall(r'"(?:user|USER|userName|username|LOGNAME)"\s*:\s*"([^"]*)"', text) if m == user]
     return found
 
@@ -114,7 +120,7 @@ def export(run_dir, out, report_only=False):
             text = text.replace(a, b)
         for pattern, b in GENERIC:
             text = pattern.sub(b, text)
-        return text
+        return OS_RELEASE.sub(lambda m: re.sub(r"[0-9]", "x", m.group(0)), text)
 
     def put(rel, text):
         for what, value in (("name", rel), ("contents", text)):
