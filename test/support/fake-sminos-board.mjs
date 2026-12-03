@@ -30,6 +30,17 @@
 // or `form` added, a task's stored `updatedAt` and `reopens` and an outcome's stored `form` left as they were. A staged
 // `reopen-*` step is replayed as any door step.
 //
+// The set's version 7 (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32), what it
+// plays unless told otherwise: every reader's answer says `set` 7, and every task, comment and outcome carries `files`,
+// `[]` where the store has none, a human's comment those of the outcome it names. `task stage [F|-]` copies the bytes it
+// is handed (standard input unless a path is named) into `<SMINOS_HOME>/tasks/files/<sha256>.<ext>`, holding them to the
+// set's seven kinds and their bounds, and prints the file's id, kind and size; `task file <id>` prints a held copy's
+// bytes, exit 2 for an id that is not 64 hex and 3 for one the store does not hold. A line's `files` is part of the line
+// a staged step holds, and a `file-missing` step is replayed as any other. Played at 6, it is a sminos of before B7:
+// `set` 6, a task's stored `files` handed on as the store holds them and none added, `stage` and `file` unknown verbs
+// (exit 2), and a call of the door that holds a line with `files` exit 2 with nothing applied. At 5, as at 6 and as
+// above.
+//
 // The door. A test stages one or more of the pin's steps, in order, under `<SMINOS_HOME>/tasks.next/<n>/` (each the
 // step's `case.json`, its `after/tasks/state.json` and its `before/tasks/state.json`; test/support/task-board-records.ts).
 // A call takes the first. The
@@ -55,18 +66,20 @@
 // - FAKE_SMINOS_BOARD_EXIT: a file; while it exists, the next `act` takes the exit code it holds, removes it, and
 //   exits with that code having applied nothing.
 // - FAKE_SMINOS_TARGETS: the targets above.
-// - FAKE_SMINOS_BOARD_SET: a file holding the set's version to play, 6 or 5, read at each call, so that a test moves a
-//   running daemon's door between the two; no file is 6.
+// - FAKE_SMINOS_BOARD_SET: a file holding the set's version to play, 7, 6 or 5, read at each call, so that a test moves
+//   a running daemon's door between them; no file is 7.
 // And it exits 3 from `act` whenever CLAUDE_CODE_SESSION_ID is in its environment, as the door does.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 
 const env = process.env;
 const argv = process.argv.slice(2);
 const stdin = argv[0] === 'task' && argv[1] === 'act' ? readFileSync(0, 'utf8') : '';
+// The set's version this call plays: 7, or 6 or 5 (an older sminos), as FAKE_SMINOS_BOARD_SET's file says
+const playing = process.env.FAKE_SMINOS_BOARD_SET && existsSync(process.env.FAKE_SMINOS_BOARD_SET) ? Number(readFileSync(process.env.FAKE_SMINOS_BOARD_SET, 'utf8').trim()) : 7;
 if (env.FAKE_SMINOS_BOARD_HEARD) appendFileSync(env.FAKE_SMINOS_BOARD_HEARD, `${JSON.stringify({ argv, stdin })}\n`);
 
 if (argv[0] !== 'task') {
@@ -81,6 +94,9 @@ const die = (code, text) => {
 const home = env.SMINOS_HOME;
 if (!home) die(1, 'stand-in board: no SMINOS_HOME');
 const storePath = join(home, 'tasks', 'state.json');
+const EXTENSION = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'video/quicktime': 'mov', 'video/mp4': 'mp4', 'video/webm': 'webm' };
+const boundOf = (kind) => (kind.startsWith('video/') ? 64 : 16) * 1024 * 1024;
+const filesDir = join(home, 'tasks', 'files');
 const next = join(home, 'tasks.next');
 
 const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
@@ -116,10 +132,9 @@ const replaceStore = (text) => {
 const number = (id) => BigInt(id.slice(1));
 const byNumber = (a, b) => (number(a.id) < number(b.id) ? -1 : number(a.id) > number(b.id) ? 1 : 0);
 const targets = () => (env.FAKE_SMINOS_TARGETS && existsSync(env.FAKE_SMINOS_TARGETS) ? readJson(env.FAKE_SMINOS_TARGETS) : {});
-// The set's version this call plays: 6, or 5 (an older sminos), as FAKE_SMINOS_BOARD_SET's file says
-const playing = env.FAKE_SMINOS_BOARD_SET && existsSync(env.FAKE_SMINOS_BOARD_SET) ? Number(readFileSync(env.FAKE_SMINOS_BOARD_SET, 'utf8').trim()) : 6;
-if (playing !== 5 && playing !== 6) die(1, `stand-in board: FAKE_SMINOS_BOARD_SET names version ${playing}, not 5 or 6`);
-const SIX = playing === 6;
+if (playing !== 5 && playing !== 6 && playing !== 7) die(1, `stand-in board: FAKE_SMINOS_BOARD_SET names version ${playing}, not 5, 6 or 7`);
+const SIX = playing >= 6; // a reader's `set`, a task's times and reopens, an outcome's form, and the door's reopen
+const SEVEN = playing >= 7; // a line's files, the readers' files, `stage` and `file`
 // When a task last changed, as a reader of the set's version 6 gives it: the later of the stored time and every time
 // the task carries (each is the set's one form of a time, so the later is the greater string)
 const changedAt = (task) =>
@@ -127,7 +142,7 @@ const changedAt = (task) =>
     .filter((at) => typeof at === 'string')
     .reduce((latest, at) => (at > latest ? at : latest));
 // A reader's answer: `set` beside `v` from the set's version 6, none before it
-const answer = (rest) => JSON.stringify(SIX ? { v: 1, set: 6, ...rest } : { v: 1, ...rest });
+const answer = (rest) => JSON.stringify(SIX ? { v: 1, set: playing, ...rest } : { v: 1, ...rest });
 
 function targetOf(task, given) {
   const asker = task.askers[0];
@@ -140,9 +155,13 @@ function readerTask(task, given) {
   const named = 'project_name' in target ? { project_name: target.project_name } : {};
   // Each outcome with its `retold`, null where the store has none, as the readers give it from the set's version 4, and
   // from version 6 its `form`, 1 where the store has none.
-  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}) }));
+  // From version 7 each outcome, comment and task also carries its `files`, `[]` where the store has none, and a
+  // human's comment those of the outcome it names.
+  const filesOf = (holder) => (Array.isArray(holder?.files) ? holder.files : []);
+  const outcomes = (task.outcomes ?? []).map((outcome) => ({ ...outcome, retold: outcome.retold ?? null, ...(SIX ? { form: outcome.form ?? 1 } : {}), ...(SEVEN ? { files: filesOf(outcome) } : {}) }));
+  const comments = SEVEN ? (task.comments ?? []).map((comment) => ({ ...comment, files: comment.by === 'human' ? filesOf((task.outcomes ?? []).find((o) => o.key === comment.outcome)) : filesOf(comment) })) : task.comments;
   const times = SIX ? { updatedAt: changedAt(task), reopens: task.reopens ?? [] } : {};
-  return { ...task, outcomes, ...times, ...named, target, updated: task.agentSeq > task.seenSeq };
+  return { ...task, outcomes, comments, ...times, ...(SEVEN ? { files: filesOf(task) } : {}), ...named, target, updated: task.agentSeq > task.seenSeq };
 }
 
 const [, verb, ...rest] = argv;
@@ -177,6 +196,10 @@ if (verb === 'list' || verb === 'show' || verb === 'waiting') {
   }
   process.exit(0);
 }
+if (SEVEN && verb === 'stage') stage(rest);
+if (SEVEN && verb === 'file') file(rest);
+// A sminos of before the set's version 7 knows neither, as argparse says of a verb it does not know
+if (verb === 'stage' || verb === 'file') die(2, `sminos: task ${verb}: argument <verb>: invalid choice: '${verb}' (choose from 'assign', 'revise', 'comment', 'withdraw', 'reopen', 'show', 'list', 'waiting', 'done', 'decline', 'act', 'remind', 'shown', 'status')`);
 if (verb !== 'act') die(2, `stand-in board: no verb ${verb ?? ''}`);
 
 if (env.CLAUDE_CODE_SESSION_ID !== undefined) die(3, 'sminos: task act is the human’s door: a session may not act for them');
@@ -197,6 +220,8 @@ const parse = (text) => {
 
 // A door older than the set's version 6 knows no `reopen`: the whole call is refused, nothing applied
 if (!SIX && texts.some((text) => parse(text)?.act === 'reopen')) die(2, 'stand-in board: a sminos of the set’s version 5 knows no reopen');
+// One older than 7 knows no line's `files`: likewise
+if (!SEVEN && texts.some((text) => parse(text)?.files !== undefined)) die(2, `stand-in board: a sminos of the set’s version ${playing} takes no line with files`);
 
 const staged = existsSync(next)
   ? readdirSync(next)
@@ -307,4 +332,59 @@ function applySeen() {
   if (changed) replaceStore(documentText(store));
   process.stdout.write(out.map((verdict) => `${verdictText(verdict)}\n`).join(''));
   process.exit(0);
+}
+
+// The set's seven kinds (§29), each told by its first bytes, with its extension and its bound.
+function kindOf(head) {
+  const at = (offset, text) => head.subarray(offset, offset + text.length).toString('latin1') === text;
+  if (head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (head.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return 'image/jpeg';
+  if (at(0, 'GIF87a') || at(0, 'GIF89a')) return 'image/gif';
+  if (at(0, 'RIFF') && at(8, 'WEBP')) return 'image/webp';
+  if (head.length >= 12 && at(4, 'ftyp')) {
+    const brand = head.subarray(8, 12).toString('latin1');
+    if (brand === 'qt  ') return 'video/quicktime';
+    return ['avif', 'avis', 'heic', 'heix', 'heim', 'heis', 'hevc', 'hevx', 'mif1', 'msf1'].includes(brand) ? null : 'video/mp4';
+  }
+  if (head.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) && head.subarray(0, 64).toString('latin1').includes('webm')) return 'video/webm';
+  return null;
+}
+
+// `task stage [F|-]`: the bytes copied into the store by their SHA-256, and the file's id, kind and size printed.
+function stage(args) {
+  const source = args[0] ?? '-';
+  const what = source === '-' ? 'standard input' : source;
+  let bytes;
+  try {
+    bytes = readFileSync(source === '-' ? 0 : source);
+  } catch {
+    die(2, `sminos: task stage: ${what} could not be read`);
+  }
+  const kind = kindOf(bytes.subarray(0, 64));
+  if (kind === null) die(2, `sminos: task stage: ${what} is no image or video the board takes (PNG, JPEG, GIF, WebP; MP4, MOV, WebM)`);
+  if (bytes.length > boundOf(kind)) die(2, `sminos: task stage: ${what} is larger than ${boundOf(kind) / 2 ** 20} MB, the most for ${kind.startsWith('video/') ? 'a video' : 'an image'}`);
+  const id = createHash('sha256').update(bytes).digest('hex');
+  mkdirSync(filesDir, { recursive: true, mode: 0o700 });
+  chmodSync(filesDir, 0o700);
+  const temporary = join(filesDir, `.tmp-${process.pid}`);
+  writeFileSync(temporary, bytes, { mode: 0o600 });
+  renameSync(temporary, join(filesDir, `${id}.${EXTENSION[kind]}`));
+  process.stdout.write(`${JSON.stringify({ v: 1, set: 7, file: { id, kind, bytes: bytes.length } })}\n`);
+  process.exit(0);
+}
+
+// `task file <id>`: a held copy's bytes on standard output and nothing else: a regular file, of its extension's kind
+// within its bound.
+function file(args) {
+  const id = args[0] ?? '';
+  if (!/^[0-9a-f]{64}$/.test(id)) die(2, `sminos: task file: '${id}' is no file's id (64 lower-case hex)`);
+  for (const [kind, extension] of Object.entries(EXTENSION)) {
+    const path = join(filesDir, `${id}.${extension}`);
+    if (!existsSync(path) || !lstatSync(path).isFile()) continue;
+    const bytes = readFileSync(path);
+    if (kindOf(bytes.subarray(0, 64)) !== kind || bytes.length > boundOf(kind)) continue;
+    process.stdout.write(bytes);
+    process.exit(0);
+  }
+  die(3, `sminos: task file: no file ${id} in the board's store`);
 }

@@ -610,6 +610,8 @@
   "taskBoard.act",
   "taskBoard.board",
   "taskBoard.closed",
+  "taskBoard.file",
+  "taskBoard.stage",
   "taskBoard.state",
   "taskBoard.task"
  ]

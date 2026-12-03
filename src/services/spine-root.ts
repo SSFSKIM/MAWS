@@ -65,6 +65,7 @@ import { createSheetService, registerSheet, type SheetService } from './sheet/se
 import { registerSheetRemote, type SheetBindings } from './sheet/remote'; // the question sheet's C6.1
 import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
 import { createTaskBoardService, type TaskBoardService } from './task-board/service'; // the Task Board's B2 M1
+import { TASK_BOARD_COPIES } from './task-board/files'; // the Task Board's B7 M2
 import { boardOn } from './task-board/on'; // the Task Board's B3 M1
 import { registerTaskBoard } from './task-board/register'; // the Task Board's B3 M1
 import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
@@ -429,6 +430,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       shell: engineEnv,
       env: deps.env,
       configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      copies: join(profile, TASK_BOARD_COPIES), // B7 M2: the nameless copies of files and uploads, under the daemon's own profile
       wakes: () => (boardWaker === null ? null : boardWaker.running()), // B3 M4 (Q7): a read carries `wakesMaws` once a waker is started
     });
     // The Task Board's B3 M1 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §17, Q2, Q3): the wire over

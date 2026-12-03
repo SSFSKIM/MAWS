@@ -80,6 +80,7 @@ function scene({ seed, on = true, wakes = () => false, targets = {} }: { seed?: 
     shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, FAKE_SMINOS_BOARD_HEARD: heard, FAKE_SMINOS_TARGETS: targetsFile }),
     env: {},
     configHome: Promise.resolve(join(dir, 'no-config')),
+    copies: join(dir, 'copies'),
     locate: { underTest: true },
   });
   services.push(service);

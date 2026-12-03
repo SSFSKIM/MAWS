@@ -62,6 +62,13 @@ describe('the spine’s command budgets', () => {
     expect(COMMAND_BUDGETS_MS['taskBoard.task']).toBe(BOARD_TIMING.readMs + 5_000);
   });
 
+  // B7 (§32): a file's page waits on one run of `sminos task file` at most (later pages are read from the held copy), and
+  // a staging's commit on one run of `sminos task stage`, bounded as the door is
+  it('a file’s page covers one reader’s bound, and a staging’s step one act’s', () => {
+    expect(COMMAND_BUDGETS_MS['taskBoard.file']).toBe(BOARD_TIMING.readMs + 5_000);
+    expect(COMMAND_BUDGETS_MS['taskBoard.stage']).toBe(BOARD_TIMING.actMs + 5_000);
+  });
+
   it('names only machine-owned commands, each budgeted past the default it replaces', () => {
     for (const [name, budget] of Object.entries(COMMAND_BUDGETS_MS)) {
       expect(REGISTRY.commands[name as keyof typeof REGISTRY.commands]?.owner, name).toBe('machine');

@@ -163,4 +163,8 @@ export const COMMAND_BUDGETS_MS: Readonly<Partial<Record<CommandName, number>>> 
   'taskBoard.board': 2 * BOARD_TIMING.readMs + 5_000,
   'taskBoard.closed': 2 * BOARD_TIMING.readMs + 5_000,
   'taskBoard.task': BOARD_TIMING.readMs + 5_000,
+  // B7 (§32): a file's first page runs `sminos task file` once, a reader's bound; a staging's commit runs `sminos task
+  // stage`, an act's
+  'taskBoard.file': BOARD_TIMING.readMs + 5_000,
+  'taskBoard.stage': BOARD_TIMING.actMs + 5_000,
 };
