@@ -878,7 +878,8 @@ test('the page’s guards: a permission request denied with the line; the clipbo
 });
 
 // UX wave U3b, landing 2 (M11; docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, acceptance 22's
-// browser case and the Mac check of M7's Decision Log, "main's gate after a click from the composer into a guest page"):
+// browser case and the Mac check of M7's Decision Log, "main's gate after a click from the composer into a guest page",
+// whose click is the owner's hands-on check, Proof 12):
 // a transcript key's row reaches a session pane only while the window's own page holds the keyboard (main's gate,
 // `src/main/menu.ts`). A scene's keys never reach the macOS menu, so a key is its menu item clicked with an accelerator's
 // event (`pressTranscriptKey`); the page's own ⌘F is main's, sent to the page as the system delivers a key (`nativeKey`).
@@ -905,7 +906,7 @@ async function longSessionBrowserScene(title: string, body: (s: BrowserScene) =>
   }
 }
 
-test('find, one region (acceptance 22), a page of the in-app browser: each transcript key fired while the page holds the keyboard reaches no session pane, after a click from the composer into the page too, while the same prompt keys move the transcript from the window’s page; the page’s ⌘F opens the browser’s own bar', async () => {
+test('find, one region (acceptance 22), a page of the in-app browser: each transcript key fired while the page holds the keyboard reaches no session pane, with the composer focused in the window’s page too, while the same prompt keys move the transcript from the window’s page; the page’s ⌘F opens the browser’s own bar', async () => {
   await longSessionBrowserScene('U3b: find keys and a page', async (s) => {
     const [id] = s.ids as [AppSessionId];
     await show(s, id);
@@ -917,7 +918,7 @@ test('find, one region (acceptance 22), a page of the in-app browser: each trans
     await address(panel, A);
     const t = await tabAt(s, id, A);
     await expectOnPane(s, t, paneIn(panel), 'panel');
-    const pageA = await pageAt(s, A);
+    await pageAt(s, A); // the page loaded in its contents
     const app = s.maws.app;
     const message = s.pane.getByRole('textbox', { name: 'Message', exact: true });
     await watchTints(s.page);
@@ -973,16 +974,18 @@ test('find, one region (acceptance 22), a page of the in-app browser: each trans
     await nativeKey(s, A, 'Escape');
     await expect(findBar(panel)).toHaveCount(0);
 
-    // From the composer, a click into the page: the click alone gives the page the keyboard (nothing forces it after),
-    // the window's page keeps the composer as its active element (its document cannot tell a guest holds the keyboard),
-    // and each key still reaches no session pane
+    // From the composer, the page given the keyboard by the app's own route (its contents focused, as master's browser
+    // scenes do): the window's page keeps the composer as its active element (its document cannot tell a guest holds the
+    // keyboard), and each key still reaches no session pane. A scene's click into the page is input injected into the
+    // page's contents and does not move main's focused contents as a person's click does (the first Mac run), so the
+    // click itself is the owner's hands-on check (Proof 12)
     await focusWindowPage(app);
     await message.click();
     await expect(message).toBeFocused();
-    await pageA.locator('body').click();
-    await expect.poll(guestHolds, { message: 'the click into the page gave it the keyboard' }).toBe(A);
+    await app.evaluate(({ webContents }, url) => webContents.getAllWebContents().find((w) => w.getURL() === url)!.focus(), A);
+    await expect.poll(guestHolds, { message: 'the page holds the keyboard' }).toBe(A);
     await expect(message, 'the window’s page still names the composer as its active element').toBeFocused();
-    await expectEachActsOnNoPane('after a click from the composer into the page', ALL);
+    await expectEachActsOnNoPane('the composer focused in the window’s page, the page holding the keyboard', ALL);
 
     // The control again: with the window's page holding the keyboard, from the composer the same prompt key moves the
     // transcript, and the find key opens the session pane's bar
