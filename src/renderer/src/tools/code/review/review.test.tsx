@@ -2352,6 +2352,35 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
     ]);
   });
 
+  // Landing 2 confirming review (board 951): HEAD moving while Review is hidden (another surface keeps the status current)
+  // asks no membership check; shown again, one is asked for the HEAD it then sees
+  it('asks no membership check while hidden when HEAD moves, and one when shown again', async () => {
+    serveReads();
+    main().state.commits = (input) => (input.patch === false ? ok({ commit: commitOf(SHA), onHead: false, patch: '', files: [] }) : commitAnswer(SHA));
+    openCommitted(SHA);
+    const view = render(<ShownProvider shown><TestHost /></ShownProvider>);
+    await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names', null]));
+    const cards = useGit.getState().watch(machineFor(A), '/repo', A, 'cards', { diff: false }); // another surface, shown
+    try {
+      view.rerender(<ShownProvider shown={false}><TestHost /></ShownProvider>);
+      for (const head of ['fedcba9876543210', 'abcdef0123456789']) {
+        const moved = { ...FEATURE, head };
+        main().state.status = moved;
+        act(() => main().emit('git.changed', { repoRoot: '/repo', status: moved, reason: 'head' }));
+        await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      }
+      expect(main().callsOf('git.commitDiff'), 'hidden: no check').toEqual([{ directory: '/repo', commit: SHA }]);
+      view.rerender(<ShownProvider shown><TestHost /></ShownProvider>);
+      await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names', 'Not on feature/x now']));
+      expect(main().callsOf('git.commitDiff')).toEqual([
+        { directory: '/repo', commit: SHA },
+        { directory: '/repo', commit: SHA, patch: false },
+      ]);
+    } finally {
+      cards();
+    }
+  });
+
   it('says a merge commit is read against its first parent, and a detached HEAD’s commit is not in HEAD now', async () => {
     serveReads();
     main().state.status = statusOf({ ...FEATURE, branch: null });

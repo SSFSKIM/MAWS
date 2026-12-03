@@ -391,7 +391,11 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
   const commitDiff = useWhileShown(reviewRead, (s) => (commitTarget ? diffOf(s, commitTarget) : undefined));
   const checkedOnHead = useWhileShown(reviewRead, (s) => (commitTarget ? onHeadOf(s, commitTarget) : undefined));
   const head = status?.head ?? null;
-  useEffect(() => useReview.getState().commitHead(tab, head), [tab, commitTarget, mayRead, head]); // after the keep, which starts a held commit's head afresh
+  // after the keep, which starts a held commit's head afresh. Landing 2 confirming review (board 951): only while shown, so
+  // a hidden Review asks no membership check; shown again, the head it then sees is compared once with the last it saw
+  useEffect(() => {
+    if (visible) useReview.getState().commitHead(tab, head);
+  }, [tab, commitTarget, mayRead, head, visible]);
 
   const target = useMemo<DiffTarget | null>(() => {
     if (!known || scope === null || scope === 'turn') return null;
