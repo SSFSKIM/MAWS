@@ -5,7 +5,7 @@
 // here: the geometry is a fake the test holds, and the tests assert what is opened and scrolled, in order.
 import { describe, expect, it } from 'vitest';
 import { FIND_CLIP } from './scope';
-import { revealMatch, settleWatching, type Box, type RevealGeometry } from './reveal';
+import { FIND_LANDED, revealAndTell, revealMatch, settleWatching, type Box, type RevealGeometry } from './reveal';
 import { LIST_COMMANDED } from '../../../lane-a/view/reader-intent';
 
 const box = (top: number, bottom: number, left = 0, right = 600): Box => ({ top, bottom, left, right });
@@ -284,6 +284,25 @@ describe('revealMatch', () => {
     w.goStale();
     await revealMatch(() => w.range('p'), w.deps());
     expect(w.log).toEqual([]);
+  });
+
+  // Step 1b's review: the measured scenes end their window when the jump's work is done, which the page tells them
+  it('tells the list’s scroller the reveal is done, after the second placement that follows a fold’s opening', async () => {
+    const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
+    w.scroller.addEventListener(FIND_LANDED, () => w.log.push('landed'));
+    w.boxes.set(w.el('bubble'), box(100, 400));
+    w.at(box(700, 720));
+    await revealAndTell(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)) }));
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 700..720', 'landed']);
+  });
+
+  it('tells nothing when the reveal went stale before it was done', async () => {
+    const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
+    w.scroller.addEventListener(FIND_LANDED, () => w.log.push('landed'));
+    w.boxes.set(w.el('bubble'), box(100, 400));
+    w.at(box(700, 720));
+    await revealAndTell(() => w.range('p'), w.deps({ onSettle: () => w.goStale() }));
+    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled']);
   });
 
   describe('a code block’s sticky copy control (R8)', () => {
