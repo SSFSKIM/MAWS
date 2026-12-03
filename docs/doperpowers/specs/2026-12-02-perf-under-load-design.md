@@ -76,6 +76,9 @@ Landing 2: the instrument's scene and the renderer.
   - [x] (2026-12-03) Review round 2 from `546ced9eb`: the freeze covers a whole turn (a finished block, a new row, a queued message, a session moving up), the return is read by commit in phases (`RETURN_BUDGET`), Review reads once however late its watch answers, the board's Wake box follows its bit, the holds check runs only on a counted head build, and the projection's cost is counted. The counts are unchanged. What it settled is in M7's As-built, "Review round 2".
   - [ ] Class 1a and `e2e:desk-web` at M7's head; M7's Mac groups, and `e2e:load-counts` on a macOS lane for `holds.panel` (pending until that run records it with its head).
 - [ ] M18: the largest part of a tab switch (conditional).
+  - [x] (2026-12-03) Entry reading, from `e2e:load-diag` at `c44384935`: switches to the `shown` session take a median of 103.6 ms, and React's render is the largest part at 58 to 69 ms (median 61.75), over the 30 ms floor and more than twice its spread. The top functions are micromark's tokenizer: Streamdown parses every block again on every mount. So the part is the markdown parse, and the mechanism is Design §6's: M6's cache, merged into M18.
+  - [x] (2026-12-03) Built: the parse cache (`markdown/parse-cache.ts`) on finished blocks only, the switch on the page's probe, `time.markdown.parse` counted in the switch's markdown part and taken out of React's render, and the diagnostic's off-then-on series. M6's identity check passes on every case; heap and hit-time figures in M18's As-built. The budget is 400,000 characters, not M6's 500,000 (As-built).
+  - [ ] The Mac proof: one `e2e:load-diag` at the head this executor reports, read from `diag/switch.json`: the markdown part and the total with the cache off and on, and whether a switch to `shown` still holds a task over 50 ms (if so, the next part to take). Promote or discard by M6's rule (M18, Gate).
 - [ ] Landing 2: its visible changes shown to the owner, the sampled comparison, the xhigh review panel, the whole Mac set, merge.
 
 Landing 3: the services and the daemons.
@@ -735,13 +738,7 @@ Two branches are in flight. #940 (`ux-wave/continued-session`) changes `src/engi
 
 ### M6 — Spike: finished markdown parsed once across remounts
 
-**Question:** can a finished block's parse be reused across mounts of `src/renderer/src/transcript/view/markdown/Markdown.tsx` with byte-identical DOM, and does it move a tab switch?
-
-**Build:** a prototype, labelled as one, behind a module-level switch that is off by default: a cache keyed by the options in force and the block's text, bounded at 500,000 source characters with no entry over a quarter of it, never holding a live (streaming) text.
-
-**Observe:** the `outerHTML` of every assistant row across the transcript fixtures and a 300-reply synthetic transcript, cached against uncached; and, on one head, the *switch* diagnostic's markdown part and total with the switch off and with it on, twenty switches each between two tabs of 300 replies.
-
-**Promote** if the DOM is identical everywhere and the on reading is better than the off reading by more than twice the off reading's spread: a following milestone, M6b, hardens it with tests pinning identity and the bound, and is added to Progress. **Discard** if Streamdown offers no seam short of re-implementing its static render, if any row differs, or if the two readings are within that spread: delete the prototype and write the finding here.
+Merged into M18 (2026-12-03): M18's entry reading named the markdown parse as the largest part of a tab switch, and Design §6 gives that part M6's cache. M6's question and its promote-or-discard rule are M18's gate.
 
 ### M7 — The quiet shell: the sidebar, hidden surfaces and shared clocks
 
@@ -789,17 +786,33 @@ Two branches are in flight. #940 (`ux-wave/continued-session`) changes `src/engi
   - The list projection's cost is guarded by counting comparisons and activity reads, not by wall time.
 - Open before round 1 (now built, above). The transcript surface's freeze and the composer's. Every transcript row (`SurfaceUserRow`, `SurfaceTurnLine`, `SurfaceAssistantRow`, `DrawnAnswerActions`, `SurfaceGroupRow` and the rest), `ComputerUseStrip` and the composer's queue (`composer/queue/stack-acts.ts`, whose `useRead` selects the whole entry) commit through their own `useTranscriptEntry` subscriptions (`stores/transcript.ts`). So the one place a freeze can go is that hook: subscribe to nothing while `useShown()` is false, `const shown = useShown(); const subscribe = useCallback((l) => key === null || !shown ? NO_SUBSCRIPTION() : keyed.subscribe(key, l), [key, shown]);`. Since the subscribe changes on return, the hook also reads the current entry once then. The dispatch kept M4's files out of M7, so A covered and A hidden still read transcript 110 and 124 and composer 100, against a target of 0. Two other ways were weighed and not taken. React's `<Activity>` runs effects' cleanups and still renders updates at idle priority. A Suspense freeze hides with `display: none`, which loses the scroll and the boxes the shell keeps.
 
-### M18 — The largest part of a tab switch
+### M18 — The largest part of a tab switch: finished markdown parsed once
 
-**Conditional** (Design §2).
+**Conditional** (Design §2). Its entry reading (Progress) found the largest part to be the markdown parse inside React's render, so M18 builds the mechanism Design §6 gives that part: M6's cache of finished blocks' parses. The other parts' mechanisms (the size and anchor snapshot, the query stale time) stay in Design §6, unbuilt; the Mac proof says whether one of them is next.
 
-**Touches:** by part: `src/renderer/src/transcript/view/Transcript.tsx` (the size and anchor snapshot); `src/renderer/src/ipc/query.ts` and the queries a switch fires again (the stale time).
+**Gate (M6's question and rule).** Can a finished block's parse be reused across mounts with byte-identical DOM, and does it move a tab switch? **Promote** if every assistant row's DOM is identical, cached against uncached, and the switch's markdown part with the cache on is better than with it off by more than twice the off reading's spread. **Discard** if any row differs or the two readings are within that spread: delete the cache and write the finding here.
 
-**Decisions:** Design §6. The snapshot is keyed by transcript key and surface, holds measured sizes by row id, the anchor row and its offset, and is dropped when the key's rows are rebuilt from a different history.
+**Touches:** new `src/renderer/src/transcript/view/markdown/parse-cache.ts` with its tests (`parse-cache.test.ts`, `parse-cache-identity.test.tsx`, and `parse-cache.perf.test.ts`, which runs only under `MAWS_PERF=1`); `markdown/Markdown.tsx` (the plugin in a finished block's list); `src/renderer/src/perf/load-probe.ts` (the switch); `test/support/load-trace.ts` and `e2e/support/load-diag.ts` (the parse in the markdown part, long tasks per switch, the off and on series); `scripts/load-day.mjs` (the timer's name).
 
-**Does not touch:** the hydration protocol; whether a key with no holder starts over.
+**Decisions:**
+- The seam is the parser. `remarkParseCache` is a remark plugin that wraps the processor's parser when unified builds the processor. So the key is the block's text, and each processor (one per set of plugins, so one per set of options) has its own entries. Every other plugin still runs on every mount; only the step from text to tree is skipped, and that step depends only on the processor and the text.
+- A hit returns a copy of the kept tree, never the tree itself, because later plugins edit the tree in place. The copy is a plain recursive copy, several times faster than `structuredClone` on these trees (0.03 against 0.21 ms on a 1,300-character block). To make a plain copy exact, a tree is kept only if it is plain data: objects, arrays and primitives, nothing shared twice. Every tree remark-parse makes is.
+- Only finished text is kept. `Markdown.tsx` puts the plugin first in a finished block's remark plugins and leaves it out of a live block's list. The two lists are two different processors in Streamdown's processor cache, which is keyed by plugin names, so the plugin's name is set outright (a minifier could rename it).
+- With a decoration (the message marks), `decorate.source` comes first and the cache after it. Both act on the same parser (source recognition adds a tokenizer to it, the cache wraps it), so the order changes what runs in no case; the identity check covers decorated texts.
+- The bound is on source characters across every processor, least recently used evicted first, no entry over a quarter of the bound. The bound is **400,000** characters, not M6's 500,000: a full cache at 500,000 held 11.5 MiB of heap, over the 10 MiB this cache may cost (As-built).
+- A module switch, on by default, turns the cache on or off and empties it either way. The page's load probe exposes it as `window.__maws_loadProbe.parseCache(on?)`, so the diagnostic can flip it in a test launch; a launch without the probe has no way to reach it.
+- `time.markdown.parse` times every parse the plugin answers, a hit's copy included, as M0's timers do; `markdown.cache.hit` and `markdown.cache.miss` count them. In the switch diagnostic the markdown part is `time.markdown.pass` plus `time.highlight` plus `time.markdown.parse`. The parse runs inside a component's render, so it is subtracted from `reactRenderMs`; the passes and the highlighting are subtracted from `scriptRestMs` as before; each clamped at 0 (`withMarkdown`).
+- Positions stay in the kept trees: the link plugin and the mermaid plugin read `position` offsets, and the identity check is run with them in.
 
-**Proves:** the *switch* diagnostic's part and total, on one head with the change switched off and on, twenty switches each. Tests pin: a remount seeded from a snapshot places the anchor row at its saved offset before any measurement; a snapshot of a rebuilt key is not used. Groups: `e2e:transcript`, `e2e:layout`, `e2e:panel`.
+**Does not touch:** Streamdown's version or plugins; what any live block does; the hydration protocol; whether a key with no holder starts over.
+
+**Proves:** unit tests pin that a hit equals the first tree but shares no object with it or with the kept tree, and an edit to a handed-out tree never reaches a later hit; each processor keeps its own entries; the bound and the per-entry cap hold; the least recently used entry goes first; a tree that is not plain data is not kept; switched off it parses every time and keeps nothing; the timer and the counts; the probe's switch; `withMarkdown`'s subtraction and clamping; long tasks per switch; `cacheReading`. The identity check draws every assistant row of each synthetic transcript fixture, of a 300-turn synthetic transcript, of marked texts and of texts that reach each path (links, math, footnotes, tables, mermaid open and closed, literal HTML, a byte order mark), with the cache off, then on three times (a miss, then two hits); each settled row's `outerHTML` must be identical, with React's `useId` values renumbered per row, since they differ between any two mounts. A live row keeps nothing. On the Mac (not run here): one `e2e:load-diag` gives twenty switches with the cache off and twenty with it on, and `diag/switch.json`'s `cache` says the markdown part and total each way and whether a switch to `shown` still has a task over 50 ms, naming the next part if so. Groups: `e2e:transcript`, `e2e:load-diag`.
+
+*As-built* (2026-12-03; measured in vitest on a loaded laptop, so indicative only):
+- **Identity:** every assistant row identical, cached against uncached, on every case above (17 of 17), including a second hit after a draw whose plugins edited their tree.
+- **Heap:** the heap after a forced GC (`--expose-gc`, `v8.getHeapStatistics`) with the cache full, less the heap after GC with it emptied. At 500,000 characters: 11.5 MiB for 1,451 kept blocks. At 400,000: 9.2 MiB for 1,155 blocks, read the same twice. The kept trees' JSON is about half that (4.6 MiB), so the heap is the figure to trust.
+- **Hit against miss:** the largest fixture block (1,256 characters): a miss (the parse) 1.24 to 1.37 ms, a hit (the copy) 0.04 ms, about 31 times faster, medians of 50 runs.
+- `parse-cache.perf.test.ts` prints these again under `MAWS_PERF=1 NODE_OPTIONS=--expose-gc`.
 
 ### M9 — Git, files and the usage reader follow signals
 
