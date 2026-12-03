@@ -12,6 +12,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { GitStatus } from '@shared/ipc/schema/git';
 import { useMachineMark, type MachineMark } from '../../app/machine-mark';
+import { useHoldsWhileShown } from '../../app/shown';
 import { checkoutKey, machineFor } from '../../ipc/machine';
 import { panelHost } from '../../panel/host';
 import { changeLine } from '../../panel/summary/derive';
@@ -65,7 +66,7 @@ export function SourceControlPage({ appSessionId, directory, ui, visible }: Sour
   const machine = machineFor(appSessionId);
   const mark = useMachineMark(appSessionId);
   const serves = useServesReads(machine);
-  useEffect(() => useGit.getState().watch(machine, directory, appSessionId), [machine, directory, appSessionId]);
+  useHoldsWhileShown(directory === '' ? [] : [`${checkoutKey(machine, directory)}\n${appSessionId}`], () => useGit.getState().watch(machine, directory, appSessionId, 'scm')); // perf-under-load M7: while shown
   const entry = useGit((s) => s.entries.get(checkoutKey(machine, directory)));
   const status = entry?.status ?? null;
   const repoRoot = status?.repoRoot ?? null;

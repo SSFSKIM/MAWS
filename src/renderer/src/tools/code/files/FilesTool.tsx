@@ -68,6 +68,7 @@ import { openChosenFor } from './open-chosen';
 import { folderFromEnd, measureIn } from './path-cut';
 import { FILES_ROW_HEIGHT, indent, rowFonts, useWidth } from './row-metrics';
 import { listingKey, useFiles } from './store';
+import { useHoldsWhileShown } from '../../../app/shown'; // perf-under-load M7
 import { closeAnswered, fileKey, fileOfTab, FILES_TOOL_ID, keep, sideFileOf, type FilesTabParams } from './tabs';
 import { basename, expandTo, firstRoot, roleOf, rootsFor, rowsOf, sameFile, workingRoot, type ListedRow, type RootRole, type TreeRow } from './tree';
 import { FILE_WIDTH_MIN, treeOf, treePlace, TREE_WIDTH_DEFAULT, TREE_WIDTH_MIN, useTreeState } from './tree-state';
@@ -404,10 +405,12 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
   // but is not watched (nor listed) while hidden. Declared before the listing effect, so a first listing waits for its
   // watch.
   const shown = rows.flatMap((row) => (row.kind !== 'notice' && row.expanded ? [row.path] : [])).join('\0'); // NUL: the one byte no path holds
-  useEffect(() => {
-    const holds = shown === '' ? [] : shown.split('\0').map((path) => useFiles.getState().watch(appSessionId, path));
-    return () => holds.forEach((hold) => hold.release());
-  }, [appSessionId, shown]);
+  // perf-under-load M7 (board 951): and only while the tool itself is shown; hidden (a collapsed panel, a page over it, a
+  // hidden window) it holds no watch past the grace, keeps what it drew, and lists again on return
+  useHoldsWhileShown(shown === '' ? [] : shown.split('\0').map((path) => listingKey(appSessionId, path)), (key) => {
+    const hold = useFiles.getState().watch(appSessionId, key.slice(key.indexOf('\n') + 1), 'files');
+    return (keep) => hold.release(keep);
+  });
   useEffect(() => {
     if (shown === '') return;
     for (const path of shown.split('\0')) if (!useFiles.getState().listing(appSessionId, path)) useFiles.getState().list(appSessionId, path);
@@ -417,7 +420,7 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
   // the status it holds; none: no Changed group and no mark (decision 3).
   const machine = machineFor(appSessionId);
   const working = folder?.path || null; // '' is a session with no folder: no checkout
-  useEffect(() => (working === null ? undefined : useGit.getState().watch(machine, working, appSessionId)), [machine, working, appSessionId]);
+  useHoldsWhileShown(working === null ? [] : [`${checkoutKey(machine, working)}\n${appSessionId}`], () => useGit.getState().watch(machine, working!, appSessionId, 'files', { diff: false })); // perf-under-load M7: while shown
   const gitKey = working === null ? null : checkoutKey(machine, working);
   const status = useGit((s) => (gitKey === null ? null : (s.entries.get(gitKey)?.status ?? null)));
   const changes = useMemo(() => (status === null ? [] : changedRows(status)), [status]);

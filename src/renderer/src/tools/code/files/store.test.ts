@@ -1,0 +1,69 @@
+// perf-under-load M7 (board 951; the spec's Design §6): the Files store's holds by owner, and the release of a surface that
+// is hidden, which lets the watch go after the grace and keeps the listing it drew until the directory is watched again.
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { AppSessionId } from '@shared/graph/ids';
+import { fakeClient, type FakeClient } from '../../../../../../test/support/fake-client';
+import { createFilesStore, listingKey } from './store';
+
+const S = 'app-files' as AppSessionId;
+const DIR = '/work/repo/src';
+const GRACE = 5;
+const graceOver = () => new Promise((resolve) => setTimeout(resolve, GRACE * 4));
+const listing = (names: string[]) => ({ root: '/work/repo', path: DIR, entries: names.map((name) => ({ name, path: `${DIR}/${name}`, kind: 'file', size: 1, mtimeMs: 0, target: null })), truncated: false });
+
+let fake: FakeClient;
+let store: ReturnType<typeof createFilesStore>;
+const held = () => store.getState().listings.get(listingKey(S, DIR));
+
+beforeEach(() => {
+  fake = fakeClient();
+  store = createFilesStore(fake.client, { graceMs: GRACE });
+});
+
+async function watchedAndListed(owner?: string) {
+  const hold = store.getState().watch(S, DIR, owner);
+  store.getState().list(S, DIR);
+  await fake.reply('files.watch', undefined);
+  await fake.reply('files.list', listing(['a.ts']));
+  return hold;
+}
+
+describe('the Files store’s holds', () => {
+  it('counts each owner’s holds', async () => {
+    const tree = await watchedAndListed('files');
+    const tab = store.getState().watch(S, DIR, 'viewer');
+    expect(store.getState().holds()).toEqual({ files: 1, viewer: 1 });
+    tree.release();
+    tab.release();
+    expect(store.getState().holds()).toEqual({ files: 0, viewer: 0 });
+  });
+
+  it('a release that keeps unwatches after the grace and leaves the listing, re-listed when watched again', async () => {
+    const hold = await watchedAndListed('files');
+    hold.release(true);
+    await graceOver();
+    expect(fake.invoked('files.unwatch')).toEqual([{ appSessionId: S, path: DIR }]);
+    expect(held()).toMatchObject({ status: 'ok' });
+    store.getState().applyChanged({ kind: 'changed', appSessionId: S, path: `${DIR}/b.ts` } as never);
+    expect(fake.pending('files.list'), 'not kept current').toBe(0);
+    const again = store.getState().watch(S, DIR, 'files');
+    expect(held(), 'drawn as it was until the listing answers').toMatchObject({ status: 'ok' });
+    await fake.reply('files.watch', undefined);
+    expect(fake.pending('files.list')).toBe(1);
+    await fake.reply('files.list', listing(['a.ts', 'b.ts']));
+    expect(held()).toMatchObject({ status: 'ok', value: { entries: [{ name: 'a.ts' }, { name: 'b.ts' }] } });
+    hold.release(); // the kept hold given back plainly, its directory watched again: nothing goes
+    expect(held()).toMatchObject({ status: 'ok' });
+    again.release(true);
+    await graceOver();
+    again.release(); // and plainly, unwatched: the listing goes
+    expect(held()).toBeUndefined();
+  });
+
+  it('a plain release drops the listing after the grace, as before', async () => {
+    const hold = await watchedAndListed();
+    hold.release();
+    await graceOver();
+    expect(held()).toBeUndefined();
+  });
+});

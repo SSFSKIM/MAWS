@@ -44,6 +44,7 @@ import { branchReadOf, useBranchReads } from './branch-read';
 import { createHeldDiffs, diffKeys, followGitStatus, HELD_DIFF_REFRESH_MS, mapWith, mapWithout, settled, type DiffRead, type FileDiff, type ScopeDiff } from './held-diffs';
 import { readFailure, servesReads, useServesReads, type ReadError } from './reads';
 import { gitScopeFiles, indexDiffers, dividerOf, turnScopeFiles, type ReviewFile, type ReviewScope } from './review-model';
+import { useHoldsWhileShown } from '../../../app/shown'; // perf-under-load M7
 
 export type { FileDiff, ScopeDiff } from './held-diffs';
 
@@ -65,7 +66,7 @@ export interface ReviewStore {
   diffs: ReadonlyMap<string, ScopeDiff>; // by diffKey
   files: ReadonlyMap<string, FileDiff>; // by fileKey: one file of a scope past its cap
   onHead: ReadonlyMap<string, boolean>; // UX wave U5b-2: by a commit's diffKey, HEAD's membership as the last check answered
-  hold(target: DiffTarget): () => void; // ref-counted; the first reads, the last forgets
+  hold(target: DiffTarget): (keep?: boolean) => void; // ref-counted; the first reads, the last forgets (with `keep`: kept drawn, perf-under-load M7)
   refresh(target: DiffTarget): void; // re-read now (the tool shown again, a focus request); a kept commit's only when it failed
   statusChanged(checkout: string): void; // a new status for the git store's checkout: every held scope of it re-reads, trailing; never a commit's
   loadFile(target: DiffTarget, path: string, untracked?: boolean): void; // P5 O7 M8: `untracked`, a file the status lists untracked
@@ -345,7 +346,9 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
   const read = useBranchReads((s) => (repoRoot !== null ? branchReadOf(s, machine, repoRoot) : undefined));
   const branch = useMemo(() => branchOf(status, reads, read, machineWords), [status, reads, read, machineWords]);
 
-  useEffect(() => useGit.getState().watch(machine, directory, appSessionId), [machine, directory, appSessionId]); // P5 O7 M4: made from the session
+  // P5 O7 M4: made from the session. perf-under-load M7 (board 951): held while Review is shown; hidden, it neither reads
+  // nor highlights again, and reads once on return
+  useHoldsWhileShown(directory === '' ? [] : [`${checkoutKey(machine, directory)}\n${appSessionId}`], () => useGit.getState().watch(machine, directory, appSessionId, 'review', { diff: false }));
   // UX wave U5b-2 (§E): the branch read is held while the surface is in view, and only where the machine serves it
   useEffect(() => {
     if (serves !== true || repoRoot === null || !visible) return;
@@ -378,7 +381,8 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
     if (scope === 'uncommitted' && reads === true) return of('git.changesSince', 'HEAD');
     return of('git.diff', null);
   }, [known, scope, machine, directory, mergeBase, reads, commitTarget, appSessionId]);
-  useEffect(() => (target && target.read !== 'git.commitDiff' ? useReview.getState().hold(target) : undefined), [target]);
+  const scopeKey = target && target.read !== 'git.commitDiff' ? keys.diff(target) : null;
+  useHoldsWhileShown(scopeKey === null ? [] : [`${scopeKey}\n${appSessionId}`], () => useReview.getState().hold(target!)); // perf-under-load M7: while shown
   const diff = useReview((s) => (target ? diffOf(s, target) : undefined));
   const commitInfo = useMemo<ReviewCommit>(() => {
     const answered = commitDiff?.status === 'ok' ? (commitDiff.commit ?? null) : null;

@@ -446,6 +446,32 @@ describe('review store', () => {
     expect(diffOf(store.getState(), { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null })).toBeUndefined();
   });
 
+  // perf-under-load M7 (board 951): Review hidden neither re-reads nor re-highlights; it reads once on return
+  it('a hold given back keeping what it read is re-read by no new status, and read once when held again', async () => {
+    vi.useFakeTimers();
+    const main = diffMain();
+    const store = createReviewStore(createClient(() => main.bridge));
+    const target: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null };
+    const off = store.getState().hold(target);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(main.callsOf('git.diff')).toHaveLength(1);
+    off(true);
+    store.getState().statusChanged(checkoutKey(TEST_MACHINE, DIR));
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 2);
+    expect(main.callsOf('git.diff'), 'hidden: no read').toHaveLength(1);
+    expect(diffOf(store.getState(), target)?.status, 'what it read stays drawn').toBe('ok');
+    const again = store.getState().hold(target);
+    expect(diffOf(store.getState(), target)?.status, 'drawn until the read answers').toBe('ok');
+    store.getState().refresh(target); // the tool shown again asks too: one read
+    await vi.advanceTimersByTimeAsync(0);
+    expect(main.callsOf('git.diff')).toHaveLength(2);
+    off(); // the kept hold given back plainly, its target held again: nothing goes
+    expect(diffOf(store.getState(), target)?.status).toBe('ok');
+    again(true);
+    again();
+    expect(diffOf(store.getState(), target)).toBeUndefined();
+  });
+
   it('re-reads a held scope once, 250 ms after the last new status for its directory, and once more for a change during a read', async () => {
     vi.useFakeTimers();
     const gate: { held: boolean; release: (() => void) | null } = { held: false, release: null };
@@ -1138,13 +1164,10 @@ describe('review tool', () => {
     expect(footer()).toBeNull();
     expect(scopeWords()).toBe('main · Working tree against HEAD');
     expect(header()).not.toContain('Working tree');
-    // C8a's git store reads the same diff once for Environment's change line, Review once, and the untracked file, whose
-    // section is unfolded, is read on its own (as Source control reads it)
+    // Review reads the diff once (C8a's git store reads none for Review's watch, perf-under-load M7: no change line is
+    // drawn here), and the untracked file, whose section is unfolded, is read on its own (as Source control reads it)
     await waitFor(() => expect(reads('scratch.txt')).toEqual([{ directory: '/repo', scope: 'untracked', path: 'scratch.txt' }]));
-    expect(reads()).toEqual([
-      { directory: '/repo', scope: 'all' },
-      { directory: '/repo', scope: 'all' },
-    ]);
+    expect(reads()).toEqual([{ directory: '/repo', scope: 'all' }]);
   });
 
   it('shows Staged only while the index differs, and leaves This branch unsettled, with no reason, where the window cannot tell whether the machine serves the reads', async () => {
@@ -1529,13 +1552,13 @@ describe('review tool', () => {
     openReview();
     render(<TestHost />);
     await waitFor(() => expect(paths()).toHaveLength(3));
-    expect(reads()).toHaveLength(2); // C8a's git store's and Review's
+    expect(reads()).toHaveLength(1); // Review's: C8a's git store reads no diff for Review's watch (perf-under-load M7)
     fold('src/staged.ts');
     main().state.uncommitted = { patch: APP_PATCH + STAGED_PATCH, files: [{ ...APP_FILES[0], insertions: 5 }, { path: 'src/staged.ts', oldPath: null, insertions: 1, deletions: 0, binary: false }] };
     act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
     act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
     await waitFor(() => expect(header()).toBe('3 files · +6 −0'));
-    expect(reads()).toHaveLength(4); // one more each, the two events coalesced
+    expect(reads()).toHaveLength(2); // one more, the two events coalesced
     expect(paths()).toEqual(['src/app.ts', 'src/staged.ts', 'scratch.txt']);
     expect(folded('src/staged.ts')).toBe(true); // the person's fold stands
   });
@@ -1550,7 +1573,7 @@ describe('review tool', () => {
     const before = reads().length;
     main().state.uncommitted = { patch: APP_PATCH + STAGED_PATCH.replace('+export const staged = 1;', '+export const staged = 2;'), files: main().state.uncommitted.files };
     act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(reads()).toHaveLength(before + 2)); // the re-read, 250 ms on
+    await waitFor(() => expect(reads()).toHaveLength(before + 1)); // the re-read, 250 ms on
     await painted(() => bodyOf('src/staged.ts')?.textContent?.includes('staged = 2') ?? false);
     expect(bodyOf('src/app.ts')!.querySelector('table')).toBe(appTable); // the same rows, not drawn again
     expect(bodyOf('src/staged.ts')!.querySelector('table')).not.toBe(stagedTable);
@@ -1561,9 +1584,9 @@ describe('review tool', () => {
     render(<TestHost />);
     await waitFor(() => expect(paths()).toHaveLength(3));
     await act(() => new Promise((resolve) => setTimeout(resolve, REVIEW_REFRESH_MS + 50)));
-    expect(reads()).toHaveLength(2); // C8a's git store's and Review's own: the mount's focus request read nothing more
+    expect(reads()).toHaveLength(1); // Review's own (C8a's git store reads none for its watch): the mount's focus request read nothing more
     act(() => panelHost.selectTab(panelOf(A)!.tabs[0].id)); // the host's focus request for the selected tab
-    await waitFor(() => expect(reads()).toHaveLength(3));
+    await waitFor(() => expect(reads()).toHaveLength(2));
   });
 
   it('says a file past the cap is too large and offers it at its first changed line', async () => {
@@ -1980,7 +2003,7 @@ describe('review tool', () => {
       return late.promise;
     };
     act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(held).toBeGreaterThan(1)); // the card's diff and Review's re-read of /repo, both out
+    await waitFor(() => expect(held).toBe(1)); // Review's re-read of /repo, out
     moveTo(WT);
     await waitFor(() => expect(main().callsOf('git.diff')).toContainEqual({ directory: WT, scope: 'all' }));
     await waitFor(() => expect(paths()).toEqual(['src/app.ts', 'src/staged.ts', 'scratch.txt']));

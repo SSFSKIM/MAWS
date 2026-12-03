@@ -282,3 +282,73 @@ describe('git store', () => {
     expect(fake.invoked('git.unwatch')).toEqual([{ directory: DIR }]);
   });
 });
+
+// perf-under-load M7 (board 951; the spec's Design §6): what a surface that is not shown holds, and what it reads.
+describe('git store: holds by owner, a hidden surface’s release, and the diff read while nobody draws it', () => {
+  it('counts each owner’s holds, released or not', async () => {
+    const { store } = setup();
+    const files = store.getState().watch(M, DIR, undefined, 'files');
+    const cards = store.getState().watch(M, DIR, undefined, 'cards');
+    expect(store.getState().holds()).toEqual({ files: 1, cards: 1 });
+    files();
+    expect(store.getState().holds()).toEqual({ files: 0, cards: 1 });
+    cards();
+    expect(store.getState().holds()).toEqual({ files: 0, cards: 0 });
+  });
+
+  it('a release that keeps unwatches and leaves what was read, which the next watch replaces and a plain release drops', async () => {
+    const { fake, store, entry } = setup();
+    const release = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    await fake.reply('git.watch', status());
+    release(true);
+    await wait();
+    expect(fake.invoked('git.unwatch')).toEqual([{ directory: DIR }]);
+    expect(entry()?.status).toEqual(status());
+    store.getState().applyChanged({ repoRoot: '/work/repo', status: status({ branch: 'other' }), reason: 'worktree' }, M);
+    expect(entry()?.status?.branch, 'kept, not kept current').toBe('main');
+    const again = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    expect(entry()?.status?.branch, 'shown until the watch answers').toBe('main');
+    await fake.reply('git.watch', status({ branch: 'other' }));
+    expect(entry()?.status?.branch).toBe('other');
+    release(); // the kept hold given back plainly: the key is watched again, so nothing goes
+    expect(entry()?.status?.branch).toBe('other');
+    again(true);
+    again();
+    expect(entry()).toBeUndefined();
+  });
+
+  it('keeps the entry when a watch taken again answers the status it holds (its read time aside) and a diff the same files', async () => {
+    const { fake, store, entry } = setup();
+    const cards = store.getState().watch(M, DIR, undefined, 'cards');
+    await fake.reply('git.watch', status({ dirty: true }));
+    await fake.reply('git.diff', diff(3));
+    const held = entry();
+    cards(true); // hidden
+    await wait();
+    store.getState().watch(M, DIR, undefined, 'cards'); // shown again
+    await fake.reply('git.watch', status({ dirty: true, checkedAt: '2026-09-29T10:00:05.000Z' }));
+    expect(entry(), 'the same status, answered again').toBe(held);
+    await fake.reply('git.diff', diff(3));
+    expect(entry(), 'the same diff, read again').toBe(held);
+    // a change heard says something changed whatever its status (a content change to a dirty file): taken
+    store.getState().applyChanged({ repoRoot: '/work/repo', status: status({ dirty: true }), reason: 'worktree' }, M);
+    expect(entry()?.status).not.toBe(held?.status);
+  });
+
+  it('runs the diff only while a hold that draws it is current, and once when one is taken after a change', async () => {
+    const { fake, store, entry } = setup();
+    store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    await fake.reply('git.watch', status());
+    expect(fake.pending('git.diff'), 'nobody draws the change line').toBe(0);
+    const cards = store.getState().watch(M, DIR, undefined, 'cards');
+    expect(fake.pending('git.diff'), 'read now: the dirty tree has none read').toBe(1);
+    await fake.reply('git.diff', diff(3));
+    expect(entry()?.uncommitted?.files).toEqual(diff(3).files);
+    cards(true);
+    store.getState().applyChanged({ repoRoot: '/work/repo', status: status(), reason: 'worktree' }, M);
+    await wait();
+    expect(fake.pending('git.diff'), 'the read waits').toBe(0);
+    store.getState().watch(M, DIR, undefined, 'cards');
+    expect(fake.pending('git.diff'), 'once, on return').toBe(1);
+  });
+});

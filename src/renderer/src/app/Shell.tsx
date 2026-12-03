@@ -28,6 +28,7 @@ import { Resizer } from './Resizer';
 import { ToastHost } from './ToastHost';
 import { Toolbar } from './Toolbar';
 import { holdCover } from '../tools/browser/covering';
+import { ShownProvider } from './shown'; // perf-under-load M7
 import { useDragAccepted } from '../shell/transfer';
 
 export const SIDEBAR_REGION_ID = 'region-sidebar';
@@ -61,11 +62,13 @@ export function Shell() {
       <section id={MAIN_REGION_ID} data-region="main" aria-label="Main" inert={!page && (geometry.mainHidden || geometry.sheet)} className="relative col-start-2 row-start-3 flex min-h-0 min-w-0 flex-col overflow-hidden">
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={placed && !yieldCards && room >= CARD_COLUMN_ROOM ? { paddingRight: 304 } : undefined}>
           <div data-behind-page inert={page} className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${page ? 'invisible' : ''}`}>
-            <MainArea />
+            <ShownProvider shown={!page}>
+              <MainArea />
+            </ShownProvider>
           </div>
           <OverviewHost />
         </div>
-        {placed && <aside data-region="cards" aria-label="Session cards" hidden={yieldCards} inert={!cards} className={`absolute top-3 right-3 bottom-3 z-20 w-70 overflow-y-auto ${cards ? '' : 'invisible'}`}><FloatingSummary appSessionId={session} /></aside>}
+        {placed && <aside data-region="cards" aria-label="Session cards" hidden={yieldCards} inert={!cards} className={`absolute top-3 right-3 bottom-3 z-20 w-70 overflow-y-auto ${cards ? '' : 'invisible'}`}><ShownProvider shown={cards && !page && !yieldCards}><FloatingSummary appSessionId={session} /></ShownProvider></aside>}
       </section>
       <DestinationPage />
       <ToastHost />
