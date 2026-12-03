@@ -4088,14 +4088,18 @@ function releasedTextCount(options: Parameters<typeof synthesise>[0], phrase: st
 //   `steady` false). Its detail says how many times the reveal placed the match (`placements`), which the read reports.
 //   The jump runs in a task of its own after the count (2a4209168), so a window that ends at the count would leave it
 //   out: a window whose query finds a match, and so jumps, ends here;
+// - `jump`: the first list command after `ready` (`transcript-list-commanded`, heard in its capture phase): the jump's
+//   task, in which find's store update draws the list and the list scrolls to the match;
+// - `mounted`: set by the scene itself, in the same renderer call as what it times, right after that resolves;
 // - `now`: the read's own call.
 // A gap is read when it overlaps the window, and the gap the end falls in is read whole, closed by the ping after it. An
 // unrelated task inside the window only makes a reading higher (conservative for a budget); an end the watch never saw
 // fails the read. Every gap of a frame or more is reported in `over` with its start, in ms from the window's start, so a
 // report shows which phase a long task sat in. Given `split`, an edge inside the window, the read also gives the longest
 // task of each side of it (`phases`): `before` is read as a window ending at that edge would read it (the gap the edge
-// falls in included), and `after` from the gap after that one to the window's end.
-type WatchEdge = 'ready' | 'count' | 'drawn' | 'landed' | 'now';
+// falls in included), and `after` from the gap after that one to the window's end. A split at `ready` is `mixed` when one
+// gap holds both the count and the jump's task (no ping ran between them): such a gap cannot be given to either side.
+type WatchEdge = 'ready' | 'count' | 'drawn' | 'landed' | 'jump' | 'mounted' | 'now';
 interface TaskRead {
   longestMs: number;
   samples: number;
@@ -4103,7 +4107,7 @@ interface TaskRead {
   windowMs: number;
   edges: Partial<Record<WatchEdge | 'start', number>>;
   landed?: { placements: number; steady: boolean };
-  phases?: { before: number; after: number };
+  phases?: { before: number; after: number; mixed: boolean };
 }
 interface WatchFor { total?: number; row?: { selector: string; tables: number } }
 
@@ -4126,6 +4130,7 @@ async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void
         running = false;
         observer.disconnect();
         document.removeEventListener('transcript-find-landed', landed, true);
+        document.removeEventListener('transcript-list-commanded', commanded, true);
       },
     };
     const mark = (edge: string, at: number) => {
@@ -4163,6 +4168,11 @@ async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void
       mark('landed', performance.now());
     }
     document.addEventListener('transcript-find-landed', landed, true);
+    // `jump`: the first list command after the count, in the jump's own task
+    function commanded() {
+      if (watch.edges.ready !== undefined) mark('jump', performance.now());
+    }
+    document.addEventListener('transcript-list-commanded', commanded, true);
     channel.port2.postMessage(0);
     w.__findWatch = watch;
   }, { total: watchFor.total ?? null, row: watchFor.row ?? null });
@@ -4213,11 +4223,12 @@ async function stopTaskWatch(page: Page, until: WatchEdge, split?: WatchEdge): P
     };
     const longestOf = (gaps: [number, number][]) => rounded(Math.max(0, ...gaps.map(([, length]) => length)));
     const unique = readTo(untilEdge);
-    let phases: { before: number; after: number } | undefined;
+    let phases: { before: number; after: number; mixed: boolean } | undefined;
     if (splitEdge !== null) {
       const before = readTo(splitEdge);
       const last = Math.max(...before.map(([start]) => start));
-      phases = { before: longestOf(before), after: longestOf(unique.filter(([start]) => start > last)) };
+      const jump = watch.closing.jump;
+      phases = { before: longestOf(before), after: longestOf(unique.filter(([start]) => start > last)), mixed: jump !== undefined && jump[0] === watch.closing[splitEdge][0] };
     }
     return {
       longestMs: longestOf(unique),
@@ -4273,49 +4284,65 @@ test('find, measured: the first open of the bar on 500 turns, its first pass wit
 });
 
 test('find, measured: a keystroke’s scan on 500 turns, over the words the first pass kept', async ({ harness }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(360_000);
   const { page } = harness;
   await harnessReady(page);
-  await load(page, 'synthetic/500');
-  await harnessKeys(page);
-  await settle(page);
-  const pass = await firstPass(page, FRAME_PHRASE, releasedTextCount(SYNTH_500, FRAME_PHRASE));
-  await settle(page, 500); // the jump to the first match, done
-  const startRow = (await currentMatch(page))?.row ?? null; // where the keystroke starts from: the first query's match
-  expect(startRow, 'the first query’s match is drawn').not.toBeNull();
   const total = releasedTextCount(SYNTH_500, BATCH_PHRASE);
   expect(total, 'the synthetic session holds the phrase in every twenty-fifth answer but the streamed one').toBe(19);
-  // The keystroke's window: from before the change of the query, through the field's quiet and the scan, to its count,
-  // then on to the jump to the new query's first match, which a new query makes. It is read in two parts at the count
-  // (`ready`): the keystroke's frame is find's own scan, up to its count; the jump after it is the list bringing in the
-  // rows at the new place.
-  await startTaskWatch(page);
-  await findFieldIn(page).fill(BATCH_PHRASE);
-  await expect.poll(() => drawnCount(page), { message: `the count reaches ${total}`, timeout: 30_000 }).toMatch(new RegExp(`^\\d+ / ${total}$`));
-  await expectFindLanded(page, BATCH_PHRASE);
-  const scan = await stopTaskWatch(page, 'landed', 'ready');
-  await expect(findFieldIn(page)).toBeFocused();
-  const targetRow = (await currentMatch(page))!.row!;
-  // The jump's reference: the same move with find closed, over rows not mounted yet, as the jump's were. The session is
-  // loaded again (a fresh list, nothing measured), the list brought to where the keystroke started, then to the jump's
-  // row the way a jump brings it (`scrollToIndex`, centred). The window runs from before that call to two frames after
-  // it, so it holds the mount of the rows. The median of three; between them the list goes back to the start, and the
-  // target row is checked not mounted before each.
+  // One try, on a session loaded afresh: the first pass and its jump, then the keystroke's window, from before the change
+  // of the query, through the field's quiet and the scan, to its count, then on to the jump to the new query's first
+  // match, which a new query makes. It is read in two parts at the count (`ready`): the keystroke's frame is find's own
+  // scan, up to its count; the jump after it is the list bringing in the rows at the new place. A try whose count and
+  // jump share one gap (`mixed`) cannot be split, and is taken again, three tries at most.
+  const keystroke = async () => {
+    await load(page, 'synthetic/500');
+    await harnessKeys(page);
+    await settle(page);
+    const pass = await firstPass(page, FRAME_PHRASE, releasedTextCount(SYNTH_500, FRAME_PHRASE));
+    await settle(page, 500); // the jump to the first match, done
+    const startRow = (await currentMatch(page))?.row ?? null; // where the keystroke starts from: the first query's match
+    expect(startRow, 'the first query’s match is drawn').not.toBeNull();
+    await startTaskWatch(page);
+    await findFieldIn(page).fill(BATCH_PHRASE);
+    await expect.poll(() => drawnCount(page), { message: `the count reaches ${total}`, timeout: 30_000 }).toMatch(new RegExp(`^\\d+ / ${total}$`));
+    await expectFindLanded(page, BATCH_PHRASE);
+    const scan = await stopTaskWatch(page, 'landed', 'ready');
+    await expect(findFieldIn(page)).toBeFocused();
+    return { pass, scan, startRow: startRow!, targetRow: (await currentMatch(page))!.row! };
+  };
+  const tries: TaskRead[] = [];
+  let taken = await keystroke();
+  tries.push(taken.scan);
+  while (taken.scan.phases!.mixed && tries.length < 3) {
+    taken = await keystroke();
+    tries.push(taken.scan);
+  }
+  const { pass, scan, startRow, targetRow } = taken;
+  expect(scan.phases!.mixed, `every try's count and jump shared one gap, so the window cannot be split at the count: ${JSON.stringify(tries)}`).toBe(false);
+  // The jump's reference: the same move with find closed, over rows not mounted yet, as the jump's were. Each sample loads
+  // the session afresh (a fresh list, no row measured), brings the list to where the keystroke started outside the timed
+  // window, then times the move to the jump's row the way a jump makes it (`scrollToIndex`, centred) from before the call
+  // to two frames after it, the end marked in the same renderer call. The median of three, by their longest tasks.
   await page.keyboard.press('Escape');
   await expect(findBarIn(page)).toHaveCount(0);
-  await load(page, 'synthetic/500');
-  await settle(page);
-  const mounts: number[] = [];
+  const mounts: TaskRead[] = [];
   for (let n = 0; n < 3; n += 1) {
-    await page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.scrollToRow(id, 'center'), startRow!);
+    await load(page, 'synthetic/500');
+    await settle(page);
+    await page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.scrollToRow(id, 'center'), startRow);
     await settle(page, 300);
     await expect(page.locator(`[data-transcript-scroller] [data-row-id="${targetRow}"]`), 'the jump’s row is not mounted before the reference move').toHaveCount(0);
     await startTaskWatch(page);
-    await page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.scrollToRow(id, 'center'), targetRow);
-    mounts.push((await stopTaskWatch(page, 'now')).longestMs);
+    await page.evaluate(async (id) => {
+      await (window as unknown as HarnessWindow).__maws_harness.scrollToRow(id, 'center');
+      const watch = (window as unknown as { __findWatch?: { edges: Record<string, number>; pending: string[] } }).__findWatch!;
+      watch.edges.mounted = performance.now();
+      watch.pending.push('mounted');
+    }, targetRow);
+    mounts.push(await stopTaskWatch(page, 'mounted'));
   }
-  const mountMs = [...mounts].sort((a, b) => a - b)[1];
-  reportMeasured('find, keystroke scan (500 turns)', { scan, firstPass: pass, budgetMs: FRAME_BUDGET_MS, jump: { mounts, mountMs, budgetMs: round(mountMs + FRAME_BUDGET_MS) }, total });
+  const mountMs = [...mounts].sort((a, b) => a.longestMs - b.longestMs)[1].longestMs;
+  reportMeasured('find, keystroke scan (500 turns)', { scan, tries: tries.length, firstPass: pass, budgetMs: FRAME_BUDGET_MS, jump: { mounts, mountMs, budgetMs: round(mountMs + FRAME_BUDGET_MS) }, total });
   if (MEASURED) {
     expect(scan.phases!.before, 'the longest task from before the keystroke to its count').toBeLessThanOrEqual(FRAME_BUDGET_MS);
     expect(scan.phases!.after, 'the jump’s longest task, against the same rows’ mount with find closed and a frame').toBeLessThanOrEqual(mountMs + FRAME_BUDGET_MS);
@@ -4333,15 +4360,14 @@ test('find, measured: one very large turn (2,000 calls) costs find no more than 
   const at = bigUnitAt(60);
   // the turn's own derivation as the store makes it (with its work open, the unit find's pass derives), read as the pass
   // is: the longest task of a window from before the call to its return; the median of three, each timed directly too
-  const derivations: { longestMs: number; ms: number }[] = [];
+  const derivations: { read: TaskRead; ms: number }[] = [];
   for (let n = 0; n < 3; n += 1) {
     await startTaskWatch(page);
     const ms = await deriveTurn(page, at);
-    derivations.push({ longestMs: (await stopTaskWatch(page, 'now')).longestMs, ms: round(ms) });
+    derivations.push({ read: await stopTaskWatch(page, 'now'), ms: round(ms) });
     await settle(page, 300);
   }
-  derivations.sort((a, b) => a.longestMs - b.longestMs);
-  const deriveMs = derivations[1].longestMs;
+  const deriveMs = [...derivations].sort((a, b) => a.read.longestMs - b.read.longestMs)[1].read.longestMs;
   const total = BIG_TURN_CALLS / 10; // "Sweep gauge <k>", every tenth call's line
   const pass = await firstPass(page, 'Sweep gauge', total);
   reportMeasured('find, one very large turn', { firstPass: pass, deriveMs, derivations, budgetMs: round(deriveMs + FRAME_BUDGET_MS), total });
