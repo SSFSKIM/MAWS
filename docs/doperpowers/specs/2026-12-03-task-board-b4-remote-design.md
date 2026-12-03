@@ -372,7 +372,7 @@ B7 is being built while this is written. Its second landing changes the card, it
 
 The composite's writer ruled section 2 on 2026-12-03, and the owner answered the four decisions put to them the same day, each as recommended (the parent's R28 to R31): the push's carrier (section 8), one list (section 6), the app's notice (section 6), attaching from a remote surface (section 9). ux-wave's consent for B4.2 is given, on section 6's conditions, and the endpoint's and desk-web's holder's on those of sections 2, 3, 7, 8 and 9; the hub's holder's, the landing architect's, on those of sections 8 and 9. The owner then answered that the phone holds open tasks only (the parent's R32) and that the board keeps both its addresses, the local page at each Mac and the hosted one on the hub (the parent's R33, which changed nothing here).
 
-**Approved for dispatch by the owner on 2026-12-03** ("Approve (Recommended)"), on a question that named the five things they will notice (Risks) and that the drawings come before B4.2 and B4.3 build. The approved baseline is the commit that folded that answer, APPROVED_COMMIT. Tickets may be registered from it.
+**Approved for dispatch by the owner on 2026-12-03** ("Approve (Recommended)"), on a question that named the five things they will notice (Risks) and that the drawings come before B4.2 and B4.3 build. The approved baseline is the commit that folded that answer, `6f465d592`. Tickets may be registered from it.
 
 | child | artifact | status |
 |---|---|---|
