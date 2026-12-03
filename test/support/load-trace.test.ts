@@ -283,6 +283,33 @@ describe('switchParts: the parse inside the switch’s own span (perf-under-load
   });
 });
 
+describe('switchParts: the parse in script the samples missed (perf-under-load M18, review round 2)', () => {
+  const node = (id: number, functionName: string, parent?: number) => ({ id, callFrame: { functionName, url: '' }, ...(parent === undefined ? {} : { parent }) });
+  // 10 ms of script; nine samples of React's render pass, 1 to 10 ms (90% coverage); 10 to 11 ms unsampled, half of it parse
+  const events: TraceEvent[] = [
+    ...META,
+    X('RunTask', 1_000, 10_000),
+    X('FunctionCall', 1_000, 10_000),
+    { name: 'Profile', ph: 'P', ts: 0, pid: 7, tid: 1, id: '0x1', args: { data: { startTime: 1_000 } } },
+    {
+      name: 'ProfileChunk', ph: 'P', ts: 0, pid: 7, tid: 1, id: '0x1',
+      args: { data: { cpuProfile: { nodes: [node(1, '(root)'), node(2, 'renderRootSync', 1)], samples: [2, 2, 2, 2, 2, 2, 2, 2, 2] }, timeDeltas: [0, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000, 1_000] } },
+    },
+    { name: 'maws.markdown.parse', ph: 'b', ts: 10_000, pid: 7, tid: 1, id2: { local: '0x9' } },
+    { name: 'maws.markdown.parse', ph: 'e', ts: 10_500, pid: 7, tid: 1, id2: { local: '0x9' } },
+  ];
+  test('it leaves the rest of script, so the parse and the phases add up to script, counted once', () => {
+    const [parts] = switchParts(events, [{ from: 1_000, to: 11_000 }], 7);
+    expect(parts).toEqual(expect.objectContaining({ scriptMs: 10, reactRenderMs: 9, markdownParseMs: 0.5, scriptRestMs: 0.5, phaseCoverage: 0.9 }));
+    const p = parts!;
+    expect(p.validationMs! + p.reduceMs! + p.composerMs! + p.queryMs! + p.reactRenderMs! + p.reactCommitMs! + p.scriptRestMs! + p.markdownParseMs).toBeCloseTo(p.scriptMs, 6);
+  });
+  test('a parse span outside script time is no part of the parse (script holds every parse)', () => {
+    const outside = [...events, { name: 'maws.markdown.parse', ph: 'b', ts: 11_000, pid: 7, tid: 1, id2: { local: '0xa' } }, { name: 'maws.markdown.parse', ph: 'e', ts: 12_000, pid: 7, tid: 1, id2: { local: '0xa' } }] as TraceEvent[];
+    expect(switchParts(outside, [{ from: 1_000, to: 13_000 }], 7)[0]).toEqual(expect.objectContaining({ markdownParseMs: 0.5 }));
+  });
+});
+
 describe('withMarkdown: the page’s markdown timers in a switch’s parts (perf-under-load M18)', () => {
   const parts = { reactRenderMs: 40, scriptRestMs: 10, markdownParseMs: 25 };
   test('markdown is the passes, the highlighting and the traced parse; the passes and the highlighting leave the rest of script', () => {
@@ -299,15 +326,24 @@ describe('cacheReading: what the parse cache left of a switch (perf-under-load M
   test('a long task remains when any switch holds one: k of n, the median beside it, and the largest part past markdown named', () => {
     const out = cacheReading([part({ longestTaskMs: 70, longTasks: 1, markdownMs: 40 }), part({ longestTaskMs: 60, longTasks: 1, markdownMs: 30 }), part({})]);
     // medians: markdown 30, React's render 20, layout 12, paint 3; the longest task's median 60 ms
-    expect(out).toEqual({ switches: 3, withLongTask: 2, longTask: true, medianLongestTaskMs: 60, ranked: [['markdownMs', 30], ['reactRenderMs', 20], ['layoutMs', 12], ['paintMs', 3]], unmeasured: [], largest: 'markdownMs', nextLargest: 'reactRenderMs' });
+    expect(out).toEqual({ switches: 3, withLongTask: 2, longTask: true, medianLongestTaskMs: 60, compared: 3, missing: [], ranked: [['markdownMs', 30], ['reactRenderMs', 20], ['layoutMs', 12], ['paintMs', 3]], largest: 'markdownMs', nextLargest: 'reactRenderMs' });
   });
   test('one switch in three over 50 ms is a long task remaining, though the median is under it', () => {
     expect(cacheReading([part({}), part({ longestTaskMs: 90, longTasks: 1 }), part({})])).toMatchObject({ withLongTask: 1, longTask: true, medianLongestTaskMs: 30 });
     expect(cacheReading([part({}), part({}), part({})])).toMatchObject({ withLongTask: 0, longTask: false });
   });
-  test('no verdict on the parts while one is unmeasured, since it could be the largest', () => {
-    const out = cacheReading([part({ reactRenderMs: null }), part({ reactRenderMs: null })]);
-    expect(out).toMatchObject({ unmeasured: ['reactRenderMs'], largest: null, nextLargest: null });
+  test('the parts are compared over the switches that have every reading, and that coverage is reported', () => {
+    // React's render missing in 1 of 3: compared over the other two, whose medians are markdown 30, React 25
+    const out = cacheReading([part({ reactRenderMs: null, markdownMs: 99 }), part({ markdownMs: 40, reactRenderMs: 30 }), part({ markdownMs: 20, reactRenderMs: 20 })]);
+    expect(out).toMatchObject({ compared: 2, missing: ['reactRenderMs'], ranked: [['markdownMs', 30], ['reactRenderMs', 25], ['layoutMs', 12], ['paintMs', 3]], largest: 'markdownMs', nextLargest: 'reactRenderMs' });
+  });
+  test('no verdict while fewer than half the switches have every reading: React missing in 2 of 3', () => {
+    // over all three, layout (12) would look larger than React's one reading (5); missing readings could change that
+    const out = cacheReading([part({ reactRenderMs: null }), part({ reactRenderMs: null }), part({ reactRenderMs: 5 })]);
+    expect(out).toMatchObject({ switches: 3, compared: 1, missing: ['reactRenderMs'], largest: null, nextLargest: null });
+  });
+  test('no verdict when a part is unmeasured in every switch', () => {
+    expect(cacheReading([part({ reactRenderMs: null }), part({ reactRenderMs: null })])).toMatchObject({ compared: 0, largest: null, nextLargest: null });
   });
   test('no task reading at all: neither a yes nor a no', () => {
     expect(cacheReading([part({ longTasks: null, longestTaskMs: null })])).toMatchObject({ withLongTask: null, longTask: null });

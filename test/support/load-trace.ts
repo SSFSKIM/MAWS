@@ -97,7 +97,7 @@ export interface SwitchParts {
   // that does, each counted whole; null when the trace holds no scheduler task to read
   longTasks: number | null;
   longestTaskMs: number | null;
-  markdownParseMs: number; // the page's parse spans (PARSE_SPAN) inside the switch; taken out of the phases they ran in
+  markdownParseMs: number; // the page's parse spans (PARSE_SPAN) in the switch's script time; taken out of the phases and the rest
 }
 
 export const LONG_TASK_MS = 50;
@@ -249,11 +249,17 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
     }
     const coverage = parts.script === 0 ? 1 : covered / parts.script;
     const known = coverage >= PHASE_COVERAGE;
-    const measure = known ? Math.min(phases.measure!, parts.script) : 0;
+    // the parse is markdown's, not any phase's. Each sampled part of it leaves the phase it was sampled in (a sampled
+    // part under measurement stays in script, as the rest of script's); the part in script the samples missed leaves the
+    // rest of script, where unsampled script falls. So the phases, the rest and the parse add up to script.
+    const parseInScript = within(from, to, parseScript);
+    const sampledParse = Object.values(parsed).reduce((sum, v) => sum + v, 0);
+    const measure = known ? Math.min(Math.max(0, phases.measure! - (parsed.measure ?? 0)), parts.script) : 0;
     const scriptOwn = parts.script - measure;
     const named = phases.validation! + phases.reduce! + phases.composer! + phases.query! + phases.reactRender! + phases.reactCommit!;
     const rest = Math.max(0, scriptOwn - named);
-    const less = (phase: string, us: number) => Math.max(0, us - (parsed[phase] ?? 0)); // the parse is markdown's, not the phase's
+    const restParse = (parsed[''] ?? 0) + (parsed.measure ?? 0) + Math.max(0, parseInScript - sampledParse);
+    const less = (phase: string, us: number) => Math.max(0, us - (phase === '' ? restParse : (parsed[phase] ?? 0)));
     const topFunctions = [...leaves]
       .sort((a, b) => b[1].self - a[1].self)
       .slice(0, TOP_FUNCTIONS)
@@ -263,8 +269,6 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
       });
     const busy = parts.script + parts.layout + parts.paint + parts.other;
     const phase = (us: number) => (known ? ms(us) : null);
-    let parseInside = 0;
-    for (const [a, b] of parse) parseInside += overlap(a, b, from, to);
     return {
       totalMs: ms(to - from),
       scriptMs: ms(scriptOwn),
@@ -283,7 +287,7 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
       waitMs: ms(Math.max(0, to - from - busy)),
       longTasks,
       longestTaskMs: longest === null ? null : ms(longest),
-      markdownParseMs: ms(parseInside),
+      markdownParseMs: ms(parseInScript), // a parse is script; a span outside script time is none of it
     };
   });
 }
@@ -360,26 +364,31 @@ export function topFunctionsOf(parts: readonly Pick<SwitchParts, 'topFunctions' 
 /**
  * perf-under-load M18's question of the switches to one session with the parse cache on. A long task remains if any
  * switch holds a scheduler task over 50 ms: `withLongTask` of `switches` say how many (null: the trace had no task to
- * read), with the median of each switch's longest task beside it as context only. `ranked` is every measured part's
- * median, largest first; `largest` and `nextLargest` (the largest past markdown, the part to take next) are withheld
- * while any part is unmeasured in every switch, since it could be the largest.
+ * read), with the median of each switch's longest task beside it as context only.
+ *
+ * The parts are compared over the same switches: those with a reading of every spent part (`compared` of `switches`;
+ * `missing` names the parts some switch lacks). `ranked` is each part's median over them, largest first. `largest` and
+ * `nextLargest` (the largest past markdown, the part to take next) are named only when at least half the switches are
+ * compared; with fewer, the missing readings could change the ranking, so both are withheld (null).
  */
-export function cacheReading(parts: readonly Record<string, unknown>[]): { switches: number; withLongTask: number | null; longTask: boolean | null; medianLongestTaskMs: number | null; ranked: [string, number][]; unmeasured: string[]; largest: string | null; nextLargest: string | null } {
-  const { medians } = switchSummary(parts);
-  const spent = SPENT_PARTS.filter((k) => k in medians);
+export function cacheReading(parts: readonly Record<string, unknown>[]): { switches: number; withLongTask: number | null; longTask: boolean | null; medianLongestTaskMs: number | null; compared: number; missing: string[]; ranked: [string, number][]; largest: string | null; nextLargest: string | null } {
+  const spent = SPENT_PARTS.filter((k) => parts.some((p) => k in p));
+  const missing = spent.filter((k) => parts.some((p) => typeof p[k] !== 'number'));
+  const complete = parts.filter((p) => spent.every((k) => typeof p[k] === 'number'));
+  const { medians } = switchSummary(complete);
   const ranked = spent.flatMap((k) => (typeof medians[k] === 'number' ? [[k, medians[k]] as [string, number]] : [])).sort((a, b) => b[1] - a[1]);
-  const unmeasured = spent.filter((k) => medians[k] === null);
   const read = parts.length > 0 && parts.every((p) => typeof p.longTasks === 'number');
   const withLongTask = read ? parts.filter((p) => (p.longTasks as number) > 0).length : null;
-  const known = unmeasured.length === 0;
+  const enough = complete.length > 0 && complete.length * 2 >= parts.length;
   return {
     switches: parts.length,
     withLongTask,
     longTask: withLongTask === null ? null : withLongTask > 0,
-    medianLongestTaskMs: medians.longestTaskMs ?? null,
+    medianLongestTaskMs: switchSummary(parts).medians.longestTaskMs ?? null,
+    compared: complete.length,
+    missing,
     ranked,
-    unmeasured,
-    largest: known ? (ranked[0]?.[0] ?? null) : null,
-    nextLargest: known ? (ranked.find(([k]) => k !== 'markdownMs')?.[0] ?? null) : null,
+    largest: enough ? (ranked[0]?.[0] ?? null) : null,
+    nextLargest: enough ? (ranked.find(([k]) => k !== 'markdownMs')?.[0] ?? null) : null,
   };
 }

@@ -325,8 +325,9 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
           withLongTask: shownOn.withLongTask, // k of `switches` held a task over 50 ms
           longTask: shownOn.longTask,
           medianLongestTaskMs: shownOn.medianLongestTaskMs, // context only
-          next: shownOn.longTask ? shownOn.nextLargest : null, // null while a part is unmeasured (`unmeasured`)
-          unmeasured: shownOn.unmeasured,
+          next: shownOn.longTask ? shownOn.nextLargest : null, // null while fewer than half the switches have every reading
+          compared: shownOn.compared, // the switches the parts were compared over: those with every reading
+          missing: shownOn.missing, // the parts some switch has no reading of
           ranked: shownOn.ranked,
         },
         memory: { kept, heapOnMiB, heapOffMiB, retainedMiB: round(heapOnMiB - heapOffMiB) },
