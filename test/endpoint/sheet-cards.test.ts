@@ -10,15 +10,17 @@ import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { endableClientRef } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
-import { SheetCardsBodySchema, type SheetCardsBody } from '@shared/sheet/cards';
-import { SheetViewPageSchema } from '@shared/sheet/view';
+import { questionDigest } from '@shared/sheet/bind';
+import { SHEET_WITHDRAWN, SheetCardsBodySchema, type SheetCardsBody } from '@shared/sheet/cards';
+import type { SheetLine, SheetQuestion } from '@shared/sheet/model';
+import { SheetViewPageSchema, type SheetViewPage, type SheetViewWhole } from '@shared/sheet/view';
 import type { SessionRanks } from '../../src/endpoint/authorize';
 import type { RemoteChannel } from '../../src/endpoint/channels';
 import { Interest } from '../../src/endpoint/interest';
 import { SheetCards } from '../../src/endpoint/sheet-cards';
 import type { SessionRecord } from '../../src/endpoint/sources';
 import { Subscriptions, type Plane, type SessionSubscription } from '../../src/endpoint/subscriptions';
-import { asked, rewriteState, seedRecord } from '../support/sheet-records';
+import { asked, revised, rewriteState, seedRecord } from '../support/sheet-records';
 import { BIND_VECTORS } from '../support/sheet-bind-vectors';
 import type { SheetDevice } from '../support/sheet-device';
 import { sheetWorld, stopSheetWorlds, type SheetWorld } from './sheet-world';
@@ -299,7 +301,9 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     expect(JSON.stringify(phone.parts('c'))).not.toContain('x'.repeat(1000));
   });
 
-  it('says an unreadable sheet', async () => {
+  // C8 (M4's fix round): a record that cannot be read names no keeper, so its session's standing cannot be judged: the
+  // part withholds it, as a session whose binding cannot be read, and is worked out again later
+  it('withholds an unreadable sheet: nothing of it is sent', async () => {
     const w = await sheetWorld();
     const { B, bw } = w.org;
     const S = session(0x925);
@@ -308,8 +312,8 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     w.records.set({ lane: 'A', session: S, owners: [B] });
     const phone = await w.open(bw, B, CARDS);
     await phone.cards('c', { lane: 'A', id: S });
-    await until(() => phone.part('c').whole !== null, 'the part');
-    expect(phone.part('c')).toMatchObject({ unreadable: true, whole: { exists: false } });
+    await sleep(500);
+    expect(phone.part('c')).toMatchObject({ unreadable: false, whole: null, wholes: 0 });
   });
 
   it('transmits nothing of a failed read once the binding moved while its state waited, ending `behind` as a read that succeeded does', async () => {
@@ -360,6 +364,33 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     await until(() => phone.part('d').whole !== null, 'the new engine session’s part');
     expect(phone.part('d').whole).toMatchObject({ session: NOW });
     expect(ids(phone, 'd')).toEqual(['q1', 'q2', 'q3']);
+  });
+});
+
+// The branch review: page 0 of a record that fell back lists the questions it withdrew (`withdrawn`), a field an older
+// phone's strict page schema refuses with the whole page. It goes only to a phone that listed `rl2.sheet-withdrawn`.
+describe('the questions a fallback withdrew, on a phone’s page', () => {
+  // the page as a phone before the field reads it: strict, with no `withdrawn`
+  const OLDER_PAGE = SheetViewPageSchema.omit({ withdrawn: true });
+  it('go to a phone that listed rl2.sheet-withdrawn, and an older phone reads every page of the same record', async () => {
+    // one phone a world, each opened on the same record: an older one, then one that lists the name
+    const read: { pages: SheetViewPage[]; whole: SheetViewWhole | null }[] = [];
+    for (const capabilities of [CARDS, [...CARDS, SHEET_WITHDRAWN]]) {
+      const w = await sheetWorld();
+      const { B, bw } = w.org;
+      const S = session(0x9a1);
+      seedRecord(w.home, 'fallback-asked', 'after', S);
+      await TERMINAL_STOPPED.place(w, S, { owners: [B] });
+      const phone = await w.open(bw, B, capabilities);
+      expect((await phone.cards('c', TERMINAL_STOPPED.sub(S))).t).toBe('subbed');
+      await until(() => phone.part('c').whole !== null, 'the sheet part');
+      read.push({ pages: phone.parts('c').flatMap((body) => (body.sheet.state === 'page' ? [body.sheet.page] : [])), whole: phone.part('c').whole });
+      await stopSheetWorlds();
+    }
+    const [older, newer] = read;
+    expect(older!.pages.length).toBeGreaterThan(0);
+    for (const page of older!.pages) expect(OLDER_PAGE.safeParse(page).success, JSON.stringify(page)).toBe(true);
+    expect(newer!.whole?.withdrawn).toEqual([{ id: 'q1', revision: 1, at: '2026-11-23T10:00:00.000Z', header: 'Auth method' }]);
   });
 });
 
@@ -433,24 +464,33 @@ function standIn(options: { pages?: number; credit?: number; filler?: number; su
     onClose: () => () => {},
   } as unknown as RemoteChannel;
   const S = session(0x941);
-  const state = { head: 1, cut: 'c1', pages: options.pages ?? 1, owns: true, reads: 0, stale: new Set<number>() };
+  // C8 (M4's fix round 2): `fails`, the machine's `sheet.cards` failing; `diskAhead`, the record moved on the disk past
+  // the service's read of it, until a verification reads it again
+  const state = { head: 1, cut: 'c1', pages: options.pages ?? 1, owns: true, reads: 0, stale: new Set<number>(), fails: false, diskAhead: false, verified: 0 };
   const filler = options.filler === undefined ? {} : { filler: 'f'.repeat(options.filler) };
   const page = (cut: string, n: number) => ({ v: 1, session: S, exists: true, seq: 1, cut: cut.padEnd(32, '0'), page: n, pages: state.pages, items: [], door: { known: false }, ...filler });
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
   const record: SessionRecord = { lane: 'A', session: S, owners: ['m-1'] };
   const parts = new SheetCards({
     dispatch: async (_owner, name, input) => {
-      if (name === 'sheet.session') return ok({ placement: null });
+      // C8 (M4's fix round): a cut is verified against the record as the disk holds it, here as it was read
+      if (name === 'sheet.session') {
+        if ((input as { verify?: boolean } | null)?.verify !== true) return ok({ placement: null });
+        state.verified += 1;
+        state.diskAhead = false;
+        return ok({ placement: null, verified: { keeper: S, keeperGen: 0 } });
+      }
       state.reads += 1;
+      if (state.fails) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'the record could not be read' } };
       const n = (input as { page?: number } | null)?.page ?? 0;
-      return ok({ page: page(state.cut, n), unreadable: false, fresh: !state.stale.has(n) });
+      return ok({ page: page(state.cut, n), unreadable: false, fresh: !state.stale.has(n), keeper: S, keeperGen: 0 }); // C8: the pair it was read under
     },
     ranks: async (): Promise<SessionRanks> => {
       const head = state.head;
       const current = () => state.head === head;
       return { current, holds: () => current(), owns: () => current() && state.owns, ownsMachine: () => false, holdsRight: () => false };
     },
-    bindings: { ready: () => true, of: () => null },
+    bindings: { ready: () => true, of: () => null, stale: () => state.diskAhead },
     records: { record: (target) => (target.lane === 'A' && target.session === S ? record : null) },
     sheetCardsListed: () => true,
     log: () => {},
@@ -488,6 +528,35 @@ function standIn(options: { pages?: number; credit?: number; filler?: number; su
 }
 
 describe('the sheet part on a stand-in subscription', () => {
+  // C8 (M4's fix round 2): a failed read's `unavailable` carries no content and no provenance: taken on the step's
+  // admission alone, it leaves the subscription open for the read that succeeds later
+  it('keeps the subscription through a failed first read, and sends the cut once a read succeeds', async () => {
+    const s = standIn();
+    s.state.fails = true;
+    await until(() => s.sheets().some((body) => body.sheet.state === 'unavailable'), 'the failed read said');
+    s.state.fails = false;
+    s.changed();
+    await until(() => s.cuts().length === 1, 'the cut');
+    expect(s.sent.filter((m) => m.t === 'ended')).toEqual([]);
+  });
+
+  // C8 (M4's fix round 2): a cut queued for credit is taken only while the record has not moved on the disk since it was
+  // read; else the stream is held, the record read again, and the cut read then goes in its place
+  it('holds a cut queued for credit whose record moved on the disk at its take, and sends the cut read again in its place', async () => {
+    const s = standIn({ credit: 1 }); // the plane's own set takes the credit: the part's cut waits
+    await until(() => s.state.reads > 0, 'the cut read');
+    await sleep(50);
+    expect(s.cuts()).toEqual([]);
+    s.state.cut = 'c2';
+    s.state.diskAhead = true; // what the watch has not yet read
+    s.sub().credit(1 << 22);
+    await until(() => s.cuts().length > 0, 'a cut');
+    await sleep(50);
+    expect(s.cuts()).toEqual(['c2']);
+    expect(s.state.verified).toBeGreaterThan(0);
+    expect(s.sent.filter((m) => m.t === 'ended')).toEqual([]);
+  });
+
   // the branch review: a page the machine drew from a model it did not verify by that read (`sheet.cards`' `fresh`)
   it('says a cut is fresh only where every page of it was read fresh, and sends the same cut again once it is', async () => {
     const s = standIn({ pages: 2 });
@@ -597,7 +666,7 @@ describe('today’s cards beside the sheet part (B16)', () => {
   const RUN = session(0x9b1);
   const TERMINAL = session(0x9b2);
   /** A sheet with an open question (the binding's least vector), one page, as the machine's `sheet.cards` answers it. */
-  const sheetCut = (id: string) => ({ page: { v: 1, session: id, exists: true, seq: 1, cut: 'b16'.padEnd(32, '0'), page: 0, pages: 1, items: [{ part: 'open', question: BIND_VECTORS[0]!.question }], door: { known: false } }, unreadable: false });
+  const sheetCut = (id: string) => ({ page: { v: 1, session: id, exists: true, seq: 1, cut: 'b16'.padEnd(32, '0'), page: 0, pages: 1, items: [{ part: 'open', question: BIND_VECTORS[0]!.question }], door: { known: false } }, unreadable: false, keeper: id, keeperGen: 0 });
   const isPart = (body: Record<string, unknown>) => 'sheet' in body;
   const cardSets = (r: Remote, sub: string) => snapshots(r, sub).filter((body) => !isPart(body));
   /** Card sets and events as compared: their clocks and digests aside. */
@@ -618,7 +687,10 @@ describe('today’s cards beside the sheet part (B16)', () => {
       f.spine.set('app-r', RUN, { appId: 'app-r' });
       f.records.set({ lane: 'B', session: RUN, owners: [org.C] }, 'app-r');
       f.host.attach(true);
-      f.spine.handle('sheet.session', (input) => ({ placement: index.get((input as { session?: string }).session ?? '') ?? null }));
+      f.spine.handle('sheet.session', (input) => {
+        const { session, verify } = input as { session?: string; verify?: boolean };
+        return { placement: index.get(session ?? '') ?? null, ...(verify === true ? { verified: { keeper: session, keeperGen: 0 } } : {}) }; // C8 (M4's fix round)
+      });
       f.spine.handle('sheet.cards', (input) => sheetCut((input as { session: string }).session));
       f.host.request('app-r', 'question', 'rq-q');
       f.host.request('app-r', 'permission', 'rq-p');
@@ -674,5 +746,43 @@ describe('today’s cards beside the sheet part (B16)', () => {
       await stopAll(started);
     }
     expect(seen[0]).toEqual(seen[1]);
+  });
+});
+
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4, N21): a
+// terminal session Y that keeps a record stored under X's directory (a moved conversation). The phone holds Y's cards.
+describe('the sheet part of a session that keeps a record stored under another (the question sheet’s C8, M4)', () => {
+  /** The open question `id` of the part as the page holds it. */
+  const shown = (device: SheetDevice, sub: string, id: string): SheetQuestion | null => {
+    const item = device.part(sub).whole?.items.find((one) => one.part === 'open' && one.question.id === id);
+    return item?.part === 'open' ? item.question : null;
+  };
+
+  it('is worked by an announcement that names the storage session, and a put bound to the question as shown lands in that record', async () => {
+    const w = await sheetWorld();
+    const { B, bw } = w.org;
+    const [X, Y] = [session(0x9c1), session(0x9c2)];
+    seed(w, X);
+    rewriteState(w.home, X, (state) => ({ ...state, keeper: Y, keeperGen: 1 }));
+    w.records.set({ lane: 'A', session: Y, owners: [B] });
+    await until(() => w.service.resolve(Y)?.storage === X, 'the record kept by Y');
+    const phone = await w.open(bw, B, CARDS);
+    expect((await phone.cards('c', { lane: 'A', id: Y })).t).toBe('subbed');
+    await until(() => phone.part('c').whole !== null, 'the sheet part');
+    expect(ids(phone, 'c')).toEqual(['q1', 'q2']);
+    // X's record changes: the service announces X (its summary naming the keeper), and Y's part is sent again
+    rewriteState(w.home, X, revised('q1', 'Still the first one?'));
+    await until(() => shown(phone, 'c', 'q1')?.question === 'Still the first one?', 'the revised question, on Y’s part');
+    expect(phone.ended('c')).toBeNull();
+
+    // the answer, addressed to Y and bound to the question the part shows
+    const question = shown(phone, 'c', 'q1')!;
+    const key = 'desk-000009c1';
+    const lines: SheetLine[] = [{ v: 1, key, kind: 'answer', id: 'q1', revision: question.revision, picks: [question.options[0]!.label], by: 'cli' }];
+    const put = await phone.put(Y, lines, [{ key, id: 'q1', revision: question.revision, digest: await questionDigest(question) }]);
+    expect(put.ack).toEqual({ state: 'accepted' });
+    expect(put.outcome).toMatchObject({ state: 'done', result: { ok: true, results: [{ key, state: 'queued' }] } });
+    expect(w.inbox(X).map((line) => [line.key, line.by])).toEqual([[key, 'desk']]);
+    expect(w.inbox(Y)).toEqual([]);
   });
 });

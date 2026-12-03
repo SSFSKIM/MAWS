@@ -98,7 +98,9 @@ type Out = { message: EndpointMessage; cost: number; bytes: number; group?: numb
 
 /** One subscription of one channel. */
 /** Who holds a subscription's stream (`Subscription.hold`). */
-export type Holder = 'access' | 'sheet';
+// The question sheet's C8 (M4's fix round 2): `verify`, a sheet message's condition that found the record moved on the
+// disk at the take, holding the stream while the record is read again
+export type Holder = 'access' | 'sheet' | 'verify';
 
 export class Subscription implements StreamSource {
   readonly id: string;
@@ -269,7 +271,10 @@ export class Subscription implements StreamSource {
     if (this.ended || this.#holds.size > 0 || this.#out.length === 0) return null;
     const head = this.#out[0];
     if (head.cost > 0 && this.#credit <= 0) return null;
-    if (head.stands?.() === false) {
+    const stands = head.stands?.();
+    // C8 (M4's fix round 2): a condition may hold the stream while what it needs is worked out: nothing goes, nothing ends
+    if (this.#holds.size > 0) return null;
+    if (stands === false) {
       this.end('behind');
       return null;
     }

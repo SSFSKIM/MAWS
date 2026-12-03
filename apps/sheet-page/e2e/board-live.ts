@@ -16,7 +16,7 @@ import { BASE_KEYS, onPath, quote, refuseOnceHalted, ROOT, TEMP_ROOTS, type Scra
 
 // What both of the board's live runs do alike (the clone and the installs, the run's own `sminos` and its reads, the
 // spend's watch, the engine daemon's directory) is test/support/board-live-run.ts's; this rig takes it from here.
-export { allRows, boardSminos, chatSince, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, logFileEvents, membersOf, openTasks, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, taskOf, type StoreTask } from '../../../test/support/board-live-run';
+export { allRows, boardSminos, chatSince, daemonVerdict, doorEnvVerdict, ENGINE_DAEMON_DIR, engineDaemonEntries, engineDaemonProcess, gitEnv, hookMember, logControl, logFileEvents, membersOf, nothingStarted, openTasks, readerSetOk, rowsOf, sessionsOf, SetupFault, sminosJson, SpendGuard, spendNow, stoppedMemberProblem, taskOf, type StoreTask } from '../../../test/support/board-live-run';
 
 export const BOARD_BARRIER = join(ROOT, 'test/support/sminos-board-barrier.sh');
 /** The mode every session of the run runs in: one that asks for nothing, so the door may wake it (sminos_wake's ASKING). */

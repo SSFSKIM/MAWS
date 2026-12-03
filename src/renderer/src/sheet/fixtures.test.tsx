@@ -25,11 +25,12 @@ describe('every fixture directory of the pin', () => {
     expect(attributes('[data-sheet-hidden]', 'data-sheet-hidden')).toEqual(model.hidden.map((hidden) => hidden.id));
   });
 
-  // The befores are one machine's records and the afters another's: one machine holds one record per session.
+  // The befores are one machine's records and the afters another's: one machine holds one record per session. C8: a
+  // record that fell back is listed for its life, whatever it holds.
   it.each(['before', 'after'] as const)('lists every record with something on its sheet in the overview (%s)', (side) => {
     const models = PIN_CASES.flatMap((entry) => (entry[side] === null ? [] : [entry[side]]));
     const summaries = models.map((model, i) => summaryOf(model, { appSessionId: null, title: model.session, live: i % 2 === 0 }));
-    const listed = summaries.filter((summary) => summary.open + summary.queued + summary.pending + summary.hidden > 0);
+    const listed = summaries.filter((summary, i) => summary.open + summary.queued + summary.pending + summary.hidden > 0 || models[i]!.pending.length > 0 || models[i]!.fallback !== undefined);
     render(<SheetOverview sessions={summaries} onOpen={() => {}} />);
     expect(attributes('[data-sheet-session]', 'data-sheet-session').sort()).toEqual(listed.map((summary) => summary.session).sort());
   });

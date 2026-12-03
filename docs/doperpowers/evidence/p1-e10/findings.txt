@@ -3,7 +3,7 @@ E10 M0 — supervisor probes: findings
 
 Execution document: docs/doperpowers/plans/2026-10-06-e10-supervisor.md (M0; §Design 1 is what these test).
 Parent: docs/doperpowers/plans/2026-10-05-p1-extension.md §3 I, §9 E10. Run 2026-10-06 (10:48-10:58 local; Q3 re-run at 11:09 for the kernel-name check) on this Mac
-(macOS 26 / Darwin 25.6.0, arm64), in the worktree agent-a452e5ed4f062b383.
+(macOS 26 / Darwin xx.x.x, arm64), in the worktree agent-a452e5ed4f062b383.
 
 Runtimes: plain Node v22.23.2 (PATH); Electron 44.4.5 as Node v24.21.0 (W/node_modules/electron, ELECTRON_RUN_AS_NODE=1);
 the packaged app /Users/new/Developer/GitHub/MAWS/dist/mac-arm64/MAWS.app (built 2026-10-04, read-only; reached through a

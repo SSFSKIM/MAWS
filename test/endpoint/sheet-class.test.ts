@@ -4,7 +4,8 @@
 // session its member owns, for a terminal session and for a MAWS-run session; anything short of ownership is `class`,
 // by the same reads. The machine is the real sheet service behind the stand-in door and the services' real ledger
 // (test/endpoint/sheet-world.ts); the phone's put crosses the machine side's binding check (`admitPut`, M1).
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { questionDigest } from '@shared/sheet/bind';
@@ -407,6 +408,32 @@ describe.each(KINDS)('ownership lost at each hand-over of a $kind session’s sh
       expect(await queried).toEqual({ state: 'refused', reason: 'class' });
     });
   }
+});
+
+// The question sheet's C8 (the branch review): a put's outcome names another session only where the phone's own floor,
+// ownership, admits that session's sheet; a shared grant on it is not enough
+describe('a session a phone’s put outcome names (C8)', () => {
+  it('leaves out of `done` and of its query a session the phone views by a share but does not own', async () => {
+    const [X, Y] = [session(0x8c1), session(0x8c2)];
+    const dir = mkdtempSync(join(tmpdir(), 'sheet-door-results-'));
+    try {
+      const results = join(dir, 'results.json');
+      // the door's result names the session that keeps the record, as a loose field beside the key's state
+      writeFileSync(results, `${JSON.stringify({ session: X, results: [{ key: 'desk-000008c1', state: 'queued', keeper: Y }] })}\n`);
+      const w = await sheetWorld({ doorResults: results });
+      const { A, B, bw } = w.org;
+      seed(w, X);
+      w.records.set({ lane: 'A', session: X, owners: [B] });
+      w.records.set({ lane: 'A', session: Y, owners: [A], shares: [{ member: B, grade: 'view' }] });
+      const phone = await w.open(bw, B);
+      const lines = [answer('desk-000008c1')];
+      const put = await phone.put(X, lines, await bound(w, X, lines));
+      expect(put.outcome).toEqual({ state: 'done', result: { ok: true, results: [{ key: 'desk-000008c1', state: 'queued' }] } });
+      expect(await phone.query(put.action)).toEqual({ state: 'done', outcome: put.outcome });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('the phone’s query of a sheet put (V5)', () => {

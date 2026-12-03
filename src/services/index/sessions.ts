@@ -941,6 +941,13 @@ export class SessionStore {
     return entry === null ? null : continuationOf(entry);
   }
 
+  // The question sheet's C8 (N2): an edge `from` → another the index holds, joined or set apart, the joined one first;
+  // null where it holds none. A session with one went on in another at some point, whatever it wrote since.
+  anyContinuationFrom(from: SessionId): Continuation | null {
+    const entry = this.db.get<EntryRow>("SELECT * FROM session_continuations WHERE engine_session_id = ? ORDER BY CASE state WHEN 'joined' THEN 0 ELSE 1 END LIMIT 1", from);
+    return entry === null ? null : continuationOf(entry);
+  }
+
   // `from`'s joined edge (a tombstone included): `from` is superseded while it has one.
   continuationFrom(from: SessionId): Continuation | null {
     const entry = this.joinedFrom(from);

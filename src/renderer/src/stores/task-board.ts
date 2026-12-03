@@ -28,18 +28,24 @@
 // a read of the new generation has landed. That rule and the reader that queues the reads are the local page's store's
 // too, stated once in @shared/task-board/reads (B6's §26).
 //
+// The list's view, each tab's filters and sort (the Task Board's B6, W16, W17), is the window's too, kept across launches
+// under the layout key `taskBoard.view`: read once, when the page first opens, an absent or unreadable value read as the
+// default view, and written whole at each change; a change made before the read answered wins over what it reads.
+//
 // Its client is a parameter, as `stores/sheet.ts`'s is: the store imports no IPC client of its own.
 import { create } from 'zustand';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, TaskRead } from '@shared/task-board/model';
-import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
+import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, takesReopenOf as takesReopenOfReads, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
+import { DEFAULT_BOARD_VIEW, readBoardView, type BoardView } from '@shared/task-board/view';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../task-board';
 
 export type { ReadMark, ReadTrouble } from '@shared/task-board/reads';
 
 export const BOARD_SHOWN_MS = 4_000; // B2's P8: a window showing the board reads it this often while visible
+export const BOARD_VIEW_KEY = 'taskBoard.view'; // the layout key the window keeps its view under (B6's W17)
 
 export interface TaskBoardState {
   state: BoardState | null; // the board's state as last heard (`taskBoard.state` or `taskBoard.changed`); null before either
@@ -52,11 +58,12 @@ export interface TaskBoardState {
   tasks: Readonly<Record<string, TaskRead>>; // one task's reads, by the id asked
   taskTrouble: Readonly<Record<string, ReadTrouble>>; // a task's last read not had, until one is
   memory: BoardMemory; // the board's memory for the window's life (B2's §13), never stored
+  view: BoardView; // the list's view, kept under BOARD_VIEW_KEY (B6's W17)
   marks: { board: ReadMark | null; closed: ReadMark | null; tasks: Readonly<Record<string, ReadMark>> };
 }
 
 const NO_MARKS: TaskBoardState['marks'] = { board: null, closed: null, tasks: {} };
-const empty = (): TaskBoardState => ({ state: null, stateTrouble: null, live: null, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, marks: NO_MARKS });
+const empty = (): TaskBoardState => ({ state: null, stateTrouble: null, live: null, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, view: DEFAULT_BOARD_VIEW, marks: NO_MARKS });
 
 export const useTaskBoard = create<TaskBoardState>(() => empty());
 
@@ -65,6 +72,9 @@ export const cardOf: (state: TaskBoardState, id: string) => ReturnType<typeof ca
 
 /** What B2's `TaskBoard` is handed for a card, over the window's store: @shared/task-board/reads' `chosenOf`. */
 export const chosenOf: (state: TaskBoardState, id: string) => ReturnType<typeof chosenOfReads> = chosenOfReads;
+
+/** B6's W19: the door takes a reopen, as a snapshot read of the link's present generation said (@shared/task-board/reads). */
+export const takesReopenOf: (state: TaskBoardState) => boolean = takesReopenOfReads;
 
 /** Q7: MAWS on this machine starts a MAWS-run session an act asked to wake, as the board's state last said; false while off or unknown. */
 export const wakesMawsOf = (state: Pick<TaskBoardState, 'state'>): boolean => state.state?.on === true && state.state.wakesMaws;
@@ -81,6 +91,7 @@ interface Controller {
   show(place: { task: string | null } | null): void;
   showClosed(shown: boolean): void;
   acted(task: string): void;
+  setView(view: BoardView): void;
 }
 
 let controller: Controller | null = null;
@@ -95,6 +106,10 @@ export const taskBoard = {
   acted: (task: string): void => controller?.acted(task),
   /** Q5: the read the task's card draws from is current. */
   current: (task: string): boolean => cardOf(useTaskBoard.getState(), task)?.current ?? false,
+  /** B6's W19: a snapshot read of the link's present generation says the door takes a reopen. */
+  takesReopen: (): boolean => takesReopenOf(useTaskBoard.getState()),
+  /** The person changed the list's view: the window's at once, and kept (B6's W17). */
+  setView: (view: BoardView): void => (controller === null ? useTaskBoard.setState({ view }) : controller.setView(view)),
   /** Applies an update to the board's memory as it stands now (B2's `onMemory`). */
   remember: (update: (memory: BoardMemory) => BoardMemory): void => {
     const { memory } = useTaskBoard.getState();
@@ -300,12 +315,28 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     () => {},
   );
 
+  // The view kept: read once, at the page's first opening; a change the person made before the read answered stands
+  let viewAsked = false;
+  let viewChosen = false;
+  function readView(): void {
+    if (viewAsked) return;
+    viewAsked = true;
+    void client.invoke('layout.get', { key: BOARD_VIEW_KEY }).then(
+      (result) => {
+        if (!result.ok) console.error(`[task-board] layout.get ${BOARD_VIEW_KEY} failed; the board at its default view`, result.error);
+        else if (alive && !viewChosen) set({ view: readBoardView(result.value.value) });
+      },
+      (error: unknown) => console.error(`[task-board] layout.get ${BOARD_VIEW_KEY} failed; the board at its default view`, error),
+    );
+  }
+
   controller = {
     show(next) {
       const before = place;
       place = next;
       tick();
       if (next === null) return;
+      readView();
       if (before === null) readBoard();
       if (before === null || before.task !== next.task) readPlaced();
     },
@@ -315,6 +346,12 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
       if (shown && !before) readClosed();
     },
     acted: (task) => readTask({ task, by: 'act' }),
+    setView(view) {
+      viewChosen = true;
+      set({ view });
+      const failed = (error: unknown) => console.error(`[task-board] layout.set ${BOARD_VIEW_KEY} failed; the view stands for this window`, error);
+      void client.invoke('layout.set', { key: BOARD_VIEW_KEY, value: { version: 1, ...view } }).then((result) => void (!result.ok && failed(result.error)), failed);
+    },
   };
   const mine = controller;
 

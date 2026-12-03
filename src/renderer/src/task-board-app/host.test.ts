@@ -2,7 +2,7 @@
 // line a call as `lineText` writes it, no new line for a task that is not current, the same bytes again for a line the
 // door gave no verdict, and the wake's word read from the store each time.
 import { describe, expect, it } from 'vitest';
-import { doneLine, lineText } from '@shared/task-board/lines';
+import { doneLine, lineText, reopenLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { answered, EMPTY_BOARD_MEMORY, press, taskMemory, wakeChoice } from '../task-board';
@@ -15,9 +15,9 @@ const line = (key = PRESSED) => doneLine({ key, task: 't1', revision: 2, text: '
 const wakeOf = (pressed: BoardActLine) => ('wake' in pressed ? pressed.wake : undefined);
 const applied = (key = PRESSED): BoardActResult => ({ ok: true, verdicts: [{ v: 1, key, act: 'done', verdict: 'applied', task: 't1', revision: 2, state: 'done', outcome: 't1.1', told: 'next-start' }] });
 
-function setup(current = true, wakesMaws = false) {
+function setup(current = true, wakesMaws = false, takesReopen = true) {
   const fake = fakeClient();
-  const store = { current: () => current, wakesMaws: () => wakesMaws };
+  const store = { current: () => current, wakesMaws: () => wakesMaws, takesReopen: () => takesReopen };
   return { fake, store, host: appTaskBoardHost(fake.client, store) };
 }
 
@@ -123,17 +123,59 @@ describe('appTaskBoardHost', () => {
     expect(fake.invoked('taskBoard.act')).toHaveLength(1);
   });
 
+  // The Task Board's B6 (§28, W19): a reopen is gated by the door's version read on the present link, never by Q5
+  describe('a reopen', () => {
+    const REOPEN = reopenLine({ key: PRESSED, task: 't8', revision: 2, text: 'wrong month' });
+    const reopened = (key = PRESSED): BoardActResult => ({ ok: true, verdicts: [], reopened: [{ v: 1, key, act: 'reopen', verdict: 'applied', task: 't8', revision: 3, state: 'open' }] });
+
+    it('says whether the door takes one from the store, each time it is asked', () => {
+      const { store, host } = setup(true, false, false);
+      expect(host.takesReopen).toBe(false);
+      store.takesReopen = () => true;
+      expect(host.takesReopen).toBe(true);
+    });
+
+    it('makes no call for a new one while the door is not known to take it, and makes one for a task that is not current', async () => {
+      const { fake, store, host } = setup(false, false, false);
+      expect(await host.act(REOPEN)).toEqual({ ok: false, why: 'failed', message: expect.any(String) });
+      expect(fake.invoked('taskBoard.act')).toEqual([]);
+      store.takesReopen = () => true;
+      const going = host.act(REOPEN);
+      expect(fake.invoked('taskBoard.act')).toEqual([{ lines: [lineText(REOPEN)] }]);
+      await fake.reply('taskBoard.act', reopened());
+      expect(await going).toEqual(reopened());
+    });
+
+    it('holds one the door gave no verdict while the door is not known to take it, sends it again as the same bytes once it is, and lets it go at its verdict in `reopened` (X2; P11)', async () => {
+      const { fake, store, host } = setup(false, false, true);
+      const first = host.act(REOPEN);
+      await fake.fail('taskBoard.act', 'taskBoard.act did not answer within its budget', 'timeout');
+      await first;
+      store.takesReopen = () => false; // a reconnect to an older door: its snapshot says it takes none
+      expect(await host.act({ ...REOPEN, text: 'something else' }), 'not sent: answered as a line that did not go').toEqual({ ok: false, why: 'failed', message: expect.any(String) });
+      expect(fake.invoked('taskBoard.act'), 'no call to a door known not to take it').toHaveLength(1);
+      store.takesReopen = () => true;
+      const second = host.act({ ...REOPEN, text: 'something else' });
+      await fake.reply('taskBoard.act', reopened());
+      expect(await second).toEqual(reopened());
+      expect((fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines)).toEqual([[lineText(REOPEN)], [lineText(REOPEN)]]);
+      store.takesReopen = () => false;
+      expect(await host.act(REOPEN), 'answered: a new line again, which the door is not known to take').toMatchObject({ ok: false, why: 'failed' });
+      expect(fake.invoked('taskBoard.act')).toHaveLength(2);
+    });
+  });
+
   it('answers a call that rejects as failed', async () => {
     const fake = fakeClient();
     const client = { ...fake.client, invoke: () => Promise.reject(new Error('the bridge is gone')) };
-    const host = appTaskBoardHost(client, { current: () => true, wakesMaws: () => false });
+    const host = appTaskBoardHost(client, { current: () => true, wakesMaws: () => false, takesReopen: () => false });
     expect(await host.act(line())).toEqual({ ok: false, why: 'failed', message: 'the bridge is gone' });
   });
 
   it('reads whether MAWS wakes a MAWS-run session from the store each time it is asked', () => {
     let wakes = false;
     const fake = fakeClient();
-    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => wakes });
+    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => wakes, takesReopen: () => false });
     expect(host.wakesMawsSessions).toBe(false);
     wakes = true;
     expect(host.wakesMawsSessions).toBe(true);
@@ -148,7 +190,7 @@ describe('appTaskBoardHost', () => {
 
   it('opens an http or https link in the system’s browser, and no other', () => {
     const fake = fakeClient({ 'layout.openExternal': undefined });
-    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false });
+    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false });
     for (const url of ['https://console.example.com/login', 'http://localhost:3000/', 'mailto:someone@example.com', 'javascript:alert(1)', 'file:///etc/hosts', 'not a url']) host.openLink(url);
     expect(fake.invoked('layout.openExternal')).toEqual([{ url: 'https://console.example.com/login' }, { url: 'http://localhost:3000/' }]);
   });

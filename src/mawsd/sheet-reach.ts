@@ -19,8 +19,13 @@
 // write names: a start relays its projects one by one, so the count is logged once it has held for
 // SHEET_REACH_COUNT_SETTLE_MS (and only if it differs from the last logged since the write began), and never after the
 // outcome has left `written`.
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N27, §T1): the
+// endpoint judges a sheet on its record's keeper, so this registration says the surface reads keepers: its marker
+// `<name>.keepers`, holding this pid, is written (the page registration's way) before each write of the file where it
+// does not hold this pid already, and removed after the file's removal while it still holds this pid.
 import { removeConfined, writeConfined, type ConfinedDirs } from './sheet-page/confined-file';
-import { registrationName } from './sheet-page/registration';
+import { registrationName, removeMarker, writeMarker } from './sheet-page/registration';
 import type { SheetReach, SheetReachSink } from '../endpoint/index';
 import type { SpineState } from './spine-seam';
 
@@ -103,6 +108,7 @@ export function sheetReachSink(deps: { home(): Promise<string | null>; name: str
     }
     try {
       const removed = removeConfined(home, DIRS, file, pid, { maxBytes: REMOTE_REGISTRATION_MAX });
+      removeMarker(home, name, pid); // C8: after the registration
       maybeOnDisk = false;
       say(removed === 'removed' ? `removed (${name})` : `left as it stands: gone, or not this process's (${name})`);
     } catch (error) {
@@ -114,7 +120,9 @@ export function sheetReachSink(deps: { home(): Promise<string | null>; name: str
     const registration: RemoteRegistration = { v: 2, name, pid, url: value.url, reach: 'remote', heartbeatAt: new Date(deps.now()).toISOString(), projects: [...value.projects] };
     let outcome: string;
     try {
-      outcome = writeConfined(at, DIRS, file, `${JSON.stringify(registration)}\n`);
+      // C8: the marker first, so no reader finds the registration without it
+      const marked = writeMarker(at, name, pid);
+      outcome = marked === 'written' ? writeConfined(at, DIRS, file, `${JSON.stringify(registration)}\n`) : marked;
     } catch (error) {
       outcome = `could not be written (${codeOf(error) ?? messageOf(error)})`;
     }

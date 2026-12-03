@@ -1,18 +1,22 @@
-// The board's list (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The look", K2 to K6, K15 to K17):
-// its head (the Open tab with the count of open tasks, the Closed tab, and a chosen tag as a chip that removes the
-// filter), the notes of an act that came second, then the open tasks under their class in the board's order, or the
-// closed ones newest first. A row is two lines: the id, the title and "Updated"; then the project's name, the asker,
-// the subagent that asked, the asker's state in one word, and the due date at the line's end. A row is an anchor where
-// the surface has addresses; a plain click chooses it through `onRow`, any other click is the browser's.
-import { Tabs } from 'radix-ui';
+// The board's list (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The look", K2 to K6, K15, K16; the
+// Task Board's B6, docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, "The look", K19 to K25): its
+// head (the Open tab with the count of every open task, the Closed tab), the toolbar under it (the search, Project,
+// Priority, Tag and the sort, each the shown tab's), the line that says what a view hides, the notes of an act that came
+// second, then the open tasks under their class, or the closed ones, as the view orders them. A row is two lines: the
+// id, the title, and "Updated" or when the task last changed; then the project's name, the asker, the subagent that
+// asked, the asker's state in one word, and at the line's end when the task was created and its due date, or for a
+// closed one when it was created and closed. The ages follow the board's minute clock (`now`), and when a task last
+// changed is drawn only from a read whose `set` says the reader keeps it (W18). A row is an anchor where the surface has
+// addresses; a plain click chooses it through `onRow`, any other click is the browser's.
+import { DropdownMenu, Tabs } from 'radix-ui';
 import type { MouseEvent, ReactNode } from 'react';
 import { boardCounts, TASK_MARK } from '@shared/task-board/counts';
-import type { BoardRead, BoardTask } from '@shared/task-board/model';
-import { boardOrder } from '@shared/task-board/order';
+import { setTakesReopen, type BoardRead, type BoardTask } from '@shared/task-board/model';
+import { BOARD_CLASSES, changedAt, CLOSED_SORTS, closedRows, OPEN_SORTS, openRows, openSortOf, optionsOf, type BoardFilters, type BoardView, type ClosedSort, type OpenSort } from '@shared/task-board/view';
 import { NamedGlyph } from '../ui/glyph';
 import { BOARD_WORDS as W } from './copy';
 import type { BoardMemory } from './memory';
-import { askerName, closedOrder, dayOf, dueOf, projectOf, stateWord, subagentOf } from './words';
+import { ageOf, askerName, dueOf, projectOf, stateWord, subagentOf } from './words';
 
 export type BoardTab = 'open' | 'closed';
 
@@ -23,8 +27,10 @@ export interface TaskListProps {
   closedTrouble?: 'unavailable' | 'failed' | null; // the last read of the closed tasks was not had; the closed tasks as they were stay
   tab: BoardTab;
   onTab(tab: BoardTab): void;
-  tag: string | null; // the tag the list is filtered to
-  onTag(tag: string | null): void;
+  view: BoardView; // each tab's filters and sort: the surface's to keep (W16)
+  onView(view: BoardView): void;
+  search: string; // the search typed over the view, which no surface keeps
+  onSearch(search: string): void;
   chosen: string | null;
   onRow(task: BoardTask): void; // a row chosen by the person
   hrefOf?: (task: string) => string;
@@ -38,6 +44,15 @@ const TAB = 'flex h-7 items-center gap-1.5 rounded-sm px-2 text-ui text-fg-muted
 const PANEL = 'flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 outline-accent focus-visible:outline-2';
 const HEADING = 'm-0 flex h-[22px] items-center gap-1.5 px-2 text-ui-sm font-semibold tracking-[0.08em] text-fg-muted uppercase';
 const CLOSE = 'inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
+const CONTROL = 'flex h-6 min-w-0 shrink items-center truncate rounded-sm px-1.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 data-[chosen]:text-fg data-[state=open]:bg-bg-active';
+const MENU = 'z-50 max-h-[60vh] min-w-40 overflow-y-auto rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
+const ITEM = 'flex h-7 cursor-default items-center gap-2 rounded-sm px-2 outline-none select-none data-highlighted:bg-bg-hover';
+const QUIET = 'rounded-sm text-ui-sm text-fg-muted underline-offset-2 outline-accent hover:text-fg hover:underline focus-visible:outline-2';
+
+/** A tab's filters changed, the other tab's view as it was. */
+export const withFilters = (view: BoardView, tab: BoardTab, change: Partial<BoardFilters>): BoardView =>
+  tab === 'open' ? { ...view, open: { ...view.open, filters: { ...view.open.filters, ...change } } } : { ...view, closed: { ...view.closed, filters: { ...view.closed.filters, ...change } } };
+const NO_FILTER: BoardFilters = { project: null, class: null, tag: null };
 
 // A plain click is the surface's to follow; a modified or middle click is the browser's, as on any link
 const plainClick = (event: MouseEvent) => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
@@ -50,13 +65,26 @@ export function CloseIcon() {
   );
 }
 
-function Row({ task, chosen, onRow, hrefOf, children }: { task: BoardTask; chosen: boolean; onRow: TaskListProps['onRow']; hrefOf?: (task: string) => string; children: ReactNode }) {
+// A row: its first line ends "Updated" with the age of the last change where the task reads Updated (K11, K22), and for
+// an open task that changed after it was created "updated" and that age; a closed row says when it closed instead
+function Row(props: { task: BoardTask; set: number | undefined; now: number; chosen: boolean; onRow: TaskListProps['onRow']; hrefOf?: (task: string) => string; children: ReactNode }) {
+  const { task, set, now, chosen, onRow, hrefOf, children } = props;
+  const changed = changedAt(task, set);
   const inner = (
     <>
       <span className="flex min-w-0 items-baseline gap-1.5">
         <span className="w-6 flex-none text-ui-sm text-fg-faint tabular-nums">{task.id}</span>
         <span className={`min-w-0 truncate ${task.state === 'open' ? 'font-medium' : 'text-fg-muted'}`}>{task.title}</span>
-        {task.updated && <span className="transcript-badge ml-auto flex-none">{W.updated}</span>}
+        {task.updated ? (
+          <span className="transcript-badge ml-auto flex-none">{changed === null ? W.updated : W.updatedBadge(ageOf(changed, now))}</span>
+        ) : (
+          task.state === 'open' &&
+          changed !== null && (
+            <span data-task-changed="" className="ml-auto flex-none text-ui-sm whitespace-nowrap text-fg-muted tabular-nums">
+              {W.updatedAge(ageOf(changed, now))}
+            </span>
+          )
+        )}
       </span>
       {children}
     </>
@@ -91,11 +119,17 @@ function OpenSecond({ task, now }: { task: BoardTask; now: number }) {
       <span className="min-w-0 truncate" data-task-who="">
         {joined([projectOf(task), askerName(task), from === null ? null : W.from(from), W.states[stateWord(task.target)]])}
       </span>
-      {due !== null && (
-        <span data-task-due="" data-over={due.over ? '' : undefined} className={`ml-auto flex-none whitespace-nowrap tabular-nums ${due.over ? 'text-warning' : ''}`}>
-          {due.text}
-        </span>
-      )}
+      <span className="ml-auto flex-none whitespace-nowrap tabular-nums">
+        <span data-task-age="">{W.createdAge(ageOf(task.createdAt, now))}</span>
+        {due !== null && (
+          <>
+            <span aria-hidden="true"> · </span>
+            <span data-task-due="" data-over={due.over ? '' : undefined} className={due.over ? 'text-warning' : ''}>
+              {due.text}
+            </span>
+          </>
+        )}
+      </span>
     </span>
   );
 }
@@ -106,17 +140,126 @@ function ClosedSecond({ task, now }: { task: BoardTask; now: number }) {
       <span className="min-w-0 truncate" data-task-who="">
         {joined([task.closed === null ? null : W.closedHow[task.closed.how], projectOf(task), askerName(task)])}
       </span>
-      {task.closed !== null && <span className="ml-auto flex-none whitespace-nowrap tabular-nums">{dayOf(task.closed.at, now)}</span>}
+      <span data-task-age="" className="ml-auto flex-none whitespace-nowrap tabular-nums">
+        {joined([W.createdAge(ageOf(task.createdAt, now)), task.closed === null ? null : W.closedAge(ageOf(task.closed.at, now))])}
+      </span>
     </span>
   );
 }
 
-// Two lines in the list's place: what stands there, and a quieter line under it
-function InPlace({ first, second, note }: { first: string; second?: string | null; note: string }) {
+// One of the toolbar's menus: its trigger the control's name, or the value chosen in its place, and its items one choice
+// each, the chosen one marked. An item's value is its choice written as JSON, so "All" (null) and every name are apart.
+function ViewMenu(props: { control: string; name: string; chosen: string | null; label?: string; items: { choice: string | null; label: string }[]; onChoose(choice: string | null): void }) {
+  const { control, name, chosen, label, items, onChoose } = props;
+  const valueOf = (choice: string | null) => JSON.stringify(choice);
+  const shown = label ?? (chosen === null ? name : (items.find((item) => item.choice === chosen)?.label ?? chosen));
+  return (
+    <DropdownMenu.Root modal={false}>
+      {/* a value cut with "…" reads whole on hover, as its title (K19); a control showing its name needs none */}
+      <DropdownMenu.Trigger data-task-view={control} data-chosen={chosen === null ? undefined : ''} aria-label={chosen === null || label !== undefined ? undefined : W.chosen(name, shown)} title={chosen === null && label === undefined ? undefined : shown} className={`${CONTROL} ${label === undefined ? 'max-w-24' : 'max-w-36'}`}>
+        <span className="min-w-0 truncate">{shown}</span>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="start" sideOffset={4} className={MENU}>
+          <DropdownMenu.RadioGroup value={valueOf(chosen)} onValueChange={(value) => onChoose(items.find((item) => valueOf(item.choice) === value)?.choice ?? null)}>
+            {items.map((item) => (
+              <DropdownMenu.RadioItem key={valueOf(item.choice)} value={valueOf(item.choice)} className={ITEM}>
+                <span className="flex w-3 flex-none justify-center text-accent">
+                  <DropdownMenu.ItemIndicator>
+                    <svg viewBox="0 0 12 12" className="size-2.5" aria-hidden="true">
+                      <path d="m2.5 6.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </DropdownMenu.ItemIndicator>
+                </span>
+                <span className="min-w-0 truncate">{item.label}</span>
+              </DropdownMenu.RadioItem>
+            ))}
+          </DropdownMenu.RadioGroup>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+// The toolbar (K19 to K21; the owner's ruling of 2026-12-02): two rows, the search alone at full width, then the shown
+// tab's three filters, each offering "All" and what the tab's rows show, and its sort, each value cut with "…" where it
+// does not fit. A kept filter naming what no row has stays offered.
+function Toolbar(props: { tab: BoardTab; tasks: readonly BoardTask[]; set: number | undefined; view: BoardView; onView(view: BoardView): void; search: string; onSearch(search: string): void }) {
+  const { tab, tasks, set, view, onView, search, onSearch } = props;
+  const { filters } = view[tab];
+  const options = optionsOf(tasks);
+  const named = (names: string[], chosen: string | null) => [{ choice: null, label: W.all }, ...[...names, ...(chosen !== null && !names.includes(chosen) ? [chosen] : [])].map((choice) => ({ choice, label: choice }))];
+  const sorts: readonly (OpenSort | ClosedSort)[] = tab === 'open' ? OPEN_SORTS.filter((sort) => sort !== 'updated' || setTakesReopen(set)) : CLOSED_SORTS;
+  const sort = tab === 'open' ? openSortOf(view.open.sort, set) : view.closed.sort;
+  const sorted = (next: string | null) => {
+    const chosen = sorts.find((entry) => entry === next);
+    if (chosen === undefined) return;
+    onView(tab === 'open' ? { ...view, open: { ...view.open, sort: chosen as OpenSort } } : { ...view, closed: { ...view.closed, sort: chosen as ClosedSort } });
+  };
+  return (
+    <div data-task-toolbar="" className="flex flex-none flex-col gap-0.5 px-2 pb-0.5">
+      <div data-task-toolbar-row="search" className="flex h-7 items-center">
+        <input
+          type="search"
+          aria-label={W.searchName}
+          placeholder={W.search}
+          value={search}
+          onChange={(event) => onSearch(event.target.value)}
+          className="h-6 w-full min-w-0 rounded-sm border border-border-strong bg-bg px-1.5 text-ui-sm text-fg outline-accent placeholder:text-fg-faint focus-visible:outline-2"
+        />
+      </div>
+      <div data-task-toolbar-row="views" className="flex min-w-0 flex-wrap items-center gap-0.5">
+        <ViewMenu control="project" name={W.project} chosen={filters.project} items={named(options.projects, filters.project)} onChoose={(project) => onView(withFilters(view, tab, { project }))} />
+        <ViewMenu
+          control="class"
+          name={W.priority}
+          chosen={filters.class}
+          items={[{ choice: null, label: W.all }, ...BOARD_CLASSES.map((choice) => ({ choice, label: W.classes[choice] }))]}
+          onChoose={(choice) => onView(withFilters(view, tab, { class: BOARD_CLASSES.find((name) => name === choice) ?? null }))}
+        />
+        <ViewMenu control="tag" name={W.tag} chosen={filters.tag} items={named(options.tags, filters.tag)} onChoose={(tag) => onView(withFilters(view, tab, { tag }))} />
+        {/* at the row's end, or on a line of its own when the row is full */}
+        <span className="ml-auto flex min-w-0 max-w-full">
+          <ViewMenu control="sort" name={W.sort('')} chosen={sort} label={W.sort(W.sorts[sort])} items={sorts.map((choice) => ({ choice, label: W.sorts[choice] }))} onChoose={sorted} />
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// What a view hides (K24), one line under the toolbar while it hides any of the tab's tasks: how many of them it shows,
+// on the Open tab how many of the hidden are blocking, in the warning tone with the task's mark, and "Show all", unless
+// nothing is shown, when K25's line in the list's place carries it
+function Hidden({ shown, total, blocking, onShowAll }: { shown: number; total: number; blocking: number; onShowAll: (() => void) | null }) {
+  return (
+    <p role="status" data-task-hidden="" className="m-0 flex flex-none flex-wrap items-baseline gap-x-2 px-4 pb-1.5 text-ui-sm text-fg-muted">
+      <span className="tabular-nums">{W.shownOf(shown, total)}</span>
+      {blocking > 0 && (
+        <span data-task-hidden-blocking="" className="font-medium text-warning tabular-nums">
+          <span aria-hidden="true">{TASK_MARK}</span>
+          {W.blockingHidden(blocking)}
+        </span>
+      )}
+      {onShowAll !== null && (
+        <button type="button" onClick={onShowAll} className={`${QUIET} ml-auto`}>
+          {W.showAll}
+        </button>
+      )}
+    </p>
+  );
+}
+
+// Two lines in the list's place: what stands there, and a quieter line under it, or the press that clears the view
+function InPlace({ first, second, note, onShowAll }: { first: string; second?: string | null; note: string; onShowAll?: () => void }) {
   return (
     <div data-task-list-note={note} className="flex min-h-[168px] flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-fg-muted">
       <p className="m-0">{first}</p>
       {second && <p className="m-0 text-ui-sm">{second}</p>}
+      {onShowAll && (
+        <button type="button" onClick={onShowAll} className={QUIET}>
+          {W.showAll}
+        </button>
+      )}
     </div>
   );
 }
@@ -132,31 +275,41 @@ export function ReadNote(props: { read: BoardUnreadableRead } | { trouble: 'unav
 }
 
 export function TaskList(props: TaskListProps) {
-  const { board, trouble = null, closed, closedTrouble = null, tab, onTab, tag, onTag, chosen, onRow, hrefOf, second, onCloseNote, now } = props;
-  const open = board?.ok ? board.board.tasks.filter((task) => task.state === 'open') : [];
-  const shown = (tasks: BoardTask[]) => (tag === null ? tasks : tasks.filter((task) => task.tags.includes(tag)));
+  const { board, trouble = null, closed, closedTrouble = null, tab, onTab, view, onView, search, onSearch, chosen, onRow, hrefOf, second, onCloseNote, now } = props;
+  const openTasks = board?.ok ? board.board.tasks.filter((task) => task.state === 'open') : [];
+  const openSet = board?.ok ? board.board.set : undefined;
+  const closedTasks = closed?.ok ? closed.board.tasks.filter((task) => task.state !== 'open') : [];
+  const opened = openRows(openTasks, view.open, search, openSet);
+  const listed = closedRows(closedTasks, view.closed, search);
+  // "Show all": the shown tab's filters and the search cleared, its sort as it was
+  const showAll = () => {
+    onView(withFilters(view, tab, NO_FILTER));
+    onSearch('');
+  };
+  // K25 stands wherever a tab's filters or the search leave it no row, its list empty or not: a kept project or
+  // tag whose last task has gone must not read as an empty board with nothing to clear it
+  const narrowed = (filters: BoardFilters) => Object.values(filters).some((value) => value !== null) || search.trim() !== '';
+  const tabRead = tab === 'open' ? board : closed;
+  const hidden = tab === 'open' ? { shown: opened.shown, total: openTasks.length, blocking: opened.hidden.blocking } : { shown: listed.shown, total: closedTasks.length, blocking: 0 };
 
   const openList = () => {
     if (board === null) return trouble === null ? null : <ReadNote trouble={trouble} />;
     if (!board.ok) return <ReadNote read={board} />;
-    if (open.length === 0) return <InPlace note="empty" first={W.empty} second={W.emptyNote} />;
-    const ordered = boardOrder(shown(open));
-    if (ordered.length === 0) return <InPlace note="no-tag" first={W.noTag(tag ?? '')} />;
-    const groups = (['blocking', 'needed', 'optional'] as const).map((name) => ({ name, rows: ordered.filter((task) => task.class === name) })).filter((group) => group.rows.length > 0);
-    return groups.map((group) => (
-      <section key={group.name} className="flex min-w-0 flex-col" data-task-group={group.name}>
+    if (opened.shown === 0) return narrowed(view.open.filters) ? <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} /> : <InPlace note="empty" first={W.empty} second={W.emptyNote} />;
+    return opened.groups.map((group) => (
+      <section key={group.class} className="flex min-w-0 flex-col" data-task-group={group.class}>
         <h3 className={HEADING}>
-          {group.name === 'blocking' && (
+          {group.class === 'blocking' && (
             <span aria-hidden="true" className="font-normal tracking-normal text-warning">
               {TASK_MARK}
             </span>
           )}
-          {W.classes[group.name]}
+          {W.classes[group.class]}
           <span className="font-normal tracking-normal tabular-nums">{group.rows.length}</span>
         </h3>
-        <ul aria-label={W.classes[group.name]} className="m-0 flex list-none flex-col gap-px p-0">
+        <ul aria-label={W.classes[group.class]} className="m-0 flex list-none flex-col gap-px p-0">
           {group.rows.map((task) => (
-            <Row key={task.id} task={task} chosen={chosen === task.id} onRow={onRow} hrefOf={hrefOf}>
+            <Row key={task.id} task={task} set={openSet} now={now} chosen={chosen === task.id} onRow={onRow} hrefOf={hrefOf}>
               <OpenSecond task={task} now={now} />
             </Row>
           ))}
@@ -168,8 +321,6 @@ export function TaskList(props: TaskListProps) {
   const closedList = () => {
     if (closed === null) return closedTrouble === null ? null : <ReadNote trouble={closedTrouble} />;
     if (!closed.ok) return <ReadNote read={closed} />;
-    const every = closed.board.tasks.filter((task) => task.state !== 'open');
-    const rows = closedOrder(shown(every));
     return (
       <>
         {closedTrouble !== null && (
@@ -177,12 +328,16 @@ export function TaskList(props: TaskListProps) {
             {closedTrouble === 'unavailable' ? W.servicesDown : W.noAnswer}
           </p>
         )}
-        {rows.length === 0 ? (
-          every.length > 0 && tag !== null ? <InPlace note="no-tag" first={W.noClosedTag(tag)} /> : <InPlace note="no-closed" first={W.noClosed} />
+        {listed.shown === 0 ? (
+          narrowed(view.closed.filters) ? (
+            <InPlace note="no-match" first={W.noMatch} onShowAll={showAll} />
+          ) : (
+            <InPlace note="no-closed" first={W.noClosed} />
+          )
         ) : (
           <ul aria-label={W.closed} className="m-0 flex list-none flex-col gap-px p-0">
-            {rows.map((task) => (
-              <Row key={task.id} task={task} chosen={chosen === task.id} onRow={onRow} hrefOf={hrefOf}>
+            {listed.rows.map((task) => (
+              <Row key={task.id} task={task} set={closed.board.set} now={now} chosen={chosen === task.id} onRow={onRow} hrefOf={hrefOf}>
                 <ClosedSecond task={task} now={now} />
               </Row>
             ))}
@@ -205,15 +360,13 @@ export function TaskList(props: TaskListProps) {
             {W.closed}
           </Tabs.Trigger>
         </Tabs.List>
-        {tag !== null && (
-          <span data-task-filter={tag} className="ml-auto flex h-6 items-center gap-1.5 rounded-sm border border-border pr-1 pl-2 text-ui-sm text-fg-muted">
-            {tag}
-            <NamedGlyph label={W.removeTag(tag)} onClick={() => onTag(null)} className={CLOSE}>
-              <CloseIcon />
-            </NamedGlyph>
-          </span>
-        )}
       </div>
+      {tabRead?.ok && (
+        <>
+          <Toolbar tab={tab} tasks={tab === 'open' ? openTasks : closedTasks} set={tabRead.board.set} view={view} onView={onView} search={search} onSearch={onSearch} />
+          {hidden.shown < hidden.total && <Hidden shown={hidden.shown} total={hidden.total} blocking={hidden.blocking} onShowAll={hidden.shown > 0 ? showAll : null} />}
+        </>
+      )}
       {(second.length > 0 || (trouble !== null && board !== null)) && (
         <div className="flex flex-none flex-col gap-1.5 px-3 pb-1">
           {trouble !== null && board !== null && (

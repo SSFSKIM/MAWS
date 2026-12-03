@@ -9,6 +9,7 @@ import type { SheetModel, SheetPutResult, SheetQuestion } from '@shared/sheet/mo
 import type { QuestionDraft } from '@shared/sheet/words';
 import { EMPTY_MEMORY, type SheetMemory } from './memory';
 import { SessionSheet, type SessionSheetProps } from './SessionSheet';
+import { SHEET_WORDS } from './copy';
 import { fixtureHost, queuedResult, type RecordingHost } from './test-support/fixture-host';
 import { pinModel } from './test-support/pin';
 import { CLASH, CLASH_REVISED, FIXTURE, NOTICES, SEASON, sheetOf } from './test-support/questions';
@@ -74,6 +75,38 @@ describe('the card states (G1.b)', () => {
     await waitFor(() => expect(within(cardOf('q1')).getByText('The question changed before your answer arrived. Your draft is kept.')).toBeTruthy());
     expect(within(cardOf('q1')).getByText('Updated')).toBeTruthy();
     expect((within(cardOf('q1')).getByRole('textbox') as HTMLTextAreaElement).value).toBe('Shuttle times matter.');
+  });
+});
+
+// The question sheet's C8 (N4, N23): what a moved conversation made of an outcome or a question says so on its card, in
+// the four sentences proposed for the owner, and none of them reads "Accepted. Not delivered yet."
+describe('a moved conversation’s cards (C8)', () => {
+  const sentences = () => [...document.querySelectorAll('[data-sheet-outcome], [data-sheet-withdrawn]')].map((card) => [card.getAttribute('data-sheet-outcome') ?? card.getAttribute('data-sheet-withdrawn'), card.getAttribute('data-sheet-moved'), card.lastElementChild!.textContent]);
+
+  it('held at the seam: keeper-adopted, after, both answers accepted before the session moved', () => {
+    sheet(pin('keeper-adopted', 'after'));
+    expect(sentences()).toEqual([
+      ['q2', 'held', SHEET_WORDS.moved.held],
+      ['q3', 'held', SHEET_WORDS.moved.held],
+    ]);
+    expect(screen.queryByText(SHEET_WORDS.accepted)).toBeNull();
+  });
+
+  it('the fallback: fallback-asked, after, a question withdrawn, two answers not delivered and one that had been a subagent’s', () => {
+    sheet(pin('fallback-asked', 'after'));
+    expect(sentences()).toEqual([
+      ['q3', 'not-delivered', SHEET_WORDS.moved.notDelivered],
+      ['q4', 'not-delivered-sent', SHEET_WORDS.moved.notDeliveredSent],
+      ['q5', 'not-delivered', SHEET_WORDS.moved.notDelivered],
+      ['q1', null, SHEET_WORDS.moved.withdrawn],
+    ]);
+    expect(screen.queryByText(SHEET_WORDS.accepted)).toBeNull();
+    expect(screen.queryByText(SHEET_WORDS.empty)).toBeNull();
+  });
+
+  it('an outcome no move touched still reads accepted, not delivered yet', () => {
+    sheet(pin('answer-applied', 'after'));
+    expect(sentences().map(([, moved, said]) => [moved, said])).toEqual([[null, SHEET_WORDS.accepted]]);
   });
 });
 

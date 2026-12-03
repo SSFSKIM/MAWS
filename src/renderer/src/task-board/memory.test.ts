@@ -3,8 +3,8 @@
 // and when a `seen` goes. Over the pin's own list and lines, so a line here is one the door reads.
 import { describe, expect, it } from 'vitest';
 import { readLine } from '@shared/task-board/lines';
-import type { BoardActResult, BoardTask, BoardVerdict } from '@shared/task-board/model';
-import { again, answered, EMPTY_BOARD_MEMORY, opened, press, taskMemory, viewing, wakeChoice, type BoardMemory } from './memory';
+import type { BoardActResult, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
+import { again, answered, EMPTY_BOARD_MEMORY, opened, press, taskMemory, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
 import { pinTask } from './test-support/pin';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
@@ -200,5 +200,73 @@ describe('opened (P13)', () => {
     expect(taskMemory(next, 't1').seen).toBeNull();
     expect(opened(next, pinTask({ updated: true }), 6, NEXT).line).toEqual({ v: 1, key: NEXT, act: 'seen', task: 't1', seq: 6 });
     expect(viewing(EMPTY_BOARD_MEMORY, 't1')).toBe(EMPTY_BOARD_MEMORY);
+  });
+});
+
+describe('a reopen (the Task Board\u2019s B6: \u00a728, W19, K28)', () => {
+  const DONE = pinTask({ state: 'done', revision: 2, updated: false, closed: { how: 'done', seq: 4, at: '2026-11-27T16:15:00.000Z', text: 'logged in' } });
+  const reopened = (key: string, verdict: Partial<BoardReopenVerdict> = {}): BoardActResult => ({ ok: true, verdicts: [], reopened: [{ v: 1, key, act: 'reopen', verdict: 'applied', task: 't1', revision: 3, state: 'open', ...verdict } as BoardReopenVerdict] });
+  const pressed = (note = 'the console still asks for a login') => press(withNote(note), DONE, 'reopen', KEY, null);
+
+  it('builds the line from the closed task\u2019s revision and the note, the reason, with no wake, and keeps it pending', () => {
+    const { memory, line } = pressed();
+    expect(line).toEqual({ v: 1, key: KEY, act: 'reopen', task: 't1', revision: 2, text: 'the console still asks for a login' });
+    expect(JSON.stringify(line)).toBe('{"v":1,"key":"5eed0000-0000-4000-8000-00000000c001","act":"reopen","task":"t1","revision":2,"text":"the console still asks for a login"}');
+    expect(readLine(JSON.stringify(line))).toEqual(line);
+    expect(taskMemory(memory, 't1').pending).toEqual({ key: KEY, line, state: 'sending' });
+    expect(press(EMPTY_BOARD_MEMORY, DONE, 'reopen', KEY, true).line, 'no reason: the text is empty, and no wake whatever is handed').toEqual({ v: 1, key: KEY, act: 'reopen', task: 't1', revision: 2, text: '' });
+  });
+
+  it('a press on a task whose line is pending answers that line, a reopen pressed again before its answer among them', () => {
+    const first = pressed();
+    expect(press(first.memory, DONE, 'reopen', NEXT, null).line).toBe(first.line);
+    const done = press(withNote('logged in'), pinTask(), 'done', KEY, null);
+    expect(press(done.memory, DONE, 'reopen', NEXT, null).line, 'an unanswered Done answers for itself').toBe(done.line);
+  });
+
+  it('applied, found among the reopen\u2019s verdicts: the note and the pending line go', () => {
+    const memory = answered(pressed().memory, KEY, reopened(KEY));
+    expect(taskMemory(memory, 't1')).toMatchObject({ note: '', pending: null, verdict: { act: 'reopen', verdict: 'applied' } });
+    expect(memory.second).toEqual([]);
+  });
+
+  it('open: the pending line goes, and the list\u2019s head says the task was already reopened (K15, K28), once a task', () => {
+    const memory = answered(pressed().memory, KEY, reopened(KEY, { verdict: 'open' }));
+    expect(taskMemory(memory, 't1')).toMatchObject({ note: 'the console still asks for a login', pending: null });
+    expect(memory.second).toEqual([{ task: 't1', state: 'open' }]);
+    const twice = answered(press(memory, DONE, 'reopen', NEXT, null).memory, NEXT, reopened(NEXT, { verdict: 'open' }));
+    expect(twice.second).toEqual([{ task: 't1', state: 'open' }]);
+  });
+
+  it('stale, unknown and each refusal: the pending line goes, the reason and the verdict stay', () => {
+    for (const verdict of [
+      { v: 1, key: KEY, act: 'reopen', verdict: 'stale', task: 't1', revision: 3, state: 'done' },
+      { v: 1, key: KEY, act: 'reopen', verdict: 'unknown', task: 't1' },
+      { v: 1, key: KEY, act: 'reopen', verdict: 'refused', reason: 'too-many-open' },
+      { v: 1, key: KEY, act: 'reopen', verdict: 'refused', reason: 'key-reused' },
+    ] as BoardReopenVerdict[]) {
+      const memory = answered(pressed().memory, KEY, { ok: true, verdicts: [], reopened: [verdict] });
+      expect(taskMemory(memory, 't1'), verdict.verdict).toMatchObject({ note: 'the console still asks for a login', pending: null, verdict });
+      expect(memory.second).toEqual([]);
+    }
+  });
+
+  it('no verdict for its key, busy or failed: not sent under the same key, offered again as the same bytes (P11)', () => {
+    for (const result of [{ ok: true, verdicts: [] }, { ok: true, verdicts: [], reopened: [] }, { ok: false, why: 'busy', message: 'no' }, { ok: false, why: 'failed', message: 'no' }] as BoardActResult[]) {
+      const { memory, line } = pressed();
+      const after = answered(memory, KEY, result);
+      expect(taskMemory(after, 't1').pending, JSON.stringify(result)).toEqual({ key: KEY, line, state: 'not-sent' });
+      const offered = again(after, 't1')!;
+      expect(JSON.stringify(offered.line)).toBe(JSON.stringify(line));
+    }
+  });
+
+  it('verdictFor finds a key\u2019s verdict in either list, and nothing in a call that was not answered', () => {
+    const done = applied(KEY);
+    expect(verdictFor({ ok: true, verdicts: [done] }, KEY)).toBe(done);
+    const result = reopened(NEXT);
+    expect(verdictFor(result, NEXT)).toBe(result.ok ? result.reopened![0] : undefined);
+    expect(verdictFor(result, KEY)).toBeUndefined();
+    expect(verdictFor({ ok: false, why: 'failed', message: 'no' }, KEY)).toBeUndefined();
   });
 });

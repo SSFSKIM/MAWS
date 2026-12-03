@@ -21,14 +21,25 @@
 // `sheet.cardsBody`, each main-only and `internal` (the endpoint asks them for a request it has already admitted); and
 // `sheet.put`'s `bound`, what a phone's put says beside its lines (`@shared/sheet/bound`), which the machine side checks
 // for the phone's class alone.
+//
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, §T7): a session
+// named here may be a record's storage session, its keeper or a former keeper, and resolves to the one record; a model
+// and a summary carry the record's keeper members where it holds them; `sheet.put`'s `judged`, read for a remote caller
+// alone, is the keeper and generation the endpoint judged it on, and a put so judged may be answered `moved`. M4 (N21):
+// every answer the endpoint hands a remote caller (`sheet.view`, `sheet.lookup`, `sheet.body`, `sheet.cards`,
+// `sheet.cardsBody`) says the keeper and generation of the record as it was read for that answer, and `sheet.session`
+// names the keeper of the record the session has a role on where that is another session, whose binding it answers.
 import * as z from 'zod';
 import { AppSessionIdSchema } from '../../graph/ids';
 import {
   SheetBodyRequestSchema,
   SheetBodySchema,
   SheetImageTypeSchema,
+  SheetJudgedSchema,
+  SheetKeptShape,
   SheetLineSchema,
   SheetModelSchema,
+  SheetProvenanceSchema,
   SheetPutResultSchema,
   SheetSessionIdSchema,
   SheetSummarySchema,
@@ -48,26 +59,36 @@ export type SheetUploadOutput = z.infer<typeof SheetUploadOutputSchema>;
 
 const session = { session: SheetSessionIdSchema };
 
+// C8 (M4): a body as a remote caller is answered it, with the keeper and generation of the record that gave it
+const [textBody, imageBody, goneBody] = SheetBodySchema.options;
+const SheetBodyAnswerSchema = z.discriminatedUnion('kind', [textBody.extend(SheetKeptShape), imageBody.extend(SheetKeptShape), goneBody.extend(SheetKeptShape)]);
+
 export const commands = {
   'sheet.list': { input: z.strictObject({}), output: z.strictObject({ sessions: z.array(SheetSummarySchema), door: DoorStateSchema }), owner: 'machine' },
   'sheet.read': { input: z.strictObject(session), output: z.strictObject({ model: SheetModelSchema.nullable(), door: DoorStateSchema }), owner: 'machine' },
-  'sheet.put': { input: z.strictObject({ ...session, lines: z.array(SheetLineSchema), bound: z.array(SheetBoundSchema).max(SHEET_BOUND_MAX).optional() /* C6.3 */ }), output: SheetPutResultSchema, owner: 'machine' },
-  'sheet.body': { input: z.strictObject({ ...session, of: SheetBodyRequestSchema }), output: SheetBodySchema, owner: 'machine' },
+  'sheet.put': {
+    input: z.strictObject({ ...session, lines: z.array(SheetLineSchema), bound: z.array(SheetBoundSchema).max(SHEET_BOUND_MAX).optional() /* C6.3 */, judged: SheetJudgedSchema.optional() /* C8 */ }),
+    output: SheetPutResultSchema,
+    owner: 'machine',
+  },
+  'sheet.body': { input: z.strictObject({ ...session, of: SheetBodyRequestSchema }), output: SheetBodyAnswerSchema, owner: 'machine' },
   'sheet.upload': { input: z.strictObject({ ...session, mediaType: SheetImageTypeSchema, data: z.string() }), output: SheetUploadOutputSchema, owner: 'machine' },
   // C6.1 (§P2): a page of the view (a page past the cut's end answers no items, with the cut and its count of pages)
-  'sheet.view': { input: z.strictObject({ ...session, page: z.number().int().min(0).optional() }), output: SheetViewPageSchema, owner: 'machine' },
-  'sheet.lookup': { input: z.strictObject({ ...session, keys: SheetLookupKeysSchema.optional(), ids: SheetLookupIdsSchema.optional() }), output: SheetLookupSchema, owner: 'machine' },
+  'sheet.view': { input: z.strictObject({ ...session, page: z.number().int().min(0).optional() }), output: SheetViewPageSchema.extend(SheetKeptShape), owner: 'machine' },
+  'sheet.lookup': { input: z.strictObject({ ...session, keys: SheetLookupKeysSchema.optional(), ids: SheetLookupIdsSchema.optional() }), output: SheetLookupSchema.extend(SheetKeptShape), owner: 'machine' },
   'sheet.session': {
-    input: z.strictObject({ session: SheetSessionIdSchema.optional() }),
-    output: z.strictObject({ placement: z.strictObject({ appSessionId: AppSessionIdSchema, launchedBy: z.strictObject({ member: z.string().min(1) }).optional() }).nullable() }),
+    // M4's fix round: `verify`, at an answer's hand-over: `verified`, the record's provenance as the disk holds it then
+    // (null where it cannot be verified now)
+    input: z.strictObject({ session: SheetSessionIdSchema.optional(), verify: z.literal(true).optional() }),
+    output: z.strictObject({ placement: z.strictObject({ appSessionId: AppSessionIdSchema, launchedBy: z.strictObject({ member: z.string().min(1) }).optional() }).nullable(), keeper: SheetSessionIdSchema.optional() /* C8 */, verified: SheetProvenanceSchema.nullable().optional() }),
     owner: 'machine',
   },
   // C6.3 (§Q2): the phone's cut of a page, and whether the service holds the record as unreadable
-  'sheet.cards': { input: z.strictObject({ ...session, page: z.number().int().min(0).optional() }), output: z.strictObject({ page: SheetViewPageSchema, unreadable: z.boolean(), fresh: z.boolean().optional() }), owner: 'machine' },
+  'sheet.cards': { input: z.strictObject({ ...session, page: z.number().int().min(0).optional() }), output: z.strictObject({ page: SheetViewPageSchema, unreadable: z.boolean(), fresh: z.boolean().optional(), ...SheetKeptShape }), owner: 'machine' },
   // C6.3 (V4): a reference's body only where its hash is a reference of a question open now
   'sheet.cardsBody': {
     input: z.strictObject({ ...session, ref: SheetBodyRequestSchema.options[0].shape.ref }),
-    output: z.discriminatedUnion('allowed', [z.strictObject({ allowed: z.literal(false) }), z.strictObject({ allowed: z.literal(true), body: SheetBodySchema })]),
+    output: z.discriminatedUnion('allowed', [z.strictObject({ allowed: z.literal(false), ...SheetKeptShape }), z.strictObject({ allowed: z.literal(true), body: SheetBodySchema, ...SheetKeptShape })]),
     owner: 'machine',
   },
 } as const satisfies Record<`sheet.${string}`, CommandSpec<z.ZodType, z.ZodType>>;

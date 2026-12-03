@@ -1,8 +1,9 @@
 // One rule for a card (the Task Board's B6, M3; docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md
-// §26, W14): the read a card draws its task from, and the reader that queues a board store's reads. The local page's
+// §26, W14): the read a card draws its task from, whether the door the reads came from takes a reopen (§28, M5), and the
+// reader that queues a board store's reads. The local page's
 // store (apps/sheet-page/src/board/store.ts; B2's §12, P21) and the app's (src/renderer/src/stores/task-board.ts; B3's
 // §18, Q5) each held a copy of both; each now calls these and keeps its own exports.
-import type { BoardRead, BoardTask, TaskRead } from './model';
+import { setTakesReopen, type BoardRead, type BoardTask, type TaskRead } from './model';
 
 // What a store knows of an applied read: when it was started, in one order that only grows and that every kind of read
 // shares (never the order answers arrive in, which a held request can reverse), and the generation of the connection it
@@ -29,33 +30,45 @@ export interface CardReads {
  * its own read or the closed tasks'), and of two at one `seq` the one started later: a task's `seq` does not move when
  * its asker stops, so equal `seq`s are the rule, and a read held from before must not win by arriving last. `seq` is
  * that read's, which a `seen` names; `current` is that same read's (B2's P21): started and applied in the open
- * connection's generation. A task drawn from the closed list is never current: it offers no act.
+ * connection's generation. A task drawn from the closed list is never current: it offers no act. `set` is that same
+ * read's too, where its reader printed one (B6's §27): what of the task the card may draw (W18).
  */
-export function cardOf(reads: CardReads, id: string): { task: BoardTask; seq: number; current: boolean } | null {
-  const drawn: { seq: number; task: BoardTask | undefined; mark: ReadMark | null; acts: boolean }[] = [];
-  if (reads.board?.ok) drawn.push({ seq: reads.board.board.seq, task: reads.board.board.tasks.find((task) => task.id === id), mark: reads.marks.board, acts: true });
+export function cardOf(reads: CardReads, id: string): { task: BoardTask; seq: number; current: boolean; set?: number } | null {
+  const drawn: { seq: number; task: BoardTask | undefined; mark: ReadMark | null; acts: boolean; set: number | undefined }[] = [];
+  if (reads.board?.ok) drawn.push({ seq: reads.board.board.seq, task: reads.board.board.tasks.find((task) => task.id === id), mark: reads.marks.board, acts: true, set: reads.board.board.set });
   const own = reads.tasks[id];
-  if (own?.ok && own.task !== null) drawn.push({ seq: own.seq, task: own.task, mark: reads.marks.tasks[id] ?? null, acts: true });
-  if (reads.closed?.ok) drawn.push({ seq: reads.closed.board.seq, task: reads.closed.board.tasks.find((task) => task.id === id), mark: reads.marks.closed, acts: false });
+  if (own?.ok && own.task !== null) drawn.push({ seq: own.seq, task: own.task, mark: reads.marks.tasks[id] ?? null, acts: true, set: own.set });
+  if (reads.closed?.ok) drawn.push({ seq: reads.closed.board.seq, task: reads.closed.board.tasks.find((task) => task.id === id), mark: reads.marks.closed, acts: false, set: reads.closed.board.set });
   let best: (typeof drawn)[number] | null = null;
   for (const read of drawn) {
     if (read.task === undefined) continue;
     if (best === null || read.seq > best.seq || (read.seq === best.seq && (read.mark?.at ?? 0) > (best.mark?.at ?? 0))) best = read;
   }
   if (best === null) return null;
-  return { task: best.task!, seq: best.seq, current: best.acts && reads.live !== null && best.mark?.fresh === reads.live };
+  return { task: best.task!, seq: best.seq, current: best.acts && reads.live !== null && best.mark?.fresh === reads.live, ...(best.set !== undefined && { set: best.set }) };
 }
 
 /**
- * What a card is handed: the task, 'none' where the store read that it holds no such task, why it could not be read
+ * Whether the door beside the reader takes a reopen (B6's §28, W19): the last snapshot read applied carries the set's
+ * version 6 or more and was started and applied in the open connection's present generation. A read kept from before a
+ * reconnect does not vouch for a door that may have been replaced by an older one meanwhile, and a task's own read or the
+ * closed list does not stand in for the snapshot, which every connection reads first and keeps reading while the board
+ * shows: the latest word on the door is the snapshot's.
+ */
+export function takesReopenOf(reads: Pick<CardReads, 'live' | 'board' | 'marks'>): boolean {
+  return reads.live !== null && reads.board?.ok === true && setTakesReopen(reads.board.board.set) && reads.marks.board?.fresh === reads.live;
+}
+
+/**
+ * What a card is handed: the task with its read's `seq` and `set`, 'none' where the store read that it holds no such task, why it could not be read
  * where the task's own last read was not had (the connection's trouble before sminos's word), null while it is not read.
  */
 export function chosenOf(
   reads: CardReads & { taskTrouble: Readonly<Record<string, ReadTrouble>> },
   id: string,
-): { task: BoardTask; seq: number } | 'none' | Extract<TaskRead, { ok: false }> | { trouble: ReadTrouble } | null {
+): { task: BoardTask; seq: number; set?: number } | 'none' | Extract<TaskRead, { ok: false }> | { trouble: ReadTrouble } | null {
   const card = cardOf(reads, id);
-  if (card !== null) return { task: card.task, seq: card.seq };
+  if (card !== null) return { task: card.task, seq: card.seq, ...(card.set !== undefined && { set: card.set }) };
   const trouble = reads.taskTrouble[id];
   if (trouble !== undefined) return { trouble };
   const own = reads.tasks[id];
