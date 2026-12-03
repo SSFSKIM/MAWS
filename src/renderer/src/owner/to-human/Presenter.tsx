@@ -35,7 +35,8 @@ function HeadMessages({ text, live }: { text: string; live: boolean }) {
       {markedSpans(text, live).map((span, i) => (
         <div key={i} className="owner-message-ink">
           <MessageLabel first={i === 0} open={span.isOpen} />
-          <Markdown markdown={span.text} live={false} decorate={messageInk} cache={!live} /> {/* perf-under-load M18: a live text's spans still grow */}
+          {/* perf-under-load M18 (board 951): a live text's spans still grow, so only a finished text's are cached */}
+          <Markdown markdown={span.text} live={false} decorate={messageInk} cache={!live} />
         </div>
       ))}
     </>
