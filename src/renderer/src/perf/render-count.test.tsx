@@ -23,7 +23,7 @@ import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
 import { collectCounts } from '@shared/perf/counters';
 import { at } from '../../../../test/support/machine';
 import { BATCHES, CLIENT_READINGS, RENDER_BUDGET, RENDER_CASES, RETURN_BUDGET, RETURN_CASES, SURFACES, type Ceiling, type Reading, type RenderCase, type Surface } from '../../../../test/support/render-budget';
-import { CHANNEL_PROJECT, REORDERED, nextAppend, nextBatches, PROJECT, sceneMain, SESSIONS, streamedText, streamingRowId, commitEnded, takeCommitLog, takeCommits, takeRenders, type SceneMain, type Sent } from '../../../../test/support/render-count';
+import { CHANNEL_PROJECT, REORDERED, nextAppend, nextBatches, PROJECT, sceneMain, SESSIONS, streamedText, streamingRowId, commitEnded, markStep, takeAttributed, type AttributedCommit, takeCommitLog, takeCommits, takeRenders, type SceneMain, type Sent } from '../../../../test/support/render-count';
 import { panelHost } from '../panel/host';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
@@ -57,12 +57,18 @@ vi.mock('../sidebar/ProjectRow', async (original) => {
     HiddenRow: counted(module.HiddenRow, ({ id }) => `hidden row ${id}`),
   };
 });
-// perf-under-load M5a (board 951): each transcript row's commits by its kind and id, so case A's transcript can be held
-// to its target in words (the streaming row and the follow control), which the whole surface's count cannot tell apart.
+// perf-under-load M5a (board 951): each transcript row's commits by its kind and id, and the follow control's (the
+// transcript's "Jump to latest", drawn while the reader is away from the end), so case A's transcript can be held to its
+// target in words (the streaming row and the follow control), which the whole surface's count cannot tell apart.
 vi.mock('../transcript/view/rows/Row', async (original) => {
   const { profiledBy } = await import('../../../../test/support/render-count');
   const module = await original<typeof import('../transcript/view/rows/Row')>();
-  return { ...module, RowView: profiledBy(module.RowView, ({ row }) => `${row.kind} ${row.id}`) };
+  return { ...module, RowView: profiledBy(module.RowView, ({ row }) => `row ${row.kind} ${row.id}`) };
+});
+vi.mock('../ui/glyph', async (original) => {
+  const { profiledBy } = await import('../../../../test/support/render-count');
+  const module = await original<typeof import('../ui/glyph')>();
+  return { ...module, NamedGlyph: profiledBy(module.NamedGlyph, ({ label }) => (label === 'Jump to latest' ? 'follow control' : null)) }; // FOLLOW_CONTROL
 });
 vi.mock('../main/TabStrip', async (original) => {
   const { profiled } = await import('../../../../test/support/render-count');
@@ -96,6 +102,7 @@ vi.mock('../panel/PanelRegion', async (original) => {
 });
 
 const ROOT = join(__dirname, '../../../..');
+const FOLLOW_CONTROL = 'follow control'; // the name the glyph's mock counts the transcript's "Jump to latest" under
 const FRAME_MS = 16; // one batch a frame, as the engine host flushes a streaming session
 // Where the readings are written when asked (`MAWS_RENDER_COUNTS=<file>`), for a milestone lowering its ceilings.
 const READINGS_OUT = process.env.MAWS_RENDER_COUNTS;
@@ -142,6 +149,8 @@ type Readings = Partial<Record<Reading, number>>;
 interface CaseRun {
   readings: Readings;
   rows: Record<string, number>; // each sidebar row's renders (`counted`) and transcript row's commits (`profiledBy`) over the window
+  attributed: AttributedCommit[]; // the window's commits, each with its step and the rows it drew
+  ticks: number; // the window's steps in which the clock crossed a whole second
   returned: ReturnPhases | null; // the commits of the return from covered or hidden, by phase
   caughtUp: string[]; // what the return left behind, for covered or hidden
   invalid: string[];
@@ -226,7 +235,16 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
   const stop = collectCounts();
   let heard = 0; // the batches main sent that reached a listener, before any filtering the page does
   let held = true;
-  for (const frame of frames) {
+  // perf-under-load M5a, review round 1: each step named, and whether the clock crosses a whole second in it (a tick)
+  let ticks = 0;
+  const stepOf = (label: string) => {
+    const tick = Math.floor((Date.now() + FRAME_MS) / 1_000) !== Math.floor(Date.now() / 1_000);
+    if (tick) ticks += 1;
+    markStep(`${label}${tick ? ' tick' : ''}`);
+  };
+  takeAttributed();
+  for (const [i, frame] of frames.entries()) {
+    stepOf(`frame ${i}`);
     await act(async () => {
       for (const { name: event, payload } of frame) {
         const listeners = main.send(event, payload);
@@ -238,9 +256,12 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
     held &&= stateHolds(name);
   }
   for (let t = 0; t < TAIL_MS; t += FRAME_MS) {
+    stepOf(`tail ${t}`);
     await act(async () => void (await vi.advanceTimersByTimeAsync(FRAME_MS)));
     held &&= stateHolds(name);
   }
+  markStep('');
+  const attributed = takeAttributed();
   const commits = takeCommits();
   const rows = takeRenders();
   const counts = stop();
@@ -278,7 +299,7 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
     caughtUp.push(...back.stale);
   }
   await pass(1_000);
-  return { readings: { ...commits, ...client }, rows, returned, caughtUp, invalid };
+  return { readings: { ...commits, ...client }, rows, attributed, ticks, returned, caughtUp, invalid };
 }
 
 // What each pass has on screen, so a pass that counted an unmounted surface cannot read as quiet.
@@ -305,11 +326,10 @@ function unmounted(passOf: Pass): string[] {
   return missing.flatMap(([present, surface]) => (present ? [] : [surface]));
 }
 
-// The rows `counted` names: the sidebar's (`session row`, `project row`, `show more`, `hidden row`) and the transcript's
-// (`<kind> <row id>`).
+// The sidebar's rows among the counted names (`session row`, `project row`, `show more`, `hidden row`); the transcript's
+// rows are `row <kind> <row id>`, and the follow control is `follow control`.
 const SIDEBAR_ROW = /^(session row|project row|show more|hidden row) /;
 const sidebarRows = (rows: Record<string, number>) => Object.fromEntries(Object.entries(rows).filter(([name]) => SIDEBAR_ROW.test(name)));
-const transcriptRows = (rows: Record<string, number>) => Object.fromEntries(Object.entries(rows).filter(([name]) => !SIDEBAR_ROW.test(name)));
 // A's streamed answer's row: its block's text row (`text:<api message id>:<block index>`)
 const STREAMING_ROW_ID = streamingRowId(SESSIONS.a);
 
@@ -363,6 +383,8 @@ beforeAll(async () => {
     runs.set(name, {
       readings: { ...first.readings, cards: run.readings.cards },
       rows: first.rows,
+      attributed: first.attributed,
+      ticks: first.ticks,
       returned: first.returned && (Object.fromEntries(Object.entries(first.returned).map(([phase, commits]) => [phase, { ...commits, cards: run.returned![phase as keyof ReturnPhases].cards }])) as unknown as ReturnPhases),
       caughtUp: [...first.caughtUp, ...run.caughtUp.map((why) => `(cards pass) ${why}`)],
       invalid: [...first.invalid, ...run.invalid.map((why) => `(cards pass) ${why}`)],
@@ -424,18 +446,23 @@ describe('the render budget (perf-under-load M2)', () => {
   it('case A, hidden: no sidebar row renders, though C appends, A’s digest changes and a session moves up the order', () => {
     expect(sidebarRows(runs.get('A, hidden')!.rows)).toEqual({});
   });
-  // perf-under-load M5a (board 951): a delta draws the streaming row, and no other row of the transcript (Interfaces §D,
-  // case A's target in words). The open turn's divider draws when its clock ticks, once a second, as it would with
-  // nothing streaming; it is no delta's.
-  it('case A: a delta renders the streaming row alone of the transcript’s rows; the open turn’s line draws only at its clock’s seconds', () => {
-    const drawn = transcriptRows(runs.get('A')!.rows);
-    const streaming = Object.keys(drawn).filter((name) => name === `assistant_text ${STREAMING_ROW_ID}`);
-    expect(streaming).toHaveLength(1);
-    expect(drawn[streaming[0]!]).toBeGreaterThanOrEqual(BATCHES);
-    const others = Object.fromEntries(Object.entries(drawn).filter(([name]) => name !== streaming[0]));
-    expect(Object.keys(others).every((name) => name.startsWith('divider ')), JSON.stringify(others)).toBe(true);
-    const seconds = Math.ceil((BATCHES * FRAME_MS + TAIL_MS) / 1_000);
-    expect(Object.values(others).every((n) => n <= seconds), JSON.stringify(others)).toBe(true);
+  // perf-under-load M5a (board 951; review round 1): a delta draws the streaming row and no other row of the transcript
+  // (Interfaces §D, case A's target in words). Every transcript commit of the window is attributed: it draws the streaming
+  // row, or the follow control, or the open turn's line in a step where the clock crossed a whole second (its duration
+  // ticks then, as with nothing streaming); and that line draws in each such step and in no other.
+  it('case A: each transcript commit draws the streaming row, the follow control, or the open turn’s line at a clock tick', () => {
+    const { attributed, ticks } = runs.get('A')!;
+    const streaming = `row assistant_text ${STREAMING_ROW_ID}`;
+    const transcript = attributed.filter((commit) => (commit.surfaces.transcript ?? 0) > 0);
+    const isLine = (name: string) => name.startsWith('row divider ');
+    const unexplained = transcript.filter((commit) => !commit.names.includes(streaming) && !commit.names.includes(FOLLOW_CONTROL) && !(commit.step.endsWith(' tick') && commit.names.some(isLine)));
+    expect(unexplained.map((commit) => `${commit.step}: ${commit.names.join(', ') || 'no row'}`)).toEqual([]);
+    const otherRows = transcript.flatMap((commit) => commit.names.filter((n) => n.startsWith('row ') && n !== streaming && !isLine(n)));
+    expect(otherRows, 'rows a delta drew besides the streaming one').toEqual([]);
+    const lineSteps = attributed.filter((commit) => commit.names.some(isLine)).map((commit) => commit.step);
+    expect(lineSteps.filter((step) => !step.endsWith(' tick')), 'the open turn’s line drawn with no clock tick').toEqual([]);
+    expect(lineSteps.length, 'the open turn’s line drawn once at each clock tick').toBe(ticks);
+    expect(transcript.filter((commit) => commit.names.includes(streaming)).length).toBeGreaterThanOrEqual(BATCHES);
   });
 
   for (const name of RETURN_CASES)

@@ -624,7 +624,7 @@ const SPAWN_BINARIES = new Set(['git', 'sminos', 'ps']);
 const PS_FORMS = new Set(['all', 'trees']); // M10's two process samples: the machine-wide pid/ppid/rss read and the session trees' detail
 const GIT_SUBCOMMANDS = new Set(['status', 'rev-parse', 'stash', 'remote', 'diff', 'log', 'ls-files', 'show', 'for-each-ref', 'worktree', 'branch', 'config', 'merge-base', 'cat-file', 'check-ignore', 'symbolic-ref', 'rev-list', 'apply', 'add', 'commit', 'fetch', 'push', 'pull', 'checkout', 'switch', 'reset', 'restore', 'rm', 'mv', 'tag', 'init', 'clone', 'blame', 'grep', 'describe', 'name-rev', 'update-index', 'ls-tree', 'hash-object', 'show-ref', 'var', 'version', 'none']);
 const TIMERS = new Set(['store.notify', 'sessions.write', 'highlight', 'markdown.pass', 'markdown.parse', 'journal.write', 'status.sign', 'catalogue.clone']);
-const PLAIN = new Set(['frames.ping', 'frames.large', 'files.list', 'status.out', 'usage.readdir', 'windows.out.events']);
+const PLAIN = new Set(['frames.ping', 'frames.large', 'files.list', 'status.out', 'usage.readdir', 'windows.out.events', 'highlight.lines']); // highlight.lines: perf-under-load M5a
 const SOCKET_KINDS = new Set(['res', 'req', 'evt', 'message']); // a socket line with no name, by its kind
 const GAUGES = new Set(['timers', 'views.loaded', 'sessions.live', 'follows']);
 // Electron's ProcessMetric types

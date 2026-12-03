@@ -586,10 +586,13 @@ export function applyEvents(previous: TranscriptState, events: SessionEvent[]): 
 // perf-under-load M5a (board 951): the open turn's re-render scope. A batch that only adds text to blocks already
 // streaming changes no row's structure: no row appears or goes, no event is retained, the reader's state is the same.
 // `shapeOf` answers, for such a state, the earliest state of the run of batches like it, and for any other state the
-// state itself. Every field of the shape equals the state's but the streaming blocks' text (their `live` buffers and
-// `sourceText`, and the `seen` ids), so a row that reads the state's structure can read its shape and is not drawn
-// again by each delta; the streaming row reads its text itself (`liveBuffer`). A state made by `withUi`,
-// `withReaderState` or `withAgents` is its own shape.
+// state itself. Every field of the shape equals the state's except three things a text-only batch moves: the streaming
+// blocks' text (their `live` buffers and `sourceText`), the `seen` ids, and the turn's `lastApiMessageId` (a delta to an
+// existing block writes its message id there before it counts as text; only the reducer reads it, from the latest
+// state, to fill a later delta's missing id). So a row
+// that reads the state's structure can read its shape and is not drawn again by each delta; the streaming row reads
+// its text itself (`liveBuffer`, `deliveredSource`). A state made by `withUi`, `withReaderState` or `withAgents` is
+// its own shape.
 const shapes = new WeakMap<TranscriptState, TranscriptState>();
 export function shapeOf(state: TranscriptState): TranscriptState {
   return shapes.get(state) ?? state;

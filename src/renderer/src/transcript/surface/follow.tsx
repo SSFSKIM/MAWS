@@ -18,7 +18,7 @@ import { turnRows } from '../model/derive';
 import type { Cell, Row, RowId, TurnId } from '../model/rows';
 import { useDisclosure, useTranscriptContext } from '../view/context';
 import { arrivalInput, asksAsRun, assistantInput, callInput, commandInput, groupInput, noticeFollows, questionInput, sentInput, standaloneRunInput, thinkingInput, toolInputs, turnLineInput, userInput } from './adapters';
-import { useLiveTurn, useOwnerChannelSurface, useTranscriptSurface } from './context';
+import { useDeliveredSource, useOwnerChannelSurface, useTranscriptSurface } from './context';
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
@@ -73,10 +73,8 @@ const NO_PROPS: Record<string, unknown> = {};
 // Tools.tsx); null where it asks none.
 function useRowAsk(row: Row | undefined): Ask | null {
   const { storeKey } = useTranscriptContext();
-  const { state, turn: shaped } = useTranscriptSurface(row ?? NOTHING);
-  // perf-under-load M5a (board 951): a streaming text's ask carries its source as it arrives, as its own row's does
-  const current = useLiveTurn(row ?? NOTHING, row?.kind === 'assistant_text' && row.live);
-  const turn = row?.kind === 'assistant_text' && row.live ? current : shaped;
+  const { state, turn } = useTranscriptSurface(row ?? NOTHING);
+  const source = useDeliveredSource(row); // perf-under-load M5a (board 951): a streaming text's ask carries its source as it arrives
   const live = useWhileShown(transcriptStore, (s) => (row?.kind === 'assistant_text' ? liveBuffer(s.entries[storeKey], row) : undefined)); // perf-under-load M7: held while not shown
   const [expanded] = useDisclosure(`line:${row?.id ?? ''}`);
   if (row === undefined || state === undefined) return null;
@@ -85,7 +83,7 @@ function useRowAsk(row: Row | undefined): Ask | null {
     input ? { component, instanceId: input.instanceId, props: input.props as Record<string, unknown> } : null;
   switch (row.kind) {
     case 'user': return of('UserMessage', userInput(row, turn, revealed));
-    case 'assistant_text': return row.cut ? null : of('AssistantMessage', assistantInput({ ...row, markdown: live ?? row.markdown }, turn, revealed));
+    case 'assistant_text': return row.cut ? null : of('AssistantMessage', assistantInput({ ...row, markdown: live ?? row.markdown }, turn, revealed, source));
     case 'thinking': return of('AssistantMessage', thinkingInput(row, revealed));
     case 'group': return of('ToolGroup', groupInput(row, turn, state.pending, revealed));
     case 'cell': return asksAsRun(row) ? of('ToolGroup', standaloneRunInput(row, turn, state, revealed)) : of('ToolUse', toolInputs(row, turn, revealed, state)[0]); // M5's fix waves 1 and 2: a run of one asks its run's site, by its tool's table row

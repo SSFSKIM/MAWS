@@ -57,9 +57,27 @@ export function profiled<P extends object>(surface: Surface, Component: Componen
 // (`commitEnded`, a `Profiler` around the whole app) closes the commit the surfaces' calls before it belong to.
 let thisCommit = new Map<Surface, number>();
 let commitLog: Partial<Record<Surface, number>>[] = [];
+// perf-under-load M5a, review round 1 (board 951): each commit's surfaces with the `profiledBy` names it drew and the step
+// of the case it fell in (`markStep`), so a gate can say which row caused each of a surface's commits.
+let thisCommitNames = new Set<string>();
+let step = '';
+export interface AttributedCommit { step: string; surfaces: Partial<Record<Surface, number>>; names: string[] }
+let attributed: AttributedCommit[] = [];
+/** Names the step of a case the commits after it fall in, until the next. */
+export function markStep(label: string): void {
+  step = label;
+}
+/** The commits since the last call, each with its step, its surfaces and the names it drew. */
+export function takeAttributed(): AttributedCommit[] {
+  const taken = attributed;
+  attributed = [];
+  return taken;
+}
 export function commitEnded(): void {
   if (thisCommit.size > 0) commitLog.push(Object.fromEntries(thisCommit));
+  if (thisCommit.size > 0 || thisCommitNames.size > 0) attributed.push({ step, surfaces: Object.fromEntries(thisCommit), names: [...thisCommitNames] });
   thisCommit = new Map();
+  thisCommitNames = new Set();
 }
 /** The commits since the last call, each the surfaces it drew (a surface drawn by two instances counts 2). */
 export function takeCommitLog(): Partial<Record<Surface, number>>[] {
@@ -96,13 +114,19 @@ export function counted<P extends object>(Component: (props: P) => ReactNode, na
 /**
  * `Component` inside a `Profiler` whose commits are counted under `nameOf(props)` (perf-under-load M5a): a commit is
  * counted whenever anything in its subtree rendered, a render its own subscription or a child's started included, which
- * `counted` (its own body only) does not see. For the transcript's rows, each row's subtree apart.
+ * `counted` (its own body only) does not see. For the transcript's rows, each row's subtree apart, and the follow control.
+ * A `null` name is not counted. Each commit also lists the names it drew (`takeAttributed`).
  */
-export function profiledBy<P extends object>(Component: ComponentType<P>, nameOf: (props: P) => string): ComponentType<P> {
+export function profiledBy<P extends object>(Component: ComponentType<P>, nameOf: (props: P) => string | null): ComponentType<P> {
   function ProfiledBy(props: P): ReactNode {
     const name = nameOf(props);
+    const count = () => {
+      if (name === null) return;
+      rendered.set(name, (rendered.get(name) ?? 0) + 1);
+      thisCommitNames.add(name);
+    };
     return (
-      <Profiler id={name} onRender={() => rendered.set(name, (rendered.get(name) ?? 0) + 1)}>
+      <Profiler id={name ?? 'uncounted'} onRender={count}>
         <Component {...props} />
       </Profiler>
     );
