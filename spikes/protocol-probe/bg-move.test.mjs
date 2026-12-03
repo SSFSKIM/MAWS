@@ -721,25 +721,36 @@ test('sheet-waits: H6 and H7: with X\'s start receipt read as an earlier module\
   keptBy('sheet-waits', ids.x, ids.y);
 });
 
-test('sheet-agent: H8: q1, answered under X\'s address about 1.5 s before ← while the background agent waited on the model, reaches the agent or the main conversation, and the record never reads it delivered before it landed; q2, answered under Y\'s after the adoption, reaches the agent, which goes on in Y, once', () => {
+test('sheet-agent: H8 (N29): q1, sent to the background agent about 1.5 s before ← while it waited on the model, is not delivered by the send: at the cut it goes to the main conversation, never to the agent, and reaches main once; q2, answered under Y\'s address after the adoption, reaches the agent, which goes on in Y, once; the record reads neither delivered before its first landing', () => {
   const run = runOf('sheet-agent');
   const ids = idsOf(run);
   const asked = markOf(run, 'agent-asked').questions;
   assert.deepEqual(asked.map(([id, asker]) => [id, typeof asker?.agentId]), [['q1', 'string'], ['q2', 'string']]);
-  const agentFile = `-scratch-work/${ids.x}/subagents/agent-${asked[0][1].agentId}.jsonl`;
+  const agent = asked[0][1].agentId;
+  const agentFile = `-scratch-work/${ids.x}/subagents/agent-${agent}.jsonl`;
   keptBy('sheet-agent', ids.x, ids.y);
-  // q1: in the agent's transcript or the main conversation's (Y's), at least once
-  const q1 = canonical(run, run.before);
-  assert.ok(q1.length >= 1, 'q1 reached the agent or the main conversation');
-  assert.ok(q1.every((d) => [agentFile, fileOf(ids.y)].includes(d.file)), JSON.stringify(q1));
-  // the record never read q1 delivered before its first landing
-  for (const s of [...run.watches.early, ...run.watches.x]) {
-    if (s.delivered?.[run.before]) assert.ok(s.t >= run.q1Landed, `delivered at ${s.t}, landed at ${run.q1Landed}`);
-  }
-  // q2: once, in the agent's transcript, under Y's session id
-  const after = onceIn(run, run.after, agentFile);
-  assert.deepEqual([after.kind, after.session], ['user', ids.y]);
+  // q1, sent before the move: X's module finds the agent cut with no landing of it, and gives it to the main
+  // conversation (H8's second half), before the adoption; it reaches main once, the agent never
+  const cut = sheetLinesOf(run, ids.x, `the subagent ${agent} was cut: its transcript holds no landing of 1 sent answer; it goes to the main conversation`);
+  assert.equal(cut.length, 1);
+  const adopted = markOf(run, 'adopted');
+  assert.ok(cut[0].t < markOf(run, 'keeper').ms + 1000 && cut[0].t < adopted.t);
+  assert.deepEqual(adopted.sheets[ids.x].pending.filter((p) => p.key === run.before).map((p) => p.recipient), ['main']);
+  assert.equal(onceIn(run, run.before, ids.y).answered[0], 'q1');
+  // q2: once in the agent's transcript (the file under X's folder that Y links), under Y's session id. When the
+  // agent ended, its search had not found that row (written ms before), so q2 went to the main conversation too:
+  // N29's kept exception, at most once there
+  const q2 = canonical(run, run.after);
+  const inAgent = q2.filter((d) => d.file === agentFile);
+  assert.deepEqual(inAgent.map((d) => [d.kind, d.session]), [['user', ids.y]]);
+  assert.ok(q2.every((d) => [agentFile, fileOf(ids.y)].includes(d.file)) && q2.length <= 2, JSON.stringify(q2));
+  // the record never read either delivered before its first landing row
   const state = sheetRecord('sheet-agent', ids.x);
+  for (const [id, key] of [['q1', run.before], ['q2', run.after]]) {
+    const first = canonical(run, key).map((d) => d.at).sort()[0];
+    assert.ok(first && state.closed[id].deliveredAt >= first, `${id}: delivered ${state.closed[id].deliveredAt}, landed ${first}`);
+    for (const s of [...run.watches.early, ...run.watches.x]) if (s.delivered?.[key]) assert.ok(s.delivered[key] >= first, key);
+  }
   assert.deepEqual([state.pending, state.closed.q1.how, state.closed.q2.how], [[], 'answered', 'answered']);
 });
 

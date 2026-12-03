@@ -1,0 +1,40 @@
+{
+  "state": "working",
+  "detail": "done ASK",
+  "tempo": "blocked",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": []
+  },
+  "needs": "send a prompt to start",
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "template": "bg",
+  "respawnFlags": [
+    "--plugin-dir",
+    "/scratch/run/probe-m",
+    "--plugin-dir",
+    "/scratch/sminos-plugin",
+    "--permission-mode",
+    "default",
+    "--model",
+    "claude-haiku-4-5"
+  ],
+  "bgIsolation": "none",
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+  },
+  "interactiveLineage": true,
+  "intent": "RUN-ASK ask the person",
+  "sessionId": "8e7854bd-a417-4c97-8d16-79923d2f30e1",
+  "resumeSessionId": "8e7854bd-a417-4c97-8d16-79923d2f30e1",
+  "daemonShort": "8e7854bd",
+  "cwd": "/scratch/work",
+  "createdAt": "2026-12-03T01:31:16.160Z",
+  "updatedAt": "2026-12-03T01:31:16.667Z",
+  "firstTerminalAt": null,
+  "backend": "daemon"
+}

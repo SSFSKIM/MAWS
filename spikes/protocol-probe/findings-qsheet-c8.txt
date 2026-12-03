@@ -16,11 +16,11 @@ Verdict.
     a lever), H7 (the search made to fail after an adoption), H8's transition for an answer given after the move, H9
     (after an adoption and before one), H10, H11, H12, H16 (as the rig can place it), H17 (the record, the terminal's
     `show`, the refused put), H18, H19 (live: N1's second form makes the row), and the rows of §T8 the rig can make.
-  The known loss, H8's first half: an answer to a background agent's question, sent by X's module while the agent
-    waited on the model about 1.5 s before ←, was recorded delivered and is in no transcript (answer 6). The engine's
-    "delivered" for a send is a queueing. The ruling is N29 (a send counts as delivered only on landing evidence,
-    and one without it goes to the main conversation at a keeper change), built in M2b; the sets are recorded again
-    once M2b is merged, and `sheet-agent` then shows what reaches where.
+  H8 under N29 (the sminos of M2b): an answer sent to a background agent about 1.5 s before ←, while the agent waited
+    on the model, is no longer lost. The send is not taken as delivery; when the agent is cut at the move, X's module
+    gives the answer to the main conversation, where it lands once and never reaches the agent, and the record reads
+    it delivered only after that landing (answer 6). Before M2b the same answer was recorded delivered and reached no
+    transcript; that recording was the evidence for N29.
   Not exercised on the rig: the sub-parts listed under "Not on the rig", each with the staged suite that covers it.
   N1: of the two untried forms, ← in a second terminal that resumed Y writes a `continued-in` row in Y's transcript
   naming a third session Z; /background typed after the return writes none (answer 15).
@@ -39,8 +39,8 @@ Method.
   in the run's report; the export rewrites each to x.y.z and refuses a file whose name or contents still names one,
   a machine path (the engine's per-account temporary folder and the bridges' socket folder are rewritten to
   /scratch/), the account or the machine.
-  sminos is loaded from a checkout of the doperpowers repository at the merge of C8's M1 and M2 (the spec's <new>);
-  `sheet-cleanup` also runs the daemon of a checkout at that merge's first parent (<old>, BGMOVE_SMINOS_OLD).
+  sminos is loaded from a checkout of the doperpowers repository at the merge of C8's M2b (after M1 and M2, the
+  spec's <new>); `sheet-cleanup` also runs the daemon of a checkout from before C8 (<old>, BGMOVE_SMINOS_OLD).
   Every `sheet` scenario runs with SMINOS_QUESTION_SHEET set, the stand-in surface registered (its
   surfaces/mawsd.json, and the marker surfaces/mawsd.keepers beside it, written first: N27), the sheet's tool allowed,
   and a `perl` shim first on PATH.
@@ -114,14 +114,19 @@ Answers.
        retry, 30 s after the last failed search, clears the hold, and Y's next turn carries the dismissal once.
 6. A background agent's questions (set `sheet-agent`; H8). A background agent asks q1 and q2 on the sheet (each
    `asker` its agentId) and then waits on the model.
-     - In the recording before M2b: q1 answered under X's address about 1.5 s before ←; X's module sends it to the
-       agent; the send is answered delivered and the record closes q1 answered with `deliveredAt`; the agent's request
-       is cut at the move and resumed in Y; the message is in no transcript. Nothing was pending at the adoption, so
-       nothing carried it again. This is the loss N29 rules on.
+     - q1 answered under X's address about 1.5 s before ←: X's module sends it to the agent, and the record keeps it
+       pending, sent. 53 ms after ←, X's module finds the agent cut: "the subagent <id> was cut: its transcript holds
+       no landing of 1 sent answer; it goes to the main conversation". At the adoption the record holds q1 pending for
+       the main conversation; it lands there once (Y's next route) and never in the agent's transcript (H8's second
+       half: an outcome pending for the agent at the move goes to the main conversation, not to the agent again).
      - q2 answered under Y's address after the adoption reaches the agent, which goes on in Y, once: a user row in
-       the agent's transcript (the file under X's folder that Y links), with Y's session id.
-     - The test holds the set to N29: q1 reaches the agent or the main conversation, and the record never reads it
-       delivered before its first landing. It fails on the recording before M2b, by design.
+       the agent's transcript (the file under X's folder that Y links), with Y's session id. When the agent ended,
+       about 4 ms after that row was written, the module's search did not find it ("ended: its transcript holds no
+       landing of 1 sent answer"), so q2 went to the main conversation too, once: reaching main as well as the agent
+       is N29's kept exception, here reached by a race between the row's write and the search.
+     - The record read neither answer delivered before its first landing row.
+     - In the recording before M2b (sminos at <new>), the same q1 was recorded delivered by the send and reached no
+       transcript: the agent's request was cut at the move and resumed in Y without it. That was the evidence for N29.
 7. X resumed after an adoption (set `sheet-resumed`; H9). X's terminal ended, then `claude --resume <X>` in a terminal
    of its own: its start takes today's tool ("this conversation's sheet is kept by <Y8>") and makes no record; the
    record (state, .incarnation, bodies) is the same across the resume. A line put under X's address (the door's
@@ -193,10 +198,11 @@ test_sheet_log.py, M2 sminos/tests/mods/sheet-move.test.ts and sheet-delivery.te
   H7: the search cut short, and a row written to X after the seam: M2, "a key in a route's row before the row lands,
     the rest are cleared; the search stops at the row", "a search output cut at its bound counts its whole lines: the
     newest rows, printed first", "a seam with no transcript is no evidence: nothing is searched or settled".
-  H8: an outcome pending for the agent at the move going to the main conversation, never to the agent a second time:
-    M1, Adoption's `test_an_answer_queued_for_a_running_subagent_goes_to_it_at_the_adopting_start`, TheSeam's
-    `test_every_outcome_pending_at_the_change_is_held_for_the_main_conversation`; and M2b's suite for a sent outcome
-    without landing evidence (N29). The rig's `sheet-agent`, recorded after M2b, shows where q1 goes.
+  H8: an outcome queued for a running agent (not yet sent) at the adopting start going to it, and one held at the
+    seam: M1, Adoption's `test_an_answer_queued_for_a_running_subagent_goes_to_it_at_the_adopting_start`, TheSeam's
+    `test_every_outcome_pending_at_the_change_is_held_for_the_main_conversation`; a sent outcome's landing search,
+    its failure and its bound: M2b's suite (N29). The rig shows a sent outcome without landing going to main at the
+    cut (answer 6).
   H16: Y in a project other than X's, and an event X had written and not cleared not written again: M1,
     TheProjection's `test_after_a_move_src_names_x_the_writer_is_y_and_nothing_is_written_twice`,
     `test_a_projection_x_cut_after_its_append_is_finished_by_y_without_a_second_line`,
@@ -226,14 +232,13 @@ test_sheet_log.py, M2 sminos/tests/mods/sheet-move.test.ts and sheet-delivery.te
     on the rig.
   This version everywhere: rig, every `sheet` set.
 
-As run (one observation each; the recording committed before the fix round, to be replaced by the recording after
-M2b).
-  ← to the record naming Y: 1.39 to 1.85 s over eight idle moves (sheet 1.53, sheet-under-y 1.43, sheet-parked 1.61,
-  sheet-agent 1.83, sheet-resumed 1.85, sheet-wake 1.43, sheet-log 1.73, sheet-chain 1.39), and Z's 1.49 s after ← in
-  the second terminal; with a tool running at ←, 6.75 s. Beside MOVE_WAIT_MS 3,000.
-  /background to the record naming Y: 1.67 s.
-  A /fork's start with a record near: 3.96 s from the fork's first logged line to its choice (4.79 s from the Enter
+As run (one observation each, this recording: sminos at M2b's merge).
+  ← to the record naming Y: 1.60 to 2.10 s over eight idle moves (sheet 1.86, sheet-under-y 1.80, sheet-parked 1.64,
+  sheet-agent 2.10, sheet-resumed 1.60, sheet-wake 1.65, sheet-log 1.69, sheet-chain 1.95), and Z's 1.46 s after ← in
+  the second terminal; with a tool running at ←, 6.63 s. Beside MOVE_WAIT_MS 3,000.
+  /background to the record naming Y: 1.71 s.
+  A /fork's start with a record near: 3.81 s from the fork's first logged line to its choice (4.55 s from the Enter
   of /fork). Beside MOVE_WAIT_MS 3,000.
-  An answer under X's address to its line in Y's transcript: 643 ms (←), 745 ms (/background), 692 ms (X resumed).
-  Under Y's address: 626 ms, and 537 ms for the line put right after it.
+  An answer under X's address to its line in Y's transcript: 949 ms (←), 958 ms (/background), 658 ms (X resumed);
+  the line put right after it, 1.20 s from the answer. Under Y's address: 976 ms, and 1.28 s for the line after it.
   No step spent a model call.
