@@ -32,9 +32,10 @@ import { turnAtRest } from '../session/controls/types';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { ticks, useTranscriptStore } from '../stores/transcript';
-import { useWhileShown } from '../app/shown'; // perf-under-load M7
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 import type { TurnId } from '../transcript/model/rows';
 import { readComputerUse, type ComputerUseCall, type ComputerUseReading } from './reading';
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
 export const COMPUTER_USE_SETTLE_MS = 250; // a call that asks for permission first never flashes the line
 export const COMPUTER_USE_PAUSE_MS = BROWSER_AGENT_IDLE_MS; // 10 s, the Browser's "Agent is browsing" interval
@@ -205,8 +206,8 @@ const serverGoneOf = (status: EngineSessionStatus | undefined): boolean =>
 /** The strip's state for a session's full pane, and its Dismiss. */
 export function useComputerUse(appSessionId: AppSessionId): { state: StripState; dismiss(): void } {
   // perf-under-load M7, review round 1 (board 951): the transcript is read while the pane is shown, once on return
-  const transcript = useWhileShown(useTranscriptStore, (s) => s.entries[appSessionId]?.state ?? null); // a session's main transcript is keyed by its id on every route
-  const ticking = useWhileShown(useTranscriptStore, (s) => ticks(s, appSessionId));
+  const transcript = useWhileShown(transcriptStore, (s) => s.entries[appSessionId]?.state ?? null); // a session's main transcript is keyed by its id on every route
+  const ticking = useWhileShown(transcriptStore, (s) => ticks(s, appSessionId));
   const atRest = turnAtRest(useSessionControls(appSessionId)?.turn()); // a terminal session's port says no turn runs, and knows it
   const pending = useAttention((s) => selectPendingOf(s, appSessionId));
   const waiting = useMemo(() => waitingOf(pending), [pending]);

@@ -6,14 +6,15 @@
 import { assistantPresentation, MarkedText } from '../../../owner/to-human/Presenter';
 import { hasMessages } from '../../../owner/to-human/message-ink';
 import { liveBuffer, useTranscriptStore } from '../../../stores/transcript';
-import { useWhileShown } from '../../../app/shown';
+import { readable, useWhileShown } from '../../../app/shown';
 import type { Row } from '../../model/rows';
 import { useTranscriptContext } from '../context';
 import { Markdown } from '../markdown/Markdown';
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
 export function AssistantTextRow({ row, text }: { row: Extract<Row, { kind: 'assistant_text' }>; text?: string }) {
   const { storeKey } = useTranscriptContext();
-  const buffer = useWhileShown(useTranscriptStore, (state) => liveBuffer(state.entries[storeKey], row)); // perf-under-load M7: held while not shown
+  const buffer = useWhileShown(transcriptStore, (state) => liveBuffer(state.entries[storeKey], row)); // perf-under-load M7: held while not shown
   const markdown = text ?? buffer ?? row.markdown;
   if (!row.live && markdown.trim() === '') return null;
   const streaming = row.live ? assistantPresentation(markdown, true) : null;

@@ -38,7 +38,8 @@ import { SurfaceCellLine } from './Tools';
 
 import { useDisclosure, useTranscriptContext } from '../view/context';
 import { useOwnerChannelSurface, useTranscriptSurface } from './context';
-import { useWhileShown } from '../../app/shown'; // perf-under-load M7
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
 export function SurfaceUserRow({ row }: { row: Extract<Row, { kind: 'user' }> }) {
   const { appSessionId, state, turn } = useTranscriptSurface(row);
@@ -95,9 +96,9 @@ function useAssistantInput(row: Extract<Row, { kind: 'assistant_text' }>) {
   const { storeKey } = useTranscriptContext();
   const appSessionId = useOwnerChannelSurface(); // local comment threads never ask the attached session's surface
   // perf-under-load M7, review round 1 (board 951): read while shown; hidden or covered it holds still, and reads once on return
-  const turn = useWhileShown(useTranscriptStore, (s) => row.turnId === null ? undefined : s.entries[storeKey]?.state.turns.get(row.turnId));
-  const live = useWhileShown(useTranscriptStore, (s) => liveBuffer(s.entries[storeKey], row));
-  const revealed = useWhileShown(useTranscriptStore, (s) => s.entries[storeKey]?.state.ui.revealed); // UX wave U3
+  const turn = useWhileShown(transcriptStore, (s) => row.turnId === null ? undefined : s.entries[storeKey]?.state.turns.get(row.turnId));
+  const live = useWhileShown(transcriptStore, (s) => liveBuffer(s.entries[storeKey], row));
+  const revealed = useWhileShown(transcriptStore, (s) => s.entries[storeKey]?.state.ui.revealed); // UX wave U3
   const input = assistantInput({ ...row, markdown: live ?? row.markdown }, turn, revealed);
   const attached = useSurfaceAttached(appSessionId);
   const text = live ?? row.markdown;

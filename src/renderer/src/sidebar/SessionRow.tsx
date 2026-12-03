@@ -11,7 +11,7 @@ import { MachineChip } from '../app/MachineChip';
 import { greyWords, useMachineMark } from '../app/machine-mark';
 import { RowHideButton, SessionOverflow } from './menus';
 import { nowClock } from '../app/use-now';
-import { useWhileShown } from '../app/shown'; // perf-under-load M7
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 import { GlyphMark } from '../attention/GlyphMark';
 import { glyphFor } from '../attention/glyph';
 import { selectPendingOf, useAttention } from '../stores/attention';
@@ -25,6 +25,8 @@ import { RowTitle, useOwnersLabel } from './RowTitle'; // P5 O8 M5
 import { ReachMark } from './ReachMark'; // P5 O8 M6b
 import { setSessionUnread } from '../keymap/session-navigation';
 import { displayTitle } from '../sessions/title';
+const attentionStore = readable(useAttention); // perf-under-load M7: the store as `useWhileShown` reads it
+const sessionsStore = readable(useSessions); // perf-under-load M7: the store as `useWhileShown` reads it
 
 export const SESSION_DRAG_TYPE = 'application/x-maws-session';
 
@@ -36,20 +38,20 @@ export function SessionRow({ record: ranked, level, nested, indented = false }: 
   // perf-under-load M7 (board 951): the list hands the record as it ranks it, which may hold an earlier last-record time
   // (stores/sessions.ts, `selectListRecords`); the row draws the record as it is, so an append renders this row alone
   // Review round 1: the row's live reads hold still while the window is hidden, and read once when it shows again
-  const record = useWhileShown(useSessions, (s) => s.records.get(id)) ?? ranked;
-  const digest = useWhileShown(useSessions, (s) => s.digests.get(id));
-  const seenAt = useWhileShown(useSessions, (s) => selectSeenAt(s, id)); // P5 O7 M10: a remote record's activity past the record
-  const listing = useWhileShown(useSessions, (s) => s.listed.get(id)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
+  const record = useWhileShown(sessionsStore, (s) => s.records.get(id)) ?? ranked;
+  const digest = useWhileShown(sessionsStore, (s) => s.digests.get(id));
+  const seenAt = useWhileShown(sessionsStore, (s) => selectSeenAt(s, id)); // P5 O7 M10: a remote record's activity past the record
+  const listing = useWhileShown(sessionsStore, (s) => s.listed.get(id)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
   // E3 start: a side thread or fork nested under its parent (level 3 and deeper, its real depth for assistive tech) is
   // indented one step whatever its depth, marked `↳` and captioned by its anchor's label; one listed as a root says
   // whose it is (the parent's title when the store holds it)
-  const parentTitle = useWhileShown(useSessions, (s) => {
+  const parentTitle = useWhileShown(sessionsStore, (s) => {
     const parent = record.lineage === null ? undefined : s.records.get(record.lineage.parentAppSessionId);
     return parent === undefined ? null : displayTitle(parent);
   });
   const caption = lineageCaption(record, nested, parentTitle);
   // E3 end
-  const pending = useWhileShown(useAttention, (s) => selectPendingOf(s, id));
+  const pending = useWhileShown(attentionStore, (s) => selectPendingOf(s, id));
   const now = useWhileShown(nowClock, (at) => at);
   const tree = useTree();
   const nodeId = sessionNodeId(id);

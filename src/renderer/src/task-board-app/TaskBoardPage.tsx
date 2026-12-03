@@ -4,13 +4,26 @@
 // an Open elsewhere is the same address. The page calls neither `viewing` nor `opened`: the board does, for the person's
 // own press (B2's P13), so arriving at a task writes nothing. No `hrefOf`, the app having no address for a task, and no
 // `pairing`: what a lost link moves is the store's generation (Q5). While the board's switch is off the page says so.
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useLayout } from '../stores/layout';
 import { cardOf, chosenOf, taskBoard, useTaskBoard } from '../stores/task-board';
-import { TaskBoard } from '../task-board';
+import { TaskBoard, type TaskBoardHost } from '../task-board';
 import { TASKS } from './copy';
 import { windowTaskBoardHost } from './host';
+
+// The window's host, but answering for the chosen card with what the page read from the store.
+function withChosenCurrent(base: TaskBoardHost, task: string | null, current: boolean): TaskBoardHost {
+  return {
+    newKey: () => base.newKey(),
+    act: (line) => base.act(line),
+    current: (id) => (id === task ? current : base.current(id)),
+    get wakesMawsSessions() {
+      return base.wakesMawsSessions;
+    },
+    openLink: (url) => base.openLink(url),
+  };
+}
 
 export function TaskBoardPage({ task }: { task: string | null }) {
   // perf-under-load M7 (board 951): each value the page draws, apart, so a read that changes none of them (the read
@@ -22,9 +35,10 @@ export function TaskBoardPage({ task }: { task: string | null }) {
   const closedTrouble = useTaskBoard((s) => s.closedTrouble);
   const memory = useTaskBoard((s) => s.memory);
   const chosenCard = useTaskBoard(useShallow((s) => (task === null ? null : chosenOf(s, task))));
-  // the card asks the host whether its read is current (Q5), which reads the store: drawn again when that answer moves
-  useTaskBoard((s) => task !== null && (cardOf(s, task)?.current ?? false));
-  const host = windowTaskBoardHost();
+  // the card asks the host whether its read is current (Q5). The page subscribes to that answer for the chosen card and
+  // hands the board a host that gives it, so the board draws again when it moves.
+  const chosenCurrent = useTaskBoard((s) => task !== null && (cardOf(s, task)?.current ?? false));
+  const host = useMemo(() => withChosenCurrent(windowTaskBoardHost(), task, chosenCurrent), [task, chosenCurrent]);
   useEffect(() => taskBoard.show({ task }), [task]);
   useEffect(() => () => taskBoard.show(null), []);
 

@@ -99,6 +99,12 @@ export interface ReadableStore<S> {
 }
 
 /**
+ * A zustand store as `useWhileShown` reads it, taken at module scope (`const sessions = readable(useSessions)`): the
+ * React Compiler skips a component that passes a hook (a `use…` name) as a value.
+ */
+export const readable = <S,>(store: ReadableStore<S>): ReadableStore<S> => ({ getState: () => store.getState(), subscribe: (listener) => store.subscribe(listener) });
+
+/**
  * `select` over `store`, read while what calls it is shown. Hidden, it holds the last value it showed and hears no
  * write, so nothing draws; shown again, it reads the store once. `select` must give an equal (`Object.is`) value for an
  * unchanged state, as a zustand selector does.

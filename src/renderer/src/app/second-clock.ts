@@ -4,7 +4,7 @@
 // moves at the first tick after it is shown again: it follows its host's scope without re-rendering for it, so a return
 // costs the label no draw of its own. T3 Code measured three background chats falling from 3 frames a second to 1
 // this way; here a label behind a page or in a hidden window does no work at all.
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useRef, useSyncExternalStore } from 'react';
 import { useShownScope } from './shown';
 
 const listeners = new Set<() => void>();
@@ -77,9 +77,18 @@ export function useSecondClock(active: boolean, periodMs = 1_000): number {
     },
     [active, scope],
   );
-  const period = useCallback(() => Math.floor(Date.now() / periodMs), [periodMs]);
-  useSyncExternalStore(follow, period, period); // draws when the period moves on
-  return read();
+  // The reading is the snapshot itself, taken once per period: a value read beside the hook, not from it, is one the
+  // compiler may keep from the first render. Periods count from the whole second the label first read, so a slow label
+  // draws again a full period after it appears, as its own timer did.
+  const origin = useRef<number | null>(null);
+  const last = useRef<{ period: number; at: number } | null>(null);
+  const snapshot = useCallback(() => {
+    if (origin.current === null) origin.current = read();
+    const period = Math.floor((Date.now() - origin.current) / periodMs);
+    if (last.current?.period !== period) last.current = { period, at: read() };
+    return last.current.at;
+  }, [periodMs]);
+  return useSyncExternalStore(follow, snapshot, snapshot); // draws when the period moves on
 }
 
 /** Tests: how many timers the clock runs now (one or none). */
