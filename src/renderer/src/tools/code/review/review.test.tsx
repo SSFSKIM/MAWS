@@ -2081,6 +2081,29 @@ describe('review tool', () => {
     expect(useTranscriptStore.getState().entries[child], 'let go with the tab').toBeUndefined();
   });
 
+  // Landing 2 confirming review (board 951): another scope shown keeps the tab's saved turn, which Last turn returns
+  // to (`selectLastTurn`), so its key stays kept while Uncommitted is shown
+  it('keeps the saved turn’s key while another scope is shown, so Last turn chosen again still has the turn', async () => {
+    const child = `${A}:a1`;
+    const events = journalToEvents(loadSyntheticJournal('edit-and-receipt'));
+    const fixed = (snapshot: SessionEvent[]): TranscriptSource => ({ subscribe: () => () => {}, snapshot: () => Promise.resolve(snapshot) });
+    await act(() => useTranscriptStore.getState().attach(child, fixed(events)));
+    const divider = useTranscriptStore.getState().rows(child).find((row) => row.kind === 'divider' && row.files?.length);
+    const tab = {};
+    const view = renderHook((scope: 'turn' | 'uncommitted') => useReviewData({ appSessionId: A, directory: '/repo', scope, turnId: divider!.turnId!, tab }), { initialProps: 'turn' });
+    expect(view.result.current.list.phase).toBe('ready');
+    view.rerender('uncommitted'); // Uncommitted chosen: the tab keeps its turn
+    act(() => useTranscriptStore.getState().detach(child));
+    for (let n = 0; n <= DETACHED_KEPT; n++) {
+      await act(() => useTranscriptStore.getState().attach(`other-${n}`, fixed([])));
+      act(() => useTranscriptStore.getState().detach(`other-${n}`));
+    }
+    view.rerender('turn'); // Last turn chosen again
+    expect(view.result.current.list.phase, 'the saved turn still loaded').toBe('ready');
+    view.unmount();
+    act(() => useReview.getState().releaseTab(tab));
+  });
+
   it('says the turn is not loaded when the transcript store holds no such turn', async () => {
     render(<TestHost />);
     openReview({ scope: 'turn', turnId: T });
