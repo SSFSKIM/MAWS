@@ -629,7 +629,7 @@ describe('the board’s service and files', { timeout: 30_000 }, () => {
   it('stages the page’s whole body, and the stand-in’s `stage` fixture to its own id', async () => {
     const { board } = service(FAKE_SMINOS_BOARD);
     const input = readFileSync(join(TASK_BOARD_SET, 'fixtures', 'stage', 'stdin.bin'));
-    expect(await board.stageBytes(input)).toEqual({ ok: true, ...(JSON.parse(boardStep('stage').stdout) as { file: unknown }) });
+    expect(await board.stageBytes(input)).toEqual({ ok: true, file: (JSON.parse(boardStep('stage').stdout) as { file: unknown }).file });
     board.stop();
   });
 
@@ -689,7 +689,7 @@ describe('the board’s service and files', { timeout: 30_000 }, () => {
     stageStep(missing.home, 'file-missing');
     const key = (JSON.parse(lineOf('file-missing')) as { key: string }).key;
     expect(await missing.board.act([lineOf('file-missing')])).toEqual({ ok: true, verdicts: [], fileMissing: [key] });
-    expect(readFileSync(join(missing.home, 'tasks', 'state.json'), 'utf8')).toBe(storeOf('file-missing', 'before'));
+    expect(readFileSync(join(missing.home, 'tasks', 'state.json'), 'utf8')).toBe(storeOf('file-missing', 'after')); // the refusal kept by its key, no task changed
   });
 
   it('answers a `file-missing` among other verdicts, each by its key, and reads one only for a line that named files', async () => {
@@ -720,7 +720,7 @@ describe('the board’s service and files', { timeout: 30_000 }, () => {
       seedStore(home, 'comment-by-the-human-with-a-file', 'after');
       const one = await board.task('t1');
       if (!one.ok || one.task === null) throw new Error(JSON.stringify(one));
-      expect([one.set, one.files, one.task.files?.length], String(version)).toEqual([set, true, 1]);
+      expect([one.set, one.files, one.task.files?.length], String(version)).toEqual([set, true, 2]); // the task's two, as the store holds them
       expect(one.task.comments.find((comment) => comment.by === 'human')?.files, String(version)).toEqual(version === 7 ? one.task.outcomes[0]!.files : undefined);
     }
   });

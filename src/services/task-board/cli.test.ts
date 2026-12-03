@@ -55,7 +55,8 @@ describe('the board CLI with bytes', () => {
   });
 
   it('writes the output into a sink, each piece at the offset after the last, and says how many bytes it wrote', async () => {
-    const bytes = Buffer.alloc(300_000).map((_, i) => i % 251);
+    const bytes = Buffer.alloc(300_000);
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = i % 251;
     const fd = fileOf(bytes);
     const at = collect(1_000_000);
     try {

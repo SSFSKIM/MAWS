@@ -77,8 +77,9 @@ describe('the taskBoard namespace at the set’s version 6', () => {
   it('answers a reader of version 6, and one of version 5, and the door’s answer to a reopen beside the verdicts', () => {
     const list = example('list.json') as { set: number; seq: number; tasks: unknown[] };
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list }).ok).toBe(true);
-    const { set: six, ...five } = list;
-    expect(six).toBe(6);
+    const { set: seven, ...five } = list;
+    expect(seven).toBe(7); // the pin's example is of version 7 since B7
+    expect(validateCommandOutput('taskBoard.closed', { ok: true, board: { ...five, set: 6 } }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.closed', { ok: true, board: five }).ok).toBe(true);
     const shown = example('show.json') as { set: number; seq: number; task: unknown };
     expect(validateCommandOutput('taskBoard.task', { ok: true, seq: shown.seq, set: shown.set, task: shown.task }).ok).toBe(true);

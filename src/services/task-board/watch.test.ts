@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, BoardSnapshot } from '@shared/task-board/model';
 import { FAKE_SMINOS_BOARD, TASK_BOARD_FIXTURES, boardStep, heardCalls, seedStore, stageStep } from '../../../test/support/task-board-records';
-import { createTaskBoardService, type TaskBoardService } from './service';
+import { createTaskBoardService, type TaskBoardFiles, type TaskBoardService } from './service';
 import { BOARD_WATCH, watchBoard, type BoardWatch } from './watch';
 
 const ASKER = '5eed0000-0000-4000-8000-0000000000a1'; // the asker of every task in the pin's steps used here
@@ -57,7 +57,7 @@ interface Scene {
   home: string;
   heard: string;
   targets: string;
-  service: TaskBoardService;
+  service: TaskBoardService & TaskBoardFiles;
   watch: BoardWatch;
   clock: ReturnType<typeof manualClock>;
   emitted: BoardState[];

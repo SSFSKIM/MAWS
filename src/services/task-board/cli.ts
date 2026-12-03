@@ -94,8 +94,7 @@ export function runBoard(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly st
 function runBytes(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[], input: BoardInput, timeoutMs: number, sink: BoardSink | undefined): Promise<BoardRun> {
   const started = probing() ? performance.now() : null; // perf-under-load M0
   return new Promise((resolve) => {
-    let settled = false;
-    let bound: NodeJS.Timeout | undefined;
+    let settled = false; // `settle` runs only from callbacks, after `bound` is set
     const settle = (run: BoardRun) => {
       if (settled) return;
       settled = true;
@@ -107,7 +106,7 @@ function runBytes(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[],
     try {
       child = spawn(cli.path, [...args], { env: cli.env, stdio: [typeof input === 'string' ? 'pipe' : input.fd, 'pipe', 'pipe'], windowsHide: true });
     } catch {
-      return settle({ started: false });
+      return resolve({ started: false });
     }
     const end = () => {
       child.kill('SIGTERM');
@@ -168,7 +167,7 @@ function runBytes(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[],
         settle({ started: true, code: broken ? null : code, timedOut: false, overflowed: false, stdout: Buffer.concat(text).toString('utf8'), stderr, ...(sink !== undefined && { written }) });
       });
     });
-    bound = setTimeout(() => {
+    const bound = setTimeout(() => {
       settle({ started: true, code: null, timedOut: true, overflowed: false, stdout: '', stderr: '' });
       end();
     }, timeoutMs);

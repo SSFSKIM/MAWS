@@ -284,7 +284,7 @@ describe('the pin’s door steps under the model', () => {
   // B3's M4 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §20): the waker's line is the pin's `tell`
   const tellSteps = doorSteps.filter((step) => (step.stdin ?? '').includes('"act":"tell"'));
   it('holds a `tell` step for each of the door’s answers to one', () => {
-    expect(tellSteps.map((step) => step.name)).toEqual(['tell-after-none', 'tell-after-shown', 'tell-again', 'tell-form-2', 'tell-new-key-after-not-running', 'tell-not-addressable', 'tell-not-running', 'tell-not-the-target', 'tell-passes-over-no-wake', 'tell-sends-now']);
+    expect(tellSteps.map((step) => step.name)).toEqual(['tell-after-none', 'tell-after-shown', 'tell-again', 'tell-form-2', 'tell-form-3', 'tell-new-key-after-not-running', 'tell-not-addressable', 'tell-not-running', 'tell-not-the-target', 'tell-passes-over-no-wake', 'tell-sends-now']);
   });
 
   it.each(tellSteps)('$name: its `tell` line reads as the waker’s, and the waker writes it byte for byte', (step) => {

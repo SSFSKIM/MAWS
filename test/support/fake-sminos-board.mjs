@@ -71,7 +71,8 @@
 // And it exits 3 from `act` whenever CLAUDE_CODE_SESSION_ID is in its environment, as the door does.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { Buffer } from 'node:buffer';
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 
@@ -350,13 +351,40 @@ function kindOf(head) {
   return null;
 }
 
+// A descriptor read to its end, and bytes written whole, a pipe's EAGAIN waited out: a pipe the parent opened may be
+// non-blocking, where readFileSync and an exit after process.stdout.write lose bytes past what it held at once.
+function readAll(fd) {
+  const pieces = [];
+  const piece = Buffer.alloc(1024 * 1024);
+  for (;;) {
+    let read;
+    try {
+      read = readSync(fd, piece, 0, piece.length, null);
+    } catch (error) {
+      if (error.code === 'EAGAIN') continue;
+      throw error;
+    }
+    if (read === 0) return Buffer.concat(pieces);
+    pieces.push(Buffer.from(piece.subarray(0, read)));
+  }
+}
+function writeAll(fd, bytes) {
+  for (let at = 0; at < bytes.length; ) {
+    try {
+      at += writeSync(fd, bytes, at, bytes.length - at);
+    } catch (error) {
+      if (error.code !== 'EAGAIN') throw error;
+    }
+  }
+}
+
 // `task stage [F|-]`: the bytes copied into the store by their SHA-256, and the file's id, kind and size printed.
 function stage(args) {
   const source = args[0] ?? '-';
   const what = source === '-' ? 'standard input' : source;
   let bytes;
   try {
-    bytes = readFileSync(source === '-' ? 0 : source);
+    bytes = source === '-' ? readAll(0) : readFileSync(source);
   } catch {
     die(2, `sminos: task stage: ${what} could not be read`);
   }
@@ -383,7 +411,7 @@ function file(args) {
     if (!existsSync(path) || !lstatSync(path).isFile()) continue;
     const bytes = readFileSync(path);
     if (kindOf(bytes.subarray(0, 64)) !== kind || bytes.length > boundOf(kind)) continue;
-    process.stdout.write(bytes);
+    writeAll(1, bytes); // whole before the exit: process.exit drops what a pipe has not yet taken
     process.exit(0);
   }
   die(3, `sminos: task file: no file ${id} in the board's store`);
