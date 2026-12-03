@@ -41,25 +41,27 @@ function corpus(make: (i: number) => string): string[] {
   }
   return out;
 }
-const PROSE = (() => {
+// Each corpus is built only when its test runs, so a run that skips these tests builds nothing
+const prose = () => {
   const all: string[] = [];
   for (let seed = 1; all.reduce((n, t) => n + t.length, 0) < 2 * PARSE_CACHE_CHARS; seed += 1) all.push(...texts(synthesise({ turns: 300, seed })));
   return [...new Set(all)];
-})();
+};
 // Dense: about 10,000 characters a block, as the review's case (forty lists of about 10,000 characters)
-const KINDS: Record<string, string[]> = {
-  prose: PROSE,
-  lists: corpus((i) => Array.from({ length: 1_000 }, (_, j) => `- i${i}x${j}`).join('\n')),
-  tables: corpus((i) => ['| a | b | c |', '|---|---|---|', ...Array.from({ length: 600 }, (_, j) => `| ${i} | ${j} | z |`)].join('\n')),
-  inline: corpus((i) => Array.from({ length: 500 }, (_, j) => `**b${i}** _e${j}_ \`c\``).join(' ')),
+const KINDS: Record<string, () => string[]> = {
+  prose,
+  lists: () => corpus((i) => Array.from({ length: 1_000 }, (_, j) => `- i${i}x${j}`).join('\n')),
+  tables: () => corpus((i) => ['| a | b | c |', '|---|---|---|', ...Array.from({ length: 600 }, (_, j) => `| ${i} | ${j} | z |`)].join('\n')),
+  inline: () => corpus((i) => Array.from({ length: 500 }, (_, j) => `**b${i}** _e${j}_ \`c\``).join(' ')),
 };
 
 describe.skipIf(!enabled)('the parse cache’s figures', () => {
   it.each(Object.keys(KINDS))('(a) the heap it retains full at its bounds, on against off: %s', (kind) => {
     const p = processor();
     setParseCache(true);
+    const texts = KINDS[kind]!();
     const empty = heap();
-    for (const text of KINDS[kind]!) p.parse(text);
+    for (const text of texts) p.parse(text);
     const size = parseCacheSize();
     const full = heap();
     setParseCache(false);
@@ -70,6 +72,21 @@ describe.skipIf(!enabled)('the parse cache’s figures', () => {
     expect(size.objects).toBeLessThanOrEqual(PARSE_CACHE_OBJECTS);
     expect(retained).toBeLessThan(10 * 1_048_576);
     setParseCache(true);
+  });
+
+  it('(c) short spans cut from long replies, as a folded head caches them: what twenty kept spans retain', () => {
+    const p = processor();
+    setParseCache(true);
+    p.parse('A **warm-up** parse, so the processor\'s own first-use work is not counted.');
+    setParseCache(true);
+    const before = heap();
+    for (let i = 0; i < 20; i += 1) {
+      const reply = `reply ${i} `.padEnd(1_000_000, `w${i} `) + `<message>The run ${i} passed: **twelve** of twelve.</message> after`;
+      p.parse(reply.slice(reply.indexOf('<message>') + 9, reply.indexOf('</message>')).trim());
+    }
+    const retained = heap() - before;
+    console.log(JSON.stringify({ kind: 'spans of 1 MB replies', kept: parseCacheSize(), retainedMiB: MiB(retained) }));
+    expect(retained).toBeLessThan(2 * 1_048_576);
   });
 
   it('(b) the largest fixture block: the uncached baseline, an enabled miss and a hit', () => {

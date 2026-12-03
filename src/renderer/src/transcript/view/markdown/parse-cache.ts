@@ -16,6 +16,9 @@
 // Only finished text reaches it: Markdown.tsx puts the plugin only where the caller says the text is finished, never in a
 // live block's list, so a streaming text is never kept.
 //
+// An entry keeps nothing beyond its own text: on a miss it parses a fresh copy of the text, so neither its key nor any
+// string in its tree is a view into a longer string the text was cut from (a folded head's span of a reply).
+//
 // Two bounds, across every processor, each with no entry over a quarter of it, the least recently used evicted first:
 // - 400,000 source characters (M6 set 500,000; a full cache of prose at that bound held 11.5 MiB of heap);
 // - 120,000 objects in the kept trees, counted by the same walk. This is the bound that holds the heap under 10 MiB on
@@ -90,6 +93,8 @@ function vouchedCopy(value: unknown, walk: { seen: Set<object>; objects: number;
   const keys = Reflect.ownKeys(object);
   if (Array.isArray(object)) {
     if (Object.getPrototypeOf(object) !== Array.prototype || keys.length !== object.length + 1) return REJECT; // holes or extra properties
+    const length = Object.getOwnPropertyDescriptor(object, 'length')!;
+    if (length.writable !== true) return REJECT; // a copy's length is always writable
     const out = new Array<unknown>(object.length);
     for (let i = 0; i < object.length; i += 1) {
       if (!Object.hasOwn(object, i) || !plainProperty(object, String(i))) return REJECT;
@@ -144,6 +149,12 @@ function keep(owner: Map<string, Entry>, text: string, tree: unknown): void {
 
 type Parser = (text: string, file: unknown) => unknown;
 
+// A copy of `text` with storage of its own. A JSON round trip builds a new string character by character, lone
+// surrogates included (`JSON.stringify` escapes them, `JSON.parse` restores them), so the copy is never a view into the
+// string it came from. Checked against V8 in parse-cache.test.ts: twenty spans cut from 1 MB replies, kept, retain
+// about 0.03 MiB this way and about 19 MiB without.
+const ownCopy = (text: string): string => JSON.parse(JSON.stringify(text)) as string;
+
 /**
  * The remark plugin: wraps the parser of the processor it is attached to, with entries of that processor instance's own.
  * What the key separates is processor instances, not every set of options: the text-to-tree step depends only on the
@@ -179,8 +190,13 @@ export const remarkParseCache: Plugin = Object.defineProperty(function remarkPar
       return copy(hit.tree);
     }
     count('markdown.cache.miss');
-    const tree = parse(text, file);
-    keep(entries, text, tree);
+    if (text.length > PARSE_CACHE_ENTRY_CHARS) return parse(text, file); // never kept
+    // Parse a fresh copy of the text, never the text itself: the text may be a short cut of a much longer string, which
+    // V8 keeps as a view into the longer string's storage, and the tree's strings are cut from what the parser was given.
+    // Parsed from the copy, the entry (its key and every string in its tree) keeps only its own text alive.
+    const own = ownCopy(text);
+    const tree = parse(own, file);
+    keep(entries, own, tree);
     return tree;
   };
 } as Plugin, 'name', { value: 'remarkParseCache' });

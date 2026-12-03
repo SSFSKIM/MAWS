@@ -5,6 +5,8 @@
 // turns it all off, and the parse is timed as `time.markdown.parse`. Round 1 (the M18 review): the weight bound (objects
 // in the kept trees, which is what the heap pays for, beside source characters), and a check that keeps only trees whose
 // exact shape a plain copy reproduces, run end to end through a real remark processor.
+import { getHeapStatistics, setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { toHtml } from 'hast-util-to-html';
 import remarkParse from 'remark-parse';
 import remarkRehype from 'remark-rehype';
@@ -131,6 +133,7 @@ describe('the parse cache', () => {
       children[1] = { type: 'text', value: 'v' }; // index 0 is a hole
       return { type: 'root', children } as never;
     }],
+    ['an array whose length is read-only', () => ({ type: 'root', children: Object.defineProperty([{ type: 'text', value: 'v' }], 'length', { writable: false }) })],
     ['an extra property on an array', () => ({ type: 'root', children: Object.assign([{ type: 'text', value: 'v', position: { start: { offset: 0 }, end: { offset: 1 } } }], { extra: 1 }) })],
     ['a function', () => ({ type: 'root', children: [], data: () => 1 })],
     ['a bigint', () => ({ type: 'root', children: [], data: 1n })],
@@ -232,5 +235,27 @@ describe('the parse cache', () => {
     } finally {
       measure.mockRestore();
     }
+  });
+
+  it('a kept entry pins none of the larger text its source was cut from', () => {
+    // a folded head caches a short span cut from a long reply (`markedSpans`: slice, then trim); V8 makes such a cut a view
+    // into the reply's own storage, so a tree or key that keeps the cut keeps the whole reply alive
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+    const heap = () => {
+      gc();
+      gc();
+      return getHeapStatistics().used_heap_size;
+    };
+    const p = unified().use(remarkParse).use(remarkParseCache).freeze();
+    const before = heap();
+    for (let i = 0; i < 20; i += 1) {
+      const reply = `reply ${i} `.padEnd(1_000_000, `w${i} `) + `<message>The run ${i} passed: **twelve** of twelve.</message> after`; // 1 MB each
+      const span = reply.slice(reply.indexOf('<message>') + 9, reply.indexOf('</message>')).trim();
+      p.parse(span);
+    }
+    const retained = heap() - before;
+    expect(parseCacheSize()).toMatchObject({ entries: 20 }); // all twenty kept
+    expect(retained).toBeLessThan(2 * 1_048_576); // their own text and trees; pinned, it read about 19 MiB
   });
 });
