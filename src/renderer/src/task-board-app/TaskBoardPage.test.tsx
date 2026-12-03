@@ -112,6 +112,19 @@ describe('the board’s page', () => {
     });
   }
 
+  // perf-under-load M7, review round 2 (board 951): the page subscribes to each value apart, so the wake bit moving alone
+  // (the board's snapshot unchanged) must still redraw the box
+  it('shows the wake box when only the state’s wake bit turns on, and hides it when it turns off', async () => {
+    const gone = pinTask({ target: { state: 'gone', runner: 'maws' } }, 't1');
+    await opened('t1', ON(false), read([gone, pinTask({}, 't2')]));
+    const box = () => screen.queryByRole('checkbox', { name: BOARD_WORDS.wake(ASKER) });
+    expect(box()).toBeNull();
+    act(() => fake.event('taskBoard.changed', ON(true)));
+    expect(box()?.getAttribute('aria-checked'), 'the box, once MAWS wakes').toBe('true');
+    act(() => fake.event('taskBoard.changed', ON(false)));
+    expect(box(), 'no box once it does not').toBeNull();
+  });
+
   it('offers no new act on a card read before the link came back, until its first read since has landed; a line pressed before is offered as it was (Q5)', async () => {
     await opened('t1');
     act(() => fireEvent.click(press('Done')));

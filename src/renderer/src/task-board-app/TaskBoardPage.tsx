@@ -7,20 +7,20 @@
 import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useLayout } from '../stores/layout';
-import { cardOf, chosenOf, taskBoard, useTaskBoard } from '../stores/task-board';
+import { cardOf, chosenOf, taskBoard, useTaskBoard, wakesMawsOf } from '../stores/task-board';
 import { TaskBoard, type TaskBoardHost } from '../task-board';
 import { TASKS } from './copy';
 import { windowTaskBoardHost } from './host';
 
-// The window's host, but answering for the chosen card with what the page read from the store.
-function withChosenCurrent(base: TaskBoardHost, task: string | null, current: boolean): TaskBoardHost {
+// The window's host, answering what the board draws from the store with what the page read and subscribed to: whether
+// the chosen card's read is current, and whether MAWS wakes its sessions. A new host when either moves, so the board
+// draws again for it.
+function withRead(base: TaskBoardHost, task: string | null, current: boolean, wakes: boolean): TaskBoardHost {
   return {
     newKey: () => base.newKey(),
     act: (line) => base.act(line),
     current: (id) => (id === task ? current : base.current(id)),
-    get wakesMawsSessions() {
-      return base.wakesMawsSessions;
-    },
+    wakesMawsSessions: wakes,
     openLink: (url) => base.openLink(url),
   };
 }
@@ -35,10 +35,11 @@ export function TaskBoardPage({ task }: { task: string | null }) {
   const closedTrouble = useTaskBoard((s) => s.closedTrouble);
   const memory = useTaskBoard((s) => s.memory);
   const chosenCard = useTaskBoard(useShallow((s) => (task === null ? null : chosenOf(s, task))));
-  // the card asks the host whether its read is current (Q5). The page subscribes to that answer for the chosen card and
-  // hands the board a host that gives it, so the board draws again when it moves.
+  // the card asks the host whether its read is current (Q5) and whether MAWS wakes its sessions (Q7). The page subscribes
+  // to both and hands the board a host that gives them, so the board draws again when either moves.
   const chosenCurrent = useTaskBoard((s) => task !== null && (cardOf(s, task)?.current ?? false));
-  const host = useMemo(() => withChosenCurrent(windowTaskBoardHost(), task, chosenCurrent), [task, chosenCurrent]);
+  const wakes = useTaskBoard(wakesMawsOf);
+  const host = useMemo(() => withRead(windowTaskBoardHost(), task, chosenCurrent, wakes), [task, chosenCurrent, wakes]);
   useEffect(() => taskBoard.show({ task }), [task]);
   useEffect(() => () => taskBoard.show(null), []);
 
