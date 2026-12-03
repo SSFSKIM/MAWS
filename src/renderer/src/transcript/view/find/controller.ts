@@ -400,6 +400,13 @@ export function createFindController(deps: FindDeps): FindController {
         if (result !== 'done' || stale() || (assembled === null && !walk?.counting)) continue;
         await deps.clock.yield();
         if (stale()) continue;
+        // An older page that landed during the yield must be counted before the walk settles. A walk settled on the rows
+        // from before the page would miss the page's matches. A plain count (no walk) is shown as it is: the recount
+        // timer corrects it, and checking it too would let a live stream hold the count back forever.
+        if (walk?.counting && assembledFrom?.entry !== entry()) {
+          again = true;
+          continue;
+        }
         counting = true;
         if (assembled !== null) show(assembled);
         else if (walk?.counting) settleWalk(); // a recount already showed the page's rows, or it brought none
