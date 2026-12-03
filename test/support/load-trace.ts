@@ -27,6 +27,7 @@ export interface TraceEvent {
   pid: number;
   tid: number;
   id?: string;
+  id2?: { local?: string; global?: string }; // an async span's id (a `performance.measure`'s `b` and `e`)
   args?: { name?: string; data?: ProfileData };
 }
 
@@ -92,11 +93,20 @@ export interface SwitchParts {
   paintMs: number;
   otherMs: number; // the main thread busy in events of no part
   waitMs: number; // the main thread idle inside the switch
-  longTasks: number; // perf-under-load M18: the main thread's top-level tasks over 50 ms that overlap the switch
-  longestTaskMs: number; // the longest top-level task that overlaps the switch, counted whole (0: none)
+  // perf-under-load M18: the main thread's scheduler tasks (TASKS) over 50 ms that overlap the switch, and the longest one
+  // that does, each counted whole; null when the trace holds no scheduler task to read
+  longTasks: number | null;
+  longestTaskMs: number | null;
+  markdownParseMs: number; // the page's parse spans (PARSE_SPAN) inside the switch; taken out of the phases they ran in
 }
 
 export const LONG_TASK_MS = 50;
+// The scheduler's task events, the first a trace holds (as e2e/support/design-frames.ts reads them); a long-task
+// observer's tasks are these
+export const TASKS = ['RunTask', 'ThreadControllerImpl::RunTask'];
+// The span the page's parse cache marks around each parse with `performance.measure` while its probe is on
+// (src/renderer/src/transcript/view/markdown/parse-cache.ts `PARSE_MEASURE`); Chrome writes it as a `b` and an `e` paired by id
+export const PARSE_SPAN = 'maws.markdown.parse';
 
 const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
 
@@ -158,18 +168,38 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
   if (!main) throw new Error(`the trace has no main thread for renderer ${rendererPid}`);
   // the main thread's complete events as a tree: an event's parent is the innermost earlier one whose span holds it
   const own = events.filter((e) => e.ph === 'X' && e.pid === rendererPid && e.tid === main.tid && typeof e.dur === 'number').sort((a, b) => a.ts - b.ts || b.dur! - a.dur!);
-  const nodes = own.map((e) => ({ e, part: partOf(e.name), children: [] as TraceEvent[], top: false }));
+  const nodes = own.map((e) => ({ e, part: partOf(e.name), children: [] as TraceEvent[] }));
   const stack: typeof nodes = [];
   for (const node of nodes) {
     while (stack.length > 0 && stack.at(-1)!.e.ts + stack.at(-1)!.e.dur! <= node.e.ts) stack.pop();
     const parent = stack.at(-1);
-    node.top = parent === undefined; // a task of its own: what a long-task observer would see
     if (parent) {
       parent.children.push(node.e);
       node.part ??= parent.part; // a name of no part takes its nearest ancestor's
     }
     stack.push(node);
   }
+  // the scheduler's tasks: the first task name the main thread holds, each outermost event of it
+  const taskName = TASKS.find((n) => own.some((e) => e.name === n));
+  const tasks: [number, number][] = [];
+  for (const e of own) {
+    if (e.name !== taskName) continue;
+    const last = tasks.at(-1);
+    if (last && e.ts < last[1]) continue; // inside a task already counted
+    tasks.push([e.ts, e.ts + e.dur!]);
+  }
+  // the page's parse spans, as disjoint intervals; and those parts of them that are script, which the samples split
+  const open = new Map<string, number>();
+  const parse: [number, number][] = [];
+  for (const e of [...events].filter((x) => x.pid === rendererPid && x.name === PARSE_SPAN && (x.ph === 'b' || x.ph === 'e')).sort((a, b) => a.ts - b.ts)) {
+    const id = e.id2?.local ?? e.id2?.global ?? e.id ?? '';
+    if (e.ph === 'b') open.set(id, e.ts);
+    else if (open.has(id)) {
+      parse.push([open.get(id)!, e.ts]);
+      open.delete(id);
+    }
+  }
+  parse.sort((a, b) => a[0] - b[0]);
   // the script events' own time as disjoint intervals: each script event's span less its children's
   const script: [number, number][] = [];
   for (const { e, part, children } of nodes) {
@@ -182,25 +212,26 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
     if (e.ts + e.dur! > at) script.push([at, e.ts + e.dur!]);
   }
   script.sort((a, b) => a[0] - b[0]);
+  const parseScript: [number, number][] = [];
+  for (const [a0, a1] of parse) for (const [b0, b1] of script) if (b0 < a1 && b1 > a0) parseScript.push([Math.max(a0, b0), Math.min(a1, b1)]);
+  parseScript.sort((a, b) => a[0] - b[0]);
   const samples = samplesOf(events, rendererPid, main.tid);
   const ms = (us: number) => Math.round(us / 10) / 100;
 
   return switches.map(({ from, to }) => {
     const parts: Record<Part, number> = { script: 0, layout: 0, paint: 0, other: 0 };
-    let longTasks = 0;
-    let longest = 0;
-    for (const { e, part, children, top } of nodes) {
+    const overlapping = tasks.filter(([a, b]) => overlap(a, b, from, to) > 0).map(([a, b]) => b - a);
+    const longTasks = taskName === undefined ? null : overlapping.filter((d) => d > LONG_TASK_MS * 1_000).length;
+    const longest = taskName === undefined ? null : Math.max(0, ...overlapping);
+    for (const { e, part, children } of nodes) {
       const inside = overlap(e.ts, e.ts + e.dur!, from, to);
       if (inside === 0) continue;
-      if (top) {
-        longest = Math.max(longest, e.dur!);
-        if (e.dur! > LONG_TASK_MS * 1_000) longTasks += 1;
-      }
       const self = inside - children.reduce((sum, c) => sum + overlap(c.ts, c.ts + c.dur!, from, to), 0);
       parts[part ?? 'other'] += Math.max(0, self);
     }
     // each sample's time inside the switch and inside script, by its phase; what the samples cover of script
     const phases: Record<string, number> = { validation: 0, reduce: 0, composer: 0, query: 0, measure: 0, reactRender: 0, reactCommit: 0 };
+    const parsed: Record<string, number> = {}; // the parse inside each phase's samples ('' for none)
     const leaves = new Map<string, { self: number; rest: number }>();
     let covered = 0;
     for (const s of samples) {
@@ -209,6 +240,8 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
       if (t === 0) continue;
       covered += t;
       if (s.phase !== null) phases[s.phase]! += t;
+      const p = within(Math.max(s.at, from), Math.min(s.end, to), parseScript);
+      if (p > 0) parsed[s.phase ?? ''] = (parsed[s.phase ?? ''] ?? 0) + p;
       const leaf = leaves.get(s.leaf) ?? { self: 0, rest: 0 };
       leaf.self += t;
       if (s.phase === null) leaf.rest += t;
@@ -220,6 +253,7 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
     const scriptOwn = parts.script - measure;
     const named = phases.validation! + phases.reduce! + phases.composer! + phases.query! + phases.reactRender! + phases.reactCommit!;
     const rest = Math.max(0, scriptOwn - named);
+    const less = (phase: string, us: number) => Math.max(0, us - (parsed[phase] ?? 0)); // the parse is markdown's, not the phase's
     const topFunctions = [...leaves]
       .sort((a, b) => b[1].self - a[1].self)
       .slice(0, TOP_FUNCTIONS)
@@ -229,16 +263,18 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
       });
     const busy = parts.script + parts.layout + parts.paint + parts.other;
     const phase = (us: number) => (known ? ms(us) : null);
+    let parseInside = 0;
+    for (const [a, b] of parse) parseInside += overlap(a, b, from, to);
     return {
       totalMs: ms(to - from),
       scriptMs: ms(scriptOwn),
-      validationMs: phase(phases.validation!),
-      reduceMs: phase(phases.reduce!),
-      composerMs: phase(phases.composer!),
-      queryMs: phase(phases.query!),
-      reactRenderMs: phase(phases.reactRender!),
-      reactCommitMs: phase(phases.reactCommit!),
-      scriptRestMs: phase(rest),
+      validationMs: phase(less('validation', phases.validation!)),
+      reduceMs: phase(less('reduce', phases.reduce!)),
+      composerMs: phase(less('composer', phases.composer!)),
+      queryMs: phase(less('query', phases.query!)),
+      reactRenderMs: phase(less('reactRender', phases.reactRender!)),
+      reactCommitMs: phase(less('reactCommit', phases.reactCommit!)),
+      scriptRestMs: phase(less('', rest)),
       topFunctions: known ? topFunctions : null,
       phaseCoverage: Math.round(coverage * 100) / 100,
       layoutMs: ms(parts.layout + measure),
@@ -246,7 +282,8 @@ export function switchParts(events: readonly TraceEvent[], switches: readonly { 
       otherMs: ms(parts.other),
       waitMs: ms(Math.max(0, to - from - busy)),
       longTasks,
-      longestTaskMs: ms(longest),
+      longestTaskMs: longest === null ? null : ms(longest),
+      markdownParseMs: ms(parseInside),
     };
   });
 }
@@ -265,22 +302,16 @@ export function switchSpans(events: readonly TraceEvent[], rendererPid: number, 
 }
 
 /**
- * perf-under-load M18: a switch's parts with the page's markdown timers read around it. `markdownMs` is the whole-text
- * passes, the highlighting and the parse (`time.markdown.pass`, `time.highlight`, `time.markdown.parse`), with the parse
- * also on its own. The parse runs inside a component's render (Streamdown parses each block as it renders it), so it
- * leaves React's render pass; the passes and the highlighting leave the rest of script, as before. Neither goes below
- * zero, and a withheld phase (null) stays withheld.
+ * perf-under-load M18: a switch's markdown part. The parse is the trace's own (`markdownParseMs`, the page's parse spans
+ * inside the switch, already taken out of the phases its samples fell in: mostly React's render pass, where Streamdown
+ * parses each block as it renders it). The whole-text passes and the highlighting are the page's counters read around
+ * the switch (`time.markdown.pass`, `time.highlight`), and leave the rest of script as before, never below zero; a
+ * withheld rest (null) stays withheld.
  */
-export function withMarkdown<P extends { reactRenderMs: number | null; scriptRestMs: number | null }>(parts: P, timers: { passMs: number; highlightMs: number; parseMs: number }): P & { markdownMs: number; markdownParseMs: number } {
+export function withMarkdown<P extends { scriptRestMs: number | null; markdownParseMs: number }>(parts: P, timers: { passMs: number; highlightMs: number }): P & { markdownMs: number } {
   const round = (v: number) => Math.round(v * 1_000) / 1_000;
-  const less = (v: number | null, by: number) => (v === null ? null : round(Math.max(0, v - by)));
-  return {
-    ...parts,
-    reactRenderMs: less(parts.reactRenderMs, timers.parseMs),
-    scriptRestMs: less(parts.scriptRestMs, timers.passMs + timers.highlightMs),
-    markdownMs: round(timers.passMs + timers.highlightMs + timers.parseMs),
-    markdownParseMs: round(timers.parseMs),
-  };
+  const others = timers.passMs + timers.highlightMs;
+  return { ...parts, scriptRestMs: parts.scriptRestMs === null ? null : round(Math.max(0, parts.scriptRestMs - others)), markdownMs: round(others + parts.markdownParseMs) };
 }
 
 // The parts a switch spends, of which M18's entry reading is the largest: the wait (the main thread idle, which the
@@ -327,21 +358,28 @@ export function topFunctionsOf(parts: readonly Pick<SwitchParts, 'topFunctions' 
 }
 
 /**
- * perf-under-load M18's question of the switches to one session with the parse cache on: does a task over 50 ms remain
- * (the median switch's longest top-level task is over it), and what is the largest part, and the largest past markdown,
- * which is the part to take next if a long task remains. `ranked` is every spent part's median, largest first.
+ * perf-under-load M18's question of the switches to one session with the parse cache on. A long task remains if any
+ * switch holds a scheduler task over 50 ms: `withLongTask` of `switches` say how many (null: the trace had no task to
+ * read), with the median of each switch's longest task beside it as context only. `ranked` is every measured part's
+ * median, largest first; `largest` and `nextLargest` (the largest past markdown, the part to take next) are withheld
+ * while any part is unmeasured in every switch, since it could be the largest.
  */
-export function cacheReading(parts: readonly Record<string, unknown>[]): { switches: number; withLongTask: number; longestTaskMs: number | null; longTask: boolean; ranked: [string, number][]; largest: string | null; nextLargest: string | null } {
+export function cacheReading(parts: readonly Record<string, unknown>[]): { switches: number; withLongTask: number | null; longTask: boolean | null; medianLongestTaskMs: number | null; ranked: [string, number][]; unmeasured: string[]; largest: string | null; nextLargest: string | null } {
   const { medians } = switchSummary(parts);
-  const ranked = SPENT_PARTS.flatMap((k) => (typeof medians[k] === 'number' ? [[k, medians[k]] as [string, number]] : [])).sort((a, b) => b[1] - a[1]);
-  const longest = medians.longestTaskMs ?? null;
+  const spent = SPENT_PARTS.filter((k) => k in medians);
+  const ranked = spent.flatMap((k) => (typeof medians[k] === 'number' ? [[k, medians[k]] as [string, number]] : [])).sort((a, b) => b[1] - a[1]);
+  const unmeasured = spent.filter((k) => medians[k] === null);
+  const read = parts.length > 0 && parts.every((p) => typeof p.longTasks === 'number');
+  const withLongTask = read ? parts.filter((p) => (p.longTasks as number) > 0).length : null;
+  const known = unmeasured.length === 0;
   return {
     switches: parts.length,
-    withLongTask: parts.filter((p) => typeof p.longTasks === 'number' && p.longTasks > 0).length,
-    longestTaskMs: longest,
-    longTask: longest !== null && longest > LONG_TASK_MS,
+    withLongTask,
+    longTask: withLongTask === null ? null : withLongTask > 0,
+    medianLongestTaskMs: medians.longestTaskMs ?? null,
     ranked,
-    largest: ranked[0]?.[0] ?? null,
-    nextLargest: ranked.find(([k]) => k !== 'markdownMs')?.[0] ?? null,
+    unmeasured,
+    largest: known ? (ranked[0]?.[0] ?? null) : null,
+    nextLargest: known ? (ranked.find(([k]) => k !== 'markdownMs')?.[0] ?? null) : null,
   };
 }

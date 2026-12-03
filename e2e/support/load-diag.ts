@@ -17,10 +17,11 @@
 //               main's difference (M9)
 //   switch      twenty tab switches with the markdown parse cache off, then twenty with it on, each split into Design
 //               §1's phases from a trace of the renderer with its sampled stacks (test/support/load-trace.ts) and the
-//               page's markdown timers (the passes, the highlighting and the parse, the parse taken out of React's
-//               render), with each switch's long tasks; anything but twenty complete switches a series is refused (M18).
-//               It answers whether a switch to the shown session still holds a task over 50 ms with the cache on, and
-//               if so names the next largest part. A `session.events` round trip, timed after each switch, is reported
+//               page's markdown work (the parse from its own spans in the trace, taken out of the phase it ran in; the
+//               passes and highlighting from its counters), with each switch's scheduler tasks over 50 ms; anything but
+//               twenty complete switches a series is refused (M18). It answers how many switches to the shown session
+//               still hold a task over 50 ms with the cache on, and if any do, names the next largest part; and what
+//               the cache holds at the end, with the renderer's heap after GC with it full and emptied. A `session.events` round trip, timed after each switch, is reported
 //               apart as a probe (the switch's own request is not separable from the wait), never among the parts
 //   owners      each daemon's heap by owner, the retained size by class from a heap snapshot's dominator tree (M13)
 //   retention   five minutes of deltas at burst rate into the shown session, as fifteen 20 s burst turns (about a
@@ -198,6 +199,14 @@ const parseCache = (page: Page, on: boolean): Promise<boolean> =>
     return probe.parseCache(value);
   }, on);
 
+/** What the page's parse cache holds now (perf-under-load M18): entries, source characters and objects in its trees. */
+const parseCacheHolds = (page: Page): Promise<{ entries: number; chars: number; objects: number }> =>
+  page.evaluate(() => {
+    const probe = (window as unknown as { __maws_loadProbe?: { parseCacheSize?: () => { entries: number; chars: number; objects: number } } }).__maws_loadProbe;
+    if (typeof probe?.parseCacheSize !== 'function') throw new Error('the page has no parse cache reading');
+    return probe.parseCacheSize();
+  });
+
 /** A `session.events` round trip for a session, as the page's bridge makes it: whether it was answered, and its ms. */
 const roundTrip = (page: Page, appSessionId: string): Promise<{ ok: boolean; ms: number }> =>
   page.evaluate(async (id) => {
@@ -258,7 +267,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     const rendererPid = await scene.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getOSProcessId());
     const series = async (cache: boolean) => {
       if ((await parseCache(scene.page, cache)) !== cache) throw new Error(`the page did not turn the parse cache ${cache ? 'on' : 'off'}`);
-      const perSwitch: { to: SceneSession['role']; clickMs: number; timers: { passMs: number; highlightMs: number; parseMs: number }; roundTrip: { ok: boolean; ms: number } }[] = [];
+      const perSwitch: { to: SceneSession['role']; clickMs: number; timers: { passMs: number; highlightMs: number }; roundTrip: { ok: boolean; ms: number } }[] = [];
       const events = await traced(scene.page, async () => {
         for (let i = 0; i < SWITCHES; i += 1) {
           const to = i % 2 === 0 ? resumed : shownOne;
@@ -267,21 +276,23 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
           const after = (await scene.reader.counters()) ?? {};
           const timer = (k: string) => round((after[k] ?? 0) - (before[k] ?? 0));
           await sleep(1_500); // the switch's own work settled before the probe's round trip
-          perSwitch.push({ to: to.role, clickMs, timers: { passMs: timer('time.markdown.pass'), highlightMs: timer('time.highlight'), parseMs: timer('time.markdown.parse') }, roundTrip: await roundTrip(scene.page, to.id) });
+          perSwitch.push({ to: to.role, clickMs, timers: { passMs: timer('time.markdown.pass'), highlightMs: timer('time.highlight') }, roundTrip: await roundTrip(scene.page, to.id) });
           await scene.page.mouse.move(700, 20);
         }
       });
       const spans = switchSpans(events, rendererPid, SWITCHES);
       if (perSwitch.length !== SWITCHES) throw new Error(`${perSwitch.length} switches read of ${SWITCHES}`);
-      // each switch with the session it goes to, by its role in the scene (never an id or a path); the parse leaves React's
-      // render pass, which it runs inside, and the passes and highlighting leave the rest of script (withMarkdown)
+      // each switch with the session it goes to, by its role in the scene (never an id or a path). The parse is read from
+      // the trace (the page's parse spans inside the switch's own marks, each taken out of the phase its samples fell in,
+      // switchParts); the passes and highlighting are the page's counters around the switch and leave the rest of script
+      // (withMarkdown)
       const parts = switchParts(events, spans, rendererPid).map((p, i) => ({ to: perSwitch[i]!.to, ...withMarkdown(p, perSwitch[i]!.timers) }));
       // Design §1's phases a switch spends (validation and copy, reduce and derive, markdown, measurement and layout, the
       // composer's remount, query refetches; then paint, the rest of script and other work), the wait beside them, and the
       // round trip as a probe apart: a request of its own after the switch, so never a part and never the largest
       const { medians, largest } = switchSummary(parts);
       // and per session switched to: its own medians and largest part, the functions its switches spend script in, and
-      // M18's reading of it (a long task left, the parts ranked, the largest past markdown)
+      // M18's reading of it (how many switches held a task over 50 ms, the parts ranked, the largest past markdown)
       const bySession = Object.fromEntries(
         [...new Set(parts.map((p) => p.to))].map((to) => {
           const own = parts.filter((p) => p.to === to);
@@ -292,9 +303,15 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     };
     const off = await series(false);
     const on = await series(true); // the first switch to each session fills the cache, as a first visit does
-    await parseCache(scene.page, true); // the product's default for the diagnostics after this one
-    // M18's answer: with the cache on, does a switch to the shown session still hold a task over 50 ms, and if so which
-    // part comes next; and the markdown part and the total, off against on
+    // the memory the cache costs on the scene's own content: what it holds after the on series, and the renderer's heap
+    // after GC with it full, then emptied (turned off); then back on, the product's default for the diagnostics after this
+    const kept = await parseCacheHolds(scene.page);
+    const heapOnMiB = round(await scene.reader.heapAfterGc());
+    await parseCache(scene.page, false);
+    const heapOffMiB = round(await scene.reader.heapAfterGc());
+    await parseCache(scene.page, true);
+    // M18's answer: with the cache on, how many switches to the shown session still hold a task over 50 ms (any one means
+    // a long task remains), and if so which part comes next; and the markdown part and the total, off against on
     const shownOn = on.bySession.shown?.reading ?? null;
     write('switch', {
       unit: 'ms per switch',
@@ -303,7 +320,16 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
       cache: {
         markdownMs: { off: off.medians.markdownMs ?? null, on: on.medians.markdownMs ?? null },
         totalMs: { off: off.medians.totalMs ?? null, on: on.medians.totalMs ?? null },
-        shown: shownOn === null ? null : { longTask: shownOn.longTask, longestTaskMs: shownOn.longestTaskMs, next: shownOn.longTask ? shownOn.nextLargest : null, ranked: shownOn.ranked },
+        shown: shownOn === null ? null : {
+          switches: shownOn.switches,
+          withLongTask: shownOn.withLongTask, // k of `switches` held a task over 50 ms
+          longTask: shownOn.longTask,
+          medianLongestTaskMs: shownOn.medianLongestTaskMs, // context only
+          next: shownOn.longTask ? shownOn.nextLargest : null, // null while a part is unmeasured (`unmeasured`)
+          unmeasured: shownOn.unmeasured,
+          ranked: shownOn.ranked,
+        },
+        memory: { kept, heapOnMiB, heapOffMiB, retainedMiB: round(heapOnMiB - heapOffMiB) },
       },
     });
 

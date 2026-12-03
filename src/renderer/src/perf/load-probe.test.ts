@@ -45,6 +45,7 @@ describe("the page's load probe", () => {
       expect(parseCacheOn()).toBe(false);
       expect(win.__maws_loadProbe!.parseCache(true)).toBe(true);
       expect(parseCacheOn()).toBe(true);
+      expect(win.__maws_loadProbe!.parseCacheSize()).toEqual({ entries: 0, chars: 0, objects: 0 }); // what it holds, for the diagnostic's memory reading
     } finally {
       stop();
       setParseCache(true);
