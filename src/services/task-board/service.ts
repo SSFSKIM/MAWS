@@ -359,7 +359,7 @@ export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardSer
     if (ran.code === 0) return { ok: true, bytes: ran.written ?? 0 };
     return ran.code === 2 || ran.code === 3 ? { ok: false, why: 'gone' } : { ok: false, why: 'failed' };
   }
-  const held = createHeldCopies({ dir: deps.copies, idleMs: timing.heldIdleMs, fetch: fetchFile, ...(deps.openCopy && { open: deps.openCopy }) });
+  const held = createHeldCopies({ dir: deps.copies, idleMs: timing.heldIdleMs, fetch: fetchFile, waitMs: timing.fillWaitMs, ...(deps.openCopy && { open: deps.openCopy }) });
   const uploads = createUploads({ dir: deps.copies, idleMs: timing.uploadIdleMs, ...(deps.openCopy && { open: deps.openCopy }) });
 
   // B7 (Y20): the bytes of `fd`, read from its start, handed to `sminos task stage -`, its exit read by §32's table: 2

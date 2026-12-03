@@ -19,9 +19,14 @@ import { mkdir, open, unlink, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ATTACHED_HEAD_BYTES, ATTACHED_PAGE_BYTES, boundOf, kindOfBytes, VIDEO_MAX, type AttachedKind } from '@shared/attached-files/kinds';
 import type { BoardFileRead, BoardStageRefusal } from '@shared/task-board/model';
+import { BOARD_TIMING } from './timing';
 
-/** How long a held copy and an open upload are kept with nothing asked of them. */
-export const FILE_TIMING = { heldIdleMs: 2 * 60_000, uploadIdleMs: 10 * 60_000 } as const;
+/**
+ * How long a held copy and an open upload are kept with nothing asked of them, and how long a file read may wait for room
+ * to fill before it is given up: the wire's bound for `taskBoard.file` (COMMAND_BUDGETS_MS), after which its caller has
+ * gone and nothing should be started for it.
+ */
+export const FILE_TIMING = { heldIdleMs: 2 * 60_000, uploadIdleMs: 10 * 60_000, fillWaitMs: BOARD_TIMING.readMs + 5_000 } as const;
 
 /** The daemon's directory, under its profile, that holds a nameless file's name for the instant it is made. */
 export const TASK_BOARD_COPIES = 'task-board-copies';
@@ -85,6 +90,7 @@ type Held = { handle: FileHandle; kind: AttachedKind; bytes: number; used: numbe
 export function createHeldCopies(deps: {
   dir: string;
   idleMs: number;
+  waitMs?: number; // how long a fill may wait for room before it is answered `failed`, nothing started: FILE_TIMING.fillWaitMs
   /** Writes the file's bytes into `into`, at most `reserve` of them. */
   fetch(id: string, into: FileHandle): Promise<Fetched>;
   now?: () => number;
@@ -100,7 +106,8 @@ export function createHeldCopies(deps: {
   const held = new Map<string, Held>();
   const fetching = new Map<string, Promise<Held | BoardFileRead>>();
   let filling = 0; // fills under way, each with `reserve` bytes set aside
-  const waiting: ((started: boolean) => void)[] = []; // fills waiting for room
+  const waitMs = deps.waitMs ?? FILE_TIMING.fillWaitMs;
+  const waiting: { start(started: boolean): void; expiry: NodeJS.Timeout }[] = []; // fills waiting for room, oldest first
   let stopped = false;
 
   const heldBytes = (): number => [...held.values()].reduce((sum, copy) => sum + copy.bytes, 0);
@@ -129,7 +136,9 @@ export function createHeldCopies(deps: {
       }
       if (!room()) return;
       filling += 1;
-      waiting.shift()!(true);
+      const next = waiting.shift()!;
+      clearTimeout(next.expiry);
+      next.start(true);
     }
   };
   const unpin = (copy: Held): void => {
@@ -138,7 +147,18 @@ export function createHeldCopies(deps: {
   };
 
   async function fill(id: string): Promise<Held | BoardFileRead> {
-    const started = new Promise<boolean>((resolve) => waiting.push(resolve));
+    // A fill that waits past `waitMs` is answered `failed` and starts nothing: its caller has stopped waiting for it
+    const started = new Promise<boolean>((resolve) => {
+      const waiter = {
+        start: resolve,
+        expiry: setTimeout(() => {
+          waiting.splice(waiting.indexOf(waiter), 1);
+          resolve(false);
+        }, waitMs),
+      };
+      waiter.expiry.unref();
+      waiting.push(waiter);
+    });
     pump();
     if (!(await started)) return failed;
     let handle: FileHandle | undefined;
@@ -203,7 +223,10 @@ export function createHeldCopies(deps: {
     usage,
     stop() {
       stopped = true;
-      for (const next of waiting.splice(0)) next(false);
+      for (const next of waiting.splice(0)) {
+        clearTimeout(next.expiry);
+        next.start(false);
+      }
       for (const id of [...held.keys()]) drop(id);
     },
   };

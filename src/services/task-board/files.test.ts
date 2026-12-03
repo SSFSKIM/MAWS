@@ -108,6 +108,40 @@ describe('the held copies', () => {
     copies.stop();
   });
 
+  it('answers a miss that waited for room past its bound `failed`, its fetch never run, and runs one let in within it', async () => {
+    const run = (waitMs: number, firstMs: number) => {
+      const asked: string[] = [];
+      const copies = createHeldCopies({
+        dir: tempDir(),
+        idleMs: 60_000,
+        maxBytes: 250,
+        reserve: 250, // one fill at a time
+        waitMs,
+        fetch: async (id, into) => {
+          asked.push(id);
+          if (id === 'first') await sleep(firstMs);
+          await writeAll(into, pngOf(100), 0);
+          return { ok: true, bytes: 100 };
+        },
+      });
+      return { copies, asked };
+    };
+    const late = run(50, 300);
+    const lateFirst = late.copies.page('first', 0, 8);
+    expect(await late.copies.page('second', 0, 8)).toEqual({ ok: false, why: 'failed' }); // answered at 50 ms, the first still filling
+    await lateFirst;
+    await sleep(20);
+    expect(late.asked).toEqual(['first']); // nothing was run for the read that gave up
+    late.copies.stop();
+
+    const inTime = run(500, 50);
+    const inTimeFirst = inTime.copies.page('first', 0, 8);
+    expect(await inTime.copies.page('second', 0, 8)).toMatchObject({ ok: true, kind: 'image/png' });
+    await inTimeFirst;
+    expect(inTime.asked).toEqual(['first', 'second']);
+    inTime.copies.stop();
+  });
+
   it('answers the misses still waiting `failed` when stopped, and fills nothing after', async () => {
     const held = gate();
     let fetches = 0;
