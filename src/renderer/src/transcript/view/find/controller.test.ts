@@ -1118,6 +1118,47 @@ describe('earlier messages (decision 33; acceptance 20 and 21)', () => {
     expect(currentRow(controller, [text('m1'), text('m2'), text('m5'), text('m7')])).toBe(text('m2'));
   });
 
+  it('a matching last page that lands while a count waits for its own task: the count is taken again over the page, and the walk takes the page’s match (step 1b’s review)', async () => {
+    const held: (() => void)[] = [];
+    const clock: PassClock = { now: () => 0, yield: () => new Promise<void>((resolve) => held.push(resolve)) }; // never late: only the count's and the jump's yields
+    const drain = async () => {
+      while (held.length > 0) {
+        held.shift()!();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+    };
+    const pager = testPager();
+    const b = builder();
+    answered(b, 'u5', 'The newest gauge.', 'm5');
+    answered(b, 'u6', 'Nothing to see.', 'm6');
+    b.turn('u7', 'prompt u7');
+    const { controller, fake } = await harness(b.events, { pages: pager.controller, clock });
+    controller.open();
+    await vi.advanceTimersByTimeAsync(0);
+    await drain();
+    controller.setQuery('gauge');
+    await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS);
+    await drain();
+    expect(controller.state()).toMatchObject({ phase: 'ready', total: 1, current: 1 });
+    controller.searchEarlier();
+    // a live row asks for a recount: its pass runs, and its count waits for a task of its own
+    const at = b.events.length;
+    b.text('m7', 0, 'Nothing live here.');
+    fake.push(b.events.slice(at));
+    await vi.advanceTimersByTimeAsync(RECOUNT_MS);
+    expect(held, 'the recount’s count waits for its task').toHaveLength(1);
+    // the last page lands meanwhile, with two matches
+    fake.prepend(findings);
+    await vi.advanceTimersByTimeAsync(0);
+    pager.landed(false);
+    await vi.advanceTimersByTimeAsync(0);
+    await drain();
+    await vi.advanceTimersByTimeAsync(RECOUNT_MS);
+    await drain();
+    expect(controller.state()).toMatchObject({ phase: 'ready', total: 3, current: 2, earlier: false });
+    expect(currentRow(controller, [text('m1'), text('m2'), text('m5')])).toBe(text('m2'));
+  });
+
   it('a window that starts mid-turn: the page that brings the turn’s start rebuilds its run, and a known match in it is not the page’s (the panel’s scalpel-3#3)', async () => {
     const pager = testPager();
     const b = builder();
