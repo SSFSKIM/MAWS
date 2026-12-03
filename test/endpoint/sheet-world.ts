@@ -226,6 +226,8 @@ export async function sheetWorld(
     members?: true;
     /** C6.3 (the branch review): the hand-off mark on disk before the endpoint starts (a restarted machine's). */
     handedOff?: { appSessionIds: string[]; engineSessionIds: string[] };
+    /** C8 (the branch review): a file the stand-in door prints for a put, as it is, in place of its `queued` results. */
+    doorResults?: string;
   } = {},
 ): Promise<SheetWorld> {
   const org = await sheetOrg();
@@ -248,7 +250,7 @@ export async function sheetWorld(
   };
   const service = createSheetService({
     home: Promise.resolve(home),
-    shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_BARRIER: barrier }),
+    shell: Promise.resolve({ PATH: process.env.PATH ?? '', FAKE_SMINOS_BARRIER: barrier, ...(options.doorResults === undefined ? {} : { FAKE_SMINOS_RESULTS: options.doorResults }) }),
     env: { MAWS_SMINOS_CLI: FAKE_SMINOS },
     configHome: Promise.resolve(join(home, 'no-config')),
     sessionOf: () => null,

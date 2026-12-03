@@ -325,6 +325,30 @@ describe('what the sheet feed hands over is judged as it is taken (A6)', () => {
     expect(s.ended()).toEqual([]);
   });
 
+  // The branch review: a summary that names a successor whose record cannot be read waits for the retry too
+  it('withholds a change naming a successor whose record cannot be read at its take, and tells it once the successor reads', async () => {
+    const s = scene();
+    s.run(S1);
+    s.run(S2);
+    s.machine.set(S1, summary(S1));
+    s.state.views = new Set([`B:${S1}`, `B:${S2}`]);
+    s.open(1);
+    await settle();
+    s.announce(S1, summary(S1, { open: 2 }, { movedTo: S2 }));
+    await settle();
+    s.state.stale.add(S2); // the successor's record moved on the disk, and reads busy
+    s.state.verifyFails = true;
+    s.credit(1 << 20);
+    await wait(10);
+    expect(s.state.verifies).toBe(1); // not read again at once
+    expect(s.bodies()).toEqual([]);
+    s.state.verifyFails = false;
+    await wait(80);
+    expect(s.bodies()).toEqual([{ session: S1, summary: summary(S1, { open: 2 }, { movedTo: S2 }) }]);
+    expect(s.state.verifies).toBeLessThanOrEqual(3);
+    expect(s.ended()).toEqual([]);
+  });
+
   // M4's fix round 3: a record that stays unreadable is read again on the backoff, not at once, and holds up nothing else
   it('takes back a change whose record cannot be read at its take, reads it again on the backoff, and tells it once it can', async () => {
     const s = scene();

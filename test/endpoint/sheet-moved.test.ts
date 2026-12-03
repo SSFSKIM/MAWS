@@ -147,6 +147,50 @@ describe('a put the keeper change overtook (N28)', () => {
     expect(JSON.stringify(asked)).not.toContain('moved');
   });
 
+  // The branch review: a copy the ledger answers from the first entry takes the second send's result, the door not asked
+  it('answers a reseal after the second send landed with that send’s result, sending nothing again', async () => {
+    const w = await sheetWorld();
+    const { A, a1 } = w.org;
+    const [X, Y] = [session(0xc8f1), session(0xc8f2)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
+    const a = await w.open(a1, A);
+    const put = await overtaken(w, a, X, 'desk-0000c8f1', () => keptBy(w, X, Y, 1));
+    expect(put.done).toMatchObject({ state: 'done', result: { ok: true, results: [{ key: 'desk-0000c8f1', state: 'queued' }] } });
+    await heldAs(w, X, Y);
+    const before = machineOps(w);
+    const resealed = await a.act(a.device.reseal(put.action));
+    expect(resealed.ack).toEqual({ state: 'accepted' });
+    expect(await resealed.done).toEqual(put.done);
+    expect(machineOps(w) - before).toBe(1); // the reseal's own, which the ledger answered
+    expect(w.inbox(X).map((line) => line.key)).toEqual(['desk-0000c8f1']);
+  });
+
+  // The branch review: while the act still runs, its standing judged again before the second send, it is in flight
+  it('tells a query asked while the second send waits on its standing that the put is in flight, not its first refusal', async () => {
+    const w = await sheetWorld();
+    const { A, a1 } = w.org;
+    const [X, Y] = [session(0xc8f3), session(0xc8f4)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
+    const a = await w.open(a1, A);
+    w.door.hold();
+    const before = machineOps(w);
+    const action = a.putAction(X, [answer('desk-0000c8f3')]);
+    const { ack, done } = await a.act(action);
+    expect(ack).toEqual({ state: 'accepted' });
+    await until(() => machineOps(w) > before, 'the put handed on');
+    const judgedAgain = w.hold('sheet.session');
+    keptBy(w, X, Y, 1);
+    await heldAs(w, X, Y);
+    w.door.release();
+    await judgedAgain.reached; // the first answered `moved`; the second send waits on the standing judged again
+    expect(await a.query(action)).toEqual({ state: 'in-progress' });
+    judgedAgain.release();
+    expect(await done).toMatchObject({ state: 'done', result: { ok: true, results: [{ key: 'desk-0000c8f3', state: 'queued' }] } });
+    expect(await a.query(action)).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true } } });
+  });
+
   it('sends it at most once more: a second keeper change answers `busy`, with nothing appended and no third send', async () => {
     const w = await sheetWorld();
     const { A, a1 } = w.org;
