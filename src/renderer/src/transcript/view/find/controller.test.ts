@@ -365,6 +365,139 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
   });
 });
 
+// Proof 14 on a Mac at f52ed8691: the task that ran the pass's last unit went straight on into the count, the marks and
+// the jump, and that task missed two budgets. The count and the marks now run in a task of their own after the pass, and
+// the jump in another after them; each checks, once its task starts, that it is still the current one.
+describe('the tasks at the end of a pass (decision 29; Proof 14)', () => {
+  function session(first: string) {
+    const b = builder();
+    answered(b, 'u1', first, 'm1');
+    answered(b, 'u2', 'A gauge, and another gauge.', 'm2');
+    answered(b, 'u3', 'Last gauge here.', 'm3');
+    return b.events;
+  }
+  // A clock that logs each read (`runPass` reads it at a task's start and after every unit; it never runs late, so a pass
+  // is one task) and each yield, which the test releases: between two `yield` lines of the log runs one task. The bar is
+  // open, its first pass done, and "gauge" typed: its pass has run.
+  async function stepped() {
+    let line: string[] = [];
+    const held: (() => void)[] = [];
+    const clock: PassClock = {
+      now: () => (line.push('clock'), 0),
+      yield: () => (line.push('yield'), new Promise<void>((resolve) => held.push(resolve))),
+    };
+    const h = await harness(session('The gauge reads north.'), { clock });
+    line = h.log;
+    // the yield the test lets go of (the oldest by default), and the task it starts run out
+    const release = async (at = 0) => {
+      held.splice(at, 1)[0]?.();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    h.controller.open();
+    await vi.advanceTimersByTimeAsync(0);
+    while (held.length > 0) await release(); // the open's pass and its count of no query
+    h.controller.subscribe(() => {
+      const { phase, current, total } = h.controller.state();
+      if (phase === 'ready' && h.log.at(-1) !== `count ${current} / ${total}`) h.log.push(`count ${current} / ${total}`);
+    });
+    h.controller.setQuery('gauge');
+    h.log.length = 0;
+    await vi.advanceTimersByTimeAsync(QUERY_QUIET_MS);
+    return { ...h, held, release };
+  }
+  // The log from the pass's last read of the clock, after its last unit
+  const fromLastUnit = (log: readonly string[]) => log.slice(log.lastIndexOf('clock'));
+  const jumps = (log: readonly string[]) => log.filter((line) => line.startsWith('jump'));
+
+  it('the count and the marks run after a yield that follows the pass’s last unit, and the jump after a further yield: no two share a task', async () => {
+    const { controller, log, release } = await stepped();
+    expect(fromLastUnit(log), 'the pass ends and yields before its count').toEqual(['clock', 'yield']);
+    expect(controller.state().phase).toBe('indexing');
+    expect(controller.matchesOf(text('m1'))).toEqual([]);
+    await release();
+    expect(fromLastUnit(log), 'the count in a task of its own; the jump waits for the next').toEqual(['clock', 'yield', 'count 1 / 4', 'yield']);
+    expect(controller.matchesOf(text('m1')).map((match) => match.current), 'the marks come with the count').toEqual([true]);
+    await release();
+    expect(fromLastUnit(log)).toEqual(['clock', 'yield', 'count 1 / 4', 'yield', `jump ${text('m1')}`]);
+  });
+
+  it('a keystroke between the count and the jump makes the jump do nothing', async () => {
+    const { controller, log, release } = await stepped();
+    await release();
+    expect(log.at(-1), 'the count is shown; the jump waits').toBe('yield');
+    controller.setQuery('north');
+    await release();
+    expect(jumps(log), 'the old match is not gone to').toEqual([]);
+  });
+
+  it('a keystroke between the pass and its count makes the count do nothing', async () => {
+    const { controller, log, release } = await stepped();
+    controller.setQuery('north');
+    await release();
+    expect(log.filter((line) => line.startsWith('count') || line.startsWith('jump')), 'nothing of the old query is shown').toEqual([]);
+    expect(controller.state()).toMatchObject({ query: 'north', phase: 'idle', total: 0 });
+  });
+
+  it('a close between the pass and its count, or between the count and the jump, shows and goes to nothing', async () => {
+    const before = await stepped();
+    before.controller.close();
+    await before.release();
+    expect(before.controller.matchesOf(text('m1')), 'no mark after the bar closed').toEqual([]);
+    expect(before.log.filter((line) => line.startsWith('count') || line.startsWith('jump'))).toEqual([]);
+    const between = await stepped();
+    await between.release();
+    between.controller.close();
+    await between.release();
+    expect(jumps(between.log)).toEqual([]);
+  });
+
+  it('a step between the count and the jump goes to the step’s match in the key’s own task, and the jump that waited does nothing', async () => {
+    const { controller, log, release } = await stepped();
+    await release();
+    controller.step(1);
+    expect(log.at(-1), 'a step with the count known jumps at once').toBe(`jump ${text('m2')}`);
+    await release();
+    expect(jumps(log)).toEqual([`jump ${text('m2')}`]);
+    expect(controller.state().current).toBe(2);
+  });
+
+  it('a recount between the count and the jump that takes the current match’s words: one jump, to the match after them', async () => {
+    const { controller, fake, log, held, release } = await stepped();
+    await release(); // the count; the jump to m1 waits
+    fake.replace(session('The dial reads north.'));
+    await vi.advanceTimersByTimeAsync(RECOUNT_MS); // the recount's pass, which yields before its count
+    expect(held, 'the jump’s yield, then the recount’s').toHaveLength(2);
+    await release(1); // the recount's count first: m1's words went, so m2's first is current and gone to
+    while (held.length > 0) await release();
+    expect(controller.state()).toMatchObject({ total: 3, current: 1 });
+    expect(jumps(log), 'the jump that waited for m1 does nothing').toEqual([`jump ${text('m2')}`]);
+  });
+
+  it('a recount between the count and the jump that keeps the current match: the jump still goes to it', async () => {
+    const { controller, fake, log, held, release } = await stepped();
+    await release();
+    fake.replace(session('The gauge reads north, a gauge.'));
+    await vi.advanceTimersByTimeAsync(RECOUNT_MS);
+    await release(1);
+    while (held.length > 0) await release();
+    expect(controller.state()).toMatchObject({ total: 5, current: 1 });
+    expect(jumps(log)).toEqual([`jump ${text('m1')}`]);
+  });
+
+  it('a recount between the count and the jump that leaves no match: the jump does nothing, since its match is no longer the current one', async () => {
+    const { controller, fake, log, held, release } = await stepped();
+    await release();
+    const b = builder();
+    for (const [u, m] of [['u1', 'm1'], ['u2', 'm2'], ['u3', 'm3']]) answered(b, u, 'Nothing to find here.', m);
+    fake.replace(b.events);
+    await vi.advanceTimersByTimeAsync(RECOUNT_MS);
+    await release(1);
+    while (held.length > 0) await release();
+    expect(controller.state()).toMatchObject({ phase: 'ready', total: 0, current: 0 });
+    expect(jumps(log)).toEqual([]);
+  });
+});
+
 describe('what is not the transcript’s, and what is very large (the panel’s sweep#3 and scalpel-4#1)', () => {
   it('a prompt the composer’s stack draws while it is unread is not counted, and is once it runs', async () => {
     const b = builder();
