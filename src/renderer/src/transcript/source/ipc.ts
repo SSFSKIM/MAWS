@@ -1218,13 +1218,30 @@ function atOrAfter(event: SessionEvent, bareApp: string, { launchId, at }: GapPl
   return seq > at.seq || (seq === at.seq && idx >= (at.idx ?? 0));
 }
 
+// Landing 2 review (board 951, scalpel-2#1): a source the store attaches is the one the cache hands out. A tab gets its
+// source during render, and on a tab switch the outgoing tab's cleanup can evict the key (letting this source go)
+// before the returning tab's effect attaches it. The store subscribes only when it attaches, so the subscribe puts the
+// source back first, and a second consumer gets this same object and joins its attachment instead of replacing it.
 export function ipcSourceOver(client: MawsBridge, appSessionId: AppSessionId, agentId?: AgentId): TranscriptSource {
   const key = agentId === undefined ? appSessionId : `${appSessionId}:${agentId}`;
   let known = sources.get(client);
   if (!known) sources.set(client, (known = new Map()));
   let source = known.get(key);
   if (!source) {
-    known.set(key, (source = agentId === undefined ? sessionSource(client, appSessionId) : childSource(client, appSessionId, agentId)));
+    const made = agentId === undefined ? sessionSource(client, appSessionId) : childSource(client, appSessionId, agentId);
+    const own: TranscriptSource = {
+      ...made,
+      subscribe(listener) {
+        let mine = sources.get(client);
+        if (!mine) sources.set(client, (mine = new Map()));
+        if (mine.get(key) !== own) {
+          mine.set(key, own);
+          cache(client, key, own);
+        }
+        return made.subscribe(listener);
+      },
+    };
+    known.set(key, (source = own));
     cache(client, key, source);
   }
   return source;

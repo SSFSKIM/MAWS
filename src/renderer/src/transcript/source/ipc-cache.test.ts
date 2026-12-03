@@ -51,6 +51,23 @@ describe('the source cache', () => {
     expect(ipcSourceOver(client, APP)).not.toBe(source);
   });
 
+  // Landing 2 review (scalpel-2#1): a returning tab gets its source during render, and the outgoing tab's cleanup can
+  // evict the key before the returning tab's effect attaches it. The attach takes that source back into the cache, so a
+  // second consumer gets the same object and joins its attachment instead of replacing it.
+  it('takes a let-go source back when its key attaches it again, so the key keeps one source', async () => {
+    const { client } = fakeClient();
+    const source = ipcSourceOver(client, APP); // the returning tab's render
+    void useTranscriptStore.getState().attach(APP, source); // shown once before (its read stays out)
+    useTranscriptStore.getState().detach(APP);
+    for (const key of others) {
+      await useTranscriptStore.getState().attach(key, fixed());
+      useTranscriptStore.getState().detach(key); // the last is the outgoing tab's cleanup: it evicts APP
+    }
+    expect(useTranscriptStore.getState().entries[APP]).toBeUndefined();
+    void useTranscriptStore.getState().attach(APP, source); // the returning tab's effect
+    expect(ipcSourceOver(client, APP)).toBe(source); // a second consumer
+  });
+
   // Round 2: the grace is a timer of its own; nothing else need write to the store for it to end.
   it('lets a source obtained and never attached go once its grace has passed, with nothing else written meanwhile', () => {
     vi.useFakeTimers();
