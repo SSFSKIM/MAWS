@@ -375,6 +375,14 @@ export class SheetFeeds {
     });
   }
 
+  /**
+   * M4's fix round 3: a session withheld until the retry, its own record or (the branch review) the successor its summary
+   * names unread at a take: told then, the successor would be read again at once.
+   */
+  #unverified(feed: Feed, session: string, summary: Summary | null): boolean {
+    return feed.unverified.has(session) || (summary !== null && typeof summary.movedTo === 'string' && feed.unverified.has(summary.movedTo));
+  }
+
   /** M4's fix round 3: whether a waiting snapshot holds `session` as what is due of it now (true for one it does not name). */
   #asQueued(feed: Feed, pending: Extract<Pending, { kind: 'snapshot' }>, session: string): boolean {
     const was = pending.sessions.get(session);
@@ -431,7 +439,7 @@ export class SheetFeeds {
       for (const session of [...summaries.keys()].sort()) {
         const summary = summaries.get(session)!;
         if (!something(summary)) continue;
-        if (feed.unverified.has(session)) {
+        if (this.#unverified(feed, session, summary)) {
           deferred.push(session); // M4's fix round 3: its record could not be read at a take: worked out again later
           continue;
         }
@@ -487,7 +495,7 @@ export class SheetFeeds {
     const latest = feed.summaries!.get(session) ?? null;
     const held = feed.given.get(session) ?? null;
     // M4's fix round 3: a record a take could not read is withheld, the device's summary of it standing, until the retry
-    if (feed.unverified.has(session)) {
+    if (this.#unverified(feed, session, latest)) {
       feed.told.add(session);
       return { is: 'deferred' };
     }

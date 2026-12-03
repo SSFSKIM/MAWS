@@ -610,6 +610,7 @@ export class Endpoint implements EndpointModule {
       bindings: sheetBindings,
       records: recordSource,
       sheetCards: this.sheetCardsOffered(), // C6.3 (V5, V10): the phone's class queries a put only from this build
+      putRunning: (member, opId) => this.actions.retrying(member, opId), // C8: a put whose second send may still come
       now: this.deps.now,
       log,
     });

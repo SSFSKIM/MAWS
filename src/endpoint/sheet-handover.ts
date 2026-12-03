@@ -17,7 +17,7 @@
 // so an outage that a load ends (a refusal, a yield) is ended by the retry itself and not by some other request.
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { isSheetSession } from '@shared/sheet/model';
-import { prepareSheetStanding, standingOver, type SheetStanding, type SheetStandingContext, type SheetVerdict } from './sheet-standing';
+import { prepareSheetStanding, standingOver, type SheetFloor, type SheetStanding, type SheetStandingContext, type SheetVerdict } from './sheet-standing';
 import { RECHECK_RETRY_MS } from './subscriptions';
 import { SheetUnavailable } from './targets';
 import type { SessionRanks } from './authorize';
@@ -52,11 +52,11 @@ export const inAskedOrder = (a: { key: string; id: string }, b: { key: string; i
  * outcome keeps its disposition without the id. `sheet.list`, the `sheet` feed, the sheet's reads and a put's outcome
  * are told so.
  */
-export function successorsAsSeen<T>(step: SheetStanding, value: T): T {
+export function successorsAsSeen<T>(step: SheetStanding, value: T, floor: SheetFloor = 'view'): T {
   const seen = new Map<string, boolean>();
   const admitted = (session: string): boolean => {
     let held = seen.get(session);
-    if (held === undefined) seen.set(session, (held = step(session, 'view').is === 'holds'));
+    if (held === undefined) seen.set(session, (held = step(session, floor).is === 'holds'));
     return held;
   };
   const walk = (node: unknown): unknown => {
@@ -76,13 +76,14 @@ export function successorsAsSeen<T>(step: SheetStanding, value: T): T {
 /**
  * The question sheet's C8 (M4's fix round 2): a sheet act's outcome as its caller is told it: every successor as
  * `successorsAsSeen` lets it, and no other session id the caller does not view (a door's result is a loose object, and
- * may name a keeper or a pair): that field left out.
+ * may name a keeper or a pair): that field left out. `floor`: the caller's own on a sheet (the branch review: the
+ * phone's is ownership, `classFloor`), so a session's id shows only where the caller's standing admits its sheet.
  */
-export function outcomeAsSeen<T>(step: SheetStanding, outcome: T): T {
+export function outcomeAsSeen<T>(step: SheetStanding, outcome: T, floor: SheetFloor = 'view'): T {
   const viewed = new Map<string, boolean>();
   const admitted = (session: string): boolean => {
     let held = viewed.get(session);
-    if (held === undefined) viewed.set(session, (held = step(session, 'view').is === 'holds'));
+    if (held === undefined) viewed.set(session, (held = step(session, floor).is === 'holds'));
     return held;
   };
   const walk = (node: unknown): unknown => {
@@ -92,7 +93,7 @@ export function outcomeAsSeen<T>(step: SheetStanding, outcome: T): T {
     for (const [key, field] of Object.entries(node)) if (!(typeof field === 'string' && isSheetSession(field) && !admitted(field))) out[key] = walk(field);
     return out;
   };
-  return walk(successorsAsSeen(step, outcome)) as T;
+  return walk(successorsAsSeen(step, outcome, floor)) as T;
 }
 
 /** Whether a verdict lets a message of the sheet go: `view` held, and (a path that admits one kind) the kind it admits. */

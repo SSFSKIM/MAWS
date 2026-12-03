@@ -220,6 +220,19 @@ export class Actions {
   readonly #decideAgain = new WeakMap<ActMessage, () => void>();
   /** P5 O7 M5c review 1: each received `delivery.send` still pending (leases.ts' `pendRun`), until it is admitted or refused. */
   readonly #pending = new WeakSet<ActMessage>();
+  /**
+   * C8 (the branch review): the puts whose act is still running, by `<member>\n<opId>`: from before the first send until
+   * the act ends, so a `moved` the ledger already holds may still be sent again (`retrying`).
+   */
+  readonly #running = new Set<string>();
+
+  /**
+   * C8 (the branch review): whether `member`'s put `opId` is still running here, so a second send after a `moved` may
+   * still come (a query tells it in flight, not the first refusal as final).
+   */
+  retrying(member: string, opId: string): boolean {
+    return this.#running.has(`${member}\n${opId}`);
+  }
 
   constructor(private readonly ctx: ActionsContext) {
     this.#laneA = new LaneA({
@@ -435,6 +448,8 @@ export class Actions {
       accept();
       const release = this.#hold();
       let ended = false;
+      const running = judged === undefined ? null : `${who.member}\n${action.opId}`;
+      if (running !== null) this.#running.add(running);
       try {
         const kept = row.executor === 'pty-host' || KEPT_WITHOUT_ACTION.has(action.action) ? {} : { action };
         const target = onArtifact ? { target: artifactTarget(decision.artifact!) } : {};
@@ -462,7 +477,17 @@ export class Actions {
           // C8 (N28): a put the keeper's move overtook, judged again on the keeper the door named and sent once more
           const moved = judged === undefined ? null : movedOf(outcome);
           if (judged !== undefined && moved !== null) {
-            const again = await this.#putMoved(channel, action.opId, sheet, outcome, judged, moved, dispatch, (pair) => dispatch('machine', 'machine.op', { ...op, opId: movedOpId(op.opId), input: { ...opened, judged: pair } }).catch(unanswered));
+            // the branch review: the second send's own entry, read without a tombstone and taken only where its claim is
+            // this act's (as the query reads it), for a copy the ledger answered from an earlier one
+            const derived = async (): Promise<unknown> => {
+              const found = await dispatch('machine', 'machine.opQuery', { opId: movedOpId(op.opId), opCreated: op.opCreated, tombstoneIfAbsent: false }).catch(() => null);
+              if (found?.ok !== true || !isObject(found.value)) return null;
+              const entry = found.value;
+              const claim: Record<string, unknown> = { member: who.member, device: who.device, fingerprint, target: `${SHEET_TARGET}${sheet}`, name: action.action };
+              if (!Object.keys(claim).every((field) => entry[field] === claim[field])) return null;
+              return entry.state === 'done' ? outcomeOf(entry.outcome) : entry.state === 'in-progress' ? { state: 'in-progress' } : null;
+            };
+            const again = await this.#putMoved(channel, action.opId, sheet, outcome, judged, moved, dispatch, (pair) => dispatch('machine', 'machine.op', { ...op, opId: movedOpId(op.opId), input: { ...opened, judged: pair } }).catch(unanswered), derived);
             // M4's fix round: a second `moved` is the latest evidence of the keeper, judged as any (never a third send)
             if (again !== null) await this.#sheetDone(channel, action.opId, sheet, withoutMoved(again.outcome), dispatch, movedOf(again.outcome) ?? again.kept);
           } else await this.#sheetDone(channel, action.opId, sheet, outcome, dispatch);
@@ -471,6 +496,7 @@ export class Actions {
           if (!channel.closed) channel.send(doneMessage(channel, action.opId, told));
         }
       } finally {
+        if (running !== null) this.#running.delete(running);
         if (runId !== null) this.ctx.leases?.sendEnded(channel, runId, ended);
         release();
       }
@@ -565,9 +591,11 @@ export class Actions {
    * where it holds on another pair than the one it was sent with, it is sent once more (`send`) with that pair, and its
    * outcome is the act's, a second `moved` among them (no third send); where it holds on the same pair, nothing is sent and
    * the first outcome stands. Null: the caller does not stand on the keeper, and has been told what one who lost its
-   * standing is told (nothing goes to the machine again).
+   * standing is told (nothing goes to the machine again). The branch review: the same pair means the ledger answered
+   * this copy from an earlier one (a reseal), whose second send may have run: its own entry (`derived`) is the act's
+   * outcome where there is one, and the door is not asked.
    */
-  async #putMoved(channel: RemoteChannel, opId: string, sheet: string, first: unknown, judged: SheetKept, moved: SheetKept, dispatch: EndpointServices['dispatch'], send: (kept: SheetKept) => Promise<HostResponse>): Promise<{ outcome: unknown; kept: SheetKept } | null> {
+  async #putMoved(channel: RemoteChannel, opId: string, sheet: string, first: unknown, judged: SheetKept, moved: SheetKept, dispatch: EndpointServices['dispatch'], send: (kept: SheetKept) => Promise<HostResponse>, derived: () => Promise<unknown>): Promise<{ outcome: unknown; kept: SheetKept } | null> {
     const floor = classFloor(channel.clientClass, 'converse');
     let verdict: SheetVerdict = { is: 'moved' };
     for (let attempt = 0; attempt < 2 && verdict.is === 'moved'; attempt++) {
@@ -583,7 +611,7 @@ export class Actions {
       return null;
     }
     const kept: SheetKept = { keeper: verdict.keeper, keeperGen: verdict.keeperGen };
-    if (kept.keeper === judged.keeper && kept.keeperGen === judged.keeperGen) return { outcome: first, kept };
+    if (kept.keeper === judged.keeper && kept.keeperGen === judged.keeperGen) return { outcome: (await derived()) ?? first, kept };
     const answer = await send(kept);
     return { outcome: answer.ok ? answered(answer.value) : { state: 'unknown', reason: answer.error.code }, kept };
   }
@@ -626,7 +654,7 @@ export class Actions {
       const latest = kept !== undefined && kept.keeperGen > now.keeperGen ? kept : now;
       const verdict = standing(session, classFloor(channel.clientClass, 'view'), latest);
       if (verdict.is === 'moved') continue;
-      return send(verdict.is === 'holds' ? outcomeAsSeen(standing, outcome) : unknown(refusedAs(channel.clientClass, verdict)));
+      return send(verdict.is === 'holds' ? outcomeAsSeen(standing, outcome, classFloor(channel.clientClass, 'view')) : unknown(refusedAs(channel.clientClass, verdict)));
     }
     send(unknown('unavailable'));
   }
