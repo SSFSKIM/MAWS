@@ -454,6 +454,27 @@ describe('the quiet shell: writes that change nothing shown, and the list projec
     expect(digests.get(A)).toMatchObject({ phase: 'working', turnStartedAt: at(40) });
   });
 
+  // Review round 1 (finding 6): the sidebar ranks an empty project by its creation time, so a held time that crosses it
+  // would leave the session's project below the empty one
+  it('the list catches up an append that crosses an empty project’s creation time', () => {
+    const store = seeded();
+    store.getState().applyProjects({ projects: [project('p', 0, { createdAt: at(0) }), project('e', 1, { createdAt: at(35) })], revision: 2 }, M);
+    selectListRecords(store.getState()); // what the list holds
+    change(store, 'a', { updatedAt: at(40) }); // a is first of every session, but its held 30 is below e's 35
+    expect(selectListRecords(store.getState()).records.get(A)?.updatedAt).toBe(at(40));
+  });
+
+  it('a snapshot equal to what the list holds keeps the list, in linear work', () => {
+    const store = createSessionsStore();
+    const many = Array.from({ length: 5_000 }, (_, i) => record(`s${i}`, { projectId: P, updatedAt: at(i % 50) })); // many equal times
+    store.getState().applyList({ sessions: many, revision: 1 }, M);
+    const list = selectListRecords(store.getState());
+    store.getState().applyList({ sessions: many.map((r) => ({ ...r })), revision: 2 }, M); // the same records, parsed again
+    const started = performance.now();
+    expect(selectListRecords(store.getState())).toBe(list);
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+
   it('a list read over a state written whole (tests, harnesses) is that state', () => {
     const store = seeded();
     store.setState({ records: new Map([[A, record('a', { title: { text: 'set whole', source: 'user' } })]]) });

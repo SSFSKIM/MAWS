@@ -565,7 +565,7 @@ export interface ListRecords {
 const STREAMING_DIGEST: ReadonlySet<string> = new Set<StreamingDigestField>(['activity', 'lastAssistantLine', 'context', 'cost', 'childAgents', 'revision']);
 const UPDATED_AT: ReadonlySet<string> = new Set(['updatedAt']);
 
-type ListInputs = Pick<SessionsState, 'records' | 'digests' | 'listed' | 'turnsSeen'>;
+type ListInputs = Pick<SessionsState, 'records' | 'digests' | 'listed' | 'turnsSeen' | 'projects'>;
 interface ListMemo {
   from: ListInputs;
   out: ListRecords;
@@ -576,57 +576,54 @@ const NO_MEMO = {}; // a state written whole without the store's key (`setState(
 
 const hasTurnTimes = (digest: SessionDigest | undefined) => digest !== undefined && (digest.turnStartedAt !== null || digest.lastTurnEndedAt !== null);
 
+/**
+ * The records the list reads. Each is the record the list held when it is the same or equal to it (a snapshot parsed
+ * again), or the live one. A record whose last-record time alone moved forward keeps the time the list held while that
+ * changes no order the list draws: its digest has turn times (its rank reads those), or, held, it still ranks strictly
+ * above every other key the sidebar ranks by (every session's activity, every listing's, every project's creation time,
+ * which is how an empty project ranks). An unread record with no digest is always caught up: its unread mark ranks on
+ * the time. Linear in the records: one pass for the two highest keys, then each candidate in constant time.
+ */
 export function selectListRecords(state: SessionsState): ListRecords {
   const key = state.listMemo ?? NO_MEMO;
   const memo = listMemos.get(key);
-  const { records, digests, listed, turnsSeen } = state;
-  if (memo && memo.from.records === records && memo.from.digests === digests && memo.from.listed === listed && memo.from.turnsSeen === turnsSeen) return memo.out;
-  const before = memo?.out.records;
-  // what the list would hold: each record as before where only its last-record time moved forward since
-  const held = new Map<AppSessionId, SessionRecord>();
-  if (before !== undefined && key !== NO_MEMO) {
-    for (const [id, live] of records) {
-      const was = before.get(id);
-      if (was !== undefined && was !== live && live.updatedAt >= was.updatedAt && sameValue(was, live, UPDATED_AT)) held.set(id, was);
-    }
+  const { records, digests, listed, turnsSeen, projects } = state;
+  if (memo && memo.from.records === records && memo.from.digests === digests && memo.from.listed === listed && memo.from.turnsSeen === turnsSeen && memo.from.projects === projects) return memo.out;
+  const before = key === NO_MEMO ? undefined : memo?.out.records;
+  const list = new Map<AppSessionId, SessionRecord>();
+  const candidates: [AppSessionId, SessionRecord][] = []; // the list's record, whose last-record time alone moved forward
+  for (const [id, live] of records) {
+    const was = before?.get(id);
+    if (was === undefined || was === live) list.set(id, live);
+    else if (sameValue(was, live)) list.set(id, was);
+    else if (live.updatedAt > was.updatedAt && sameValue(was, live, UPDATED_AT)) candidates.push([id, was]);
+    else list.set(id, live);
   }
-  // a held record stays held while nothing could rank past it; one that could is caught up, and the rest judged again
-  if (held.size > 0) {
+  if (candidates.length > 0) {
     const seen = seenActivity(listed, turnsSeen);
     const activityOf = (id: AppSessionId, record: SessionRecord) => lastActivity(record, digests.get(id), seen.get(id));
-    // the most recent of everything the list ranks, by the activity it ranks on, and whether it is alone there
-    const leader = () => {
-      let top: { id: AppSessionId | null; at: number; alone: boolean } = { id: null, at: Number.NEGATIVE_INFINITY, alone: false };
-      const consider = (id: AppSessionId, at: number) => {
-        if (at > top.at) top = { id, at, alone: true };
-        else if (at === top.at) top.alone = false;
-      };
-      for (const [id, record] of records) consider(id, activityOf(id, held.get(id) ?? record));
-      for (const session of listed.values()) if (!records.has(session.appId)) consider(session.appId, issuedAt(session));
-      return top;
+    // the two highest keys over everything the sidebar ranks, every record as it is now
+    let first = { id: null as string | null, at: Number.NEGATIVE_INFINITY };
+    let second = Number.NEGATIVE_INFINITY;
+    const consider = (id: string, at: number) => {
+      if (at > first.at) {
+        second = first.at;
+        first = { id, at };
+      } else if (at > second) second = at;
     };
-    let top = leader();
-    for (let settled = false; !settled; ) {
-      settled = true;
-      for (const [id, was] of held) {
-        const digest = digests.get(id);
-        if (hasTurnTimes(digest)) continue;
-        if (top.id === id && top.alone && !(was.unread && digest === undefined)) continue;
-        held.delete(id);
-        top = leader();
-        settled = false;
-      }
+    for (const [id, record] of records) consider(id, activityOf(id, record));
+    for (const session of listed.values()) if (!records.has(session.appId)) consider(session.appId, issuedAt(session));
+    for (const [id, project] of projects) consider(`project:${id}`, Date.parse(project.createdAt));
+    for (const [id, was] of candidates) {
+      const digest = digests.get(id);
+      const othersTop = first.id === id ? second : first.at; // every key but this session's own
+      const keep = !(was.unread && digest === undefined) && (hasTurnTimes(digest) || activityOf(id, was) > othersTop);
+      list.set(id, keep ? was : records.get(id)!);
     }
-  }
-  let list: ReadonlyMap<AppSessionId, SessionRecord> = records;
-  if (held.size > 0) {
-    const next = new Map(records);
-    for (const [id, was] of held) next.set(id, was);
-    list = next;
   }
   const same = before !== undefined && before.size === list.size && [...list].every(([id, record]) => before.get(id) === record);
   const out = same ? memo!.out : { records: list, version: (memo?.out.version ?? 0) + 1 };
-  listMemos.set(key, { from: { records, digests, listed, turnsSeen }, out, digests: memo?.digests ?? null });
+  listMemos.set(key, { from: { records, digests, listed, turnsSeen, projects }, out, digests: memo?.digests ?? null });
   return out;
 }
 
