@@ -23,7 +23,7 @@ import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
 import { collectCounts } from '@shared/perf/counters';
 import { at } from '../../../../test/support/machine';
 import { BATCHES, CLIENT_READINGS, RENDER_BUDGET, RENDER_CASES, RETURN_BUDGET, RETURN_CASES, SURFACES, type Ceiling, type Reading, type RenderCase, type Surface } from '../../../../test/support/render-budget';
-import { CHANNEL_PROJECT, REORDERED, nextAppend, nextBatches, PROJECT, sceneMain, SESSIONS, streamedText, commitEnded, takeCommitLog, takeCommits, takeRenders, type SceneMain, type Sent } from '../../../../test/support/render-count';
+import { CHANNEL_PROJECT, REORDERED, nextAppend, nextBatches, PROJECT, sceneMain, SESSIONS, streamedText, streamingRowId, commitEnded, takeCommitLog, takeCommits, takeRenders, type SceneMain, type Sent } from '../../../../test/support/render-count';
 import { panelHost } from '../panel/host';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
@@ -56,6 +56,13 @@ vi.mock('../sidebar/ProjectRow', async (original) => {
     ShowMoreRow: counted(module.ShowMoreRow, ({ id }) => `show more ${id}`),
     HiddenRow: counted(module.HiddenRow, ({ id }) => `hidden row ${id}`),
   };
+});
+// perf-under-load M5a (board 951): each transcript row's commits by its kind and id, so case A's transcript can be held
+// to its target in words (the streaming row and the follow control), which the whole surface's count cannot tell apart.
+vi.mock('../transcript/view/rows/Row', async (original) => {
+  const { profiledBy } = await import('../../../../test/support/render-count');
+  const module = await original<typeof import('../transcript/view/rows/Row')>();
+  return { ...module, RowView: profiledBy(module.RowView, ({ row }) => `${row.kind} ${row.id}`) };
 });
 vi.mock('../main/TabStrip', async (original) => {
   const { profiled } = await import('../../../../test/support/render-count');
@@ -134,7 +141,7 @@ type Pass = 'panel' | 'cards';
 type Readings = Partial<Record<Reading, number>>;
 interface CaseRun {
   readings: Readings;
-  rows: Record<string, number>; // each sidebar row's renders over the window (`counted`)
+  rows: Record<string, number>; // each sidebar row's renders (`counted`) and transcript row's commits (`profiledBy`) over the window
   returned: ReturnPhases | null; // the commits of the return from covered or hidden, by phase
   caughtUp: string[]; // what the return left behind, for covered or hidden
   invalid: string[];
@@ -298,6 +305,14 @@ function unmounted(passOf: Pass): string[] {
   return missing.flatMap(([present, surface]) => (present ? [] : [surface]));
 }
 
+// The rows `counted` names: the sidebar's (`session row`, `project row`, `show more`, `hidden row`) and the transcript's
+// (`<kind> <row id>`).
+const SIDEBAR_ROW = /^(session row|project row|show more|hidden row) /;
+const sidebarRows = (rows: Record<string, number>) => Object.fromEntries(Object.entries(rows).filter(([name]) => SIDEBAR_ROW.test(name)));
+const transcriptRows = (rows: Record<string, number>) => Object.fromEntries(Object.entries(rows).filter(([name]) => !SIDEBAR_ROW.test(name)));
+// A's streamed answer's row: its block's text row (`text:<api message id>:<block index>`)
+const STREAMING_ROW_ID = streamingRowId(SESSIONS.a);
+
 const runs = new Map<RenderCase, CaseRun>();
 let main: SceneMain;
 const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
@@ -404,10 +419,23 @@ describe('the render budget (perf-under-load M2)', () => {
 
   // perf-under-load M7, review round 1 (board 951): the sidebar's rows by name, apart from the whole surface's count
   it('case C: each append renders its own session’s row once, and no project row, list row or sibling row', () => {
-    expect(runs.get('C')!.rows).toEqual({ [`session row ${at(SESSIONS.c)}`]: BATCHES });
+    expect(sidebarRows(runs.get('C')!.rows)).toEqual({ [`session row ${at(SESSIONS.c)}`]: BATCHES });
   });
   it('case A, hidden: no sidebar row renders, though C appends, A’s digest changes and a session moves up the order', () => {
-    expect(runs.get('A, hidden')!.rows).toEqual({});
+    expect(sidebarRows(runs.get('A, hidden')!.rows)).toEqual({});
+  });
+  // perf-under-load M5a (board 951): a delta draws the streaming row, and no other row of the transcript (Interfaces §D,
+  // case A's target in words). The open turn's divider draws when its clock ticks, once a second, as it would with
+  // nothing streaming; it is no delta's.
+  it('case A: a delta renders the streaming row alone of the transcript’s rows; the open turn’s line draws only at its clock’s seconds', () => {
+    const drawn = transcriptRows(runs.get('A')!.rows);
+    const streaming = Object.keys(drawn).filter((name) => name === `assistant_text ${STREAMING_ROW_ID}`);
+    expect(streaming).toHaveLength(1);
+    expect(drawn[streaming[0]!]).toBeGreaterThanOrEqual(BATCHES);
+    const others = Object.fromEntries(Object.entries(drawn).filter(([name]) => name !== streaming[0]));
+    expect(Object.keys(others).every((name) => name.startsWith('divider ')), JSON.stringify(others)).toBe(true);
+    const seconds = Math.ceil((BATCHES * FRAME_MS + TAIL_MS) / 1_000);
+    expect(Object.values(others).every((n) => n <= seconds), JSON.stringify(others)).toBe(true);
   });
 
   for (const name of RETURN_CASES)

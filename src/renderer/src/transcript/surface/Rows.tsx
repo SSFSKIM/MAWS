@@ -37,7 +37,7 @@ import { setCarrierConcealed, useCarrierConcealed } from './carrier-drawing'; //
 import { SurfaceCellLine } from './Tools';
 
 import { useDisclosure, useTranscriptContext } from '../view/context';
-import { useOwnerChannelSurface, useTranscriptSurface } from './context';
+import { useLiveTurn, useOwnerChannelSurface, useTranscriptSurface } from './context';
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
@@ -96,7 +96,7 @@ function useAssistantInput(row: Extract<Row, { kind: 'assistant_text' }>) {
   const { storeKey } = useTranscriptContext();
   const appSessionId = useOwnerChannelSurface(); // local comment threads never ask the attached session's surface
   // perf-under-load M7, review round 1 (board 951): read while shown; hidden or covered it holds still, and reads once on return
-  const turn = useWhileShown(transcriptStore, (s) => row.turnId === null ? undefined : s.entries[storeKey]?.state.turns.get(row.turnId));
+  const turn = useLiveTurn(row, row.live); // perf-under-load M5a (board 951): a streaming text's ask carries its source as it arrives
   const live = useWhileShown(transcriptStore, (s) => liveBuffer(s.entries[storeKey], row));
   const revealed = useWhileShown(transcriptStore, (s) => s.entries[storeKey]?.state.ui.revealed); // UX wave U3
   const input = assistantInput({ ...row, markdown: live ?? row.markdown }, turn, revealed);

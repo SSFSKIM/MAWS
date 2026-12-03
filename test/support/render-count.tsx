@@ -93,6 +93,24 @@ export function counted<P extends object>(Component: (props: P) => ReactNode, na
   return Counted;
 }
 
+/**
+ * `Component` inside a `Profiler` whose commits are counted under `nameOf(props)` (perf-under-load M5a): a commit is
+ * counted whenever anything in its subtree rendered, a render its own subscription or a child's started included, which
+ * `counted` (its own body only) does not see. For the transcript's rows, each row's subtree apart.
+ */
+export function profiledBy<P extends object>(Component: ComponentType<P>, nameOf: (props: P) => string): ComponentType<P> {
+  function ProfiledBy(props: P): ReactNode {
+    const name = nameOf(props);
+    return (
+      <Profiler id={name} onRender={() => rendered.set(name, (rendered.get(name) ?? 0) + 1)}>
+        <Component {...props} />
+      </Profiler>
+    );
+  }
+  ProfiledBy.displayName = `ProfiledBy(${Component.displayName ?? Component.name})`;
+  return ProfiledBy;
+}
+
 // ---- the scene ---------------------------------------------------------------------------------------------------------
 
 export const PROJECT = 'p-render' as ProjectId;
@@ -147,6 +165,12 @@ export function nextBatches(id: string, count: number): { appSessionId: AppSessi
   if (from + count > tail.length) throw new Error(`render-count: session ${id} has ${tail.length - from} deltas left, asked for ${count}`);
   planned.set(id, from + count);
   return tail.slice(from, from + count).map((event) => ({ appSessionId: id as AppSessionId, events: [own(id, event)] }));
+}
+
+/** The row id of a session's streamed answer: its text block's (`text:<api message id>:<block index>`). */
+export function streamingRowId(id: string): string {
+  const first = streamOf(id).tail[0] as Extract<SessionEvent, { kind: 'assistant.block.delta' }>;
+  return `text:${first.apiMessageId}:${first.blockIndex}`;
 }
 
 /** The text a session's streamed answer holds once every batch planned so far is delivered: their deltas, joined. */

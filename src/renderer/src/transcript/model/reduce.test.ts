@@ -5,7 +5,7 @@ import { turnActivity } from './activity';
 import { dividerCopy } from './copy';
 import { rowsOf, withAllExpanded } from './derive';
 import { rowId, turnId } from './keys';
-import { applyEvents, createState } from './reduce';
+import { applyEvents, createState, shapeOf, withUi } from './reduce';
 import { unseenTurnEndEvent } from './gap'; // P5 O7 M8
 import type { Row } from './rows';
 import { serializeRows } from './serialize';
@@ -1250,3 +1250,56 @@ describe('orchestration facts (E7)', () => {
   });
 });
 // E7 end
+
+// perf-under-load M5a (board 951): the open turn's re-render scope. A batch that only adds text to blocks already
+// streaming keeps the state's shape, so a row that reads the state's structure (`shapeOf`) is not drawn again by it; the
+// live row reads its own text. Anything else gives the state a shape of its own.
+describe('the shape of a state (perf-under-load M5a)', () => {
+  const delta = (b: Builder, text: string, blockIndex = 0, apiId = 'm1') =>
+    b.emit('assistant.block.delta', { apiMessageId: api(apiId), blockIndex, blockType: 'text', textDelta: text, thinkingDelta: null, inputJsonDelta: null, userMessageUuid: null, toolUseId: null, toolName: null });
+  const next = (state: ReturnType<typeof reduce>, b: Builder, from: number) => applyEvents(state, b.events.slice(from));
+
+  it('keeps its shape through batches of text added to streaming blocks, and takes a new one for anything else', () => {
+    const b = builder();
+    b.turn('u1');
+    delta(b, 'Hello');
+    const opened = reduce(b.events);
+    expect(shapeOf(opened)).toBe(opened);
+    let at = b.events.length;
+    delta(b, ' there');
+    delta(b, ', reader');
+    const appended = next(opened, b, at);
+    expect(appended).not.toBe(opened);
+    expect(shapeOf(appended)).toBe(opened);
+    expect(rowsOf(appended)).toBe(rowsOf(opened)); // the rows do not move with text alone
+    at = b.events.length;
+    delta(b, '!');
+    const again = next(appended, b, at);
+    expect(shapeOf(again)).toBe(opened);
+    // a second block's first delta adds a row: a new shape
+    at = b.events.length;
+    delta(b, 'Second', 1);
+    const second = next(again, b, at);
+    expect(shapeOf(second)).toBe(second);
+    // a block completing: a new shape
+    at = b.events.length;
+    b.text('m1', 0, 'Hello there, reader!');
+    const completed = next(second, b, at);
+    expect(shapeOf(completed)).toBe(completed);
+    // a batch mixing text with a structural event: a new shape
+    at = b.events.length;
+    delta(b, ' more', 1);
+    b.toolUse('t1', 'Read', { file_path: 'a.ts' });
+    expect(shapeOf(next(completed, b, at))).not.toBe(completed);
+  });
+
+  it('takes a new shape for a reader change on the same events', () => {
+    const b = builder();
+    b.turn('u1');
+    delta(b, 'Hello');
+    const state = reduce(b.events);
+    const ui = { ...state.ui, version: state.ui.version + 1, expandedTurns: new Set(state.order) };
+    const changed = withUi(state, ui);
+    expect(shapeOf(changed)).toBe(changed);
+  });
+});
