@@ -102,7 +102,9 @@ describe('up, whole or not at all', () => {
 
 /** The transcript's bodies and answers with the fixture's links (12, 13) as the hub gave them. */
 const relinked = <T>(value: T, links: Record<number, number>): T =>
-  JSON.parse(JSON.stringify(value), (key, v: unknown) => (key === 'link' && typeof v === 'number' ? (links[v] ?? v) : v)) as T;
+  value === undefined
+    ? value
+    : JSON.parse(JSON.stringify(value), (key, v: unknown) => (key === 'link' && typeof v === 'number' ? (links[v] ?? v) : v)) as T;
 
 async function play(m: StoreMachine, transcript: StoreTranscript, links: Record<number, number>): Promise<void> {
   for (const step of transcript.steps) {
