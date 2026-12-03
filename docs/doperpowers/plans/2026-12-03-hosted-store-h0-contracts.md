@@ -22,7 +22,8 @@ The hub and each Mac are about to be built by different hands (H1, MAWS #1004; H
 - [x] (2026-12-03) M1 — the contracts, their guards, fixtures and proofs. Red first: the suites against modules that refused everything failed for what was missing (run 47140011971). The browser spec passed in Chromium and WebKit on its first run, and its presses are `vectors/store-browser.json` (run 47144095301).
 - [x] (2026-12-03) The branch review (doperpowers:review-code, medium, at `d963020e1`): fourteen findings, all taken, each in the section it bears on. No second round.
 - [x] (2026-12-03) The gates on the built head, `13c28f7ec`: `static`, `unit` and `e2e:desk-web` green (run 47146826449). The commit after it changes this document alone.
-- [ ] The pull request opened; the merge is the landing architect's.
+- [x] (2026-12-03) The pull request opened, #1013.
+- [ ] The merge, which is the landing architect's.
 
 ## Acceptance
 
