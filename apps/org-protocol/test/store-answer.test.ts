@@ -17,7 +17,7 @@ import {
 import { SIGNER_NOW, StoreSigner } from '../test-support/store-signer.ts';
 import { expectExact, expectRefused } from './support/store-shapes.ts';
 
-const key = '0b9f8c3e-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
+const key = '00000000-0000-4000-8000-000000000001';
 const head = { v: 1, key, at: SIGNER_NOW } as const;
 const refusal: PressAnswer = { ...head, part: 'refusal', refusal: 'not-proven', detail: 'bad-signature' };
 const receipt: PressAnswer = { ...head, part: 'receipt', receipt: { v: 1, key, act: 'done', verdict: 'applied', task: 't-0001', revision: 4, state: 'done' } };

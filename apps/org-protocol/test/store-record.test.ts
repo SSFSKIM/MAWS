@@ -64,7 +64,7 @@ describe('a record’s envelope', () => {
     for (const kind of ['', 'Task', '2nd', 'a_b', 'x'.repeat(33), 7]) expect(isStoreKind(kind), String(kind)).toBe(false);
     for (const id of ['t-0001', message.envelope.id, 'x'.repeat(200)]) expect(isStoreId(id), id).toBe(true);
     for (const id of ['', '-t', 'a b', 'x'.repeat(201), 3]) expect(isStoreId(id), String(id)).toBe(false);
-    for (const key of ['0b9f8c3e-1c2d-4e5f-8a9b-0c1d2e3f4a5b', 'page:1.2-x.y', 'x'.repeat(128)]) expect(isStoreKey(key), key).toBe(true);
+    for (const key of ['00000000-0000-4000-8000-000000000001', 'page:1.2-x.y', 'x'.repeat(128)]) expect(isStoreKey(key), key).toBe(true);
     for (const key of ['short', 'has space1', 'x'.repeat(129), null]) expect(isStoreKey(key), String(key)).toBe(false);
     expect(isStoreNotice({ id: 'notice-0001', line: 'A title' })).toBe(true);
   });

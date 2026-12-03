@@ -152,7 +152,7 @@ Bounds, each a named constant:
 | `STORE_PRESS_MAX_AGE_MS` | 30 days | section 5, rule 5; also the longest certificate (`STORE_CERT_MAX_MS`) |
 | `STORE_CLOCK_MS` | 60,000 | how far ahead a press may be signed (`FRESH_MS`) |
 
-A list within these counts is within a call, so a machine has one thing to judge: where what it holds would pass any of them (the entries, the streams, the owner sets) it sends no list at all, never part of one, and its copy stands (the composite's rule for a board too large for its reader). The measured numbers of acceptance 9 are written here when M1 has them: *pending*.
+A list within these counts is within a call, so a machine has one thing to judge: where what it holds would pass any of them (the entries, the streams, the owner sets) it sends no list at all, never part of one, and its copy stands (the composite's rule for a board too large for its reader). Measured in workerd on the gate's runner (run 47141791813, `store-workerd`): a SQLite row took a text of 8,388,608 bytes and refused one of 8,454,144, so the runner holds the platform's 8 MB and a record at its largest is a sixteenth of a row; the largest whole list the guards admit, its status at its largest, is 1,006,352 bytes, under a call by 42 KB, and workerd read and checked it in 8 to 14 ms with the request included.
 
 ### Z1 — the sync (`src/store-sync.ts`, and two frames in `src/relay.ts`)
 

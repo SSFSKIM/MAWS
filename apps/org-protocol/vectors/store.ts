@@ -46,8 +46,8 @@ export const STORE_PINNED = { digest: 'c813d0cbe62a6b1248a2e211f9bae76567f00fd56
 const status: StoreStatus = { on: true, readOnly: false, set: 7, private: [{ owners: [STORE_OWNER], count: 2, notices: ['private-0001'] }] };
 const entry = (r: StoreRecord) => ({ id: r.envelope.id, digest: recordDigest(r.envelope, r.body), whose: whoseDigest(r.envelope.whose) });
 
-const wholeList: StoreList = { v: 1, link: 12, list: 1, kind: 'task', status, form: 'whole', entries: [entry(task), entry(closed)] };
-const streamList: StoreList = {
+const wholeList: Extract<StoreList, { form: 'whole' }> = { v: 1, link: 12, list: 1, kind: 'task', status, form: 'whole', entries: [entry(task), entry(closed)] };
+const streamList: Extract<StoreList, { form: 'streams' }> = {
   v: 1,
   link: 12,
   list: 2,
@@ -56,8 +56,8 @@ const streamList: StoreList = {
   form: 'streams',
   streams: [{ project: PROJECT, writer: WRITER, whose: whoseDigest(session), from: 30, to: 41, count: 4, digest: streamDigest([30, 33, 38, 41]) }],
 };
-const wholeAnswer: StoreListAnswer = { v: 1, link: 12, list: 1, kind: 'task', form: 'whole', want: ['t-0001', 't-0002'] };
-const streamAnswer: StoreListAnswer = { v: 1, link: 12, list: 2, kind: 'message', form: 'streams', want: [{ project: PROJECT, writer: WRITER, after: 38, held: 3 }] };
+const wholeAnswer: Extract<StoreListAnswer, { form: 'whole' }> = { v: 1, link: 12, list: 1, kind: 'task', form: 'whole', want: ['t-0001', 't-0002'] };
+const streamAnswer: Extract<StoreListAnswer, { form: 'streams' }> = { v: 1, link: 12, list: 2, kind: 'message', form: 'streams', want: [{ project: PROJECT, writer: WRITER, after: 38, held: 3 }] };
 const recordsCall: StoreRecordsCall = { v: 1, link: 12, list: 1, kind: 'task', records: [task, closed] };
 const recordsAnswer: StoreRecordsAnswer = {
   v: 1,

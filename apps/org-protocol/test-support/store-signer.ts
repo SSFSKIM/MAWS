@@ -74,7 +74,7 @@ export class StoreSigner {
 
   /** A press not yet signed: a done on a task, by the owner's Mac, at `SIGNER_NOW`, with `fields` laid over it. */
   unsigned(fields: Partial<UnsignedPress> = {}): UnsignedPress {
-    const key = '0b9f8c3e-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
+    const key = '00000000-0000-4000-8000-000000000001';
     return {
       v: 1,
       key,
