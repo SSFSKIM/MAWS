@@ -68,7 +68,8 @@ Landing 2: the instrument's scene and the renderer.
   - [ ] Class 1a and `e2e:desk-web` at M4's head; M4's Mac groups (M3's list and `e2e:panel`).
 - [ ] M5a: the streaming row highlights incrementally.
   - [x] (2026-12-03) Built at `9b5c8c06f`..`4b782ae82`: the highlighter tokenizes a streamed block once per line, and a delta draws the streaming row alone. What it settled is in M5a's As-built.
-  - [ ] Class 1a and `e2e:desk-web` at M5a's head; M5a's Mac groups (`e2e:transcript`, `e2e:requests`, `e2e:to-human`, `e2e:local-latency-daemon`).
+  - [x] (2026-12-03) Class 1a and `e2e:desk-web` green at `9ef2c1e2e` (run 47127913791): M5a alone, `4b782ae82` with the css fixture's colour named (`e4dd03dab` on the branch). The first run at `4b782ae82` (47124375464) failed the tokens guard on that fixture's hex colour, and once the session host's `TestExitIsTerminalForOutput`, which passed on the rerun.
+  - [ ] M5a's Mac groups (`e2e:transcript`, `e2e:requests`, `e2e:to-human`, `e2e:local-latency-daemon`).
   - [ ] The after-reading for M5b's entry: `time.highlight` and long tasks over 50 ms in the `stream.burst` replay. Pending: the first `e2e:load-diag` at `4b782ae82` or later. Before M5a, at `037356305`: 129 to 132 ms/s, and 0 or 1 long task of 51 to 52 ms per replay.
 - [ ] M5b: highlighting in a worker (conditional).
 - [ ] M6: spike: finished markdown parsed once across remounts.
