@@ -14,7 +14,6 @@ import type { TurnId } from '../../../transcript/model/rows';
 import type { SessionRecord } from '@shared/graph/session';
 import { formatClock, formatDayTime, formatShortDate, formatWeekdayClock } from '@shared/app/date-format';
 import { useTranscriptStore } from '../../../transcript';
-import { activityOf, useTranscriptEntry } from '../../../stores/transcript'; // perf-under-load M4
 import { cellId } from '../../../transcript/model/keys';
 import { BACKGROUND_COPY, SCHEDULED_COPY } from '../copy';
 import { formatAgo, formatIn } from '../model/elapsed';
@@ -50,14 +49,14 @@ interface Props {
 }
 
 export function ScheduledSection({ appSessionId, session, live, visible, expanded, onToggle }: Props) {
-  const loaded = useTranscriptEntry(appSessionId, activityOf);
+  const loaded = useTranscriptStore((s) => s.activity(appSessionId));
   // The long-transcript window: a long session's older history's cron calls, as its newest window carried them, go
   // before the loaded turns' own, so the list is the whole history's whatever is loaded.
   // A rewind the transcript took since abandons a carried turn as it would a loaded one (the turns it hides, and the
   // rewinds it holds, whose targets the store may not hold).
-  const cronHistory = useTranscriptEntry(appSessionId, (entry) => entry?.cronHistory);
-  const hidden = useTranscriptEntry(appSessionId, (entry) => entry?.state.hidden?.turns ?? NO_TURNS);
-  const loose = useTranscriptEntry(appSessionId, (entry) => entry?.state.loose ?? NO_EVENTS);
+  const cronHistory = useTranscriptStore((s) => s.entries[appSessionId]?.cronHistory);
+  const hidden = useTranscriptStore((s) => s.entries[appSessionId]?.state.hidden?.turns ?? NO_TURNS);
+  const loose = useTranscriptStore((s) => s.entries[appSessionId]?.state.loose ?? NO_EVENTS);
   const activity = useMemo(() => {
     if (!cronHistory?.length) return loaded;
     const rewinds = loose.flatMap((event) => (event.kind === 'boundary.rewind' ? [event.targetMessageUuid] : []));

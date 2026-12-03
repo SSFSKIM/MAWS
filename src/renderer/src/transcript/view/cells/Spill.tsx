@@ -4,7 +4,7 @@
 // the row reports it (`Spill.state`, `content`); the detail then shows the content with the same 64 KB cap as any
 // output. A read that stopped short (fs.readSpill said truncated, or the content fills the 2 MB read) is `partial`:
 // the head, marked as such, and the rest through Open full log (C8).
-import { useTranscriptStore, useTranscriptEntry } from '../../../stores/transcript';
+import { useTranscriptStore } from '../../../stores/transcript';
 import { SPILL } from '../../model/copy';
 import type { Cell, Spill } from '../../model/rows';
 import { SPILL_READ_BYTES, spillWasTruncated } from '../../source/ipc';
@@ -25,7 +25,7 @@ const fillsTheRead = (content: string) =>
 export function SpillLoader({ cell, spill }: { cell: Cell; spill: Spill }) {
   const { storeKey, actions } = useTranscriptContext();
   const session = useRowSession();
-  const error = useTranscriptEntry(storeKey, (entry) => entry?.state.ui.spills.get(spill.path)?.error ?? null);
+  const error = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.spills.get(spill.path)?.error ?? null);
   const load = () => {
     const set = useTranscriptStore.getState().setSpill;
     set(storeKey, spill.path, { state: 'loading', error: null });

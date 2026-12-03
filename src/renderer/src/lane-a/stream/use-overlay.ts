@@ -12,7 +12,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { AppSessionId, EventId } from '@shared/graph/ids';
 import type { Row } from '../../transcript/model/rows';
 import { useLaneAState } from '../../stores/lane-a';
-import { useTranscriptStore, useTranscriptEntry } from '../../stores/transcript';
+import { useTranscriptStore } from '../../stores/transcript';
 import { latestTurn } from '../view/streaming-rows';
 import { watchLaneA } from '../watches';
 import { LaneAOverlay, placeCuts, type Cut } from './overlay';
@@ -44,12 +44,8 @@ export function useLaneAStreaming(appSessionId: AppSessionId | null, storeKey: s
     };
     const overlay: LaneAOverlay = new LaneAOverlay(landed, () => setDrawn(overlay.rows(null)), keeping);
     const off = watchLaneA(appSessionId, (event) => overlay.receive(event), { replay: true });
-    let read = useTranscriptStore.getState().entries[storeKey]; // perf-under-load M4: the key's own writes alone
-    const offStore = useTranscriptStore.keyed.subscribe(storeKey, () => {
-      const now = useTranscriptStore.getState().entries[storeKey];
-      if (now === read) return;
-      read = now;
-      if (overlay.settleLanded()) setDrawn(overlay.rows(null));
+    const offStore = useTranscriptStore.subscribe((state, before) => {
+      if (state.entries[storeKey] !== before.entries[storeKey] && overlay.settleLanded()) setDrawn(overlay.rows(null));
     });
     return () => {
       off();
@@ -58,10 +54,10 @@ export function useLaneAStreaming(appSessionId: AppSessionId | null, storeKey: s
       setDrawn(NONE);
     };
   }, [watchable, appSessionId, storeKey]);
-  const turn = useTranscriptEntry(storeKey, (entry) => (drawn.length === 0 ? null : latestTurn(entry?.rows ?? NONE)));
+  const turn = useTranscriptStore((s) => (drawn.length === 0 ? null : latestTurn(s.entries[storeKey]?.rows ?? NONE)));
   const tail = useMemo(() => (drawn.length === 0 || turn === null ? drawn : drawn.map((row) => ({ ...row, turnId: turn }))), [drawn, turn]);
   const cuts = kept.key === storeKey ? kept.cuts : NO_CUTS;
-  const state = useTranscriptEntry(storeKey, (entry) => (cuts.length === 0 ? undefined : entry?.state));
+  const state = useTranscriptStore((s) => (cuts.length === 0 ? undefined : s.entries[storeKey]?.state));
   const placed = useMemo(() => (cuts.length === 0 ? NONE : placeCuts(state, cuts)), [cuts, state]);
   return useMemo(() => ({ tail, kept: placed }), [tail, placed]);
 }

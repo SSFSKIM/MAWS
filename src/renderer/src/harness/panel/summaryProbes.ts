@@ -44,7 +44,7 @@ function settled(key: string): Promise<void> {
   const done = () => useTranscriptStore.getState().entries[key]?.phase !== 'hydrating';
   if (done()) return Promise.resolve();
   return new Promise((resolve) => {
-    const off = useTranscriptStore.keyed.subscribe(key, () => {
+    const off = useTranscriptStore.subscribe(() => {
       if (!done()) return;
       off();
       resolve();

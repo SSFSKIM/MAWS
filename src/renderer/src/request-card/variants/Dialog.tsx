@@ -17,7 +17,6 @@ import type { UserRow } from '../../composer/edit-prefill';
 import type { MessageUuid } from '@shared/graph/ids';
 import { toast } from '../../stores/notices';
 import { ipcSource, useTranscriptStore } from '../../transcript';
-import { activityOf, NO_TRANSCRIPT_ROWS, useTranscriptEntry } from '../../stores/transcript'; // perf-under-load M4
 import { toAnswer } from '../answers';
 import { CardButton, Controls, Muted, pretty } from '../controls';
 import { CARD_WORDS } from '../copy';
@@ -52,12 +51,7 @@ function RefusalFallback({ item, payload, busy: answering, submit, bindKeys }: D
   // Decision Log 52 (3): only rows a holder follows now hide it; a kept entry nobody follows (the overview's and the hover
   // card's hosts attach none) may be older than the session, so the button is offered and the click decides
   // board ticket 714: nor for a turn an answer opened alone, which holds no prompt of the person's to edit
-  const editableShown = useTranscriptEntry(item.appSessionId, (entry) => {
-    if (!useTranscriptStore.getState().attached(item.appSessionId)) return true; // the key's last detach notifies its readers
-    const rows = entry?.rows ?? NO_TRANSCRIPT_ROWS;
-    const activity = activityOf(entry);
-    return !opensWithoutPrompt(rows, activity) && (initiatingPrompt(rows, activity)?.editable ?? true);
-  });
+  const editableShown = useTranscriptStore((s) => !s.attached(item.appSessionId) || (!opensWithoutPrompt(s.rows(item.appSessionId), s.activity(item.appSessionId)) && (initiatingPrompt(s.rows(item.appSessionId), s.activity(item.appSessionId))?.editable ?? true)));
   const [notEditable, setNotEditable] = useState(false); // the click found a prompt that cannot be edited in place
   // the click's own read attaches the key, its rows the kept ones until the fresh history is in: the button stands meanwhile
   const offersEdit = (editableShown || capturing) && !notEditable;

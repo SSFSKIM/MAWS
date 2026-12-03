@@ -6,7 +6,7 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { useTranscriptStore, useTranscriptEntry } from '../../stores/transcript';
+import { useTranscriptStore } from '../../stores/transcript';
 import { rowsOf } from '../../transcript/model/derive';
 import { rowId } from '../../transcript/model/keys';
 import { applyEvents, createState, withUi } from '../../transcript/model/reduce';
@@ -49,7 +49,7 @@ const CONTEXT: TranscriptContextValue = { storeKey: KEY, variant: 'session', act
 // A view of the key that composes `rows` (handed to the store as a mounted view's, as `Transcript` does) and draws them
 // mirrored through the rows' own components.
 function View({ rows }: { rows: Row[] }) {
-  const openStretches = useTranscriptEntry(KEY, (entry) => entry?.state.ui.openStretches);
+  const openStretches = useTranscriptStore((state) => state.entries[KEY]?.state.ui.openStretches);
   useLayoutEffect(() => useTranscriptStore.getState().mountView(KEY, () => ({ rows, liveMarked: '' })), [rows]);
   return <TranscriptProvider value={CONTEXT}>{mirrorRows(rows, { openStretches }).map((row) => <RowView key={row.id} row={row} />)}</TranscriptProvider>;
 }

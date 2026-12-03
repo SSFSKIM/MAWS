@@ -1,7 +1,7 @@
 // Small pieces the row components share.
 import type { ComponentPropsWithRef } from 'react';
 import { useSecondClock } from '../../../app/second-clock'; // perf-under-load M7
-import { ticks, useTranscriptStore, workingDurationMs, useTranscriptEntry } from '../../../stores/transcript';
+import { ticks, useTranscriptStore, workingDurationMs } from '../../../stores/transcript';
 import { NamedGlyph } from '../../../ui/glyph';
 import { FOLD } from '../../model/copy';
 import { CopyIcon } from './icons';
@@ -92,8 +92,7 @@ export function TickingStatus({ line, elapsed, ...rest }: { line: (elapsed: stri
 // the wall clock (the divider's rule). P5 O7 M10: a `wall` start is this window's own time (lane A's streamed block,
 // drawn while its bridge streams it), so it ticks from it directly, whatever the store's events and liveness say.
 export function useWorkingMs(storeKey: string, startedAt: string, clock: 'events' | 'wall' = 'events'): number {
-  const ticking = useTranscriptStore((state) => ticks(state, storeKey));
-  const frozen = useTranscriptEntry(storeKey, (entry) => (clock === 'wall' || ticking ? null : workingDurationMs(entry, startedAt, 0, false)));
+  const frozen = useTranscriptStore((state) => (clock === 'wall' || ticks(state, storeKey) ? null : workingDurationMs(state.entries[storeKey], startedAt, 0, false)));
   const now = useTicker(frozen === null);
   if (frozen !== null) return frozen;
   return clock === 'wall' ? Math.max(0, now - Date.parse(startedAt)) : workingDurationMs(useTranscriptStore.getState().entries[storeKey], startedAt, now);

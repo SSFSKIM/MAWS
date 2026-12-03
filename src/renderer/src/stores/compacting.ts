@@ -94,20 +94,17 @@ export function connectCompacting(): () => void {
   // one that ends its hydration, is history, whose boundaries are taken as known), it is the newest compaction boundary
   // of the rows in drawn order (an older page that reaches the rows by another way brings none newer), and its id is
   // not known. Read only while a bridge holds one, and only for a key whose rows changed.
-  // perf-under-load M4: each write names its key, and the entry it replaced is the one last read of that key
-  const entries = useTranscriptStore.getState().entries;
-  const read = new Map(Object.entries(entries));
-  const offRows = useTranscriptStore.keyed.subscribeAll((key) => {
-    const was = read.get(key);
-    const now = entries[key];
-    if (now === undefined) read.delete(key);
-    else read.set(key, now);
-    const held = useCompacting.getState().held.get(key as AppSessionId);
-    if (held?.source.kind !== 'bridge' || now === undefined || now.rows === was?.rows) return;
-    if (was === undefined || was.phase === 'hydrating' || now.phase === 'hydrating') put(key as AppSessionId, { ...held, known: boundaries(now.rows) });
-    else {
-      const newest = newestBoundary(now.rows);
-      if (newest !== null && !(held.known?.has(newest) ?? false)) clearCompacting(key as AppSessionId);
+  const offRows = useTranscriptStore.subscribe((state, before) => {
+    for (const [appSessionId, held] of useCompacting.getState().held) {
+      if (held.source.kind !== 'bridge') continue;
+      const now = state.entries[appSessionId];
+      const was = before.entries[appSessionId];
+      if (now === undefined || now.rows === was?.rows) continue;
+      if (was === undefined || was.phase === 'hydrating' || now.phase === 'hydrating') put(appSessionId, { ...held, known: boundaries(now.rows) });
+      else {
+        const newest = newestBoundary(now.rows);
+        if (newest !== null && !(held.known?.has(newest) ?? false)) clearCompacting(appSessionId);
+      }
     }
   });
   return () => {

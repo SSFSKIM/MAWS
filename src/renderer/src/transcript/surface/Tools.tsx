@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import type { TranscriptProps } from '@shared/engine/surface-rows';
 import { SurfaceRow } from '../../engine-surface/SurfaceRow';
 import { useSurfaceAttached, useSurfaceHooked } from '../../engine-surface/site';
-import { useTranscriptStore, useTranscriptEntry } from '../../stores/transcript';
+import { useTranscriptStore } from '../../stores/transcript';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { ToolUseId } from '@shared/graph/ids';
 import { selectWaitingByCall, useAttention } from '../../stores/attention';
@@ -89,9 +89,9 @@ function useHeld(cell: Cell, turnId: TurnId | null, storeKey: string): boolean {
   const { variant } = useTranscriptContext();
   const session = useRowSession();
   const waiting = useAttention((state) => (session === null ? NO_CALLS : selectWaitingByCall(state, session)));
-  return useTranscriptEntry(storeKey, (entry) => {
+  return useTranscriptStore((state) => {
     if (variant !== 'session' || turnId === null || waiting.size === 0 || cell.status !== 'running' || cell.background) return false;
-    const turn = entry?.state.turns.get(turnId);
+    const turn = state.entries[storeKey]?.state.turns.get(turnId);
     return turn?.state === 'open' && heldByPermission(waiting, callsOfTurn(turn));
   });
 }

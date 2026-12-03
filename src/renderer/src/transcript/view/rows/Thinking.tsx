@@ -3,7 +3,7 @@
 // shimmer) and `Thought for {t}` after, its text bounded when open. A thought with no text has nothing to open: its
 // label starts where a line with a chevron starts its label (UX wave U2, decision 12). A completed block with no text
 // has no row outside a run (derive.ts, groups.ts: W1).
-import { liveBlockBuffer, useTranscriptEntry } from '../../../stores/transcript';
+import { liveBlockBuffer, useTranscriptStore } from '../../../stores/transcript';
 import { DisclosureBody } from '../../../ui/disclosure';
 import { thinkingLabel } from '../../model/copy';
 import { joinThoughts } from '../../model/groups';
@@ -29,7 +29,7 @@ export interface ThoughtLineProps {
 
 export function ThoughtLine({ id, turnId, live, text, fallback = '', ms, clock }: ThoughtLineProps) {
   const { storeKey } = useTranscriptContext();
-  const buffer = useTranscriptEntry(storeKey, (entry) => (live !== null && turnId !== null ? liveBlockBuffer(entry, turnId, live.block) : null));
+  const buffer = useTranscriptStore((state) => (live !== null && turnId !== null ? liveBlockBuffer(state.entries[storeKey], turnId, live.block) : null));
   const [open, toggle] = useDisclosure(id);
   const shown = live !== null ? joinThoughts([text, buffer ?? fallback]) : text;
   const label = live !== null ? <LiveThinkingLabel startedAt={live.at} clock={clock} /> : thinkingLabel(false, ms);

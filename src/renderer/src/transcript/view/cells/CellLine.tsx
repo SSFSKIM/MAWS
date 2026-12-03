@@ -4,7 +4,7 @@
 // scroll-margin) so the divider's count can land on it.
 import { createContext, useContext, useRef, type ReactNode } from 'react';
 import { selectWaitingByCall, useAttention } from '../../../stores/attention'; // UX wave U1b
-import { useTranscriptStore, useTranscriptEntry } from '../../../stores/transcript';
+import { useTranscriptStore } from '../../../stores/transcript';
 import { DisclosureBody } from '../../../ui/disclosure';
 import { Tip } from '../../../ui/tip'; // ticket 815
 import { baseName, descriptionLabel, SHELL_CELL, waitingLabel } from '../../model/copy';
@@ -92,7 +92,7 @@ function useWaitsForApproval(cell: Cell): boolean {
 // through the one list the card column's blocked calls are read from, so the row and the card never disagree.
 function useBlockedState(storeKey: string, cell: Cell): BlockedState | undefined {
   const blocked = isBlockedCell(cell);
-  return useTranscriptEntry(storeKey, (entry) => (blocked ? blockedCallsOf(entry).states.get(cell.id) : undefined));
+  return useTranscriptStore((state) => (blocked ? blockedCallsOf(state.entries[storeKey]).states.get(cell.id) : undefined));
 }
 
 // Board ticket 852: what a standalone call's line shows under it at rest, indented, while the line is closed: an image

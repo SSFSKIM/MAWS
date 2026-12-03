@@ -24,7 +24,7 @@ import { routeOf, useModelCatalogue } from '../../composer/list-models'; // UX w
 import { machineOf } from '@shared/machine/address';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { useSettings } from '../../stores/settings';
-import { useTranscriptEntry } from '../../stores/transcript';
+import { useTranscriptStore } from '../../stores/transcript';
 import { useSessionWindows, useUsage } from '../../stores/usage';
 import { heldModel, rowOf, useModelRequests } from '../../widgets/model';
 import { KeyValues } from '../../widgets/parts';
@@ -159,7 +159,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   const modelNames = useModelCatalogue(machineOf(appSessionId), routeOf(status, record), live, status?.cwd ?? workingFolder(record).cwd);
   const held = useModelRequests((s) => heldModel(s, appSessionId, status)) ?? null; // the request the chip and the selector read
   // the transcript's state only while it holds rows for the session (the reviews count is omitted otherwise)
-  const transcript = useTranscriptEntry(appSessionId, (entry) => (entry?.rows.length ? entry.state : undefined));
+  const transcript = useTranscriptStore((s) => (s.entries[appSessionId]?.rows.length ? s.entries[appSessionId].state : undefined));
   const now = useNow(POPOVER_TICK_MS);
   const windows = useSessionWindows(record, status);
   const budget = useBudget((s) => s.state); // C12

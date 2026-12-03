@@ -10,7 +10,7 @@
 // line's words and never which rows are drawn, so the count is the same without them.
 import { useMemo } from 'react';
 import { liveMarkedRowIds, liveMarksOf, mirrorRows, mirrorsView } from '../../owner/view/mirror';
-import { useTranscriptStore, type TranscriptEntry, useTranscriptEntry } from '../../stores/transcript';
+import { useTranscriptStore, type TranscriptEntry } from '../../stores/transcript';
 import { restingRows, withQueueTail } from '../../transcript/model/derive';
 import type { Row } from '../../transcript/model/rows';
 
@@ -41,10 +41,10 @@ export function drawnRows(key: string, tail: readonly Row[], atRest = false): Ro
  * opened, a mark streaming in.
  */
 export function useDrawnRowCount(key: string, atRest = false): number {
-  const rows = useTranscriptEntry(key, (entry) => entry?.rows ?? NO_ROWS);
-  const mirrored = useTranscriptEntry(key, (entry) => mirrorsView(entry?.state.ui));
-  const openStretches = useTranscriptEntry(key, (entry) => entry?.state.ui.openStretches);
-  const liveMarked = useTranscriptEntry(key, (entry) => (mirrored ? liveMarkedRowIds(entry?.state) : ''));
+  const rows = useTranscriptStore((s) => s.entries[key]?.rows ?? NO_ROWS);
+  const mirrored = useTranscriptStore((s) => mirrorsView(s.entries[key]?.state.ui));
+  const openStretches = useTranscriptStore((s) => s.entries[key]?.state.ui.openStretches);
+  const liveMarked = useTranscriptStore((s) => (mirrored ? liveMarkedRowIds(s.entries[key]?.state) : ''));
   return useMemo(
     () => (mirrored || atRest ? project(entryOf(key), rows, NO_ROWS, mirrored, openStretches, liveMarked, atRest).length : rows.length),
     [key, rows, mirrored, openStretches, liveMarked, atRest],

@@ -38,7 +38,6 @@ import { useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
 import { useSessions } from '../../../stores/sessions';
 import { useTranscriptStore, type TurnActivity, type TurnId } from '../../../transcript';
-import { activityOf, useTranscriptEntries, useTranscriptEntry } from '../../../stores/transcript'; // perf-under-load M4
 import { REVIEW_COPY } from '../copy';
 import { branchReadOf, useBranchReads } from './branch-read';
 import { createHeldDiffs, diffKeys, followGitStatus, HELD_DIFF_REFRESH_MS, mapWith, mapWithout, settled, type DiffRead, type FileDiff, type ScopeDiff } from './held-diffs';
@@ -391,8 +390,8 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
 
   // Last turn: the store key holding the turn, then the turn's activity entry, which C6 keeps while the turn is
   // unchanged, so another turn streaming recomputes nothing here; the divider is read with it.
-  const turnKey = useTranscriptEntries((entries) => (scope === 'turn' && turnId !== null ? turnKeyOf(entries, appSessionId, turnId) : null));
-  const activity = useTranscriptEntry(turnKey, (entry): TurnActivity | null => (turnKey !== null ? (activityOf(entry).find((a) => a.turnId === turnId) ?? null) : null));
+  const turnKey = useTranscriptStore((s) => (scope === 'turn' && turnId !== null ? turnKeyOf(s.entries, appSessionId, turnId) : null));
+  const activity = useTranscriptStore((s): TurnActivity | null => (turnKey !== null ? (s.activity(turnKey).find((a) => a.turnId === turnId) ?? null) : null));
   const turn = useMemo(() => {
     if (turnKey === null || turnId === null) return null;
     const entry = useTranscriptStore.getState().entries[turnKey];

@@ -4,7 +4,7 @@
 // record's answer the window keeps a grant out, a store of its own that only keeps the button closed, never makes a row
 // read approved, belongs to no mounted row, and ends on evidence: the transcript's own approval row for the call, or a
 // quiet moment of `SETTLE_MS` after the send was acknowledged and the record stopped listing the grant as waiting.
-import { useCallback, useSyncExternalStore } from 'react';
+import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { consentMessage, personsGrants } from '@shared/engine/arrival';
 import { messageText } from '@shared/engine/peer-envelope';
@@ -307,15 +307,13 @@ export function useGrant(appSessionId: AppSessionId, call: BlockedCall, grant: '
   // are followed by one external store whose snapshot is the gate itself, read whenever React asks, so no memo of this
   // component's render can keep an earlier gate.
   useSessionControls(appSessionId);
-  const subscribe = useCallback((listener: () => void) => subscribeGate(appSessionId, listener), [appSessionId]);
-  const gate = useSyncExternalStore(subscribe, () => gateWords(gateOf(appSessionId, call, grant)));
+  const gate = useSyncExternalStore(subscribeGate, () => gateWords(gateOf(appSessionId, call, grant)));
   const notice = useGrantsOut((s) => s.notices.get(outKey(appSessionId, blockedKey(call))) ?? null);
   return { gate: gateOfWords(gate), notice };
 }
 
-// perf-under-load M4 (board 951): the transcript's notices of the session's own key alone
-const subscribeGate = (appSessionId: AppSessionId, listener: () => void): (() => void) => {
-  const offs = [useGrantsOut.subscribe(listener), useQueueStore.subscribe(listener), useLaneA.subscribe(listener), useTranscriptStore.keyed.subscribe(appSessionId, listener)];
+const subscribeGate = (listener: () => void): (() => void) => {
+  const offs = [useGrantsOut.subscribe(listener), useQueueStore.subscribe(listener), useLaneA.subscribe(listener), useTranscriptStore.subscribe(listener)];
   return () => offs.forEach((off) => off());
 };
 // The gate as one string, so that the snapshot is the same value while the gate is

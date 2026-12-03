@@ -26,8 +26,7 @@ import { useLayout } from '../../stores/layout';
 import { toast } from '../../stores/notices';
 import { isOpen } from '../../stores/layout-model';
 import { useSessions } from '../../stores/sessions';
-import { TranscriptSlot } from '../../transcript';
-import { useTranscriptEntry } from '../../stores/transcript'; // perf-under-load M4
+import { TranscriptSlot, useTranscriptStore } from '../../transcript';
 import type { TranscriptActions } from '../../transcript/view/context';
 import { registeredActions } from '../../transcript/view/registry';
 import { openSideThread } from '../actions';
@@ -65,7 +64,8 @@ export function CardThread({ card, child, echo, frame, visible }: Props) {
   const lineage = record?.lineage ?? null;
   const startAt = useMemo(() => threadStartOf(lineage), [lineage]);
   // whether the transcript has rows of the thread's own to show; until then the echo stands in
-  const started = useTranscriptEntry(child, (entry) => {
+  const started = useTranscriptStore((s) => {
+    const entry = s.entries[child];
     const start = entry ? startAt(entry.rows, entry.phase === 'live') : null;
     return entry !== undefined && start !== null && start < entry.rows.length;
   });

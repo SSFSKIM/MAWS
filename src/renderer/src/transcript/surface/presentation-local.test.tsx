@@ -12,7 +12,7 @@ import { fakeClient } from '../../../../../test/support/fake-client';
 import { at } from '../../../../../test/support/machine';
 import { resetSurfaceRegistry } from '../../engine-surface/registry';
 import { useSessions } from '../../stores/sessions';
-import { useTranscriptStore, useTranscriptEntry } from '../../stores/transcript';
+import { useTranscriptStore } from '../../stores/transcript';
 import { builder } from '../model/test-events';
 import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../view/context';
 import { RowView } from '../view/rows/Row';
@@ -36,7 +36,7 @@ async function sessionStoreWith(events: SessionEvent[]) {
 }
 
 function Transcript({ storeKey, presentation }: { storeKey: string; presentation?: 'local' }) {
-  const rows = useTranscriptEntry(storeKey, (entry) => entry!.rows);
+  const rows = useTranscriptStore((s) => s.entries[storeKey].rows);
   return (
     <TranscriptProvider value={{ storeKey, variant: 'session', actions: NO_ACTIONS, rewind: null, renderRequest: null, disclosures: new Disclosures(), idPrefix: 'test', sessionDirectory: null, presentation }}>
       {rows.map((row) => (

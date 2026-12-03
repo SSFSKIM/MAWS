@@ -23,7 +23,7 @@ import { sessionControls } from '../../session/controls/controls-for'; // P5 O9 
 import { useLaneA } from '../../stores/lane-a'; // P5 O9 M5
 import { useSessions } from '../../stores/sessions'; // P5 O9 M5
 import { useComposerStore, type Prefill } from '../../stores/composer';
-import { useTranscriptEntry } from '../../stores/transcript'; // perf-under-load M4
+import { useTranscriptStore } from '../../transcript';
 import { useRegisteredWidgets } from '../mentions/widgets';
 import { ModeChrome } from '../modes/ModeChrome';
 import { EditorController, ipcDrafts, type ControllerInputs, type DraftPort, type EditorHandle } from './controller';
@@ -90,7 +90,7 @@ export function Editor(props: EditorProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- holder, laneA and laneACatalog are what the port reads
     [appSessionId, client, engineCatalog, registered, holder, laneA, laneACatalog],
   );
-  const hasTranscript = useTranscriptEntry(appSessionId, (entry) => (entry?.rows.length ?? 0) > 0); // the word cut (C2): an empty new chat's box says nothing
+  const hasTranscript = useTranscriptStore((s) => (s.entries[appSessionId]?.rows.length ?? 0) > 0); // the word cut (C2): an empty new chat's box says nothing
   const [mode, setMode] = useState<Serialized['mode']>('send');
   const [busy, setBusy] = useState(false);
   const [historyLine, setHistory] = useState<string | null>(null); // UX wave U4a M6

@@ -13,7 +13,7 @@
 // sessions page the same way, through their source's pager (transcript/source/older.ts), whose `source` stand-in is the
 // revision a page bumps.
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
-import { useTranscriptEntry } from '../../stores/transcript';
+import { useTranscriptStore } from '../../stores/transcript';
 import type { TranscriptListHandle } from '../../transcript/view/Transcript';
 import { useDrawnRowCount } from './drawn-rows';
 
@@ -39,7 +39,7 @@ type Asked = { drawn: number; source: unknown; installed: boolean };
 
 export function useOlderPages(controller: OlderPagesController, list: RefObject<TranscriptListHandle | null>, state: OlderPagesView, atRest = false): void {
   const drawnRows = useDrawnRowCount(controller.key, atRest);
-  const storePhase = useTranscriptEntry(controller.key, (entry) => entry?.phase ?? null);
+  const storePhase = useTranscriptStore((s) => s.entries[controller.key]?.phase ?? null);
   const drawn = useRef(drawnRows);
   const asked = useRef<Asked | null>(null);
   useEffect(() => {

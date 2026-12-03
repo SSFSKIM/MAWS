@@ -9,7 +9,7 @@ import { at } from '../../../../../test/support/machine';
 import { connectEngineSurface } from '../../engine-surface/site';
 import { invalidateSession, resetSurfaceRegistry } from '../../engine-surface/registry';
 import { useSessions } from '../../stores/sessions';
-import { useTranscriptStore, useTranscriptEntry } from '../../stores/transcript';
+import { useTranscriptStore } from '../../stores/transcript';
 import { expandedTurnRows, turnDerivations } from '../model/derive';
 import { api, builder } from '../model/test-events';
 import { Disclosures, TranscriptProvider, NO_ACTIONS } from '../view/context';
@@ -31,7 +31,7 @@ async function sessionStoreWith(events: SessionEvent[]) {
 }
 
 function Transcript({ storeKey, hideCommentary = false, hideDivider = false, variant = 'session' }: { storeKey: string; hideCommentary?: boolean; hideDivider?: boolean; variant?: 'session' | 'child' }) {
-  const rows = useTranscriptEntry(storeKey, (entry) => entry!.rows);
+  const rows = useTranscriptStore((s) => s.entries[storeKey].rows);
   return <TranscriptProvider value={{ storeKey, variant, actions: NO_ACTIONS, rewind: null, renderRequest: null, disclosures: new Disclosures(), idPrefix: 'test', sessionDirectory: null }}>{rows.filter((row) => (!hideDivider || row.kind !== 'divider') && (!hideCommentary || row.kind !== 'assistant_text' || row.phase !== 'commentary')).map((row) => <RowView key={row.id} row={row} />)}</TranscriptProvider>;
 }
 

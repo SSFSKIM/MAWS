@@ -52,7 +52,7 @@ describe('paging older rows in', () => {
     controller.open();
     const unmount = mount(controller, useTranscriptStore);
     // The session view's owner lane, told to the store again whenever its key's state starts over, as MAWS's view does.
-    const lane = options.report ? useTranscriptStore.keyed.subscribe(controller.key, () => { const s = useTranscriptStore.getState(); if (s.entries[controller.key] && s.entries[controller.key].state.ui.ownerLane !== true) s.setToHumanView(controller.key, { lane: true, tailMessage: false }); }) : () => {};
+    const lane = options.report ? useTranscriptStore.subscribe((s) => s.entries[controller.key] && s.entries[controller.key].state.ui.ownerLane !== true && s.setToHumanView(controller.key, { lane: true, tailMessage: false })) : () => {};
     const list = scroller(geometry);
     renderHook(() => useOlderPages(controller, list, useStore(controller.state)));
     opened.push(() => (lane(), unmount(), controller.close(), useTranscriptStore.getState().drop(controller.key)));
@@ -226,7 +226,7 @@ describe('the drawn row count, which a page is measured against', () => {
     const controller = openOn(plane);
     controller.open();
     const unmount = mount(controller, useTranscriptStore);
-    const lane = useTranscriptStore.keyed.subscribe(controller.key, () => { const s = useTranscriptStore.getState(); if (s.entries[controller.key] && s.entries[controller.key].state.ui.ownerLane !== true) s.setToHumanView(controller.key, { lane: true, tailMessage: false }); });
+    const lane = useTranscriptStore.subscribe((s) => s.entries[controller.key] && s.entries[controller.key].state.ui.ownerLane !== true && s.setToHumanView(controller.key, { lane: true, tailMessage: false }));
     try {
       const script = scriptOf(markedTurn, null);
       await act(async () => {

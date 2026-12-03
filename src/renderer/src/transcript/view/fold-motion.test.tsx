@@ -7,7 +7,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useLayoutEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { useTranscriptStore, useTranscriptEntry } from '../../stores/transcript';
+import { useTranscriptStore } from '../../stores/transcript';
 import { advance, closing, opening, reduceMotion, restoreMotionLayout, stubMotionLayout, type MotionStart } from '../../test-support/motion-layout';
 import { mirrorRows } from '../../owner/view/mirror';
 import { rowsOf } from '../model/derive';
@@ -175,7 +175,7 @@ describe('a fold whose body is rows of the list', () => {
     return <TranscriptProvider value={context}>{rows.map((row) => <RowView key={row.id} row={row} />)}</TranscriptProvider>;
   }
   function KeyRows({ storeKey }: { storeKey: string }) {
-    const rows = useTranscriptEntry(storeKey, (entry) => entry?.rows) ?? [];
+    const rows = useTranscriptStore((state) => state.entries[storeKey]?.rows) ?? [];
     return <List storeKey={storeKey} rows={rows} />;
   }
   const flush = () => act(async () => {});
@@ -256,7 +256,7 @@ describe('a fold whose body is rows of the list', () => {
     }
     function Mounted({ rows }: { rows: Row[] }) {
       useLayoutEffect(() => useTranscriptStore.getState().mountView(KEY, () => ({ rows, liveMarked: '' })), [rows]);
-      const openStretches = useTranscriptEntry(KEY, (entry) => entry?.state.ui.openStretches);
+      const openStretches = useTranscriptStore((state) => state.entries[KEY]?.state.ui.openStretches);
       return <List storeKey={KEY} rows={mirrorRows(rows, { openStretches })} />;
     }
     async function mounted(head?: string) {

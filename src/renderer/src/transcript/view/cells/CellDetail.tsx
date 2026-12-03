@@ -2,7 +2,7 @@
 // (§19: cell detail and the turn summary only, never the cell line). A call auto mode did not review reads "not
 // reviewed" only in a turn where auto mode reviewed other calls; elsewhere the session was not in auto mode and the
 // line would say nothing true.
-import { useTranscriptEntry } from '../../../stores/transcript';
+import { useTranscriptStore } from '../../../stores/transcript';
 import { SAFEGUARD_LINE } from '../../model/copy';
 import type { Cell, Row, TurnId } from '../../model/rows';
 import { useTranscriptContext } from '../context';
@@ -45,7 +45,7 @@ function reviewedTurns(rows: Row[] | undefined): Set<TurnId | null> {
 function SafeguardLine({ cell, turnId }: { cell: Cell; turnId: TurnId | null }) {
   const { storeKey } = useTranscriptContext();
   const verdict = cell.classification.safeguard;
-  const inReviewedTurn = useTranscriptEntry(storeKey, (entry) => verdict === 'not_evaluated' && turnId !== null && reviewedTurns(entry?.rows).has(turnId));
+  const inReviewedTurn = useTranscriptStore((state) => verdict === 'not_evaluated' && turnId !== null && reviewedTurns(state.entries[storeKey]?.rows).has(turnId));
   if (verdict === 'not_evaluated' && !inReviewedTurn) return null;
   return (
     <div className="transcript-safeguard" data-verdict={verdict}>

@@ -222,7 +222,7 @@ function readAgainAtReturn(key: string, machine: MachineRef): void {
     });
   };
   const offMachines = useMachines.subscribe(check);
-  const offTranscripts = useTranscriptStore.keyed.subscribe(key, check); // perf-under-load M4: its key's notices alone
+  const offTranscripts = useTranscriptStore.subscribe(check);
   check();
 }
 
@@ -334,7 +334,7 @@ function readAgainAtReady(key: string, after: number): void {
     void transcripts().retry(key);
   };
   const offHosts = useHosts.subscribe(check);
-  const offTranscripts = useTranscriptStore.keyed.subscribe(key, check); // perf-under-load M4: its key's notices alone
+  const offTranscripts = useTranscriptStore.subscribe(check);
   check();
 }
 
@@ -1165,9 +1165,47 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
 }
 
 // One source per key and client: C5's agent tab and C8's drill-in mount the same source, hence one attachment and one
-// state in the store. perf-under-load M4 (board 951): a source is let go with its key's state, once the store holds
-// neither the key's entry nor an attachment of it (an evicted detached key, a dropped one), so what it holds goes too.
+// state in the store.
 const sources = new WeakMap<MawsBridge, Map<string, TranscriptSource>>();
+
+// perf-under-load M4 (board 951): a cached source is let go with its key's state: once the store, having held the key,
+// holds neither its entry nor an attachment (an evicted detached key, a dropped one), or once a source obtained and never
+// attached has waited `UNATTACHED_SOURCE_MS`. One store subscription, kept only while a source is cached, sweeps them at
+// each store notice; it reaches each client by a weak reference, so the cache keeps no client alive (a source holds its
+// client, and the WeakMap above lets both go together).
+export const UNATTACHED_SOURCE_MS = 60_000;
+interface Cached {
+  client: WeakRef<MawsBridge>;
+  source: WeakRef<TranscriptSource>;
+  key: string;
+  obtained: number;
+  held: boolean; // the store has held the key since
+}
+const cached = new Set<Cached>();
+let offSweep: (() => void) | null = null;
+function sweepSources(): void {
+  const store = useTranscriptStore.getState();
+  for (const item of cached) {
+    const client = item.client.deref();
+    const source = item.source.deref();
+    const known = client === undefined ? undefined : sources.get(client);
+    if (source === undefined || known?.get(item.key) !== source) {
+      cached.delete(item);
+      continue;
+    }
+    if (store.entries[item.key] !== undefined || store.attached(item.key)) {
+      item.held = true;
+      continue;
+    }
+    if (!item.held && Date.now() - item.obtained < UNATTACHED_SOURCE_MS) continue;
+    known.delete(item.key);
+    cached.delete(item);
+  }
+  if (cached.size === 0 && offSweep !== null) {
+    offSweep();
+    offSweep = null;
+  }
+}
 
 // P5 O7 M2: where a held gap goes, and whether an event of the history is at or after it: an event of the gap's launch
 // (by its live journal id, `<app>:<launchId>:<seq>:<i>`) at or after `at`, or any of the launch's without one.
@@ -1189,14 +1227,9 @@ export function ipcSourceOver(client: MawsBridge, appSessionId: AppSessionId, ag
   if (!known) sources.set(client, (known = new Map()));
   let source = known.get(key);
   if (!source) {
-    const made = (source = agentId === undefined ? sessionSource(client, appSessionId) : childSource(client, appSessionId, agentId));
-    known.set(key, made);
-    const off = useTranscriptStore.keyed.subscribe(key, () => {
-      const store = useTranscriptStore.getState();
-      if (store.entries[key] !== undefined || store.attached(key)) return;
-      off();
-      if (known.get(key) === made) known.delete(key);
-    });
+    known.set(key, (source = agentId === undefined ? sessionSource(client, appSessionId) : childSource(client, appSessionId, agentId)));
+    cached.add({ client: new WeakRef(client), source: new WeakRef(source), key, obtained: Date.now(), held: false });
+    offSweep ??= useTranscriptStore.subscribe(sweepSources);
   }
   return source;
 }

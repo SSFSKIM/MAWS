@@ -10,7 +10,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, AttentionId, RequestId, ToolUseId } from '@shared/graph/ids';
 import { loadUxwaveJournal } from '../../../../../../test/support/fixtures';
 import { useAttention } from '../../../stores/attention';
-import { useTranscriptStore, useTranscriptEntry } from '../../../stores/transcript';
+import { useTranscriptStore } from '../../../stores/transcript';
 import { CLOSE_MOTION } from '../../../ui/disclosure';
 import { journalToEvents } from '../../dev/journal';
 import { turnDerivations } from '../../model/derive';
@@ -28,7 +28,7 @@ afterEach(() => {
 // The rendered rows of the store's key: runs, calls and thoughts as the window draws them, the rest as a marker
 const DRAWN = new Set<Row['kind']>(['group', 'cell', 'thinking']);
 function Rows({ storeKey }: { storeKey: string }) {
-  const rows = useTranscriptEntry(storeKey, (entry) => entry?.rows ?? []);
+  const rows = useTranscriptStore((state) => state.entries[storeKey]?.rows ?? []);
   return <>{rows.filter((row) => row.kind !== 'time' && row.kind !== 'user' && row.kind !== 'divider').map((row) => (
     <div key={row.id} data-row={row.id} data-kind={row.kind}>{DRAWN.has(row.kind) ? <RowView row={row} /> : null}</div>
   ))}</>;

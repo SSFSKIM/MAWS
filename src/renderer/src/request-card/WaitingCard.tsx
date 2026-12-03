@@ -27,7 +27,7 @@ import { itemAge } from '../sidebar/derive';
 import { selectWaitingRequests, useAttention } from '../stores/attention';
 import { selectSheetModel, useSheets, watchSheet } from '../stores/sheet';
 import { useSheetKey } from '../tools/sheet/known';
-import { useTranscriptEntry } from '../stores/transcript'; // perf-under-load M4
+import { useTranscriptStore } from '../transcript';
 import { registeredActions, useRegisteredActions } from '../transcript/view/registry';
 import { BareCount } from '../ui/count';
 import { Tip } from '../ui/tip'; // board ticket 815
@@ -46,7 +46,7 @@ function sheetAsker(model: SheetModel | null, questionId: string): string | null
 
 export function WaitingCard({ appSessionId }: { appSessionId: AppSessionId }) {
   const items = useAttention((s) => selectWaitingRequests(s, appSessionId));
-  const rows = useTranscriptEntry(appSessionId, (entry) => entry?.rows);
+  const rows = useTranscriptStore((s) => s.entries[appSessionId]?.rows);
   const now = useNow();
   // A subagent's sheet question is named by its sheet where the rows do not know the subagent: the sheet is read while a line needs it
   const sheet = useSheetKey(appSessionId);

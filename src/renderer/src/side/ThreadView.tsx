@@ -40,7 +40,7 @@ import { Tip } from '../ui/tip';
 import { useLayout } from '../stores/layout';
 import { isOpen } from '../stores/layout-model';
 import { useSessions } from '../stores/sessions';
-import { useTranscriptEntry } from '../stores/transcript'; // perf-under-load M4
+import { useTranscriptStore } from '../transcript';
 import type { Row } from '../transcript/model/rows';
 import { BtwView } from './BtwView';
 import { SIDE_COPY } from './copy';
@@ -103,7 +103,7 @@ export function promotionQuestionOf(rows: readonly Row[]): string | null {
 export function ThreadView({ parent, child, visible }: { parent: AppSessionId; child: AppSessionId; visible: boolean }) {
   const lineage = useSessions((s) => s.records.get(child)?.lineage ?? null);
   const promoted = lineage?.openedBy === 'btw';
-  const question = useTranscriptEntry(child, (entry) => (promoted ? promotionQuestionOf(entry?.rows ?? []) : null));
+  const question = useTranscriptStore((s) => (promoted ? promotionQuestionOf(s.entries[child]?.rows ?? []) : null));
   const childTab = tabId({ kind: 'session', appSessionId: child });
   const inMain = useLayout((s) => isOpen(s.main, childTab));
   // P2-F L146: a browser card draws the thread (the re-dock's, or a pick's card left open)

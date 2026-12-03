@@ -9,7 +9,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import { REPORT } from '../../../../../src/renderer/src/owner/view/copy';
 import '../../../../../src/renderer/src/owner/view/view.css';
-import { useTranscriptEntry, useTranscriptStore } from '../../../../../src/renderer/src/stores/transcript';
+import { useTranscriptStore } from '../../../../../src/renderer/src/stores/transcript';
 
 type View = 'report' | 'transcript';
 
@@ -20,7 +20,7 @@ export function ReportToggle({ storeKey }: { storeKey: string }) {
   // The reader's choice is the view; the store follows it.
   const chosen = useChosen((s) => s.byKey[storeKey] ?? null);
   const report = (chosen ?? 'report') === 'report';
-  const stored = useTranscriptEntry(storeKey, (entry) => (entry ? (entry.state.ui.view ?? null) : undefined));
+  const stored = useTranscriptStore((s) => (s.entries[storeKey] ? (s.entries[storeKey].state.ui.view ?? null) : undefined));
 
   // The key's state started over (a reset, a return to the session): the choice is applied again.
   useEffect(() => {

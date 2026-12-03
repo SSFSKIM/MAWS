@@ -3,12 +3,7 @@
 // (source/hydrate.ts), with the reader's expansion state, follow mode and jump requests. Rows are derived once per
 // change with `rowsOf`, whose per-turn memo keeps unchanged rows by reference; a streaming block's later deltas change
 // no row, and the live row reads its buffer through `liveBuffer`, so a token re-renders one component.
-// perf-under-load M4 (board 951; the spec's Design §6): the entries are held by key (`createKeyed`), so a write to one
-// key runs that key's readers alone; a component reads an entry through `useTranscriptEntry`, and the zustand store
-// keeps the methods and `live`.
-import { useCallback, useSyncExternalStore } from 'react';
-import { create, type StoreApi } from 'zustand';
-import { createKeyed, type Keyed } from './keyed';
+import { create } from 'zustand';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, MessageUuid, ToolUseId } from '@shared/graph/ids';
 import { turnActivity, type TurnActivity } from '../transcript/model/activity';
@@ -80,10 +75,7 @@ export const REACH_ARRIVAL_MS = 2_000;
 export { RECEIPT_APPLIED, type ReceiptUndo, type SpillLoad };
 
 export interface TranscriptStore {
-  // perf-under-load M4: a live, read-only view of the entries the keyed store holds, current whenever it is read. A
-  // component reads an entry through `useTranscriptEntry`, and code outside React hears one through `keyed.subscribe`;
-  // a write to an entry notifies no zustand subscriber.
-  entries: Readonly<Record<string, TranscriptEntry>>;
+  entries: Record<string, TranscriptEntry>;
   // Whether the process producing a key's events is live, as the shell knows it (C5's digest, under its read model's
   // liveness rule); absent when nobody said (the harness, a replay source), where a working turn ticks as before.
   live: Record<string, boolean>;
@@ -161,15 +153,15 @@ const NO_ROWS: Row[] = [];
 const NO_CALLS: ReadonlySet<ToolUseId> = new Set(); // UX wave U1b
 const NO_ACTIVITY: TurnActivity[] = [];
 
-// perf-under-load M4: what `rows(key)` and `activity(key)` answer, read from an entry (a `useTranscriptEntry` selector's)
-export const NO_TRANSCRIPT_ROWS: Row[] = NO_ROWS;
-export const activityOf = (entry: TranscriptEntry | undefined): TurnActivity[] => (entry ? turnActivity(entry.state) : NO_ACTIVITY);
-
-// perf-under-load M4 (board 951; the spec's Design §6, "Retention is bounded"): how many detached keys keep their derived
-// state. A key's last detach makes it the most recent; past this many, the least recent drops its events and rows and
-// keeps the reader's own state (what they opened, whether they follow), and hydrates on return as on its first open,
-// under that state (`restartUi`). T3 Code remembers 16 threads; Claude Desktop keeps 50 scroll snapshots.
+// perf-under-load M4 (board 951; the spec's Design §6, "Retention is bounded"): how many detached keys keep their events
+// and rows. A key's last detach makes it the most recent; past this many, the least recent lets its events and rows go
+// and keeps only what the reader chose (`readerChoices`), which its next attach seeds into the key's new entry. T3 Code
+// remembers 16 threads; Claude Desktop keeps 50 scroll snapshots.
 export const DETACHED_KEPT = 16;
+
+// What an evicted key keeps of its ui: the disclosure ids, the view and the marks, and none of what the reader loaded. A
+// spill's text (up to 2 MiB a read) is let go and loads again when asked for.
+const readerChoices = (ui: TranscriptUi): TranscriptUi => ({ ...ui, spills: new Map() });
 
 // The buffer of a live text or thinking row: its block identity is the row id after the kind prefix (keys.ts).
 export function liveBuffer(entry: TranscriptEntry | undefined, row: Row): string | null {
@@ -195,7 +187,7 @@ export function workingDurationMs(entry: TranscriptEntry | undefined, startedAt:
 }
 
 // Whether a key's working turn may tick from the wall clock: unless the shell said its process is not live.
-export const ticks = (store: Pick<TranscriptStore, 'live'>, key: string) => store.live[key] !== false;
+export const ticks = (store: TranscriptStore, key: string) => store.live[key] !== false;
 
 const isExpanded = (state: TranscriptState, id: TurnId) =>
   state.ui.noTurnFold === true /* UX wave U2b: no turn folds while the view is in force */ || state.ui.expandedTurns.has(id) || (state.turns.get(id)?.state === 'open' && !state.ui.collapsedTurns.has(id));
@@ -332,29 +324,7 @@ interface Attached {
   stagedJump: Pick<JumpRequest, 'focus' | 'align'> | null;
 }
 
-// What a selector of the store's hook may read (perf-under-load M4): its fields and methods but the entries and what reads
-// them, which a write to an entry does not announce to the hook; those are read through `useTranscriptEntry`.
-export type TranscriptStoreFields = Omit<TranscriptStore, 'entries' | 'rows' | 'activity' | 'lastAssistantLine' | 'attached'>;
-
-export interface TranscriptStoreHook {
-  <T>(selector: (state: TranscriptStoreFields) => T): T;
-  getState(): TranscriptStore;
-  getInitialState(): TranscriptStore;
-  // A patch naming `entries` writes them through the keyed store: a key whose value differs is set, a key it leaves out
-  // is deleted (tests and the harness seed entries so).
-  setState: StoreApi<TranscriptStore>['setState'];
-  // Every change: any key's entry, a key re-announced (its last detach), or the store's own fields.
-  subscribe(listener: () => void): () => void;
-  // The entries by key: a key's readers hear a write to it, and no other key's.
-  keyed: Pick<Keyed<string, TranscriptEntry>, 'get' | 'subscribe' | 'subscribeAll'>;
-}
-
-export function createTranscriptStore(): TranscriptStoreHook {
-  const keyed = createKeyed<string, TranscriptEntry>();
-  // perf-under-load M0 (board 951; Interfaces §A): every write's notification of its readers, timed
-  const writeEntry = (key: string, value: TranscriptEntry) => timed('store.notify', () => keyed.set(key, value));
-  const deleteEntry = (key: string) => timed('store.notify', () => keyed.delete(key));
-  const entries = entriesView(keyed);
+export function createTranscriptStore() {
   const attachments = new Map<string, Attached>();
   const lookups = new Map<string, AgentLookup>(); // L197: each key's host agent lookup, applied to every state it starts
   const fresh = (key: string, agentId: AgentId | null, ui?: TranscriptUi): TranscriptState => {
@@ -364,14 +334,14 @@ export function createTranscriptStore(): TranscriptStoreHook {
   let nonce = 0;
   const reaching = new Map<string, number>(); // each key's jump into history in progress, by its run
   const views = new Map<string, Set<ComposeView>>(); // UX wave U2b: each key's mounted views (`mountView`)
-  // perf-under-load M4: the keys no holder attaches, by their last detach, oldest first; and what an evicted key keeps
+  // perf-under-load M4: the keys no holder attaches, oldest detach first; and what each evicted key kept
   const detached = new Set<string>();
   const evicted = new Map<string, { ui: TranscriptUi; following: boolean }>();
   let reachRun = 0;
-  const hook = create<TranscriptStore>()((setState, get) => {
+  return create<TranscriptStore>()((setState, get, api) => {
     // perf-under-load M0 (board 951; Interfaces §A): every write's notification of the store's subscribers, timed
     const set = ((...args: unknown[]) => timed('store.notify', () => (setState as (...a: unknown[]) => void)(...args))) as typeof setState;
-    const entry = (key: string) => keyed.get(key);
+    const entry = (key: string) => get().entries[key] as TranscriptEntry | undefined;
     const release = (attached: Attached) => {
       attached.source.older?.stopSeek?.();
       attached.attachment?.detach();
@@ -455,7 +425,7 @@ export function createTranscriptStore(): TranscriptStoreHook {
           next.rows = rowsOf(next.state); // no turn rebuilt: the same rows, read from the state they now belong to
         }
       }
-      writeEntry(key, next);
+      set({ entries: { ...get().entries, [key]: next } });
     };
     const changeUi = (key: string, turns: (current: TranscriptEntry) => Iterable<TurnId> | 'all', change: (ui: TranscriptUi, state: TranscriptState) => void) => {
       const current = entry(key);
@@ -463,13 +433,6 @@ export function createTranscriptStore(): TranscriptStoreHook {
       const ui = copyUi(current.state.ui, turns(current));
       change(ui, current.state);
       put(key, { state: withUi(current.state, ui) });
-    };
-    // perf-under-load M4: a detached key past the most recent `DETACHED_KEPT` lets its events and rows go
-    const evict = (key: string) => {
-      const kept = entry(key);
-      if (!kept || attachments.has(key)) return;
-      evicted.set(key, { ui: kept.state.ui, following: kept.following });
-      deleteEntry(key);
     };
     const toggle = <T>(values: Set<T>, value: T) => (values.has(value) ? values.delete(value) : values.add(value));
     // `jumpTo`, and the re-resolution of a staged jump at install (`reissued`).
@@ -530,7 +493,7 @@ export function createTranscriptStore(): TranscriptStoreHook {
     };
 
     return {
-      entries,
+      entries: {},
       live: {},
 
       setLive(key, live) {
@@ -552,19 +515,23 @@ export function createTranscriptStore(): TranscriptStoreHook {
         if (existing) release(existing);
         detached.delete(key);
         const kept = entry(key);
-        const reader = kept ? undefined : evicted.get(key); // perf-under-load M4: what an evicted key kept
+        // perf-under-load M4: an evicted key's choices go into its new entry at once, so a return left before its read
+        // lands, or whose read fails, keeps them for the next
+        const chosen = kept ? undefined : evicted.get(key);
         evicted.delete(key);
-        if (!kept) {
-          const state = fresh(key, options.agentId ?? null);
-          writeEntry(key, { state, rows: rowsOf(state), phase: 'hydrating', error: null, following: reader?.following ?? true, sendFollowRequest: 0, working: false, clock: null, jump: null });
-        } else put(key, { phase: 'hydrating', error: null });
         // Starting a kept key over (no holder left): the snapshot is the whole history, and after an exit or a child's
         // finish nobody observed it may carry the other id form (disk uuids for live ids), which id deduplication
         // cannot recognise. The reducer state starts over in a staged state installed once the snapshot has applied;
-        // what the reader opened is kept, keyed by ids that resolve again when the history is in the same form.
-        // An evicted key starts over the same way, under the reader state it kept (perf-under-load M4).
-        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, settled: Promise.resolve(), offReset: null, offRebuild: null, restartUi: kept ? kept.state.ui : (reader?.ui ?? null), stagedJump: null };
+        // what the reader opened is kept, keyed by ids that resolve again when the history is in the same form. An
+        // evicted key starts over the same way, under the choices it kept.
+        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, settled: Promise.resolve(), offReset: null, offRebuild: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null };
+        // Counted before the key says it is hydrating (round 1 of perf-under-load M4), so a subscriber of that notice,
+        // lane B's hold waiting to acquire, finds it attached while the read is out.
         attachments.set(key, attached);
+        if (!kept) {
+          const state = fresh(key, options.agentId ?? null, chosen?.ui);
+          set({ entries: { ...get().entries, [key]: { state, rows: rowsOf(state), phase: 'hydrating', error: null, following: chosen?.following ?? true, sendFollowRequest: 0, working: false, clock: null, jump: null } } });
+        } else put(key, { phase: 'hydrating', error: null });
         // A reset (a child source switching from its live stream to its disk transcript): the key starts over.
         attached.offReset = source.onReset?.(() => {
           if (attachments.get(key) !== attached) return;
@@ -597,17 +564,22 @@ export function createTranscriptStore(): TranscriptStoreHook {
         if (!attached || --attached.count > 0) return;
         release(attached);
         attachments.delete(key);
-        // UX wave U5a (Decision Log 52): `attached(key)` changed, so a reader of it is asked again; perf-under-load M4: the
-        // key's readers alone, by its entry set again
-        const kept = entry(key);
-        if (kept) writeEntry(key, kept);
-        detached.delete(key); // perf-under-load M4: now the most recent
+        // perf-under-load M4: the key is now the most recent detached one; past `DETACHED_KEPT`, the oldest lets its
+        // events and rows go, keeping what the reader chose. All in the one notice below.
+        detached.delete(key);
         detached.add(key);
+        let entries: Record<string, TranscriptEntry> | null = null;
         for (const oldest of detached) {
           if (detached.size <= DETACHED_KEPT) break;
           detached.delete(oldest);
-          evict(oldest);
+          const gone = entry(oldest);
+          if (!gone) continue;
+          evicted.set(oldest, { ui: readerChoices(gone.state.ui), following: gone.following });
+          entries ??= { ...get().entries };
+          delete entries[oldest];
         }
+        // UX wave U5a (Decision Log 52): `attached(key)` changed, so a selector that reads it is asked again
+        set(entries === null ? {} : { entries });
       },
 
       hold(key) {
@@ -627,9 +599,11 @@ export function createTranscriptStore(): TranscriptStoreHook {
         if (attached) release(attached);
         attachments.delete(key);
         lookups.delete(key);
-        detached.delete(key);
+        detached.delete(key); // perf-under-load M4
         evicted.delete(key);
-        deleteEntry(key);
+        const entries = { ...get().entries };
+        delete entries[key];
+        set({ entries });
       },
 
       setAgents(key, agents) {
@@ -640,7 +614,10 @@ export function createTranscriptStore(): TranscriptStoreHook {
       },
 
       rows: (key) => entry(key)?.rows ?? NO_ROWS,
-      activity: (key) => activityOf(entry(key)),
+      activity: (key) => {
+        const current = entry(key);
+        return current ? turnActivity(current.state) : NO_ACTIVITY;
+      },
 
       lastAssistantLine(key) {
         const current = entry(key);
@@ -853,7 +830,7 @@ export function createTranscriptStore(): TranscriptStoreHook {
             done = false;
             searched = entry(key);
           };
-          const off = keyed.subscribe(key, check);
+          const off = api.subscribe(check);
           check(); // what is loaded now: a page the reader asked for may have brought the text while the seek waited for it
         });
         return landed ? end('landed') : end('missing', { anchor, phase: 'missing' });
@@ -889,70 +866,9 @@ export function createTranscriptStore(): TranscriptStoreHook {
       },
     };
   });
-
-  // perf-under-load M4: the hook's own `subscribe` and `setState` stay zustand's (its selectors hear only the store's
-  // fields); the store's surface hears the entries too, and writes a patch's entries through the keyed store.
-  const { subscribe: subscribeFields, setState: setFields } = hook;
-  const surface = hook as unknown as TranscriptStoreHook;
-  surface.keyed = { get: keyed.get, subscribe: keyed.subscribe, subscribeAll: keyed.subscribeAll };
-  surface.subscribe = (listener) => {
-    const offEntries = keyed.subscribeAll(() => listener());
-    const offFields = subscribeFields(() => listener());
-    return () => {
-      offEntries();
-      offFields();
-    };
-  };
-  surface.setState = (patch, replace?: boolean) => {
-    const next = typeof patch === 'function' ? patch(hook.getState()) : patch;
-    if (next.entries === undefined || next.entries === entries) return (setFields as (p: unknown, r?: boolean) => void)(next, replace);
-    const written = next.entries;
-    for (const key of [...keyed.keys()]) if (!(key in written)) deleteEntry(key);
-    for (const [key, value] of Object.entries(written)) if (keyed.get(key) !== value) writeEntry(key, value);
-    (setFields as (p: unknown, r?: boolean) => void)({ ...next, entries }, replace);
-  };
-  return surface;
-}
-
-// A read-only record over the keyed entries, current whenever it is read: `entries[key]`, `key in entries`,
-// `Object.keys(entries)` and a spread read the keyed store.
-function entriesView(keyed: Keyed<string, TranscriptEntry>): Readonly<Record<string, TranscriptEntry>> {
-  const own = (property: string | symbol) => (typeof property === 'string' ? keyed.get(property) : undefined);
-  return new Proxy(Object.create(null) as Record<string, TranscriptEntry>, {
-    get: (_, property) => own(property),
-    has: (_, property) => own(property) !== undefined,
-    ownKeys: () => [...keyed.keys()],
-    getOwnPropertyDescriptor: (_, property) => {
-      const value = own(property);
-      return value === undefined ? undefined : { value, writable: false, enumerable: true, configurable: true };
-    },
-    set: () => false,
-    deleteProperty: () => false,
-    defineProperty: () => false,
-  });
 }
 
 export const useTranscriptStore = createTranscriptStore();
-
-const NO_SUBSCRIPTION = () => () => {};
-
-// perf-under-load M4 (the spec's Interfaces §F): what a component reads of one key's entry, read again when that key is
-// written and at no other key's write. The selector follows zustand's contract: an unchanged entry yields an equal value
-// (`Object.is`), so a new array or object per call is no selector. A null key reads undefined and subscribes nothing.
-export function useTranscriptEntry<T>(key: string | null, selector: (entry: TranscriptEntry | undefined) => T): T {
-  const subscribe = useCallback((listener: () => void) => (key === null ? NO_SUBSCRIPTION() : useTranscriptStore.keyed.subscribe(key, listener)), [key]);
-  const read = () => selector(key === null ? undefined : useTranscriptStore.keyed.get(key));
-  return useSyncExternalStore(subscribe, read, read);
-}
-
-const subscribeEveryKey = (listener: () => void) => useTranscriptStore.keyed.subscribeAll(() => listener());
-
-// A component that reads across keys (a turn found in whichever of a session's keys holds it): read again at every key's
-// write. For a reader of one key, `useTranscriptEntry`.
-export function useTranscriptEntries<T>(selector: (entries: Readonly<Record<string, TranscriptEntry>>) => T): T {
-  const read = () => selector(useTranscriptStore.getState().entries);
-  return useSyncExternalStore(subscribeEveryKey, read, read);
-}
 
 // Development only: a hot update of this module, or of one it imports (transcript/model/ propagates here), would make a
 // second store that the mounted transcript never reads, so the page reloads instead (main's window guard lets the dev

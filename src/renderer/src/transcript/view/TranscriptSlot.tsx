@@ -33,7 +33,7 @@ import { useSurfaceAttached } from '../../engine-surface/site'; // UX wave U2b (
 import { useSettings } from '../../stores/settings'; // UX wave U2b
 import { attachQueue, EMPTY_QUEUE, useQueueStore } from '../../stores/queue';
 import { usePromptAuthor } from '../../sessions/share/reader'; // board 525
-import { useTranscriptEntry } from '../../stores/transcript'; // L276
+import { useTranscriptStore } from '../../stores/transcript'; // L276
 import { useCompactingSince } from '../../stores/compacting'; // UX wave U3b (M4)
 import { foldsMoved, useStoredFolds } from '../../stores/folds'; // UX wave U2b (M7)
 import { mirrorsView } from '../../owner/view/mirror'; // UX wave U2b (M7)
@@ -157,10 +157,9 @@ function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presen
   // no bubble once the transcript recorded it answering the ask's capsule, as derive draws none for the steer; it stays
   // queued and sends as it is
   const askIds = useMemo(() => held.map((entry) => askSteerOf(entry.content)), [held]);
-  const answered = useTranscriptEntry(
-    storeKey,
-    useShallow((entry) => {
-      const state = entry?.state;
+  const answered = useTranscriptStore(
+    useShallow((store) => {
+      const state = store.entries[storeKey]?.state;
       return askIds.map((askId) => askId !== null && state !== undefined && askAnsweredHere(state, askId));
     }),
   );
@@ -211,7 +210,7 @@ export const LIVE_LINE_ALONE: { stored: readonly StoredRun[] } = { stored: NO_RU
 // summary is read from another machine in this landing); a child's transcript reads none.
 function useSummaries(appSessionId: AppSessionId | null, storeKey: string): { stored: readonly StoredRun[]; moved?: () => void } | undefined {
   const elsewhere = appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
-  const mirrored = useTranscriptEntry(storeKey, (entry) => mirrorsView(entry?.state.ui));
+  const mirrored = useTranscriptStore((state) => mirrorsView(state.entries[storeKey]?.state.ui));
   const stored = useStoredFolds(elsewhere ? null : appSessionId, mirrored);
   return useMemo(() => {
     if (appSessionId === null) return undefined;

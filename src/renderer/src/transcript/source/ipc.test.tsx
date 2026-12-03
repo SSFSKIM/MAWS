@@ -138,8 +138,8 @@ describe('ipcSource', () => {
 
     // A batch delivered while the buffer drains joins its tail, in order.
     let pushedDuringDrain = false;
-    const unsubscribe = useTranscriptStore.keyed.subscribe(APP, () => {
-      if (pushedDuringDrain || !useTranscriptStore.getState().entries[APP]?.state.seen.has(all[6].id)) return;
+    const unsubscribe = useTranscriptStore.subscribe((state) => {
+      if (pushedDuringDrain || !state.entries[APP]?.state.seen.has(all[6].id)) return;
       pushedDuringDrain = true;
       fake.emit('session.eventBatch', batch(all.slice(8, 9)));
     });
@@ -691,7 +691,7 @@ describe('ipcSource', () => {
       await hydrated;
       // a reset empties the key: the fewest turns it held from here on
       let fewest = entry().state.order.length;
-      const off = useTranscriptStore.keyed.subscribe(REMOTE, () => void (fewest = Math.min(fewest, useTranscriptStore.getState().entries[REMOTE]?.state.order.length ?? 0)));
+      const off = useTranscriptStore.subscribe((state) => void (fewest = Math.min(fewest, state.entries[REMOTE]?.state.order.length ?? 0)));
       onTestFinished(off);
       // main's word on the stream (`remote.session`), as `connectShell` keeps it and the source hears it: with `mode`, the
       // stream's next answer (a `subbed`, or an end leaving it idle or ended); without, a republish of the latest one. The
@@ -2123,8 +2123,8 @@ describe('child source provenance', () => {
     expect(dividerOf(CHILD_KEY).state).toBe('working');
 
     const seen: { phase: string; divider: Row | undefined }[] = []; // the live state between the exit and the reset
-    const off = useTranscriptStore.keyed.subscribe(CHILD_KEY, () => {
-      const entry = useTranscriptStore.getState().entries[CHILD_KEY];
+    const off = useTranscriptStore.subscribe((state) => {
+      const entry = state.entries[CHILD_KEY];
       if (entry) seen.push({ phase: entry.phase, divider: entry.rows.find((row) => row.kind === 'divider') });
     });
     fake.emit('engine.hostState', { state: 'restarting' } as never);
