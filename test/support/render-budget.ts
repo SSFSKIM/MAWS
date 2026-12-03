@@ -77,4 +77,7 @@ export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>
  * hidden draw its current state once on return (M7, Design §6), so a ceiling read today, while nothing holds still, would
  * refuse the milestone that makes it right. This bounds the catch-up instead; that it caught up is the case's own check.
  */
-export const RETURN_ALLOWANCE: Record<Surface, number> = { sidebar: 1, tabs: 2, transcript: 1, composer: 1, channel: 1, cards: 1, panel: 1 };
+// The transcript's 3 (perf-under-load M7, review round 1, board 951): its one catch-up draw; that draw's code fence
+// highlighted, which the markdown renderer does in a second commit (as it does in a third of case A's frames); and the
+// working turn's clock, which ticks once a second on any shown transcript and so lands once in any second's window.
+export const RETURN_ALLOWANCE: Record<Surface, number> = { sidebar: 1, tabs: 2, transcript: 3, composer: 1, channel: 1, cards: 1, panel: 1 };

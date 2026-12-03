@@ -19,6 +19,7 @@ import type { Cell, Row, RowId, TurnId } from '../model/rows';
 import { useDisclosure, useTranscriptContext } from '../view/context';
 import { arrivalInput, asksAsRun, assistantInput, callInput, commandInput, groupInput, noticeFollows, questionInput, sentInput, standaloneRunInput, thinkingInput, toolInputs, turnLineInput, userInput } from './adapters';
 import { useOwnerChannelSurface, useTranscriptSurface } from './context';
+import { useWhileShown } from '../../app/shown'; // perf-under-load M7
 
 // What each mounted list says its followers follow, by the list's own prefix (`idPrefix`, unique per mounted transcript).
 // A hook's name, so the React Compiler keeps its call in every render.
@@ -72,7 +73,7 @@ const NO_PROPS: Record<string, unknown> = {};
 function useRowAsk(row: Row | undefined): Ask | null {
   const { storeKey } = useTranscriptContext();
   const { state, turn } = useTranscriptSurface(row ?? NOTHING);
-  const live = useTranscriptStore((s) => (row?.kind === 'assistant_text' ? liveBuffer(s.entries[storeKey], row) : undefined));
+  const live = useWhileShown(useTranscriptStore, (s) => (row?.kind === 'assistant_text' ? liveBuffer(s.entries[storeKey], row) : undefined)); // perf-under-load M7: held while not shown
   const [expanded] = useDisclosure(`line:${row?.id ?? ''}`);
   if (row === undefined || state === undefined) return null;
   const revealed = state.ui.revealed;

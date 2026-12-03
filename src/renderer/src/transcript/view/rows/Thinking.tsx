@@ -4,6 +4,7 @@
 // label starts where a line with a chevron starts its label (UX wave U2, decision 12). A completed block with no text
 // has no row outside a run (derive.ts, groups.ts: W1).
 import { liveBlockBuffer, useTranscriptStore } from '../../../stores/transcript';
+import { useWhileShown } from '../../../app/shown'; // perf-under-load M7
 import { DisclosureBody } from '../../../ui/disclosure';
 import { thinkingLabel } from '../../model/copy';
 import { joinThoughts } from '../../model/groups';
@@ -29,7 +30,7 @@ export interface ThoughtLineProps {
 
 export function ThoughtLine({ id, turnId, live, text, fallback = '', ms, clock }: ThoughtLineProps) {
   const { storeKey } = useTranscriptContext();
-  const buffer = useTranscriptStore((state) => (live !== null && turnId !== null ? liveBlockBuffer(state.entries[storeKey], turnId, live.block) : null));
+  const buffer = useWhileShown(useTranscriptStore, (state) => (live !== null && turnId !== null ? liveBlockBuffer(state.entries[storeKey], turnId, live.block) : null)); // perf-under-load M7: held while not shown
   const [open, toggle] = useDisclosure(id);
   const shown = live !== null ? joinThoughts([text, buffer ?? fallback]) : text;
   const label = live !== null ? <LiveThinkingLabel startedAt={live.at} clock={clock} /> : thinkingLabel(false, ms);
