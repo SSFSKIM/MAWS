@@ -4084,7 +4084,7 @@ function releasedTextCount(options: Parameters<typeof synthesise>[0], phrase: st
 // - `drawn`: the given row has drawn the given number of tables, its markdown whole;
 // - `landed`: after `ready`, the page says find's jump is done: its reveal raised `transcript-find-landed` on the list's
 //   scroller (`FIND_LANDED` in `view/find/reveal.ts`). That comes once the match is placed, placed again after any fold
-//   the reveal opened has finished opening, and has held still for a frame (or was still moving after eight frames:
+//   the reveal opened has finished opening, and has held still for three frames in a row (or was still moving after twelve frames:
 //   `steady` false). Its detail says how many times the reveal placed the match (`placements`), which the read reports.
 //   The jump runs in a task of its own after the count (2a4209168), so a window that ends at the count would leave it
 //   out: a window whose query finds a match, and so jumps, ends here;

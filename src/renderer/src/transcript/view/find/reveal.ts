@@ -14,7 +14,7 @@
 // its fade almost not at all: the faded band counts as outside the fold's box, so the fold opens. Once placed, the match
 // is watched frame by frame and placed again while it moves, since content above it can still change size (a code block
 // laid out at its 200 px placeholder shrinks when it first paints, and the list does not correct a row that spans its
-// top edge); the reveal is done when the match holds still for a frame, or after eight frames.
+// top edge); the reveal is done when the match holds still for three frames in a row, or after twelve frames.
 //
 // The geometry is an argument: the app gives the DOM's, the tests a fake (the unit environment has no layout).
 import type { Disclosures } from '../context';
@@ -130,7 +130,7 @@ function pass(range: Range, deps: RevealDeps, geometry: RevealGeometry): 'done' 
 }
 
 /** How a reveal ended: how many times it asked the list to place something (`list.reveal`, the first time included),
- *  and whether the match held still for a frame at the end (false when it was still moving at the frame cap, or never
+ *  and whether the match held still at the end (false when it was still moving at the frame cap, or never
  *  had a rectangle). */
 export interface Revealed { placements: number; steady: boolean }
 
@@ -139,7 +139,8 @@ const close = (a: Box | null, b: Box | null) => a !== null && b !== null && Math
 /** Brings the match into view through everything that clips it (decision 28), its range read again from `resolve` at
  *  each pass (null while it cannot be). Once it is inside every clipping ancestor and the list's band (placed once more
  *  after a fold it opened has finished opening), it watches the match frame by frame, placing it again while it moves,
- *  and resolves when its rectangle is the same as the frame before, or after `STEADY_FRAMES` frames. Content above the
+ *  and resolves once its rectangle has stayed the same for `STILL_FRAMES` frames in a row, or after `STEADY_FRAMES`
+ *  frames. Content above the
  *  match can still change size after it is placed (a code block laid out at its 200 px placeholder shrinks when it first
  *  paints), and when that content is in a row that spans the list's top edge the list does not correct for it.
  *  If the match moves under a closed fold while it is watched, the fold is opened and waited for, and the match placed,
@@ -190,9 +191,14 @@ export async function revealMatch(resolve: () => Range | null, deps: RevealDeps)
 }
 
 /** Frames a placed match is watched for, at most, before the reveal says it is done though it still moves. */
-export const STEADY_FRAMES = 8;
+export const STEADY_FRAMES = 12;
+/** Frames in a row the match must stay where it is before the reveal says it is done. Code blocks use
+ *  `content-visibility: auto` with a 200 px placeholder height, and after a scroll the browser keeps that placeholder for
+ *  two more frames before it gives each block its real height (checked in Chromium: a placed target holds still for two
+ *  frames, then jumps, at the same scroll offset). One still frame is not enough to know the content above has settled. */
+export const STILL_FRAMES = 3;
 
-// The match watched until it holds still for a frame, placed again each frame it moved. The watch ends, with nothing
+// The match watched until it holds still for `STILL_FRAMES` frames in a row, placed again each frame it moved. The watch ends, with nothing
 // more placed, when the reader moves the list, or when any command of the list's handle that is not the reveal's own
 // placement moves it (Jump to latest is a button outside the scroller: its command is the only sign of it). A move that
 // puts the match under a closed fold opens the fold, waits for it to finish opening as the first placement does, and
@@ -209,11 +215,17 @@ async function steady(resolve: () => Range | null, deps: RevealDeps, geometry: R
   const rectOf = (range: Range | null) => (range === null ? null : geometry.rect(range));
   try {
     let last = rectOf(resolve());
+    let still = 0; // frames in a row the match has stayed where it is
     for (let frame = 0; frame < STEADY_FRAMES; frame += 1) {
       await deps.frame();
       if (moved || deps.stale()) return null;
       let range = resolve();
-      if (close(rectOf(range), last)) return { placements: placements(), steady: true };
+      if (close(rectOf(range), last)) {
+        still += 1;
+        if (still >= STILL_FRAMES) return { placements: placements(), steady: true };
+        continue;
+      }
+      still = 0;
       if (range === null) {
         last = null;
         continue;
