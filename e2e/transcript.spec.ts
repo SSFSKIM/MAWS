@@ -2430,11 +2430,15 @@ const harnessKeys = (page: Page, on = true) => page.evaluate((value) => (window 
 const FIND_CLIPS = 'events/find-clips';
 
 // The list at its top, settled: a new query's current match is then its first (decision 30)
+// (a reader's wheel first: the list leaves its follow of the end only on the reader's intent, P2-C, so a bare write of
+// the offset is taken back by the follow), and checked held at 0
 async function listToTop(page: Page) {
-  await page.evaluate(() => {
-    document.querySelector<HTMLElement>('[data-transcript-scroller]')!.scrollTop = 0;
+  await page.locator('[data-transcript-scroller]').evaluate((el) => {
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 }));
+    el.scrollTop = 0;
   });
   await settle(page, 300);
+  await expect.poll(async () => [await scrollerTop(page), await page.waitForTimeout(200).then(() => scrollerTop(page))], { message: 'the list holds at its first rows' }).toEqual([0, 0]);
 }
 // ⌘F, as its handler runs it: the bar opens with the caret in its field
 async function openFind(page: Page): Promise<Locator> {
@@ -2579,7 +2583,10 @@ test('find: a match is brought into view through what folds it: a finished turn,
   await findOne(page, bar, 'copper flume', 'a call’s line in a closed run (the run opens)');
   await expect(run, 'the run is open').toHaveAttribute('aria-expanded', 'true');
 
-  // a message's body and a notice's detail: their lines closed, the body and the detail not drawn
+  // a message's body and a notice's detail: their lines closed, the body and the detail not drawn (a peer's messages
+  // are the finished turn's work, so the turn is opened first, as a reader opens it; a finished turn opening is the
+  // first case's)
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandTurn(5));
   await toTurn(page, 5);
   const message = page.locator('[data-row-id="agentmsg:f28"]');
   const notice = page.locator('[data-row-id="notice:f29:0"]');
@@ -2685,7 +2692,9 @@ test('find: in a narrow column, a call’s cut line is drawn whole for its match
   await findOne(page, bar, 'hazel quarry', 'the end of a call’s line the column cuts');
   await expect(label, 'the label holding the current match is drawn whole').toHaveAttribute('data-whole', '');
 
-  // a one-line message the column cuts: its line closed, its body not drawn, its end cut
+  // a one-line message the column cuts: its turn open (a peer's messages are its work), its line closed, its body not
+  // drawn, its end cut
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandTurn(5));
   await toTurn(page, 5);
   const crew = page.locator('[data-row-id="agentmsg:f30"]');
   await expect(crew.locator('.transcript-line-words'), 'the message’s line is closed').toHaveAttribute('aria-expanded', 'false');
@@ -2715,7 +2724,7 @@ test('find: stepping on closes what the step before opened, leaves open what the
   await expectCurrentAt(page, 'pewter', { row: 'user:u-find-3' }, 'the first, past the bubble’s fold');
   await expect(bubble.getByRole('button', { name: 'Show less' }), 'find opened the bubble').toBeVisible();
   await expect(output, 'the output starts clamped').not.toHaveAttribute('data-open', '');
-  await expect(message, 'the message starts closed').toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('[data-row-id="agentmsg:f28"] .transcript-line-words[aria-expanded="true"]'), 'the message starts closed (its finished turn folds it)').toHaveCount(0);
   // the reader folds the bubble and opens it again: it is theirs now
   await bubble.getByRole('button', { name: 'Show less' }).click();
   await bubble.getByRole('button', { name: 'Show more' }).click();
@@ -2758,6 +2767,31 @@ const promptAfterView = (page: Page) =>
 const reducedMotion = (page: Page) => page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
 
 // A prompt the chord brought to the top: 20 px under the list's top, tinted (its bubble's fade), and holding the keyboard
+// A prompt chord, as its handler runs it, with the list's offset before it kept for a landing's diagnosis
+let chordFrom: number | null = null;
+async function chord(page: Page, id: 'transcript.previousPrompt' | 'transcript.nextPrompt') {
+  chordFrom = await scrollerTop(page);
+  await harnessKey(page, id);
+}
+// Where a landing stands, for a failure to say whether the list or the scene is off: the prompt's item (the virtual
+// row) and its frame under the list's top, the list's offset before the chord and now, and the item's height against
+// a user row's first guess (`ESTIMATES.user` in Transcript.tsx)
+const landingOf = (page: Page, n: number) =>
+  page.evaluate(([turn, before]) => {
+    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    const top = scroller.getBoundingClientRect().top;
+    const item = scroller.querySelector<HTMLElement>(`[data-row-id="user:u${turn}"]`);
+    const frame = item?.querySelector<HTMLElement>('.transcript-row') ?? null;
+    return {
+      itemTop: item ? Math.round(item.getBoundingClientRect().top - top) : null,
+      frameTop: frame ? Math.round(frame.getBoundingClientRect().top - top) : null,
+      itemStyleTop: item?.style.top ?? null,
+      scrollTopBefore: before,
+      scrollTopNow: scroller.scrollTop,
+      itemHeight: item ? Math.round(item.getBoundingClientRect().height) : null,
+      estimatedHeight: 96,
+    };
+  }, [n, chordFrom] as const);
 async function expectLanded(page: Page, n: number, message: string) {
   const row = promptRow(page, n);
   if (!(await reducedMotion(page))) {
@@ -2765,7 +2799,14 @@ async function expectLanded(page: Page, n: number, message: string) {
     await expect(row, `${message}: its bubble is tinted`).toHaveAttribute('data-tint', '');
     expect(await row.locator('.transcript-user-bubble').evaluate((bubble) => getComputedStyle(bubble).animationName), `${message}: the tint fades`).toBe('transcript-prompt-tint');
   }
-  await expect.poll(async () => Math.abs((await underTop(row)) - 20), { message: `${message}: prompt ${n} lands 20 px under the pane's top (within a pixel)` }).toBeLessThanOrEqual(1);
+  try {
+    await expect.poll(async () => Math.abs((await underTop(row)) - 20), { message: `${message}: prompt ${n} lands 20 px under the pane's top (within a pixel)` }).toBeLessThanOrEqual(1);
+  } catch (error) {
+    const landing = await landingOf(page, n);
+    console.log(`prompt landing, ${message}: ${JSON.stringify(landing)}`);
+    test.info().annotations.push({ type: `prompt landing, ${message}`, description: JSON.stringify(landing) });
+    throw error;
+  }
   await expect(row, `${message}: pressed in the transcript, the prompt takes the keyboard`).toBeFocused();
 }
 
@@ -2793,13 +2834,13 @@ test('prompt keys: ⌥⌘↑ brings the previous prompt to 20 px under the top a
   await toTurn(page, 30);
   await blurAll(page); // a click on the bare area leaves the focus on the page itself
 
-  await harnessKey(page, 'transcript.previousPrompt');
+  await chord(page, 'transcript.previousPrompt');
   await expectLanded(page, 29, '⌥⌘↑ from turn 30 at the top');
-  await harnessKey(page, 'transcript.previousPrompt');
+  await chord(page, 'transcript.previousPrompt');
   await expectLanded(page, 28, '⌥⌘↑ again');
-  await harnessKey(page, 'transcript.previousPrompt');
+  await chord(page, 'transcript.previousPrompt');
   await expectLanded(page, 27, '⌥⌘↑ a third time');
-  await harnessKey(page, 'transcript.nextPrompt');
+  await chord(page, 'transcript.nextPrompt');
   await expectLanded(page, 28, '⌥⌘↓ from the prompt last jumped to');
 
   // a wheel moves the list: the next press starts from the first row in view, not from the prompt last jumped to
@@ -2808,7 +2849,7 @@ test('prompt keys: ⌥⌘↑ brings the previous prompt to 20 px under the top a
   await settle(page, 300);
   const expected = await promptAfterView(page);
   expect(expected, 'a prompt follows the first row in view').not.toBeNull();
-  await harnessKey(page, 'transcript.nextPrompt');
+  await chord(page, 'transcript.nextPrompt');
   await expectLanded(page, Number(expected!.replace('user:u', '')), '⌥⌘↓ after a wheel');
 
   // The two ends, each from the end prompt the chord itself landed on, in a pane short enough that the list's offset there
@@ -2818,21 +2859,21 @@ test('prompt keys: ⌥⌘↑ brings the previous prompt to 20 px under the top a
   await blurAll(page);
   for (let press = 0; press < 4 && (await promptFocused(page)) !== 60; press += 1) {
     const was = await promptFocused(page);
-    await harnessKey(page, 'transcript.nextPrompt');
+    await chord(page, 'transcript.nextPrompt');
     await expect.poll(() => promptFocused(page), { message: `⌥⌘↓ from prompt ${was} lands on a later prompt` }).not.toBe(was);
   }
   await expectLanded(page, 60, '⌥⌘↓ onto the last prompt');
   expect(await distanceFromEnd(page), 'the last prompt landed short of the list’s end (its answer runs past the pane)').toBeGreaterThan(40);
-  await harnessKey(page, 'transcript.nextPrompt');
+  await chord(page, 'transcript.nextPrompt');
   await expect.poll(() => distanceFromEnd(page), { message: '⌥⌘↓ past the last prompt goes to the list’s end' }).toBeLessThanOrEqual(2);
 
   // the first prompt: from turn 2 at the top, ⌥⌘↑ lands on the first prompt, short of the list's top; then ⌥⌘↑ goes to the top
   await toTurn(page, 2);
   await blurAll(page);
-  await harnessKey(page, 'transcript.previousPrompt');
+  await chord(page, 'transcript.previousPrompt');
   await expectLanded(page, 1, '⌥⌘↑ from turn 2 onto the first prompt');
   expect(await scrollerTop(page), 'the first prompt landed short of the list’s top (the rows above it are taller than 20 px)').toBeGreaterThan(0);
-  await harnessKey(page, 'transcript.previousPrompt');
+  await chord(page, 'transcript.previousPrompt');
   await expect.poll(() => scrollerTop(page), { message: '⌥⌘↑ at the first loaded prompt goes to the top of what is loaded' }).toBe(0);
   expect(harness.consoleErrors()).toEqual([]);
 });
@@ -2861,7 +2902,7 @@ test('prompt keys: after a chord in the transcript ↓ and ↑ move between mess
   await blurAll(page);
   const turn29 = await turnIdOf(page, 29);
 
-  await harnessKey(page, 'transcript.previousPrompt');
+  await chord(page, 'transcript.previousPrompt');
   await expectLanded(page, 29, 'the chord');
   await page.keyboard.press('ArrowDown');
   const answer = page.locator(`.transcript-row[data-kind="assistant_text"][data-message][data-turn-id="${turn29}"]`).last();
@@ -4395,11 +4436,7 @@ test('find: on a list at its first rows the first row’s match comes out whole 
   const prompt = synthesise(SYNTH_500).find((event) => event.kind === 'user.message');
   const query = prompt?.kind === 'user.message' && typeof prompt.content === 'string' ? prompt.content.split('\n')[0].slice(0, 40) : '';
   expect(query.length, 'the first prompt has words to find').toBeGreaterThan(10);
-  await page.evaluate(() => {
-    document.querySelector<HTMLElement>('[data-transcript-scroller]')!.scrollTop = 0;
-  });
-  await settle(page, 500);
-  expect(await scrollerTop(page), 'the list is at its first rows').toBe(0);
+  await listToTop(page);
   const firstRow = await page.locator('[data-transcript-scroller] [data-row-id]').first().getAttribute('data-row-id');
   await harnessKey(page, 'transcript.find');
   await findFieldIn(page).fill(query);
@@ -4468,7 +4505,11 @@ test('find: both highlights survive the build and paint their tokens on every gr
       await expectCurrentInView(page, QUERY, `${theme}: the current match is in view`);
       // each registered range on screen, with the colour its mark should paint: the token, laid over the ground for a plain one
       const marks = await page.evaluate(() => {
-        const parse = (value: string) => (value.match(/[\d.]+/g) ?? []).map(Number);
+        // a computed colour's channels, 0 to 255, and its alpha: `rgb()`/`rgba()`, or `color(srgb …)` (a `color-mix()`'s)
+        const parse = (value: string) => {
+          const numbers = (value.match(/[\d.]+/g) ?? []).map(Number);
+          return value.startsWith('color(') ? [...numbers.slice(0, 3).map((channel) => channel * 255), ...numbers.slice(3)] : numbers;
+        };
         const probe = document.createElement('span');
         document.body.append(probe);
         const resolve = (token: string) => {
@@ -4478,12 +4519,20 @@ test('find: both highlights survive the build and paint their tokens on every gr
         const tokens = { current: resolve('--find-current'), plain: resolve('--find-mark') };
         probe.remove();
         const scroller = document.querySelector('[data-transcript-scroller]')!.getBoundingClientRect();
+        // what a mark lands on: every background from the mark's element up to the first opaque one, laid over each other
+        // (a bubble's and inline code's grounds are translucent), over the page's own where none is opaque
         const groundOf = (element: Element | null): number[] => {
-          for (let at = element; at !== null; at = at.parentElement) {
+          const layers: number[][] = [];
+          let base: number[] | null = null;
+          for (let at = element; at !== null && base === null; at = at.parentElement) {
             const colour = parse(getComputedStyle(at).backgroundColor);
-            if (colour.length >= 3 && (colour[3] ?? 1) > 0) return colour.slice(0, 3);
+            if (colour.length < 3 || (colour[3] ?? 1) <= 0) continue;
+            if ((colour[3] ?? 1) >= 1) base = colour.slice(0, 3);
+            else layers.push(colour);
           }
-          return parse(getComputedStyle(document.body).backgroundColor).slice(0, 3);
+          let ground = base ?? [255, 255, 255];
+          for (const layer of layers.reverse()) ground = ground.map((value, i) => layer[i] * layer[3] + value * (1 - layer[3]));
+          return ground;
         };
         const nameOf = (element: Element | null) => (element?.closest('[data-streamdown="code-block"]') ? 'a code block' : element?.closest('code') ? 'inline code' : element?.closest('.transcript-cell-label') ? 'a call’s line' : element?.closest('[data-kind="user"]') ? 'the owner’s bubble' : 'prose');
         const highlights = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights;
