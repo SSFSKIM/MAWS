@@ -119,7 +119,8 @@ import type { EndpointModule, EndpointServices } from './services';
 import { SessionSafe } from './session-safe';
 import { anyCheckout, type CheckoutSource, type RecordSource, type SessionTarget } from './sources';
 import { EndpointState, type SheetCountedFile } from './state/store';
-import { StoreEngine, syncedIn } from './store/engine';
+import type { PressCheckContext } from './press-check';
+import { answeredIn, StoreEngine, syncedIn } from './store/engine';
 import type { StoreKind } from './store/kind';
 import type { StoreTiming } from './store/timing';
 import { Streams } from './streams';
@@ -348,6 +349,34 @@ export class Endpoint implements EndpointModule {
     };
     // The hosted store: its engine exists only where a kind was given, and the hello says `store` only then
     const kinds = options.store?.kinds ?? [];
+    const byName = new Map(kinds.map((kind) => [kind.name, kind]));
+    // The press check's context (press-check.ts), one object for the engine's life: the org's state, the policy and the
+    // ranks every other decision reads, the sheet's standing over the same records and bindings, the engine's own link.
+    // Read when a press is judged, so the authorizer built below is the one asked.
+    const sheetSource = { bindings: options.sheetBindings ?? NO_SHEET_BINDINGS, records: options.authorization?.records ?? null };
+    const pressRanks = (member: string) => this.authorizer.ranks(member, this.deps.now());
+    const check: PressCheckContext = {
+      ref: () => this.#services?.machine.ref ?? null,
+      org: () => {
+        const org = this.#org;
+        return org?.ready ? { head: org.head(), certificates: org.certificates(), tooOld: org.actionsRefusal() !== null } : null;
+      },
+      link: () => this.store?.link() ?? null,
+      readOnly: () => this.policy.current().read_only,
+      ranks: pressRanks,
+      sheet: {
+        ranks: pressRanks,
+        dispatch: (...request) => {
+          if (this.#services === null) return Promise.reject(new Error('the endpoint has not started'));
+          return this.#services.dispatch(...request);
+        },
+        bindings: sheetSource.bindings,
+        records: { record: (target) => (sheetSource.records ?? this.rl10.members).record(target) },
+      },
+      kind: (name) => byName.get(name) ?? null,
+      now: this.deps.now,
+      log,
+    };
     this.store =
       kinds.length === 0
         ? null
@@ -359,6 +388,12 @@ export class Endpoint implements EndpointModule {
             readOrg: () => this.#syncAfter().then((read) => read?.caughtUp === true),
             readOnly: () => this.policy.current().read_only,
             synced: syncedIn(() => this.#state),
+            check,
+            answered: answeredIn(() => this.#state),
+            scratch: () => {
+              if (this.#state === null) throw new Error('the endpoint has not started');
+              return this.#state.subdirectory('store-presses');
+            },
             hold: (reason) => this.#services?.hold(reason) ?? (() => {}),
             now: this.deps.now,
             log,

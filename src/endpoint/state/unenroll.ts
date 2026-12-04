@@ -23,7 +23,7 @@ const PRIVATE = ['provisioning.json', 'machine-key.json', 'delegation.json'] as 
 /** The records RL10 keeps by project and position, and the marker naming the authority they were made under. */
 const RECORDS = ['signatures', 'inbound', 'records-authority.json'] as const;
 /** The hosted store's files (H2), each made under one enrollment: moved aside at an unenrolment and under another authority. */
-const STORE = ['store-synced.json'] as const;
+const STORE = ['store-synced.json', 'store-answered.json'] as const;
 /** The enrollment's other files and directories, moved aside. */
 const MOVED = ['grants.json', 'enrollment.json', 'org.json', 'legacy.json', 'listings.json', 'notified.json', 'sheet-counted.json', 'retirement.json', 'projects-held.json', ...STORE] as const;
 
@@ -57,6 +57,11 @@ export function moveRecordsAside(dir: string, now: number): string | null {
 /** Moves `dir`'s hosted store files to a new `stale-<time>/`, returned; nothing (null) when none is held. */
 export function moveStoreAside(dir: string, now: number): string | null {
   return moveAside(dir, now, STORE);
+}
+
+/** Moves `dir`'s record of the hosted store's answers to a new `stale-<time>/`, returned (one out of shape is never written over). */
+export function moveAnsweredAside(dir: string, now: number): string | null {
+  return moveAside(dir, now, ['store-answered.json']);
 }
 
 function moveAside(dir: string, now: number, names: readonly string[]): string | null {

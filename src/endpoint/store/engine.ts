@@ -9,15 +9,20 @@
 //          ready's; the org's state read afresh on the link and caught up: fresh
 //   any    the link ended: the epoch rises, the link, `sites` and fresh are cleared, list numbers start again (off)
 // No call is made in off or ready. Lists, records and files go in named, fresh or not: they are the machine's own
-// records and prove nothing of a member. The presses call and every door wait for fresh (M3).
+// records and prove nothing of a member. The presses call and every door wait for fresh: a sweep (road.ts) is asked for
+// when the state becomes fresh on a link, by a `store-ask` that says `presses`, and by its own retry.
 //
-// What is kept across a restart (`store-synced.json`) is each kind's last finished list with its stamp, its holes and
-// the backoff of a pass that keeps failing (sync.ts says why). Nothing depends on it: losing it costs one read.
+// What is kept across a restart is each kind's last finished list with its stamp, its holes and the backoff of a pass
+// that keeps failing (`store-synced.json`, sync.ts says why; losing it costs one read), and what this machine answered of
+// each press (`store-answered.json`, answered.ts; losing it loses the verdicts still owed, and nothing else).
 import { RL1_CAPABILITIES, type StoreAskFrame, type StoreReadyFrame } from 'org-protocol';
 import type { HubDeps } from '../hub-http';
 import type { HubTarget } from '../hub-link';
-import type { EndpointState, StoreOf, StoreSyncedFile } from '../state/store';
+import type { PressCheckContext } from '../press-check';
+import type { EndpointState, StoreAnsweredFile, StoreOf, StoreSyncedFile } from '../state/store';
+import { AnswerBook } from './answered';
 import type { StoreKind } from './kind';
+import { PressRoad } from './road';
 import { KindSync, type KindKept, type PassFlags } from './sync';
 import { backoffMs, jittered, STORE_TIMING, type StoreTiming } from './timing';
 
@@ -38,7 +43,13 @@ export type StoreEngineDeps = {
    * enrollment held).
    */
   synced: { read(): StoreSyncedFile | null; write(next: StoreSyncedFile): void };
-  /** EndpointServices.hold, while a pass runs. */
+  /** The press check's context, one object for the engine's life (its `link` is this engine's `link()`). */
+  check: PressCheckContext;
+  /** `store-answered.json`, as `synced` is: the file for the enrollment held now, written whole under its `of`. */
+  answered: { read(): StoreAnsweredFile | null; write(next: StoreAnsweredFile): void };
+  /** A private directory for a press's fetched files (EndpointState.subdirectory). */
+  scratch(): string;
+  /** EndpointServices.hold, while a pass or a sweep runs. */
   hold(reason: string): () => void;
   now(): number;
   log(line: string): void;
@@ -57,12 +68,30 @@ export function syncedIn(state: () => EndpointState | null): StoreEngineDeps['sy
   };
 }
 
+/** `store-answered.json` as the engine reads and writes it, in the state directory `state` gives (null: none open). */
+export function answeredIn(state: () => EndpointState | null): StoreEngineDeps['answered'] {
+  return {
+    read: () => {
+      const held = state();
+      const of = held?.storeOf() ?? null;
+      return held === null || of === null ? null : { v: 1, of, presses: held.storeAnswered(of) ?? {} };
+    },
+    write: (next) => {
+      const held = state();
+      if (held === null) throw new Error('no state directory is open');
+      held.setStoreAnswered(next.of, next.presses);
+    },
+  };
+}
+
 type LinkState = { at: 'off' } | { at: 'ready' } | { at: 'named'; link: number; sites: readonly string[]; fresh: boolean } | { at: 'stopped' };
 
 export class StoreEngine {
   readonly #deps: StoreEngineDeps;
   readonly #timing: StoreTiming;
   readonly #syncs = new Map<string, KindSync>();
+  readonly #book: AnswerBook;
+  readonly #road: PressRoad;
   #state: LinkState = { at: 'off' };
   /** Rises at every end and every link named: a call's result is dropped once it has moved. */
   #epoch = 0;
@@ -83,6 +112,9 @@ export class StoreEngine {
     this.#timing = { ...STORE_TIMING, ...deps.timing };
     for (const kind of deps.kinds) {
       if (this.#syncs.has(kind.name)) throw new Error(`the store was given two kinds named ${kind.name}`);
+      // a kind that takes files must say what its door first answered, read before a press's files are fetched: else a
+      // press its door applied and the engine did not record, handed again with its file gone, would end `file-missing`
+      if (kind.stage !== undefined && kind.known === undefined) throw new Error(`the store's ${kind.name} kind takes files and cannot say what its door first answered (\`stage\` with no \`known\`)`);
       this.#syncs.set(
         kind.name,
         new KindSync({
@@ -98,9 +130,23 @@ export class StoreEngine {
           nextList: () => ++this.#lists,
           staleLink: (epoch) => this.#staleLink(epoch),
           saved: () => this.#save(),
+          stampMoved: () => void this.#road.verdicts(kind.name).catch(() => {}),
         }),
       );
     }
+    this.#book = new AnswerBook({ read: () => deps.answered.read(), write: (next) => deps.answered.write(next), now: () => deps.now(), keepMs: this.#timing.keepMs, log: (line) => deps.log(line) });
+    this.#road = new PressRoad({
+      kinds: new Map(deps.kinds.map((kind) => [kind.name, kind])),
+      check: deps.check,
+      book: this.#book,
+      http: deps.http,
+      target: () => deps.target(),
+      link: () => (this.#state.at === 'named' ? { epoch: this.#epoch, fresh: this.#state.fresh } : null),
+      scratch: () => deps.scratch(),
+      hold: (reason) => deps.hold(reason),
+      log: (line) => deps.log(line),
+      timing: this.#timing,
+    });
   }
 
   /** The kinds' watches and the slow pass. */
@@ -138,7 +184,6 @@ export class StoreEngine {
     if (state.at === 'named' && state.link === frame.link) {
       state.sites = frame.sites;
       if (frame.lists) this.#each((sync) => sync.request({ forced: true, lists: true }));
-      // `presses`: a sweep is asked for (M3)
       return;
     }
     if (state.at === 'named') this.#end('ready');
@@ -165,6 +210,7 @@ export class StoreEngine {
     if (this.#state.at === 'stopped') return;
     this.#end('off');
     for (const sync of this.#syncs.values()) sync.load(undefined);
+    this.#book.drop();
     this.#loaded = false;
     this.#of = null;
     this.#writeFailed = false;
@@ -187,6 +233,7 @@ export class StoreEngine {
     if (this.#poll !== null) clearInterval(this.#poll);
     this.#poll = null;
     for (const sync of this.#syncs.values()) sync.stop();
+    this.#road.stop();
   }
 
   #end(next: 'off' | 'ready' | 'stopped'): void {
@@ -196,6 +243,7 @@ export class StoreEngine {
     if (this.#orgTimer !== null) clearTimeout(this.#orgTimer);
     this.#orgTimer = null;
     for (const sync of this.#syncs.values()) sync.linkEnded();
+    this.#road.linkEnded();
     this.#state = { at: next };
   }
 
@@ -226,7 +274,6 @@ export class StoreEngine {
         if (epoch !== this.#epoch || state.at !== 'named') return;
         if (!caughtUp) return again();
         state.fresh = true;
-        // a sweep is asked for (M3)
       },
       () => again(),
     );
@@ -244,6 +291,7 @@ export class StoreEngine {
     }
     this.#of = held?.of ?? null;
     for (const [name, sync] of this.#syncs) sync.load(held?.kinds[name]);
+    this.#book.load();
   }
 
   #save(): void {

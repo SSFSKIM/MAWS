@@ -58,6 +58,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/store-sync.test.ts', // the hosted store's H2: the sync's passes, backoffs and holes on real timers against the hub's double
   'test/endpoint/store-link.test.ts', // the hosted store's H2: a started endpoint's store frames and calls against a stand-in hub's real socket
   'src/mawsd/store-quiet.test.ts', // the hosted store's H2: a quiet machine's real file watch and slow pass against the hub's double
+  'test/endpoint/store-presses.test.ts', // the hosted store's H2: a press's road, its sweeps and answers on real timers against the hub's double
   'test/endpoint/hub-link.local.test.ts', // P5 O10 M3: RL1 against desk-hub's Worker in Miniflare (cuts, redeploys, leases)
   'test/endpoint/sheet-push.local.test.ts', // the question sheet's C6.3 M3: the sheet's count and push through desk-hub's Worker in Miniflare, its confirmation by the real hb-ack
   'test/endpoint/sheet-reach.local.test.ts', // the question sheet's C6.4 M2: the cards registration judged at the moments an endpoint enrolled on desk-hub's Worker in Miniflare meets, its beat a real one

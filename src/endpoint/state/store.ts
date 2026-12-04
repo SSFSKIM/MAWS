@@ -20,6 +20,7 @@ import {
   isRootTransition,
   isSigned,
   isSignedOrgState,
+  isPressAnswer,
   isStoreList,
   keyId,
   type Certificates,
@@ -27,6 +28,7 @@ import {
   type Grant,
   type Listing,
   type MachineCert,
+  type PressAnswer,
   type ProjectsRecord,
   type RootTransition,
   type Signed,
@@ -35,7 +37,7 @@ import {
 import * as z from 'zod';
 import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-path';
 import { checkPrivateFile, removeFile, StateFileError, sweepTemporaries, syncDirectory, writeAtomic } from './files';
-import { moveRecordsAside, moveStoreAside, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
+import { moveAnsweredAside, moveRecordsAside, moveStoreAside, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
 import type { ListBody } from '../store/list';
 
 export const PERMISSION_MODES = ['plan', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'] as const;
@@ -226,6 +228,27 @@ const StoreSyncedSchema = z.strictObject({
   ),
 });
 
+/**
+ * The hosted store's record of answers (the H2 plan, M3; src/endpoint/store/answered.ts): each press this machine
+ * answered, by its key, with the answer's parts as they were sent and when the hub confirmed each. A press in shape is
+ * kept with its fingerprint, kind, record and signing time, and its lines whose verdict follows (null: not read yet); one
+ * out of shape with the hub's time alone. Made under one enrollment (`of`, as `store-synced.json`). It is a journal: once
+ * the hub holds a receipt, the lines still owed a verdict are known only here, so one that does not hold its shape is
+ * moved aside, never written over.
+ */
+const AnsweredPartSchema = z.strictObject({ answer: custom<PressAnswer>(isPressAnswer), confirmed: z.number().int().nonnegative().nullable() });
+const StoreAnsweredSchema = z.strictObject({
+  v: z.literal(1),
+  of: StoreOfSchema,
+  presses: z.record(
+    z.string().min(1),
+    z.union([
+      z.strictObject({ fingerprint: Hex64Text, kind: z.string().min(1), record: z.string().min(1).nullable(), signed: z.string().min(1), first: AnsweredPartSchema, lines: z.record(z.string().min(1), AnsweredPartSchema.nullable()) }),
+      z.strictObject({ shapeless: z.literal(true), recorded: z.string().min(1), first: AnsweredPartSchema }),
+    ]),
+  ),
+});
+
 /** `retire`'s durable record (O14 M1, Interfaces §B): the same signed record and `notAfter` on every rerun. */
 const RetirementSchema = z.strictObject({
   version: z.literal(1),
@@ -297,6 +320,7 @@ export type SheetCountedFile = z.infer<typeof SheetCountedSchema>;
 export type StoreSyncedFile = z.infer<typeof StoreSyncedSchema>;
 /** The enrollment a store file was made under: its authority and the machine's ref. */
 export type StoreOf = StoreSyncedFile['of'];
+export type StoreAnsweredFile = z.infer<typeof StoreAnsweredSchema>;
 export type WebAuthnFile = z.infer<typeof WebAuthnSchema>;
 export type LegacyFile = z.infer<typeof LegacySchema>;
 export type HostsFile = z.infer<typeof HostsSchema>;
@@ -323,6 +347,7 @@ export const FILES = {
   notified: 'notified.json',
   sheetCounted: 'sheet-counted.json', // the question sheet's C6.3: what the hub holds of each sheet
   storeSynced: 'store-synced.json', // the hosted store's H2: what the sync holds of each kind
+  storeAnswered: 'store-answered.json', // the hosted store's H2: what this machine answered of each press
   webauthn: 'webauthn.json',
   hosts: 'hosts.json',
   delegation: 'delegation.json',
@@ -351,7 +376,11 @@ export class EndpointState {
   #sheetCounted: SheetCountedFile | null = null;
   /** Read at its first use (by the store's engine, which exists only where a kind was given); undefined until then. */
   #storeSynced: StoreSyncedFile | null | undefined = undefined;
+  /** The same for the record of answers. */
+  #storeAnswered: StoreAnsweredFile | null | undefined = undefined;
   #uid: number | undefined = undefined;
+  #log: (line: string) => void = () => {};
+  #now: () => number = Date.now;
   #webauthn: WebAuthnFile = {};
   #legacy: LegacyFile | null = null;
   #hosts: HostsFile = {};
@@ -430,6 +459,8 @@ export class EndpointState {
       state.#notified = notified ?? {};
       state.#sheetCounted = sheetCounted;
       state.#uid = options.uid;
+      state.#log = log;
+      if (options.now !== undefined) state.#now = options.now;
       state.#webauthn = webauthn ?? {};
       state.#legacy = legacy;
       state.#hosts = hosts ?? {};
@@ -540,6 +571,38 @@ export class EndpointState {
     }
     return this.#storeSynced;
   }
+  /** What the hosted store answered of each press, where it was made under `of`; null otherwise (or when nothing is). */
+  storeAnswered(of: StoreOf): StoreAnsweredFile['presses'] | null {
+    const held = this.#readStoreAnswered();
+    return held !== null && sameStoreOf(held.of, of) ? held.presses : null;
+  }
+
+  /**
+   * `store-answered.json`, read once, where the store's engine asks. One that cannot be read safely or does not hold its
+   * shape is moved aside under a `stale-` name and logged, never written over: it may hold the verdicts still owed.
+   */
+  #readStoreAnswered(): StoreAnsweredFile | null {
+    if (this.#storeAnswered !== undefined) return this.#storeAnswered;
+    const path = join(this.dir, FILES.storeAnswered);
+    let parsed: StoreAnsweredFile | null = null;
+    let present = false;
+    try {
+      present = checkPrivateFile(path, this.#uid);
+      if (present) parsed = StoreAnsweredSchema.safeParse(parseJson(fs.readFileSync(path, 'utf8'))).data ?? null;
+    } catch {
+      present = fs.existsSync(path);
+    }
+    if (present && parsed === null) {
+      try {
+        const aside = moveAnsweredAside(this.dir, this.#now());
+        this.#log(`endpoint: store-answered.json does not hold its shape; moved aside to ${aside}, and nothing of it is held`);
+      } catch (error) {
+        this.#log(`endpoint: store-answered.json does not hold its shape and could not be moved aside (${(error as Error).message}); nothing of it is held`);
+      }
+    }
+    this.#storeAnswered = parsed;
+    return parsed;
+  }
   /** Each web-cards credential's last signature counter; empty when none was seen. */
   get webauthn(): WebAuthnFile {
     return this.#webauthn;
@@ -592,6 +655,20 @@ export class EndpointState {
     const value = StoreSyncedSchema.parse({ v: 1, of, kinds });
     this.#write(FILES.storeSynced, value);
     this.#storeSynced = value;
+  }
+  /**
+   * Writes what the hosted store answered, made under `of`, which must be the enrollment held now (`storeOf`). A file
+   * that could not be read is never written over: it was moved aside when it was read, and if that failed nothing is
+   * written.
+   */
+  setStoreAnswered(of: StoreOf, presses: StoreAnsweredFile['presses']): void {
+    const now = this.storeOf();
+    if (now === null || !sameStoreOf(now, of)) throw new Error('store-answered.json is not written: it was made under another enrollment than the one held');
+    // a file that could not be read was moved aside when it was; one still there is never written over
+    if (this.#readStoreAnswered() === null && fs.existsSync(join(this.dir, FILES.storeAnswered))) throw new Error('store-answered.json is not written: the file there could not be read, and is not written over');
+    const value = StoreAnsweredSchema.parse({ v: 1, of, presses });
+    this.#write(FILES.storeAnswered, value);
+    this.#storeAnswered = value;
   }
   setWebAuthn(value: WebAuthnFile): void {
     this.#write(FILES.webauthn, WebAuthnSchema.parse(value));
@@ -654,7 +731,10 @@ export class EndpointState {
     }
     const moved = moveRecordsAside(this.dir, now) !== null;
     // the hosted store's files of the authority before: nothing of them is sent to the hub after
-    if (moveStoreAside(this.dir, now) !== null) this.#storeSynced = null;
+    if (moveStoreAside(this.dir, now) !== null) {
+      this.#storeSynced = null;
+      this.#storeAnswered = null;
+    }
     this.#setAuthority(authority);
     return moved;
   }
@@ -698,6 +778,7 @@ export class EndpointState {
     this.#notified = {};
     this.#sheetCounted = null;
     this.#storeSynced = null;
+    this.#storeAnswered = null;
     this.#projectsHeld = {};
     this.#delegation = null;
     this.#provisioning = null;

@@ -1,0 +1,573 @@
+// A press's road on the machine (docs/doperpowers/plans/2026-12-03-hosted-store-h2-machine.md, M3; acceptance 6 to 10):
+// the engine as the endpoint builds it, its press check over StoreSigner's org with the real authorizer and the sheet's
+// own standing step, against the hub's double held to H0, with the kind made for the test, whose door applies a line once
+// by its key. "What became of a press" is read from the double (`PressFate`); what the kind was asked, from its calls.
+import * as fs from 'node:fs';
+import { join } from 'node:path';
+import type { PressAnswer, PressFate } from 'org-protocol';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { StoreKind } from '../../src/endpoint/store/kind';
+import { daemon, sleep, until } from './store-rig';
+import { answered, CLAIMED, DAY_MS, KEPT, nextKey, pressWorld, STORAGE, without } from './store-press-rig';
+
+const cleanups: Array<() => void | Promise<void>> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const task = { title: 'Review the change', state: 'open', revision: 1 };
+/** A world whose kind holds record `t1` at revision 1 (and, aimed at a sheet, the sheet stored under STORAGE). */
+async function world(options: Parameters<typeof pressWorld>[1] = {}) {
+  const w = await pressWorld(cleanups, options);
+  w.kind.write(options.kind?.aim === 'sheet' ? STORAGE : 't1', task);
+  return w;
+}
+
+/** A refusal's name and detail, as the hub holds it. */
+const refusal = (fate: PressFate | undefined) => (fate !== undefined && 'refusal' in fate ? { refusal: fate.refusal, ...(fate.detail === undefined ? {} : { detail: fate.detail }) } : fate);
+const receipt = (fate: PressFate | undefined) => (fate !== undefined && 'receipt' in fate ? fate.receipt : undefined);
+/** Each answers call's parts, by press key and part. */
+const parts = (calls: Array<{ body: unknown }>) => calls.map((c) => ((c.body as { answers?: PressAnswer[] } | null)?.answers ?? []).map((a) => `${a.part}${a.part === 'verdict' ? `:${a.line}` : ''}`));
+const answersNaming = (w: Awaited<ReturnType<typeof world>>, key: string) => w.hub.calls('answers').filter((c) => ((c.body as { answers?: PressAnswer[] } | null)?.answers ?? []).some((a) => a.key === key));
+const neverPastTheCheck = (w: Awaited<ReturnType<typeof world>>) => {
+  expect(w.kind.count('door')).toBe(0);
+  expect(w.kind.count('stage')).toBe(0);
+};
+
+describe('refused before the door, each with its reason (acceptance 6)', () => {
+  const cases: Array<[string, (w: Awaited<ReturnType<typeof world>>) => Promise<string>, { refusal: string; detail?: string }]> = [
+    [
+      'a signature over other bytes',
+      async (w) => {
+        const press = await w.sign();
+        w.put({ ...press, lines: [{ ...press.lines[0], text: 'other words' }] });
+        return press.key;
+      },
+      { refusal: 'not-proven', detail: 'bad-signature' },
+    ],
+    [
+      'a device the head no longer lists',
+      async (w) => {
+        w.m.head = without(w.m.head, 'dev-mac');
+        return (await w.press()).key;
+      },
+      { refusal: 'not-proven', detail: 'not-listed' },
+    ],
+    ['a listed member who owns neither the machine nor the session', async (w) => (await w.byOther()).key, { refusal: 'not-theirs', detail: 'machine' }],
+    [
+      'a read-only machine',
+      async (w) => {
+        w.m.readOnly = true;
+        return (await w.press()).key;
+      },
+      { refusal: 'read-only' },
+    ],
+    [
+      'signed 31 days ago',
+      async (w) => {
+        w.m.offset = 31 * DAY_MS;
+        return (await w.press()).key;
+      },
+      { refusal: 'too-old' },
+    ],
+    ['another machine’s ref', async (w) => (await w.press({ machine: 'mref-store-0000002' })).key, { refusal: 'not-here' }],
+    ['a kind the machine was not given', async (w) => (await w.press({ kind: 'reply' })).key, { refusal: 'switched-off', detail: 'not-given' }],
+    [
+      'a kind that says it is off',
+      async (w) => {
+        w.kind.switch(false);
+        return (await w.press()).key;
+      },
+      { refusal: 'switched-off' },
+    ],
+    ['a kind whose door is older than the press needs', async (w) => (await w.press({}, { set: 2 })).key, { refusal: 'old-door', detail: 'set-2' }],
+    [
+      'a press out of shape',
+      async (w) => {
+        const key = nextKey('press-key');
+        w.put({ key });
+        return key;
+      },
+      { refusal: 'malformed' },
+    ],
+  ];
+  for (const [name, make, expected] of cases) {
+    it(`${name}: ${expected.refusal}${expected.detail === undefined ? '' : ` (${expected.detail})`}, with no stage and no door`, async () => {
+      const w = await world();
+      const key = await make(w);
+      const d = w.start();
+      d.connect();
+      await until(() => answered(w.fate(key)), 'the press answered');
+      expect(refusal(w.fate(key))).toEqual(expected);
+      neverPastTheCheck(w);
+    });
+  }
+
+  it('a listed member who does not own the sheet’s keeper: not-theirs (sheet), with no stage and no door', async () => {
+    const w = await world({ kind: { aim: 'sheet' } });
+    const { key } = await w.byOther({ record: STORAGE });
+    w.start().connect();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(refusal(w.fate(key))).toEqual({ refusal: 'not-theirs', detail: 'sheet' });
+    neverPastTheCheck(w);
+  });
+});
+
+describe('nothing before the org’s state is read afresh on the present link (acceptance 7)', () => {
+  it('asks for no press while the read fails or stops short, and applies the waiting press once a read caught up', async () => {
+    const w = await world();
+    const { key } = await w.press();
+    let reads = 0;
+    let caughtUp = false;
+    const d = w.start({
+      readOrg: async () => {
+        reads += 1;
+        if (reads === 1) throw new Error('the hub did not answer');
+        return caughtUp;
+      },
+    });
+    d.connect();
+    await until(() => reads >= 4, 'the org’s state read again');
+    expect(w.hub.calls('presses')).toEqual([]);
+    expect(w.fate(key)).toEqual({ key, state: 'waiting' });
+    caughtUp = true;
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toEqual({ verdict: 'applied', revision: 2 });
+  });
+
+  it('a read that caught up to a head which removes the device refuses the press that waited for it', async () => {
+    const w = await world();
+    const { key } = await w.press();
+    let reads = 0;
+    const d = w.start({
+      readOrg: async () => {
+        reads += 1;
+        if (reads < 3) return false; // the removal on a page not yet read
+        w.m.head = without(w.m.head, 'dev-mac');
+        return true;
+      },
+    });
+    d.connect();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(refusal(w.fate(key))).toEqual({ refusal: 'not-proven', detail: 'not-listed' });
+    neverPastTheCheck(w);
+  });
+
+  it('after a reconnect, asks for no press until the state is read afresh on the new link', async () => {
+    const w = await world();
+    const first = await w.press();
+    let caughtUp = true;
+    let reads = 0;
+    const d = w.start({
+      readOrg: async () => {
+        reads += 1;
+        return caughtUp;
+      },
+    });
+    d.connect();
+    await until(() => answered(w.fate(first.key)), 'the first press answered');
+    await d.idle();
+    d.drop();
+    caughtUp = false;
+    const second = await w.press({ record: 't1' }, { revision: 2 });
+    const asked = w.hub.calls('presses').length;
+    const before = reads;
+    d.connect();
+    await until(() => reads >= before + 3, 'the org’s state read on the new link');
+    expect(w.hub.calls('presses')).toHaveLength(asked);
+    caughtUp = true;
+    await until(() => answered(w.fate(second.key)), 'the second press answered');
+    expect(receipt(w.fate(second.key))).toEqual({ verdict: 'applied', revision: 3 });
+  });
+
+  it('holds every press back while the head was issued over 30 days ago', async () => {
+    const w = await world();
+    const { key } = await w.press();
+    w.m.tooOld = true;
+    const d = w.start();
+    d.connect();
+    await sleep(300);
+    expect(w.hub.calls('presses')).toEqual([]);
+    w.m.tooOld = false;
+    await until(() => answered(w.fate(key)), 'the press answered once a newer head is held');
+    expect(receipt(w.fate(key))).toEqual({ verdict: 'applied', revision: 2 });
+    expect(d.lines.join('\n')).not.toMatch(/refused/);
+  });
+
+  // Each change, made while the press's file is fetched and again while `stage` runs: the press never reaches the door
+  const changes: Array<[string, (w: Awaited<ReturnType<typeof world>>, d: ReturnType<Awaited<ReturnType<typeof world>>['start']>) => void, { refusal: string; detail?: string } | 'handed']> = [
+    ['a state adopted that removes the device', (w) => void (w.m.head = without(w.m.head, 'dev-mac')), { refusal: 'not-proven', detail: 'not-listed' }],
+    ['the read-only setting turned on', (w) => void (w.m.readOnly = true), { refusal: 'read-only' }],
+    ['the kind switched off', (w) => w.kind.switch(false), { refusal: 'switched-off' }],
+    ['the link ended', (_w, d) => d.drop(), 'handed'],
+    ['the press passing 30 days', (w) => void (w.m.offset += 31 * DAY_MS), { refusal: 'too-old' }],
+  ];
+  for (const moment of ['its file is fetched', '`stage` runs'] as const) {
+    for (const [name, change, expected] of changes) {
+      it(`${name}, while ${moment}: kept from the door${expected === 'handed' ? '' : `, ${expected.refusal}`}`, async () => {
+        const w = await world();
+        const sha = w.hub.upload('a picture');
+        const { key } = await w.press({ bytes: [sha] });
+        const d = w.start();
+        if (moment === 'its file is fetched') {
+          const held = w.hub.hold('bytes-get');
+          d.connect();
+          await held.reached;
+          change(w, d);
+          held.release();
+        } else {
+          w.kind.onStage = async () => change(w, d);
+          d.connect();
+          await until(() => w.kind.count('stage') === 1, 'the files staged');
+        }
+        if (expected === 'handed') {
+          await d.idle();
+          expect(w.fate(key)).toEqual({ key, state: 'handed' });
+        } else {
+          await until(() => answered(w.fate(key)), 'the press answered');
+          expect(refusal(w.fate(key))).toEqual(expected);
+        }
+        expect(w.kind.count('door')).toBe(0);
+        expect(w.kind.count('stage')).toBe(moment === '`stage` runs' ? 1 : 0);
+      });
+    }
+  }
+});
+
+describe('once (acceptance 8)', () => {
+  it('applies a press handed twice once, and answers it as it first was, also when its answer was confirmed before', async () => {
+    const w = await world();
+    const press = await w.press();
+    // the answer does not reach the hub, and the link drops before it is sent again: the next link hands the press again
+    w.hub.fault('answers', 'drop');
+    const d = w.start({ timing: { answerRetry: { firstMs: 60_000, capMs: 60_000 } } });
+    d.connect();
+    await until(() => w.kind.count('door') === 1 && w.hub.calls('answers').length === 1, 'the door run and its answer lost');
+    await d.idle();
+    expect(w.fate(press.key)).toEqual({ key: press.key, state: 'handed' });
+    d.drop();
+    d.connect();
+    await until(() => answered(w.fate(press.key)), 'the press answered on the next link');
+    const first = receipt(w.fate(press.key));
+    expect(first).toEqual({ verdict: 'applied', revision: 2 });
+    expect(w.hub.calls('presses').length).toBeGreaterThanOrEqual(2);
+    await d.idle();
+    // the hub hands it once more, though it had confirmed the answer (a hub that lost it)
+    const sent = answersNaming(w, press.key).length;
+    w.hub.breakIntake({ press, recorded: w.at() });
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await until(() => answered(w.fate(press.key)) && answersNaming(w, press.key).length > sent, 'the press answered again');
+    expect(receipt(w.fate(press.key))).toEqual(first);
+    expect(w.kind.count('door')).toBe(1);
+    expect(w.kind.held('t1')?.revision).toBe(2);
+  });
+
+  for (const how of ['with the record of answers kept', 'with the record of answers deleted, by the door’s own memory', 'across a restart of the engine'] as const) {
+    it(`answers a press handed again after its own act moved the record as it first was, not stale: ${how}`, async () => {
+      const w = await world();
+      const press = await w.press();
+      let d = w.start();
+      d.connect();
+      await until(() => answered(w.fate(press.key)), 'the press answered');
+      await d.idle();
+      expect(w.kind.held('t1')?.revision).toBe(2); // its own act moved the revision the press was bound to
+      if (how !== 'with the record of answers kept') {
+        d.drop();
+        await d.stop();
+        if (how !== 'across a restart of the engine') fs.rmSync(join(w.stateDir, 'store-answered.json'));
+        d = w.start();
+      }
+      w.hub.breakIntake({ press, recorded: w.at() });
+      if (how === 'with the record of answers kept') d.engine.asked(w.hub.ask({ presses: true }));
+      else d.connect();
+      await until(() => answered(w.fate(press.key)), 'the press answered again');
+      expect(receipt(w.fate(press.key))).toEqual({ verdict: 'applied', revision: 2 });
+      expect(w.kind.count('door')).toBe(1);
+      expect(w.kind.count('known')).toBe(how === 'with the record of answers deleted, by the door’s own memory' ? 2 : 1);
+    });
+  }
+
+  it('answers a press its door applied and the engine did not record, handed again with its file gone, with the door’s first receipt cut for its member', async () => {
+    const w = await world({ kind: { aim: 'sheet' } });
+    w.kind.receiptExtra = { keeper: KEPT, movedTo: CLAIMED, also: CLAIMED };
+    const sha = w.hub.upload('a picture');
+    const press = await w.press({ record: STORAGE, bytes: [sha] });
+    const d = w.start({ answeredFaults: { writes: 1 }, timing: { pressRetry: { firstMs: 60_000, capMs: 60_000 } } });
+    d.connect();
+    await until(() => w.kind.count('door') === 1, 'the door run');
+    await d.idle();
+    expect(w.fate(press.key)).toEqual({ key: press.key, state: 'handed' }); // not recorded, so not sent
+    w.hub.forget(sha);
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await until(() => answered(w.fate(press.key)), 'the press answered');
+    // the door's first receipt, the other member's session cut from it: not file-missing, nothing staged again
+    expect(receipt(w.fate(press.key))).toEqual({ verdict: 'applied', revision: 2, keeper: KEPT, moved: true });
+    expect(w.kind.count('stage')).toBe(1);
+    expect(w.kind.count('door')).toBe(1);
+  });
+
+  it('neither applies nor answers a second press under an answered key with another fingerprint', async () => {
+    const w = await world();
+    const press = await w.press();
+    const d = w.start();
+    d.connect();
+    await until(() => answered(w.fate(press.key)), 'the press answered');
+    await d.idle();
+    const other = await w.sign({ key: press.key, record: 't1' }, { revision: 2 });
+    w.hub.breakIntake({ press: other, recorded: w.at() });
+    const sent = w.hub.calls('answers').length;
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await until(() => w.fate(press.key)?.state === 'handed', 'the other press handed');
+    await d.idle();
+    expect(w.hub.calls('answers')).toHaveLength(sent);
+    expect(w.kind.count('door')).toBe(1);
+    expect(w.kind.held('t1')?.revision).toBe(2);
+    expect(d.lines.filter((l) => l.includes('another press under the answered key'))).toHaveLength(1);
+  });
+});
+
+describe('the answer (acceptance 9)', () => {
+  it('stores a receipt once, as the kind returned it, sends it unchanged until confirmed, and keeps it a week more', async () => {
+    const w = await world();
+    const press = await w.press();
+    // the hub takes the receipt twice and its confirmation is lost each time: it is sent three times
+    w.hub.fault('answers', 'lose');
+    w.hub.fault('answers', 'lose');
+    const d = w.start();
+    d.connect();
+    await until(() => answersNaming(w, press.key).length === 3, 'the receipt sent three times');
+    await d.idle();
+    const bodies = answersNaming(w, press.key).map((c) => (c.body as { answers: PressAnswer[] }).answers.find((a) => a.key === press.key));
+    expect(bodies).toHaveLength(3);
+    expect(new Set(bodies.map((b) => JSON.stringify(b))).size).toBe(1);
+    expect(bodies[0]).toMatchObject({ part: 'receipt', receipt: { verdict: 'applied', revision: 2 } });
+    const file = () => JSON.parse(fs.readFileSync(join(w.stateDir, 'store-answered.json'), 'utf8')) as { presses: Record<string, { first: { answer: PressAnswer; confirmed: number | null } }> };
+    expect(file().presses[press.key].first).toMatchObject({ answer: bodies[0], confirmed: expect.any(Number) });
+    // six days on, still kept; eight days on, let go at the next round of answers
+    w.m.offset = 6 * DAY_MS;
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await d.idle();
+    expect(Object.keys(file().presses)).toEqual([press.key]);
+    w.m.offset = 8 * DAY_MS;
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await d.idle();
+    expect(file().presses).toEqual({});
+  });
+
+  it('sends a line’s verdict only after its press’s receipt was confirmed', async () => {
+    const w = await world({ kind: { verdictsLater: true } });
+    const press = await w.press();
+    w.kind.settle(press.lines[0].key, { verdict: 'accepted' });
+    w.hub.fault('answers', 'lose'); // the hub takes the receipt; its confirmation is lost on the way
+    const d = w.start();
+    d.connect();
+    await until(() => (w.fate(press.key) as { verdicts?: object } | undefined)?.verdicts !== undefined && Object.keys((w.fate(press.key) as { verdicts: object }).verdicts).length === 1, 'the verdict held');
+    const seen = parts(w.hub.calls('answers'));
+    const firstVerdict = seen.findIndex((p) => p.some((x) => x.startsWith('verdict')));
+    expect(seen[0]).toEqual(['receipt']);
+    expect(seen.slice(0, firstVerdict).filter((p) => p.includes('receipt')).length).toBeGreaterThanOrEqual(2);
+    expect(w.fate(press.key)).toMatchObject({ verdicts: { [press.lines[0].key]: { verdict: 'accepted' } } });
+  });
+
+  it('reads a verdict that comes later after a pass that found the stamp moved, and ends the wait for one that will not come', async () => {
+    const w = await world({ kind: { verdictsLater: true } });
+    const one = await w.press();
+    const two = await w.press({ record: 't1' }, { revision: 2 });
+    const d = w.start();
+    d.connect();
+    await until(() => answered(w.fate(one.key)) && answered(w.fate(two.key)), 'both answered');
+    await d.idle();
+    w.kind.settle(one.lines[0].key, { verdict: 'accepted' });
+    w.kind.settle(two.lines[0].key, 'never');
+    w.kind.changed();
+    await until(() => Object.keys((w.fate(one.key) as { verdicts: object }).verdicts).length === 1, 'the verdict sent');
+    await d.idle();
+    const file = JSON.parse(fs.readFileSync(join(w.stateDir, 'store-answered.json'), 'utf8')) as { presses: Record<string, { lines: object }> };
+    expect(file.presses[two.key].lines).toEqual({});
+    expect((w.fate(two.key) as { verdicts: object }).verdicts).toEqual({});
+  });
+
+  it('forgets a part the hub names gone, and never sends a verdict whose receipt is gone; sends again one it names in neither', async () => {
+    const w = await world({ kind: { verdictsLater: true } });
+    const kept = await w.press();
+    w.hub.rewrite('answers', (a) => ({ ...(a as object), confirmed: [], gone: [] })); // named in neither: sent again
+    const d = w.start();
+    d.connect();
+    await until(() => answered(w.fate(kept.key)) && answersNaming(w, kept.key).length >= 2, 'sent again');
+    await d.idle();
+    const gone = await w.press({ record: 't1' }, { revision: 2 });
+    w.hub.rewrite('answers', () => ({ v: 1, confirmed: [], gone: [{ key: gone.key, part: 'receipt' }] }));
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await until(() => answered(w.fate(gone.key)), 'the second answered');
+    await d.idle();
+    const file = () => JSON.parse(fs.readFileSync(join(w.stateDir, 'store-answered.json'), 'utf8')) as { presses: Record<string, unknown> };
+    expect(Object.keys(file().presses)).not.toContain(gone.key);
+    const sent = answersNaming(w, gone.key).length;
+    w.kind.settle(gone.lines[0].key, { verdict: 'accepted' });
+    w.kind.changed();
+    await sleep(200);
+    await d.idle();
+    expect(answersNaming(w, gone.key)).toHaveLength(sent);
+  });
+
+  it('forgets nothing on an answer that confirms a part it was not sent', async () => {
+    const w = await world();
+    const press = await w.press();
+    w.hub.rewrite('answers', () => ({ v: 1, confirmed: [{ key: 'press-key-elsewhere', part: 'receipt' }], gone: [{ key: press.key, part: 'receipt' }] }));
+    const d = w.start();
+    d.connect();
+    await until(() => answersNaming(w, press.key).length >= 2, 'the answer sent again');
+    await d.idle();
+    const file = JSON.parse(fs.readFileSync(join(w.stateDir, 'store-answered.json'), 'utf8')) as { presses: Record<string, { first: { confirmed: number | null } }> };
+    expect(file.presses[press.key].first.confirmed).toEqual(expect.any(Number));
+    expect(d.lines.some((l) => l.includes('answers were not answered (an answer out of shape or out of its call)'))).toBe(true);
+  });
+
+  for (const [name, setUp, release] of [
+    ['a press signed ahead of the machine’s clock', (w: Awaited<ReturnType<typeof world>>) => void (w.m.offset = -10 * 60_000), (w: Awaited<ReturnType<typeof world>>) => void (w.m.offset = 0)],
+    ['a door that says wait', (w: Awaited<ReturnType<typeof world>>) => void (w.kind.doorWait = true), (w: Awaited<ReturnType<typeof world>>) => void (w.kind.doorWait = false)],
+    ['a sheet whose standing is unavailable', (w: Awaited<ReturnType<typeof world>>) => void (w.m.bindingsReady = false), (w: Awaited<ReturnType<typeof world>>) => void (w.m.bindingsReady = true)],
+  ] as const) {
+    it(`${name} leaves the press handed with nothing sent, and it is tried again`, async () => {
+      const w = await world(name.includes('sheet') ? { kind: { aim: 'sheet' } } : {});
+      setUp(w);
+      const { key } = await w.press(name.includes('sheet') ? { record: STORAGE } : {});
+      const d = w.start();
+      d.connect();
+      await until(() => w.hub.calls('presses').length >= 3, 'the press tried again');
+      expect(w.fate(key)).toEqual({ key, state: 'handed' });
+      expect(w.hub.calls('answers')).toEqual([]);
+      release(w);
+      await until(() => answered(w.fate(key)), 'the press answered');
+      expect(receipt(w.fate(key))).toMatchObject({ verdict: 'applied' });
+    });
+  }
+
+  it('refuses a handed press that holds only a key by itself, keeps its refusal across a restart, and applies the press beside it', async () => {
+    const w = await world();
+    const shapeless = nextKey('press-key');
+    w.put({ key: shapeless });
+    const beside = await w.press();
+    w.hub.fault('answers', 'lose');
+    const first = w.start({ timing: { answerRetry: { firstMs: 60_000, capMs: 60_000 } } });
+    first.connect();
+    await until(() => answered(w.fate(shapeless)) && answered(w.fate(beside.key)), 'both answered');
+    await first.idle();
+    expect(refusal(w.fate(shapeless))).toEqual({ refusal: 'malformed' });
+    expect(receipt(w.fate(beside.key))).toEqual({ verdict: 'applied', revision: 2 });
+    first.drop();
+    await first.stop();
+    const sent = answersNaming(w, shapeless).length;
+    const second = w.start();
+    second.connect();
+    await until(() => answersNaming(w, shapeless).length > sent, 'the refusal sent again after the restart');
+    const again = answersNaming(w, shapeless).at(-1)!;
+    expect((again.body as { answers: PressAnswer[] }).answers.find((a) => a.key === shapeless)).toMatchObject({ part: 'refusal', refusal: 'malformed' });
+  });
+
+  it('sends nothing of an earlier enrollment’s after the machine is enrolled anew under another org', async () => {
+    const w = await world();
+    const press = await w.press();
+    w.hub.fault('answers', 'drop');
+    const d = w.start({ timing: { answerRetry: { firstMs: 60_000, capMs: 60_000 }, pressRetry: { firstMs: 60_000, capMs: 60_000 } } });
+    d.connect();
+    await until(() => w.kind.count('door') === 1, 'the door run');
+    await d.idle();
+    expect(w.fate(press.key)).toEqual({ key: press.key, state: 'handed' });
+    const reads = w.kind.reads;
+    // `enroll --replace` under another org: its files moved aside, the engine told
+    const state = d.state.current;
+    state.claimRecords({ org: 'org-next', hub: 'https://hub.test', recoveryPub: 'recovery-two' }, Date.now());
+    state.setEnrollment({ ...state.enrollment!, org: 'org-next' });
+    state.setOrg({ ...state.org!, org: 'org-next', pinned: { roots: ['root'], recoveryPub: 'recovery-two' } });
+    d.engine.enrollmentChanged();
+    w.hub.forgetPresses(); // the new org's hub holds none of the old one's presses
+    const before = w.hub.calls('answers').length;
+    d.connect();
+    await until(() => w.hub.calls('presses').length >= 2 && w.kind.reads > reads, 'the new link swept and read');
+    await d.idle();
+    expect(w.hub.calls('answers').slice(before)).toEqual([]);
+  });
+});
+
+describe('a press’s bytes (acceptance 10)', () => {
+  it('fetches each file a press names, checks its hash and size, and stages it before the door runs', async () => {
+    const w = await world();
+    const sha = w.hub.upload('a picture');
+    const { key } = await w.press({ bytes: [sha] });
+    const d = w.start();
+    d.connect();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(w.kind.calls.filter((c) => c === 'stage' || c === 'door')).toEqual(['stage', 'door']);
+    expect(fs.readFileSync(join(w.kind.dir, 'staged', sha), 'utf8')).toBe('a picture');
+    expect(w.hub.calls('bytes-get').map((c) => c.body)).toEqual([sha]);
+    await d.idle();
+    // the attempt's files are removed when it ends
+    expect(fs.readdirSync(join(w.stateDir, 'store-presses'))).toEqual([]);
+  });
+
+  for (const [name, setUp] of [
+    ['a file the hub does not have', (_w: Awaited<ReturnType<typeof world>>) => 'd'.repeat(64)],
+    [
+      'a file whose bytes are not its name’s',
+      (w: Awaited<ReturnType<typeof world>>) => {
+        const sha = 'e'.repeat(64);
+        w.hub.serveWrong(sha, 'not these bytes');
+        return sha;
+      },
+    ],
+  ] as const) {
+    it(`${name} ends the press file-missing, with no door`, async () => {
+      const w = await world();
+      const { key } = await w.press({ bytes: [setUp(w)] });
+      w.start().connect();
+      await until(() => answered(w.fate(key)), 'the press answered');
+      expect(refusal(w.fate(key))).toMatchObject({ refusal: 'file-missing' });
+      neverPastTheCheck(w);
+    });
+  }
+
+  it('a fetch that fails for the network sends nothing, and the press is tried again', async () => {
+    const w = await world();
+    const sha = w.hub.upload('a picture');
+    const { key } = await w.press({ bytes: [sha] });
+    w.hub.fault('bytes-get', 'drop');
+    w.start().connect();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    expect(receipt(w.fate(key))).toEqual({ verdict: 'applied', revision: 2 });
+    expect(w.hub.calls('bytes-get')).toHaveLength(2);
+  });
+});
+
+describe('the sweep, beyond the acceptance', () => {
+  it('reaches a later page though every press of the first page waits on its door', async () => {
+    const w = await world();
+    const first: Array<{ key: string }> = [];
+    for (let i = 0; i < 64; i += 1) first.push(await w.press());
+    const last = await w.press();
+    const waiting = new Set(first.map((p) => p.key));
+    w.kind.doorWait = (press) => waiting.has(press.key);
+    const d = w.start({ timing: { pressRetry: { firstMs: 60_000, capMs: 60_000 } } });
+    d.connect();
+    await until(() => answered(w.fate(last.key)), 'the press on the second page answered', 15_000);
+    expect(w.hub.calls('presses').map((c) => (c.body as { after: unknown }).after === null)).toEqual([true, false]);
+    expect(first.every((p) => w.fate(p.key)?.state === 'handed')).toBe(true);
+  });
+
+  it('refuses a kind that takes files and cannot say what its door first answered', async () => {
+    const w = await world();
+    const files: StoreKind = {
+      name: 'files',
+      form: 'whole',
+      stamp: async () => null,
+      watch: () => () => {},
+      read: async () => null,
+      stub: () => ({ title: '', state: '' }),
+      open: async () => null,
+      admit: async () => ({ ok: false, wait: 'never asked' }),
+      stage: async () => ({ ok: true }),
+      door: async () => ({ is: 'wait', why: 'never asked' }),
+    };
+    expect(() => daemon(w.stateDir, w.hub, [files])).toThrow(/takes files and cannot say what its door first answered/);
+  });
+});

@@ -6,13 +6,15 @@
 // records held lack, and a PUT's length against its record's), and plays the relay's side of the two frames.
 //
 // It keeps H0's rules of what it holds as well: one intake per press key (a second press under a key is refused), a
-// stream's record kept once by its number (the same record again confirmed, another at that number replacing it), and
-// a page of presses that fits a call in bytes as well as in count.
+// stream's record kept once by its number (the same record again confirmed, another at that number taken and shown in
+// the held one's place once it is whole, as H1's hub does), and a page of presses that fits a call in bytes as well as
+// in count.
 //
 // Seams: a new connection (`connect`) and the ask the relay sends on it (`ready`, `ask`); wipe the machine's copy, or
-// lose one record of it; record a press as a member would; hold a call until the test lets it go, fail it, drop it, or
-// take it and lose its answer; read what it holds (records, whole or not; files; each press's fate); move its clock.
-// Where a test needs the hub to break one of H0's rules, the seam says so in its name (`breakIntake`).
+// lose one record of it; record a press as a member would, and the files a member sent for presses; hold a call until
+// the test lets it go, fail it, drop it, or take it and lose its answer; read what it holds (records, whole or not;
+// files; each press's fate); move its clock. Where a test needs the hub to break one of H0's rules, the seam says so in
+// its name (`breakIntake`, `serveWrong`).
 import {
   canonicalize,
   isPressAnswer,
@@ -59,6 +61,8 @@ type KindCopy = {
   last: { link: number; list: number; text: string; body: StoreList } | null;
   /** By id for a whole kind; by project, writer and number for a streams kind, which keeps a record once by its number. */
   records: Map<string, Held>;
+  /** A streams kind's other record at a number held, taken and not yet whole: it takes the held one's place once it is. */
+  pending: Map<string, Held>;
 };
 type PressRow = { stored: StoredPress; state: 'waiting' | 'handed' | 'answered'; first: PressAnswer | null; verdicts: Map<string, PressAnswer>; end?: Extract<PressFate, { end: unknown }>; answeredAt?: number };
 
@@ -132,6 +136,29 @@ export class StoreHub {
   wipe(): void {
     this.#kinds.clear();
     this.#files.clear();
+  }
+
+  /** A file a member sent for its presses (the page's upload), held by its hash; answers the hash. */
+  upload(data: string | Uint8Array): Hex64 {
+    const bytes = Buffer.from(data);
+    const hash = sha256(bytes);
+    this.#files.set(hash, bytes);
+    return hash;
+  }
+
+  /** The hub breaking H0's rule that a file's bytes are its name's: `data` served under `name`. */
+  serveWrong(name: Hex64, data: string | Uint8Array): void {
+    this.#files.set(name, Buffer.from(data));
+  }
+
+  /** A file gone from the hub. */
+  forget(sha: Hex64): void {
+    this.#files.delete(sha);
+  }
+
+  /** Every press forgotten, as another org's hub holds none of this one's. */
+  forgetPresses(): void {
+    this.#presses.clear();
   }
 
   /** A press as a member records it, waiting; false (nothing kept) for a key already taken, as H0's intake refuses it. */
@@ -287,7 +314,7 @@ export class StoreHub {
   #list(body: unknown): { status: number; answer: unknown } {
     if (!isStoreList(body)) return refused('bad-shape');
     if (body.link !== this.link || body.link < this.#highest) return refused('stale-link');
-    const copy = this.#kinds.get(body.kind) ?? { last: null, records: new Map() };
+    const copy = this.#kinds.get(body.kind) ?? { last: null, records: new Map(), pending: new Map() };
     const text = canonicalize(body);
     const last = copy.last;
     if (last !== null && last.link === body.link) {
@@ -322,13 +349,17 @@ export class StoreHub {
       const entry = named.get(streamKey(at));
       if (entry === undefined || at.seq < entry.from || at.seq > entry.to || whoseDigest(held.envelope.whose) !== entry.whose) copy.records.delete(id);
     }
+    for (const [place, held] of copy.pending) if (!copy.records.has(place)) copy.pending.delete(place);
     const wants: StoreStreamWant[] = [];
     for (const entry of streams) {
       const held = [...copy.records.values()].filter((h) => streamKey(h.envelope.stream!) === streamKey(entry));
       const seqs = held.map((h) => h.envelope.stream!.seq);
       if (streamDigest(seqs) === entry.digest) continue;
       if (seqs.length >= entry.count) {
-        for (const h of held) copy.records.delete(placeOf(h.envelope));
+        for (const h of held) {
+          copy.records.delete(placeOf(h.envelope));
+          copy.pending.delete(placeOf(h.envelope));
+        }
         wants.push({ project: entry.project, writer: entry.writer, after: null, held: 0 });
         continue;
       }
@@ -358,9 +389,19 @@ export class StoreHub {
         const entry = at === undefined ? undefined : list.streams.find((s) => streamKey(s) === streamKey(at));
         if (at === undefined || entry === undefined || at.seq < entry.from || at.seq > entry.to || whoseDigest(record.envelope.whose) !== entry.whose) return { id, taken: false, why: 'not-listed' };
         // kept once by its number: the same record again changes nothing; another record at that number replaces the
-        // held one, as an updated record of a whole kind does (the machine is the one writer; the design's ruling)
-        const held = copy.records.get(placeOf(record.envelope));
+        // held one, as an updated record of a whole kind does (the machine is the one writer; the design's ruling), and
+        // the held one stays the one shown until the new one is whole (H1's hub as built)
+        const place = placeOf(record.envelope);
+        const held = copy.records.get(place);
         if (held !== undefined && held.digest === digest) return { id, taken: true, digest, lacks: this.#lacks(held) };
+        if (held !== undefined) {
+          const next: Held = { envelope: record.envelope, body: record.body, digest };
+          if (this.#whole(next)) {
+            copy.pending.delete(place);
+            copy.records.set(place, next);
+          } else copy.pending.set(place, next);
+          return { id, taken: true, digest, lacks: this.#lacks(next) };
+        }
       }
       const held: Held = { envelope: record.envelope, body: record.body, digest };
       copy.records.set(placeOf(record.envelope), held);
@@ -377,10 +418,21 @@ export class StoreHub {
     return this.#lacks(held).length === 0;
   }
 
-  /** The size a record the hub holds names for `sha`, where one names it; else null (the file is not wanted). */
+  /** The size a record the hub holds (or holds to show once whole) names for `sha`, where one names it; else null (the file is not wanted). */
   #named(sha: Hex64): number | null {
-    for (const copy of this.#kinds.values()) for (const held of copy.records.values()) for (const b of held.envelope.bytes) if (b.sha256 === sha) return b.size;
+    for (const copy of this.#kinds.values()) for (const held of [...copy.records.values(), ...copy.pending.values()]) for (const b of held.envelope.bytes) if (b.sha256 === sha) return b.size;
     return null;
+  }
+
+  /** A record taken at a stream's number, now whole, takes the held one's place. */
+  #promote(): void {
+    for (const copy of this.#kinds.values()) {
+      for (const [place, next] of copy.pending) {
+        if (!this.#whole(next)) continue;
+        copy.pending.delete(place);
+        copy.records.set(place, next);
+      }
+    }
   }
 
   // A file's upload: wanted by a record held, its length the record's (no chunked body), its bytes its name's.
@@ -395,12 +447,13 @@ export class StoreHub {
     const had = this.#files.get(sha);
     if (had !== undefined && !had.equals(bytes)) return refused('hash-mismatch');
     if (had === undefined) this.#files.set(sha, bytes);
+    this.#promote();
     return { status: 200, answer: { v: 1, sha256: sha, size } };
   }
 
   // A file a press not yet answered names.
   #get(sha: string): { status: number; answer: unknown } {
-    const named = [...this.#presses.values()].some((row) => row.state !== 'answered' && row.end === undefined && row.stored.press.bytes.includes(sha));
+    const named = [...this.#presses.values()].some((row) => row.state !== 'answered' && row.end === undefined && Array.isArray(row.stored.press.bytes) && row.stored.press.bytes.includes(sha));
     const bytes = this.#files.get(sha);
     if (!named || bytes === undefined) return refused('not-found');
     return { status: 200, answer: new Uint8Array(bytes).buffer };

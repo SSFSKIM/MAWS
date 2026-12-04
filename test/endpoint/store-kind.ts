@@ -6,12 +6,19 @@
 // Options make it a streams kind, one whose read throws or answers null, one that is switched off, and one whose watch
 // is the real one (src/mawsd/store-watch.ts) or one a test calls by hand.
 //
-// Its door is M3's: here it says wait to every press.
+// Its door (M3) applies a press's line once by the line's key, kept in `door.json` of its own: where the record's revision
+// is the line's, it moves the revision and answers `{ verdict: 'applied', revision }`, else `{ verdict: 'stale', revision }`;
+// a key it applied answers its first receipt again before the record is read. It takes files (`stage` copies them under
+// `staged/`) and says what its door first answered (`known`) from that same file, or (`files: false`) neither, its door
+// then being the lookup. Its presses are aimed at the machine, or (`aim: 'sheet'`) at the sheet stored under the press's
+// record, whose receipt it cuts with the step it is handed. Fields make its door say wait, its `stage` wait or pause,
+// its door older than a line's set, its `stands()` turn false, and its verdicts come later (`verdicts.json`).
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import type { Hex64, StorePrivate, StoreRecord, StoreWhose } from 'org-protocol';
-import type { KindRead, StoreKind } from '../../src/endpoint/store/kind';
+import type { Hex64, Press, StorePrivate, StoreRecord, StoreWhose } from 'org-protocol';
+import { outcomeAsSeen } from '../../src/endpoint/sheet-handover';
+import type { DoorAnswer, DoorContext, KindAdmit, KindRead, StoreKind } from '../../src/endpoint/store/kind';
 import { watchStore } from '../../src/mawsd/store-watch';
 
 export const OWNER = 'a'.repeat(32);
@@ -40,7 +47,16 @@ export type TestKindOptions = {
   /** `real`: store-watch.ts over the directory (`deaf`: it hears nothing); `manual` (default): `changed()` calls it. */
   watch?: 'real' | 'deaf' | 'manual';
   debounceMs?: number;
+  /** Its presses' target: the machine (default), or the sheet stored under the press's record. */
+  aim?: 'machine' | 'sheet';
+  /** Whether it takes files (`stage` and `known`, the default); false: neither, and its door is the lookup. */
+  files?: boolean;
+  /** Its receipts name the lines whose verdict follows, read from `verdicts.json`. */
+  verdictsLater?: boolean;
 };
+
+/** The door's own record of what it applied, by line key: its raw receipt, before any cut. */
+type Applied = Record<string, Record<string, unknown>>;
 
 const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 
@@ -58,6 +74,19 @@ export class TestKind implements StoreKind {
   readonly opened: Hex64[] = [];
   /** The private counts a read's status carries (more than `STORE_PRIVATE_MAX` passes a list's bound). */
   privates: StorePrivate[] = [];
+  /** Every press call made of it, in order: `admit`, `known`, `stage`, `door`, `verdict`. */
+  readonly calls: string[] = [];
+  /** The highest set its door knows; a line asking for more (`set`) is `old-door`. */
+  doorVersion = 1;
+  /** Its door says wait (to every press, or to those `doorWait` names true); its `stage` says wait. */
+  doorWait: boolean | ((press: Press) => boolean) = false;
+  stageWait = false;
+  /** Awaited inside `stage` before it answers: a test's moment while a press's files are staged. */
+  onStage: (() => Promise<void>) | null = null;
+  /** Fields its door adds to a receipt it makes (a session's name, say), cut by the step where it aims at a sheet. */
+  receiptExtra: Record<string, unknown> = {};
+  /** Bumped to make every admission's `stands()` turn false. */
+  #standing = 0;
   readonly #options: TestKindOptions;
   #listener: (() => void) | null = null;
   /** Each file's path by the hash the last read named it under: what the kind's record says of it. */
@@ -107,6 +136,35 @@ export class TestKind implements StoreKind {
     this.#listener?.();
   }
 
+  /** Every admission given so far no longer stands. */
+  unstand(): void {
+    this.#standing += 1;
+  }
+
+  /** A line's verdict, as the record will say it (`never`: it will not come). */
+  settle(line: string, verdict: Record<string, unknown> | 'never'): void {
+    const path = join(this.dir, 'verdicts.json');
+    const held = fs.existsSync(path) ? (JSON.parse(fs.readFileSync(path, 'utf8')) as Record<string, unknown>) : {};
+    fs.writeFileSync(path, JSON.stringify({ ...held, [line]: verdict }));
+  }
+
+  /** The record `id` as it is on disk now, or null. */
+  held(id: string): KindFile | null {
+    const path = join(this.dir, 'records', `${id}.json`);
+    return fs.existsSync(path) ? (JSON.parse(fs.readFileSync(path, 'utf8')) as KindFile) : null;
+  }
+
+  /** What its door applied, by line key, as `door.json` holds it: the door's own memory, which outlives the engine's. */
+  get applied(): Applied {
+    const path = join(this.dir, 'door.json');
+    return fs.existsSync(path) ? (JSON.parse(fs.readFileSync(path, 'utf8')) as Applied) : {};
+  }
+
+  /** How many times `name` was called. */
+  count(name: string): number {
+    return this.calls.filter((call) => call === name).length;
+  }
+
   // ---- the kind -----------------------------------------------------------------------------------------------------
 
   async stamp(): Promise<string | null> {
@@ -119,6 +177,9 @@ export class TestKind implements StoreKind {
       }
     }
     marks.push(`off:${fs.existsSync(join(this.dir, 'off'))}`);
+    // a line's verdict is the record's to say: where it is settled, a read would differ
+    const verdicts = join(this.dir, 'verdicts.json');
+    if (fs.existsSync(verdicts)) marks.push(`verdicts:${fs.statSync(verdicts).size}:${fs.statSync(verdicts).mtimeMs}`);
     return createHash('sha256').update(marks.join('\n')).digest('hex');
   }
 
@@ -180,12 +241,72 @@ export class TestKind implements StoreKind {
     return [...this.unopenable].some((name) => join(this.dir, 'files', name) === path) ? null : path;
   }
 
-  async admit(): Promise<{ ok: false; wait: string }> {
-    return { ok: false, wait: 'the test kind takes no press in M1' };
+  async admit(press: Press): Promise<KindAdmit> {
+    this.calls.push('admit');
+    if (fs.existsSync(join(this.dir, 'off'))) return { ok: false, refusal: 'switched-off' };
+    const needs = Math.max(1, ...press.lines.map((line) => (typeof line.set === 'number' ? line.set : 1)));
+    if (needs > this.doorVersion) return { ok: false, refusal: 'old-door', detail: `set-${needs}` };
+    const standing = this.#standing;
+    const off = join(this.dir, 'off');
+    return { ok: true, target: this.#options.aim === 'sheet' ? { of: 'sheet', session: press.record ?? '' } : { of: 'machine' }, stands: () => this.#standing === standing && !fs.existsSync(off) };
   }
 
-  async door(): Promise<{ is: 'wait'; why: string }> {
-    return { is: 'wait', why: 'the test kind takes no press in M1' };
+  get stage(): StoreKind['stage'] {
+    if (this.#options.files === false) return undefined;
+    return async (_press, files) => {
+      this.calls.push('stage');
+      await this.onStage?.();
+      if (this.stageWait) return { ok: false, wait: 'busy' };
+      fs.mkdirSync(join(this.dir, 'staged'), { recursive: true });
+      for (const [sha256, path] of files) fs.copyFileSync(path, join(this.dir, 'staged', sha256));
+      return { ok: true };
+    };
+  }
+
+  get known(): StoreKind['known'] {
+    if (this.#options.files === false) return undefined;
+    return async (press, ctx) => {
+      this.calls.push('known');
+      const raw = this.applied[press.lines[0].key];
+      return raw === undefined ? null : this.#receipt(press, raw, ctx);
+    };
+  }
+
+  async door(press: Press, ctx: DoorContext): Promise<DoorAnswer> {
+    this.calls.push('door');
+    if (typeof this.doorWait === 'function' ? this.doorWait(press) : this.doorWait) return { is: 'wait', why: 'busy' };
+    const applied = this.applied;
+    const line = press.lines[0];
+    let raw = applied[line.key];
+    if (raw === undefined) {
+      // a key it has not applied: the bound judged against the record, under the door's own lock
+      const id = press.record ?? '';
+      const record = this.held(id);
+      if (record === null) raw = { verdict: 'unknown' };
+      else if (record.revision !== line.revision) raw = { verdict: 'stale', revision: record.revision };
+      else {
+        this.write(id, { ...record, revision: record.revision + 1 });
+        raw = { verdict: 'applied', revision: record.revision + 1, ...this.receiptExtra };
+      }
+      fs.writeFileSync(join(this.dir, 'door.json'), JSON.stringify({ ...applied, [line.key]: raw }));
+    }
+    return this.#receipt(press, raw, ctx);
+  }
+
+  get verdict(): StoreKind['verdict'] {
+    if (this.#options.verdictsLater !== true) return undefined;
+    return async (_press, line) => {
+      this.calls.push('verdict');
+      const path = join(this.dir, 'verdicts.json');
+      const held = fs.existsSync(path) ? (JSON.parse(fs.readFileSync(path, 'utf8')) as Record<string, Record<string, unknown> | 'never'>) : {};
+      return held[line] ?? null;
+    };
+  }
+
+  /** A receipt as it is sent: cut to what the pressing member may see, where a step was handed. */
+  #receipt(press: Press, raw: Record<string, unknown>, ctx: Pick<DoorContext, 'standing'>): DoorAnswer {
+    const receipt = ctx.standing === undefined ? raw : outcomeAsSeen(ctx.standing, raw, 'own');
+    return { is: 'receipt', receipt, ...(this.#options.verdictsLater === true ? { verdicts: press.lines.map((line) => line.key) } : {}) };
   }
 
   #byHash(hash: Hex64): string | undefined {

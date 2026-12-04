@@ -1,13 +1,16 @@
 // The hosted store's calls over the hub, as the machine (docs/doperpowers/plans/2026-12-03-hosted-store-h2-machine.md,
-// M1; the calls are H0's, apps/org-protocol/src/store-sync.ts). A JSON call goes through `hubRequest`, its answer read
-// whole under the request deadline. A file never is: its upload streams from the kind's path as a file-backed Blob,
-// which `fetch` sends with its length set and never reads whole, under a stall bound (no byte moved for `stallMs`) in
-// place of a total deadline. Its `Content-Length` is the size the record's envelope names, which the hub holds a PUT to
-// (a chunked body is refused); a file whose size on disk is not that size is not sent.
+// M1 and M3; the calls are H0's, apps/org-protocol/src/store-sync.ts). A JSON call goes through `hubRequest`, its answer
+// read whole under the request deadline. A file never is: its upload streams from the kind's path as a file-backed Blob,
+// which `fetch` sends with its length set and never reads whole, and a press's file is streamed to disk as it comes, each
+// under a stall bound (no byte moved for `stallMs`) in place of a total deadline. An upload's `Content-Length` is the size
+// the record's envelope names, which the hub holds a PUT to (a chunked body is refused); a file whose size on disk is not
+// that size is not sent. A fetched file is hashed and counted as it is written, and given up past its bound.
 //
 // Every answer is told to the caller as the hub gave it: the engine holds it to its guard and to its call. Nothing here
 // logs a body.
+import { createHash } from 'node:crypto';
 import { openAsBlob } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
 import { isStoreRefused, STORE_REFUSALS, storeBytesPath, type Hex64, type StoreRefused } from 'org-protocol';
 import { hubRequest, type HubDeps } from '../hub-http';
 import type { HubTarget } from '../hub-link';
@@ -88,5 +91,60 @@ export async function putFile(deps: HubDeps, target: HubTarget, file: { sha256: 
     return { ok: false, failed: controller.signal.aborted ? String((controller.signal.reason as Error | undefined)?.message ?? 'aborted') : (error as Error).message };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * A press's file fetched to `path` (made new, private), streamed as it comes: `ok` with its size where its bytes are its
+ * name's; `missing` where they will not come right (the hub has no such file, its bytes are not its name's, or it passes
+ * `maxBytes`); `failed` for the network, a stall, a body cut short, a disk that refused the write, or any other answer.
+ * Whatever was written is the caller's to remove.
+ */
+export async function getFile(deps: HubDeps, target: HubTarget, sha256: Hex64, path: string, limits: { stallMs: number; maxBytes: number }): Promise<{ ok: true; size: number } | { ok: false; missing: 'not-found' | 'hash-mismatch' | 'too-large' } | { ok: false; failed: string }> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const moved = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(new Error(`no byte moved for ${limits.stallMs} ms`)), limits.stallMs);
+  };
+  moved();
+  let file: FileHandle | null = null;
+  try {
+    const response = await deps.fetch(`${target.hub}${storeBytesPath(sha256)}`, { method: 'GET', headers: credentialHeaders(target), redirect: 'manual', signal: controller.signal });
+    moved();
+    if (response.status !== 200) {
+      const result = await resultOf(response);
+      if (!result.ok && 'refused' in result && result.refused === 'not-found') return { ok: false, missing: 'not-found' };
+      return { ok: false, failed: result.ok ? `${response.status}` : 'refused' in result ? result.refused : result.failed };
+    }
+    const header = response.headers.get('content-length');
+    const length = header !== null && /^\d+$/.test(header) ? Number(header) : null;
+    if ((length ?? 0) > limits.maxBytes || response.body === null) {
+      controller.abort();
+      return response.body === null ? { ok: false, failed: 'no body' } : { ok: false, missing: 'too-large' };
+    }
+    const hash = createHash('sha256');
+    let size = 0;
+    file = await open(path, 'wx', 0o600);
+    const reader = response.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      moved();
+      size += value.byteLength;
+      if (size > limits.maxBytes) {
+        controller.abort();
+        return { ok: false, missing: 'too-large' };
+      }
+      hash.update(value);
+      await file.write(value);
+    }
+    if (length !== null && length !== size) return { ok: false, failed: 'the file was cut short' };
+    return hash.digest('hex') === sha256 ? { ok: true, size } : { ok: false, missing: 'hash-mismatch' };
+  } catch (error) {
+    return { ok: false, failed: controller.signal.aborted ? String((controller.signal.reason as Error | undefined)?.message ?? 'aborted') : (error as Error).message };
+  } finally {
+    clearTimeout(timer);
+    await file?.close().catch(() => {});
   }
 }

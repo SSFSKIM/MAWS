@@ -87,6 +87,8 @@ export type SyncContext = {
   staleLink(epoch: number): void;
   /** Something kept moved: the engine writes `store-synced.json`. */
   saved(): void;
+  /** A pass found the kind's stamp moved (or could not tell): the lines of its presses still owed a verdict are read. */
+  stampMoved(): void;
 };
 
 type Hole = { id: string; digest: Hex64; size: number; epoch: number | null };
@@ -237,6 +239,7 @@ export class KindSync {
       this.#timer = null;
       const stamp = await this.#stamp();
       if (!this.#live(epoch)) return;
+      if (stamp === null || this.#held?.stamp !== stamp) this.#ctx.stampMoved();
       if (this.#stuck !== null) {
         if (this.#stuck.epoch === epoch && this.#stuck.stamp === stamp) return;
         this.#stuck = null;

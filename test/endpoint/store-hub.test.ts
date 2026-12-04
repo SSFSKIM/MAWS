@@ -3,6 +3,7 @@
 // `pressTranscripts`) as they are written, each on a double of its own, and every answer it gives in shape passes the
 // guard of its call. A step it could not answer as written would be a disagreement between two readings of H0.
 import { isStoreAnswersAnswer, isStoreBytesAnswer, isStoreListAnswer, isStorePressesAnswer, isStoreRecordsAnswer, isStoreRefused, recordDigest, storeCallFits, STORE_REFUSALS, streamDigest, whoseDigest, type Press, type StoredPress, type StoreRecord } from 'org-protocol';
+import { createHash } from 'node:crypto';
 import { StoreSigner } from '../../apps/org-protocol/test-support/store-signer.ts';
 import { pressTranscripts, STORE_FIXTURES, STORE_TRANSCRIPTS, type StoreTranscript } from '../../apps/org-protocol/vectors/store.ts';
 import { describe, expect, it } from 'vitest';
@@ -98,6 +99,25 @@ describe('the double’s own fences, beyond the transcripts', () => {
     const other = await hub.step('records', { v: 1, link: 1, list: 1, kind: 'message', records: [again] });
     expect(other.answer).toMatchObject({ records: [{ id: 'p1/w1/one', taken: true, digest: recordDigest(again.envelope, again.body), lacks: [] }] });
     expect(hub.records('message').map((r) => [r.id, r.digest])).toEqual([['p1/w1/one', recordDigest(again.envelope, again.body)]]);
+  });
+
+  it('shows the held stream record until the one taken in its place is whole, as H1’s hub does', async () => {
+    const hub = new StoreHub();
+    hub.connect();
+    const whose = { of: 'machine' } as const;
+    const data = new Uint8Array([7, 7, 7]);
+    const sha = createHash('sha256').update(data).digest('hex');
+    const at = (bytes: StoreRecord['envelope']['bytes'], text: string): StoreRecord => ({ envelope: { v: 1, kind: 'message', id: 'p1/w1/1', stream: { project: 'p1', writer: 'w1', seq: 1 }, whose, lapses: null, bytes }, body: { text } });
+    const list = { v: 1, link: 1, list: 1, kind: 'message', status: { on: true, readOnly: false, set: null, private: [] }, form: 'streams', streams: [{ project: 'p1', writer: 'w1', whose: whoseDigest(whose), from: 1, to: 1, count: 1, digest: streamDigest([1]) }] };
+    expect((await hub.step('list', list)).status).toBe(200);
+    const first = at([], 'the first');
+    const next = at([{ sha256: sha, size: 3, type: 'image/png' }], 'the next, with a picture');
+    await hub.step('records', { v: 1, link: 1, list: 1, kind: 'message', records: [first] });
+    const taken = await hub.step('records', { v: 1, link: 1, list: 1, kind: 'message', records: [next] });
+    expect(taken.answer).toMatchObject({ records: [{ taken: true, digest: recordDigest(next.envelope, next.body), lacks: [sha] }] });
+    expect(hub.records('message').map((r) => r.digest)).toEqual([recordDigest(first.envelope, first.body)]);
+    expect((await hub.step('bytes-put', null, { sha256: sha, data })).status).toBe(200);
+    expect(hub.records('message').map((r) => [r.digest, r.whole])).toEqual([[recordDigest(next.envelope, next.body), true]]);
   });
 
   it('hands as many presses as fit a call in bytes as well as in count', async () => {
