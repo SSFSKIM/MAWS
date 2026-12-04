@@ -15,7 +15,7 @@ import { MAX_IDLE_MINUTES } from './settings';
 // because past 2^31 - 1 ms Node clamps a timer to 1 ms, which would make both idle clocks fire at once and spin.
 export const MAX_IDLE_EXIT_MS = MAX_IDLE_MINUTES * 60_000;
 // perf-under-load M12: the wire minor whose readers know `host.interest`'s `shown` (src/shared/ipc/wire.ts)
-export const INTEREST_SHOWN_MINOR = 75;
+export const INTEREST_SHOWN_MINOR = 76;
 const IdleExitMsSchema = z.number().int().positive().max(MAX_IDLE_EXIT_MS).nullable();
 
 export const SupervisorStatusSchema = z.strictObject({

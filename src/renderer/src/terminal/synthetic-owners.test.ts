@@ -4,7 +4,7 @@
 // bare one, so each owner is followed from where it is made to the `pty.spawn` main receives: the real producer, the
 // real Terminal tool and page registry where the owner goes through them, and the page's client over a fake main that
 // speaks bare ids. Only the emulator is a fake.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
@@ -63,7 +63,11 @@ beforeEach(() => {
   window.maws = main.bridge;
 });
 
+// A case's terminals are released at its end, which stops their timers: an ack (16 ms after output) or a resize left
+// pending fired after the teardown on a slow runner, against a bridge with no invoke or, past the file's last case, no
+// window at all, and failed the shard as an unhandled error (runs 47295296601 and 47413007910).
 afterEach(() => {
+  for (const { id } of terminals.list()) terminals.release(id);
   vi.restoreAllMocks();
   window.maws = { localMachine: TEST_MACHINE } as unknown as PreloadBridge;
 });
@@ -120,6 +124,7 @@ describe("pty.data's bytes, shared by its listeners", () => {
       runAction: () => {},
     });
     const id = registry.open({ appSessionId: at('maws-engine-update') as AppSessionId, label: 'terminal:shared', cwd: '/' });
+    onTestFinished(() => registry.release(id)); // its ack timer is pending when the case ends (see afterEach)
     registry.mount(id, document.body.appendChild(document.createElement('div')));
     await vi.waitFor(() => expect(main.spawns()).toHaveLength(1)); // pty-1, the terminal's
     const echo = createEchoStore(client); // the same client: both listeners share one delivery
