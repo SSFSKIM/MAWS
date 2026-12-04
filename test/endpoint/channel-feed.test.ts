@@ -966,6 +966,84 @@ describe('a sheet pair, to a member who does not hold its session', () => {
     expect(texts(await answer).filter(isPair).sort()).toEqual(pairs(1));
   });
 
+  // The high review's finding 1: what is heard of an app session from a live row's mark on holds it, though the row's
+  // pair binding, which names that app session, is still being looked up
+  it('holds a live row to a placement heard while its pair’s binding is looked up, before its app session’s record is read', async () => {
+    const { f, channel, b } = await start();
+    maws(f, S, true);
+    await channelFeed(b, 'ch', PROJECT);
+    await snapshot(b, 'ch');
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    let asked = false;
+    f.spine.handle('sheet.session', async () => {
+      asked = true;
+      await gate;
+      return { placement: { appSessionId: X } };
+    });
+    tell(channel, 'q1', ['B', 'B']);
+    await until(() => asked, 'the pair’s binding asked');
+    // X goes to an engine session B may not view, and back, before the binding is answered and X's record read
+    f.spine.set(X, 'eng-private', { appId: X });
+    f.host.emitMachine('session.changed', { record: { appId: X, engineSessionId: 'eng-private' }, revision: 2 });
+    f.spine.set(X, S, { appId: X });
+    f.host.emitMachine('session.changed', { record: { appId: X, engineSessionId: S }, revision: 3 });
+    go();
+    channel.record(laneB('app-1', ++minute, 'after the pair'));
+    await until(() => changed(b, 'ch').includes('after the pair'), 'the entry after the pair');
+    expect(changed(b, 'ch')).toEqual(['after the pair']);
+  });
+
+  // The high review's finding 2: the record's keeper is announced (`sheet.changed`), and a binding that named another is
+  // looked up again before anything ranked by it goes
+  it('takes back a queued row once its pair’s record is kept by a session the member may not view, its app session naming S as before', async () => {
+    const { f, channel, b } = await start();
+    await sminos(f, [terminal(K, false)]);
+    maws(f, S, true);
+    let keeper: string | undefined;
+    f.spine.handle('sheet.session', () => ({ placement: { appSessionId: X }, ...(keeper === undefined ? {} : { keeper }) }));
+    await channelFeed(b, 'ch', PROJECT, 1);
+    await snapshot(b, 'ch'); // the snapshot spends the credit: what follows is queued, not taken
+    tell(channel, 'q1', ['B', 'B']);
+    await settle();
+    keeper = K; // the sheet moves to the terminal session K; X's record still names S
+    f.host.emitMachine('sheet.changed', { session: S, summary: { session: S, appSessionId: X, title: null, live: null, seq: 2, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: false, keeper: K } });
+    await settle();
+    channel.record(laneB('app-1', ++minute, 'after the move'));
+    await b.channel.send({ t: 'credit', sub: 'ch', bytes: 1024 * 1024 });
+    await until(() => changed(b, 'ch').includes('after the move'), 'the entry after the move');
+    expect(changed(b, 'ch')).toEqual(['after the move']);
+  });
+
+  // The high review's finding 5: a sheet cursor's pair is checked again when the page goes, as what the page kept is
+  it('checks a sheet cursor’s pair again when the page goes: a placement heard while the journal is read pages nothing', async () => {
+    const { f, channel, b } = await start();
+    maws(f, S, true);
+    bind(f, { app: X });
+    channel.record(laneB('app-1', ++minute, 'older'));
+    tell(channel, 'q1', ['A', 'A']);
+    const first = await call(b, 'channel.history', { project: PROJECT, limit: 1 });
+    expect(texts(first)).toEqual(['q1 answered']);
+    const [answered] = (first.output as { entries: HostEntry[] }).entries;
+    const page = f.spine.handlers.get('channel.history')!;
+    let asked = false;
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    f.spine.handle('channel.history', async (input, context) => {
+      if (!asked) {
+        asked = true;
+        await gate;
+      }
+      return page(input, context);
+    });
+    const answer = call(b, 'channel.history', { project: PROJECT, limit: 1, before: answered!.id });
+    await until(() => asked, 'the journal read past the cursor');
+    f.spine.set(X, 'eng-private', { appId: X });
+    f.host.emitMachine('session.changed', { record: { appId: X, engineSessionId: 'eng-private' }, revision: 2 });
+    go();
+    expect(await answer).toMatchObject({ ok: true, output: { entries: [], more: false } });
+  });
+
   it('answers a late copy of a half, inserted after the prune took the kept row, as it answered the row it replaces', async () => {
     const { f, channel, b } = await start();
     maws(f, S, true);

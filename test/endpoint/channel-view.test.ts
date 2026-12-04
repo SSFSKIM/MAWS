@@ -320,6 +320,84 @@ describe('a sheet pair’s rank', () => {
     expect(viewableNow(rows[0], ranks, book, after)).toBeNull();
   });
 
+  // The high review's finding 2: an app session that names S as before is no proof its record's keeper did not change
+  it('lets go of a binding once its record is announced kept by another session, though its app session names S as before', async () => {
+    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
+    const ranks = member(['B:eng-x'], ['B:eng-x']);
+    const book = new PlacementBook();
+    const after = book.mark();
+    await prepare(book, rows, after, s.dispatch);
+    book.rebound(X, S);
+    book.rekept(S, S); // announced, kept by S as before
+    expect(viewableNow(rows[0], ranks, book, after)).toBe(true);
+    book.rekept(S, K); // the record moved to K
+    expect(viewableNow(rows[0], ranks, book, after)).toBeNull();
+  });
+
+  // The high review's finding 3: a record heard while a lookup is out may have moved what the spine answered
+  it('installs no binding a record heard while its lookup was out may have moved: its keeper K named under another app session', async () => {
+    for (const [app, installed] of [['app-new', false], [X, true]] as const) {
+      let answer!: () => void;
+      const dispatch = (async (_owner: string, name: string) =>
+        name === 'sheet.session' ? new Promise((resolve) => (answer = () => resolve({ ok: true, value: { placement: { appSessionId: X }, keeper: K } }))) : { ok: true, value: null }) as unknown as Dispatch;
+      const book = new PlacementBook();
+      const after = book.mark();
+      const looked = book.ensureSheet(S, after, dispatch);
+      book.rebound(app, K); // K named under `app`, heard after the spine read the binding and before its answer is installed
+      answer();
+      await looked.catch(() => {});
+      expect(book.sheet(S, after) !== undefined, app).toBe(installed);
+    }
+  });
+
+  // The high review's finding 4: a placement history past HEARD_MAX is a failure, not an absent lane
+  it('holds a reader whose mark predates a placement history’s overflow to it: lane B applies and fails, whatever its read found', async () => {
+    const s = spine([], { [X]: 'eng-a' }, { [S]: { app: X } }); // X's record as read places a lane A engine: no lane B record
+    const ranks = member([`A:${S}`, 'B:eng-denied'], [`A:${S}`]);
+    const book = new PlacementBook();
+    const after = book.mark();
+    await prepare(book, rows, after, s.dispatch);
+    expect(rows.map((entry) => viewableNow(entry, ranks, book, after))).toEqual([true, true, true, true]);
+    book.heard(X, placed(X, 'eng-denied')); // a lane B record the member does not view
+    expect(rows.map((entry) => viewableNow(entry, ranks, book, after))).toEqual([false, false, false, false]);
+    for (let n = 0; n < HEARD_MAX; n++) book.heard(X, placed(X, `eng-${n}`));
+    expect(rows.map((entry) => viewableNow(entry, ranks, book, after))).toEqual([false, false, false, false]);
+  });
+
+  // The high review's finding 9: no verdict before every lane B session a row is ranked on is placed
+  it('says nothing of a row before every lane B session it ranks on is placed, though a lane A rule already fails', async () => {
+    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
+    const ranks = member([`A:${S}`, 'B:eng-x'], ['B:eng-x']);
+    const book = new PlacementBook();
+    const after = book.mark();
+    await book.ensureSheet(S, after, s.dispatch);
+    expect(rows.map((entry) => viewableNow(entry, ranks, book, after))).toEqual([null, null, null, null]);
+    await book.ensure(X, after, s.dispatch);
+    expect(rows.map((entry) => viewableNow(entry, ranks, book, after))).toEqual([false, false, false, false]);
+  });
+
+  // The high review's finding 10: lookups coalesce as placement reads do
+  it('looks a binding up once while a lookup is out, and once more for every later mark', async () => {
+    const answers: Array<() => void> = [];
+    let asked = 0;
+    const dispatch = (async (_owner: string, name: string) => {
+      if (name !== 'sheet.session') return { ok: true, value: null };
+      asked++;
+      return new Promise((resolve) => answers.push(() => resolve({ ok: true, value: { placement: { appSessionId: X } } })));
+    }) as unknown as Dispatch;
+    const book = new PlacementBook();
+    const first = book.ensureSheet(S, book.mark(), dispatch);
+    const later = [book.mark(), book.mark(), book.mark()].map((after) => book.ensureSheet(S, after, dispatch));
+    expect(asked).toBe(1);
+    answers.shift()!();
+    await first;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(asked).toBe(2);
+    answers.shift()!();
+    await Promise.all(later);
+    expect(asked).toBe(2);
+  });
+
   it('shows nobody a pair whose session is no sheet session’s, asking no binding; nor one no lane applies to; nor by ranks that can’t say where a lane applies', async () => {
     const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
     const odd = [row(1, 'A', 'question', { src: sheetSrc(PROJECT, 'not-a-session', 'q1', 'question'), engineSessionId: 'not-a-session' as never })];
