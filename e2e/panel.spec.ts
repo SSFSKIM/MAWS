@@ -469,6 +469,17 @@ test.describe('the #panel harness: persistence and pins', () => {
 // perf-under-load M19 (Design §7a, DL-53): how long a change waits when its file event is lost. A shown root is re-read
 // once a minute on a Mac with no recent miss (SHOWN_RECHECK_MS), plus a sweep's tick, a pass and the diff.
 const LOST_EVENT_WAIT_MS = 65_000;
+// A miss is recorded 2 s after the timed re-read that found it (the watcher's MISS_GRACE_MS), and written to
+// `<profile>/mawsd/git-missed.json` (src/services/git/miss-memory.ts's GIT_MISS_FILE) at once after
+const MISS_EVIDENCE_MS = 5_000;
+function missedSince(userData: string, at: number): boolean {
+  try {
+    const last = (JSON.parse(readFileSync(join(userData, 'mawsd', 'git-missed.json'), 'utf8')) as { lastMissAt?: unknown }).lastMissAt;
+    return typeof last === 'number' && last >= at;
+  } catch {
+    return false;
+  }
+}
 
 // A scratch repository for the test's body, removed after it.
 async function withRepository(body: (repo: ReturnType<typeof scratchRepository>) => Promise<void>): Promise<void> {
@@ -752,8 +763,9 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
   test('a second edit to an already-dirty file updates the change line', async ({ maws }) => {
     // Each edit's change line within a second when its file event arrives; a configured VM lane waits to the ceiling then
     // checks actual guest overlap. perf-under-load M19 (board 951; Design §7a, DL-53): a lost event is found by the timed
-    // re-read, which on a Mac with no recent miss reads a shown root once a minute, so the wait goes up to LOST_EVENT_WAIT_MS
-    // and an edit seen past its latency bound is annotated as found by the re-read, not failed.
+    // re-read, which on a Mac with no recent miss reads a shown root once a minute, so the wait goes up to LOST_EVENT_WAIT_MS.
+    // An edit seen past its latency bound passes only when mawsd recorded a missed file event after it (missedSince); a
+    // slow delivery with no miss still fails its bound.
     test.setTimeout(3 * LOST_EVENT_WAIT_MS); // two edits, each possibly lost, and the setup
     const changeLineWait = latencyWait('change line latency', 1_000);
     await withRepository(async (repo) => {
@@ -769,8 +781,13 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
         repo.append(`edit ${lines}`);
         await expect(panel.changeLine).toHaveText(`+${lines} −0 · 2 files`, { timeout: Math.max(changeLineWait.timeout, LOST_EVENT_WAIT_MS) });
         const elapsed = Date.now() - written;
-        if (elapsed > changeLineWait.timeout) test.info().annotations.push({ type: 'change line found by the timed re-read', description: `edit ${lines}: ${elapsed} ms, its file event lost` });
-        else changeLineWait.assertElapsed?.(elapsed);
+        if (elapsed <= changeLineWait.timeout) changeLineWait.assertElapsed?.(elapsed);
+        else {
+          // past the bound: waived only when mawsd recorded a miss for it, the timed re-read's own evidence
+          const recovered = await expect.poll(() => missedSince(maws.userData, written), { timeout: MISS_EVIDENCE_MS }).toBe(true).then(() => true, () => false);
+          expect(recovered, `edit ${lines}: its change line took ${elapsed} ms, past ${changeLineWait.timeout} ms, and mawsd recorded no missed file event for it`).toBe(true);
+          test.info().annotations.push({ type: 'change line found by the timed re-read', description: `edit ${lines}: ${elapsed} ms, its file event lost (mawsd recorded the miss)` });
+        }
         latencies.push(elapsed);
       }
       test.info().annotations.push({ type: 'change line latency (ms)', description: latencies.join(', ') });
