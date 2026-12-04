@@ -120,6 +120,7 @@ Landing 3: the services and the daemons.
   - [ ] The probe's own cost, read once: the same build, probe on against off, over the same idle stretch, for main and the engine host (`probeCost.json`), so readings taken with the probe on can be read with it named beside them.
   - [ ] Landing 1's comparison again, with its arms instrumented alike (DL-54), on Landing 3's pushed driver. The rule is built at `ae0a5c250` (`probeOffReason`, class 1a run 47300129306).
 - [ ] M19: git status follows what can be seen, and whether this Mac's file events are reliable (Design §7a, DL-53).
+  - [x] (2026-12-04) Built at `f58fb15c3`..`df5bcb584` (10 commits); class 1a green at `df5bcb584` (run 47384607743, same tree), after a first gate red on the render budget's two return cases (the composer's re-watch drew again on return; fixed in the product, the budget unchanged). Review pending.
 - [ ] M15: acceptance, with the real-day reading's second take.
 - [ ] Landing 3: its visible changes shown to the owner, the sampled comparison, the xhigh review panel, the whole Mac set, merge.
 
@@ -390,7 +391,7 @@ Considered and not taken: backing the re-read off to 60 s in a quiet tree. It wo
 - Every git watch holder says whether it is shown. A panel surface or a session card holds its watch only while it is on screen (M7), so it is shown whenever it holds one. The composer keeps its watch while it is off screen (behind a page, in a hidden window): it is shown while on screen and listed otherwise. A root is shown when any of its holders is. (Corrected 2026-12-04 from the code: no sidebar surface holds a git watch, so the listed case is the off-screen composer.) `git.unwatch` carries the flag too, so a shown hold and a listed hold of one root are never confused. The remote route never carries it: a remote root counts as shown, as today. The flag rides the git watch request as an optional field; a request without it counts as shown, which is today's behaviour. It takes the same wire minor as M12's `shown` (75).
 - The timed re-read: a shown root is re-read every 60 s. A root held only by listed holders gets no timed re-read.
 - While this Mac has missed a file event in the last 24 hours, the timings go back to #908's: shown roots every 5 s, listed roots every 60 s.
-- A miss is a timed re-read that finds a status different from the last read, with no file event for that root since that read. The watcher saves the time of the last miss in mawsd's directory, so a restart remembers it, and writes the first miss of each day to mawsd.log.
+- A miss is a timed re-read that finds a status different from the last read, with no file event for that root since that read; an event arriving up to 2 s late is not a miss, since counting it would put a reliable Mac on 5 s re-reads for a day. The watcher saves the time of the last miss in mawsd's directory, so a restart remembers it, and writes the first miss of each day to mawsd.log.
 - A root is read at once when it becomes shown. It is also read once when a session whose folder is in it ends a turn (#908's first proposal), at most once per root every 5 s.
 
 **Considered and not taken.**
@@ -986,13 +987,13 @@ Merged into M18 (2026-12-03): M18's entry reading named the markdown parse as th
 
 **At its end:** acceptance 5's git clause holds at its new bounds.
 
-**Touches:** `src/services/git/watcher.ts` and the service that holds its roots; `src/shared/ipc/schema/git.ts` (the watch request's shown flag) and the wire at minor 75 with the regenerated manifest; `src/renderer/src/stores/git.ts` and the holders that watch (the panel surfaces, the composer, the sidebar cards); mawsd's directory for the last miss's time.
+**Touches:** `src/services/git/watcher.ts` and the service that holds its roots; `src/shared/ipc/schema/git.ts` (the shown flag on `git.watch` and `git.unwatch`) and the wire at minor 75 with the regenerated manifest; main's watch replay (`watch-replay.ts`, units kept per kind), `remote-checkout.ts` and `checkouts-root.ts`; `src/renderer/src/stores/git.ts` and the composer, the one listed holder; mawsd's profile directory for the last miss's time (`git-missed.json`); `test/support/load.ts` (`gitStatusCheck`); the e2e cases that wait on a lost file event (`panel.spec.ts`, code-tools G4).
 
 **Decisions:** Design §7a with DL-53. #908's 5 s re-read stays, for a Mac that has missed an event in the last 24 hours.
 
 **Does not touch:** what a pass runs (the four commands stay, DL-47); the watch's debounce; which surfaces hold a watch (M7).
 
-**Proves:** tests pin: a shown root on a Mac with no recent miss is re-read at 60 s and not before; a miss moves the Mac to 5 s for shown roots and 60 s for listed ones, and that survives a mawsd restart within 24 hours; a root that becomes shown is read at once; a turn's end reads its roots once; a request with no flag counts as shown. In the counted scene, `idle`'s `git status` reads are at most 1.2 a minute per shown root and 0 for roots only listed, and the run reports any miss it logged; with a miss logged, the bound is #908's (one read per 5 s) and the report says so. `e2e/panel.spec.ts`'s lost-event test (a change line) waits up to 65 s, since the first lost event on a reliable Mac can cost up to a minute. Groups: `e2e:panel`, `e2e:scm`, `e2e:code`, `e2e:cross-build`.
+**Proves:** tests pin: a shown root on a Mac with no recent miss is re-read at 60 s and not before; a miss moves the Mac to 5 s for shown roots and 60 s for listed ones, and that survives a mawsd restart within 24 hours; a root that becomes shown is read at once; a turn's end reads its roots once; a request with no flag counts as shown. In the counted scene (`gitStatusCheck`, which replaces `spawn.git.status`'s entry in `LOAD_COUNT_BUDGET`), `idle`'s `git status` reads are at most 1.2 a minute per shown root and 0 for roots only listed, and the run reports any miss it logged; with a miss logged, the bound is #908's (one read per 5 s) and the report says so. `e2e/panel.spec.ts`'s lost-event test (a change line) waits up to 65 s, since the first lost event on a reliable Mac can cost up to a minute. Groups: `e2e:panel`, `e2e:scm`, `e2e:code`, `e2e:cross-build`.
 
 ### M15 — Acceptance
 
