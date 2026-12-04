@@ -549,7 +549,7 @@ describe('a put whose keys are bare UUIDs', () => {
     seedRecord(w.home, 'two-surfaces', 'before', X);
     w.records.set({ lane: 'A', session: X, owners: [A] });
     const a = await w.open(a1, A);
-    const key = '0b5e6a1c-7d2f-4e3a-9c8b-1a2b3c4d5e6f';
+    const key = session(0xc8ab); // a bare UUID, as a session id is
     const put = await a.put(X, [answer(key)]);
     expect(put.outcome).toMatchObject({ state: 'done', result: { ok: true, results: [{ key, state: 'queued' }] } });
     expect(await settled(() => a.query(put.action))).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true, results: [{ key, state: 'queued' }] } } });

@@ -36,7 +36,7 @@ describe('a put’s outcome as its caller is told it', () => {
 // like a session id. A field that holds a key is never a session's, so it is kept
 describe('a put’s outcome whose keys are bare UUIDs', () => {
   it('keeps every field that holds a key, and still leaves out a session the caller does not view', () => {
-    const [k1, k2, k3, k4] = ['0b5e6a1c-7d2f-4e3a-9c8b-1a2b3c4d5e61', '0b5e6a1c-7d2f-4e3a-9c8b-1a2b3c4d5e62', '0b5e6a1c-7d2f-4e3a-9c8b-1a2b3c4d5e63', '0b5e6a1c-7d2f-4e3a-9c8b-1a2b3c4d5e64'];
+    const [k1, k2, k3, k4] = [session(0xc8e1), session(0xc8e2), session(0xc8e3), session(0xc8e4)]; // bare UUIDs, as session ids are
     const results = [
       { key: k1, state: 'queued' },
       { key: k2, state: 'too-late', kind: 'retract', at: AT, target: k1 },
