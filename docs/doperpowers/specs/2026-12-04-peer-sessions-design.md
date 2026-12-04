@@ -714,10 +714,10 @@ export type Spawner = { kind: 'peer'; peer: Peer } | { kind: 'withheld' } | null
 
 export type PeersRead =
   | { ok: true; revision: number; readAt: string; spawner: Spawner; spawned: Peer[] }
-  | { ok: false; revision: number; why: 'not-installed' | 'too-old' | 'failed' | 'timeout' | 'unreadable'; detail: string };
+  | { ok: false; revision: number; why: 'not-installed' | 'too-old' | 'failed' | 'timeout' | 'unreadable' | 'not-watching'; detail: string };
 ```
 
-`revision` is main's projection counter when the answer's inputs were read (§3). `spawned` holds the ended ones too, marked by their state, in §6's order. A `Peer` carries no engine session id: a window has no use for one.
+`not-watching` (M1): `peers.list` asked while no window holds a watch; the panel watches before it lists. `revision` is main's projection counter when the answer's inputs were read (§3). `spawned` holds the ended ones too, marked by their state, in §6's order. A `Peer` carries no engine session id: a window has no use for one.
 
 **`src/shared/peers/derive.ts`**
 
@@ -725,7 +725,7 @@ export type PeersRead =
 /** Who spawned whom among `rows`, for the session `self` names. Pure; knows nothing of readers or refs. */
 export function deriveEdges(
   rows: readonly SminosRow[],
-  self: { machine: string | 'local'; sessions: readonly string[] },   // a sminos machine name, or this machine's rows
+  self: { machine: MachineSelector; sessions: readonly string[] },   // MachineSelector = { local: true } | { name: string } (M1)
 ): { self: SminosRow | null; spawner: SminosRow | 'withheld' | null; spawned: SminosRow[] };
 ```
 
