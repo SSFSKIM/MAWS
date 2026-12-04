@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { ShownProvider } from '../../app/shown';
 import { afterEach, expect, it } from 'vitest';
 import { fakeClient } from '../../../../../test/support/fake-client';
-import { TEST_MACHINE } from '../../../../../test/support/machine';
+import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { useGitWatch } from './git-watch';
@@ -126,4 +126,78 @@ it('gives back only a watch that succeeded', async () => {
   unmount();
   await act(async () => {});
   expect(fake.invoked('git.unwatch')).toEqual([{ directory: '/repo', shown: true }]);
+});
+
+// board 951, Landing 3's xhigh review (scalpel-4#1): the composer holds one installed watch. A re-watch for a change of
+// `shown` that fails keeps the watch installed before it and its status, with no error drawn over that status; the
+// unmount gives back the watch still installed.
+it('keeps the installed watch and its status when the re-watch fails, and gives that watch back on unmount', async () => {
+  const fake = fakeClient({ 'git.unwatch': () => undefined });
+  let shown = false;
+  const wrapper = ({ children }: { children: ReactNode }) => <ShownProvider shown={shown}>{children}</ShownProvider>;
+  const { result, rerender, unmount } = renderHook(() => useGitWatch(APP, '/repo', fake.client), { wrapper });
+  await act(async () => fake.reply('git.watch', status('/repo')));
+  const held = result.current;
+  shown = true;
+  rerender();
+  await act(async () => fake.fail('git.watch', 'machine did not answer git.watch within 40 s', 'timeout'));
+  expect(result.current).toBe(held); // its status, no error over it
+  expect(fake.invoked('git.unwatch')).toEqual([]); // the listed watch still installed
+  unmount();
+  await act(async () => {});
+  expect(fake.invoked('git.unwatch')).toEqual([{ directory: '/repo', shown: false }]);
+});
+
+// scalpel-4#1: a re-watch overtaken by the next one before it answered is given back once it does, and the watch
+// installed before both stays until the latest answered
+it('gives back a re-watch the next one overtook, and the installed watch only once the latest answered', async () => {
+  const fake = fakeClient({ 'git.unwatch': () => undefined });
+  let shown = false;
+  const wrapper = ({ children }: { children: ReactNode }) => <ShownProvider shown={shown}>{children}</ShownProvider>;
+  const { rerender, unmount } = renderHook(() => useGitWatch(APP, '/repo', fake.client), { wrapper });
+  await act(async () => fake.reply('git.watch', status('/repo'))); // listed, installed
+  shown = true;
+  rerender(); // shown, in flight
+  shown = false;
+  rerender(); // listed again, in flight
+  await act(async () => fake.reply('git.watch', status('/repo'))); // the overtaken shown watch answers
+  expect(fake.invoked('git.unwatch')).toEqual([{ directory: '/repo', shown: true }]);
+  await act(async () => fake.reply('git.watch', status('/repo'))); // the latest answers: the first listed watch goes
+  expect(fake.invoked('git.unwatch')).toEqual([{ directory: '/repo', shown: true }, { directory: '/repo', shown: false }]);
+  unmount();
+  await act(async () => {});
+  expect(fake.invoked('git.unwatch')).toHaveLength(3);
+});
+
+// scalpel-3#4: `shown` never crosses a machine link (remote-checkout.ts), so a session on another machine is watched once,
+// as shown, and a change of its host's `shown` sends nothing
+it('watches a session on another machine once, as shown, whatever its host says', async () => {
+  const fake = fakeClient({ 'git.unwatch': () => undefined });
+  let shown = false;
+  const wrapper = ({ children }: { children: ReactNode }) => <ShownProvider shown={shown}>{children}</ShownProvider>;
+  const { rerender } = renderHook(() => useGitWatch(addressOf(OTHER_MACHINE, 'app-1' as AppSessionId), '/repo', fake.client), { wrapper });
+  await act(async () => fake.reply('git.watch', status('/repo')));
+  shown = true;
+  rerender();
+  await act(async () => {});
+  expect(fake.invoked('git.watch')).toEqual([{ directory: '/repo', shown: true }]);
+  expect(fake.invoked('git.unwatch')).toEqual([]);
+});
+
+// scalpel-3#5: an answer equal to the one drawn but read later is not drawn, yet its read time is kept, so a re-watch's
+// answer read before it does not replace what is drawn
+it('keeps the newest read time of an answer it did not draw, so an older read does not win', async () => {
+  const fake = fakeClient({ 'git.unwatch': () => undefined });
+  let shown = false;
+  const wrapper = ({ children }: { children: ReactNode }) => <ShownProvider shown={shown}>{children}</ShownProvider>;
+  const { result, rerender } = renderHook(() => useGitWatch(APP, '/repo', fake.client), { wrapper });
+  const dirty = (checkedAt: string) => ({ ...status('/repo'), dirty: true, checkedAt });
+  await act(async () => fake.reply('git.watch', dirty('2026-10-02T00:00:01.000Z')));
+  const held = result.current;
+  shown = true;
+  rerender(); // the shown watch sent, not yet answered
+  act(() => fake.event('git.changed', { repoRoot: '/repo', status: dirty('2026-10-02T00:00:03.000Z'), reason: 'worktree' }));
+  expect(result.current).toBe(held); // the same answer: nothing drawn
+  await act(async () => fake.reply('git.watch', { ...status('/repo'), checkedAt: '2026-10-02T00:00:02.000Z' })); // clean, read before it
+  expect(result.current?.status?.dirty).toBe(true);
 });

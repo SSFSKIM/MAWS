@@ -50,6 +50,9 @@ export class GitService {
   async status(directory: string): Promise<GitStatus> {
     requireAbsolute(directory);
     const { repoRoot, gitDir, commonDir } = parseRevParse(await this.run(directory, REV_PARSE));
+    // board 951, Landing 3's xhigh review: the read time is taken before the porcelain read, so a read that finishes after
+    // a later one never carries the later time (the composer keeps the newest status by it, git-watch.ts)
+    const checkedAt = new Date().toISOString();
     const [porcelain, stashes] = await Promise.all([
       this.run(repoRoot, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=normal']),
       this.run(repoRoot, ['stash', 'list', '--format=%H']),
@@ -69,7 +72,7 @@ export class GitService {
       dirty: files.length > 0,
       files,
       stashCount: stashes.split('\n').filter((line) => line !== '').length,
-      checkedAt: new Date().toISOString(),
+      checkedAt,
     };
   }
 

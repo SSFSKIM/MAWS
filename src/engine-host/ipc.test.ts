@@ -877,7 +877,8 @@ describe('the live first page while the transcript is read again (perf-under-loa
   // page held and the ring, never by replaying the launch.
   describe('the still-reading cursor is tied to what issued it', () => {
     const OTHER_SESSION = '33333333-3333-4333-8333-333333333333';
-    const setUp = async (id: AppSessionId) => {
+    // the transcripts written and a follow that reads each slowly; `id` bound to the long one
+    const slowService = async (id: AppSessionId) => {
       await fixture.addTranscript(LONG_DIR, LONG_SESSION, longTranscript(6));
       await fixture.addTranscript(LONG_DIR, OTHER_SESSION, longTranscript(2));
       fs = new FsService({
@@ -891,7 +892,10 @@ describe('the live first page while the transcript is read again (perf-under-loa
       await fs.start();
       await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
       await fs.bind([{ sessionId: LONG_SESSION as never, appSessionId: id }]);
-      const service = fs;
+      return fs;
+    };
+    // an engine host over `service` (a run of it: each is a host process of its own), `id` launched in it
+    const launched = async (service: FsService, id: AppSessionId, deps: Partial<EngineIpcDeps> = {}) => {
       let transport: ScriptedTransport | null = null;
       const host = engineHost({
         diskEvents: (appSessionId, request, quiet) => service.eventsSnapshot(appSessionId, null, request, quiet),
@@ -899,6 +903,7 @@ describe('the live first page while the transcript is read again (perf-under-loa
         diskTranscript: (appSessionId) => service.transcriptOf(appSessionId),
         checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }),
         spawn: () => (transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder()) })),
+        ...deps,
       });
       // the engine's stop, as a real one ends: the process exits
       const stop = async () => {
@@ -908,24 +913,36 @@ describe('the live first page while the transcript is read again (perf-under-loa
       };
       await host.call('session.launch', { spec: spec({ appSessionId: id }) });
       await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
-      const first = await host.call('session.events', { appSessionId: id, afterSeq: null, limit: null }); // its transcript still being read
-      expect(first.earlier, 'a still-reading cursor').toBeDefined();
+      const first = () => host.call('session.events', { appSessionId: id, afterSeq: null, limit: null }); // its transcript still being read
       const before = (cursor: EventId) => host.call('session.events', { appSessionId: id, afterSeq: null, limit: null, before: cursor });
-      return { host, service, stop, cursor: first.earlier!, before };
+      // the page before `cursor`, asked again while the host says it is still reading, as the window's pager does
+      const read = async (cursor: EventId) => {
+        let page = await before(cursor);
+        for (let tries = 0; page.events.length === 0 && !page.complete && tries < 40; tries++) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          page = await before(cursor);
+        }
+        return page;
+      };
+      return { host, stop, first, before, read, transport: () => transport! };
+    };
+    const setUp = async (id: AppSessionId, deps: Partial<EngineIpcDeps> = {}) => {
+      const service = await slowService(id);
+      const run = await launched(service, id, deps);
+      const page = await run.first();
+      expect(page.earlier, 'a still-reading cursor').toBeDefined();
+      return { ...run, service, cursor: page.earlier! };
     };
     const lost = (cursor: EventId) => new RegExp(`unknown history cursor: ${cursor}`);
 
-    it('places the seam from what its first page held and the ring, never replaying the launch', { timeout: 60_000 }, async () => {
-      const { cursor, before } = await setUp('app-ring' as AppSessionId);
+    it('places the seam from what its first page held and the ring, never replaying the launch, and is let go once placed', { timeout: 60_000 }, async () => {
+      const { cursor, read, before } = await setUp('app-ring' as AppSessionId);
       const reads = vi.spyOn(SessionStream.prototype, 'snapshot');
-      let page = await before(cursor);
-      for (let tries = 0; page.events.length === 0 && !page.complete && tries < 40; tries++) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        page = await before(cursor); // asked again while still reading, as the window's pager does
-      }
+      const page = await read(cursor);
       expect(page.events.length, 'the pages before the seam, once read').toBeGreaterThan(0);
       expect(reads).not.toHaveBeenCalled(); // the launch's stream was not read again to place it
       reads.mockRestore();
+      await expect(before(cursor)).rejects.toThrow(lost(cursor)); // its record went with its answer
     });
 
     it('is lost at a relaunch', { timeout: 30_000 }, async () => {
@@ -945,6 +962,18 @@ describe('the live first page while the transcript is read again (perf-under-loa
       await expect(before(cursor)).rejects.toThrow(lost(cursor));
     });
 
+    // board 951, Landing 3's xhigh review (scalpel-2#1): the transcript is the one the first page was read against
+    it('is never issued for a first page whose transcript was rebound while its seam was read', { timeout: 30_000 }, async () => {
+      const id = 'app-rebound-first' as AppSessionId;
+      const service = await slowService(id);
+      const { first } = await launched(service, id);
+      const asked = first(); // waits on the transcript's read
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await service.bind([{ sessionId: OTHER_SESSION as never, appSessionId: id }]); // a /clear's new transcript meanwhile
+      const page = await asked;
+      expect(page.earlier, 'no cursor into the transcript bound after the page was read').toBeUndefined();
+    });
+
     it('is lost at an engine stop, also one that lands while its page is being read', { timeout: 30_000 }, async () => {
       const id = 'app-stopped' as AppSessionId;
       const { stop, cursor, before } = await setUp(id);
@@ -953,6 +982,50 @@ describe('the live first page while the transcript is read again (perf-under-loa
       await stop();
       await expect(asked).rejects.toThrow(lost(cursor));
       await expect(before(cursor)).rejects.toThrow(lost(cursor));
+    });
+
+    // scalpel-2#2: a stream kept after its process exited, which no other process holds, is still the session's newest
+    // page, and the cursor its first page carries reads the pages before it
+    it('issued after a normal exit, reads the pages before the seam', { timeout: 60_000 }, async () => {
+      const id = 'app-exited' as AppSessionId;
+      const service = await slowService(id);
+      const { stop, first, read } = await launched(service, id);
+      await stop();
+      const page = await first();
+      expect(page.earlier, 'a still-reading cursor').toBeDefined();
+      expect((await read(page.earlier!)).events.length, 'the pages before the seam, once read').toBeGreaterThan(0);
+    });
+
+    // scalpel-2#3: a first page that named no message leaves the launch's first message to the ring; once the ring has
+    // let go of the launch's start, that message may be gone, so the cursor is lost and the window starts over
+    it('is lost when its first page named no message and the ring no longer holds the launch whole', { timeout: 60_000 }, async () => {
+      const id = 'app-rolled' as AppSessionId;
+      const { cursor, before, transport, host } = await setUp(id, { ringSize: 40 });
+      const held = host.events(id).length;
+      expect(held, 'the ring held the launch whole at its first page').toBeLessThan(40);
+      for (let i = 0; i < 60; i++) {
+        transport().push({ type: 'assistant', message: { id: `msg_r${i}`, model: 'm', role: 'assistant', content: [{ type: 'text', text: `reply ${i}` }] }, session_id: LONG_SESSION, parent_tool_use_id: null, uuid: `r${i}` });
+      }
+      await until(() => host.events(id).length >= held + 60, 'the replies streamed');
+      let refusal: unknown = null;
+      for (let tries = 0; tries < 40 && refusal === null; tries++) {
+        const page = await before(cursor).catch((error: unknown) => ((refusal = error), null));
+        if (page !== null && (page.events.length > 0 || page.complete)) break;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      expect(String(refusal), 'lost rather than a seam placed at a message the ring still holds').toMatch(lost(cursor));
+    });
+
+    // scalpel-2#5: a cursor names the host run that issued it, so a host started again never reads another's
+    it('is lost in another run of the engine host, which issues its own', { timeout: 60_000 }, async () => {
+      const id = 'app-restarted' as AppSessionId;
+      const { service, cursor, stop } = await setUp(id);
+      await stop();
+      const again = await launched(service, id); // the replacement host, the same session launched in it
+      const page = await again.first();
+      expect(page.earlier, 'its own still-reading cursor').toBeDefined();
+      expect(page.earlier).not.toBe(cursor);
+      await expect(again.before(cursor)).rejects.toThrow(lost(cursor));
     });
   });
 });

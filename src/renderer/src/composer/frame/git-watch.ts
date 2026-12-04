@@ -6,8 +6,13 @@
 // P5 O7 M4: and every call names the session, by which another machine bounds the checkout read (the checkout rule).
 // perf-under-load M19 (board 951; docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §7a, DL-53): the
 // composer keeps its watch while it is off screen (under a page, in a hidden window), so it says whether it is shown: a
-// shown root is re-read on a timer, a root only listed is not. When that changes it watches again with the new flag
-// before giving back the old watch, so the root is never let go between them; the new watch's answer is its status.
+// shown root is re-read on a timer, a root only listed is not. When that changes it watches again with the new flag.
+// Landing 3's xhigh review (board 951): the composer holds one installed watch, the last that succeeded for its folder.
+// A re-watch gives the installed one back only once it succeeded itself, so the root is never let go between them; one
+// that failed leaves the installed watch and its status, with no error drawn over it. A watch that answers once another
+// is wanted is given back, unless it is of the wanted folder and none is installed: it holds the root until the wanted
+// one answers. A change of folder, or the unmount, gives the installed watch back. A session on another machine is
+// watched as shown, once: the flag never crosses a machine link (src/main/lane-b/remote-checkout.ts).
 import { useEffect, useRef, useState } from 'react';
 import { useShown } from '../../app/shown';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -28,18 +33,33 @@ const sameAnswer = (a: GitWatch, b: GitWatch) => a.error === b.error && (a.statu
 const older = (held: GitWatch, next: GitWatch) => held.status !== null && next.status !== null && next.status.checkedAt < held.status.checkedAt;
 
 type Held = { machine: MachineRef; directory: string; answer: GitWatch };
+// A watch sent: its folder (the machine, the session and the directory, which its call names), its flag, and the client
+// it was sent through, which it is given back through.
+type Watch = { folder: string; machine: MachineRef; appSessionId: AppSessionId; directory: string; shown: boolean; client: MawsBridge };
+const giveBack = (given: Watch) => void given.client.invoke('git.unwatch', { directory: given.directory, shown: given.shown }, pathTarget(given.machine, given.appSessionId));
 
 export function useGitWatch(appSessionId: AppSessionId, directory: string | null, client: MawsBridge = ipc): GitWatch | null {
   const machine = machineOf(appSessionId);
   const [watch, setWatch] = useState<Held | null>(null);
-  const shown = useShown();
+  const hostShown = useShown();
+  const shown = machine === client.localMachine ? hostShown : true;
+  // the answer held, read time aside as the state's: the newest read time seen for an answer equal to the drawn one,
+  // which is not drawn again (the render budget's return), so a read older than it does not replace the drawn answer
+  const held = useRef<Held | null>(null);
   // M19: the root the folder's watches found, kept across a re-watch for a change of `shown`, so a `git.changed` told
   // while the new watch is in flight still reaches the composer
   const root = useRef<{ machine: MachineRef; directory: string; repoRoot: string } | null>(null);
-  // M19: the latest watch sent, so a watch given back for a flag change waits until the next one of its folder answered
-  const latest = useRef<{ key: string; landed: Promise<unknown> } | null>(null);
-  const answered = (at: { machine: MachineRef; directory: string }, answer: GitWatch) =>
-    setWatch((held) => (held !== null && held.machine === at.machine && held.directory === at.directory && (sameAnswer(held.answer, answer) || older(held.answer, answer)) ? held : { ...at, answer }));
+  const installed = useRef<Watch | null>(null); // the watch held for the composer, given back once replaced
+  const wanted = useRef<Watch | null>(null); // the latest watch sent; null once none is (no folder, or unmounted)
+  const answered = (at: { machine: MachineRef; directory: string }, answer: GitWatch) => {
+    const now = held.current;
+    if (now !== null && now.machine === at.machine && now.directory === at.directory) {
+      if (older(now.answer, answer)) return;
+      if (sameAnswer(now.answer, answer)) return void (held.current = { ...now, answer });
+    }
+    held.current = { ...at, answer };
+    setWatch(held.current);
+  };
   useEffect(() => {
     if (!directory) return;
     return client.on('git.changed', (e, from) => {
@@ -48,31 +68,38 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
     });
   }, [machine, directory, client]);
   useEffect(() => {
-    if (!directory) return;
-    let live = true;
-    const key = `${machine}\n${appSessionId}\n${directory}`;
-    // M19 (finding 7): whether this watch holds anything to give back; a refusal or a timeout holds nothing
-    const landed = client.invoke('git.watch', { directory, shown }, pathTarget(machine, appSessionId)).then((result) => {
-      if (live) {
-        if (!result.ok) answered({ machine, directory }, { status: null, error: result.error.message });
-        else {
-          root.current = { machine, directory, repoRoot: result.value.repoRoot };
-          answered({ machine, directory }, { status: result.value, error: null });
-        }
+    const mine: Watch | null = directory ? { folder: `${machine}\n${appSessionId}\n${directory}`, machine, appSessionId, directory, shown, client } : null;
+    const before = installed.current;
+    if (before !== null && before.folder !== mine?.folder) {
+      installed.current = null;
+      giveBack(before);
+    }
+    wanted.current = mine;
+    if (mine === null) return;
+    void client.invoke('git.watch', { directory: mine.directory, shown }, pathTarget(machine, appSessionId)).then((result) => {
+      const latest = wanted.current;
+      const kept = installed.current;
+      if (result.ok) {
+        if (latest !== mine && (latest?.folder !== mine.folder || kept !== null)) return giveBack(mine);
+        if (kept !== null && kept !== mine) giveBack(kept);
+        installed.current = mine;
+        root.current = { machine, directory: mine.directory, repoRoot: result.value.repoRoot };
+        answered({ machine, directory: mine.directory }, { status: result.value, error: null });
+        return;
       }
-      return result.ok;
+      // M19 (finding 7): a refusal or a timeout holds nothing to give back
+      if (latest !== mine || kept?.folder === mine.folder) return;
+      answered({ machine, directory: mine.directory }, { status: null, error: result.error.message });
     });
-    latest.current = { key, landed };
-    return () => {
-      live = false;
-      // Main acquires ownership only after its asynchronous repository reads; release cannot overtake that acquire. M19: the
-      // watch that replaces this one for the same folder (a flag change) is answered first, read once this one has been
-      const replaced = () => (latest.current !== null && latest.current.key === key ? latest.current.landed : undefined);
-      void landed.then(async (held) => {
-        await replaced();
-        if (held) await client.invoke('git.unwatch', { directory, shown }, pathTarget(machine, appSessionId));
-      });
-    };
   }, [machine, appSessionId, directory, client, shown]);
+  useEffect(
+    () => () => {
+      wanted.current = null;
+      const given = installed.current;
+      installed.current = null;
+      if (given !== null) giveBack(given);
+    },
+    [],
+  );
   return watch !== null && watch.machine === machine && watch.directory === directory ? watch.answer : null;
 }
