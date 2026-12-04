@@ -955,3 +955,42 @@ describe('main ipc router', () => {
     });
   });
 });
+
+// The Peers spec's M1 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md, Constraints, "the wall"): nothing of
+// the machine's listing reaches a window unprojected, and no window names a session to sminos.
+describe('the peers wall', () => {
+  beforeEach(async () => {
+    await load();
+  });
+
+  it('refuses a window every main-only peers.* command forbidden_sender, before any handler', async () => {
+    const { MAIN_ONLY_COMMANDS } = await import('@shared/ipc/names');
+    const mainOnly = MAIN_ONLY_COMMANDS.filter((name) => name.startsWith('peers.'));
+    expect(mainOnly).toEqual(['peers.listing', 'peers.fresh', 'peers.history', 'peers.hold', 'peers.dirty']);
+    const handler = vi.fn(() => undefined);
+    for (const name of mainOnly) router.registerMachineHandler(name as never, handler as never);
+    for (const name of mainOnly) await expect(invoke(appWindow(), name, name === 'peers.hold' ? { on: true } : name === 'peers.dirty' ? { why: 'arrival' } : undefined), name).resolves.toMatchObject({ ok: false, error: { code: 'forbidden_sender' } });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('gives no window command a field that names a session other than its appSessionId', async () => {
+    const { NAMES } = await import('@shared/ipc/names');
+    const { REGISTRY } = await import('@shared/ipc/registry');
+    for (const name of NAMES.peers.commands) {
+      const shape = (REGISTRY.commands[name].input as unknown as { shape: Record<string, unknown> }).shape;
+      expect(Object.keys(shape).filter((key) => key !== 'on'), name).toEqual(['appSessionId']);
+    }
+  });
+
+  it('answers a window’s peers.* for a session of another machine here, with that machine as ctx.target', async () => {
+    const remote = vi.fn<RemoteDispatch>(async () => ({ ok: true, value: undefined }));
+    await load(DEV_URL, undefined, remote);
+    const targets: string[] = [];
+    router.registerMainHandler('peers.list', (_input, context) => (targets.push(context.target), { ok: true, revision: 0, readAt: 'now', spawner: null, spawned: [] }));
+    router.registerMainHandler('peers.touch', (_input, context) => void targets.push(context.target));
+    await expect(invoke(appWindow(), 'peers.list', { appSessionId: 'app-1' }, OTHER)).resolves.toEqual({ ok: true, value: { ok: true, revision: 0, readAt: 'now', spawner: null, spawned: [] } });
+    await expect(invoke(appWindow(), 'peers.touch', { appSessionId: 'app-1' }, OTHER)).resolves.toEqual({ ok: true, value: undefined });
+    expect(targets).toEqual([OTHER, OTHER]);
+    expect(remote).not.toHaveBeenCalled();
+  });
+});

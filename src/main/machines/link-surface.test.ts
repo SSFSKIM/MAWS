@@ -21,7 +21,7 @@ describe('the link surface', () => {
     for (const name of ['session.eventBatch', 'session.changed', 'session.projects.changed', 'attention.changed', 'engine.hostState', 'pty.hostState', 'pty.data', 'pty.exit', 'fs.sessionChanged', 'git.changed', 'files.changed', 'scm.remote.output', 'ownerChannel.changed']) {
       expect(LINK_EVENTS, name).toContain(name);
     }
-    for (const name of ['layout.saveAll', 'voice.event', 'browser.tabs.changed', 'attention.navigate', 'attention.notified', 'maws.pane.show', 'settings.changed', 'settings.usageChanged', 'engine.budget', 'host.status', 'host.supervisorStatus', 'machines.changed', 'taskBoard.changed' /* the Task Board's B3 M1: this machine's board, its own app's */]) {
+    for (const name of ['layout.saveAll', 'voice.event', 'browser.tabs.changed', 'attention.navigate', 'attention.notified', 'maws.pane.show', 'settings.changed', 'settings.usageChanged', 'engine.budget', 'host.status', 'host.supervisorStatus', 'machines.changed', 'taskBoard.changed' /* the Task Board's B3 M1: this machine's board, its own app's */, 'peers.changed', 'peers.listingChanged' /* the Peers spec's M1: main's projection, and the machine's listing to its own app */]) {
       expect(CLIENT_EVENTS, name).toContain(name);
     }
   });

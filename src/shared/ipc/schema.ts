@@ -70,6 +70,7 @@ import * as org from './schema/org'; // P5 O8 M1
 import * as laneA from './schema/lane-a'; // P5 O9 M2
 import * as sheet from './schema/sheet'; // the question sheet's C3 M2
 import * as taskBoard from './schema/task-board'; // the Task Board's B3 M1
+import * as peers from './schema/peers'; // the Peers spec's M1
 import * as machineSettings from './schema/machine-settings'; // P5 O3-D
 import * as clientPort from './schema/client-port'; // P5 O3-D
 import * as render from './schema/render'; // P5 O5 M3
@@ -185,6 +186,7 @@ export const commands = {
   ...laneA.commands, // P5 O9 M2
   ...sheet.commands, // the question sheet's C3 M2
   ...taskBoard.commands, // the Task Board's B3 M1
+  ...peers.commands, // the Peers spec's M1
   ...machineSettings.commands, // P5 O3-D
   ...clientPort.commands, // P5 O3-D
   ...render.commands, // P5 O5 M3
@@ -248,6 +250,7 @@ export const events = {
   ...laneA.events, // P5 O9 M2
   ...sheet.events, // the question sheet's C3 M2
   ...taskBoard.events, // the Task Board's B3 M1
+  ...peers.events, // the Peers spec's M1
   ...machineSettings.events, // P5 O3-D
   ...clientPort.events, // P5 O3-D
   ...render.events, // P5 O5 M3
@@ -331,6 +334,7 @@ export const MACHINE_EVENTS = [
   'projects.act.withdrawn', // the project registry's M12 (Decision Log 22): that request's terminal has gone (the front's own)
   'sheet.changed', // the question sheet's C3 M2: a record under the sminos home appeared, changed or went (the spine's sheet service)
   'taskBoard.changed', // the Task Board's B3 M1: the board's state moved (the spine's watch of the store's stamp)
+  'peers.listingChanged', // the Peers spec's M1: a read of the machine's listing ended changed (the spine's listing service), main's alone
 ] as const satisfies readonly EventName[];
 export type CommandInput<N extends CommandName> = z.input<(typeof commands)[N]['input']>;
 export type CommandOutput<N extends CommandName> = z.output<(typeof commands)[N]['output']>;
