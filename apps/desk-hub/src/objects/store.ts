@@ -124,9 +124,21 @@ export class Store extends DurableObject<Env> {
   /** The answer to a call a purge fences out: the machine's copy is being removed. */
   private static readonly PURGING = { ok: false as const, error: 'not-found' };
 
-  /** What the clock has made due by `now`, in the order of the due times: the inbox's presses ended before the copy's
-   * silence takes what the machine held (store-inbox.ts, `due`). Every entry runs it first. */
+  /**
+   * What the clock has made due by `now`, in the order of the due times: at each of the inbox's due times in turn, the
+   * copy's steps due before it, then the inbox's (at one moment the inbox's go first: its presses end before the copy's
+   * silence takes what the machine held). So a file that a record's lapse and a press's end both stop naming is unnamed
+   * from the later of the two. The copy's own steps keep their order within one call. Every entry runs it first.
+   */
   protected applyDue(now: number): void {
+    for (let at = -Infinity; ; ) {
+      const next = this.inbox.nextDue();
+      // A step leaves nothing due at its own time; `next <= at` would be one that did, and is not stepped again.
+      if (next === null || next > now || next <= at) break;
+      at = next;
+      this.copy.due(at - 1);
+      this.inbox.due(at);
+    }
     this.inbox.due(now);
     this.copy.due(now);
   }

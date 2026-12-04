@@ -17,3 +17,8 @@ export const PRESS_ENDED_MS = 7 * DAY_MS;
 /** A press a receipt answered keeps its row until this long after it was signed, so a line's verdict that comes days
  * after the receipt still finds it: the latest an open press can end, and a week more. */
 export const PRESS_RECEIPT_MS = 37 * DAY_MS;
+/** A press's key, once its row went, is refused to another press until this long after the press was signed. Every part
+ * the hub would take for it is made by the end of a receipt's row (`PRESS_RECEIPT_MS`), and a machine sends its parts in
+ * every answers call it makes, so one that still holds a part a further `SILENCE_MS` on has been silent past its bound:
+ * the hub takes it for a machine that holds nothing. Past this, a part for the key cannot close another's press. */
+export const PRESS_KEY_SPENT_MS = PRESS_RECEIPT_MS + SILENCE_MS;

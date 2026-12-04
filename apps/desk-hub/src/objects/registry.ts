@@ -1644,9 +1644,9 @@ export class Registry extends DurableObject<Env> {
     return this.storeGate.storeSignOut(identity, way);
   }
 
-  /** Who a member's store request is, and whether they own `ref` (`StoreGate.storeCaller`). */
-  storeCaller(identity: AccessIdentity, way: StoreWay, ref: string | null): Promise<Result<StoreCaller>> {
-    return this.storeGate.storeCaller(identity, way, ref);
+  /** Who a member's store request is, and whether they own `ref` (`StoreGate.storeCaller`); `writes` for an upload. */
+  storeCaller(identity: AccessIdentity, way: StoreWay, ref: string | null, writes = false): Promise<Result<StoreCaller>> {
+    return this.storeGate.storeCaller(identity, way, ref, writes);
   }
 
   /** The machines a member may name to the store (`StoreGate.storeMachines`). */

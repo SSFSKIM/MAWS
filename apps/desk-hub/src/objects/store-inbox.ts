@@ -10,6 +10,8 @@
 // press keeps its key, member, device, kind, record, fingerprint, its lines' keys, its times and its answer; its lines,
 // bound, signature and certificate are erased in the step that answers it. Its row goes seven days after it ended, or,
 // when a receipt answered it, thirty-seven days after it was signed, so a line's verdict that comes days later finds it.
+// A row that goes leaves its key spent (`spent_keys`, the key alone) until `PRESS_KEY_SPENT_MS` from the press's signing:
+// no other press is taken under it while a late part for the old one could still come.
 //
 // A file a press brings is one its member uploaded for the machine and the hub holds. The `files` rows are the copy's
 // (one a hash, whoever's bytes they are); this module names them too: an upload names its file at the moment it is made,
@@ -41,7 +43,7 @@ import {
   type StorePressView,
 } from 'org-protocol';
 import type { Answer, StoreCaller } from './store-copy';
-import { DAY_MS, PRESS_ENDED_MS, PRESS_OPEN_MS, PRESS_RECEIPT_MS, SILENCE_MS } from './store-times';
+import { DAY_MS, PRESS_ENDED_MS, PRESS_KEY_SPENT_MS, PRESS_OPEN_MS, PRESS_RECEIPT_MS, SILENCE_MS } from './store-times';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS presses (
@@ -54,6 +56,7 @@ CREATE TABLE IF NOT EXISTS press_verdicts (key TEXT NOT NULL, line TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS press_files (sha256 TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (sha256, key));
 CREATE INDEX IF NOT EXISTS press_files_key ON press_files (key);
 CREATE TABLE IF NOT EXISTS uploads (member TEXT NOT NULL, sha256 TEXT NOT NULL, at INTEGER NOT NULL, held INTEGER NOT NULL, PRIMARY KEY (member, sha256));
+CREATE TABLE IF NOT EXISTS spent_keys (key TEXT PRIMARY KEY, until INTEGER NOT NULL);
 `;
 
 /** The most open presses one member holds on a machine, the most rows kept a member a machine (the oldest ended going
@@ -84,6 +87,8 @@ type PressRow = {
 };
 const COLUMNS = 'key, member, device, kind, record, fingerprint, signed, recorded, state, lines, answered, answer, goes';
 const OPEN = "state != 'answered'";
+/** That the upload `u` names (an uploads row) is one no open press of its member brings. */
+const unbrought = (u: string) => `NOT EXISTS (SELECT 1 FROM press_files f JOIN presses p ON p.key = f.key WHERE f.sha256 = ${u}.sha256 AND p.member = ${u}.member AND p.${OPEN})`;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const utf8Length = (text: string) => new TextEncoder().encode(text).length;
@@ -145,8 +150,9 @@ export class StoreInbox {
    * Applies what the clock has made due by `now`, in the order of the due times: a press open thirty days from its
    * signing is ended `expired` at that moment, then, where the machine has been silent past its bound, every press still
    * open is ended `machine-gone` and every upload is forgotten (the copy's own step deletes the files: a silent machine
-   * holds nothing); a row past its time goes, and an upload past its day that no open press of its member brings.
-   * Runs before the copy's step, at every entry of the object, so a late alarm hands nothing that has expired.
+   * holds nothing); a row past its time goes, and an upload past its day that no open press of its member brings, and
+   * a spent key past its time. The Store runs it at each of these due times in turn, the copy's steps due before each
+   * applied first (Store.applyDue), at every entry of the object, so a late alarm hands nothing that has expired.
    */
   due(now: number): void {
     const silence = this.silenceAt(now);
@@ -157,19 +163,26 @@ export class StoreInbox {
     if (silence !== null) {
       const open = this.sql.exec<PressRow>(`SELECT ${COLUMNS} FROM presses WHERE ${OPEN} ORDER BY recorded, key`).toArray();
       for (const row of open) this.end(row, 'machine-gone', Math.max(silence, row.recorded));
-      if (open.length > 0 && this.storage.kv.get('silent') === undefined) this.storage.kv.put('silent', silence);
+      if (open.length > 0) this.silent(silence);
       this.sql.exec('DELETE FROM uploads');
     }
-    for (const row of this.sql.exec<{ key: string; member: string }>('SELECT key, member FROM presses WHERE goes <= ?', now).toArray()) {
-      this.sql.exec('DELETE FROM press_verdicts WHERE key = ?', row.key);
-      this.sql.exec('DELETE FROM presses WHERE key = ?', row.key);
-      this.changed(row.member, row.key);
-    }
-    this.sql.exec(
-      `DELETE FROM uploads WHERE at <= ? AND NOT EXISTS (
-         SELECT 1 FROM press_files f JOIN presses p ON p.key = f.key WHERE f.sha256 = uploads.sha256 AND p.member = uploads.member AND p.${OPEN})`,
-      now - DAY_MS,
-    );
+    for (const { key } of this.sql.exec<{ key: string }>('SELECT key FROM presses WHERE goes <= ?', now).toArray()) this.remove(key);
+    this.sql.exec(`DELETE FROM uploads WHERE at <= ? AND ${unbrought('uploads')}`, now - DAY_MS);
+    this.sql.exec('DELETE FROM spent_keys WHERE until <= ?', now);
+  }
+
+  /** The index says the machine is silent, from `at`, where it does not already. */
+  private silent(at: number): void {
+    if (this.storage.kv.get('silent') === undefined) this.storage.kv.put('silent', at);
+  }
+
+  /** A press's row goes, its member told, and its key stays spent (`PRESS_KEY_SPENT_MS`). */
+  private remove(key: string): void {
+    const row = this.sql.exec<{ member: string; signed: number }>('SELECT member, signed FROM presses WHERE key = ?', key).one();
+    this.sql.exec('DELETE FROM press_verdicts WHERE key = ?', key);
+    this.sql.exec('DELETE FROM presses WHERE key = ?', key);
+    this.sql.exec('INSERT INTO spent_keys (key, until) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET until = MAX(until, excluded.until)', key, row.signed + PRESS_KEY_SPENT_MS);
+    this.changed(row.member, key);
   }
 
   /** The soonest time something of the inbox falls due: an open press's thirty days, the machine's silence while a press
@@ -201,33 +214,36 @@ export class StoreInbox {
     );
   }
 
-  /** A press no longer names its files: each is named for the last time at `at`. */
-  private release(key: string, at: number): void {
+  /** A press of `member`'s no longer names its files: each is named for the last time at `at`. An upload it brought is
+   * one no open press brings again, so the member's oldest such past `UPLOADS_MAX` are forgotten; a file's `unnamed`
+   * stays as it is, so its day is not shortened. */
+  private release(member: MemberId, key: string, at: number): void {
     const shas = this.sql.exec<{ sha256: string }>('SELECT sha256 FROM press_files WHERE key = ?', key).toArray().map((r) => r.sha256);
+    if (shas.length === 0) return;
     this.sql.exec('DELETE FROM press_files WHERE key = ?', key);
     for (const sha of shas) this.named(sha, at);
+    this.sql.exec(
+      `DELETE FROM uploads WHERE member = ? AND sha256 IN (SELECT u.sha256 FROM uploads u WHERE u.member = ? AND ${unbrought('u')} ORDER BY u.at DESC, u.sha256 DESC LIMIT -1 OFFSET ?)`,
+      member, member, UPLOADS_MAX,
+    );
   }
 
   /**
    * A member's upload's leave, judged before the bucket is touched: `bad-shape` without a `Content-Length`, `too-large`
-   * over `STORE_FILE_MAX_BYTES`, `too-many` where the member holds `UPLOADS_MAX` other uploads for the machine that no
-   * open press of theirs brings, `not-wanted` while the file is being deleted. The file's row is written as arriving
-   * where there is none (a held one stays held), the upload is written down and names the file from now, and the answer
-   * is the row's admission, which the copy's `held` takes the bytes for. The upload is not one a press may bring until
-   * its own bytes are confirmed (`uploaded`): a hash alone opens nothing.
+   * over `STORE_FILE_MAX_BYTES`, `not-wanted` on a machine silent past its bound (it holds nothing) and while the file is
+   * being deleted, `too-many` where the member holds `UPLOADS_MAX` other uploads for the machine that no open press of
+   * theirs brings. The file's row is written as arriving where there is none (a held one stays held), the upload is
+   * written down and names the file from now, and the answer is the row's admission, which the copy's `held` takes the
+   * bytes for. The upload is not one a press may bring until its own bytes are confirmed (`uploaded`): a hash alone
+   * opens nothing.
    */
   admitUpload(member: MemberId, sha: Hex64, length: number | null, now: number): Answer<{ admission: string }> {
     if (length === null) return refused('bad-shape', 'Content-Length is required');
     if (length > STORE_FILE_MAX_BYTES) return refused('too-large', `a file is at most ${STORE_FILE_MAX_BYTES} bytes`);
+    if (this.silenceAt(now) !== null) return refused('not-wanted', 'the machine has been silent past its bound: the store holds nothing for it');
     const state = this.sql.exec<{ state: string }>('SELECT state FROM files WHERE sha256 = ?', sha).toArray()[0]?.state;
     if (state === 'leaving') return refused('not-wanted', 'the file is being removed: send it again');
-    const pending = this.sql
-      .exec<{ n: number }>(
-        `SELECT COUNT(*) AS n FROM uploads u WHERE u.member = ? AND u.sha256 != ? AND NOT EXISTS (
-           SELECT 1 FROM press_files f JOIN presses p ON p.key = f.key WHERE f.sha256 = u.sha256 AND p.member = u.member AND p.${OPEN})`,
-        member, sha,
-      )
-      .one().n;
+    const pending = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM uploads u WHERE u.member = ? AND u.sha256 != ? AND ${unbrought('u')}`, member, sha).one().n;
     if (pending >= UPLOADS_MAX) return refused('too-many', `a member holds at most ${UPLOADS_MAX} uploads for a machine that no open press brings`);
     this.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO files (sha256, state, size, unnamed, admission) VALUES (?, 'arriving', NULL, NULL, ?) ON CONFLICT (sha256) DO NOTHING", sha, crypto.randomUUID());
@@ -261,10 +277,11 @@ export class StoreInbox {
   /**
    * A press, as the Registry proved it (`verdict`) for `caller`. In this order: a key this member holds under the same
    * fingerprint is answered with its view whatever the verdict, since a press whose first answer was lost is sent again
-   * after it would no longer pass as arriving; a refused verdict is `press-refused`; another press under a held key is
-   * `key-used`; a file its member did not upload, or the hub does not hold, is `unknown-bytes`; a member's 257th open
-   * press is `too-many`. Then it is recorded `waiting` at `now`, naming its files, and the member's oldest ended rows past
-   * `ROWS_MAX` go. On a machine silent past its bound it is recorded and ended `machine-gone` at once.
+   * after it would no longer pass as arriving; a refused verdict is `press-refused`; another press under a held or spent
+   * key is `key-used`; a file its member did not upload, or the hub does not hold, is `unknown-bytes`; a member's 257th
+   * open press is `too-many`. Then it is recorded `waiting` at `now`, naming its files, and the member's oldest ended
+   * rows past `ROWS_MAX` go. On a machine silent past its bound, which holds no upload, it is recorded and ended
+   * `machine-gone` at once, and the index says the machine is silent.
    */
   take(caller: StoreCaller, press: Press, verdict: PressChecked, now: number): Answer<{ view: StorePressView; made: boolean }> {
     const fingerprint = pressFingerprint(press);
@@ -273,20 +290,20 @@ export class StoreInbox {
     if (!verdict.ok) {
       return { ok: false, error: 'press-refused', message: `the press is not taken: ${verdict.refusal}`, refusal: verdict.refusal, ...(verdict.detail ? { detail: verdict.detail } : {}) };
     }
-    if (held) return refused('key-used', 'another press holds this key on this machine');
-    const silent = this.silenceAt(now) !== null;
-    if (!silent) {
-      if (press.bytes.some((sha) => !this.brings(caller.member, sha))) return refused('unknown-bytes', 'the press names a file its member did not upload for this machine, or that the hub does not hold');
-      const open = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM presses WHERE member = ? AND ${OPEN}`, caller.member).one().n;
-      if (open >= OPEN_MAX) return refused('too-many', `a member holds at most ${OPEN_MAX} open presses on a machine`);
-    }
+    const spent = this.sql.exec('SELECT 1 FROM spent_keys WHERE key = ? AND until > ?', press.key, now).toArray().length > 0;
+    if (held || spent) return refused('key-used', 'another press holds this key on this machine, or held it');
+    if (press.bytes.some((sha) => !this.brings(caller.member, sha))) return refused('unknown-bytes', 'the press names a file its member did not upload for this machine, or that the hub does not hold');
+    const open = this.sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM presses WHERE member = ? AND ${OPEN}`, caller.member).one().n;
+    if (open >= OPEN_MAX) return refused('too-many', `a member holds at most ${OPEN_MAX} open presses on a machine`);
+    const silence = this.silenceAt(now);
     this.storage.transactionSync(() => {
       this.sql.exec(
         `INSERT INTO presses (key, member, device, kind, record, fingerprint, signed, recorded, state, press, lines) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`,
         press.key, press.member, press.device, press.kind, press.record, fingerprint, Date.parse(press.signed), now, JSON.stringify(press), JSON.stringify(press.lines.map((l) => l.key)),
       );
-      if (silent) {
+      if (silence !== null) {
         this.end(this.row(press.key)!, 'machine-gone', now);
+        this.silent(silence);
       } else {
         for (const sha of press.bytes) {
           this.sql.exec('INSERT INTO press_files (sha256, key) VALUES (?, ?)', sha, press.key);
@@ -295,10 +312,7 @@ export class StoreInbox {
       }
       const over = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM presses WHERE member = ?', caller.member).one().n - ROWS_MAX;
       if (over > 0) {
-        for (const { key } of this.sql.exec<{ key: string }>("SELECT key FROM presses WHERE member = ? AND state = 'answered' ORDER BY answered, key LIMIT ?", caller.member, over).toArray()) {
-          this.sql.exec('DELETE FROM press_verdicts WHERE key = ?', key);
-          this.sql.exec('DELETE FROM presses WHERE key = ?', key);
-        }
+        for (const { key } of this.sql.exec<{ key: string }>("SELECT key FROM presses WHERE member = ? AND state = 'answered' ORDER BY answered, key LIMIT ?", caller.member, over).toArray()) this.remove(key);
       }
     });
     this.changed(caller.member, press.key);
@@ -329,7 +343,7 @@ export class StoreInbox {
   /** A press answered at `at`, its row kept until `goes`: its text erased, its files named no more. */
   private close(row: PressRow, answer: Stored, at: number, goes: number): void {
     this.sql.exec("UPDATE presses SET state = 'answered', press = NULL, answered = ?, answer = ?, goes = ? WHERE key = ?", at, canonicalize(answer), goes, row.key);
-    this.release(row.key, at);
+    this.release(row.member, row.key, at);
     this.changed(row.member, row.key);
   }
 
@@ -433,7 +447,7 @@ export class StoreInbox {
         .map((r) => [r.key, r.n]),
     );
     return this.sql
-      .exec<PressRow>(`SELECT ${COLUMNS} FROM presses WHERE member = ? ORDER BY recorded, key`, member)
+      .exec<Pick<PressRow, 'key' | 'kind' | 'record' | 'recorded' | 'state'>>('SELECT key, kind, record, recorded, state FROM presses WHERE member = ? ORDER BY recorded, key', member)
       .toArray()
       .map((row) => ({
         key: row.key,

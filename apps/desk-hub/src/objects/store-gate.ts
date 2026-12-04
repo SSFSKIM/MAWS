@@ -23,7 +23,9 @@
 //
 // M3's part: a press's intake (`storeAdmitPress`), judged in the same call as its way in: the press names the caller's
 // member and device, and `checkPress` holds it to the present (`arriving`). The verdict is handed to the Store, which
-// answers a press it already holds whatever the verdict, and refuses a new one the verdict refused.
+// answers a press it already holds whatever the verdict, and refuses a new one the verdict refused. A machine a member's
+// write was admitted for (an upload, a press) is written down too (`store_written`), for the pass alone and not for the
+// machines list: its Store may hold files and presses though the machine never made a store call, and is purged so.
 import {
   base64urlEncode,
   certificateViews,
@@ -61,6 +63,7 @@ export { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, type FeedAudience } from './stor
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS store_machines (ref TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS store_written (ref TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS store_owed (ref TEXT PRIMARY KEY, since INTEGER NOT NULL, due INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS store_challenges (hash TEXT PRIMARY KEY, member TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS store_sessions (
@@ -351,9 +354,18 @@ export class StoreGate {
     return answered;
   }
 
-  /** Who a member's store request is, and whether they own `ref` (`ask`). */
-  storeCaller(identity: AccessIdentity, way: StoreWay, ref: string | null): Promise<Result<StoreCaller>> {
-    return this.ask(identity, way, ref, nothing, (caller) => ({ ok: true, value: caller }));
+  /** Who a member's store request is, and whether they own `ref` (`ask`). A request that `writes` to the machine's Store
+   * (an upload) has the machine written down for the pass (`wrote`), in the step that admits it. */
+  storeCaller(identity: AccessIdentity, way: StoreWay, ref: string | null, writes = false): Promise<Result<StoreCaller>> {
+    return this.ask(identity, way, ref, nothing, (caller) => {
+      if (writes && ref !== null) this.wrote(ref);
+      return { ok: true, value: caller };
+    });
+  }
+
+  /** A member's write to `ref`'s Store is admitted: the pass judges the machine from now, though it made no store call. */
+  private wrote(ref: string): void {
+    if (this.sql.exec('INSERT OR IGNORE INTO store_written (ref) VALUES (?)', ref).rowsWritten > 0) this.served();
   }
 
   /** The clock an arriving press is held to the present by (the suites' Registry moves it). */
@@ -376,6 +388,7 @@ export class StoreGate {
       (caller, verdict) => {
         if (!isPress(press)) return fail(400, 'bad-shape', 'the body is a StorePressCall');
         if (press.member !== caller.member || press.device !== caller.device) return fail(403, 'not-yours', 'the press names another member or device than the one asking');
+        this.wrote(ref);
         return { ok: true, value: { caller, press, verdict } };
       },
     );
@@ -484,7 +497,7 @@ export class StoreGate {
   }
 
   private async passOnce(org: string): Promise<void> {
-    const refs = this.sql.exec<{ ref: string }>('SELECT ref FROM store_machines').toArray().map((r) => r.ref);
+    const refs = this.sql.exec<{ ref: string }>('SELECT ref FROM store_machines UNION SELECT ref FROM store_written').toArray().map((r) => r.ref);
     if (refs.length === 0) return;
     const judged = new Map<string, boolean | null>();
     for (const ref of refs) judged.set(ref, await this.gone(ref));
@@ -512,6 +525,7 @@ export class StoreGate {
       this.storage.transactionSync(() => {
         this.sql.exec('DELETE FROM store_owed WHERE ref = ?', ref);
         this.sql.exec('DELETE FROM store_machines WHERE ref = ?', ref);
+        this.sql.exec('DELETE FROM store_written WHERE ref = ?', ref);
       });
       console.log(JSON.stringify({ desk: 'registry', event: 'store-purge', ref }));
     }
@@ -523,7 +537,7 @@ export class StoreGate {
    */
   nextDue(now: number): number | null {
     const owed = this.sql.exec<{ due: number | null }>('SELECT MIN(due) AS due FROM store_owed').one().due;
-    const serving = this.sql.exec('SELECT 1 FROM store_machines LIMIT 1').toArray().length > 0;
+    const serving = this.sql.exec('SELECT 1 FROM store_machines UNION ALL SELECT 1 FROM store_written LIMIT 1').toArray().length > 0;
     const recheck = serving ? now + DAY_MS : null;
     return owed === null ? recheck : recheck === null ? owed : Math.min(owed, recheck);
   }

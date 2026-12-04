@@ -359,7 +359,8 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
     const taken = await store.takePress(admitted.value.caller, admitted.value.press, admitted.value.verdict);
     return taken.ok ? json(taken.value.made ? 201 : 200, taken.value.view) : memberAnswer(taken);
   }
-  const caller = await registry.storeCaller(identity, asked, ref);
+  // An upload is a write the Registry's pass must know of: the machine may never have made a store call of its own.
+  const caller = await registry.storeCaller(identity, asked, ref, at.what === 'uploads');
   if (!caller.ok) return result(caller);
   const { member } = caller.value;
   switch (at.what) {
