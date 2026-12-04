@@ -29,7 +29,7 @@ To see it working: in a session open in MAWS, ask it to run `sminos spawn helper
 - [x] (2026-12-04) The buildability review of the execution section: the first review read it as its second focus, and the second and third checked each acceptance item against a milestone that proves it (Decision Log 46).
 - [x] (2026-12-04) The owner approved the design and its execution section for building (Decision Log 47).
 - [ ] S1: sminos publishes the edge where it is missing, safely and in order, and takes a guarded send (doperpowers).
-- [ ] M0: the facts not yet observed.
+- [x] (2026-12-04 19:39Z) M0: the facts not yet observed. Questions 1 to 8 answered under M0 ("Answers so far"); question 3, and question 1's tab, are left for M5 to observe in the owner's app. The fixtures were recorded by M1's executor.
 - [ ] M1: the read: the machine's listing in the daemon, and the reader's projection in main.
 - [ ] M2: the Peers tool: the list, its disclosure and its states.
 - [ ] M3: the drill-in, the peer input and Open in tab.
