@@ -60,6 +60,7 @@ export interface FindController {
   stopEarlier(): void;
   matchesOf(row: RowId): readonly FindMatch[]; // the same array until it changes
   queueChanged(): void; // the mount's queue changed which stored rows it draws (`FindDeps.queueOnly`): count again
+  revealCurrent(): void; // the pane is shown again: bring the open bar's current match into view, as a jump after a count does
 }
 
 /** A paged transcript's pager, as find reads it: lane A's plane transcript tells its listeners of each change; a MAWS
@@ -851,6 +852,10 @@ export function createFindController(deps: FindDeps): FindController {
     queueChanged() {
       queued += 1; // a pass while the bar is closed would not see it: the next count is never the cached one
       askRecount();
+    },
+    revealCurrent() {
+      const match = counted?.matches[current];
+      if (opened && match !== undefined) void goTo(match, 'later');
     },
   };
 }

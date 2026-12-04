@@ -8,6 +8,7 @@
 // closes the old controller; the next key press makes one for the new key.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { useTranscriptStore } from '../../stores/transcript';
+import { useShown } from '../../app/shown'; // the review of the merge with performance under load (2026-12-04)
 import type { Row, RowId } from '../model/rows';
 import { rowElementId, type Disclosures, type FindMarks } from './context';
 import type { FindPages } from './find/controller';
@@ -115,6 +116,15 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
   useLayoutEffect(() => {
     current.current?.mount.controller.queueChanged();
   }, [queueOnly]);
+
+  // The pane shown again after a page covered it (or the window came back): the list read no jump while it was not shown
+  // (perf-under-load M7's `useWhileShown`), so the open bar's current match is brought into view once more
+  const shown = useShown();
+  const wasShown = useRef(shown);
+  useEffect(() => {
+    if (shown && !wasShown.current) current.current?.mount.controller.revealCurrent();
+    wasShown.current = shown;
+  }, [shown]);
 
   // Esc in the pane while the bar is open (decision 32): first it stops a search of earlier messages, then it closes the
   // bar. A key something in the pane took first (an inline editor's own Esc) is not the bar's.
