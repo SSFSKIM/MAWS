@@ -12,7 +12,8 @@
 // the parent's. Without a trustworthy base (no origin/master, a shallow checkout, no merge base) the check fails: it never
 // passes on a diff it could not compute.
 //
-// A `<name>` that is a placeholder is not an occurrence (PLACEHOLDERS, from what the tree's tests invent). The message
+// A `<name>` that is a placeholder is not an occurrence (PLACEHOLDERS: what the tree's tests invent, and the probe VMs'
+// throwaway accounts), in the slash form or in the dash-encoded form of a Claude Code project folder (`-Users-<name>-...`). The message
 // names files and lines and never prints the path: the log is public too. Run from the checkout's root.
 import process from 'node:process';
 import { execFileSync } from 'node:child_process';
@@ -23,6 +24,7 @@ export const PLACEHOLDERS = new Set([
   'me', 'you', 'user', 'username', 'name', 'yourname', 'example', 'alice', 'bob', 'runner', 'dev', 'owner', 'tester',
   'someone', 'somebody', 'nobody', 'shared', // /Users/Shared is macOS's own shared folder
   'a', 'b', 'c', 'u', 'x', 'o',
+  'o16probe', 'o3probe', 'probe', 'vm', 'maws-probe', // the throwaway accounts of the probe VMs
 ]);
 
 // `/Users/<name>` or `/home/<name>` as the start of an absolute path: the slash does not end a word, a `~`, `$HOME` or
@@ -34,11 +36,20 @@ const WORD = String.raw`[\p{L}\p{N}_.~}\]-]`;
 const LOCAL_URI = String.raw`(?:file|vscode|vscode-insiders|cursor):\/\/[^\/\s]*`;
 const HOME_PATH = new RegExp(String.raw`(?:(?<!${WORD})(?<!${WORD}\/)|(?<=${LOCAL_URI}))\/(?:Users|home)\/([\p{L}\p{N}_][\p{L}\p{N}_-]*(?:\.[\p{L}\p{N}_-]+)*)`, 'gu');
 
+// The dash-encoded form, which Claude Code gives a project's folder (`-Users-<name>-Developer-x`: each `/` and `.` of the path
+// becomes a dash) and recordings carry. The name cannot be told from the folders after it where it holds a dash, so the rest
+// of the word is a placeholder when it is one, or starts with one and a dash (`-home-maws-probe-x`); otherwise it counts.
+const DASH_PATH = /(?<![\p{L}\p{N}_.~}\]-])-(?:Users|home)-([\p{L}\p{N}_][\p{L}\p{N}_-]*)/gu;
+const dashPlaceholder = (rest) => [...PLACEHOLDERS].some((name) => rest === name || rest.startsWith(`${name}-`));
+
 // A name for a file in a message: the repository path, less any `Users/<name>` or `home/<name>` its own directories carry.
 const labelOf = (path) => path.replace(/(?<![\p{L}\p{N}_])(Users|home)\/([\p{L}\p{N}_][\p{L}\p{N}_.-]*)/gu, (all, root, name) => (PLACEHOLDERS.has(name.toLowerCase()) ? all : `${root}/<redacted>`));
 
-// Every occurrence in the text whose name is not a placeholder.
-export const homePaths = (text) => [...text.matchAll(HOME_PATH)].filter((match) => !PLACEHOLDERS.has(match[1].toLowerCase())).map((match) => ({ index: match.index, name: match[1] }));
+// Every occurrence in the text, in either form, whose name is not a placeholder.
+export const homePaths = (text) => [
+  ...[...text.matchAll(HOME_PATH)].filter((match) => !PLACEHOLDERS.has(match[1].toLowerCase())),
+  ...[...text.matchAll(DASH_PATH)].filter((match) => !dashPlaceholder(match[1].toLowerCase())),
+].map((match) => ({ index: match.index, name: match[1] }));
 
 // The 1-based line numbers of the text's occurrences, one entry per occurrence.
 function occurrenceLines(text) {

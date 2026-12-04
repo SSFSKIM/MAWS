@@ -55,6 +55,19 @@ test('local-file URIs count, and relative paths, bracketed hosts and web URLs do
   for (const text of [`src//home/${NAME}/x`, `https://[::1]/home/${NAME}/x`, `https://example.com/home/${NAME}/x`, `a/b/Users/${NAME}/x`]) assert.equal(homePaths(text).length, 0, text);
 });
 
+test('the dash-encoded project-folder form counts, with the same placeholder rule', () => {
+  assert.equal(homePaths(`~/.claude/projects/-Users-${NAME}-Developer-x/a.jsonl`).length, 1);
+  assert.equal(homePaths(`-home-${NAME}-work`).length, 1);
+  assert.equal(homePaths(`-Users-${NAME}`).length, 1);
+  for (const name of ['me', 'runner', 'Example', 'maws-probe', 'o16probe']) assert.equal(homePaths(`projects/-Users-${name}-Developer-x`).length, 0, name);
+  assert.equal(homePaths(`-home-maws-probe-x and -home-${NAME}-x`).length, 1);
+  for (const text of [`pre-Users-${NAME}-x`, `a--Users-${NAME}`]) assert.equal(homePaths(text).length, 0, text);
+});
+
+test('a probe-VM account is a placeholder', () => {
+  for (const name of ['o16probe', 'o3probe', 'probe', 'vm', 'maws-probe']) assert.equal(homePaths(`/home/${name}/x`).length, 0, name);
+});
+
 test('an edited line that keeps its path passes, and so does one moved within or across files', (t) => {
   const r = repository(t, { 'docs/old.md': `intro\nrun ${REAL} now\noutro\n`, 'docs/other.md': 'x\n' });
   r.commit({ 'docs/old.md': `intro rewritten\nrun ${REAL} later, and more words\noutro\n` });
