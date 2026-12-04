@@ -234,11 +234,12 @@ describe('the credential and the browsers’ file (T9, T10)', () => {
     const pairing = make();
     const { id } = paired(pairing);
     const before = readFileSync(file, 'utf8');
+    const lastSeen = pairing.list().browsers[0]!.lastSeenAt;
     clock += 2 * 60 * MINUTE; // past the grain, where seen() would write the time
     expect(pairing.valid(id)).toBe(true);
     expect(readFileSync(file, 'utf8')).toBe(before);
-    expect(pairing.list().browsers[0]!.lastSeenAt).toBe(new Date(clock - 2 * 60 * MINUTE).toISOString());
-    clock += 90 * DAY - 2 * 60 * MINUTE; // 90 days after the pairing, with only valid() in between
+    expect(pairing.list().browsers[0]!.lastSeenAt).toBe(lastSeen);
+    clock = Date.parse(lastSeen) + 90 * DAY; // 90 days after the pairing's last use, with only valid() in between
     expect(pairing.valid(id)).toBe(false);
     expect(pairing.valid('0badc0de')).toBe(false);
   });
