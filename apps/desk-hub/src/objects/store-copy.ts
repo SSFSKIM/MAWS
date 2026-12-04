@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS streams (
 CREATE TABLE IF NOT EXISTS records (
   kind TEXT NOT NULL, id TEXT NOT NULL, slot INTEGER NOT NULL, erased INTEGER NOT NULL, digest TEXT NOT NULL,
   whose TEXT NOT NULL, project TEXT, writer TEXT, seq INTEGER, lapses INTEGER, envelope TEXT, body TEXT,
-  PRIMARY KEY (kind, id, slot));
+  replaced INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, id, slot));
 CREATE INDEX IF NOT EXISTS records_lapses ON records (lapses) WHERE erased = 0;
 CREATE INDEX IF NOT EXISTS records_seq ON records (kind, project, writer, seq);
 CREATE TABLE IF NOT EXISTS names (
@@ -245,23 +245,32 @@ export class StoreCopy {
     }
     const byStream = new Map<string, Row[]>();
     for (const row of held) if (row.seq !== null) byStream.set(streamKey(row), [...(byStream.get(streamKey(row)) ?? []), row]);
+    const replaced = new Set(
+      this.sql.exec<{ id: string }>('SELECT id FROM records WHERE kind = ? AND slot = ? AND replaced = 1', list.kind, HELD).toArray().map((r) => r.id),
+    );
     const want: StoreStreamWant[] = [];
     for (const s of list.streams) {
-      const w = this.streamWant(list.kind, s, byStream.get(streamKey(s)) ?? [], now);
+      const w = this.streamWant(list.kind, s, byStream.get(streamKey(s)) ?? [], replaced, now);
       if (w) want.push(w);
     }
     return { ...head, form: 'streams', want };
   }
 
-  private streamWant(kind: string, s: StoreStream, copies: Row[], now: number | null): StoreStreamWant | null {
+  private streamWant(kind: string, s: StoreStream, copies: Row[], replaced: ReadonlySet<string>, now: number | null): StoreStreamWant | null {
     const all = { project: s.project, writer: s.writer, after: null, held: 0 };
     const drop = () => {
       if (now !== null) for (const c of copies) this.removeCopy(kind, c.id, c.slot, now);
       return all;
     };
     if (copies.some((c) => c.whose !== s.whose)) return drop();
-    const seqs = copies.map((c) => c.seq!);
-    if (streamDigest(seqs) === s.digest) return null;
+    // A number whose held record the machine replaced is not held: it is asked for until the replacement is shown.
+    const kept = copies.filter((c) => !replaced.has(c.id));
+    const seqs = kept.map((c) => c.seq!);
+    if (streamDigest(seqs) === s.digest) {
+      // The machine holds exactly the numbers kept: a replaced number is none of them, and goes.
+      if (now !== null) for (const c of copies) if (replaced.has(c.id)) this.removeCopy(kind, c.id, c.slot, now);
+      return null;
+    }
     if (seqs.length >= s.count) return drop();
     if (seqs.length === 0) return all;
     return { project: s.project, writer: s.writer, after: Math.max(...seqs), held: seqs.length };
@@ -310,12 +319,21 @@ export class StoreCopy {
       // A stream's number holds one record. The same record again changes nothing; another at a number held replaces it
       // as an updated record does (the machine is the copy's one writer), shown once whole. Within a ref a message
       // should never change, so that is logged.
+      // The held record stays shown until the replacement is whole, but no longer counts as held at its number (`answer`),
+      // so a replacement dropped before it is whole is asked for again.
       const numbered = this.sql.exec<Row>(`SELECT ${ROW} FROM records WHERE kind = ? AND project = ? AND writer = ? AND seq = ? AND slot = ?`, kind, at.project, at.writer, at.seq, HELD).toArray()[0];
-      if (numbered?.digest === digest) return { id, taken: true, digest, lacks: [] };
-      if (numbered) console.log(JSON.stringify({ desk: 'store', event: 'stream-record-replaced', kind, id, seq: at.seq }));
-      for (const other of this.sql.exec<{ id: string }>('SELECT id FROM records WHERE kind = ? AND project = ? AND writer = ? AND seq = ? AND slot = ? AND id != ?', kind, at.project, at.writer, at.seq, ARRIVING, id).toArray()) {
-        this.removeCopy(kind, other.id, ARRIVING, now);
+      const others = this.sql.exec<{ id: string }>('SELECT id FROM records WHERE kind = ? AND project = ? AND writer = ? AND seq = ? AND slot = ? AND id != ?', kind, at.project, at.writer, at.seq, ARRIVING, id).toArray();
+      if (numbered?.digest === digest) {
+        for (const other of others) this.removeCopy(kind, other.id, ARRIVING, now);
+        if (numbered.id === id) this.removeCopy(kind, id, ARRIVING, now);
+        this.sql.exec('UPDATE records SET replaced = 0 WHERE kind = ? AND id = ? AND slot = ?', kind, numbered.id, HELD);
+        return { id, taken: true, digest, lacks: [] };
       }
+      if (numbered) {
+        console.log(JSON.stringify({ desk: 'store', event: 'stream-record-replaced', kind, id, seq: at.seq }));
+        this.sql.exec('UPDATE records SET replaced = 1 WHERE kind = ? AND id = ? AND slot = ?', kind, numbered.id, HELD);
+      }
+      for (const other of others) this.removeCopy(kind, other.id, ARRIVING, now);
     }
     if (held && held.digest === digest) return { id, taken: true, digest, lacks: [] };
     this.removeCopy(kind, id, ARRIVING, now);
@@ -358,11 +376,19 @@ export class StoreCopy {
   }
 
   /** A copy past its `lapses` is erased: the held copy becomes its id, digest and number (an arriving one's digest, when
-   * it is the arriving copy that lapsed), its text and files gone. */
+   * it is the arriving copy that lapsed, which in a stream also takes the place of the record held at its number), its
+   * text and files gone. */
   private erase(row: Row, at: number): void {
+    // A held record the machine replaced stays replaced as a tombstone, so its number is still asked for.
+    const replaced = row.slot === HELD && this.sql.exec('SELECT 1 FROM records WHERE kind = ? AND id = ? AND slot = ? AND replaced = 1', row.kind, row.id, HELD).toArray().length > 0;
     this.removeCopy(row.kind, row.id, HELD, at);
-    if (row.slot === ARRIVING) this.removeCopy(row.kind, row.id, ARRIVING, at);
+    if (row.slot === ARRIVING) {
+      this.removeCopy(row.kind, row.id, ARRIVING, at);
+      // A number holds one record: the lapsed replacement's tombstone takes the place of the record it replaced.
+      if (row.seq !== null) this.removeHeldAt(row.kind, { project: row.project!, writer: row.writer!, seq: row.seq }, at);
+    }
     this.insertErased(row);
+    if (replaced) this.sql.exec('UPDATE records SET replaced = 1 WHERE kind = ? AND id = ? AND slot = ?', row.kind, row.id, HELD);
   }
 
   /** The arriving copy, now whole, becomes the shown one, replacing the held copy before it: of its id, and of its number
@@ -451,6 +477,12 @@ export class StoreCopy {
   /** The bytes of `shas` are deleted from the bucket: their rows go, where they are still leaving. */
   left(shas: readonly string[]): void {
     for (const sha of shas) this.sql.exec("DELETE FROM files WHERE sha256 = ? AND state = 'leaving'", sha);
+  }
+
+  /** Writes a leaving row for bytes the object must delete that no row tracks (a refused upload's, written after its
+   * row went), so the deletion is retried until it is done. A row already there is left as it is. */
+  owe(sha: Hex64): void {
+    this.sql.exec("INSERT INTO files (sha256, state, size, unnamed, admission) VALUES (?, 'leaving', NULL, NULL, ?) ON CONFLICT (sha256) DO NOTHING", sha, crypto.randomUUID());
   }
 
   /** Marks leaving every file no copy has named for a day, and answers every file leaving. */

@@ -232,18 +232,24 @@ export class Store extends DurableObject<Env> {
   }
 
   /**
-   * Deletes the bytes of an upload this object refused to confirm. A file whose row is leaving is `settle`'s. One with
-   * no row, or any during a purge, is deleted here, in flight as `settle` sees a deletion, so an admission of the same
-   * file waits for it. One whose row is arriving or held is left: the key is that row's, written or to be written by
-   * another upload of the same bytes, and the collector deletes it once no copy names the file.
+   * Deletes the bytes of an upload this object refused to confirm. One whose row is arriving or held is left: the key is
+   * that row's, written or to be written by another upload of the same bytes, and the collector deletes it once no copy
+   * names the file. During a purge they are deleted at once, and the purge's last look takes them if that fails. Else
+   * the duty is written down first as a leaving row (`StoreCopy.owe`), so `settle` deletes them under the same per-file
+   * wait as any deletion, and a failure leaves the row for the alarm to try again.
    */
   private async discard(sha: Hex64): Promise<void> {
     const bucket = this.bucket();
     if (!bucket) return;
     const state = this.copy.fileState(sha);
-    if (state === 'leaving') return this.settle([sha]);
-    if (state !== undefined && this.purging === undefined) return;
-    await (this.deleting.get(sha) ?? this.deleteBytes(bucket, [sha], () => {}));
+    if (this.purging === undefined && (state === 'arriving' || state === 'held')) return;
+    if (this.purging === undefined) this.copy.owe(sha);
+    try {
+      if (this.purging === undefined) await this.settle([sha]);
+      else await (this.deleting.get(sha) ?? this.deleteBytes(bucket, [sha], () => {}));
+    } catch (error) {
+      note({ event: 'discard-failed', error: described(error) });
+    }
   }
 
   /** One bucket deletion of `shas`, registered in flight until it ends; `then` runs once the bucket has deleted them. */

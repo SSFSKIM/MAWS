@@ -55,7 +55,8 @@ export class StoreGate {
   /**
    * The machine a store call's credential is: its org and its bound ref, as RL1's socket resolves one (`409 no-ref`,
    * `409 not-listed`), and `409 not-listed` too for a machine that left the org. A member's credential is `404
-   * not-found`, as the Worker answers a machine's path for one; no one is `403` as before.
+   * not-found`, as the Worker answers a machine's path for one; no one is `403` as before. `503 hub-unavailable` where the
+   * org state or the certificates moved under every attempt to judge the machine.
    */
   async storeMachine(identity: AccessIdentity): Promise<Result<{ ref: string; org: string }>> {
     const principal = this.resolve(identity);
@@ -63,9 +64,10 @@ export class StoreGate {
     if (principal.kind !== 'machine') return fail(404, 'not-found');
     const ref = this.records.boundRef(principal.machine.name);
     if (ref === null) return fail(409, this.records.machineKey(principal.machine.enrollment) ? 'not-listed' : 'no-ref', 'the store serves a machine the org state lists');
-    // A judgement the state kept moving under serves the call, as before: a call is undone by the next refusal, a purge
-    // is not.
-    if ((await this.gone(ref)) === true) return fail(409, 'not-listed', 'the org state lists this machine no more');
+    // A judgement the state kept moving under is no judgement: the call is refused as for a moment, and sent again.
+    const gone = await this.gone(ref);
+    if (gone === null) return fail(503, 'hub-unavailable', 'the org state moved while this machine was judged: send it again');
+    if (gone) return fail(409, 'not-listed', 'the org state lists this machine no more');
     if (this.sql.exec('INSERT OR IGNORE INTO store_machines (ref) VALUES (?)', ref).rowsWritten > 0) this.served();
     return { ok: true, value: { ref, org: principal.org.id } };
   }
