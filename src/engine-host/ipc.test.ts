@@ -935,14 +935,13 @@ describe('the live first page while the transcript is read again (perf-under-loa
     };
     const lost = (cursor: EventId) => new RegExp(`unknown history cursor: ${cursor}`);
 
-    it('places the seam from what its first page held and the ring, never replaying the launch, and is let go once placed', { timeout: 60_000 }, async () => {
-      const { cursor, read, before } = await setUp('app-ring' as AppSessionId);
+    it('places the seam from what its first page held and the ring, never replaying the launch', { timeout: 60_000 }, async () => {
+      const { cursor, read } = await setUp('app-ring' as AppSessionId);
       const reads = vi.spyOn(SessionStream.prototype, 'snapshot');
       const page = await read(cursor);
       expect(page.events.length, 'the pages before the seam, once read').toBeGreaterThan(0);
       expect(reads).not.toHaveBeenCalled(); // the launch's stream was not read again to place it
       reads.mockRestore();
-      await expect(before(cursor)).rejects.toThrow(lost(cursor)); // its record went with its answer
     });
 
     it('is lost at a relaunch', { timeout: 30_000 }, async () => {
@@ -972,6 +971,36 @@ describe('the live first page while the transcript is read again (perf-under-loa
       await service.bind([{ sessionId: OTHER_SESSION as never, appSessionId: id }]); // a /clear's new transcript meanwhile
       const page = await asked;
       expect(page.earlier, 'no cursor into the transcript bound after the page was read').toBeUndefined();
+    });
+
+    // the confirming review's finding 1: nor rebound while the newest page itself was read (a ring that let go of the
+    // launch's start reads it from the journal, asynchronously)
+    it('is never issued for a first page whose transcript was rebound while that page was read', { timeout: 30_000 }, async () => {
+      const id = 'app-rebound-snapshot' as AppSessionId;
+      const service = await slowService(id);
+      const { first } = await launched(service, id);
+      const snapshot = SessionStream.prototype.snapshot;
+      const slowed = vi.spyOn(SessionStream.prototype, 'snapshot').mockImplementation(async function (this: SessionStream, ...args) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        return snapshot.apply(this, args);
+      });
+      const asked = first();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await service.bind([{ sessionId: OTHER_SESSION as never, appSessionId: id }]); // a /clear's new transcript meanwhile
+      const page = await asked;
+      slowed.mockRestore();
+      expect(page.earlier, 'no cursor into the transcript bound while the page was read').toBeUndefined();
+    });
+
+    // the confirming review's finding 2: a placed cursor keeps naming its page, so a jump that took none of it (a message
+    // in none of the history, a cancelled walk) leaves the window paging from the same cursor
+    it('names the same page when asked again once placed', { timeout: 60_000 }, async () => {
+      const { cursor, read, before } = await setUp('app-again' as AppSessionId);
+      const page = await read(cursor);
+      expect(page.events.length, 'the pages before the seam, once read').toBeGreaterThan(0);
+      const again = await before(cursor);
+      expect(again.events.map((event) => event.id)).toEqual(page.events.map((event) => event.id));
+      expect(again.earlier).toBe(page.earlier);
     });
 
     it('is lost at an engine stop, also one that lands while its page is being read', { timeout: 30_000 }, async () => {
