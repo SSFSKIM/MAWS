@@ -28,7 +28,7 @@ The owner presses Done on the hosted page for a task whose Mac is asleep. Nothin
 - [x] (2026-12-03) M1 — the link and the sync. Reviewed clean after three fix rounds (`fc8c6073e..ae3c8fc38`); `static,unit` green on `ae3c8fc38`. The double's stream repeat follows the design holder's ruling (the double's decision above).
 - [x] (2026-12-03) M2 — the press check. Reviewed clean after one fix round (`1dee90268..b93b511d3`); `static,unit` green on `b93b511d3`.
 - [x] (2026-12-04) M3 — the road, the answers, and the acceptance. Reviewed clean after five fix rounds (`cf51fed8f..6ea346819`); `static,unit` green on `6ea346819`; every acceptance item mapped to its suite in the executor's report.
-- [ ] The branch review (doperpowers:review-code, high).
+- [x] (2026-12-04) The branch review (doperpowers:review-code, high, `reviewer-high`). Round one: nine findings, all fixed (`9d0d9da82..386eb68e9`). Round two: five, three fixed and two logged (`ebaef1003..81301c031`). Round three: no material findings, verdict correct, at `81301c031`.
 - [ ] The Mac-only groups on the pushed head, run by the dispatching session.
 - [ ] The pull request.
 
@@ -364,4 +364,24 @@ Sentences of the composite this child's work makes false or incomplete, each wit
 
 ## Outcomes & Retrospective
 
-Pending: written at the finish, after the branch review.
+**What landed.** A Mac given a kind now carries the hosted store's machine side, which knows no kind. It lists `store` and says `store-ready` to a hub that keeps a store. From the first `store-ask` it keeps the hub's copy current, from a watch outside the spine, loading the spine only for a difference. It asks for presses only once the org's state has caught up on the present link. It proves each press in `press-check.ts` and hands it to a kind's `door`, `stage` or `known` only from `store/road.ts`, in the same synchronous step as a judgment that holds. It keeps a journal of what was answered and confirms it. With no kind given (`daemon.ts` passes none), nothing in use changes. All twelve acceptance items are seen in named suites; the executor's M3 report maps each to its test. The sheet's files are unchanged: acceptance 11's diff prints nothing. `StoreKind` is as Z6 above wrote it. `PressCheckContext` gained one optional field (`judgedMs`). `StoreEngineDeps` gained `enrollment()`.
+
+**What it cost, and why.** M1 took three fix rounds, M2 one, M3 five, and the branch review two waves. Most of M3's rounds were one problem met path by path: the window between an enrollment written and the engine told of it. That window was an `await importSigningKey` placed between `setEnrollment` and `keyChanged` in `writeEnrollment` and in provisioning. Each round fenced the path the last review had found, and the next review found another. What closed it was moving the key import ahead of the writes, so that publishing an enrollment and invalidating the link are one synchronous step. The lesson for H3 to H5, and for anything that holds a link across an enrollment: find the await that opens a window before fencing its consumers. Bind a link to the enrollment it was named under, rather than reading the current one at each call.
+
+**Decided during the build, now in the sections above.**
+- From H1 and the store design's holder: a PUT carries its envelope's `Content-Length`; `lists` means the hub holds no list at all; `syncs(kind)` exists for H4 and H5's notifier; and a stream record at a held sequence replaces the held one, shown once whole.
+- The controller's own decisions:
+  - a kind's refusal `detail` passes as a plain word only;
+  - a kind's wait is always `kind-wait`;
+  - an aged head holds a press back and never refuses it;
+  - a demotion pauses a link, and a delegation that lapses does the same.
+
+**Logged, not fixed** (six rows in `docs/tech-debt-tracker.md`, each with its reason and its closing condition):
+- verdicts lost with a lost record of answers;
+- a write failing after `setEnrollment`;
+- a PUT or an org read starting after a pause;
+- unenrolment's late verdict in memory;
+- a held-back key's mark lost to pruning;
+- a shared hole keeping the first record's size.
+
+**Not proven here.** No suite runs the engine against H1's hub. Item 8 of "For the composite's writer" proposes that H3 open with that run. The groups that run only on a Mac are run by the dispatching session on the pushed head.
