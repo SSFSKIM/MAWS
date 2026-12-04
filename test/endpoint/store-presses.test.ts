@@ -695,7 +695,8 @@ describe('the review’s findings, second round (M3)', () => {
     const w = await world();
     const { key } = await w.press();
     w.kind.admitWait = 'moved';
-    const d = w.start();
+    // the sweep's own retry far off, so the one judgment seen is the sweep's and not the retry's
+    const d = w.start({ timing: { pressRetry: { firstMs: 60_000, capMs: 60_000 } } });
     d.connect();
     await until(() => w.kind.count('admit') >= 1, 'the press judged');
     await d.idle();
@@ -722,6 +723,57 @@ describe('the review’s findings, second round (M3)', () => {
     await d.idle();
     expect(answersNaming(w, key)).toEqual([]);
     expect(d.lines.some((l) => l.includes(`gave press ${key} a receipt the hub does not take`))).toBe(true);
+  });
+});
+
+describe('the review’s findings, third round (M3): a link carries the enrollment it was named under', () => {
+  /**
+   * What `writeEnrollment` writes of an `enroll --replace` to another hub, before it awaits the new key's import and
+   * tells the engine: the records claimed (the store's files moved aside), the enrollment and the org file.
+   */
+  const written = (d: ReturnType<Awaited<ReturnType<typeof world>>['start']>) => {
+    const state = d.state.current;
+    state.claimRecords({ org: 'org-next', hub: 'https://hub-two.test', recoveryPub: 'recovery-two' }, Date.now());
+    state.setEnrollment({ ...state.enrollment!, org: 'org-next', hub: 'https://hub-two.test', credentials: { clientId: 'id-two', clientSecret: 'word-two' } });
+    state.setOrg({ ...state.org!, org: 'org-next', pinned: { roots: ['root'], recoveryPub: 'recovery-two' } });
+  };
+  const LATER = { firstMs: 300, capMs: 300 };
+
+  it('sends an answer kept of the old enrollment to no hub once another is written, and not under the new one', async () => {
+    const w = await world();
+    const { key } = await w.press();
+    w.hub.fault('answers', 'fail'); // the answer stays owed, its send tried again later
+    const d = w.start({ timing: { answerRetry: LATER } });
+    d.connect();
+    await until(() => w.hub.calls('answers').length === 1, 'the answer sent once, and failed');
+    // the new enrollment written; its key's import is still to come, and the engine is not told
+    written(d);
+    const seen = w.hub.seen.length;
+    await sleep(900); // the answers retry comes in the window, on the link's epoch, still fresh
+    expect(w.hub.seen.length).toBe(seen);
+    expect(d.lines.some((l) => l.includes('named under an enrollment no longer written'))).toBe(true);
+    // the import done: the engine told, and a link named under the new enrollment
+    d.engine.enrollmentChanged();
+    w.hub.forgetPresses();
+    d.connect();
+    await until(() => d.engine.link()?.fresh === true, 'the new link fresh');
+    await d.idle();
+    expect(answersNaming(w, key)).toHaveLength(1);
+  });
+
+  it('starts no sweep once another enrollment is written', async () => {
+    const w = await world();
+    await w.press();
+    w.kind.doorWait = true; // the press waits on its door, so the sweep is tried again later
+    const d = w.start({ timing: { pressRetry: LATER } });
+    d.connect();
+    await until(() => w.kind.count('door') === 1, 'the first sweep reached the door');
+    await d.idle();
+    written(d);
+    const seen = w.hub.seen.length;
+    await sleep(900); // the sweep's retry comes in the window
+    expect(w.hub.seen.length).toBe(seen);
+    expect(w.kind.count('door')).toBe(1);
   });
 });
 
