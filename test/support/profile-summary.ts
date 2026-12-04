@@ -32,3 +32,39 @@ export function profileSummary(profile: CpuProfile, top = 40): { ms: number; fun
   const functions = [...self].map(([name, us]) => ({ name, selfMs: Math.round(us / 1_000) })).sort((a, b) => b.selfMs - a.selfMs || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).slice(0, top);
   return { ms: Math.round((profile.endTime - profile.startTime) / 1_000), functions };
 }
+
+// perf-under-load M12's Mac diagnostic (main's CPU over the idle window): the same self time, by function and the file it
+// is in, kept only as a bundle's file name (`index-<hash>.js`) or a Node module (`node:internal/timers`): never a path, and
+// a name that is not a plain file name is `(other)`. No URL (V8's own labels, native code) is null.
+const BUNDLE_FILE = /^[\w.-]{1,80}\.(?:m?js|cjs)$/;
+const NODE_MODULE = /^node:[\w/-]{1,80}$/;
+
+function fileOf(url: string): string | null {
+  if (url === '') return null;
+  if (NODE_MODULE.test(url)) return url;
+  if (!url.startsWith('file://')) return '(other)';
+  const base = url.slice(url.lastIndexOf('/') + 1);
+  return BUNDLE_FILE.test(base) ? base : '(other)';
+}
+
+export function selfTimeTop(profile: CpuProfile, top = 25): { ms: number; functions: { name: string; file: string | null; selfMs: number; share: number }[] } {
+  const keyOf = new Map(profile.nodes.map((n) => [n.id, { name: CODE_WORD.test(n.callFrame.functionName) || V8_LABEL.test(n.callFrame.functionName) ? n.callFrame.functionName : '(anonymous)', file: fileOf(n.callFrame.url) }]));
+  const self = new Map<string, { name: string; file: string | null; us: number }>();
+  let at = profile.startTime;
+  profile.samples.forEach((id, i) => {
+    at += profile.timeDeltas[i] ?? 0;
+    const next = i + 1 < profile.samples.length ? at + (profile.timeDeltas[i + 1] ?? 0) : profile.endTime;
+    const key = keyOf.get(id) ?? { name: '(anonymous)', file: null };
+    const slot = `${key.name}\u0000${key.file ?? ''}`;
+    const entry = self.get(slot) ?? { ...key, us: 0 };
+    entry.us += Math.max(0, next - at);
+    self.set(slot, entry);
+  });
+  const totalUs = profile.endTime - profile.startTime;
+  const order = (a: { name: string; file: string | null }, b: { name: string; file: string | null }) => (a.name < b.name ? -1 : a.name > b.name ? 1 : (a.file ?? '') < (b.file ?? '') ? -1 : 1);
+  const functions = [...self.values()]
+    .map((e) => ({ name: e.name, file: e.file, selfMs: Math.round(e.us / 1_000), share: totalUs > 0 ? Math.round((e.us / totalUs) * 1_000) / 1_000 : 0 }))
+    .sort((a, b) => b.selfMs - a.selfMs || order(a, b))
+    .slice(0, top);
+  return { ms: Math.round(totalUs / 1_000), functions };
+}
