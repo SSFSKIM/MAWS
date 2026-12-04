@@ -29,9 +29,10 @@
 // by that lane's rule. Its verdict is always a fresh read (`judgeSheets`): an attempt takes its own mark, reads the
 // binding and the record of every lane B session after it, and counts only if nothing that could move them came between
 // (its reader's `Epoch`: any record changed or removed, any sheet record announced, a refresh of the reader's ranks) and
-// the ranks are current; otherwise it is spoiled, and a new attempt begins. Nothing of a sheet row is kept between
-// attempts, so a verdict is what a `channel.history` read begun at its attempt's mark would show. Non-sheet entries are
-// ranked as below.
+// the ranks are current; otherwise it is spoiled, and a new attempt begins. Its verdicts carry the epoch they were taken
+// in, and a reader uses one only while its epoch stands. Nothing of a sheet row is kept between attempts. The property
+// this holds: the live feed never shows a sheet row wider than a `channel.history` read started at the attempt's mark
+// would (and history's answer is such a read). Non-sheet entries are ranked as below.
 //
 // A lane B session is ranked at every placement a reader saw of it from its mark on (`PlacementBook`): the spine's record
 // read after the mark, and every record heard since the mark, before that read too, a removed record placing nobody.
@@ -275,13 +276,19 @@ export function viewable(entry: EntrySession, ranks: SessionRanks, book: Placeme
 }
 
 /**
+ * What one attempt at sheet rows' verdicts came to: the verdicts by verdict key, with the epoch they were taken in (good
+ * only while it stands); spoiled by a move of the epoch (`moved`: another attempt may do); or ranks no longer current
+ * (`stale`: none will, until the ranks are read again).
+ */
+export type Judged = { kind: 'verdicts'; epoch: number; verdicts: Map<string, boolean> } | { kind: 'moved' } | { kind: 'stale' };
+
+/**
  * One attempt at the verdicts of `entries`' sheet rows (any other entry is passed over), by verdict key: everything they
  * are ranked on read after the attempt's mark (each pair's binding, then the record of every lane B session the rows are
- * ranked on), and the verdicts taken only if `epoch` did not move meanwhile and `ranks` are current; null when it did or
- * they are not (spoiled). A pair whose session is no sheet session's is nobody's, asking nothing. Throws as a binding's
- * lookup or a record's read does.
+ * ranked on), and the verdicts taken only if `ranks` are current and `epoch` did not move meanwhile. A pair whose session
+ * is no sheet session's is nobody's, asking nothing. Throws as a binding's lookup or a record's read does.
  */
-export async function judgeSheets(entries: readonly EntrySession[], ranks: SessionRanks, dispatch: EndpointServices['dispatch'], epoch: Epoch): Promise<Map<string, boolean> | null> {
+export async function judgeSheets(entries: readonly EntrySession[], ranks: SessionRanks, dispatch: EndpointServices['dispatch'], epoch: Epoch): Promise<Judged> {
   const mark = epoch.now;
   const rows = new Map<string, { entry: EntrySession; sheet: string }>();
   for (const entry of entries) {
@@ -299,22 +306,23 @@ export async function judgeSheets(entries: readonly EntrySession[], ranks: Sessi
   );
   const apps = [...new Set([...rows.values()].flatMap((row) => (bindings.has(row.sheet) ? laneBOn(row.entry, bindings.get(row.sheet)!) : [])))];
   const placements = new Map(await Promise.all(apps.map(async (app): Promise<[string, Placement]> => [app, await placeRecorded(app, dispatch)])));
-  if (epoch.now !== mark || !ranks.current()) return null;
+  if (!ranks.current()) return { kind: 'stale' };
+  if (epoch.now !== mark) return { kind: 'moved' };
   const verdicts = new Map<string, boolean>();
   for (const [key, row] of rows) {
     const binding = bindings.get(row.sheet);
     verdicts.set(key, binding !== undefined && verdictOf(row.entry, row.sheet, binding, placements, ranks));
   }
-  return verdicts;
+  return { kind: 'verdicts', epoch: mark, verdicts };
 }
 
-/** `judgeSheets` again while an event spoils it, SHEET_ATTEMPTS times at most: its verdicts, or null past them. */
-export async function judgeSheetsWithin(entries: readonly EntrySession[], ranks: SessionRanks, dispatch: EndpointServices['dispatch'], epoch: Epoch): Promise<Map<string, boolean> | null> {
+/** `judgeSheets` again while a move of the epoch spoils it, SHEET_ATTEMPTS times at most (then `moved`); stale ranks end it at once. */
+export async function judgeSheetsWithin(entries: readonly EntrySession[], ranks: SessionRanks, dispatch: EndpointServices['dispatch'], epoch: Epoch): Promise<Judged> {
   for (let attempt = 0; attempt < SHEET_ATTEMPTS; attempt++) {
-    const verdicts = await judgeSheets(entries, ranks, dispatch, epoch);
-    if (verdicts !== null) return verdicts;
+    const judged = await judgeSheets(entries, ranks, dispatch, epoch);
+    if (judged.kind !== 'moved') return judged;
   }
-  return null;
+  return { kind: 'moved' };
 }
 
 // A sheet row's verdict from what one attempt read: viewable iff some identity's lane applies and the member passes every

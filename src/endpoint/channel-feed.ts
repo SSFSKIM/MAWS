@@ -100,7 +100,13 @@ export const SHEET_BACKOFF_MAX_MS = 8_000;
  * taken when its turn came.
  */
 type Change = { entry: HostEntry; after: number; ranked: boolean; deliverAfter: number | null };
-type Pending = { kind: 'snapshot'; kept: readonly HostEntry[]; skipped: readonly EntrySession[]; after: number } | { kind: 'change'; change: Change; after: number };
+/**
+ * The question sheet's C7: what a queued output carrying a sheet row needs to go at its sending: a verdict on each of its
+ * sheet rows newer than `after`, asked for at a sending found it none (`asked`), and the epoch it was cleared to go in
+ * (-1: not cleared; each message it sends spends its clearance).
+ */
+type SendCheck = { after: number; asked: boolean; cleared: number };
+type Pending = { kind: 'snapshot'; kept: readonly HostEntry[]; skipped: readonly EntrySession[]; after: number; send: SendCheck } | { kind: 'change'; change: Change; after: number; send: SendCheck };
 
 type Feed = {
   sub: Subscription;
@@ -109,7 +115,7 @@ type Feed = {
   subbed: boolean;
   book: PlacementBook;
   /** The snapshot's read, under the ranks it began with: out (`read` null) or landed and not yet queued; null once queued, or before it is begun. */
-  snapshot: { after: number; ranks: SessionRanks; read: ViewableRead | null } | null;
+  snapshot: { after: number; ranks: SessionRanks; read: ViewableRead | null; publishAfter: number | null } | null;
   /** The snapshot was queued: what the project records goes as `ev`s after it. */
   snapshotted: boolean;
   /**
@@ -145,12 +151,14 @@ type Feed = {
    * be begun; the attempts in a row an event spoiled, by key (only the last attempt's rows); and the backoff past them.
    */
   epoch: Epoch;
-  verdicts: Map<string, { verdict: boolean; from: number }>;
+  verdicts: Map<string, { verdict: boolean; from: number; epoch: number }>;
   wanted: Map<string, EntrySession>;
   judging: boolean;
   judgeSoon: boolean;
   spoiled: Map<string, number>;
   backoff: ReturnType<typeof setTimeout> | null;
+  /** The backoff ran out: the next attempt is made whatever the rows' counts. */
+  retry: boolean;
 };
 
 const SNAPSHOT = 'channel';
@@ -169,7 +177,7 @@ export class ChannelFeeds {
   open(sub: Subscription): void {
     const project = sub.message.feed === 'channel' && 'project' in sub.message ? sub.message.project : undefined;
     if (!isId(project)) return void sub.end('no-target');
-    const feed: Feed = { sub, project, seq: 0, subbed: false, book: new PlacementBook(), snapshot: null, snapshotted: false, letGo: new Set(), catchUp: null, catchUpReads: 0, trimming: false, reads: 0, stall: null, waited: false, known: new Set(), changes: [], pending: null, waiting: new Set(), ranks: null, rankReads: 0, epoch: new Epoch(), verdicts: new Map(), wanted: new Map(), judging: false, judgeSoon: false, spoiled: new Map(), backoff: null };
+    const feed: Feed = { sub, project, seq: 0, subbed: false, book: new PlacementBook(), snapshot: null, snapshotted: false, letGo: new Set(), catchUp: null, catchUpReads: 0, trimming: false, reads: 0, stall: null, waited: false, known: new Set(), changes: [], pending: null, waiting: new Set(), ranks: null, rankReads: 0, epoch: new Epoch(), verdicts: new Map(), wanted: new Map(), judging: false, judgeSoon: false, spoiled: new Map(), backoff: null, retry: false };
     this.#feeds.set(sub, feed);
     sub.onRoom = () => this.#settle(feed);
     void this.#readRanks(feed);
@@ -256,16 +264,25 @@ export class ChannelFeeds {
     feed.verdicts.clear();
   }
 
-  /** Whether the feed holds a sheet row at any stage: waiting, queued, its snapshot's or its catch-up's. */
+  /** The verdict keys of the sheet rows the feed holds at any stage: waiting, queued, its snapshot's or its catch-up's. */
+  #sheetKeys(feed: Feed): Set<string> {
+    const keys = new Set<string>();
+    const hold = (entries: readonly EntrySession[]) => {
+      for (const entry of entries) {
+        const key = verdictKey(entry);
+        if (key !== null) keys.add(key);
+      }
+    };
+    hold(feed.changes.map((change) => change.entry));
+    if (feed.pending?.kind === 'change') hold([feed.pending.change.entry]);
+    if (feed.pending?.kind === 'snapshot') hold([...feed.pending.kept, ...feed.pending.skipped]);
+    if (feed.snapshot?.read != null) hold([...feed.snapshot.read.kept, ...feed.snapshot.read.skipped]);
+    if (feed.catchUp?.read != null) hold([...feed.catchUp.read.kept, ...feed.catchUp.read.skipped, ...feed.catchUp.read.undecided]);
+    return keys;
+  }
+
   #holdsSheet(feed: Feed): boolean {
-    const any = (entries: readonly EntrySession[]) => entries.some((entry) => sheetSessionOf(entry) !== null);
-    return (
-      feed.changes.some((change) => sheetSessionOf(change.entry) !== null) ||
-      (feed.pending?.kind === 'change' && any([feed.pending.change.entry])) ||
-      (feed.pending?.kind === 'snapshot' && any([...feed.pending.kept, ...feed.pending.skipped])) ||
-      (feed.snapshot?.read != null && any([...feed.snapshot.read.kept, ...feed.snapshot.read.skipped])) ||
-      (feed.catchUp?.read != null && any([...feed.catchUp.read.kept, ...feed.catchUp.read.skipped, ...feed.catchUp.read.undecided]))
-    );
+    return this.#sheetKeys(feed).size > 0;
   }
 
   #arrive(feed: Feed, entry: HostEntry): void {
@@ -307,7 +324,7 @@ export class ChannelFeeds {
 
   /** The project's newest page the member views, read from the journal (channel-view.ts' `readViewable`), then the feed settled. */
   #readSnapshot(feed: Feed, ranks: SessionRanks): void {
-    const snapshot: NonNullable<Feed['snapshot']> = { after: feed.book.mark(), ranks, read: null };
+    const snapshot: NonNullable<Feed['snapshot']> = { after: feed.book.mark(), ranks, read: null, publishAfter: null };
     feed.snapshot = snapshot;
     feed.reads++;
     const dispatch = dispatchAs(this.#ctx.dispatch, feed.sub.channel.client);
@@ -393,8 +410,8 @@ export class ChannelFeeds {
     const rows = entries.filter((entry) => sheetSessionOf(entry) !== null);
     if (rows.length === 0) return;
     const from = feed.book.mark();
-    const verdicts = await judgeSheetsWithin(rows, feed.ranks ?? ranks, dispatch, feed.epoch);
-    if (verdicts !== null) for (const [key, verdict] of verdicts) feed.verdicts.set(key, { verdict, from });
+    const judged = await judgeSheetsWithin(rows, feed.ranks ?? ranks, dispatch, feed.epoch);
+    if (judged.kind === 'verdicts') for (const [key, verdict] of judged.verdicts) feed.verdicts.set(key, { verdict, from, epoch: judged.epoch });
   }
 
   /** A non-sheet entry's placement, read after `after` for the feed; settled again once it lands. */
@@ -417,23 +434,26 @@ export class ChannelFeeds {
     }
   }
 
-  /** Whether the member views `entry` by what was seen since `after`; null while that can't be said (no ranks, its read out). */
-  #views(feed: Feed, entry: EntrySession, after: number): boolean | null {
+  /**
+   * Whether the member views `entry` by what was seen since `after` (a sheet row: by a verdict newer than `sheetAfter`);
+   * null while that can't be said (no ranks, its read out, no such verdict).
+   */
+  #views(feed: Feed, entry: EntrySession, after: number, sheetAfter = after): boolean | null {
     if (feed.ranks === null) return null;
-    return viewableNow(entry, feed.ranks, feed.book, after, (row) => this.#verdict(feed, row, after));
+    return viewableNow(entry, feed.ranks, feed.book, after, (row) => this.#verdict(feed, row, sheetAfter));
   }
 
-  /** The question sheet's C7: a sheet row's verdict, of an attempt begun after `after` in the current epoch, under current ranks; else none. */
+  /** The question sheet's C7: a sheet row's verdict, of an attempt begun after `after` in the epoch that stands, under current ranks; else none. */
   #verdict(feed: Feed, entry: EntrySession, after: number): boolean | null {
     if (feed.ranks?.current() !== true) return null;
     const key = verdictKey(entry);
     const taken = key === null ? undefined : feed.verdicts.get(key);
-    return taken !== undefined && taken.from > after ? taken.verdict : null;
+    return taken !== undefined && taken.epoch === feed.epoch.now && taken.from > after ? taken.verdict : null;
   }
 
   /** `#views`, and what can't be said for want of a read (not of ranks) read: the feed settled again once it lands. */
-  #ranked(feed: Feed, entry: EntrySession, after: number): boolean | null {
-    const views = this.#views(feed, entry, after);
+  #ranked(feed: Feed, entry: EntrySession, after: number, sheetAfter = after): boolean | null {
+    const views = this.#views(feed, entry, after, sheetAfter);
     if (views === null && feed.ranks !== null) {
       if (sheetSessionOf(entry) === null) this.#place(feed, entry, after);
       else this.#want(feed, entry);
@@ -443,7 +463,8 @@ export class ChannelFeeds {
 
   /** The question sheet's C7: a sheet row wants a verdict; an attempt is begun for every row that wants one, once this step is done. */
   #want(feed: Feed, entry: EntrySession): void {
-    feed.wanted.set(verdictKey(entry)!, entry);
+    // what its verdict follows from, not the entry (its text stays the queue's)
+    feed.wanted.set(verdictKey(entry)!, { lane: entry.lane, appSessionId: entry.appSessionId, engineSessionId: entry.engineSessionId, sheet: sheetSessionOf(entry)! });
     if (feed.judgeSoon) return;
     feed.judgeSoon = true;
     queueMicrotask(() => {
@@ -453,34 +474,41 @@ export class ChannelFeeds {
   }
 
   /**
-   * The question sheet's C7: one attempt at the verdicts of the sheet rows that want one (`judgeSheets`): its verdicts
-   * kept, or, spoiled, each row's count of attempts spoiled in a row moved on; the feed settled again either way. A row past
-   * SHEET_ATTEMPTS is held, and the next attempt waits a backoff (SHEET_BACKOFF_MS, doubling, to SHEET_BACKOFF_MAX_MS).
+   * The question sheet's C7: one attempt at the verdicts of the sheet rows that want one and the feed still holds
+   * (`judgeSheets`): its verdicts kept with their epoch; spoiled by a move of the epoch, each row's count of attempts
+   * spoiled in a row moved on; under ranks no longer current, nothing counted (they are read again); the feed settled again
+   * either way. A row past SHEET_ATTEMPTS is held, and its next attempt waits a backoff (SHEET_BACKOFF_MS, doubling with
+   * each attempt spoiled past them, to SHEET_BACKOFF_MAX_MS) whose end makes one real attempt.
    */
   #judge(feed: Feed): void {
-    if (!this.#live(feed) || feed.judging || feed.backoff !== null || feed.ranks === null || feed.wanted.size === 0) return;
+    if (!this.#live(feed) || feed.judging || feed.backoff !== null || feed.ranks === null) return;
+    const held = this.#sheetKeys(feed);
+    for (const key of feed.wanted.keys()) if (!held.has(key)) feed.wanted.delete(key);
+    if (feed.wanted.size === 0) return;
     const rows = [...feed.wanted];
     const past = Math.max(...rows.map(([key]) => feed.spoiled.get(key) ?? 0)) - SHEET_ATTEMPTS;
-    if (past >= 0) {
+    if (past >= 0 && !feed.retry) {
       feed.backoff = setTimeout(() => {
         feed.backoff = null;
+        feed.retry = true;
         this.#judge(feed);
       }, Math.min(SHEET_BACKOFF_MAX_MS, SHEET_BACKOFF_MS * 2 ** past));
       feed.backoff.unref?.();
       return;
     }
+    feed.retry = false;
     feed.wanted.clear();
     feed.judging = true;
     const from = feed.book.mark();
     judgeSheets(rows.map(([, entry]) => entry), feed.ranks, dispatchAs(this.#ctx.dispatch, feed.sub.channel.client), feed.epoch).then(
-      (verdicts) => {
+      (judged) => {
         feed.judging = false;
         if (!this.#live(feed)) return;
         for (const key of feed.spoiled.keys()) if (!rows.some(([row]) => row === key)) feed.spoiled.delete(key);
-        if (verdicts === null) for (const [key] of rows) feed.spoiled.set(key, (feed.spoiled.get(key) ?? 0) + 1);
-        else {
-          for (const [key, verdict] of verdicts) {
-            feed.verdicts.set(key, { verdict, from });
+        if (judged.kind === 'moved') for (const [key] of rows) feed.spoiled.set(key, (feed.spoiled.get(key) ?? 0) + 1);
+        if (judged.kind === 'verdicts') {
+          for (const [key, verdict] of judged.verdicts) {
+            feed.verdicts.set(key, { verdict, from, epoch: judged.epoch });
             feed.spoiled.delete(key);
           }
         }
@@ -493,6 +521,29 @@ export class ChannelFeeds {
         feed.sub.end('unavailable');
       },
     );
+  }
+
+  /**
+   * The question sheet's C7: the condition a queued output carrying a sheet row goes on, asked at each of its sendings (the
+   * subscription's `stands`): cleared in the epoch that stands, it goes, spending the clearance; else it is held while each
+   * of its sheet rows is judged afresh (an attempt begun after this sending), and the settle that follows clears it to go or
+   * takes it back. So no sheet row goes on a verdict older than its sending's ask.
+   */
+  #sendCheck(feed: Feed, pending: Pending): () => boolean {
+    return () => {
+      const { send } = pending;
+      if (send.cleared === feed.epoch.now && feed.ranks?.current() === true) {
+        send.cleared = -1;
+        return true;
+      }
+      send.after = feed.book.mark();
+      send.asked = true;
+      feed.sub.hold();
+      queueMicrotask(() => {
+        if (this.#live(feed)) this.#settle(feed);
+      });
+      return true;
+    };
   }
 
   /**
@@ -509,9 +560,14 @@ export class ChannelFeeds {
       if (!this.#rank(feed)) return;
       if (feed.pending !== null) {
         const pending = feed.pending;
-        const stands = pending.kind === 'snapshot' ? this.#snapshotStands(feed, pending) : this.#ranked(feed, pending.change.entry, pending.after);
+        const stands = pending.kind === 'snapshot' ? this.#snapshotStands(feed, pending) : this.#ranked(feed, pending.change.entry, pending.after, pending.send.after);
         if (stands === null) return void sub.hold();
         if (stands) {
+          if (pending.send.asked) {
+            // judged afresh since its sending asked: cleared to go in this epoch
+            pending.send.asked = false;
+            pending.send.cleared = feed.epoch.now;
+          }
           sub.unhold();
           return void this.#prune(feed);
         }
@@ -540,12 +596,12 @@ export class ChannelFeeds {
   #snapshotStands(feed: Feed, pending: Extract<Pending, { kind: 'snapshot' }>): boolean | null {
     let stands: boolean | null = true;
     for (const entry of pending.kept) {
-      const views = this.#ranked(feed, entry, pending.after);
+      const views = this.#ranked(feed, entry, pending.after, pending.send.after);
       if (views === false) return false;
       if (views === null) stands = null;
     }
     for (const session of pending.skipped) {
-      const views = this.#ranked(feed, session, pending.after);
+      const views = this.#ranked(feed, session, pending.after, pending.send.after);
       if (views === true) return false;
       if (views === null) stands = null;
     }
@@ -573,7 +629,12 @@ export class ChannelFeeds {
       // are let go of, their ids kept, and read again from the journal once the snapshot is queued and nothing else is:
       // what goes of them is only what the member views. What was ranked stays queued.
       this.#ctx.log(`endpoint: a channel feed let go of ${feed.changes.length - ranked} entries waiting to be ranked; it reads them again from the journal`);
-      for (const change of feed.changes) if (!change.ranked) feed.letGo.add(change.entry.id);
+      for (const change of feed.changes) {
+        if (change.ranked) continue;
+        feed.letGo.add(change.entry.id);
+        const key = verdictKey(change.entry);
+        if (key !== null) feed.wanted.delete(key);
+      }
       feed.changes = feed.changes.filter((change) => change.ranked);
       this.#trim(feed);
     }
@@ -612,7 +673,20 @@ export class ChannelFeeds {
       }
       if (snapshot.read === null) return false;
       const read = snapshot.read;
-      const views = (entry: EntrySession) => this.#views(feed, entry, snapshot.after);
+      // the question sheet's C7: published on a fresh verdict for each sheet row it carries, taken after this point
+      const sheetRows = [...read.kept, ...read.skipped].filter((entry) => sheetSessionOf(entry) !== null);
+      if (sheetRows.length > 0) {
+        const publishAfter = (snapshot.publishAfter ??= feed.book.mark());
+        let unsaid = false;
+        for (const row of sheetRows) {
+          if (this.#verdict(feed, row, publishAfter) !== null) continue;
+          unsaid = true;
+          this.#want(feed, row);
+        }
+        if (unsaid) return false;
+      }
+      const sheetAfter = snapshot.publishAfter ?? snapshot.after;
+      const views = (entry: EntrySession) => this.#views(feed, entry, snapshot.after, sheetAfter);
       const seal = (entry: HostEntry) => this.#sealed(entry);
       feed.snapshot = null;
       const page = publish(read, HISTORY_LIMIT_MAX, views, seal);
@@ -645,8 +719,10 @@ export class ChannelFeeds {
       feed.waited = false;
       feed.known = new Set(kept.slice(0, page.entries.length).map((entry) => entry.id));
       feed.changes = feed.changes.filter((change) => !feed.known.has(change.entry.id));
-      feed.pending = { kind: 'snapshot', kept, skipped: read.skipped, after: snapshot.after };
-      sub.snap(at, page, SNAPSHOT);
+      const pending: Pending = { kind: 'snapshot', kept, skipped: read.skipped, after: snapshot.after, send: { after: sheetAfter, asked: false, cleared: feed.epoch.now } };
+      feed.pending = pending;
+      sub.snap(at, page, SNAPSHOT, sheetRows.length > 0 ? this.#sendCheck(feed, pending) : undefined);
+      if (sub.backlog > 0) pending.send.cleared = -1; // a page waits for the device's credit: judged again at its sending
       return true;
     }
     if (feed.letGo.size > 0 || feed.catchUp !== null) {
@@ -693,8 +769,10 @@ export class ChannelFeeds {
       if (views === null) return false;
       feed.changes.shift();
       if (!views) continue;
-      feed.pending = { kind: 'change', change, after: change.deliverAfter };
-      sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, { entry: this.#sealed(change.entry) });
+      const pending: Pending = { kind: 'change', change, after: change.deliverAfter, send: { after: change.deliverAfter, asked: false, cleared: feed.epoch.now } };
+      feed.pending = pending;
+      sub.ev({ epoch: this.#epoch, seq: ++feed.seq }, { entry: this.#sealed(change.entry) }, sheetSessionOf(change.entry) === null ? undefined : this.#sendCheck(feed, pending));
+      if (sub.backlog > 0) pending.send.cleared = -1; // waits for the device's credit: judged again at its sending
       return true;
     }
     return false;

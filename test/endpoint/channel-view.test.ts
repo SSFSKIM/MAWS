@@ -263,8 +263,8 @@ describe('a sheet pair’s rank', () => {
   });
   /** One attempt's verdicts on `entries`, each row's (null when it was spoiled). */
   const judged = async (s: ReturnType<typeof spine>, ranks: SessionRanks, entries: HostEntry[] = rows, epoch = new Epoch()) => {
-    const verdicts = await judgeSheets(entries, ranks, s.dispatch, epoch);
-    return verdicts === null ? null : entries.map((entry) => verdicts.get(verdictKey(entry)!) ?? null);
+    const taken = await judgeSheets(entries, ranks, s.dispatch, epoch);
+    return taken.kind !== 'verdicts' ? null : entries.map((entry) => taken.verdicts.get(verdictKey(entry)!) ?? null);
   };
 
   it('shows a pair iff a lane applies and every applying lane holds, the same answer for each row whatever its lane', async () => {
@@ -312,10 +312,14 @@ describe('a sheet pair’s rank', () => {
     expect(await attempt).toBeNull();
     expect(await judged(s, member(['B:eng-x'], ['B:eng-x'], true, () => false))).toBeNull();
     // spoiled each time, past SHEET_ATTEMPTS in a row: none
-    let n = 0;
-    const moving = { ...member(['B:eng-x'], ['B:eng-x']), current: () => ++n < 0 };
-    expect(await judgeSheetsWithin(rows, moving, s.dispatch, new Epoch())).toBeNull();
-    expect(n).toBe(SHEET_ATTEMPTS);
+    const moving = new Epoch();
+    const reads = s.reads('sheet.session');
+    const spoiling: Dispatch = async (owner, name, input) => {
+      if (name === 'sheet.session') moving.move();
+      return s.dispatch(owner, name, input);
+    };
+    expect(await judgeSheetsWithin(rows, member(['B:eng-x'], ['B:eng-x']), spoiling, moving)).toEqual({ kind: 'moved' });
+    expect(s.reads('sheet.session') - reads).toBe(SHEET_ATTEMPTS);
   });
 
   // The fourth high review's second finding: an attempt's verdicts carry the epoch they were taken in, to be compared

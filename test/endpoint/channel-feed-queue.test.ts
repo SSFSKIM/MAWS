@@ -802,7 +802,7 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
         sub.take(); // the snapshot
         await settle(); // taken: the feed is idle, so a row that comes goes by its arrival's rank, not one read at delivery
         await step.run({ m, who, feeds, sub, record, event, move: () => move(m, event) });
-        for (let i = 0; i < 3; i++) {
+        for (let i = 0; i < 5; i++) {
           await settle();
           sub.take();
         }
@@ -828,7 +828,7 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
       sub.take();
       await settle();
       await step.run({ m, who, feeds, sub, record, event, move: () => back(m, event) });
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 6; i++) {
         await settle();
         sub.take();
       }
@@ -930,7 +930,7 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
       sub.take();
       await settle();
       await step.run({ m, who, feeds, sub, record, event, move: () => {} });
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 5; i++) {
         await settle();
         sub.take();
       }
