@@ -50,6 +50,11 @@ test('the occurrence count of every kind of path: /Users, /home, URLs, several t
   assert.equal(homePaths(`cd /Users/${NAME}\n/Users/${NAME}.x/y`).length, 2);
 });
 
+test('local-file URIs count, and relative paths, bracketed hosts and web URLs do not', () => {
+  for (const text of [`file://localhost/Users/${NAME}/x`, `vscode://file/Users/${NAME}/x:3`, `vscode-insiders://file/home/${NAME}/x`, `[a](/Users/${NAME}/x)`]) assert.equal(homePaths(text).length, 1, text);
+  for (const text of [`src//home/${NAME}/x`, `https://[::1]/home/${NAME}/x`, `https://example.com/home/${NAME}/x`, `a/b/Users/${NAME}/x`]) assert.equal(homePaths(text).length, 0, text);
+});
+
 test('an edited line that keeps its path passes, and so does one moved within or across files', (t) => {
   const r = repository(t, { 'docs/old.md': `intro\nrun ${REAL} now\noutro\n`, 'docs/other.md': 'x\n' });
   r.commit({ 'docs/old.md': `intro rewritten\nrun ${REAL} later, and more words\noutro\n` });
@@ -169,4 +174,45 @@ test('the docs job runs it beside static on a full-history checkout, so a docs-o
   assert.match(body, /fetch-depth: 0/);
   assert.match(body, /\.github\/scripts\n/);
   assert.match(body, /run: node \.github\/scripts\/gate-home-paths\.mjs/);
+});
+
+test('the base is the remote-tracking branch itself: a tag of the same name cannot stand in for it', (t) => {
+  const r = repository(t);
+  r.commit({ 'docs/n.md': `${REAL}\n` });
+  r.git('tag', 'origin/master', 'HEAD');
+  assert.equal(check(r).added, 1);
+  r.git('update-ref', '-d', 'refs/remotes/origin/master');
+  assert.throws(() => check(r), /origin\/master/);
+});
+
+test('a submodule on one side of a type change leaves the file on the other side counted', (t) => {
+  const gitlink = (r, path) => { r.git('rm', '-q', '--cached', path); r.git('update-index', '--add', '--cacheinfo', `160000,${r.git('rev-parse', 'HEAD')},${path}`); };
+  // A file becomes a submodule while another file gains a path: the removal offsets it.
+  const r = repository(t, { 'docs/sub': `${REAL}\n` });
+  gitlink(r, 'docs/sub');
+  r.write('docs/n.md', `${REAL}\n`); r.git('add', 'docs/n.md'); r.git('commit', '-qm', 'the file becomes a submodule, a path added elsewhere');
+  assert.equal(check(r).added, 0);
+  // A submodule becomes a file that holds a path: the file counts.
+  const s = repository(t);
+  s.git('update-index', '--add', '--cacheinfo', `160000,${s.git('rev-parse', 'HEAD')},docs/sub`);
+  s.git('commit', '-qm', 'submodule');
+  s.git('update-ref', 'refs/remotes/origin/master', 'HEAD');
+  s.git('rm', '-q', '--cached', 'docs/sub');
+  s.commit({ 'docs/sub': `${REAL}\n` }, 'file in place of the submodule');
+  assert.equal(check(s).added, 1);
+});
+
+test('a file name that carries a home path is redacted from the message, and git failures never print their stderr', (t) => {
+  const r = repository(t);
+  r.commit({ [`docs/Users/${NAME}.md`]: `${REAL}\n`, [`docs/at-${NAME}/home/${NAME}/n.md`]: `${REAL_LINUX}\n` });
+  const run = spawnSync(process.execPath, [entry], { cwd: r.cwd, encoding: 'utf8' });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /docs\/Users\/<redacted>:1/);
+  assert.match(run.stderr, /docs\/at-mallory\/home\/<redacted>\/n\.md:1/);
+  assert.doesNotMatch(run.stderr, /(Users|home)\/mallory/);
+  r.git('config', 'diff.orderFile', `/Users/${NAME}/missing-order-file`);
+  const broken = spawnSync(process.execPath, [entry], { cwd: r.cwd, encoding: 'utf8' });
+  assert.equal(broken.status, 1);
+  assert.doesNotMatch(broken.stdout + broken.stderr, new RegExp(NAME));
+  assert.match(broken.stderr, /git diff failed/);
 });

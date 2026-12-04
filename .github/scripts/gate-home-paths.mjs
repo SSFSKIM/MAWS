@@ -25,10 +25,17 @@ export const PLACEHOLDERS = new Set([
   'a', 'b', 'c', 'u', 'x', 'o',
 ]);
 
-// `/Users/<name>` or `/home/<name>` as the start of an absolute path: the slash is not the end of a word or a `~`, `$HOME`
-// or `${…}` prefix, so `src/home/x` and `~/home/x` are not it, while `file:///Users/x` is. A name starts with a letter,
-// digit or underscore (so `/home/.claude` is not one) and may carry dots and dashes inside.
-const HOME_PATH = /(?<![\p{L}\p{N}_.~}-])\/(?:Users|home)\/([\p{L}\p{N}_][\p{L}\p{N}_-]*(?:\.[\p{L}\p{N}_-]+)*)/gu;
+// `/Users/<name>` or `/home/<name>` as the start of an absolute path: the slash does not end a word, a `~`, `$HOME` or
+// `${…}` prefix, or a bracketed host, and is not a later segment of a relative path (`src//home/x`), so those are not it,
+// while `file:///Users/x` is. A local-file URI whose host is not empty (`file://localhost/Users/x`, `vscode://file/Users/x`)
+// is it too; an http(s) URL's path is not. A name starts with a letter, digit or underscore (so `/home/.claude` is not
+// one) and may carry dots and dashes inside.
+const WORD = String.raw`[\p{L}\p{N}_.~}\]-]`;
+const LOCAL_URI = String.raw`(?:file|vscode|vscode-insiders|cursor):\/\/[^\/\s]*`;
+const HOME_PATH = new RegExp(String.raw`(?:(?<!${WORD})(?<!${WORD}\/)|(?<=${LOCAL_URI}))\/(?:Users|home)\/([\p{L}\p{N}_][\p{L}\p{N}_-]*(?:\.[\p{L}\p{N}_-]+)*)`, 'gu');
+
+// A name for a file in a message: the repository path, less any `Users/<name>` or `home/<name>` its own directories carry.
+const labelOf = (path) => path.replace(/(?<![\p{L}\p{N}_])(Users|home)\/([\p{L}\p{N}_][\p{L}\p{N}_.-]*)/gu, (all, root, name) => (PLACEHOLDERS.has(name.toLowerCase()) ? all : `${root}/<redacted>`));
 
 // Every occurrence in the text whose name is not a placeholder.
 export const homePaths = (text) => [...text.matchAll(HOME_PATH)].filter((match) => !PLACEHOLDERS.has(match[1].toLowerCase())).map((match) => ({ index: match.index, name: match[1] }));
@@ -44,10 +51,14 @@ const isBinary = (buffer) => buffer.subarray(0, 8000).includes(0);
 const ZERO = /^0+$/;
 const BATCH = 200;
 
-export function homePathsChange(cwd, { head = 'HEAD', baseRef = 'origin/master' } = {}) {
-  const git = (args, input) => execFileSync('git', args, { cwd, input, maxBuffer: 1 << 30, stdio: ['pipe', 'pipe', 'pipe'] });
-  const text = (...args) => git(args).toString('utf8').trimEnd();
+export function homePathsChange(cwd, { head = 'HEAD', baseRef = 'refs/remotes/origin/master' } = {}) {
   const fail = (message) => { throw new Error(message); };
+  // A failed git call says which command failed and nothing else: its own message carries git's stderr and arguments, which
+  // can hold a configured path, and this check's output is public.
+  const git = (args, input) => {
+    try { return execFileSync('git', args, { cwd, input, maxBuffer: 1 << 30, stdio: ['pipe', 'pipe', 'pipe'] }); } catch { return fail(`git ${args.find((arg) => /^[a-z][a-z-]+$/.test(arg))} failed`); }
+  };
+  const text = (...args) => git(args).toString('utf8').trimEnd();
   const probe = (args, message) => { try { return text(...args); } catch { return fail(message); } };
 
   if (probe(['rev-parse', '--is-shallow-repository'], 'cannot tell whether the checkout is shallow') === 'true') fail(`the checkout is shallow, so its merge base with ${baseRef} cannot be trusted (check out with fetch-depth: 0)`);
@@ -60,8 +71,9 @@ export function homePathsChange(cwd, { head = 'HEAD', baseRef = 'origin/master' 
   const changes = [];
   for (let i = 0; i + 1 < tokens.length; i += 2) {
     const meta = /^:(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) /.exec(tokens[i]) ?? fail(`cannot read git's diff record for ${tokens[i + 1]}`);
-    if (meta[1] === '160000' || meta[2] === '160000') continue; // a submodule's commit is no file
-    changes.push({ path: tokens[i + 1], old: ZERO.test(meta[3]) ? null : meta[3], new: ZERO.test(meta[4]) ? null : meta[4] });
+    // A submodule's commit (mode 160000) is no file: that side is absent, and the file on the other side still counts.
+    const side = (mode, oid) => (mode === '160000' || ZERO.test(oid) ? null : oid);
+    changes.push({ path: tokens[i + 1], old: side(meta[1], meta[3]), new: side(meta[2], meta[4]) });
   }
 
   // The occurrence lines of each distinct blob, read through one `git cat-file --batch` at a time; null for a binary one.
@@ -106,7 +118,7 @@ function addedOccurrences(git, base, tested, file) {
 
 export function report({ added, before, after, changed, files }) {
   if (added <= 0) return `home-paths: passed (${before} before, ${after} after, across ${changed} changed files)`;
-  const listed = files.slice(0, 100).map((file) => `  ${file.path}:${file.lines.join(',')}`);
+  const listed = files.slice(0, 100).map((file) => `  ${labelOf(file.path)}:${file.lines.join(',')}`);
   if (files.length > listed.length) listed.push(`  and ${files.length - listed.length} more files`);
   return [
     `home-paths: this change adds ${added} home-folder path(s) in total (${before} before, ${after} after, across ${changed} changed files), in the files and lines below.`,
