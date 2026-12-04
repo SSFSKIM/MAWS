@@ -149,6 +149,34 @@ describe('TranscriptSlot', () => {
     expect(openFile).toHaveBeenCalledTimes(2);
   });
 
+  // Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7): a peer's mount says what it may do to the
+  // session. On a real editable bubble and a real receipt of a file edit: no Edit and no Restore files on either mount
+  // (and no rewind interface installed), while a mount with no option draws both.
+  it.each([undefined, 'peer-live', 'peer-read-only'] as const)('a mount of %s draws Edit and Restore files only with no peer option', async (mount) => {
+    const b = builder();
+    b.turn('u1', 'Open the file');
+    b.text('m1', 0, 'Opened.');
+    b.end(['u1']);
+    b.turn('u2', 'Edit the file');
+    b.toolUse('e1', 'Edit', { file_path: '/p/a.ts', old_string: 'a', new_string: 'b' });
+    b.result('e1', 'done');
+    b.text('m2', 0, 'Edited.');
+    b.end(['u2']);
+    const events = b.events;
+    const invoke = vi.fn((name: string) => Promise.resolve({ ok: true, value: name === 'session.queue.list' ? EMPTY : name === 'session.appEvents' ? { events: [] } : { events, lastSeq: 9, complete: true } }));
+    window.maws = { localMachine: TEST_MACHINE, invoke, on: vi.fn(() => () => {}) } as unknown as PreloadBridge;
+    const id = at(`app-slot-mount-${mount ?? 'none'}` as AppSessionId);
+    const editAndResubmit = vi.fn();
+    act(() => void register({ editAndResubmit }));
+    render(<TranscriptSlot appSessionId={id} {...(mount && { mount })} />);
+    await settle();
+    expect(screen.getAllByRole('region', { name: 'Your message' })).toHaveLength(2);
+    expect(screen.queryAllByRole('button', { name: 'Edit' }).length > 0).toBe(mount === undefined);
+    for (const summary of screen.getAllByRole('button', { name: 'Turn summary' })) fireEvent.click(summary);
+    expect(screen.queryAllByRole('button', { name: 'Restore files to before this turn' })).toHaveLength(mount === undefined ? 1 : 0);
+    expect(editAndResubmit).not.toHaveBeenCalled();
+  });
+
   // The word cut (T20): the session's own folder is not named, so a call that ran in the record's worktree checkout names
   // no folder, and one that ran elsewhere names its own: the record's folder reached the transcript
   it('tells the Transcript where the session runs, from its record: a shell call that ran in the worktree’s checkout names no folder', async () => {

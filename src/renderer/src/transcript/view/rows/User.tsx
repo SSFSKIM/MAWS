@@ -77,7 +77,7 @@ function ConsentLine({ row, consent }: { row: UserRowData; consent: NonNullable<
 
 function UserBubble({ row }: { row: UserRowData }) {
   const actions = useActions();
-  const { storeKey, variant, promptAuthor } = useTranscriptContext();
+  const { storeKey, variant, promptAuthor, acts } = useTranscriptContext(); // Peers M3: acts
   const author = promptAuthor?.(row) ?? null; // board 525
   const renderEditor = useRegisteredBubbleEditor();
   const [open, toggle] = useDisclosure(`bubble:${row.id}`);
@@ -168,7 +168,7 @@ function UserBubble({ row }: { row: UserRowData }) {
         <button type="button" onClick={() => copyText(copiedUserText(row))}>
           Copy
         </button>
-        {row.editable && !row.pending && editAbove !== false && (
+        {row.editable && !row.pending && editAbove !== false && acts === undefined && (
           <Tip content={EDIT_TIP} description={EDIT_TIP}>
             <button type="button" onClick={() => actions.editAndResubmit(row)}>
               Edit

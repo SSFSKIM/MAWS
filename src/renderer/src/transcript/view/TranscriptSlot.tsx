@@ -20,9 +20,15 @@
 // `lane-a/view/RemoteAgentTranscript.tsx`, where its machine's endpoint carries it; elsewhere its port's gap is said in
 // its place.
 // UX wave U2b (M7): a session's slot hands its transcript what the record lines read (`useSummaries`, below).
+// Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7): one additive option for a peer's
+// conversation drawn in the Peers tool (`mount`), which says what the mount may do to the session rather than leaving it
+// to the defaults. Either mount installs no rewind interface (no Restore files on a receipt) and draws no Edit on a
+// bubble, no Reply or Message, no blocked call's control, no Fork from here and no Edit above a compaction: those are
+// the tab's. A live peer's mount ('peer-live') keeps one act, a waiting request answered in its card; a read-only one
+// ('peer-read-only') draws a waiting request as a line, without its answer controls. Absent, the slot draws as before.
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { useWorkingFolder } from '../../sessions/working-folder';
-import { lazy, Suspense, useEffect, useMemo } from 'react';
+import { lazy, Suspense, useEffect, useMemo, type ReactNode } from 'react'; // Peers M3: ReactNode
 import { useShallow } from 'zustand/react/shallow';
 import { isAddress, machineOf } from '@shared/machine/address'; // UX wave U2b
 import type { OwnerChannelState } from '@shared/owner/state'; // UX wave U2b
@@ -49,6 +55,7 @@ import { turnAtRest } from '../../session/controls/types'; // board 940
 import { useRegisteredActions, useRegisteredRequestRenderer } from './registry';
 import { useSheetKnown } from '../../tools/sheet/known'; // the question sheet's C6.2
 import { storeKeyOf, Transcript } from './Transcript';
+import { END_ROW } from '../model/keys'; // Peers M3
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 const queueStore = readable(useQueueStore); // perf-under-load M7: read while shown (`useWhileShown`)
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
@@ -88,6 +95,26 @@ export function useModDraws(appSessionId: AppSessionId | null): boolean {
   return appSessionId !== null && modDrawsOf(owner, elsewhere, attached);
 }
 
+// Peers M3: a peer's mount (`TranscriptSlotProps.mount`)
+export type PeerMount = 'peer-live' | 'peer-read-only';
+const ACTS_OF: Record<PeerMount, 'answers' | 'none'> = { 'peer-live': 'answers', 'peer-read-only': 'none' };
+/** What a peer's mount withholds of the actions: every one that changes the session but an answer. */
+export function peerActions(actions: Partial<TranscriptActions>): Partial<TranscriptActions> {
+  const kept: Partial<TranscriptActions> = { ...actions, editAndResubmit: () => {}, editPrompt: () => {} };
+  delete kept.forkFrom;
+  delete kept.useRunningLaunch;
+  delete kept.renderBlockedCall;
+  return kept;
+}
+/** A waiting request in a read-only mount: a line naming it, with no controls; the transcript's end draws none. */
+export const readOnlyRequest = (slot: Extract<Row, { kind: 'request_slot' }>): ReactNode =>
+  slot.id === END_ROW ? null : (
+    <p role="status" className="transcript-slot-placeholder">
+      {`Waiting for you · ${slot.toolName ?? slot.requestKind}`}
+    </p>
+  );
+export const actsOf = (mount: PeerMount | undefined): 'answers' | 'none' | undefined => (mount === undefined ? undefined : ACTS_OF[mount]);
+
 export interface TranscriptSlotProps {
   appSessionId: AppSessionId;
   agentId?: AgentId;
@@ -99,6 +126,7 @@ export interface TranscriptSlotProps {
   // held messages and a message while it is unread: no held rows at the tail, and no row marked unread. Absent (the
   // side thread's card, which mounts no composer), the held bubble is its only drawing of a reply that waits.
   waiting?: 'stacked';
+  mount?: PeerMount; // Peers M3: a peer's conversation in the Peers tool; absent, the slot draws as before
 }
 
 export function TranscriptSlot(props: TranscriptSlotProps) {
@@ -128,10 +156,14 @@ function RemoteAgentSlot({ appSessionId, agentId, className, actions: overrides 
   );
 }
 
-function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presentation, actions: overrides, waiting }: TranscriptSlotProps) {
+function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presentation, actions: overrides, waiting, mount }: TranscriptSlotProps) {
   const registered = useRegisteredActions();
-  const actions = useMemo(() => (overrides ? { ...registered, ...overrides } : registered), [registered, overrides]);
-  const renderRequest = useRegisteredRequestRenderer(); // C7's card; the placeholder until it registers
+  const actions = useMemo(() => {
+    const merged = overrides ? { ...registered, ...overrides } : registered;
+    return mount === undefined ? merged : peerActions(merged); // Peers M3
+  }, [registered, overrides, mount]);
+  const registeredRequest = useRegisteredRequestRenderer(); // C7's card; the placeholder until it registers
+  const renderRequest = mount === 'peer-read-only' ? readOnlyRequest : registeredRequest; // Peers M3
   const source = ipcSource(appSessionId, agentId); // memoised per key
   const storeKey = storeKeyOf(source);
   useAgentLookup(storeKey, appSessionId); // L197: an agent no loaded turn launched, named from the session's task graph
@@ -143,7 +175,7 @@ function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presen
   // says none runs those draw closed, as the desk draws a session its host calls idle.
   const atRest = agentId === undefined && turnAtRest(controls?.turn()); // board 940: a turn not known (the move) is not at rest
   const filesReason = filesGap !== null && !filesGap.available ? filesGap.reason : null;
-  const rewind = useMemo(() => (agentId === undefined ? { ...ipcRewind(appSessionId), unavailable: filesReason } : undefined), [appSessionId, agentId, filesReason]);
+  const rewind = useMemo(() => (agentId === undefined && mount === undefined ? { ...ipcRewind(appSessionId), unavailable: filesReason } : undefined), [appSessionId, agentId, filesReason, mount]); // Peers M3: none in a peer's mount
   // Where the session runs, from the selector: the engine's Bash input names no cwd, so a shell call shows the launch
   // folder, labelled as the session's directory. UX wave U8c-2 (§K): the launch folder and the agent's folder are handed
   // down only while the session is in its launch folder, and neither while it reads moved, so a live call never names a
@@ -200,6 +232,7 @@ function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presen
       summaries={summaries}
       sheetSession={sheetSession}
       navigationKeys={agentId === undefined} // UX wave U3b, landing 2 (M7): a session pane's keys, never a child's
+      acts={actsOf(mount)} // Peers M3
     />
   );
 }
