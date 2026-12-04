@@ -1,0 +1,447 @@
+# Fleet View, FV2 — sessions and channels in the hosted store: execution (2026-12-04)
+
+> **Composite:** doperpowers `docs/doperpowers/specs/2026-11-28-fleet-view-design.md`, child **FV2** (Threads and channels as a kind of the store). **Parent pin:** doperpowers `origin/main` at `bcf3aeef0`, where that file's SHA-256 begins `87f9bf3d15b4cd18`. The child's section there ("### FV2: …") is its purpose, acceptance and edges. Its design is D12 ("Threads and channels: a kind of the store, and the owner's acts"), the contract V4, and the Decision Log's entries of 2026-12-03 (FV3's execution document) and 2026-12-04 (the record serves Peers too). This document restates none of it. Ticket: MAWS #1017.
+>
+> **Built on, all landed.** The store's engine on a machine (H2, master `8f34ca0f3`): `src/endpoint/store/`, `src/endpoint/press-check.ts`, `src/mawsd/store-*.ts`, with its execution document `docs/doperpowers/plans/2026-12-03-hosted-store-h2-machine.md`, whose Interfaces and "As built" lists are the truth about the engine. The store's design, `docs/doperpowers/specs/2026-12-03-hosted-store-design.md`, whose Z6 is the kind's contract. The machine's listing (Peers M1, master `58879d340`): `src/services/peers/`, with `docs/doperpowers/specs/2026-12-04-peer-sessions-design.md` §5 and §11. sminos's door for channel acts (FV3, sminos 1.80.0) and its published set, doperpowers `sminos/types/channel-act/`.
+>
+> **Written against:** MAWS master at `8f34ca0f3`; doperpowers main at `2e9bc4130` (sminos 1.83.0). Every fact below about what exists was read there and names its file and symbol.
+>
+> **Rulings taken, and from whom** (all on 2026-12-04, relayed by the dispatching session). *The composite's writer:* D12's one kind is built as two kinds, `session` and `channel` (F1). *The store's holder, who owns H2 and the engine:* a third press target judged by `press-check.ts`, with the rules F9 carries; the two kinds; a file of this child's own in the endpoint's state directory. *The Peers spec's writer, who also lands MAWS's pull requests:* FV2 holds nothing of the listing service and asks it at each read; only this machine's rows may leave it (acceptance 9); a landing in two parts behind a switch.
+
+## Purpose
+
+The owner opens Fleet View and sees every session of every machine, by channel, a sleeping Mac's among them. Today nothing can show a sleeping Mac's sessions: a machine's sessions and channels are known only to that machine's sminos, and to the page only while the Mac answers. After this child each Mac keeps the hub's copy of its own sessions and of the channels its sessions are in current, as two more kinds of the hosted store, and the owner's channel acts, pressed on the page while the Mac sleeps, are carried out once by sminos's own door when it wakes. FV4, the page's fleet and its picker, reads these records and presses these acts; MAWS's Peers panel reads the session records for other machines.
+
+**How to see it working.** `scripts/ci-gate.sh . --gates static,unit,probes` on the branch's head is green. In its `unit` log, `test/endpoint/fleet-store.local.test.ts` runs a built `mawsd` enrolled at the hub's local runner, with a scripted sminos behind it and the store's scripted member in front: the member reads the machine's sessions and channels, still reads them after the daemon is stopped, sees a session leave when it turns private, and presses each channel act while the daemon is down and reads its answer after it returns, with the scripted door having applied it once.
+
+**What it must not be.**
+
+- Not a judge of a press. Whether a member may act is `press-check.ts`'s alone; the kinds name what a press is aimed at.
+- Not a second copy of sminos's rules. Membership, liveness, aliases and summaries are sminos's, read through its two commands; nothing here derives them.
+- Not a way for anything of a private session, of a session with other owners, or of another machine to reach a reader it is not for (F4, F5, F6).
+- Not a cost on a quiet machine: no command and no spine load while nothing moves (F7).
+- Not a change to anything in use: with its switch off (the default at landing) no kind is given, so no store engine exists and every frame and call is today's (F2).
+
+## Progress
+
+- [x] (2026-12-04) This document written against MAWS `8f34ca0f3` and doperpowers `2e9bc4130`, with the three holders' rulings folded.
+- [ ] The document's buildability review (`doperpowers:adversarial-reviewer`, one round and one re-review of what changed).
+- [ ] M1 — the records, the cut, the merge, and the machine's side of the reader.
+- [ ] M2 — the two kinds sync.
+- [ ] M3 — the acts.
+- [ ] M4 — the acceptance on the hub's local runner (waits for the store's H1 on master).
+- [ ] The branch review (doperpowers:review-code, medium).
+- [ ] The Mac-only groups on the pushed head; the pull request; the landing, which is the landing architect's.
+
+## Acceptance
+
+FV2's acceptance in the composite, cut into clauses, and one clause the Peers spec's writer added (9). Each is seen at the last milestone in `test/endpoint/fleet-store.local.test.ts`, with a built `mawsd` (as `src/mawsd/process-endpoint.test.ts` and `test/endpoint/acceptance-local.test.ts` run one), the hub's local runner (`test/endpoint/local-hub.ts`) keeping a store, the store's scripted member (H1's test support) and a scripted sminos (Test support, below). "The member reads" means through the store's member routes (Z4); "the bytes uploaded" means every request body the machine sent under `/machine/store/`, captured at the runner. M2 and M3 show the same clauses first on H2's double of the hub.
+
+1. **Sessions and channels reach the hub, and stay.** A machine with a working session, a stopped thread, a released session MAWS runs and two channels: the member reads one `session` record for each and one `channel` record for each channel. The released one's record says lane B and carries its `appSessionId`. After the daemon is stopped the member reads the same records, and the hub's time of the machine's last sync.
+2. **A session that ends or turns private leaves at the next sync.** The scripted sminos reports one session gone and another's access `private`: within the suite's bound the member's index names neither, and the `session` kind's status counts one private session for its owner.
+3. **One channel, two machines, two records.** Two daemons, each with a member in one channel: the member reads a `channel` record under that id from each machine, and `mergeFleet` over what it read gives one channel holding both members.
+4. **Nothing of a private session leaves, and nothing of a session with other owners reaches the machine's readers.** A session that is a channel's lead, wrote a pin there, is the target of a request this machine wrote, owns a devcloud host of the pool, and then turns private: from that sync on, the bytes uploaded hold neither its session id, its thread id, its alias, its works-on line nor its summary's text. A session whose owner is one member, on a machine two members own, with the same four roles: its own record is read by its owner and not by the machine's other owner, and the `channel` records, which both read, hold none of those five things.
+5. **A stale copy brings no one back.** Machine X drops its thread T from channel C, so T's record no longer lists C. Machine Y's sminos still lists T among C's members and holds a pending request to add T; Y syncs last. `mergeFleet` over what the member reads has T in no channel, and no `channel` record uploaded names a member.
+6. **Each act, pressed while the machine is off, is applied once when it returns.** For each of add, remove, pin, unpin, retire and create: the member presses with the daemon stopped and the press waits; the daemon starts; the press is answered with the door's verdict, word for word, and the scripted door's ledger holds one application. With the daemon killed after the door applied a line and before its answer was confirmed, the press handed again is answered the same and the ledger still holds one. A retire the door refuses is answered `refused` with the door's `words` unchanged.
+7. **No standing, nothing written.** A member who owns neither the session nor the machine presses an add: `not-theirs`, and the door was never run. The session's owner presses a retire while the daemon is down, the scripted sminos then restates the session under another owner, the daemon starts: `not-theirs`, the door never run. A session's owner who does not own the machine presses a create: `not-theirs`. An owner presses a retire that names a session MAWS runs (a row that carries a thread's id and whose session the endpoint holds as lane B): `not-theirs`, the door never run.
+8. **The sync's cost is under F7's bound.** By the reading and the count F7 names; the count is seen here too, from the scripted sminos's own record of its runs.
+9. **Only this machine's rows leave it.** The scripted listing holds rows of two other machines, one of them another member's: the bytes uploaded hold none of their session ids, aliases or text.
+
+## Execution
+
+**Verification.** One buildability review of this document by the `doperpowers:adversarial-reviewer` agent, and one re-review of what it changed, before the build. The branch is reviewed through doperpowers:review-code at **medium** (the composite's Verification names FV2's rung), its brief naming this document and the commit that added it. The review's brief says what the acceptance's clauses 4, 5, 7 and 9 guard: bytes that must not leave, and acts that must not be applied. The store's holder is told what changed in `src/endpoint/store/kind.ts` and `press-check.ts` when the pull request opens.
+
+**Constraints that bind every milestone.**
+
+- **The authoring MacBook runs no typecheck, no Electron e2e and no whole suite.** There, one test file a run, under `nice` (`nice -n 10 pnpm exec vitest run <file>`; `nice -n 10 pnpm exec eslint <file>`). Every other check is a hosted gate: `scripts/ci-gate.sh` tests the committed head on GitHub Actions, so a commit must already hold what the gate needs. `--affected` runs are for iterating and are never landing evidence.
+- **MAWS is public.** No host name, address, account, project id, secret's name or value, or path of the owner's in code, fixtures, this document or the pull request; the docs gate refuses a home-folder path. A fixture's hosts end in `.test`; its sessions, channels and text are invented, or taken from `src/shared/peers/fixtures/`, which were recorded scrubbed. Nothing a real sminos printed on the owner's machine is committed.
+- **The engine knows no kind** (H2's constraint, kept). No file under `src/endpoint/store/`, nor `press-check.ts`, nor the new `channel-standing.ts`, imports from `src/endpoint/fleet/`, `src/shared/fleet/` or `src/services/`; `store/kind.ts` gains one target and nothing else. `door(`, `stage(` and `known(` stay called from one file (`test/endpoint/store-one-door.test.ts`).
+- **The sheet's files are not edited:** `sheet-standing.ts`, `authorize.ts`, `actions.ts` and their suites. The channel's standing is a module of its own beside them.
+- **The mawsd side imports types alone from the endpoint and the protocol package** (`src/mawsd/endpoint-seam.ts`'s header says why): the new seam under `src/mawsd/` holds no runtime import of either.
+- **Nothing logs content.** A log line may carry a kind's name, a record's id, a press's key, a refusal's name, a count and an exit code; never an alias, a works-on line, a summary, a door's `words`, or anything a command printed.
+- **No new dependency, no new IPC name.** Nothing here crosses a process boundary that is not already crossed, so `WIRE_MINOR` does not move. Should the build find it needs a name, it takes the next free number at landing and adds `e2e:cross-build` (the landing architect's rule).
+- **The floor of the listing is Peers'.** `PeersListingService` refuses a sminos below `PEERS_SMINOS_FLOOR` and a listing any of whose rows lacks `by_machine`; FV2 inherits both and adds no version check of its own for reading. The door needs sminos 1.80.0, which that floor is above.
+- **Binding inheritance:** D12's two paragraphs marked binding that this child builds: membership comes from each thread's own machine (F6), and who may press each act (F9). The store's sections 4 and 5 as H2 built them. **Contracts:** V4 (the door's lines and answers are FV3's published set, pinned in M3; the records are this document's, under Interfaces); the store's Z6, whose engine side gains F9's target.
+
+**Decisions that span the milestones.** Each is this child's own unless it names a ruling; code and tests cite them by id.
+
+- **F1. Two kinds, `session` and `channel`.** The composite's writer took the store's holder's point: everything the hub does is per kind (a kind's switch and `set`, its list and baseline, its index entry and private count, a push subscription's list), so one kind holding both sorts could not be switched or subscribed apart. A `session` record is one session of this machine, whose it is that session's owners'. A `channel` record is one channel as this machine's copy of its log says, whose it is the machine's owners'. Presses belong to `channel`: its door is `sminos channel act`, a retire among its acts. `session` takes no press. *Lost:* one kind with an id prefix for each sort, this document's first draft.
+- **F2. One switch, off at landing.** `MAWS_FLEET_STORE` in the daemon's own environment, `1` or `0`; unset, the constant `FLEET_STORE_DEFAULT_ON`, which is `false`. Read once where the daemon builds the endpoint's extras. Off: no source is handed to the endpoint, no kind is built, and where no other kind is given the store's engine does not exist, as before this child. On: both kinds. The constant turns `true` in the change that first needs the records on every Mac (FV4's sitting or the store's switch-over), which is not this child's. *Why no switch a kind:* nobody has asked to sync sessions without channels; two kinds keep that possible at the hub, and a machine's switch for one is added when it is wanted.
+- **F3. A record carries sminos's row under sminos's names, by an allowlist** (`FLEET_ROW_FIELDS`, Interfaces). The whole row is not sent: it holds the session's working directory, repository, branch, worktree and engine facts, which D12 does not list and no reader draws. A field of the list that is absent or not of its type is left out; a row whose `session`, `machine`, `state` or `local` is not of its type is no record. Beside the row, three things that are not sminos's: `read_at`, the moment the row was read, from which each `*_age` counts back; `lane`, as the endpoint's own record has it; and `appSessionId` for a session MAWS runs. *The ages are held steady:* an age is true only at its read, so a record rebuilt at each read would change every digest every time. Where a new row equals the one last sent for that session in everything but the ages, and each moment its ages imply (`read_at` less the age) is within `FLEET_TIMING.steadyMs` of the moment the last one implied, the last `read_at` and ages are sent again. The Peers spec's field table (§11) is the authority for the fields Peers reads; a test holds the allowlist to `SminosRowSchema`'s keys, less `local`, which a store row does not carry (it is the uploading machine's by construction).
+- **F4. What is sent, and what is open.** One function decides both, from one synchronous look at the endpoint's own records, and both kinds call it; nothing else decides either.
+  - A row is **sent** as a `session` record when all of these hold: it is marked `local`; its state is neither `retired` nor `gone`; the endpoint holds a record for its session (`rl10.members`' `recordOf`, which reads the member frame sminos reported, whatever its lane, and writes nothing; it holds only this machine's sessions); that record's `access` is not `private`; and its owners resolve to between one and `STORE_OWNERS_MAX` members. Where two local rows name one session, the first in the listing's order that has not ended is its row, so a session has one record. Owners resolve as authorization resolves them: a member id stands, and `@machine` is the machine's owners as the head gives them (`machineOwnerMembers`, `src/endpoint/grants.ts`).
+  - A session whose record says `private` is counted in the `session` kind's `status.private`, by its resolved owners, with no notice; at most `STORE_PRIVATE_MAX` owner sets, the largest counts first. A session with no record is neither sent nor counted: its privacy cannot be read, and the store's rule is that it is then private.
+  - A sent session is **open** when every owner of the machine is among its resolved owners: every reader of a machine-owned record may then read that session's record.
+  - *Why the endpoint's records and not the listing:* D12 binds that the machine's own record of privacy decides. The listing carries no access, and the endpoint's records are what every other decision on this machine reads.
+- **F5. A `channel` record names no session.** It is made for each channel some open session's row lists, from `sminos channel show <id> --json`, and carries only: the channel's id and name; the lead's event; each pin's event; the requests this machine wrote; the devcloud hosts it knows (Interfaces has the shape). Of what `channel show` prints, these never leave: `members`, the pool's counts (they count members a reader may not see), a request's `session`, `target`, `by` and `machine`, a host's `account`, `creator` and its owner's `session` and `alias`, the `devcloud` coverage object, and a writer's name wherever it is not a person's (`<machine>/human`, by `person_writer`'s grammar). A thread's id is kept, in the lead, in a request and as a host's owner, only where it is the `thread` of an open session of this machine; otherwise it is null, and a lead says it is cut so that a reader does not take it for a cleared lead. A request's `reason` is kept only where it is a plain word (lower-case letters, digits and `-`). The cut is applied at every read, to a kept copy as to a fresh one, since which sessions are open can change with no change of the channel. *Why a remote thread's id is cut too:* this machine holds no record of its privacy. The cost is that a request this machine wrote for a thread of another machine shows with no thread (Limits).
+- **F6. Membership is the thread's own machine's word, and the merge is a pure function.** A thread is in a channel when its `session` record's row lists the channel; a `channel` record never adds one (D12, binding). `mergeFleet` (`src/shared/fleet/merge.ts`), which this child builds and FV4 consumes, makes one channel of several machines' records by the rules under Interfaces: the newest event wins for the lead and for each pin, requests join by id with a settled state over a pending one, a host's details come from whichever record has them, and a session in two channels is in both and counted once. It is built here because acceptance 3 and 5 are statements about it.
+- **F7. When a read runs, and what it may cost.** *The bound:* the sminos commands these kinds cause use under 0.6 CPU seconds a minute, averaged over any hour, on a machine of the owner's fleet's size whose sessions change state continuously (1% of one core, the floor of `docs/doperpowers/specs/2026-12-02-perf-under-load-design.md`); and none at all, with no spine load, in an hour in which nothing below moves. *How it is held:*
+  - A change of the set of sessions, of a session's lane, access, owners or channels, of the machine's owners, or of a lane B session's join reads at once (after `settleMs`). These are rare and one of them is a privacy turn, which the store wants gone from the hub in seconds.
+  - A change of only a session's state, alias, project or title is let through at most once in `churnMs`, and is followed by one more read `churnMs` later, since a summary is written after its turn ends and nothing signals it.
+  - A channel is shown again when it is new to the set, when this machine's door applied an act to it, or when its kept copy is older than `channelMs` at the end of a `session` read. Nothing shows a channel on a timer.
+  - What paces this is kept on disk (`fleet-kept.json`), because a unit daemon re-executes after every release of the spine: an in-memory pace would let every restart read.
+  - *How it is measured.* A reading and a count. The reading (M1): the user and system CPU seconds of `sminos list --org --json` and of `sminos channel show <id> --json` for each channel with a local member, the median of three runs each on one of the owner's Macs at an ordinary load (Peers' M0 read 1.6 to 1.8 s for the listing). The count (M2, a suite on the injected clock): once a first read has settled, an hour in which twenty sessions in eight channels change state every ten seconds causes at most 13 runs of the listing and shows each channel at most once; the hour after it, with nothing moving, causes no command and loads no spine. The bound holds when 13 × the listing's reading plus each channel's reading once is under 36 CPU seconds. Where the reading breaks it, `channelMs` and then `churnMs` are raised to the smallest values that hold it, never below their defaults, and the reading, the count and the constants are written under Interfaces.
+  - *Lost:* a hold on the listing service, which keeps its two-second stamp timer running inside the spine; a read at every slow pass, 2.5% of a core; state taken live from the endpoint's records between reads, which is the better answer to a state five minutes old and needs rows kept across the daemon's re-execution and a rule for a row whose listing lags its state (Limits).
+- **F8. A read is whole, and its records come from one moment.** Everything that awaits comes first: the link to sminos (below), the listing, the channels shown. The records are then made in one synchronous step from the rows read and the endpoint's records as they are in that step. A read answers null, so no list is sent and the copy stands, while sminos is not linked (`rl10.sminosView()` null: answered at once, with no spine loaded) or its restatement is open (`restating`: waited for `linkWaitMs` first), and when the listing cannot be read (logged once a cause). A channel that cannot be shown does not fail the read: its kept copy is used whatever its age, and with none kept the channel has no record in that read (logged once a channel). *Why the difference:* without the link or the listing nothing says which sessions are private, and a record must never be removed because the machine could not read it; a channel's record is replaceable, and one broken channel must not stop every session's sync.
+- **F9. Who may press, judged by the store's check** (the store's holder's ruling; D12, binding). `store/kind.ts`'s `PressTarget` gains `{ of: 'channel'; thread; session; machine? }`. An add, a remove and a retire need the member to own the thread's session; a create needs that and the machine; a pin and an unpin need the machine and use today's `{ of: 'machine' }`. The press says which session the owner was shown for the thread in its signed `bound`; who owns that session is read from the endpoint's own record, never from the press. `press-check.ts` judges the target through `src/endpoint/channel-standing.ts`, built like `sheet-standing.ts`: prepared once, then judged in the synchronous step before `stage` and before `door`; Interfaces has its table. The step also notices that the machine's sessions moved since the listing it reads from: that answers *moved*, and the standing is prepared again. *What "standing changed while it waited" needs from `stands()`:* nothing. A press is judged from the top when it is handed and again in the step before the door, each time against the head, the ranks and the records as they are then; `stands()` covers only what `admit` read, which is the door's version.
+- **F10. One press, one act, and the door's verdict is the receipt.** A press of kind `channel` has `record: null`, no files, exactly one line, which is the door's line exactly, and a `bound` of `{ session }` for an act on a thread and null for a pin. `admit` reads the press, the pinned set's guards and the door's version, and nothing else. The door is run once for a line; running it is the lookup (FV3's K7), so the kind gives no `known` and no `stage`. Interfaces has what each exit becomes. The verdict is returned as printed: its `words` are about the thread the member has just been judged an owner of.
+- **F11. Landing in two parts where the store's H1 is late.** M4 runs against the hub's local runner keeping a store, which is H1's and is not on master at this writing. M1 to M3 are proved on H2's double. Where master does not hold H1 when M3 is reviewed clean, the executor stops with BLOCKED naming this decision; the dispatching session then waits for H1 or has M1 to M3 landed as a first part, which F2's switch makes safe.
+
+## Plan of Work
+
+### M1 — The records, the cut, the merge, and the machine's side of the reader
+
+**What exists at its end.** The shapes both kinds send and FV4 reads, the function that cuts a channel's record, and `mergeFleet`, each with its suite. A spine service that runs `sminos channel show`, `sminos channel act` and `sminos channel act --set`, and a seam that gives the endpoint the listing and that service across the spine. Nothing calls the seam yet. The reading of F7 is taken and written under Interfaces.
+
+**What it touches.** New: `src/shared/fleet/` (`records.ts`, `merge.ts`, `source.ts`, `timing.ts`, their suites); `src/services/channels/` (the service and its suite); `src/mawsd/fleet-seam.ts`. Edited: `src/services/spine-root.ts` (`SpineRoot.channels`, made where `peers` is, from the same inputs). `src/shared/fleet/` is the directory the composite gives FV4; this child writes its first files.
+
+**Interfaces.** Exposes `SESSION_KIND`, `CHANNEL_KIND`, `SessionBody`, `ChannelBody`, `FLEET_ROW_FIELDS`, `fleetRow`, `cutChannel`, `mergeFleet`, `FleetSource`, `ChannelsService`, `FLEET_TIMING` (all under Interfaces). Consumes `PeersListingService` and `RawRow`, `locateCommand` (`src/services/sheet/locate.ts`), `runBoard` and `boardEnvironment` (`src/services/task-board/cli.ts`).
+
+**Decisions that are this milestone's.**
+
+- **The channels service is the board's service in small.** It finds the command as the listing service does, runs it with no shell, the parent session's variables removed and `SMINOS_HOME` set, bounds each run (`showMs`, `actMs`, `setMs`) and never rejects. `show(id)` answers the parsed object or that it could not be had; it does not interpret it. `act(line)` writes one line to standard input and answers the exit code and the output, uninterpreted. `doorSet()` answers `set` with the set's number and acts, `none` where the command is not installed or exits 2 for `--set` (a sminos with no door), and `unknown` for anything else. It registers no command on the bus: its one caller is in process.
+- **The seam loads the spine as an event** (`spine.ensure('event')`, which wakes no engine host), as `store-seam.ts` does for a kind's reads, for each of the source's calls, and answers a failure, never a throw, while the spine cannot be loaded. It holds nothing of the listing service: `listing()` and `fresh()` are the service's own, the first answering a kept listing under ten seconds old and otherwise reading, the second always reading.
+- **`cutChannel` takes what `channel show` printed and the set of open threads' ids, and returns a `ChannelBody` or null.** It reads openly, as `cutRow` does: a field it does not know is dropped, a field it knows of the wrong type is left out or, for the id and the name, makes the result null. It is the only place a `channel show` object is read, so F5's list is proved in one suite.
+- **The reading.** On one of the owner's Macs with sminos at the listing's floor or above: three runs of each command of F7 under `/usr/bin/time -l`, the medians taken; and one run of each command piped to a script that prints only key paths and types, compared by eye with the shapes `fleetRow` and `cutChannel` read. The medians, the number of channels and the constants that follow go under Interfaces; the outputs are not committed. A shape that differs from what this document says is fixed here, in the code and under Interfaces, before M2.
+- **Pitfalls seen in the code.** `channel show --json` prints `lead_event` only where the log holds a lead event and every writer's file reads; absent is "this copy cannot say", not "no lead". `pins` lists an unpin, with `op: 'remove'`. A pin's `id` is there only for a person's pin. `pool[].vm` is there only for a machine devcloud answered for, and `spent` moves at every read, so a host's entry changes the record's digest each time it is shown: that is why a channel is shown at most once in `channelMs`. A row's `thread` is a thread's id and is not its `session`.
+
+**What it does not touch.** `src/endpoint/`; `src/services/peers/`; the daemon; any wire file. The source's type is in `src/shared/fleet/`, which the endpoint may import and whose rows are untyped there, because the endpoint module imports nothing of `src/services/`.
+
+**What it proves.** F3's allowlist against `SminosRowSchema` and against the recorded rows of `src/shared/peers/fixtures/`; F5, field by field: for a `channel show` object that names one session in every place a session can be named, the cut's output holds none of that session's ids or names unless its thread is in the open set, and never a member, a count, a non-person writer or an account; a cut lead is told from a cleared one; `mergeFleet`'s rules, each with a pair of records that differ in it, and acceptance 5's shape (a stale machine's record cannot add a member, since no record holds one); the service's three calls against a scripted sminos, each exit of the door passed through unread.
+
+### M2 — The two kinds sync
+
+**What exists at its end.** With the switch on, an endpoint keeps the hub's copy of this machine's sessions and channels current, paced by F7. Acceptance 1 to 5, 8's count and 9, on H2's double.
+
+**What it touches.** New: `src/endpoint/fleet/` (the reader that both kinds share, the two kinds, the pace and what is kept), with suites under `test/endpoint/`. Edited: `src/endpoint/endpoint.ts` (`EndpointOptions.fleet`, the source; where it is given, the two kinds are built and join `options.store`'s), `src/endpoint/index.ts`, `src/endpoint/state/store.ts` and `state/unenroll.ts` (`fleet-kept.json`, kept as `store-synced.json` is), `src/mawsd/endpoint-seam.ts` (`EndpointExtras.fleet`), `src/mawsd/daemon.ts` (F2's switch and the seam).
+
+**Interfaces.** Consumes M1's shapes, `FleetSource` and `FLEET_TIMING`; H2's `StoreKind`, `KindRead` and `KindStatus`; `rl10.members` and `rl10.sminosView()`; `machineOwnerMembers`. Exposes the reader's `ask`, `mark` and `of`, which are M3's `ThreadSource` (Interfaces), and `channelActed(id)`, which M3's door calls.
+
+**Decisions that are this milestone's.**
+
+- **One reader, two kinds.** The reader owns the rows last read, the pace and the kept file. Each kind's `read()` asks it for that kind's records; the listing service makes one command serve two asks that come within ten seconds. Each kind's list is whole on its own. The engine runs the two kinds' passes apart, and nothing here orders them: a reader of the copy already meets a channel whose members it has not read yet.
+- **The stamps** (Interfaces has the table). `session`'s is the digest of what must sync at once, the churn mark as last let through, and a counter. `channel`'s is the digest of which sessions are open with their channels, and a counter. Both are null while sminos is not linked or restating, so the engine's pass reads and the read answers null. Every part is kept on disk or computed from the endpoint's records, so a daemon started again computes the stamp it had and reads nothing. *Why a counter and not a mark of content for what a channel's log says:* it can be learnt only by running the command, and the events that make a read worth its cost are known when they happen.
+- **`watch`** for both kinds is `rl10.members`' `onChange` and a change of the org's head, settled for `settleMs`; for `session` also the pace's own timers, and for `channel` the reader's word that its counter rose. Neither loads the spine. A timer that the daemon's exit loses costs one late read at most.
+- **A session the endpoint holds that no row names yet** (a seat spawned seconds ago) is read for again `arrivalMs` later, twice at most for one session.
+- **`fleet-kept.json`** holds the pace, the steadied ages and the `appSessionId` last seen for each session sent, and each channel's copy as `channel show` printed it, less what F5 never sends (so a thread's id is in it, and the cut is applied at every read). It follows `store-synced.json`'s rules: one out of shape is nothing held and costs one full read; it is moved aside at unenrolment. *Why the `appSessionId` is kept:* across a restart with the spine cold a lane B member is not joined again, and a record that lost and regained the id at every restart would be uploaded each time.
+- **A record too large** is the engine's to stub; `stub` answers a session's alias and state, and a channel's name and `channel`.
+- **Pitfalls seen in the code.** `sminos list --org --json` prints every machine's rows this machine can read: F4's first condition is what keeps the others here, and acceptance 9 proves it. `rl10.members` keeps what it held when sminos's connection ends, until the next restatement: that is why the link is asked for and not the map's size. `Members.record` for lane B under an app session can write the handed-off mark; a read here must write nothing, so `recordOf`. `test/endpoint/hub-link.test.ts` is in `TIMING_NODE_TESTS` (`vitest.config.ts`); a new suite that waits on real timers belongs there, and one that injects its clock does not. `eslint.config.js` lets only named suites under `src/mawsd/` reach inside the endpoint module.
+
+**What it does not touch.** `press-check.ts`, `store/kind.ts`, any door. The `channel` kind's `admit` refuses every press `malformed` until M3; `session`'s always does.
+
+**What it proves.** Acceptance 1 to 5, 8's count and 9, on H2's double with the rig of `test/endpoint/store-rig.ts`. Beyond them: a second engine over the same state directory and unchanged records sends both lists on the new link and asks the source for nothing; a read while sminos is restating answers null and the hub's copy stands; a listing that fails sends no list; a channel that cannot be shown keeps its kept copy and the sessions still sync; a session turned private between the listing's read and the step that makes the records is in no record of that read; a state change inside `churnMs` moves no stamp, and the one after it does; a lane B member unjoined after a restart keeps its `appSessionId`; with the switch off the endpoint's `hello` lists what it lists today.
+
+### M3 — The acts
+
+**What exists at its end.** A press of kind `channel` is judged by the store's check on a target of its own and handed to sminos's door once. Acceptance 6 and 7 on H2's double.
+
+**What it touches.** New: `src/endpoint/channel-standing.ts`; `src/shared/fleet/acts.ts` (the guards for a line, a verdict and a press's bound) and `src/shared/fleet/channel-act/` (sminos's published set, copied whole, beside a provenance note naming the doperpowers merge commit, the sminos version and the set's digest). Edited: `src/endpoint/store/kind.ts` (the target, and its header's line on what `admit` names), `src/endpoint/press-check.ts` (the target's branch, the context's `channel`, two words), `src/endpoint/endpoint.ts` (the check's context), `src/endpoint/fleet/` (the `channel` kind's `admit` and `door`), `test/endpoint/press-check.test.ts`.
+
+**Interfaces.** Consumes M2's `ThreadSource` and `channelActed`, M1's `FleetSource.act` and `doorSet`. Exposes nothing new to a later milestone.
+
+**Decisions that are this milestone's.**
+
+- **The standing's table is under Interfaces and is the whole of it.** The module speaks of a thread, a session and a member, and knows no kind. It carries its own once-more rule, in `judgedOnce`'s form, since `sheet-standing.ts` is not edited.
+- **`press-check.ts` gains two words:** the refusal's detail `channel`, and the wait `channel-unavailable`. A target whose `thread` or `session` is empty is `malformed`, `no-session`, as a sheet target naming none is. Every check of `unmoved()` is made again on the continuation after a standing prepared once more, as for a sheet.
+- **`admit`**, in this order: the press's shape (F10), by the pinned set's guards, else `malformed`; the door's version through `doorSet()`: `none`, or a set that does not list the act, is `old-door` with the detail `no-door`; `unknown` is a wait; then the target. `stands()` is true while the token `doorSet()` answered is the one the kind last saw.
+- **The pinned set is held by a test** that recomputes its digest, takes every example line and verdict through the guards, and refuses every line of `invalid.json` and `rejected.json`. The guards are written by hand to the schemas' subset; no schema library is added.
+- **After a receipt whose verdict is `applied` or `pending`** the kind calls `channelActed` with the verdict's channel, so the copy shows the act within seconds and not at the next refresh.
+- **A session MAWS runs is refused before the door.** The standing answers *lost* for a session the endpoint holds as lane B, so a retire aimed at one ends `not-theirs`; the door refuses one too (FV3's K11). Two checks, because ending a session MAWS will restart cannot be undone.
+- **Pitfalls seen in the code.** The door refuses a caller that is a session (exit 3): the run must lose the parent session's variables, as the board's does. A verdict's `key` is the line's, not the press's. `refused` with `reason: 'key-reused'` is a verdict and so a receipt. `judgePress` freezes the press it proved: the kind changes nothing of it.
+
+**What it does not touch.** The road and the record of answers (`road.ts`, `answered.ts`); the `session` kind; sminos.
+
+**What it proves.** Acceptance 6 and 7 on the double with the rig of `test/endpoint/store-press-rig.ts`. In `press-check.test.ts`, the target's matrix: *holds* for the session's owner, and for a create only with the machine too; `not-theirs` with `channel` for a member who owns neither, for a thread the listing does not name on this machine, for a thread whose row names another session than the bound's, and for a lane B session; *moved*, then judged again, when the ranks are no longer current and when the machine's set of sessions moved between the judgment and the step; a session's owners changed between the two answers by the record as it is in the step; `channel-unavailable` as a wait when the listing cannot be read and when the listing names a session the endpoint holds no record of. Beyond them: each exit of the door becomes what Interfaces says; a verdict out of shape or under another key is a wait and never a receipt; a press with two lines, with a file, with a `record`, or a retire whose line's `session` is not its bound's, is `malformed`; a press of kind `session` is `malformed`.
+
+### M4 — The acceptance on the hub's local runner
+
+**What exists at its end.** `test/endpoint/fleet-store.local.test.ts`, which runs the Acceptance section as written, and the limits written where they are kept. FV2 is whole.
+
+**What it touches.** New: the suite and its scripted sminos under `test/` (Test support). Edited: `vitest.config.ts` (`TIMING_NODE_TESTS`), `docs/tech-debt-tracker.md` (one row for each entry of Limits), this document (Progress, the reading and the count under Interfaces, "For the composite's writer").
+
+**Interfaces.** Consumes everything above, and from H1 as landed: the store in the hub's local runner and the scripted member (`apps/desk-hub/test/support/store-member.ts` on H1's branch). Read H1's execution document, "What H2, the kinds and Fleet Web hold to", before writing the suite.
+
+**Decisions that are this milestone's.**
+
+- **It starts only on a branch that holds master with H1** (F11).
+- **The machine is the built `mawsd`,** as the two suites the Acceptance names start one, with `MAWS_FLEET_STORE=1`. Two daemons for clauses 3 and 5.
+- **"Off" is the daemon stopped,** and "killed" is its process ended between the scripted door's application and the hub's confirmation, which the scripted door's barrier makes exact.
+- **Each clause that says a thing is absent** searches the captured bodies for the literal strings, and first shows that the same search finds them in a control taken before the turn, so a search that could never match proves nothing.
+
+**What it does not touch.** `src/`, but for a defect the acceptance finds.
+
+**What it proves.** The Acceptance section, clause by clause, and with it the whole `unit` gate.
+
+## Concrete Steps
+
+All from the worktree `.claude/worktrees/fleet-view-fv2`, on branch `fleet-view-fv2`.
+
+    nice -n 10 pnpm exec vitest run <one test file>       # iterating on the MacBook: one file a run
+    scripts/ci-gate.sh . --gates unit --affected          # iterating on Actions; never landing evidence
+    scripts/ci-gate.sh . --gates static,unit,probes       # each milestone's end, and the head before review
+
+Expected, near the end: `ci-gate: run <id> success`. A red run names each failed job and keeps its transcript under the directory the script prints; a suite's own result is read with `gh run view <id> --log`.
+
+M1's reading, on a Mac with the owner's sminos, under `nice`, with nothing of the output kept:
+
+    for i in 1 2 3; do /usr/bin/time -l sminos list --org --json > /dev/null; done
+    for i in 1 2 3; do /usr/bin/time -l sminos channel show <channel id> --json > /dev/null; done    # for each channel a local row lists
+    sminos channel act --set                                                                        # expected: {"v":1,"door":"channel-act","set":1,"acts":[…]}
+
+Each `time` prints `user` and `sys` seconds; the reading is the median of their sum.
+
+Before the pull request, on the pushed head (the Mac-only groups are run by the dispatching session where the executor cannot):
+
+    scripts/ci-gate.sh <sha> --gates static,unit,probes,unit:darwin,e2e:lane-a,e2e:remote,e2e:machines,e2e:supervisor-daemon
+
+Those five are the groups H2 named for the files this child also edits (`daemon.ts`, `endpoint.ts`, `endpoint-seam.ts`, `spine-root.ts`); they are expected green with no edit to a spec, since the switch is off. `ci-gate` prints `missing e2e:<group>` for a group the change reaches and the call left out: its warnings on the head are the final word on groups.
+
+**Landing** (the landing architect's rule). The pull request's head holds current master; class 1a (`static,unit,probes`) is green on that exact tree, with every touched e2e group; the architect is then sent the head's sha and the run, and lands it. The pull request names F2's switch and says it is off. Nothing here merges.
+
+## Interfaces and Dependencies
+
+### The records (`src/shared/fleet/records.ts`)
+
+```ts
+export const SESSION_KIND = 'session';
+export const CHANNEL_KIND = 'channel';
+
+/** A `session` record's body. Its envelope: id, the session's id; whose, { of: 'session', session, project, owners } with the
+ *  owners resolved (F4) and the project the endpoint's member frame names, null where it is no store name; lapses null; no bytes; no notice. */
+export type SessionBody = {
+  v: 1;
+  read_at: string;               // ISO, milliseconds: every `*_age` of `row` is seconds before it (F3)
+  lane: 'A' | 'B';               // the endpoint's own record
+  appSessionId: string | null;   // lane B: the endpoint's join, else the one last kept for this session; lane A: null
+  row: FleetRow;                 // sminos's names, FLEET_ROW_FIELDS alone
+};
+
+export const FLEET_ROW_FIELDS = [
+  'session', 'alias', 'short', 'machine', 'project', 'project_id', 'project_kind',
+  'kind', 'opened', 'thread', 'former', 'origin', 'by_machine', 'first_joined', 'seat',
+  'state', 'state_age', 'released', 'charge', 'charge_age', 'status', 'summary', 'summary_age',
+  'channels', 'owners',
+] as const;
+// `origin` keeps `kind` and `spawnerSession` alone, as sminos gave them (already null where its audience withholds the
+// spawner); `seat` keeps `created` alone; `summary` is sminos's object of strings.
+
+/** A `channel` record's body. Its envelope: id, the channel's id; whose, { of: 'machine' }; lapses null; no bytes; no notice. */
+export type ChannelBody = {
+  v: 1;
+  id: string;
+  name: string;
+  /** The last lead event this machine's copy honours; null: the copy cannot say. `thread` null with `cut` false: the lead was cleared. */
+  lead: { thread: string | null; cut: boolean; ts: string; seq: number } | null;
+  /** The last honoured pin or unpin of each machine. `person`: the machine whose person wrote it; null for a member's. */
+  pins: Array<{ machine: string; op: 'add' | 'remove'; id: string | null; person: string | null; ts: string; seq: number }>;
+  /** The requests this machine wrote (`mine`), with what became of each. */
+  requests: Array<{ id: string; op: 'add' | 'remove'; thread: string | null; ts: string | null; state: 'pending' | 'applied' | 'refused' | 'duplicate' | 'withheld'; reason: string | null }>;
+  /** The pool's machines devcloud answered for. `owner`: the owning thread's id, where open. */
+  hosts: Array<{ machine: string; adopted: boolean; provider: string | null; created: number | null; spent: number | null; currency: string | null; owner: string | null }>;
+};
+
+export function fleetRow(raw: unknown): FleetRow | null;                                  // F3
+export function cutChannel(shown: unknown, open: ReadonlySet<string>): ChannelBody | null; // F5; `open`: open sessions' thread ids
+```
+
+Each body has a zod schema beside it, closed, which the reader holds its output to and FV4 reads with.
+
+### The merge (`src/shared/fleet/merge.ts`)
+
+```ts
+export type FleetCopy = { machine: MachineRef; sessions: SessionBody[]; channels: ChannelBody[] };   // what one reader may read of one machine
+export type FleetChannel = {
+  id: string; name: string | null;
+  members: Array<{ machine: MachineRef; session: string }>;
+  lead: { thread: string | null; cut: boolean } | null;
+  pinned: string[];                                    // machines whose newest pin event is an add
+  requests: ChannelBody['requests'];
+  hosts: ChannelBody['hosts'];
+};
+export function mergeFleet(copies: readonly FleetCopy[]): { sessions: Array<{ machine: MachineRef; body: SessionBody }>; channels: FleetChannel[] };
+```
+
+- A channel exists where a session's row lists it or a `channel` record names it. Its members are the sessions whose row lists it, and nothing else. Its name is a record's; where records disagree, the one from the lowest machine ref; null with no record.
+- The lead: of the records' leads, the one newest by `ts`, then `seq`; of two that are equal, the one that is not cut. A newest lead that is cleared is no lead.
+- A pin: for each machine's name, without regard to case, the event newest by `ts`, then `seq`.
+- A request: one for each `id`; a state that is not `pending` over one that is; a thread from whichever copy has one.
+- A host: one for each machine's name; from the lowest machine ref that has it.
+- `sessions` lists each session once, whatever the number of its channels; a session is one machine's, so the same id on two machines is two sessions.
+
+### The machine's side (`src/services/channels/`, `src/shared/fleet/source.ts`, `src/mawsd/fleet-seam.ts`)
+
+```ts
+// src/services/channels/service.ts
+export interface ChannelsService {
+  show(id: string): Promise<{ ok: true; shown: unknown } | { ok: false }>;
+  act(line: string): Promise<{ started: false } | { started: true; timedOut: boolean; code: number | null; stdout: string }>;
+  doorSet(): Promise<{ is: 'set'; set: number; acts: string[]; token: string } | { is: 'none'; token: string } | { is: 'unknown' }>;
+  stop(): void;
+}
+// token: the installed sminos's version as its manifest states it, so a changed sminos is a changed door
+
+// src/shared/fleet/source.ts: what the endpoint's kinds ask of mawsd; each call loads the spine as an event and never throws.
+export type FleetListing = { ok: true; readAt: string; rows: readonly unknown[] } | { ok: false; why: string };   // `why`: the listing service's word
+export interface FleetSource {
+  listing(): Promise<FleetListing>;                     // PeersListingService.listing(), unheld
+  fresh(): Promise<FleetListing>;                       // PeersListingService.fresh(): a read that starts after the call
+  channel(id: string): Promise<{ ok: true; shown: unknown } | { ok: false }>;
+  act(line: string): Promise<{ started: false } | { started: true; timedOut: boolean; code: number | null; stdout: string }>;
+  doorSet(): Promise<{ is: 'set'; set: number; acts: string[]; token: string } | { is: 'none'; token: string } | { is: 'unknown' }>;
+}
+
+// src/shared/fleet/timing.ts
+export const FLEET_TIMING = {
+  settleMs: 2_000,        // a burst of changes is one read
+  churnMs: 300_000,       // a state-only change is let through at most once in this, and trailed once after it
+  channelMs: 3_600_000,   // a channel's kept copy older than this is shown again at the end of a session read
+  arrivalMs: 15_000,      // a session held with no row yet is read for again
+  linkWaitMs: 10_000,     // a read waits this long for sminos's restatement before it answers null
+  rowsMs: 60_000,         // rows the reader holds are read again past this age
+  steadyMs: 90_000,       // F3: how far an implied moment may move and still be the one last sent
+  showMs: 60_000, actMs: 60_000, setMs: 15_000,
+} as const;
+```
+
+*The reading (M1) and the count (M2) are written here when taken:* the listing's median, each channel's, the number of channels, the constants as set, and the count's two numbers.
+
+### The pace (`src/endpoint/fleet/`), kept in `fleet-kept.json`
+
+    kept = { v: 1,
+             churn:   { value: string, at: number, trail: number | null },   // the churn mark last let through, when, and when its trailing read is due
+             owed:    { session: number, channel: number },                  // counters; each only rises
+             basis:   string,                                                // the digest the last channel read was made from
+             sessions: { [session]: { read_at, state_age, charge_age, summary_age, appSessionId } },
+             channels: { [id]: { shownAt: number, shown: object } } }
+
+    U  = digest of, for every session the endpoint holds, sorted: its id, lane, access, resolved owners, channels, resolved appSessionId;
+         and the machine's owners
+    C  = digest of, for the same sessions: state, alias, project, title
+    O  = digest of, for every session the endpoint holds that is not private and whose resolved owners hold every owner of the machine,
+         sorted: its id and channels
+
+All three are computed from `rl10.members` (`sessions()`, `get`, `recordOf`, `memberChannels`, `appSessionId`) and the head, with no spine. A session's resolved `appSessionId` is the endpoint's join, else the one kept.
+
+| when | what the reader does |
+|---|---|
+| `session.stamp()` | not linked, or restating: null. Else, in this order: where `churn.trail` is due, add one to `owed.session` and clear it; where `now - churn.at >= churnMs` and `C` is not `churn.value`, take `C` as `churn.value`, `now` as `churn.at` and `now + churnMs` as `churn.trail`; answer `U`, `churn.value` and `owed.session` joined. With nothing kept, `churn` starts as `C` now, with no trail |
+| `C` is not `churn.value` and the gap is not over | one timer for `churn.at + churnMs`, which tells `session`'s watch |
+| `churn.trail` is set | one timer for it, which tells `session`'s watch |
+| `channel.stamp()` | not linked, or restating: null. Else `O` and `owed.channel` joined |
+| a `session` read ends | the steadied ages and `appSessionId`s kept. Where the digest of what the channel records are made from (each open session's thread id and channels) is not `basis`, or a kept channel's `shownAt` is older than `channelMs`: add one to `owed.channel` and tell `channel`'s watch. A held session that would be sent and has no row: a timer for `arrivalMs` that adds one to `owed.session` (twice at most for one session) |
+| a `channel` read ends | `basis` taken; each channel shown in it kept with `shownAt`; a kept channel no open session lists dropped |
+| `channelActed(id)` | that channel's `shownAt` set to 0; one added to `owed.channel`; `channel`'s watch told after `settleMs` |
+
+A `channel` read shows a channel that has no kept copy, or whose `shownAt` is 0 or older than `channelMs`, one at a time; every other channel is made from its kept copy. A `channel` read and `ask()` use the rows the reader holds where they are under `rowsMs` old and the endpoint's set of sessions has not moved since they were read; otherwise `listing()`, or `fresh()` where the set moved. Both reads make their records in one synchronous step (F8) and write the kept file after it. Under continuous change of state this gives one listing run each `churnMs`, the trailing read and the next release falling together.
+
+### The threads' source and the channel's standing (`src/endpoint/channel-standing.ts`)
+
+```ts
+/** What the standing reads of the machine's threads; the reader of src/endpoint/fleet/ fills it. */
+export interface ThreadSource {
+  /** Makes `of` answer from a listing read after the endpoint's set of sessions last moved. Rejects ChannelUnavailable
+   *  while sminos is not linked or restating, and when the listing cannot be read. */
+  ask(): Promise<void>;
+  /** A mark that moves whenever the endpoint's set of sessions (each id with its lane) moves, and whenever `of` comes
+   *  to answer from another listing; null: nothing to answer from. */
+  mark(): string | null;
+  /** The session this machine's listing holds for the thread: the one local row, not ended, whose `thread` it is. Null: none, or more than one. */
+  of(thread: string): { session: string } | null;
+}
+export type ChannelStandingContext = {
+  ranks(member: string): Promise<SessionRanks>;
+  threads: ThreadSource;
+  /** The lane the endpoint's own record gives the session (`rl10.members`); null: it holds none. */
+  lane(session: string): 'A' | 'B' | null;
+};
+export type ChannelVerdict = { is: 'holds' } | { is: 'lost' } | { is: 'moved' } | { is: 'unavailable' };
+export type ChannelStanding = (target: { thread: string; session: string; machine?: true }) => ChannelVerdict;
+export class ChannelUnavailable extends Error {}
+export function prepareChannelStanding(member: string, ctx: ChannelStandingContext): Promise<ChannelStanding>;   // ranks, then ask(), then mark() taken
+```
+
+The step, in this order, the first that answers:
+
+| what the step finds | verdict | at `press-check.ts` |
+|---|---|---|
+| the ranks are no longer current | `moved` | prepared again once, every check of `unmoved()` made again; a second `moved` is a wait |
+| `mark()` is null | `unavailable` | wait, `channel-unavailable` |
+| `mark()` is not the one taken at the preparation | `moved` | as above |
+| `of(thread)` is null, or names another session than the target's | `lost` | `not-theirs`, detail `channel` |
+| `lane(session)` is `'B'` | `lost` | the same |
+| `lane(session)` is null | `unavailable` | wait: the listing is ahead of the endpoint's records |
+| `SessionRanks.owns` is absent, or false for `{ target: { lane: 'A', session } }` (it reads the endpoint's record as it is in that step) | `lost` | `not-theirs`, detail `channel` |
+| `machine` is set and `ownsMachine()` is false | `lost` | the same |
+| otherwise | `holds` | the press goes on; nothing is added to `DoorContext` |
+
+`prepareChannelStanding`'s `ChannelUnavailable` is the same wait. `PressCheckContext` gains `channel?: ChannelStandingContext`; with none, a channel target waits `channel-unavailable`.
+
+### The target (`src/endpoint/store/kind.ts`)
+
+```ts
+export type PressTarget =
+  | { of: 'machine' }
+  | { of: 'sheet'; session: string }
+  | { of: 'channel'; thread: string; session: string; machine?: true };
+  // an owner of the session this machine holds for the thread, which must be `session`; with `machine`, an owner of the machine too
+```
+
+### A press of kind `channel`, and what the door's run becomes
+
+| act | the line (FV3's set) | `bound` | target |
+|---|---|---|---|
+| `add`, `remove` | `v`, `key`, `act`, `channel`, `thread` | `{ session }` | `{ of: 'channel', thread, session }` |
+| `retire` | `v`, `key`, `act`, `thread`, `session` | `{ session }`, equal to the line's | the same |
+| `create` | `v`, `key`, `act`, `name`, `thread` | `{ session }` | `{ of: 'channel', thread, session, machine: true }` |
+| `pin`, `unpin` | `v`, `key`, `act`, `channel`, `machine` | null | `{ of: 'machine' }` |
+
+| the door's run | `DoorAnswer` |
+|---|---|
+| exit 0, and standard output is one line that is a verdict of the set under the line's `key` | `receipt`, the verdict as printed |
+| exit 0 with anything else on standard output | `wait` (logged once a press): never a receipt the door did not print |
+| exit 2 | `refusal`, `malformed`: the door took the line for no line, and nothing was applied |
+| exit 75, exit 1, a timeout, a run that did not start | `wait`: the key is as it was, and the same line again answers its first verdict |
+| exit 3 | `wait`, logged: the run kept a session's variable, which is a defect here |
+
+The `channel` kind's status: `on` true; `set` the door's set number where `doorSet()` answered `set` at the last read, else null; `private` empty. The `session` kind's: `on` true; `set` null; `private` by F4.
+
+### Test support
+
+- `test/endpoint/store-hub.ts`, `store-rig.ts`, `store-press-rig.ts`: H2's double of the hub and its two rigs, which M2 and M3 drive with the two kinds in place of the test kind. A stand-in for `FleetSource` and for the endpoint's records, edited by the suite, gives the reader its inputs.
+- The scripted sminos (M1 for the service's suite, grown in M4): a script named in `MAWS_SMINOS_CLI` over a scratch `SMINOS_HOME`, in the manner of `test/support/fake-sminos-board.mjs`. It prints a listing and each channel's `channel show` object from files the suite writes, appends every run's arguments to a file (the count of acceptance 8), and for `channel act` keeps a ledger: a line's key applied once, its first verdict answered again, a barrier file at which it waits between applying and printing. Its verdicts are the pinned set's examples. Beside it in M4, sminos's side of RL10 as `test/support/sminos-frames.ts` and the endpoint's local suites stand it in: `member` frames with owners and access, `gone`, `restated`.
+- From H1 as landed: the scripted member, and the local runner's store.
+
+## Limits
+
+Each is a staleness or a refusal the owner can see, accepted here with its reason; M4 writes each into `docs/tech-debt-tracker.md`'s table with what would close it.
+
+- **A session's state on the page can be five minutes old on an awake Mac.** F7 lets a state-only change through once in `churnMs`. *Closes with:* state taken live from the endpoint's records between listing reads.
+- **A lead, a pin or a request made at a terminal reaches the page at that machine's next channel read,** which a change of membership, an act from the page, or the hourly refresh after a session read brings; on a machine where nothing else moves it waits. Another machine that carries the channel's log and reads sooner shows it first, since the newest event wins. *Closes with:* the endpoint's log relay telling the reader that a channel event passed.
+- **A request this machine wrote for a thread of another machine is carried with no thread** (F5). The page shows its fate by its id.
+- **A channel whose `channel show` keeps failing has an old record, or none,** while its members still show from their sessions' records.
+- **A press on a thread whose seat was refilled since the page drew it is refused `not-theirs`,** in the same word as a member who owns nothing; the page reads the copy again and shows the thread's present session.
+- **A press waits, and is tried again until the hub expires it, while the machine's listing cannot be read** (no sminos, one below the floor, a command that times out).
+- **Losing `fleet-kept.json` costs one read that shows every channel and may send every session's record again.**
+- **The gate proves the acts against a scripted door.** A real `sminos channel act` and a real `channel show` are first met in M1's reading, by shape, and end to end at FV4's sitting.
+- **No machine switch for one kind alone** (F2).
+
+## For the composite's writer
+
+Sentences of `2026-11-28-fleet-view-design.md` at the parent pin that this child's work makes false or incomplete, each with the replacement proposed. None is edited from here.
+
+1. **D12, "The kind", and its table's heading** (binding; ruled by the composite's writer on 2026-12-04). *Proposed:* "Two kinds, `session` and `channel`, since everything the hub does is per kind. A session's record is its owners'; a channel's is the owners' of the machine that sent it. The owner's acts are presses of `channel`."
+2. **D12's table, "its reader", "(sminos 1.78.0 or later)".** *Proposed:* "from a sminos at Peers' floor or above (`PEERS_SMINOS_FLOOR`, the release that carries `by_machine`; 1.83.0), which the listing service enforces; the door and `channel show`'s events need 1.80.0."
+3. **D12's table, "a record is".** *Proposed additions:* "The row is carried by an allowlist of sminos's fields, with three things beside it that are not sminos's: `read_at`, from which each age counts back; `lane`; and `appSessionId`. A channel's record carries no member, no count of members, no writer that is not a person's, and a thread's id only where that thread is an open session of the sending machine: one whose record is sent and whose owners include every owner of the machine. The `session` kind's status counts private sessions by owner set, as the store's section 6 has it."
+4. **D12, "When it syncs", "FV2 measures the cost and settles the trigger".** *Proposed:* "A change of the set of sessions, or of a session's lane, access, owners or channels, is read for within seconds. A change of state alone is read for at most once in five minutes, with one read trailing it. A channel is shown again when its membership moves, when the page's act reached it, or hourly after a session read. The commands cost under 1% of one core averaged over an hour, and nothing while nothing moves. So a state on the page can be five minutes old on an awake Mac, and a lead or pin typed at a terminal waits for that machine's next channel read."
+5. **D12, the advisory merge.** *Proposed:* "settled as `mergeFleet` in `src/shared/fleet/merge.ts`, which FV2 builds and FV4 consumes", with the six rules under this document's Interfaces.
+6. **D12, "Who may press each act", "The machine checks this when the press arrives and again at the door, as for every kind".** *Proposed:* "The store's press check judges a target of its own for these acts (ruled by the store's holder on 2026-12-04): the member must own the session this machine holds for the thread, by the machine's own listing and record, and that session must be the one the press's `bound` says the owner was shown; a session MAWS runs is refused. It is judged when the press is handed and again in the step before the door."
+7. **V4, the door's lines.** *Proposed addition:* "A press carries one line. A press on a thread (add, remove, retire, create) carries `bound: { session }`, the thread's session as the page drew it, which for a retire equals the line's `session`; a pin's bound is null."
+8. **FV2's acceptance, "for a session whose owners differ from its machine's, the bytes uploaded hold nothing of it, its channels' records included".** D12's table sends such a session's record to its own owners. *Proposed:* "after a session turns private the bytes uploaded hold nothing of it, its channels' records included; and for a session whose owners differ from its machine's, the channels' records, which the machine's owners read, hold nothing of it." And add the clause the Peers spec's writer asked for: "nothing of another machine's row is uploaded."
+9. **FV2's edges, "blocked-by H2 (the engine); blocked-by FV3 for the acts".** *Proposed addition:* "its acceptance on the hub's local runner waits for the store's H1; it lands in two parts where H1 is late, the first behind a switch that is off."
+10. **The cut, FV4's directory.** FV2 writes the first files of `src/shared/fleet/` (the records' shapes, the cut, the merge, the acts' guards). *Proposed:* say so under FV4's purpose.
+
+For two other documents, through the dispatching session: the store's Z6 gains the third target and its standing (the store's holder writes it); the Peers spec's §5, "FV2's sync will hold it in process while the store is on", becomes "FV2's sync asks it at each of its reads and holds nothing" (its writer has taken it).
+
+## Outcomes & Retrospective
+
+Pending: written when the branch review is clean and the acceptance has run.
