@@ -31,7 +31,12 @@ export type AttachedStageResult = { ok: true; file: { id: string; kind: Attached
  * What a surface gives the attaching component's caller (§37, Y32): a file the person chose, staged in the surface's own
  * store over its own authenticated path, answered with the id its bytes are kept under, the kind the surface read from
  * them and their size. The bytes are sent as they were chosen, never scaled down; a surface stages one file at a time.
+ * `admit`, asked at the choice, captures what a file chosen now may be staged under (the surface's pairing, its
+ * connection while that takes files) and answers whether that still holds; `stage` sends nothing once it no longer
+ * does, so a file is never staged under a pairing or a connection it was not chosen under. A staging handed no
+ * admission is admitted when it is handed.
  */
 export interface AttachedStageHost {
-  stage(file: Blob): Promise<AttachedStageResult>;
+  admit(): () => boolean;
+  stage(file: Blob, admitted?: () => boolean): Promise<AttachedStageResult>;
 }

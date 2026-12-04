@@ -30,9 +30,10 @@
 // The person's files (the Task Board's B7, §32, §37, Y20, Y23, Y35): a file is staged over the wire's `taskBoard.stage`,
 // an upload begun, its bytes appended in pieces of ATTACHED_PAGE_BYTES in order, and committed; an upload a failure
 // leaves open, or whose commit's answer the wire did not carry, is dropped. One file at a time, a `busy` waited out and
-// the file staged again from its start; and only under what admitted it, the link's generation it was handed under while
-// the store says that link takes files (`takesFiles`): asked before each step, so no piece and no commit of a file goes
-// over a link it was not chosen for, and an upload stopped so is dropped. A line with files, new or let go before, goes
+// the file staged again from its start; and only under what admitted it at the choice (`admit`), the link's generation
+// then while the store says that link takes files (`takesFiles`): asked before each step, so no piece and no commit of a
+// file goes over a link it was not chosen for. An upload stopped so is dropped while its link stands, and never over the
+// link after it, which holds no such upload. A line with files, new or let go before, goes
 // out only while the link takes files: one held stays as it was.
 //
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
@@ -149,8 +150,9 @@ async function stageStep(client: MawsBridge, step: BoardStageStep): Promise<Boar
 
 // One staging of a file: an upload begun, its bytes appended in pieces in order, and committed, each step only while
 // `admitted` holds. A commit the service answered took the upload whatever it said; an upload left open by anything
-// else, a commit unheard among them, is dropped.
-async function stageOnce(client: MawsBridge, file: Blob, admitted: () => boolean): Promise<StageAnswer> {
+// else, a commit unheard among them, is dropped, on the link it began on (`link`) and never after that link moved.
+async function stageOnce(client: MawsBridge, file: Blob, admitted: () => boolean, link: () => number | null): Promise<StageAnswer> {
+  const began = link();
   let upload: string | null = null;
   const letGo: StageAnswer = { ok: false, why: 'failed', message: STAGE_LET_GO };
   try {
@@ -175,7 +177,7 @@ async function stageOnce(client: MawsBridge, file: Blob, admitted: () => boolean
   } catch (error) {
     return { ok: false, why: 'failed', message: error instanceof Error ? error.message : STAGE_FAILED };
   } finally {
-    if (upload !== null) void client.invoke('taskBoard.stage', { step: 'drop', upload }).catch(() => {});
+    if (upload !== null && link() === began) void client.invoke('taskBoard.stage', { step: 'drop', upload }).catch(() => {});
   }
 }
 
@@ -211,7 +213,12 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     if (!web(url)) return;
     void client.invoke('layout.openExternal', { url }).catch(() => {});
   };
-  const staging = inTurn((file, admitted) => stageOnce(client, file, admitted), wait);
+  const staging = inTurn((file, admitted) => stageOnce(client, file, admitted, store.link), wait);
+  // what a file chosen now is staged under: this generation of the link, while it takes files
+  const admit = () => {
+    const link = store.link();
+    return () => store.takesFiles() && store.link() === link;
+  };
   // Each key let go and not yet answered: the line it carried, the calls carrying it still out, and whether one may have
   // reached the door
   const unanswered = new Map<string, { line: BoardActLine; out: number; reached: boolean }>();
@@ -260,11 +267,8 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     openLink: opening,
     open: opening,
     file: (id, kind, signal) => readFile(client, id, kind, signal),
-    // a file staged under the link's generation it was handed under, and only while that link takes files
-    stage: (file) => {
-      const link = store.link();
-      return staging(file, () => store.takesFiles() && store.link() === link);
-    },
+    admit,
+    stage: (file, admitted = admit()) => staging(file, admitted),
     frame: (document) => sealedFrame(client, document),
   };
 }

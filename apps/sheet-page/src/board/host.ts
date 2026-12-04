@@ -23,8 +23,8 @@
 //
 // The person's files (the Task Board's B7, §33, §37, Y23, Y35): a file is staged with the credential as the body of
 // `POST /api/tasks/files`, one at a time, since the page server reads one such body a browser and answers a second
-// `busy`, which is waited out and sent again; and only under what admitted it: the pairing and the connection it was
-// handed under, while the board's store says that connection takes files (`takesFiles`). A staging waiting its turn or
+// `busy`, which is waited out and sent again; and only under what admitted it at the choice (`admit`): the pairing and
+// the connection then, while the board's store says that connection takes files (`takesFiles`). A staging waiting its turn or
 // a busy wait when either moves is sent no more, so no byte of a file goes under a pairing or to a service it was not
 // chosen for: the credential is read at each request. A line with files, new or let go before, goes out only while the
 // connection takes files: one held stays as it was under its key.
@@ -68,12 +68,13 @@ export function pageBoardHost(deps: {
   const unanswered = new Map<string, BoardActLine>(); // each key let go and not yet answered, with the line it carried
   let under = deps.pairing();
   const staging = inTurn((file) => deps.api.stage(file), deps.wait);
-  // a file staged under the pairing and the connection it was handed under, and only while that connection takes files
-  const stage = (file: Blob) => {
+  // what a file chosen now is staged under: this pairing and this connection, while that connection takes files
+  const admit = () => {
     const pairing = deps.pairing();
     const link = deps.link();
-    return staging(file, () => deps.takesFiles() && deps.pairing() === pairing && deps.link() === link);
+    return () => deps.takesFiles() && deps.pairing() === pairing && deps.link() === link;
   };
+  const stage = (file: Blob, admitted: () => boolean = admit()) => staging(file, admitted);
   return {
     newKey,
     async act(line): Promise<BoardActResult> {
@@ -104,6 +105,7 @@ export function pageBoardHost(deps: {
     get takesFiles() {
       return deps.takesFiles();
     },
+    admit,
     stage,
     openLink: opening,
     open: opening,

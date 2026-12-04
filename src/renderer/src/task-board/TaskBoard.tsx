@@ -51,6 +51,8 @@ export interface TaskBoardProps {
   hrefOf?: (task: string) => string; // a row is an anchor where the surface has addresses
   host: TaskBoardHost;
   memory: BoardMemory;
+  // applies `update` at once to the memory as it stands, before it returns (a store's set): what the board sends is
+  // decided on what the update found there, so a change another board or a remount made first is never sent over
   onMemory(update: (memory: BoardMemory) => BoardMemory): void;
   onClosedShown?(shown: boolean): void; // the Closed tab shows, or no longer does: the surface reads the closed tasks while it does
   onActed?(task: string): void; // the door answered an act on the task: the surface reads it again
@@ -107,18 +109,18 @@ export function TaskBoard(props: TaskBoardProps) {
   // the seenSeq a viewing began from, by task, where this viewing sent a `seen`: its new comments stay marked (K11)
   const [seenFrom, setSeenFrom] = useState<Readonly<Record<string, number>>>({});
   const viewed = useRef<string | null>(null); // the task whose viewing is the present one
-  // The memory as the board last changed it, ahead of the surface's next render: what a choice of files decides at once
-  // (its place in the draft, the draft's bound) is decided on it, several files chosen together among them
-  const latest = useRef(memory);
-  useLayoutEffect(() => {
-    latest.current = memory;
-  });
-  const change = (update: (memory: BoardMemory) => BoardMemory) => {
-    latest.current = update(latest.current);
-    onMemory(update);
-  };
-  const fired = useRef(new Set<string>()); // the waiting presses that went, by key
-  const trying = useRef(new Set<string>()); // the held lines being sent again, by key, while that attempt is out
+  // A change of the memory as it stands, and what it found there: what to send, whether a file may be read or staged.
+  // Decided on the surface's memory and on no render's copy of it, which another board, a remount or a reset may have
+  // moved on from; undefined where the surface did not apply it at once
+  function transact<T>(step: (current: BoardMemory) => { memory: BoardMemory; found: T }): T | undefined {
+    let found: T | undefined;
+    onMemory((current) => {
+      const next = step(current);
+      found = next.found;
+      return next.memory;
+    });
+    return found;
+  }
   const seeing = useRef(new Set<string>()); // the tasks a `seen` is out for
 
   const chosenCard = chosen === null ? null : card(chosen);
@@ -150,7 +152,7 @@ export function TaskBoard(props: TaskBoardProps) {
   const begin = (task: string) => {
     viewed.current = task;
     viewings.current += 1;
-    change((current) => viewing(current, task));
+    onMemory((current) => viewing(current, task));
   };
 
   // A card chosen by an address begins its viewing too, and writes nothing (P13); the list chosen ends the one there was
@@ -177,7 +179,7 @@ export function TaskBoard(props: TaskBoardProps) {
     void host.act(line).then((result) => {
       seeing.current.delete(id);
       if (viewings.current !== during || epoch() !== pairedAt || !appliedFor(result, key)) return;
-      change((current) => opened(current, task, seq, key).memory);
+      onMemory((current) => opened(current, task, seq, key).memory);
       onActed?.(id);
     });
   }
@@ -195,20 +197,16 @@ export function TaskBoard(props: TaskBoardProps) {
     see(task.id, from);
   }
 
+  // A line this board claimed in the memory (its pending line, `sending`), sent
   async function send(line: BoardActLine): Promise<void> {
     const pairedAt = epoch();
-    // what this attempt leaves of the line, its resend's claim let go with it, so a line held again is tried at the next
-    const settle = (update: (memory: BoardMemory) => BoardMemory) => {
-      trying.current.delete(line.key);
-      change(update);
-    };
     // a line with files goes only over a connection that takes them (Y35): held, it waits under its key as it was
-    if (carriesFiles(line) && !host.takesFiles) return settle((current) => hold(current, line.key));
+    if (carriesFiles(line) && !host.takesFiles) return onMemory((current) => hold(current, line.key));
     const result = await host.act(line);
-    if (epoch() !== pairedAt) return void trying.current.delete(line.key); // the memory the line was pressed in is let go
+    if (epoch() !== pairedAt) return; // the memory the line was pressed in is let go
     // not had while the connection stopped taking files: held, never let go as answered
-    if (carriesFiles(line) && !result.ok && result.why === 'failed' && !host.takesFiles) return settle((current) => hold(current, line.key));
-    settle((current) => answered(current, line.key, result));
+    if (carriesFiles(line) && !result.ok && result.why === 'failed' && !host.takesFiles) return onMemory((current) => hold(current, line.key));
+    onMemory((current) => answered(current, line.key, result));
     setTroubles((current) => {
       if (result.ok) return without(current, line.task);
       const lost = current[line.task]?.key === line.key && !current[line.task]!.answered; // this key's answer was lost before
@@ -221,75 +219,86 @@ export function TaskBoard(props: TaskBoardProps) {
     // A Reopen asks the host again at the press whether the door takes one (B6's W19); a reopened task keeps the tab it
     // was chosen under, as a task that closes under its card does (P17), and the list shows it under Open
     if (kind === 'reopen') {
-      if (taskMemory(memory, task.id).pending === null && !host.takesReopen) return;
+      if (!host.takesReopen) return;
       setPicked({ tab, chosen: task.id });
     }
     pressed(task, kind);
   }
 
-  // A press's line, built and sent
+  // A press's line, built in the memory as it stands under a key minted now, and sent where that press claimed it: a
+  // task with an act out, or one waiting for its files, takes no other
   function pressed(task: BoardTask, kind: TaskAct): void {
-    const kept = taskMemory(memory, task.id);
     const key = host.newKey();
-    const { wake } = kind === 'reopen' ? { wake: null } : wakeChoice(task, kept, host.wakesMawsSessions);
-    // a press while files are checked or attach waits for them (§37), holding what was pressed under its key
-    if (kind !== 'reopen' && kept.pending === null && kept.queued === null && kept.files.some((file) => file.state === 'checking' || file.state === 'attaching')) {
-      const waiting = kind;
-      return change((current) => queue(current, task, waiting, key, wake));
-    }
-    const { line } = press(memory, task, kind, key, wake);
-    change((current) => press(current, task, kind, key, wake).memory);
-    void send(line);
+    const { wake } = kind === 'reopen' ? { wake: null } : wakeChoice(task, taskMemory(memory, task.id), host.wakesMawsSessions);
+    const line = transact((current) => {
+      const kept = taskMemory(current, task.id);
+      if (kept.pending !== null || kept.queued !== null) return { memory: current, found: null };
+      // a press while files are checked or attach waits for them (§37), holding what was pressed under its key
+      if (kind !== 'reopen' && kept.files.some((file) => file.state === 'checking' || file.state === 'attaching')) return { memory: queue(current, task, kind, key, wake), found: null };
+      const pressing = press(current, task, kind, key, wake);
+      return { memory: pressing.memory, found: pressing.line };
+    });
+    if (line) void send(line);
   }
 
+  // The task's line not sent, or held, claimed in the memory as it stands and sent again as it was; nothing where none
+  // waits there, or another board's attempt already carries it
   function resend(task: string): void {
-    const offered = again(memory, task);
-    if (offered === null) return;
-    change((current) => again(current, task)?.memory ?? current);
-    void send(offered.line);
+    const line = transact((current) => {
+      const offered = again(current, task);
+      return offered === null ? { memory: current, found: null } : { memory: offered.memory, found: offered.line };
+    });
+    if (line) void send(line);
   }
 
   // A file chosen on a task's card (K38): its place taken in the task's draft at once, then checked, and staged while it
   // still stands there; one chosen where the connection takes no files, or past the draft's bound, attaches nothing and
   // nothing of it is read
   async function attachFile(id: string, file: Blob, name: string | null): Promise<void> {
-    if (host.stage === undefined || !host.takesFiles) return;
+    if (host.stage === undefined || host.admit === undefined || !host.takesFiles) return;
+    const admitted = host.admit(); // the pairing and the connection it is chosen under, which its staging keeps to
     const ref = host.newKey();
-    if (attach(latest.current, id, ref, name) === latest.current) return; // the draft is full
-    change((current) => attach(current, id, ref, name));
+    const placed = transact((current) => {
+      const next = attach(current, id, ref, name);
+      return { memory: next, found: next !== current };
+    });
+    if (!placed) return; // the draft is full
     const pairedAt = epoch();
     const check = await checkAttached(file).catch(() => null); // null: its bytes could not be read
     if (epoch() !== pairedAt) return; // the memory it was chosen in is let go
-    change((current) => checked(current, id, ref, check));
-    if (check === null || !check.ok) return;
-    if (!taskMemory(latest.current, id).files.some((entry) => entry.ref === ref && entry.state === 'attaching')) return; // taken out meanwhile
-    const result = await host.stage(file);
+    // staged only where this check moved it to attaching: not where it was taken out meanwhile, on this board or another
+    const attaching = transact((current) => {
+      const next = checked(current, id, ref, check);
+      return { memory: next, found: next !== current && taskMemory(next, id).files.some((entry) => entry.ref === ref && entry.state === 'attaching') };
+    });
+    if (!attaching) return;
+    const result = await host.stage(file, admitted);
     if (epoch() !== pairedAt) return;
-    change((current) => staged(current, id, ref, result));
+    onMemory((current) => staged(current, id, ref, result));
   }
 
-  // What waits on the memory as it now stands: a press whose files are staged goes as it was pressed, under its key, and
-  // one whose file was refused or taken out is let go; a held line with files goes as it was once the connection takes
-  // files again, and a line not sent while it does not is held (Y35). A resend claims its line until its attempt settles
-  // (`send`), not until a render shows it sending: a resend held again before any render did is tried at the next
+  // What waits on the memory as the last render drew it, each claimed in the memory as it now stands before anything
+  // goes: a press whose files are staged goes as it was pressed, under its key, and one whose file was refused or taken
+  // out is let go; a held line with files goes as it was once the connection takes files again (its claim the pending
+  // line's `sending`, which its attempt leaves held again if files are no longer taken), and a line not sent while they
+  // are not is held (Y35)
   const takesFiles = host.takesFiles;
   useEffect(() => {
     for (const [id, kept] of Object.entries(memory.tasks)) {
       const ready = queuedState(kept);
-      if (ready === 'drop') change((current) => unqueue(current, id));
-      const going = ready === 'go' && !fired.current.has(kept.queued!.key) ? pressQueued(memory, id) : null;
-      if (going !== null) {
-        fired.current.add(going.line.key);
-        change((current) => pressQueued(current, id)?.memory ?? current);
-        void send(going.line);
+      const waiting = kept.queued?.key;
+      if (ready === 'drop') onMemory((current) => (taskMemory(current, id).queued?.key === waiting && queuedState(taskMemory(current, id)) === 'drop' ? unqueue(current, id) : current));
+      if (ready === 'go') {
+        const line = transact((current) => {
+          const going = pressQueued(current, id);
+          return going === null || going.line.key !== waiting ? { memory: current, found: null } : { memory: going.memory, found: going.line };
+        });
+        if (line) void send(line);
       }
       const pending = kept.pending;
       if (pending === null || !carriesFiles(pending.line)) continue;
-      if (!takesFiles && pending.state === 'not-sent') change((current) => hold(current, pending.key));
-      if (takesFiles && pending.state === 'held' && !trying.current.has(pending.key)) {
-        trying.current.add(pending.key);
-        resend(id);
-      }
+      if (!takesFiles && pending.state === 'not-sent') onMemory((current) => (taskMemory(current, id).pending?.key === pending.key && taskMemory(current, id).pending?.state === 'not-sent' ? hold(current, pending.key) : current));
+      if (takesFiles && pending.state === 'held') resend(id);
     }
   });
 
@@ -328,14 +337,14 @@ export function TaskBoard(props: TaskBoardProps) {
           trouble={failed !== undefined && !failed.cannot ? failed.message : null}
           unanswered={failed === undefined || !failed.answered}
           canReopen={host.takesReopen}
-          canAttach={host.stage !== undefined && host.takesFiles}
+          canAttach={host.stage !== undefined && host.admit !== undefined && host.takesFiles}
           now={now}
-          onNote={(note) => change((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), note: cutTo(note, NOTE_MAX) } } }))}
-          onWake={(wake) => change((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), wake } } }))}
+          onNote={(note) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), note: cutTo(note, NOTE_MAX) } } }))}
+          onWake={(wake) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), wake } } }))}
           onAct={(kind) => act(task, kind)}
           onAgain={() => resend(task.id)}
           onAttach={(file, name) => void attachFile(task.id, file, name)}
-          onDetach={(ref) => change((current) => detach(current, task.id, ref))}
+          onDetach={(ref) => onMemory((current) => detach(current, task.id, ref))}
           onTag={(tag) => onView(withFilters(view, tab, { tag }))}
         />
       </div>
@@ -358,7 +367,7 @@ export function TaskBoard(props: TaskBoardProps) {
       onRow={chooseRow}
       hrefOf={hrefOf}
       second={memory.second}
-      onCloseNote={(task) => change((current) => ({ ...current, second: current.second.filter((note) => note.task !== task) }))}
+      onCloseNote={(task) => onMemory((current) => ({ ...current, second: current.second.filter((note) => note.task !== task) }))}
       now={now}
     />
   );
