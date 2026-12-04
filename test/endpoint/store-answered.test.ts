@@ -133,6 +133,20 @@ describe('the record of answers', () => {
     expect(b.unsent()).toEqual([verdict('press-key-0001', 'line-key-0001')]);
   });
 
+  it('ends a press’s send round with its entry: a reply to a send made before the entry was forgotten moves nothing of a new one', async () => {
+    const w = await world();
+    const b = w.book();
+    b.first('press-key-0001', entry('press-key-0001'), b.generation);
+    const sends = b.sends(b.unsent());
+    // the hub names the receipt gone, and the entry is forgotten; the press comes back and is answered anew
+    b.disposed([receipt('press-key-0001')], [], [{ key: 'press-key-0001', part: 'receipt' }], b.sends([receipt('press-key-0001')]));
+    expect(b.get('press-key-0001')).toBeUndefined();
+    b.first('press-key-0001', entry('press-key-0001'), b.generation);
+    // a late reply to the first send, confirming it, is no reply to the entry made since
+    b.disposed([receipt('press-key-0001')], [{ key: 'press-key-0001', part: 'receipt' }], [], sends);
+    expect(b.unsent()).toEqual([receipt('press-key-0001')]);
+  });
+
   it('keeps a confirmed part a week more, and an entry no longer than its press’s age and a week, whatever the hub said', async () => {
     const w = await world();
     const b = w.book();

@@ -91,6 +91,10 @@ export class TestKind implements StoreKind {
   onVerdict: ((n: number) => Promise<void>) | null = null;
   /** Its door changes the receipt object it returned, a moment after returning it. */
   tamper = false;
+  /** What its `admit` answers as a wait, where set: a kind's own word. */
+  admitWait: string | null = null;
+  /** A receipt its door gives in place of its own, where set. */
+  receiptGiven: Record<string, unknown> | null = null;
   /** Fields its door adds to a receipt it makes (a session's name, say), cut by the step where it aims at a sheet. */
   receiptExtra: Record<string, unknown> = {};
   /** Bumped to make every admission's `stands()` turn false. */
@@ -252,6 +256,7 @@ export class TestKind implements StoreKind {
   async admit(press: Press): Promise<KindAdmit> {
     this.calls.push('admit');
     await this.onAdmit?.(this.count('admit'));
+    if (this.admitWait !== null) return { ok: false, wait: this.admitWait };
     if (fs.existsSync(join(this.dir, 'off'))) return { ok: false, refusal: 'switched-off' };
     const needs = Math.max(1, ...press.lines.map((line) => (typeof line.set === 'number' ? line.set : 1)));
     if (needs > this.doorVersion) return { ok: false, refusal: 'old-door', detail: `set-${needs}` };
@@ -300,6 +305,7 @@ export class TestKind implements StoreKind {
       fs.writeFileSync(join(this.dir, 'door.json'), JSON.stringify({ ...applied, [line.key]: raw }));
     }
     await this.onDoor?.();
+    if (this.receiptGiven !== null) return { is: 'receipt', receipt: this.receiptGiven };
     const answer = this.#receipt(press, raw, ctx);
     if (this.tamper && answer.is === 'receipt') setTimeout(() => void (answer.receipt.verdict = 'tampered'), 0);
     return answer;

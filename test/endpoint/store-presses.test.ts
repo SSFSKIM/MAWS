@@ -665,6 +665,66 @@ describe('the review’s findings (M3)', () => {
   });
 });
 
+describe('the review’s findings, second round (M3)', () => {
+  it('hands nothing over while a replaced enrollment is written and its key not yet taken', async () => {
+    const w = await world();
+    await w.press();
+    const d = w.start();
+    // `enroll --replace` in the same org: the enrollment is written, then the key is imported before the engine is told
+    let importDone!: () => void;
+    const importing = new Promise<void>((resolve) => (importDone = resolve));
+    let written = false;
+    w.kind.onAdmit = async (n) => {
+      if (n !== 1) return;
+      const state = d.state.current;
+      state.setEnrollment({ ...state.enrollment!, credentials: { clientId: 'id-two', clientSecret: 'word-two' } });
+      written = true;
+      void importing.then(() => d.engine.enrollmentChanged());
+    };
+    d.connect();
+    await until(() => written, 'the new enrollment written while the press is judged');
+    await sleep(300);
+    expect(w.kind.calls.filter((c) => c !== 'admit')).toEqual([]);
+    importDone();
+    await d.idle();
+    expect(w.kind.calls.filter((c) => c !== 'admit')).toEqual([]);
+    expect(w.hub.calls('answers')).toEqual([]);
+  });
+
+  it('takes a kind’s wait on `admit` as its own `kind-wait`, whatever word it gives, `moved` among them', async () => {
+    const w = await world();
+    const { key } = await w.press();
+    w.kind.admitWait = 'moved';
+    const d = w.start();
+    d.connect();
+    await until(() => w.kind.count('admit') >= 1, 'the press judged');
+    await d.idle();
+    // not the check's own `moved`: nothing is judged again at once
+    expect(w.kind.count('admit')).toBe(1);
+    w.kind.admitWait = 'lighthouse-keeper-rota'; // a plain word that is a record's content
+    d.engine.asked(w.hub.ask({ presses: true })); // the relay asks again on the same link
+    await until(() => w.kind.count('admit') >= 2, 'the press judged again');
+    await d.idle();
+    expect(w.fate(key)).toEqual({ key, state: 'handed' });
+    const said = d.lines.join('\n');
+    expect(said).toContain(`press ${key} waits (kind-wait)`);
+    expect(said).not.toContain('lighthouse');
+    expect(said).not.toContain('(moved)');
+  });
+
+  it('refuses a receipt that is not plain JSON rather than mending it', async () => {
+    const w = await world();
+    const { key } = await w.press();
+    w.kind.receiptGiven = { verdict: 'applied', revision: Number.POSITIVE_INFINITY };
+    const d = w.start();
+    d.connect();
+    await until(() => w.kind.count('door') === 1, 'the door ran');
+    await d.idle();
+    expect(answersNaming(w, key)).toEqual([]);
+    expect(d.lines.some((l) => l.includes(`gave press ${key} a receipt the hub does not take`))).toBe(true);
+  });
+});
+
 describe('the sweep, beyond the acceptance', () => {
   it('reaches a later page though every press of the first page waits on its door', async () => {
     const w = await world();

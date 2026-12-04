@@ -385,10 +385,11 @@ describe('nothing before the org’s state is read afresh on the present link (a
 
   it('waits on a kind that says wait or fails, logging nothing of its error', async () => {
     w.machine.busy = true;
-    expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'busy' });
-    // a wait's reason is logged by the road: a kind's that is not a plain word is the check's own `kind-wait`
-    w.machine.busyWord = 'Waiting on "Lighthouse keeper rota"';
-    expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'kind-wait' });
+    // a kind's wait is always the check's own `kind-wait`: the road logs a wait's reason and acts on `moved`
+    for (const word of ['busy', 'Waiting on "Lighthouse keeper rota"', 'lighthouse-keeper-rota', 'moved']) {
+      w.machine.busyWord = word;
+      expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'kind-wait' });
+    }
     w.machine.busy = false;
     w.machine.throws = true;
     expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'admit-failed' });

@@ -6,6 +6,7 @@
 // store, and neither frame nor call is made, a `store-ask` sent to it among them.
 import { generateSigningKey, keyId, NO_CERTIFICATES, RL1_PROTOCOL, signPress, STORE_PATHS, type PressFate, type SignedOrgState } from 'org-protocol';
 import { MACHINE_ORG_STATE_PATH } from 'desk-hub/protocol';
+import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEndpoint, type Endpoint } from '../../src/endpoint';
@@ -58,7 +59,7 @@ async function world(options: { store: boolean; welcome: string[]; fetch?: typeo
   closers.push(() => endpoint.stop());
   await until(() => endpoint.links.hub.connected, 'the RL1 welcome');
   const storeCalls = () => hub.requests.filter((r) => r.url.startsWith(STORE));
-  return { hub, endpoint, kind, ref, storeCalls, owner, device, chain };
+  return { hub, endpoint, kind, ref, storeCalls, owner, device, chain, stateDir: services.machine.stateDir };
 }
 
 describe('the hosted store on the hub link', () => {
@@ -107,9 +108,10 @@ describe('the hosted store on the hub link', () => {
 });
 
 // The review of M3: one press through a started endpoint, so the press check's context it builds (its org, its policy,
-// its authorizer's ranks, the engine's link) and its read of the org's state (`#syncAfter`, `caughtUp`) are the ones
+// its authorizer's ranks, the engine's link, its scratch) and its read of the org's state (`#syncAfter`, `caughtUp`) are the ones
 // judged. The endpoint's HTTP goes through its `fetch` option: the store's calls to the hub's double, the org's state to
-// a stand-in that serves a view that stops short and then the whole of it. The socket is the stand-in hub's.
+// a stand-in that serves a view that stops short and then the whole of it. The socket is the stand-in hub's. The press
+// brings one file, so the endpoint's own scratch directory is the one its file is fetched into.
 describe('a press through a started endpoint', () => {
   it('holds a press back while the org read stops short, and applies it once the read catches up', async () => {
     let whole = false;
@@ -127,12 +129,13 @@ describe('a press through a started endpoint', () => {
       return new Response(JSON.stringify(view), { status: 200, headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
     const store = new StoreHub({ fallback: orgState });
-    const { hub, kind, ref, owner, device, chain } = await world({ store: true, welcome: ['audience', 'store'], fetch: store.fetch });
+    const { hub, kind, ref, owner, device, chain, stateDir } = await world({ store: true, welcome: ['audience', 'store'], fetch: store.fetch });
     served = chain;
     await until(() => hub.frames('store-ready').length === 1, 'store-ready');
     const key = 'press-key-endpoint';
+    const sha = store.upload('a picture'); // one file, fetched into the endpoint's own scratch and staged
     const press = await signPress(
-      { v: 1, key, org: ORG, machine: ref, member: owner, device: 'a1', kind: kind.name, record: 't1', bound: null, lines: [{ key: 'line-key-endpoint', act: 'done', revision: 1 }], bytes: [], signed: new Date().toISOString() },
+      { v: 1, key, org: ORG, machine: ref, member: owner, device: 'a1', kind: kind.name, record: 't1', bound: null, lines: [{ key: 'line-key-endpoint', act: 'done', revision: 1 }], bytes: [sha], signed: new Date().toISOString() },
       device.channel,
     );
     store.connect();
@@ -146,6 +149,8 @@ describe('a press through a started endpoint', () => {
     whole = true;
     await until(() => fate()?.state === 'answered', 'the press answered');
     expect(fate()).toMatchObject({ receipt: { verdict: 'applied', revision: 2 } });
-    expect(kind.count('door')).toBe(1);
+    expect(kind.calls.filter((c) => c === 'stage' || c === 'door')).toEqual(['stage', 'door']);
+    expect(fs.readFileSync(join(kind.dir, 'staged', sha), 'utf8')).toBe('a picture');
+    await until(() => fs.readdirSync(join(stateDir, 'store-presses')).length === 0, 'the attempt’s files removed');
   });
 });

@@ -92,7 +92,11 @@ export function daemon(dir: string, hub: StoreHub, kinds: StoreKind[], options: 
   const faults = options.answeredFaults;
   const engine: StoreEngine = new StoreEngine({
     kinds,
-    target: () => ({ hub: ENROLLED.hub, credentials: { clientId: 'id', clientSecret: 'word' }, ref: ENROLLED.ref }),
+    // the enrollment as written, read with no await, as the endpoint's `target` is
+    target: () => {
+      const enrollment = state.current.enrollment;
+      return enrollment === null ? null : { hub: enrollment.hub, credentials: enrollment.credentials, ref: ENROLLED.ref };
+    },
     http: { fetch: hub.fetch, sleep: (ms) => sleep(Math.min(ms, 10)), now: () => Date.now() },
     send: (frame) => (frames.push(frame), true),
     readOrg: options.readOrg ?? (async () => true),
