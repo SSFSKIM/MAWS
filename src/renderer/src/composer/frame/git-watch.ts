@@ -33,8 +33,10 @@ const sameAnswer = (a: GitWatch, b: GitWatch) => a.error === b.error && (a.statu
 const older = (held: GitWatch, next: GitWatch) => held.status !== null && next.status !== null && next.status.checkedAt < held.status.checkedAt;
 
 type Held = { machine: MachineRef; directory: string; answer: GitWatch };
-// A watch sent: its folder (the machine, the session and the directory, which its call names) and its flag.
-type Watch = { folder: string; machine: MachineRef; appSessionId: AppSessionId; directory: string; shown: boolean };
+// A watch sent: its folder (the machine, the session and the directory, which its call names), its flag, and the client
+// it was sent through, which it is given back through.
+type Watch = { folder: string; machine: MachineRef; appSessionId: AppSessionId; directory: string; shown: boolean; client: MawsBridge };
+const giveBack = (given: Watch) => void given.client.invoke('git.unwatch', { directory: given.directory, shown: given.shown }, pathTarget(given.machine, given.appSessionId));
 
 export function useGitWatch(appSessionId: AppSessionId, directory: string | null, client: MawsBridge = ipc): GitWatch | null {
   const machine = machineOf(appSessionId);
@@ -58,7 +60,6 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
     held.current = { ...at, answer };
     setWatch(held.current);
   };
-  const giveBack = (given: Watch) => void client.invoke('git.unwatch', { directory: given.directory, shown: given.shown }, pathTarget(given.machine, given.appSessionId));
   useEffect(() => {
     if (!directory) return;
     return client.on('git.changed', (e, from) => {
@@ -67,7 +68,7 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
     });
   }, [machine, directory, client]);
   useEffect(() => {
-    const mine: Watch | null = directory ? { folder: `${machine}\n${appSessionId}\n${directory}`, machine, appSessionId, directory, shown } : null;
+    const mine: Watch | null = directory ? { folder: `${machine}\n${appSessionId}\n${directory}`, machine, appSessionId, directory, shown, client } : null;
     const before = installed.current;
     if (before !== null && before.folder !== mine?.folder) {
       installed.current = null;

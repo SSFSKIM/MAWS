@@ -1007,10 +1007,9 @@ describe('the live first page while the transcript is read again (perf-under-loa
         transport().push({ type: 'assistant', message: { id: `msg_r${i}`, model: 'm', role: 'assistant', content: [{ type: 'text', text: `reply ${i}` }] }, session_id: LONG_SESSION, parent_tool_use_id: null, uuid: `r${i}` });
       }
       await until(() => host.events(id).length >= held + 60, 'the replies streamed');
-      let page: CommandOutput<'session.events'> | null = null;
       let refusal: unknown = null;
       for (let tries = 0; tries < 40 && refusal === null; tries++) {
-        page = await before(cursor).catch((error: unknown) => ((refusal = error), null));
+        const page = await before(cursor).catch((error: unknown) => ((refusal = error), null));
         if (page !== null && (page.events.length > 0 || page.complete)) break;
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
