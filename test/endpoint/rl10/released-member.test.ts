@@ -92,6 +92,24 @@ describe('a released member across a restart (MAWS #974)', () => {
     expect(disk.joins).toEqual({});
   });
 
+  it('forgets a kept join at an explicit `gone`, for a session this start never joined as a member', async () => {
+    const disk = { ...freshDisk(), joins: { [ENG]: APP, [OTHER]: 'app-other' } };
+    const after = start(disk, { live: {} });
+    await after.members.member({ t: 'member', session: OTHER, gone: true });
+    expect(disk.joins).toEqual({ [ENG]: APP });
+  });
+
+  it('forgets the kept joins a completed restatement left out (sminos no longer reports them: ended, or past its 30 days)', async () => {
+    const LEFT = 'd6f3a4b5-2c3d-4e4f-9a5b-6c7d8e9fa0b1';
+    const disk = { ...freshDisk(), joins: { [ENG]: APP, [LEFT]: 'app-left' } };
+    const after = start(disk, { live: {} });
+    after.members.welcome();
+    await after.members.member(memberFrame(ENG));
+    expect(disk.joins, 'nothing forgotten before the restatement completes').toEqual({ [ENG]: APP, [LEFT]: 'app-left' });
+    await after.members.restated();
+    expect(disk.joins).toEqual({ [ENG]: APP });
+  });
+
   it('leaves the spawners’ bridges open while the spine is not loaded: the kept join places it, nothing waits on the index', async () => {
     const disk = freshDisk();
     const before = start(disk, { live: { [ENG]: APP } });

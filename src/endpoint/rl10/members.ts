@@ -349,6 +349,7 @@ export class Members implements RecordSource, CheckoutSource {
       if (listing !== null) listed.delete(listing); // `gone` settles it
       await this.gone(session);
     }
+    this.#forgetUnrestatedJoins(); // MAWS #974
     for (const listing of listed) {
       if (await this.#holdsKept(listing)) continue; // C6.3 (V21)
       if (this.#pins.anyEarly) {
@@ -482,6 +483,7 @@ export class Members implements RecordSource, CheckoutSource {
 
   /** A session that left (or wasn't restated): withdrawn, its record gone. */
   async gone(session: string): Promise<void> {
+    this.#forgetJoin(session); // MAWS #974: a member gone, joined here or only on disk, is joined by nothing again
     if (this.#pins.drop(session)) return; // ticket 851 (R4-6): a held member leaves no trace
     const member = this.#members.get(session);
     // A session held only as a listing (from before a restart) is gone by its listing's id; read before the member goes.
@@ -489,7 +491,6 @@ export class Members implements RecordSource, CheckoutSource {
     this.#members.delete(session);
     if (member !== undefined) {
       this.#apps.delete(session);
-      this.#forgetJoin(session); // MAWS #974
       this.#superseded.delete(session);
       this.#changed(member, member);
     }
@@ -1145,6 +1146,21 @@ export class Members implements RecordSource, CheckoutSource {
     if (joins === null || (joins.get(session) === app && [...joins].every(([other, to]) => to !== app || other === session))) return;
     for (const [other, to] of [...joins]) if (to === app && other !== session) joins.delete(other);
     joins.set(session, app);
+    this.#writeJoins(joins);
+  }
+
+  /**
+   * MAWS #974: a completed restatement names every member sminos keeps, a released one included, so a kept join for an
+   * engine session it left out (ended by `release --end`, or by sminos's 30-day backstop, while the endpoint was away)
+   * names nothing any more.
+   */
+  #forgetUnrestatedJoins(): void {
+    const joins = this.#keptJoins();
+    if (joins === null) return;
+    const held = new Set(this.#pins.held());
+    const stale = [...joins.keys()].filter((session) => !this.#members.has(session) && !held.has(session));
+    if (stale.length === 0) return;
+    for (const session of stale) joins.delete(session);
     this.#writeJoins(joins);
   }
 
