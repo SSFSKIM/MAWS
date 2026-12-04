@@ -10,7 +10,11 @@ import { drain, errno, FakeWatchFs } from '../../../test/support/fake-watch-fs';
 import { GitFixture } from '../../../test/support/git-fixture';
 import { GIT_TIMEOUT_MS, GitTimeoutError, type ExecFileFn } from './runner';
 import { GitService } from './service';
-import { classifyCommonPath, classifyGitPath, classifyRootPath, GitWatcher, INNER_CAP, isNestedRepository, POLL_MS, RECHECK_MS, RECHECK_TICK_MS, refMatters, type WatchFn } from './watcher';
+import { fileMisses, inMemoryMisses } from './miss-memory';
+import { classifyCommonPath, classifyGitPath, classifyRootPath, GitWatcher, INNER_CAP, isNestedRepository, LISTED_RECHECK_MS, MISS_WINDOW_MS, POLL_MS, RECHECK_MS, RECHECK_TICK_MS, refMatters, SHOWN_RECHECK_MS, TURN_READ_MS, type WatchFn } from './watcher';
+
+// perf-under-load M19: #908's 5 s re-read holds on a Mac that missed a file event within the last 24 hours
+const recentMiss = () => inMemoryMisses(Date.now());
 
 const ROOT = '/repo';
 
@@ -33,6 +37,9 @@ function status(over: Partial<GitStatus> = {}): GitStatus {
     ...over,
   };
 }
+
+// perf-under-load M19: a status with one untracked file, a change no event may have told
+const dirtyWith = (path: string) => status({ dirty: true, files: [{ path, oldPath: null, index: '?', worktree: '?', untracked: true }] });
 
 // A watch function that records every open watch and lets the test deliver filesystem events by hand.
 function fakeWatch() {
@@ -354,7 +361,7 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     let facts = { size: 1, mtimeMs: 1 };
     const read = vi.fn(async () => current);
     const emitted: GitChanged[] = [];
-    const watcher = new GitWatcher({ status: read, emit: (e) => emitted.push(e), watch: fake.watch, statFile: async () => facts });
+    const watcher = new GitWatcher({ status: read, emit: (e) => emitted.push(e), watch: fake.watch, statFile: async () => facts, misses: recentMiss() });
     await watcher.watch(ROOT);
     await vi.advanceTimersByTimeAsync(300); // the settle pass
     emitted.length = 0;
@@ -379,7 +386,7 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     const fake = fakeWatch();
     let current = status({ upstream: 'origin/main' });
     const emitted: GitChanged[] = [];
-    const watcher = new GitWatcher({ status: async () => current, emit: (e) => emitted.push(e), watch: fake.watch, statFile: async () => null });
+    const watcher = new GitWatcher({ status: async () => current, emit: (e) => emitted.push(e), watch: fake.watch, statFile: async () => null, misses: recentMiss() });
     await watcher.watch(ROOT);
     await vi.advanceTimersByTimeAsync(300);
     current = status({ upstream: 'origin/main', behind: 2 }); // a fetch, its event not yet delivered
@@ -394,7 +401,7 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     const reads: string[] = [];
     const read = async (directory: string) => (reads.push(directory), status({ repoRoot: directory, gitDir: `${directory}/.git`, commonDir: `${directory}/.git`, dirty: true, files: [{ path: 'a.ts', oldPath: null, index: '.', worktree: 'M', untracked: false }] }));
     const statFile = (path: string) => (stalled && path.startsWith('/one/') ? new Promise<null>(() => {}) : Promise.resolve(null)); // a mount that stopped answering
-    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile });
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile, misses: recentMiss() });
     await watcher.watch('/one');
     await watcher.watch('/two');
     await vi.advanceTimersByTimeAsync(300);
@@ -441,7 +448,7 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
       }
       return status({ repoRoot: directory, gitDir: `${directory}/.git`, commonDir: `${directory}/.git` });
     });
-    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null });
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null, misses: recentMiss() });
     await watcher.watch('/one');
     await watcher.watch('/two');
     await vi.advanceTimersByTimeAsync(300);
@@ -455,6 +462,159 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
       ['/one', (at[0]![1] as number) + 1000 + 30000], // the sweep took 1 s: the next tick 30 s after it ends
       ['/two', (at[0]![1] as number) + 1000 + 30000 + 500],
     ]);
+    watcher.dispose();
+  });
+
+  // perf-under-load M19 (board 951; Design §7a, DL-53): the re-read follows what is shown, and whether events arrive.
+
+  it('re-reads a shown root at 60 s and not before on a Mac with no recent miss; a request with no flag counts as shown', async () => {
+    const fake = fakeWatch();
+    const read = vi.fn(async () => status());
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null });
+    await watcher.watch(ROOT, 'page:1.1'); // no flag: shown
+    await vi.advanceTimersByTimeAsync(300); // the settle pass
+    const settled = read.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS - 1000);
+    expect(read.mock.calls.length).toBe(settled); // nothing before 60 s
+    await vi.advanceTimersByTimeAsync(1000 + RECHECK_TICK_MS);
+    expect(read.mock.calls.length).toBe(settled + 1);
+    watcher.dispose();
+  });
+
+  it('gives a root only listed holders hold no timed re-read on a Mac with no recent miss', async () => {
+    const fake = fakeWatch();
+    const read = vi.fn(async () => status());
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null });
+    await watcher.watch(ROOT, 'page:1.1', false);
+    await vi.advanceTimersByTimeAsync(300);
+    const settled = read.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS * 5);
+    expect(read.mock.calls.length).toBe(settled);
+    watcher.dispose();
+  });
+
+  it('counts a miss when a timed re-read finds a change no event told, and moves the Mac to 5 s for shown roots and 60 s for listed ones', async () => {
+    const fake = fakeWatch();
+    const shownRoot = '/shown';
+    const listedRoot = '/listed';
+    let changed = false;
+    const starts: [string, number][] = [];
+    const read = vi.fn(async (directory: string) => {
+      starts.push([directory, Date.now()]);
+      return directory === shownRoot && changed ? { ...dirtyWith('lost.ts'), repoRoot: shownRoot, gitDir: `${shownRoot}/.git`, commonDir: `${shownRoot}/.git` } : status({ repoRoot: directory, gitDir: `${directory}/.git`, commonDir: `${directory}/.git` });
+    });
+    const logged: string[] = [];
+    const misses = inMemoryMisses();
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null, misses, log: (line) => logged.push(line) });
+    await watcher.watch(shownRoot, 'page:1.1', true);
+    await watcher.watch(listedRoot, 'page:1.1', false);
+    await vi.advanceTimersByTimeAsync(300);
+    changed = true; // its event lost
+    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS + RECHECK_TICK_MS);
+    expect(misses.last()).not.toBeNull();
+    expect(logged.filter((line) => line.includes('missed a file event'))).toHaveLength(1);
+
+    starts.length = 0;
+    const t0 = Date.now();
+    await vi.advanceTimersByTimeAsync(LISTED_RECHECK_MS + 2 * RECHECK_TICK_MS);
+    const shownReads = starts.filter(([d]) => d === shownRoot).length;
+    const listedReads = starts.filter(([d]) => d === listedRoot).map(([, at]) => at - t0);
+    expect(shownReads).toBeGreaterThanOrEqual(10); // every 5 s and a tick
+    expect(shownReads).toBeLessThanOrEqual(12);
+    expect(listedReads).toHaveLength(1); // its first timed re-read, 60 s after its last read
+    watcher.dispose();
+  });
+
+  it('writes only the first miss of a day to the log, and a quiet re-read after an event is no miss', async () => {
+    const fake = fakeWatch();
+    let n = 0;
+    const read = vi.fn(async () => dirtyWith(`f${n}.ts`));
+    const logged: string[] = [];
+    const misses = inMemoryMisses(Date.now() - 60_000); // a miss a minute ago, today
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null, misses, log: (line) => logged.push(line) });
+    await watcher.watch(ROOT);
+    await vi.advanceTimersByTimeAsync(300);
+    const before = misses.last();
+    n = 1;
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + RECHECK_TICK_MS); // a second miss today
+    expect(misses.last()).toBeGreaterThan(before!);
+    expect(logged.filter((line) => line.includes('missed'))).toEqual([]);
+
+    const last = misses.last();
+    n = 2;
+    fake.fire(ROOT, 'f2.ts'); // its event arrives
+    await vi.advanceTimersByTimeAsync(300);
+    expect(misses.last()).toBe(last);
+    watcher.dispose();
+  });
+
+  it('reads a held root at once when it becomes shown, and not when another listed or shown hold joins', async () => {
+    const fake = fakeWatch();
+    const read = vi.fn(async () => status());
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null });
+    await watcher.watch(ROOT, 'page:1.1', false);
+    await vi.advanceTimersByTimeAsync(300);
+    const settled = read.mock.calls.length;
+    await watcher.watch(ROOT, 'page:1.1', false); // a second listed hold: its own status, no more
+    await vi.advanceTimersByTimeAsync(10);
+    expect(read.mock.calls.length).toBe(settled + 1);
+    await watcher.watch(ROOT, 'page:1.1', true); // the root becomes shown: its status, and a pass at once
+    await vi.advanceTimersByTimeAsync(10);
+    expect(read.mock.calls.length).toBe(settled + 3);
+    await watcher.watch(ROOT, 'page:1.2', true); // already shown
+    await vi.advanceTimersByTimeAsync(10);
+    expect(read.mock.calls.length).toBe(settled + 4);
+
+    // the shown holds given back, the root listed again: no timed re-read
+    watcher.unwatch(ROOT, 'page:1.1', true);
+    watcher.release('page:1.2');
+    const listed = read.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS * 3);
+    expect(read.mock.calls.length).toBe(listed);
+    watcher.dispose();
+  });
+
+  it('reads the roots a session ends a turn in once, at most once per root every 5 s', async () => {
+    const fake = fakeWatch();
+    const reads: string[] = [];
+    const read = vi.fn(async (directory: string) => {
+      const root = directory.startsWith('/two') ? '/two' : directory.startsWith('/one/.claude/worktrees/w') ? '/one/.claude/worktrees/w' : '/one';
+      reads.push(root);
+      return status({ repoRoot: root, gitDir: `${root}/.git`, commonDir: `${root}/.git` });
+    });
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null, linkedWorktrees: async () => [] });
+    await watcher.watch('/one', 'page:1.1', false);
+    await watcher.watch('/one/.claude/worktrees/w', 'page:1.1', false);
+    await watcher.watch('/two', 'page:1.1', false);
+    await vi.advanceTimersByTimeAsync(300);
+    reads.length = 0;
+    watcher.turnEnded(['/one/.claude/worktrees/w/src', '/elsewhere']);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reads).toEqual(['/one/.claude/worktrees/w']); // the innermost held root; a folder in none reads nothing
+    watcher.turnEnded(['/one/.claude/worktrees/w']);
+    await vi.advanceTimersByTimeAsync(TURN_READ_MS - 1000);
+    expect(reads).toEqual(['/one/.claude/worktrees/w']); // within 5 s: not again
+    watcher.turnEnded(['/one/.claude/worktrees/w', '/two/x']);
+    await vi.advanceTimersByTimeAsync(1010);
+    expect(reads).toEqual(['/one/.claude/worktrees/w', '/two']);
+    await vi.advanceTimersByTimeAsync(TURN_READ_MS);
+    watcher.turnEnded(['/one/.claude/worktrees/w']);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(reads).toEqual(['/one/.claude/worktrees/w', '/two', '/one/.claude/worktrees/w']);
+    watcher.dispose();
+  });
+
+  it('gives back a hold of the kind the unwatch names, so a listed unwatch leaves the root shown', async () => {
+    const fake = fakeWatch();
+    const read = vi.fn(async () => status());
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null });
+    await watcher.watch(ROOT, 'page:1.1', true);
+    await watcher.watch(ROOT, 'page:1.1', false);
+    await vi.advanceTimersByTimeAsync(300);
+    watcher.unwatch(ROOT, 'page:1.1', false);
+    const settled = read.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS + RECHECK_TICK_MS);
+    expect(read.mock.calls.length).toBe(settled + 1); // still shown: its 60 s re-read
     watcher.dispose();
   });
 
@@ -1177,7 +1337,7 @@ describe('the repository watcher over the watch tree', () => {
     fs.write('a.ts');
     let current = status();
     const emitted: GitChanged[] = [];
-    const watcher = new GitWatcher({ status: async () => current, emit: (e) => emitted.push(e), watch: treeOver(fs), statFile: async () => null });
+    const watcher = new GitWatcher({ status: async () => current, emit: (e) => emitted.push(e), watch: treeOver(fs), statFile: async () => null, misses: recentMiss() });
     await watcher.watch(ROOT);
     await drain();
     await vi.advanceTimersByTimeAsync(1000);
@@ -1744,4 +1904,53 @@ describe('git.changed from a watched fixture repository', () => {
     expect(spy).toHaveBeenCalledTimes(1);
     local.dispose();
   }, 10_000);
+});
+
+// perf-under-load M19: a miss is remembered in mawsd's directory, so a restart within 24 hours keeps #908's timings.
+describe('the last missed file event survives a restart', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), 'maws-missed-')));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('reads 5 s for a shown root after a restart within 24 hours of a miss, and 60 s once they are past', async () => {
+    const file = join(dir, 'mawsd', 'git-missed.json');
+    let changed = false;
+    const read = vi.fn(async () => (changed ? dirtyWith('lost.ts') : status()));
+    const memory = fileMisses(file);
+    const first = new GitWatcher({ status: read, emit: () => {}, watch: fakeWatch().watch, statFile: async () => null, misses: memory });
+    await first.watch(ROOT);
+    await vi.advanceTimersByTimeAsync(300);
+    changed = true;
+    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS + RECHECK_TICK_MS); // the miss
+    first.dispose();
+    expect(memory.last()).not.toBeNull();
+    await vi.waitFor(() => expect(lstatSync(file).isFile()).toBe(true));
+
+    // mawsd restarted: a new watcher over the same directory
+    const again = vi.fn(async () => dirtyWith('lost.ts'));
+    const second = new GitWatcher({ status: again, emit: () => {}, watch: fakeWatch().watch, statFile: async () => null, misses: fileMisses(file) });
+    await second.watch(ROOT);
+    await vi.advanceTimersByTimeAsync(300);
+    const settled = again.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + RECHECK_TICK_MS);
+    expect(again.mock.calls.length).toBe(settled + 1);
+    second.dispose();
+
+    // a day later, no miss since: a third start reads at 60 s
+    vi.setSystemTime(Date.now() + MISS_WINDOW_MS);
+    const late = vi.fn(async () => dirtyWith('lost.ts'));
+    const third = new GitWatcher({ status: late, emit: () => {}, watch: fakeWatch().watch, statFile: async () => null, misses: fileMisses(file) });
+    await third.watch(ROOT);
+    await vi.advanceTimersByTimeAsync(300);
+    const quiet = late.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(RECHECK_MS * 4);
+    expect(late.mock.calls.length).toBe(quiet);
+    third.dispose();
+  });
 });
