@@ -24,8 +24,9 @@ async function world(options: { form?: 'whole' | 'streams'; load?: () => Promise
   await enrolledState(stateDir, ENROLLED);
   const hub = new StoreHub();
   const kind = new TestKind(join(root, 'kind'), { form: options.form, load: options.load });
-  const start = (opts: Parameters<typeof daemon>[3] = {}) => {
-    const d = daemon(stateDir, hub, [kind], opts);
+  /** One daemon; `as`: the kind it is given (a fresh one over the same directory is the kind of a daemon that re-executed). */
+  const start = (opts: Parameters<typeof daemon>[3] = {}, as: TestKind = kind) => {
+    const d = daemon(stateDir, hub, [as], opts);
     cleanups.push(() => d.stop());
     return d;
   };
@@ -199,6 +200,25 @@ describe('a restart, an older link, a lost copy (acceptance 3)', () => {
     const wants = hub.calls('list').map((s) => (s.answer as { want: unknown[] }).want);
     expect(wants.at(-2)).toEqual([{ project: 'p1', writer: 'w1', after: null, held: 0 }]);
     expect(wants.at(-1)).toEqual([]);
+  });
+
+  it('a stream record changed at a number the hub holds replaces the held one, and the pass finishes', async () => {
+    const { hub, kind, start } = await world({ form: 'streams' });
+    const at = (seq: number, title = `Message ${seq}`) => task({ title, stream: { project: 'p1', writer: 'w1', seq } });
+    for (const seq of [1, 3]) kind.write(`w1-${seq}`, at(seq));
+    const d = start();
+    d.connect();
+    await until(() => Object.keys(hubHolds(hub, kind)).length === 2, 'the first sync');
+    await d.idle();
+    // number 1 changes, and 2 and 4 arrive: the hub holds 2 of 4 up to 3, the machine 3, so the whole stream is sent
+    kind.write('w1-1', at(1, 'Message 1, edited'));
+    kind.write('w1-2', at(2));
+    kind.write('w1-4', at(4));
+    kind.changed();
+    await until(() => mirrors(hub, kind), 'the stream equal, the changed record held');
+    await d.idle();
+    expect(hub.calls('list').at(-1)?.answer).toMatchObject({ want: [] });
+    expect(hub.records('test').find((r) => r.id === 'w1-1')?.record.body).toMatchObject({ title: 'Message 1, edited' });
   });
 
   it('a stream the hub holds fewer of, with a stranger below the highest, ends equal', async () => {
@@ -703,9 +723,11 @@ describe('the review’s findings (M1)', () => {
       await d.idle();
       expect(allWhole(hub, kind)).toBe(false);
       d.drop();
+      // a restart is a daemon that re-executed: a fresh kind over the same directory, which has read nothing
+      const now = how === 'a restart' ? new TestKind(kind.dir, { form, load: async () => void (loads += 1) }) : kind;
       if (how === 'a restart') {
         await d.stop();
-        d = start();
+        d = start({}, now);
       }
       kind.unopenable.delete('late.png');
       d.connect();
@@ -714,7 +736,7 @@ describe('the review’s findings (M1)', () => {
       // a stream's digest is of numbers alone, so its list is answered with nothing wanted; a whole list wants the record
       // that is not whole, and only its hole's file is missing
       expect((hub.calls('list').at(-1)?.answer as { want: unknown[] }).want).toEqual(form === 'streams' ? [] : ['w1-1']);
-      expect(kind.reads).toBe(1);
+      expect(kind.reads + (now === kind ? 0 : now.reads)).toBe(1);
       expect(loads).toBe(1);
     });
   }

@@ -6,8 +6,8 @@
 // records held lack, and a PUT's length against its record's), and plays the relay's side of the two frames.
 //
 // It keeps H0's rules of what it holds as well: one intake per press key (a second press under a key is refused), a
-// stream's record kept once by its number (the same record again confirmed, another at that number not taken), and a
-// page of presses that fits a call in bytes as well as in count.
+// stream's record kept once by its number (the same record again confirmed, another at that number replacing it), and
+// a page of presses that fits a call in bytes as well as in count.
 //
 // Seams: a new connection (`connect`) and the ask the relay sends on it (`ready`, `ask`); wipe the machine's copy, or
 // lose one record of it; record a press as a member would; hold a call until the test lets it go, fail it, drop it, or
@@ -357,11 +357,10 @@ export class StoreHub {
         const at = record.envelope.stream;
         const entry = at === undefined ? undefined : list.streams.find((s) => streamKey(s) === streamKey(at));
         if (at === undefined || entry === undefined || at.seq < entry.from || at.seq > entry.to || whoseDigest(record.envelope.whose) !== entry.whose) return { id, taken: false, why: 'not-listed' };
-        // kept once by its number: the same record again is answered as held; another record at that number is not
-        // taken (H0 says a record sent again changes nothing, and names no refusal for another one: `other-digest` is
-        // this double's reading, reported to H1)
+        // kept once by its number: the same record again changes nothing; another record at that number replaces the
+        // held one, as an updated record of a whole kind does (the machine is the one writer; the design's ruling)
         const held = copy.records.get(placeOf(record.envelope));
-        if (held !== undefined) return held.digest === digest ? { id, taken: true, digest, lacks: this.#lacks(held) } : { id, taken: false, why: 'other-digest' };
+        if (held !== undefined && held.digest === digest) return { id, taken: true, digest, lacks: this.#lacks(held) };
       }
       const held: Held = { envelope: record.envelope, body: record.body, digest };
       copy.records.set(placeOf(record.envelope), held);

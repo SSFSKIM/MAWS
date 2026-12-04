@@ -174,7 +174,8 @@ export class TestKind implements StoreKind {
 
   async open(hash: Hex64): Promise<string | null> {
     this.opened.push(hash);
-    const path = this.#paths.get(hash);
+    // a kind finds a file by its hash with no read before it, as a daemon that re-executed does
+    const path = this.#paths.get(hash) ?? this.#byHash(hash);
     if (path === undefined || !fs.existsSync(path)) return null;
     return [...this.unopenable].some((name) => join(this.dir, 'files', name) === path) ? null : path;
   }
@@ -185,6 +186,14 @@ export class TestKind implements StoreKind {
 
   async door(): Promise<{ is: 'wait'; why: string }> {
     return { is: 'wait', why: 'the test kind takes no press in M1' };
+  }
+
+  #byHash(hash: Hex64): string | undefined {
+    for (const name of fs.readdirSync(join(this.dir, 'files'))) {
+      const path = join(this.dir, 'files', name);
+      if (sha256(fs.readFileSync(path)) === hash) return path;
+    }
+    return undefined;
   }
 
   #record(id: string, file: KindFile): StoreRecord {
