@@ -66,7 +66,7 @@ import { registerConnectors } from './connectors/register'; // P3-H H3b
 import { hostDatasetRefresh } from './connectors/dataset-requests'; // E3
 import { registerAttachment } from './attachment'; // P5 O3-D M3
 import { e2eHoldFor, registerBrowserWork } from './browser-work'; // P5 O17 M7; M8's scene 6: e2eHoldFor
-import { spawnerProcess, takeSpawnedByMawsd } from './spawner'; // P5 O17 M7 fix 4; the landing fix wave: spawnerProcess
+import { spawnerProcess, takeIdleReleaseAllowed, takeSpawnedByMawsd } from './spawner'; // P5 O17 M7 fix 4; the landing fix wave: spawnerProcess; MAWS #974: takeIdleReleaseAllowed
 import { Gate } from './holder/gate'; // O16 M5
 import { keepArtifactWrites } from './ops'; // P5 O7 M5a
 import { gauge, lineField, startLoadProbe } from '@shared/perf/load-probe'; // perf-under-load M0
@@ -83,6 +83,7 @@ if (!userData) throw new Error('the engine host needs MAWS_USER_DATA (main forwa
 startLoadProbe('engine-host'); // perf-under-load M0: nothing unless switched on
 // P5 O17 M7 fix 4: whether `mawsd` spawned this host, taken out of the environment before anything captures or builds one
 const spawnedByMawsd = takeSpawnedByMawsd(process.env);
+const idleReleaseAllowed = takeIdleReleaseAllowed(process.env); // MAWS #974: a private daemon's host runs no idle release
 const spawner = spawnerProcess(spawnedByMawsd, process.ppid, procStartOf); // the landing fix wave: browser work's first producer
 
 // E10 start: the mode, decided at load. `process.parentPort` is Electron's, present only in a utility process; under
@@ -289,6 +290,7 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
     gate: { path: () => (gateFailed ? null : gatePath), counts: () => rows.gateCounts() }, // O16 M5
     handingOver: () => datasetRefresh.handOver(), // P5 O16 M3b fix wave 4: a refresh in flight fails, retryable
     e2eRace: E2E_HANDOVER_RACE?.race, // P5 O16 M3c fix wave 2: under MAWS_E2E alone
+    idleRelease: idleReleaseAllowed, // MAWS #974
   });
   supervision.register(on, client);
   return designSystems.ready; // one bounded startup admission gate, before any request handler may run

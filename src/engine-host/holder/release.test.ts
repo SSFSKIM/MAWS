@@ -16,7 +16,7 @@ import { MemorySessionStateStore } from '../store/memory-session-state-store';
 import { endableClientRef } from '@shared/ipc/client'; // perf-under-load M14
 import { FakeObserver } from './fake-observer';
 import { Gate } from './gate';
-import type { ReleaseTarget } from '../release-gate'; // MAWS #974
+import type { ReleaseTarget, ReleaseVerdict } from '../release-gate'; // MAWS #974
 
 const IDLE_MS = 300;
 const SILENCE_MS = 200;
@@ -56,9 +56,9 @@ const until = async (check: () => boolean, what: string, ms = 3_000) => {
 };
 const proc = (pid: number, ppid: number, command: string, stat = 'S') => `${pid} ${ppid} 1024 ${stat} ${command}`;
 
-async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean; attentionGraceMs?: number; releaseGate?: (target: ReleaseTarget) => Promise<boolean> /* MAWS #974 */ } = {}) {
+async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean; attentionGraceMs?: number; releaseAsk?: (target: ReleaseTarget) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void } = {}) {
   const logs: string[] = [];
-  const table = new ProcessTable({ ps: opts.ps ?? (async () => tree.join('\n')), psSync: opts.psSync, sampleMs: 60_000, gate, log: (line) => void logs.push(line), ...(opts.attentionGraceMs !== undefined && { attentionGraceMs: opts.attentionGraceMs }), ...(opts.releaseGate && { releaseGate: opts.releaseGate }) });
+  const table = new ProcessTable({ ps: opts.ps ?? (async () => tree.join('\n')), psSync: opts.psSync, sampleMs: 60_000, gate, log: (line) => void logs.push(line), ...(opts.attentionGraceMs !== undefined && { attentionGraceMs: opts.attentionGraceMs }), ...(opts.releaseAsk && { releaseAsk: opts.releaseAsk }), ...(opts.releaseEnd && { releaseEnd: opts.releaseEnd }) });
   tables.push(table);
   const servers = opts.servers ?? (opts.mcp ?? []).map(([command, ...args], i) => ({ name: `s${i}`, status: 'connected', config: { type: 'stdio', command, args } }));
   const s = Object.fromEntries(names.map((name, i) => {
@@ -651,15 +651,18 @@ describe('the SIGTERM under the lease, through the table (D70)', () => {
 });
 
 // MAWS #974: the idle release asks sminos (`sminos release <id>`, release-gate.ts) before it hands the row to its reap
+const KEPT: ReleaseVerdict = { stop: false, marked: false, why: 'sminos refused `release` (exit 1)' };
+const MARKED: ReleaseVerdict = { stop: true, marked: true, why: null };
 describe('the idle release asks sminos first', () => {
   it('a release sminos does not accept leaves the session running, and is asked again an idle time later', async () => {
     const asked: ReleaseTarget[] = [];
-    const { table, s } = await rows(['a'], { releaseGate: async (target) => (asked.push(target), false) });
+    const { table, s, logs } = await rows(['a'], { releaseAsk: async (target) => (asked.push(target), KEPT) });
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     await until(() => asked.length === 1, 'the first ask');
     await sleep(IDLE_MS / 2);
     expect(releasing(s.a!)).toBe(false);
     expect(s.a!.session.status().reap?.state).toBe('idle');
+    expect(logs).toContain('idle release of a: kept running: sminos refused `release` (exit 1)');
     await until(() => asked.length === 2, 'the ask an idle time later', IDLE_MS * 4);
     expect(releasing(s.a!)).toBe(false);
     expect(asked[0]).toMatchObject({ appSessionId: 'a', engineSessionId: engineIdOf(s.a!) });
@@ -667,7 +670,7 @@ describe('the idle release asks sminos first', () => {
 
   it('one it accepts hands the row to its reap, which signals it', async () => {
     const asked: ReleaseTarget[] = [];
-    const { table, s } = await rows(['a'], { releaseGate: async (target) => (asked.push(target), true) });
+    const { table, s } = await rows(['a'], { releaseAsk: async (target) => (asked.push(target), MARKED) });
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     await until(() => releasing(s.a!), 'the release');
     expect(asked).toHaveLength(1);
@@ -675,25 +678,98 @@ describe('the idle release asks sminos first', () => {
   });
 
   it('the reap reads the row again after the answer: a Keep set while sminos answers holds it', async () => {
-    let answer!: (ok: boolean) => void;
-    const { table, s } = await rows(['a'], { releaseGate: () => new Promise((resolve) => (answer = resolve)) });
+    let answer!: (verdict: ReleaseVerdict) => void;
+    const { table, s } = await rows(['a'], { releaseAsk: () => new Promise((resolve) => (answer = resolve)) });
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     await until(() => answer !== undefined, 'the ask');
     s.a!.session.setKept(true);
-    answer(true);
+    answer(MARKED);
     await sleep(IDLE_MS * 2);
     expect(releasing(s.a!)).toBe(false);
   });
 
   it('a row that exited while sminos answered is not reaped', async () => {
-    let answer!: (ok: boolean) => void;
-    const { table, s, logs } = await rows(['a'], { releaseGate: () => new Promise((resolve) => (answer = resolve)) });
+    let answer!: (verdict: ReleaseVerdict) => void;
+    const { table, s, logs } = await rows(['a'], { releaseAsk: () => new Promise((resolve) => (answer = resolve)) });
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     await until(() => answer !== undefined, 'the ask');
     s.a!.transport.exit(0);
     await until(() => s.a!.session.status().process === 'exited', 'the exit');
-    answer(true);
+    answer(MARKED);
     await sleep(50);
     expect(logs.filter((line) => /idle reap of a/.test(line))).toEqual([]);
+  });
+
+  it('a row that moved on to another engine session while sminos answered (a /clear) is not reaped: the new one is asked an idle time later', async () => {
+    const asked: ReleaseTarget[] = [];
+    let answer!: (verdict: ReleaseVerdict) => void;
+    const { table, s, logs } = await rows(['a'], { releaseAsk: (target) => (asked.push(target), new Promise((resolve) => (answer = resolve))) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => asked.length === 1, 'the ask');
+    const before = engineIdOf(s.a!);
+    const cleared = `${PINNED.slice(0, -1)}9`;
+    s.a!.transport.push({ type: 'system', subtype: 'init', cwd: '/w', session_id: cleared, tools: [], mcp_servers: [], model: 'm', permissionMode: 'auto', slash_commands: [], claude_code_version: '2.1.283', output_style: 'default', uuid: 'i-clear' });
+    s.a!.transport.push({ type: 'result', subtype: 'success', session_id: cleared, is_error: false, duration_ms: 1, num_turns: 0, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed' }); // the /clear's turn ends
+    await until(() => engineIdOf(s.a!) === cleared, 'the new engine session');
+    answer(MARKED);
+    await sleep(IDLE_MS / 2);
+    expect(releasing(s.a!)).toBe(false);
+    expect(logs).toContain(`idle release of a: kept running: it moved on from engine session ${before} while sminos answered`);
+    await until(() => asked.length === 2, 'the ask for the new one', IDLE_MS * 4);
+    expect(asked[1]!.engineSessionId).toBe(cleared);
+  });
+
+  it('an archive that meets a mark in flight ends it once it lands; one that meets no ask ends nothing here', async () => {
+    const ended: ReleaseTarget[] = [];
+    const answers = new Map<string, (verdict: ReleaseVerdict) => void>();
+    const { table } = await rows(['a', 'b'], { releaseAsk: (target) => new Promise((resolve) => void answers.set(target.appSessionId, resolve)), releaseEnd: (target) => void ended.push(target) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => answers.has('a'), 'the ask');
+    table.retired('a' as AppSessionId);
+    await sleep(10);
+    expect(ended).toEqual([]);
+    answers.get('a')!(MARKED);
+    await until(() => ended.length > 0, 'the late end');
+    expect(ended.map((t) => t.appSessionId)).toEqual(['a']);
+    answers.get('b')?.(KEPT);
+    table.retired('b' as AppSessionId); // its ask answered: nothing in flight
+    await sleep(10);
+    expect(ended.map((t) => t.appSessionId)).toEqual(['a']);
+  });
+});
+
+// MAWS #974 (DL-57): the budget's stop marks the session with sminos first, and stops whatever the answer
+describe('the budget release marks the session with sminos first', () => {
+  async function overBudget(verdict: ReleaseVerdict | (() => Promise<ReleaseVerdict>)) {
+    const asked: ReleaseTarget[] = [];
+    const scene = await rows(['a'], { releaseAsk: (target) => (asked.push(target), typeof verdict === 'function' ? verdict() : Promise.resolve(verdict)) });
+    tree = [proc(ENGINE, 1, 'claude')];
+    scene.table.configure({ enabled: true, limitKiB: 1, statefulMcpServers: [] });
+    await scene.table.sampleMemory();
+    await scene.table.sampleMemory();
+    return { ...scene, asked };
+  }
+
+  it('asks `release` before the reap, then stops it', async () => {
+    const { s, asked } = await overBudget(MARKED);
+    await until(() => releasing(s.a!), 'the budget release');
+    expect(asked).toEqual([expect.objectContaining({ appSessionId: 'a', engineSessionId: engineIdOf(s.a!) })]);
+  });
+
+  it('stops it whatever sminos answers, the failed mark logged: the bound is hard', async () => {
+    const { s, logs } = await overBudget(KEPT);
+    await until(() => releasing(s.a!), 'the budget release');
+    expect(logs).toContain('budget release of a: not marked with sminos (sminos refused `release` (exit 1)); stopped anyway, the bound being hard');
+  });
+
+  it('holds the row as the budget’s while sminos answers, so no other is picked', async () => {
+    let answer!: (verdict: ReleaseVerdict) => void;
+    const { table, s, asked } = await overBudget(() => new Promise((resolve) => (answer = resolve)));
+    expect(table.budgetState().releasing).toBe('a');
+    await table.sampleMemory();
+    expect(asked).toHaveLength(1);
+    expect(releasing(s.a!)).toBe(false);
+    answer(MARKED);
+    await until(() => releasing(s.a!), 'the budget release');
   });
 });

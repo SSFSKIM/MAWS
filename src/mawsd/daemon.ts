@@ -135,7 +135,7 @@ import { settingsPaths } from '@shared/settings/paths'; // P5 O5 M4: the export 
 import type { MachineRef } from '@shared/machine/ref';
 import { readMachineRole, type MachineRole } from '../engine-host/role';
 import { buildIdOf, currentBuildIdOf, isAlive, procStartOf, readLock, START_EXIT_HELD, takeLock } from '../engine-host/supervisor-files';
-import { ENGINE_HOST_SPAWNER_ENV } from '../engine-host/spawner'; // P5 O17 M7 fix 4
+import { ENGINE_HOST_IDLE_RELEASE_ENV, ENGINE_HOST_SPAWNER_ENV } from '../engine-host/spawner'; // P5 O17 M7 fix 4; MAWS #974: the idle release's switch
 import { RELAY_URL } from '../engine-host/relay-url'; // P5 O7 M9: engine.models to an older host (not launch.ts, whose graph is off mawsd's run path)
 import { effectiveBaseUrl, type BaseUrlResolution } from '../engine-host/models-cache'; // P5 O7 M9
 import { legacyRouteOf } from '@shared/engine/route'; // P5 O7 M9
@@ -420,10 +420,14 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // --- the upstreams --------------------------------------------------------------------------------------------------
   let stopping: Promise<void> | null = null;
   const parked = { 'engine-host': true, 'pty-host': true };
+  // MAWS #974 (engine-host/spawner.ts ENGINE_HOST_IDLE_RELEASE_ENV): a private daemon exits once its hosts park, and
+  // nothing then watches sminos's held listing, so its engine host runs no idle release; the e2e harness's daemons, all
+  // private, stand in for the unit's
+  const noIdleRelease = kind === 'private' && env.MAWS_E2E !== '1';
   const hosts = createHostSupervisor({
     hosts: {
       // P5 O17 M7 fix 4: the engine host's spawn names mawsd as its spawner (engine-host/spawner.ts); the pty host's does not
-      'engine-host': { modulePath: options.modules.engineHost, serviceName: 'maws-supervisor', transport: 'detached', readyBy: 'external', onDemand: true, detached: { buildPolicy: 'replace', identity: engineIdentity, env: () => ({ ...(options.detached?.env?.() ?? env), [ENGINE_HOST_SPAWNER_ENV]: 'mawsd' }) }, requestBudgetsMs: ENGINE_HOST_BUDGETS_MS },
+      'engine-host': { modulePath: options.modules.engineHost, serviceName: 'maws-supervisor', transport: 'detached', readyBy: 'external', onDemand: true, detached: { buildPolicy: 'replace', identity: engineIdentity, env: () => ({ ...(options.detached?.env?.() ?? env), [ENGINE_HOST_SPAWNER_ENV]: 'mawsd', ...(noIdleRelease && { [ENGINE_HOST_IDLE_RELEASE_ENV]: 'off' }) }) }, requestBudgetsMs: ENGINE_HOST_BUDGETS_MS },
       'pty-host': {
         modulePath: options.modules.ptyHost,
         serviceName: 'maws-pty-host',

@@ -161,7 +161,7 @@ function isSheetLaunch(spec: LaunchSpec): boolean {
 // `spawnerPid` a placeholder the launcher replaces with the session host's pid once it has started (the engine's parent).
 // The question sheet's C5: `sessionId`, the id the launch runs under (buildLaunch's, resolved), which a sheet launch's
 // MAWS_QUESTION_SHEET names.
-export function buildEnvironment(spec: LaunchSpec, captured: Record<string, string>, relayUrl: string, spawnerPid: number, holder: { gateSocket: string } | null, sessionId: SessionId): Record<string, string> {
+export function buildEnvironment(spec: LaunchSpec, captured: Record<string, string>, relayUrl: string, spawnerPid: number, holder: { gateSocket: string } | null, sessionId: SessionId, sminosHome: string | null = null): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(captured)) if (isAllowed(key)) env[key] = value;
   env.CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES = 'false';
@@ -202,6 +202,9 @@ export function buildEnvironment(spec: LaunchSpec, captured: Record<string, stri
   if (holder !== null) env.MAWS_HOLDER_SOCKET = holder.gateSocket;
   // The question sheet's C5 (F2): a sheet launch's form and session, never from the capture (`MAWS_*` fails the allowlist)
   if (isSheetLaunch(spec)) env[QUESTION_SHEET_ENV] = `${QUESTION_SHEET_FORM}:${sessionId}`;
+  // MAWS #974: the sminos home MAWS uses (services/sheet/release.ts `releaseHome`), so the engine's sminos registers the
+  // session where MAWS's `release`, its `--end` and its held listing look; never from the capture (the allowlist drops it)
+  if (sminosHome !== null) env.SMINOS_HOME = sminosHome;
   env.TERM = 'dumb';
   env.DISABLE_AUTOUPDATER = '1'; // W13: MAWS's processes never race the user's own updater; Settings › Engine offers the update
   if (spec.subagentModel !== null) env.CLAUDE_CODE_SUBAGENT_MODEL = spec.subagentModel;
@@ -300,7 +303,7 @@ export function mintLaunchId(): string {
 export function buildLaunch(
   spec: LaunchSpec,
   captured: Record<string, string>,
-  opts: { relayUrl: string; bin: string; engineVersion: string; spawnerPid: number; declaresSystemPromptSnapshot?: boolean; sdkMcpServers?: readonly string[]; declaresAwaitInitialize?: boolean; holder?: { gateSocket: string }; tellMod?: string | null },
+  opts: { relayUrl: string; bin: string; engineVersion: string; spawnerPid: number; declaresSystemPromptSnapshot?: boolean; sdkMcpServers?: readonly string[]; declaresAwaitInitialize?: boolean; holder?: { gateSocket: string }; tellMod?: string | null; sminosHome?: string | null /* MAWS #974 */ },
 ): LaunchPlan {
   if (spec.resume !== null && !spec.resume.fork && spec.sessionId !== null) {
     throw new LaunchSpecConflict('sessionId', '--session-id never co-occurs with a non-fork --resume; a resumed launch takes the resumed id');
@@ -347,7 +350,7 @@ export function buildLaunch(
   return {
     bin: opts.bin,
     args,
-    env: buildEnvironment(spec, captured, opts.relayUrl, opts.spawnerPid, opts.holder ?? null, sessionId),
+    env: buildEnvironment(spec, captured, opts.relayUrl, opts.spawnerPid, opts.holder ?? null, sessionId, opts.sminosHome ?? null),
     cwd: spec.cwd,
     flagSettings,
     launchId: mintLaunchId(),

@@ -58,7 +58,7 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { BudgetState } from '@shared/ipc/schema/engine';
 import type { ClientRef } from '@shared/ipc/client'; // P5 O2 M2
 import { defaultBudgetKiB, evaluate, EXITED_ROWS_MAX, type BudgetPolicy, type BudgetVerdict } from './budget';
-import type { ReleaseTarget } from './release-gate'; // MAWS #974
+import type { ReleaseTarget, ReleaseVerdict } from './release-gate'; // MAWS #974
 import { IdleRelease, type IdleReleasePolicy, type InterestAttention } from './idle-release'; // P5 O2 M2; M14: InterestAttention
 import type { LiveRow } from './live-ledger'; // E10
 import type { EngineSession } from './session';
@@ -200,7 +200,11 @@ export class ProcessTable {
   // answer named a server still pending, and whether an ask is under way
   private readonly reaps = new WeakMap<EngineSession, RowReap>();
   private readonly gate: Gate | null;
-  private readonly releaseGate: ((target: ReleaseTarget) => Promise<boolean>) | null; // MAWS #974
+  // MAWS #974 (release-gate.ts): sminos asked before a release stops a row (`releaseAsk`), each row's ask in flight
+  // (`asking`), and the end of a mark an archive met in flight (`releaseEnd`)
+  private readonly releaseAsk: ((target: ReleaseTarget) => Promise<ReleaseVerdict>) | null;
+  private readonly releaseEnd: ((target: ReleaseTarget) => void) | null;
+  private readonly asking = new WeakMap<EngineSession, { target: ReleaseTarget; verdict: Promise<ReleaseVerdict> }>();
   private readonly psSync: () => string;
   private lastPs = '';
   private reads = 0; // each tree read numbered at its start, so a late one cannot undo a newer one's bindings (D52)
@@ -214,12 +218,13 @@ export class ProcessTable {
 
   // O16 M5: `gate`, the engine host's (absent: no observer, ever); `psSync`, the reap's step's tree read (by default `ps`
   // itself, or, when a test injects the sampler's `ps`, that sampler's last output: the test's process world)
-  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */; attentionGraceMs?: number /* perf-under-load M14: a test's grace */; releaseGate?: (target: ReleaseTarget) => Promise<boolean> /* MAWS #974 */ } = {}) {
+  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */; attentionGraceMs?: number /* perf-under-load M14: a test's grace */; releaseAsk?: (target: ReleaseTarget) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void /* MAWS #974 */ } = {}) {
     this.ps = opts.ps ?? census;
     // perf-under-load M10: a test's injected `ps` is its whole process world, census and detail alike
     this.psDetail = opts.psDetail ?? (opts.ps ? null : readDetail);
     this.gate = opts.gate ?? null; // O16 M5
-    this.releaseGate = opts.releaseGate ?? null; // MAWS #974
+    this.releaseAsk = opts.releaseAsk ?? null; // MAWS #974
+    this.releaseEnd = opts.releaseEnd ?? null; // MAWS #974
     this.psSync = opts.psSync ?? (opts.ps ? () => this.lastPs : () => countedPs(readTreeSync)); // O16 M5; perf-under-load M0: counted
     this.procStartOf = opts.procStartOf ?? ((pid) => countedPs(() => psProcStart(pid))); // E10; perf-under-load M0: counted
     this.isAlive = opts.isAlive ?? pidAlive; // P5 O16 panel fix wave 1 follow-up
@@ -664,24 +669,73 @@ export class ProcessTable {
 
   // MAWS #974 (release-gate.ts): a row the idle release found due. Where sminos is to be asked first, the ask is a reap
   // under way to the idle release (true: it keeps the row's clock), and the row goes to its reap only on the answer that
-  // it may stop, and only while that release is still the row's (no exit, no restart meanwhile); the reap then reads
-  // everything again, as at any due. An answer that keeps it running starts its clock again. A reap that does not take
-  // the row (another, the budget's, under way) leaves the clock started again too, as the idle release's own `false` would.
+  // it may stop, and only while that release is still the row's (no exit, no restart meanwhile) and the row still runs
+  // the engine session sminos was told of (a /clear meanwhile leaves the new one unmarked); the reap then reads
+  // everything again, as at any due. An answer that keeps it running starts its clock again, so it is asked once more an
+  // idle time later. A reap that does not take the row (another, the budget's, under way) leaves the clock started again
+  // too, as the idle release's own `false` would.
   private idleDue(session: EngineSession): boolean {
     const reap = this.reapOf(session);
     if (reap === undefined) return false;
-    if (this.releaseGate === null) return reap.due('idle');
-    const status = session.status();
-    this.releaseGate({ appSessionId: status.appSessionId, engineSessionId: status.engineSessionId, sminosRoots: session.sminosRoots() })
-      .catch(() => false)
-      .then((mayStop) => {
-        if (this.reapOf(session) !== reap || !this.idle.handing(session)) return;
-        if (!mayStop || !reap.due('idle')) {
-          if (this.idle.handing(session)) this.idle.restart(session);
-        }
-      })
-      .catch((error: unknown) => this.log(`the release of ${status.appSessionId} failed: ${error instanceof Error ? error.message : String(error)}`));
+    if (this.releaseAsk === null) return reap.due('idle');
+    if (this.releasing === session) return false; // the budget's ask is under way
+    const { target, verdict } = this.askRelease(session);
+    void verdict.then((answer) => {
+      if (this.reapOf(session) !== reap || !this.idle.handing(session)) return;
+      const moved = session.status().engineSessionId !== target.engineSessionId;
+      if (!answer.stop) this.log(`idle release of ${target.appSessionId}: kept running: ${answer.why ?? 'sminos did not accept it'}`);
+      else if (moved) this.log(`idle release of ${target.appSessionId}: kept running: it moved on from engine session ${target.engineSessionId} while sminos answered`);
+      if (!answer.stop || moved || !reap.due('idle')) {
+        if (this.idle.handing(session)) this.idle.restart(session);
+      }
+    });
     return true;
+  }
+
+  // MAWS #974 (DL-57): the budget's pick is marked with sminos before its reap, so what is said to it while it is stopped
+  // is held for MAWS to run it again; its bound is hard, so it stops whatever the answer (a failed mark is logged). The
+  // row is the budget's while sminos answers (`releasing`), so no other is picked meanwhile; then its reap reads
+  // everything again. A row that exited, or moved on to another engine session meanwhile (a /clear: the new one is
+  // unmarked), is left to the next evaluation, which picks again and asks again.
+  private budgetDue(session: EngineSession): void {
+    const reap = this.reapOf(session);
+    if (reap === undefined || reap.state !== 'idle') return; // a reap of its own under way: the next sample may pick it
+    this.releasing = session; // published with the verdict that picked it (evaluateBudget)
+    const { target, verdict } = this.askRelease(session);
+    void verdict.then((answer) => {
+      if (this.releasing !== session || this.reapOf(session) !== reap) return;
+      if (session.status().engineSessionId !== target.engineSessionId) {
+        this.log(`budget release of ${target.appSessionId}: it moved on from engine session ${target.engineSessionId} while sminos answered; picked again at the next evaluation`);
+        return this.budgetReapEnded(session);
+      }
+      if (!answer.marked && answer.why !== null) this.log(`budget release of ${target.appSessionId}: not marked with sminos (${answer.why}); stopped anyway, the bound being hard`);
+      if (!reap.due('budget')) this.budgetReapEnded(session);
+    });
+  }
+
+  // MAWS #974: sminos asked about the row now (its ask kept while in flight, for `retired`); never rejects
+  private askRelease(session: EngineSession): { target: ReleaseTarget; verdict: Promise<ReleaseVerdict> } {
+    const status = session.status();
+    const target: ReleaseTarget = { appSessionId: status.appSessionId, engineSessionId: status.engineSessionId, sminosRoots: session.sminosRoots(), cwd: status.cwd };
+    const verdict = this.releaseAsk!(target).catch((error: unknown): ReleaseVerdict => ({ stop: false, marked: false, why: `the ask failed: ${error instanceof Error ? error.message : String(error)}` }));
+    const asked = { target, verdict };
+    this.asking.set(session, asked);
+    void verdict.then(() => {
+      if (this.asking.get(session) === asked) this.asking.delete(session);
+    });
+    return asked;
+  }
+
+  // MAWS #974: the person archived or deleted the session (`session.stop`, archive). A mark sminos may still be making
+  // for its row would land after the spine's `release --end` (sessions/release-end.ts), so the end is asked again once
+  // that mark lands: retirement wins over a late mark.
+  retired(appSessionId: AppSessionId): void {
+    const session = this.rows.get(appSessionId);
+    const asked = session === undefined ? undefined : this.asking.get(session);
+    if (asked === undefined || this.releaseEnd === null) return;
+    void asked.verdict.then((answer) => {
+      if (answer.marked) this.releaseEnd?.(asked.target);
+    });
   }
 
   // A budget reap ended without the exit: the marker clears, so the next evaluation may pick another.
@@ -944,7 +998,8 @@ export class ProcessTable {
       // row is marked releasing only when the reap took this request: one held at once, or a reap of its own under way
       // (an idle one), leaves the evaluation free to pick it, or another, at the next sample.
       this.budgetReleases.set(session, { limitKiB: verdict.limitKiB, totalKiB: verdict.totalKiB });
-      if (this.reapOf(session)?.due('budget') === true) this.releasing = session;
+      if (this.releaseAsk !== null) this.budgetDue(session); // MAWS #974: marked with sminos first
+      else if (this.reapOf(session)?.due('budget') === true) this.releasing = session;
     }
     this.publishBudget(verdict, verdict.release !== null);
   }

@@ -15,7 +15,8 @@
 // replays, lane A, the prompt history's commands, the worktree and session services, the owner channel, the sweep,
 // yield, side threads, the configure and defaults relays, the retired custody's removal); the read model, the inert index source,
 // observed facts and the library still answer, and the view says why the spine cannot be read.
-import { realpath, rm } from 'node:fs/promises';
+import { readFile, realpath, rm } from 'node:fs/promises';
+import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: the release ends still owed
 import { hostname, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { isActionable as archiveActionable, waits as archiveWaits } from '@shared/attention/kinds';
@@ -106,7 +107,7 @@ import { createSpineView } from './sessions/spine-view';
 import { stopParts, type Part } from './stop-parts';
 import { allSettling, Work, type Settling } from './work';
 import { startYield } from './sessions/yield';
-import { startReleaseEnder } from './sessions/release-end'; // MAWS #974
+import { keptEnds, startReleaseEnder } from './sessions/release-end'; // MAWS #974
 import { startHeldReader } from './sessions/held-reader'; // MAWS #974
 import { locateReleaseCli } from './sheet/release'; // MAWS #974
 
@@ -563,19 +564,25 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     // The session service (M3): intents, start, fork, archive, delete, rename and the trust check, reading the global
     // config and the store with the environment the engine receives. Its start resets every stale `self` holder at once
     // (D-16), then forgets stale bootstrap ids and reconciles interrupted handoffs once the engine host answers.
-    // MAWS #974: an archive or a delete ends sminos's release of the session, `sminos release <id> --end`, found as the
-    // sheet's door finds sminos, under the engine's environment
+    // MAWS #974: an archive or a delete ends sminos's release of the session, `sminos release <id> --end`, sminos found
+    // wherever the session's engine could have loaded it, under the engine's environment; what is still to be ended is
+    // kept in the profile, so a spine that unloads mid-ladder leaves it to the next load
+    const releaseEndsFile = join(profile, 'release-ends.json');
     const releaseEnder = startReleaseEnder({
-      locate: async () => {
+      locate: async ({ cwd }) => {
         const shell = await engineEnv;
-        return locateReleaseCli({ env: deps.env, shell, configHome: claudeConfigDir(shell, shell.HOME || deps.home) });
+        return locateReleaseCli({ env: deps.env, shell, configHome: claudeConfigDir(shell, shell.HOME || deps.home), cwd });
+      },
+      kept: {
+        read: () => readFile(releaseEndsFile, 'utf8').then((text) => keptEnds(JSON.parse(text) as unknown), (error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? [] : Promise.reject(error))),
+        write: (ends) => atomicWriteFile(releaseEndsFile, JSON.stringify(ends)),
       },
       log: (line) => console.warn(line),
     });
     parts.push(['release end', () => releaseEnder.stop()]);
     const service = new SessionService({
       index,
-      releaseEnd: (engineSessionId) => releaseEnder.end(engineSessionId), // MAWS #974
+      releaseEnd: (target) => releaseEnder.end(target), // MAWS #974
       host: {
         dispatch: hosts.dispatch,
         onEvent: (name, listener) => hosts.onEvent(name, listener),

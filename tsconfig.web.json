@@ -27,6 +27,7 @@
     "src/services/sheet/release.ts",
     "src/services/sheet/timing.ts",
     "src/services/lane-a/discovery.ts",
+    "src/services/sessions/release-end.ts",
     "src/services/artifacts/scheme/page-connectors.ts", // P5 O5 M2
     // UX wave U4a M3: the take-back's suite runs against the draft store itself (composer/queue/take-back.test.ts)
     "src/services/index/drafts.ts",

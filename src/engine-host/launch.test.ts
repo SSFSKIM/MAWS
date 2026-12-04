@@ -672,6 +672,20 @@ it('disables paid tool summaries even when the login shell enables them', () => 
 });
 
 // P5 O16 M2: a hosted launch (D48's --await-initialize; Interfaces §C's environment)
+// MAWS #974: the engine's sminos registers in the home MAWS's `release`, its `--end` and its held listing use, so every
+// launch names it; the capture's own value never passes the allowlist
+describe('the sminos home on every launch (MAWS #974)', () => {
+  it('names the home the launcher gives, over any captured value, for a launch of any set', () => {
+    const plan = buildLaunch(spec({ sessionId: null }), { ...CAPTURED, SMINOS_HOME: '/elsewhere' }, { ...OPTS, sminosHome: '/scratch/sminos' });
+    expect(plan.env.SMINOS_HOME).toBe('/scratch/sminos');
+    expect(spawnMeta(plan, { appVersion: 'x' }).envKeys).toContain('SMINOS_HOME');
+  });
+
+  it('names none where the launcher gives none', () => {
+    expect(buildLaunch(spec({ sessionId: null }), { ...CAPTURED, SMINOS_HOME: '/elsewhere' }, OPTS).env).not.toHaveProperty('SMINOS_HOME');
+  });
+});
+
 describe('a launch under a session host (P5 O16 M2)', () => {
   it('passes --await-initialize right after the fixed flags only when the binary declares it', () => {
     expect(buildLaunch(spec(), CAPTURED, OPTS).args).not.toContain('--await-initialize');

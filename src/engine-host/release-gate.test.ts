@@ -1,6 +1,6 @@
 // MAWS #974: the idle release asks sminos first. The engine stops on `release`'s exit 0 or 4, or with no call where the
 // session loaded no sminos plugin; any other result keeps it running.
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -8,18 +8,20 @@ import { callRelease, locateReleaseCli, type ReleaseAnswer } from '../services/s
 import { releaseGate, type ReleaseTarget } from './release-gate';
 
 const ID = '3f1c2a90-5b7e-4d21-9c3a-6e8f0a1b2c3d';
-const target = (over: Partial<ReleaseTarget> = {}): ReleaseTarget => ({ appSessionId: 'app-1', engineSessionId: ID, sminosRoots: ['/plugins/sminos'], ...over });
+const target = (over: Partial<ReleaseTarget> = {}): ReleaseTarget => ({ appSessionId: 'app-1', engineSessionId: ID, sminosRoots: ['/plugins/sminos'], cwd: '/work/checkout', ...over });
 const CLI = { path: '/bin/sminos', env: {} };
 
-function gate(answer: ReleaseAnswer | null) {
+// `found`: the command the locator finds (null: none), or an error it throws
+function gate(answer: ReleaseAnswer, found: typeof CLI | null | Error = CLI) {
   const calls: string[] = [];
-  const logs: string[] = [];
-  const mayStop = releaseGate({
-    locate: async () => (answer === null ? null : CLI),
-    call: async (_cli, session, end) => (calls.push(`${session}${end ? ' --end' : ''}`), answer!),
-    log: (line) => void logs.push(line),
+  const ask = releaseGate({
+    locate: async () => {
+      if (found instanceof Error) throw found;
+      return found;
+    },
+    call: async (_cli, session, end) => (calls.push(`${session}${end ? ' --end' : ''}`), answer),
   });
-  return { mayStop, calls, logs };
+  return { mayStop: async (t: ReleaseTarget) => (await ask(t)).stop, ask, calls };
 }
 
 describe('the release gate', () => {
@@ -33,39 +35,48 @@ describe('the release gate', () => {
 
   it('keeps the session running on exit 1, on no answer (an older sminos, a timeout, a spawn failure)', async () => {
     for (const answer of ['refused', 'none'] as const) {
-      const g = gate(answer);
-      expect(await g.mayStop(target())).toBe(false);
-      expect(g.logs.join('\n')).toContain('kept running');
+      const verdict = await gate(answer).ask(target());
+      expect(verdict).toMatchObject({ stop: false, marked: false });
+      expect(verdict.why).toContain('sminos');
     }
   });
 
-  it('keeps a session that loaded sminos running when no sminos command is found', async () => {
-    const g = gate(null);
-    expect(await g.mayStop(target())).toBe(false);
-    expect(g.calls).toEqual([]);
+  it('asks sminos wherever a command is found, whatever the plugin list says: an empty list describes this launch, not sminos’s record', async () => {
+    for (const sminosRoots of [[], null, ['/plugins/sminos']]) {
+      const refused = gate('refused');
+      expect(await refused.mayStop(target({ sminosRoots }))).toBe(false);
+      expect(refused.calls).toEqual([ID]);
+      const unknown = gate('unknown');
+      expect(await unknown.mayStop(target({ sminosRoots }))).toBe(true);
+    }
   });
 
-  it('stops a session that loaded no sminos plugin with no call, whether a command is found or not', async () => {
-    for (const answer of [null, 'refused'] as const) {
-      const g = gate(answer);
-      expect(await g.mayStop(target({ sminosRoots: [] }))).toBe(true);
+  it('with no command found: keeps a session that loaded sminos running; stops one that loaded none, or has not said', async () => {
+    expect(await gate('done', null).mayStop(target())).toBe(false);
+    for (const sminosRoots of [[], null]) {
+      const g = gate('done', null);
+      expect(await g.mayStop(target({ sminosRoots }))).toBe(true);
       expect(g.calls).toEqual([]);
     }
   });
 
-  it('asks sminos where the engine has not said which plugins it loaded (no turn yet), and stops it where no sminos command is found', async () => {
-    const g = gate('refused');
-    expect(await g.mayStop(target({ sminosRoots: null }))).toBe(false);
-    expect(g.calls).toEqual([ID]);
-    const none = gate(null);
-    expect(await none.mayStop(target({ sminosRoots: null }))).toBe(true);
-    expect(none.logs).toEqual([]);
+  it('keeps it running where sminos could not be looked for (the locator failed), whatever the plugin list says', async () => {
+    for (const sminosRoots of [null, [], ['/plugins/sminos']]) {
+      const verdict = await gate('done', new Error('the registry could not be read')).ask(target({ sminosRoots }));
+      expect(verdict).toMatchObject({ stop: false, why: 'sminos could not be looked for (the registry could not be read)' });
+    }
   });
 
-  it('keeps a session that loaded sminos and has no engine session id running', async () => {
+  it('keeps a session with no engine session id running where a command is found', async () => {
     const g = gate('done');
     expect(await g.mayStop(target({ engineSessionId: null }))).toBe(false);
     expect(g.calls).toEqual([]);
+  });
+
+  it('says whether sminos marked it: only exit 0 is a mark', async () => {
+    expect((await gate('done').ask(target())).marked).toBe(true);
+    for (const answer of ['unknown', 'refused', 'none'] as const) expect((await gate(answer).ask(target())).marked).toBe(false);
+    expect((await gate('done', null).ask(target({ sminosRoots: [] }))).marked).toBe(false);
   });
 });
 
@@ -104,5 +115,35 @@ describe('the release call', () => {
 
   it('finds no command where none is named and none is installed', async () => {
     expect(await locateReleaseCli({ env: { SMINOS_HOME: join(dir, 'home') }, shell: {}, configHome: dir, underTest: true })).toBeNull();
+    expect(await locateReleaseCli({ env: { SMINOS_HOME: join(dir, 'home') }, shell: {}, configHome: dir, underTest: false, roots: [join(dir, 'gone')], cwd: dir })).toBeNull();
+  });
+
+  // an installation's `bin/sminos` under `dir`
+  const installed = (name: string) => {
+    const root = join(dir, name);
+    mkdirSync(join(root, 'bin'), { recursive: true });
+    writeFileSync(join(root, 'bin', 'sminos'), '#!/bin/sh\nexit 0\n');
+    chmodSync(join(root, 'bin', 'sminos'), 0o755);
+    return root;
+  };
+  const registry = (records: object[]) => {
+    mkdirSync(join(dir, 'plugins'), { recursive: true });
+    writeFileSync(join(dir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'sminos@market': records } }));
+  };
+  const find = (over: { roots?: string[] | null; cwd?: string | null } = {}) => locateReleaseCli({ env: { SMINOS_HOME: join(dir, 'home') }, shell: {}, configHome: dir, underTest: false, systemRoot: dir, ...over });
+
+  it('finds sminos wherever the engine could have loaded it: the session’s own plugin root first, then the user’s, then a project’s or a local installation over the session’s directory', async () => {
+    const own = installed('own');
+    const user = installed('user');
+    const project = installed('project');
+    expect((await find({ roots: [own], cwd: join(dir, 'repo') }))?.path).toBe(join(own, 'bin', 'sminos'));
+    registry([{ scope: 'project', installPath: project, projectPath: join(dir, 'repo') }]);
+    expect((await find({ roots: null, cwd: join(dir, 'repo', 'sub') }))?.path).toBe(join(project, 'bin', 'sminos'));
+    expect(await find({ roots: null, cwd: join(dir, 'elsewhere') }), 'another project’s installation is not this session’s').toBeNull();
+    registry([{ scope: 'local', installPath: project, projectPath: join(dir, 'repo') }, { scope: 'user', installPath: user }]);
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'sminos@market': true } }));
+    expect((await find({ roots: [], cwd: join(dir, 'repo') }))?.path, 'the user’s enabled installation before a project’s').toBe(join(user, 'bin', 'sminos'));
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: {} }));
+    expect((await find({ roots: [], cwd: join(dir, 'elsewhere') }))?.path, 'a user installation enabled nowhere the user’s settings say may be a project’s choice').toBe(join(user, 'bin', 'sminos'));
   });
 });

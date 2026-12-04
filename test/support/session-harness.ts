@@ -123,7 +123,7 @@ export class SessionHarness {
         this.trashed.push(path);
       },
       port: this.opts.port ?? { reveal: async () => ({ revealed: true }) },
-      releaseEnd: (engineSessionId) => void this.releaseEnded.push(engineSessionId), // MAWS #974
+      releaseEnd: ({ session }) => void this.releaseEnded.push(session), // MAWS #974
       replay: this.opts.replay ?? null,
       settings: this.opts.settings,
       launchGate: this.opts.launchGate, // C12

@@ -259,6 +259,21 @@ describe('engine host X2 surface', () => {
     await direct.ipc.table.get('app-ipc' as AppSessionId)!.exited;
   });
 
+  // MAWS #974: the engine's sminos registers where MAWS's `release` and held listing look: the home MAWS uses, named on
+  // every launch whatever its set (the allowlist drops the capture's own value)
+  it('a live launch names the sminos home MAWS uses', async () => {
+    const home = join(userData, 'sminos-home');
+    const transport = scriptedTransport({ onWrite: autoResponder(handshakeResponder()) });
+    const plans: LaunchPlan[] = [];
+    const spawn = (plan: LaunchPlan) => (plans.push(plan), transport);
+    const host = engineHost({ spawn, binaryProbe: async () => OK_BINARY, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin', SMINOS_HOME: home }) });
+    expect(await host.call('session.launch', { spec: spec({ gateway: 'direct' }) })).toMatchObject({ status: 'launching' });
+    await until(() => plans.length > 0, 'the spawn');
+    expect(plans[0]!.env.SMINOS_HOME).toBe(process.env.SMINOS_HOME || home);
+    transport.exit(0);
+    await host.ipc.table.get('app-ipc' as AppSessionId)!.exited;
+  });
+
   // P5 O7 M9 (M9 "The relay check and the features"): the machine route's check is advisory and the services' (the start
   // guards, on the resolved base URL); the engine host never refuses it, whatever its legacy field says, and reads
   // `route` before that field

@@ -253,6 +253,22 @@ describe('the upstreams and machine.sock', () => {
     expect(spawnOf(scene.ptyProfile.modulePath)[2].env).not.toHaveProperty('MAWS_ENGINE_HOST_SPAWNER');
   });
 
+  // MAWS #974: a private daemon exits once its hosts park, and nothing then watches sminos's held listing, so its engine
+  // host runs no idle release; under the e2e harness, whose daemons are all private, it stands in for the unit's
+  it('tells the engine host of a private daemon to run no idle release; not under the e2e harness', async () => {
+    await scene.start();
+    await scene.app('engine-host');
+    const spawnOf = () => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(scene.profile.modulePath))!;
+    expect(spawnOf()[2].env).toMatchObject({ MAWS_ENGINE_HOST_IDLE_RELEASE: 'off' });
+  });
+
+  it('a private daemon under the e2e harness leaves the engine host’s idle release on', async () => {
+    await scene.start({ env: { MAWS_USER_DATA: scene.root, MAWS_E2E: '1' } });
+    await scene.app('engine-host');
+    const spawnOf = () => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(scene.profile.modulePath))!;
+    expect(spawnOf()[2].env).not.toHaveProperty('MAWS_ENGINE_HOST_IDLE_RELEASE');
+  });
+
   it('serves daemon.status to several clients at once, with its local-only fields; the read wakes the engine host and never the pty host', async () => {
     const daemon = await scene.start();
     const [a, b] = await Promise.all([scene.app('machine'), scene.app('machine')]);

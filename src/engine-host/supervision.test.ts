@@ -23,7 +23,7 @@ const IDLE = 60_000;
 const IDENTITY: SupervisorIdentity = { pid: 4321, startedAt: T0.toISOString(), buildId: '0123456789abcdef', protocol: 1, wire: 'fedcba9876543210', socketPath: null, logPath: null };
 const DETACHED: SupervisorIdentity = { ...IDENTITY, socketPath: '/u/supervisor/host.sock', logPath: '/u/supervisor/host.log' };
 
-function harness(mode: 'utility' | 'detached' = 'detached', role: MachineRole = 'laptop', extra: Pick<SupervisionDeps, 'e2eRace'> = {}) {
+function harness(mode: 'utility' | 'detached' = 'detached', role: MachineRole = 'laptop', extra: Pick<SupervisionDeps, 'e2eRace' | 'idleRelease'> = {}) {
   const rows: { lifecycle: 'starting' | 'initializing' | 'ready' | 'exiting' | 'exited'; status: () => { holder: { pid: number; holderId: string; adopted: boolean } | null }; calls: number; tool: string | null; inFlightThroughDelivery(): number; deliveringTool(): string | null }[] = [];
   const statusListeners = new Set<() => void>();
   const deliveryListeners = new Set<() => void>(); // P5 O16 M3c fix wave 2
@@ -322,6 +322,16 @@ describe('the idle release’s policy', () => {
     expect(detached.releases.at(-1)).toMatchObject({ active: true });
     const utility = harness('utility'); // main is its client for its whole life
     expect(utility.releases.at(-1)).toMatchObject({ active: true });
+  });
+
+  // MAWS #974 (spawner.ts ENGINE_HOST_IDLE_RELEASE_ENV): a private daemon's engine host runs no idle release
+  it('runs no idle release where the daemon that spawned it said not to, client or not', async () => {
+    const h = harness('detached', 'laptop', { idleRelease: false });
+    h.start();
+    await h.call('host.configure', { idleExitMs: IDLE });
+    expect(h.releases.at(-1)).toMatchObject({ idleMs: IDLE, active: false });
+    h.supervision.clientChanged(true);
+    expect(h.releases.at(-1)).toMatchObject({ active: false });
   });
 
   it('takes the machine role’s idle time: a laptop’s is the idle exit’s, a server’s 24 hours whatever the app set; the status reports both', async () => {

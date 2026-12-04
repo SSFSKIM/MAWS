@@ -2,9 +2,14 @@
 // sminos's release of it, `sminos release <engine session id> --end`: what sminos held for it is settled, recorded, and
 // the session retires as it would have with no release. On a session with no mark it changes nothing (exit 0), and on
 // one sminos holds no record of it exits 4: both are done. Exit 1 means sminos could not settle just now (its delivery
-// lock busy) and kept the mark, so it is called again on RELEASE_END_RETRY_MS; so is a call with no answer. After the
-// ladder it is given up, logged: sminos's daemon ends a release itself after 30 days. One call at a time, in the order
-// asked; the queue lives with the spine, and a release left unended by a spine that unloads falls to the same backstop.
+// lock busy) and kept the mark, so it is called again on RELEASE_END_RETRY_MS; so is a call with no answer, and a failure
+// to look for sminos. After the ladder it is given up, logged: sminos's daemon ends a release itself after 30 days. One
+// call at a time, in the order asked.
+//
+// What is still to be ended, with the rung its ladder reached, is kept (`kept`: the spine's file, spine-root.ts), so a
+// spine that unloads mid-ladder leaves it to the next load, which asks at once and goes on from that rung; nothing holds
+// the spine loaded for a ladder of minutes. The engine host keeps one too, unkept, for the end an archive owes a mark
+// sminos was still making (process-table.ts `retired`).
 import type { SminosCli } from '../sheet/door';
 import { callRelease, type ReleaseAnswer } from '../sheet/release';
 
@@ -12,17 +17,32 @@ export const RELEASE_END_RETRY_MS = [5_000, 30_000, 120_000, 600_000] as const;
 
 type Cli = Pick<SminosCli, 'path' | 'env'>;
 
+/** A session whose release is to be ended: its engine session id, and its directory (where its sminos may be installed). */
+export interface EndTarget {
+  session: string;
+  cwd: string | null;
+  roots?: readonly string[] | null; // the plugin roots its engine loaded sminos from, where known
+}
+
+/** What is kept of an end still owed: its target, and the failed calls so far. */
+export interface KeptEnd {
+  session: string;
+  cwd: string | null;
+  tries: number;
+}
+
 export interface ReleaseEnderDeps {
-  locate(): Promise<Cli | null>;
+  locate(target: EndTarget): Promise<Cli | null>;
   call?(cli: Cli, session: string, end: boolean): Promise<ReleaseAnswer>;
+  kept?: { read(): Promise<KeptEnd[]>; write(ends: KeptEnd[]): Promise<void> };
   after?(ms: number, run: () => void): () => void;
   log(line: string): void;
 }
 
 export interface ReleaseEnder {
-  end(engineSessionId: string): void;
+  end(target: EndTarget): void;
   stop(): void;
-  idle(): Promise<void>; // the tests' wait: nothing queued or running
+  idle(): Promise<void>; // the tests' wait: nothing queued, running or being kept
 }
 
 const realAfter = (ms: number, run: () => void): (() => void) => {
@@ -34,14 +54,23 @@ const realAfter = (ms: number, run: () => void): (() => void) => {
 export function startReleaseEnder(deps: ReleaseEnderDeps): ReleaseEnder {
   const call = deps.call ?? ((cli: Cli, session: string, end: boolean) => callRelease(cli, session, end));
   const after = deps.after ?? realAfter;
+  const owed = new Map<string, { target: EndTarget; tries: number }>(); // every end not yet done or given up, in order
   const queue: string[] = [];
-  const tries = new Map<string, number>(); // the failed calls of a session still to be ended
   const waiting = new Map<string, () => void>(); // a session's retry, armed
   let running: Promise<void> | null = null;
   let current: string | null = null; // the session whose call runs now
+  let writing: Promise<void> = Promise.resolve();
   let stopped = false;
 
-  function end(session: string): void {
+  // the owed ends, written after every change, one write after another
+  function keep(): void {
+    if (deps.kept === undefined) return;
+    const ends = [...owed.values()].map(({ target, tries }) => ({ session: target.session, cwd: target.cwd, tries }));
+    const write = deps.kept.write.bind(deps.kept);
+    writing = writing.then(() => write(ends)).catch((error: unknown) => deps.log(`[release end] what is still to be ended was not kept: ${error instanceof Error ? error.message : String(error)}`));
+  }
+
+  function enqueue(session: string): void {
     if (stopped || queue.includes(session) || current === session) return;
     waiting.get(session)?.();
     waiting.delete(session);
@@ -58,34 +87,54 @@ export function startReleaseEnder(deps: ReleaseEnderDeps): ReleaseEnder {
   }
 
   async function once(session: string): Promise<void> {
-    const cli = await deps.locate().catch(() => null);
-    if (cli === null || stopped) return; // no sminos here: nothing to end
-    const answer = await call(cli, session, true).catch((): ReleaseAnswer => 'none');
+    const entry = owed.get(session);
+    if (entry === undefined) return;
+    let answer: ReleaseAnswer | 'nothing';
+    try {
+      const cli = await deps.locate(entry.target);
+      answer = cli === null ? 'nothing' : await call(cli, session, true).catch((): ReleaseAnswer => 'none');
+    } catch {
+      answer = 'none'; // sminos could not be looked for: asked again
+    }
     if (stopped) return;
-    if (answer === 'done' || answer === 'unknown') {
-      tries.delete(session);
-      return;
+    if (answer === 'done' || answer === 'unknown' || answer === 'nothing') {
+      owed.delete(session);
+      return keep();
     }
-    const failed = tries.get(session) ?? 0;
     const why = answer === 'refused' ? 'sminos could not settle it just now (exit 1)' : 'sminos gave no answer';
-    if (failed >= RELEASE_END_RETRY_MS.length) {
-      tries.delete(session);
-      deps.log(`[release end] ${session}: not ended (${why}); given up, sminos ends it after 30 days`);
-      return;
+    if (entry.tries >= RELEASE_END_RETRY_MS.length) {
+      owed.delete(session);
+      keep();
+      return deps.log(`[release end] ${session}: not ended (${why}); given up, sminos ends it after 30 days`);
     }
-    tries.set(session, failed + 1);
-    const ms = RELEASE_END_RETRY_MS[failed]!;
+    const ms = RELEASE_END_RETRY_MS[entry.tries]!;
+    entry.tries += 1;
+    keep();
     deps.log(`[release end] ${session}: not ended (${why}); asked again in ${ms / 1000} s`);
     waiting.set(session, after(ms, () => {
       waiting.delete(session);
-      end(session);
+      enqueue(session);
     }));
   }
 
+  // what an earlier load left owed: asked at once, each from the rung it reached
+  let loading: Promise<void> | null = (deps.kept?.read() ?? Promise.resolve([]))
+    .then((ends) => {
+      for (const { session, cwd, tries } of ends) {
+        if (stopped || owed.has(session)) continue;
+        owed.set(session, { target: { session, cwd }, tries });
+        enqueue(session);
+      }
+    })
+    .catch((error: unknown) => deps.log(`[release end] what was still to be ended could not be read: ${error instanceof Error ? error.message : String(error)}`))
+    .finally(() => (loading = null));
+
   return {
-    end: (session) => {
-      tries.delete(session); // asked afresh: a new archive or delete begins the ladder again
-      end(session);
+    end: (target) => {
+      if (stopped) return;
+      owed.set(target.session, { target, tries: 0 }); // asked afresh: a new archive or delete begins the ladder again
+      keep();
+      enqueue(target.session);
     },
     stop() {
       stopped = true;
@@ -94,7 +143,18 @@ export function startReleaseEnder(deps: ReleaseEnderDeps): ReleaseEnder {
       waiting.clear();
     },
     async idle() {
-      while (running !== null) await running;
+      for (;;) {
+        const now = loading ?? running;
+        if (now === null) break;
+        await now;
+      }
+      await writing;
     },
   };
+}
+
+/** The kept ends in a file's parsed JSON: an entry of another shape is dropped, a file of another shape is nothing kept. */
+export function keptEnds(value: unknown): KeptEnd[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((e): e is KeptEnd => typeof e === 'object' && e !== null && typeof (e as KeptEnd).session === 'string' && ((e as KeptEnd).cwd === null || typeof (e as KeptEnd).cwd === 'string') && Number.isInteger((e as KeptEnd).tries) && (e as KeptEnd).tries >= 0);
 }

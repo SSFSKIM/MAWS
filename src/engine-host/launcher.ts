@@ -24,6 +24,7 @@ import { parseJournalRow, type JournalRow } from '@shared/wire/journal';
 import type { BinaryCheck } from './binary-info';
 import { JOURNAL_MAX_BYTES, JournalWriter, ownerOnlyJournalDirectory } from './journal'; // P3-HD: ownerOnlyJournalDirectory
 import { TESTED_ENGINE_VERSION } from './engine-compat';
+import { releaseHome } from '../services/sheet/release'; // MAWS #974: the sminos home every launch names
 import { buildLaunch, installedTellMod, LaunchSpecConflict, RELAY_URL, type LaunchPlan } from './launch';
 import type { ProcessTable } from './process-table';
 import { replayEngine } from './replay-transport';
@@ -68,6 +69,9 @@ export interface LauncherDeps {
   // never a probe (a miss, a cold cache, launches unchecked; one known down ends the prestart; Send checks afresh). Absent (a test's launcher), `checkRelay(false)`.
   cachedRelay?: () => RelayHealth | null;
   captureEnv: () => Promise<Record<string, string>>;
+  // MAWS #974: the sminos home every launch names (default: services/sheet/release.ts `releaseHome` over MAWS's own
+  // environment and the capture, the rule `release` and the held listing use; none where a test runner would get the real one)
+  sminosHome?: (captured: Record<string, string>) => string | null;
   spawn: (plan: LaunchPlan) => EngineTransport;
   appVersion: string;
   log: (message: string) => void;
@@ -124,6 +128,7 @@ export interface Launcher {
 // `artifactScope` (P2-E1, D10): a side thread's ancestors, nearest first, whose artifacts its tools also resolve; handed
 // to the session for this launch only, never stored.
 export function createLauncher(deps: LauncherDeps): Launcher {
+  const homeOf = deps.sminosHome ?? ((captured: Record<string, string>) => releaseHome(process.env, captured)); // MAWS #974
   let prelude: JournalRow[] | null = null;
   const refused = (reason: Extract<LaunchResult, { status: 'refused' }>['reason'], message: string): LaunchResult => ({ status: 'refused', reason, message });
 
@@ -174,7 +179,7 @@ export function createLauncher(deps: LauncherDeps): Launcher {
     let plan: LaunchPlan;
     try {
       // spawned by this host (ipc.ts spawnEngine), or by its session host, whose pid replaces the placeholder below
-      plan = buildLaunch(spec, captured, { relayUrl: RELAY_URL, spawnerPid: hosting ? 0 : process.pid, ...engine, ...(hosting && { holder: { gateSocket: hosting.gateSocket } }) });
+      plan = buildLaunch(spec, captured, { relayUrl: RELAY_URL, spawnerPid: hosting ? 0 : process.pid, ...engine, ...(hosting && { holder: { gateSocket: hosting.gateSocket } }), sminosHome: homeOf(captured) });
     } catch (error) {
       if (error instanceof LaunchSpecConflict) return refused('settings_conflict', error.message);
       throw error;
@@ -277,6 +282,7 @@ export function createLauncher(deps: LauncherDeps): Launcher {
 export const ADOPT_MS = 60_000;
 
 export function createAdopter(deps: LauncherDeps, adoptMs = ADOPT_MS): (entry: RosterEntry) => Promise<AppSessionId | null> {
+  const homeOf = deps.sminosHome ?? ((captured: Record<string, string>) => releaseHome(process.env, captured)); // MAWS #974
   // P5 O16 M4: an adoption that gives up wakes the reads waiting on its hold (ProcessTable.adoptionSettled), which then
   // answer `unknown session` at once rather than run out their wait; one past its reservation has no hold to wake. Only
   // a host that holds an engine has the hold (the start's rule, index.ts `adoptAtStart`): a host holding none, which
@@ -326,7 +332,7 @@ export function createAdopter(deps: LauncherDeps, adoptMs = ADOPT_MS): (entry: R
     // the question sheet's C5 (§R): rebuilt under the id the launch ran under, the spawn row's (a prestart's spec pins none,
     // and its engine keeps the id it minted), so a sheet launch's MAWS_QUESTION_SHEET names that session
     const pinned = spec.resume === null || spec.resume.fork;
-    const built = buildLaunch(pinned ? { ...spec, sessionId: spawned.sessionId as SessionId } : spec, captured, { relayUrl: RELAY_URL, bin: spawned.bin, engineVersion: spawned.engineVersion, spawnerPid: entry.pid, holder: { gateSocket: hosting.gateSocket } });
+    const built = buildLaunch(pinned ? { ...spec, sessionId: spawned.sessionId as SessionId } : spec, captured, { relayUrl: RELAY_URL, bin: spawned.bin, engineVersion: spawned.engineVersion, spawnerPid: entry.pid, holder: { gateSocket: hosting.gateSocket }, sminosHome: homeOf(captured) });
     const keys = new Set(spawned.envKeys);
     const plan: LaunchPlan = {
       ...built, bin: spawned.bin, args: spawned.args, cwd: spawned.cwd, launchId, sessionId: spawned.sessionId as SessionId, gateway: spawned.gateway, engineVersion: spawned.engineVersion,

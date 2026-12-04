@@ -86,6 +86,9 @@ export interface SupervisionDeps {
   handingOver?(): void;
   // P5 O16 M3c fix wave 2: the e2e's race into a deferred handover (e2e-handover-race.ts), under MAWS_E2E alone
   e2eRace?: HandoverRace;
+  // MAWS #974 (spawner.ts ENGINE_HOST_IDLE_RELEASE_ENV): false where the daemon that spawned this host said it runs no
+  // idle release (a private daemon's); absent, it runs
+  idleRelease?: boolean;
 }
 
 const NO_STATEFUL: ReadonlySet<string> = new Set(); // a stateful server holds a row's release, not its quiet
@@ -312,7 +315,7 @@ export class Supervision {
   private refresh(): void {
     const live = this.deps.table.list().some((row) => row.lifecycle !== 'exited') || (this.deps.table.adoptingCount ?? 0) > 0; // P5 O16 M3: a held row is live
     this.tellQuiet();
-    const active = RELEASE_WHILE_CONNECTED || (this.deps.mode === 'detached' && (!this.connected || this.exitWhenIdle));
+    const active = this.deps.idleRelease !== false && (RELEASE_WHILE_CONNECTED || (this.deps.mode === 'detached' && (!this.connected || this.exitWhenIdle))); // MAWS #974: a private daemon's host runs none
     const idleMs = this.releaseIdleMs();
     if (this.release === null || this.release.idleMs !== idleMs || this.release.active !== active || this.release.ignoreInterest !== this.exitWhenIdle) {
       this.release = { idleMs, active, ignoreInterest: this.exitWhenIdle, byAttention: this.deps.role === 'laptop' }; // M14: a laptop's

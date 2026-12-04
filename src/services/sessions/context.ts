@@ -33,7 +33,7 @@ export type Emit = <N extends EventName>(name: N, payload: EventPayload<N>) => b
 export type HostEvents = <N extends EventName>(name: N, listener: (payload: EventPayload<N>) => void) => () => void;
 
 export interface SessionServiceDeps {
-  releaseEnd?(engineSessionId: string): void; // MAWS #974: an archive or a delete ends sminos's release of the session (release-end.ts)
+  releaseEnd?(target: { session: string; cwd: string | null }): void; // MAWS #974: an archive or a delete ends sminos's release of the session (release-end.ts): its engine session id and directory
   index: { sessions: SessionStore; projects: Pick<ProjectStore, 'list'>; sideThreads?: SideThreadStore }; // E3: sideThreads
   // ready: the engine host answers (E10: streams, or has crashed); onReady: each later time it streams again (E10: the
   // start-time recovery deferred while `engine.sessions` could not be answered runs then); need: a command waits on
