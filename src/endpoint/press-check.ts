@@ -53,6 +53,8 @@ export type PressCheckContext = {
   kind(name: string): StoreKind | null;
   now(): number;
   log(line: string): void;
+  /** How old a judgment may be at its step: the engine's resolved `judgedMs` (`STORE_TIMING`'s where not given). */
+  judgedMs?: number;
 };
 export type PressHeld = { is: 'holds'; kept?: SheetKept; standing?: SheetStanding } | { is: 'moved' } | { is: 'refused'; refusal: PressRefusal; detail?: string } | { is: 'wait'; why: string };
 export type PressJudged = { ok: true; press: Press; kind: StoreKind; step(): PressHeld | Promise<() => PressHeld> } | { ok: false; refusal: PressRefusal; detail?: string } | { ok: false; wait: string };
@@ -146,7 +148,7 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
     if (now < basis.at || signed - now > STORE_CLOCK_MS) return MOVED;
     if (now - signed > STORE_PRESS_MAX_AGE_MS) return refused('too-old');
     if (ctx.readOnly()) return refused('read-only');
-    if (now - basis.at > STORE_TIMING.judgedMs) return MOVED;
+    if (now - basis.at > (ctx.judgedMs ?? STORE_TIMING.judgedMs)) return MOVED;
     return admission.stands() ? null : MOVED;
   };
 

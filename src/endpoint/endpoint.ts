@@ -87,7 +87,7 @@ import { Actions } from './actions';
 import { runCli } from './cli';
 import { EndpointActions, type EffectResult } from './endpoint-actions';
 import { Forwards } from './forwards';
-import { current, speaksFor, syncAndPromote, type EnrollContext, type EnrollmentState } from './enroll';
+import { current, delegationLapsed, speaksFor, syncAndPromote, type EnrollContext, type EnrollmentState } from './enroll';
 import { Freshness } from './freshness';
 import { Gate } from './gate';
 import { acceptGrant, dropRevokedGrants, grantsAnswer, machineOwnerMembers, machineRights, type GrantsRead, type GrantsReader, type GrantsResult } from './grants';
@@ -122,7 +122,7 @@ import { EndpointState, type SheetCountedFile } from './state/store';
 import type { PressCheckContext } from './press-check';
 import { answeredIn, StoreEngine, syncedIn } from './store/engine';
 import type { StoreKind } from './store/kind';
-import type { StoreTiming } from './store/timing';
+import { STORE_TIMING, type StoreTiming } from './store/timing';
 import { Streams } from './streams';
 import { Subscriptions } from './subscriptions';
 import { CheckoutBounds, NO_SHEET_BINDINGS, placeRecord, type RecordPlacement, type SheetBindingSource } from './targets';
@@ -342,13 +342,19 @@ export class Endpoint implements EndpointModule {
     const log = (line: string) => this.#services?.log(line);
     const sink = options.sheetReach;
     this.#reach = sink === undefined || !this.sheetCardsOffered() ? null : new SheetReachBeat({ sink, reach: () => this.#reachNow(), ...(options.sheetReachBeatMs === undefined ? {} : { beatMs: options.sheetReachBeatMs }), log });
-    // the enrollment written, listed or not (what the hosted store's link is named under), and the same while listed
+    // the enrollment written, listed or not (what the hosted store's link is named under), and the same while it stands:
+    // listed, its delegation (where it has one) not lapsed by the clock, and the endpoint not stopping
     const enrollment = () => {
       const written = this.#state?.enrolled ? this.#state.enrollment : null;
       if (written === null || this.#services === null) return null;
       return { hub: written.hub, credentials: written.credentials, ref: this.#services.machine.ref };
     };
-    const target = () => (this.#state?.enrollment?.state === 'org-listed' ? enrollment() : null);
+    const target = () => {
+      const written = this.#state?.enrolled ? this.#state.enrollment : null;
+      if (this.#stopped || written?.state !== 'org-listed') return null;
+      if (delegationLapsed(written, this.#org?.ready ? this.#org.head().state : null, this.deps.now())) return null;
+      return enrollment();
+    };
     // The hosted store: its engine exists only where a kind was given, and the hello says `store` only then
     const kinds = options.store?.kinds ?? [];
     const byName = new Map(kinds.map((kind) => [kind.name, kind]));
@@ -378,6 +384,7 @@ export class Endpoint implements EndpointModule {
       kind: (name) => byName.get(name) ?? null,
       now: this.deps.now,
       log,
+      judgedMs: options.store?.timing?.judgedMs ?? STORE_TIMING.judgedMs,
     };
     this.store =
       kinds.length === 0

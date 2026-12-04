@@ -21,8 +21,15 @@
 //
 // A hole is a file a taken record lacks that this machine could not send for a reason of its own (not held, its bytes
 // or size not the record's, over the bound). It does not hold a list's finish and is not forgotten: it is tried again
-// alone, on the link where its record was taken, until its file is sent or a list names its record under another
-// digest or not at all.
+// alone, on the link where its record was taken, until its file is sent or no list names any of its records under the
+// digest it was taken at. A hole is a hash with every record that names it, not one: a file two records lack stays
+// owed while either does.
+//
+// A file a record may lack is owed from before its records call goes until a PUT settles it: the hub counts a stream
+// record taken toward its stream's digest whether or not its files came, so a pass that yields to another before its
+// files, a PUT that fails for the network, or a records answer that is lost would otherwise leave a file the next list
+// does not want and nothing to send it. An owed file the hub has not said it lacks (`lacked` false) is kept as a hole
+// is and tried the same way; a `not-wanted` for it is the answer expected, and nothing is read for it.
 //
 // One queue runs the kind's work, one item at a time: a pass, and the tries of its holes. So one file moves at a time,
 // and a list asked for meanwhile goes before the next file, whether a pass or a hole's try was sending it.
@@ -64,7 +71,8 @@ export type PassFlags = { forced?: boolean; lists?: boolean };
 /** What is kept of a kind across a restart (`store-synced.json`'s entry): its last finished list, its holes and its backoff. */
 export type KindKept = {
   held: { stamp: string; list: ListBody } | null;
-  holes: Record<Hex64, { id: string; digest: Hex64; size: number }>;
+  /** Each file owed, by its hash: its size, every record that names it (by the digest it was sent at), and whether the hub said one lacks it. */
+  holes: Record<Hex64, { size: number; records: Array<{ id: string; digest: Hex64 }>; lacked: boolean }>;
   /** `what`: a pass that failed holds the whole pass for its stamp; a want of only holes' files holds only the read. */
   retry: { of: string | null; at: number; tries: number; what: 'pass' | 'read' } | null;
 };
@@ -91,7 +99,8 @@ export type SyncContext = {
   stampMoved(): void;
 };
 
-type Hole = { id: string; digest: Hex64; size: number; epoch: number | null };
+/** A file owed: `records`, each record naming it by id, at the digest it was sent at; `epoch`, the link it is tried on. */
+type Hole = { size: number; records: Map<string, Hex64>; lacked: boolean; epoch: number | null };
 type Outcome = 'done' | 'again' | 'yield' | 'ended';
 /** One item of the kind's queue: a pass (with its reasons), the holes' tries, or both. */
 type Work = { pass: PassFlags | null; holes: boolean };
@@ -136,7 +145,7 @@ export class KindSync {
   /** What `store-synced.json` keeps of the kind. */
   kept(): KindKept {
     const holes: KindKept['holes'] = {};
-    for (const [sha256, hole] of this.#holes) holes[sha256] = { id: hole.id, digest: hole.digest, size: hole.size };
+    for (const [sha256, hole] of this.#holes) holes[sha256] = { size: hole.size, records: [...hole.records].map(([id, digest]) => ({ id, digest })), lacked: hole.lacked };
     return { held: this.#held === null ? null : { stamp: this.#held.stamp, list: this.#held.body }, holes, retry: this.#retry };
   }
 
@@ -145,7 +154,9 @@ export class KindSync {
     const held = kept?.held ?? null;
     this.#held = held === null ? null : { stamp: held.stamp, body: held.list };
     this.#holes.clear();
-    for (const [sha256, hole] of Object.entries(kept?.holes ?? {})) this.#holes.set(sha256, { ...hole, epoch: null });
+    for (const [sha256, hole] of Object.entries(kept?.holes ?? {})) {
+      this.#holes.set(sha256, { size: hole.size, records: new Map(hole.records.map((r) => [r.id, r.digest])), lacked: hole.lacked, epoch: null });
+    }
     this.#retry = kept?.retry ?? null;
   }
 
@@ -408,7 +419,7 @@ export class KindSync {
         // The one want not read for at once: the hub lacks only files this machine could not send, as far as either side
         // has said (it did not say `lists`, which it says only holding no list at all). The holes are tried, and the read
         // waits for the kept backoff; once it is over the read is made, and the next wait is longer.
-        const holeIds = new Set([...this.#holes.values()].map((hole) => hole.id));
+        const holeIds = new Set([...this.#holes.values()].filter((hole) => hole.lacked).flatMap((hole) => [...hole.records.keys()]));
         const onlyHoles = !flags.lists && answer.form === 'whole' && answer.want.every((id) => holeIds.has(id));
         if (onlyHoles) {
           const kept = this.#retry?.of === stamp ? this.#retry : null;
@@ -437,7 +448,7 @@ export class KindSync {
         }
       }
       const outcome = await this.#upload(epoch, stamp, list.link, list.list, wanted(prepared, answer));
-      if (outcome === 'ended' || outcome === 'yield') return;
+      if (outcome === 'ended' || outcome === 'yield' || !this.#live(epoch)) return;
       if (outcome === 'done' && body.form === 'whole') return this.#finish(epoch, stamp, body);
       // a stream list finishes only once a list is answered with nothing wanted; a record not taken starts again
       if (!repass(outcome === 'done' ? 'its streams still differ' : 'a record was not taken for its list')) return;
@@ -458,6 +469,8 @@ export class KindSync {
       const target = this.#ctx.target();
       if (target === null) return 'ended';
       const call: StoreRecordsCall = { v: 1, link, list, kind: this.#kind.name, records: batch };
+      // every file of these records is owed before the call goes: its answer may be lost with the records taken
+      if (this.#owe(epoch, batch)) this.#ctx.saved();
       const result = await storeCall(this.#ctx.http, target, STORE_PATHS.records, call);
       if (!this.#live(epoch)) return 'ended';
       if (!result.ok) {
@@ -488,12 +501,16 @@ export class KindSync {
       const byId = new Map(answer.records.map((r) => [r.id, r]));
       for (const record of batch) {
         const r = byId.get(record.envelope.id)!;
+        // what the hub said settles what was owed of the record: a file it lacks is owed, one it holds or a record it did not take is not
+        this.#settle(record, new Set<Hex64>(r.taken ? r.lacks : []));
         if (r.taken) taken.push({ record, digest: r.digest, lacks: new Set(r.lacks) });
         else if (r.why === 'too-large') {
+          this.#ctx.saved();
           this.#refusedBody(epoch, stamp, 'records too-large');
           return 'ended';
         } else again = true;
       }
+      this.#ctx.saved();
     }
     if (again) return 'again';
     for (const { record, digest, lacks } of taken) {
@@ -502,6 +519,7 @@ export class KindSync {
         // a list must not wait behind a video
         if (this.#again?.pass) return 'yield';
         const sent = await this.#sendFile(epoch, { id: record.envelope.id, digest, size: file.size }, file.sha256);
+        if (!this.#live(epoch)) return 'ended';
         if (sent === 'ended') return 'ended';
         if (sent === 'failed') {
           this.#fail(stamp, 'a file was not taken');
@@ -547,9 +565,47 @@ export class KindSync {
 
   #hole(epoch: number, of: { id: string; digest: Hex64; size: number }, sha256: Hex64, why: string): 'hole' {
     if (this.#once(`hole:${sha256}`)) this.#ctx.log(`endpoint: a file of the store's ${this.#kind.name} record ${of.id} could not be sent (${why}); tried again`);
-    this.#holes.set(sha256, { ...of, epoch });
+    const hole = this.#holes.get(sha256) ?? { size: of.size, records: new Map<string, Hex64>(), lacked: true, epoch };
+    hole.records.set(of.id, of.digest);
+    hole.lacked = true;
+    hole.epoch = epoch;
+    this.#holes.set(sha256, hole);
     this.#ctx.saved();
     return 'hole';
+  }
+
+  /** Each file of `records` owed on the link of `epoch`, under each record that names it; true where anything was added. */
+  #owe(epoch: number, records: readonly StoreRecord[]): boolean {
+    let added = false;
+    for (const record of records) {
+      const digest = recordDigest(record.envelope, record.body);
+      for (const file of record.envelope.bytes) {
+        const hole = this.#holes.get(file.sha256);
+        if (hole === undefined) {
+          this.#holes.set(file.sha256, { size: file.size, records: new Map([[record.envelope.id, digest]]), lacked: false, epoch });
+          added = true;
+        } else if (hole.records.get(record.envelope.id) !== digest) {
+          hole.records.set(record.envelope.id, digest);
+          hole.epoch = epoch;
+          added = true;
+        }
+      }
+    }
+    return added;
+  }
+
+  /** The hub answered `record`: of its files, those in `lacks` are owed (and lacked), the rest no longer for this record. */
+  #settle(record: StoreRecord, lacks: ReadonlySet<Hex64>): void {
+    for (const file of record.envelope.bytes) {
+      const hole = this.#holes.get(file.sha256);
+      if (hole === undefined) continue;
+      if (lacks.has(file.sha256)) {
+        hole.lacked = true;
+        continue;
+      }
+      hole.records.delete(record.envelope.id);
+      if (hole.records.size === 0) this.#holes.delete(file.sha256);
+    }
   }
 
   /** The holes of the present link tried again from the backoff, each by its file alone, in the kind's queue. */
@@ -581,9 +637,11 @@ export class KindSync {
           return;
         }
         if (hole.epoch !== epoch || this.#holes.get(sha256) !== hole) continue;
-        const sent = await this.#sendFile(epoch, hole, sha256);
-        if (sent === 'ended') return;
-        if (sent === 'passed') {
+        const [id, digest] = [...hole.records][0];
+        const lacked = hole.lacked;
+        const sent = await this.#sendFile(epoch, { id, digest, size: hole.size }, sha256);
+        if (sent === 'ended' || !this.#live(epoch)) return;
+        if (sent === 'passed' && lacked) {
           // not wanted: the hub does not hold its record as lacking it, which cannot be told from a hub that lost it
           this.#reread = true;
           this.#ctx.saved();
@@ -594,7 +652,7 @@ export class KindSync {
     }
   }
 
-  /** A hole closes when a list names its record under another digest, or not at all. */
+  /** A record leaves a hole when a list names it under another digest, or not at all; the hole closes once it has none. */
   #closeHoles(body: ListBody, prepared: Prepared | null): void {
     let named: Map<string, Hex64> | null = null;
     if (body.form === 'whole') named = new Map(body.entries.map((e) => [e.id, e.digest]));
@@ -602,9 +660,12 @@ export class KindSync {
     if (named === null) return;
     let closed = false;
     for (const [sha256, hole] of this.#holes) {
-      if (named.get(hole.id) === hole.digest) continue;
-      this.#holes.delete(sha256);
-      closed = true;
+      for (const [id, digest] of hole.records) {
+        if (named.get(id) === digest) continue;
+        hole.records.delete(id);
+        closed = true;
+      }
+      if (hole.records.size === 0) this.#holes.delete(sha256);
     }
     if (closed) this.#ctx.saved();
   }

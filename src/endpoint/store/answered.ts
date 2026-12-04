@@ -49,6 +49,8 @@ export class AnswerBook {
   /** Each entry's send round, by key, from one counter, so no round is ever given twice; none for an entry loaded and never handed again. */
   readonly #rounds = new Map<string, number>();
   #round = 0;
+  /** Entries made in this process whose answer was never in a call yet: `prune` keeps them for their first send. */
+  readonly #new = new Set<string>();
 
   constructor(deps: AnswerBookDeps) {
     this.#deps = deps;
@@ -75,6 +77,7 @@ export class AnswerBook {
     this.#of = null;
     this.#presses = {};
     this.#rounds.clear();
+    this.#new.clear();
     this.#writeFailed = false;
   }
 
@@ -102,6 +105,7 @@ export class AnswerBook {
     }
     this.#presses = next;
     this.#rounds.set(key, ++this.#round);
+    this.#new.add(key);
     this.#writeFailed = false;
     return true;
   }
@@ -143,6 +147,7 @@ export class AnswerBook {
     const firsts: PressAnswer[] = [];
     const verdicts: PressAnswer[] = [];
     for (const entry of Object.values(this.#presses)) {
+      if (entry.heldBack === true) continue;
       if (entry.first.confirmed === null) firsts.push(entry.first.answer);
       if ('shapeless' in entry || entry.first.answer.part !== 'receipt' || entry.first.confirmed === null) continue;
       for (const part of Object.values(entry.lines)) if (part !== null && part.confirmed === null) verdicts.push(part.answer);
@@ -153,15 +158,38 @@ export class AnswerBook {
   /** Whether `part` (one `unsent` gave) is still to be sent now: unconfirmed, still its entry's, a verdict only after its receipt was confirmed. */
   owes(part: PressAnswer): boolean {
     const entry = this.get(part.key);
-    if (entry === undefined) return false;
+    if (entry === undefined || entry.heldBack === true) return false;
     if (part.part !== 'verdict') return entry.first.answer === part && entry.first.confirmed === null;
     if ('shapeless' in entry || entry.first.confirmed === null) return false;
     const held = entry.lines[part.line];
     return held !== null && held !== undefined && held.answer === part && held.confirmed === null;
   }
 
+  /** The hub hands another press under `key`: nothing of its entry is sent, retries and verdicts among it, until it is released. */
+  holdBack(key: string): void {
+    const entry = this.get(key);
+    if (entry === undefined || entry.heldBack === true) return;
+    this.#presses[key] = { ...entry, heldBack: true };
+    this.#save();
+  }
+
+  /** Each key held back that `still` does not keep (a whole sweep no longer saw it handed under another press) is released; true where any was. */
+  release(still: (key: string) => boolean): boolean {
+    let moved = false;
+    for (const [key, entry] of Object.entries(this.#presses)) {
+      if (entry.heldBack !== true || still(key)) continue;
+      const rest = { ...entry };
+      delete rest.heldBack;
+      this.#presses[key] = rest;
+      moved = true;
+    }
+    if (moved) this.#save();
+    return moved;
+  }
+
   /** The send round of each press `parts` names, as the call that sends them goes: what `disposed` holds a reply to. */
   sends(parts: readonly PressAnswer[]): ReadonlyMap<string, number | undefined> {
+    for (const part of parts) this.#new.delete(part.key);
     return new Map(parts.map((part) => [part.key, this.#rounds.get(part.key)]));
   }
 
@@ -210,6 +238,8 @@ export class AnswerBook {
     const keep = this.#deps.keepMs;
     let moved = false;
     for (const [key, entry] of Object.entries(this.#presses)) {
+      // an answer made here goes once before its age can drop it: a press refused `too-old` is past that age already
+      if (this.#new.has(key)) continue;
       const from = Date.parse('shapeless' in entry ? entry.recorded : entry.signed);
       const parts: Array<Part | null> = [entry.first, ...('shapeless' in entry ? [] : Object.values(entry.lines))];
       const done = parts.every((part) => part !== null && part.confirmed !== null && now - part.confirmed > keep);
@@ -225,6 +255,7 @@ export class AnswerBook {
   #forget(key: string): void {
     delete this.#presses[key];
     this.#rounds.delete(key);
+    this.#new.delete(key);
   }
 
   /** Written whole; a write that fails keeps what is held in memory and is tried again at the next change. */

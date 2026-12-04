@@ -15,6 +15,7 @@ import {
   NO_CERTIFICATES,
   verifyMachineCert,
   type Certificates,
+  type OrgState,
   type SignedOrgState,
   type SigningKey,
 } from 'org-protocol';
@@ -165,6 +166,18 @@ export async function speaksFor(head: SignedOrgState, certificates: Certificates
   if (contested) return false;
   for (const pub of keys) if ((await keyId(pub)) === machineKey) return true;
   return false;
+}
+
+/**
+ * Whether a delegated enrollment's standing has lapsed by the clock alone: its delegation gone from `head` (or no head
+ * held) or past its `expires` at `now`. Read with no await, so a link can treat it as not listed between the reads of
+ * the org's state that judge the standing again; an attended enrollment has no such deadline.
+ */
+export function delegationLapsed(enrollment: EnrollmentFile, head: OrgState | null, now: number): boolean {
+  const cert = enrollment.cert?.body;
+  if (cert === undefined) return false;
+  const delegation = head?.delegations.find((d) => d.id === cert.delegation);
+  return delegation === undefined || !(Date.parse(delegation.expires) > now);
 }
 
 async function listedIn(head: SignedOrgState, enrollment: EnrollmentFile, machineKey: string, now: Date): Promise<boolean> {

@@ -106,6 +106,18 @@ type Handed<T> = { gave: Promise<T> } | Refused | { wait: string } | { ended: tr
 const PLAIN_WORD = /^[a-z0-9.-]{1,64}$/;
 const plain = (detail: unknown): string | undefined => (typeof detail === 'string' && PLAIN_WORD.test(detail) ? detail : undefined);
 const refusalOf = (refusal: PressRefusal, detail?: string): Refused => (detail === undefined ? { refusal } : { refusal, detail });
+/** A kind's call, settled: its value, or that it threw (nothing of the error is kept: it is the kind's, and may quote a record). */
+async function settled<T>(call: Promise<T>): Promise<{ ok: true; value: T } | { ok: false }> {
+  try {
+    return { ok: true, value: await call };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** Whether `fingerprint` (null: a press out of shape) is the press `held` answered. */
+const samePress = (held: AnsweredEntry, fingerprint: Hex64 | null) => ('shapeless' in held ? fingerprint === null : held.fingerprint === fingerprint);
+
 /** A press's place in the hub's order, `(recorded, key)`. */
 const placeOf = (handed: HandedPress) => `${handed.recorded}\n${handed.press.key}`;
 
@@ -138,6 +150,8 @@ export class PressRoad {
   #stopped = false;
   #scratchSwept = false;
   readonly #logged = new Set<string>();
+  /** The keys the sweep going now saw handed under another press than the one answered (`AnswerBook.holdBack`). */
+  #seen: Set<string> | null = null;
 
   constructor(deps: RoadDeps) {
     this.#deps = deps;
@@ -282,6 +296,8 @@ export class PressRoad {
     if (this.#pressTimer !== null) clearTimeout(this.#pressTimer);
     this.#pressTimer = null;
     const release = this.#deps.hold('the hosted store presses');
+    const seen = new Set<string>();
+    this.#seen = seen;
     try {
       let after: { recorded: string; key: string } | null = null;
       let waited = false;
@@ -310,11 +326,14 @@ export class PressRoad {
         const last: HandedPress = answer.presses.at(-1)!;
         after = { recorded: last.recorded, key: last.press.key };
       }
+      // the whole sweep was read: a key it did not see handed under another press is released, and what it owed goes
+      if (this.#deps.book.release((key) => seen.has(key))) await this.#sendAnswers();
       await this.verdicts();
       if (!this.#on(sweep)) return;
       if (waited) this.#armPresses();
       else this.#pressTries = 0;
     } finally {
+      this.#seen = null;
       release();
     }
   }
@@ -336,6 +355,9 @@ export class PressRoad {
     const shaped = isPress(handed.press) ? handed.press : null;
     const fingerprint = shaped === null ? null : pressFingerprint(shaped);
     const at: Begun = { ...sweep, generation: this.#deps.book.generation };
+    // another press under a key answered, whatever its judgment: held back before anything waits on it
+    const answered = this.#deps.book.get(key);
+    if (answered !== undefined && !samePress(answered, fingerprint)) return this.#other(key);
     // (1) who
     let judged = await judgePress(handed, this.#deps.check);
     if (!this.#on(sweep)) return 'ended';
@@ -356,17 +378,17 @@ export class PressRoad {
     }
     // ...then at the door, by `known`, in the step of the first judgment, handed the same pair and step
     const looked = await this.#handOver(handed, sweep, judged, (j, h) => kind.known!(j.press, pairOf(h)));
-    if ('ended' in looked || !this.#on(sweep)) return 'ended';
+    if ('ended' in looked) return 'ended';
+    // a lookup handed over is settled whatever became of the link: its error handled here, its answer dropped if it moved
+    const found = 'gave' in looked ? await settled(looked.gave) : null;
+    if (!this.#on(sweep)) return 'ended';
     if ('refusal' in looked) return this.#answer(handed, shaped, fingerprint, at, looked);
     if ('wait' in looked) return this.#waits(key, looked.wait);
-    let answer: DoorAnswer | null;
-    try {
-      answer = await looked.gave;
-    } catch {
+    if (found === null || !found.ok) {
       this.#deps.log(`endpoint: the store's ${kind.name} kind could not look up press ${key}; it waits`);
       return 'wait';
     }
-    if (!this.#on(sweep)) return 'ended';
+    const answer = found.value;
     if (answer !== null) return this.#doorAnswered(handed, shaped, fingerprint, at, kind, answer);
     // (3) a key that is new: its files, then `stage`, then the door, each handed over in the step of a judgment of its own
     let dir: string | null = null;
@@ -387,17 +409,17 @@ export class PressRoad {
           files.set(sha256, path);
         }
         const staged = await this.#handOver(handed, sweep, null, (j) => kind.stage!(j.press, files));
-        if ('ended' in staged || !this.#on(sweep)) return 'ended';
+        if ('ended' in staged) return 'ended';
+        // `stage` handed over is settled before anything else, the scratch it reads removed only after it
+        const done = 'gave' in staged ? await settled(staged.gave) : null;
+        if (!this.#on(sweep)) return 'ended';
         if ('refusal' in staged) return this.#answer(handed, shaped, fingerprint, at, staged);
         if ('wait' in staged) return this.#waits(key, staged.wait);
-        let result: Awaited<ReturnType<NonNullable<StoreKind['stage']>>>;
-        try {
-          result = await staged.gave;
-        } catch {
+        if (done === null || !done.ok) {
           this.#deps.log(`endpoint: the store's ${kind.name} kind could not stage the files of press ${key}; it waits`);
           return 'wait';
         }
-        if (!this.#on(sweep)) return 'ended';
+        const result = done.value;
         if (!result.ok) {
           if ('wait' in result) return this.#waits(key, 'stage');
           return this.#answer(handed, shaped, fingerprint, at, refusalOf(result.refusal, plain(result.detail)));
@@ -513,12 +535,20 @@ export class PressRoad {
 
   /** A press handed again under a key the record holds. */
   #again(key: string, held: AnsweredEntry, fingerprint: Hex64 | null): Outcome {
-    const same = 'shapeless' in held ? fingerprint === null : held.fingerprint === fingerprint;
-    if (same) {
-      this.#deps.book.again(key);
-      return 'answered';
-    }
-    // another press under a key answered: the hub broke its own rule; neither applied nor answered, until it expires
+    if (!samePress(held, fingerprint)) return this.#other(key);
+    // the press answered, handed again: it, and not another, is what the hub hands under the key now
+    this.#deps.book.release((other) => other !== key);
+    this.#deps.book.again(key);
+    return 'answered';
+  }
+
+  /** Another press than the one answered, under its key. */
+  #other(key: string): Outcome {
+    // another press under a key answered: the hub broke its own rule; neither applied nor answered, until it expires, and
+    // nothing of the answered one is sent under the key while the hub hands this one (its receipt or a verdict would
+    // answer the other press with what was cut for the first), across a restart too
+    this.#deps.book.holdBack(key);
+    this.#seen?.add(key);
     this.#once(`other:${key}`, `endpoint: the store was handed another press under the answered key ${key}; it is neither applied nor answered`);
     return 'passed';
   }

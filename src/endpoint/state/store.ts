@@ -205,8 +205,8 @@ const AuthoritySchema = z.strictObject({ version: z.literal(1), org: z.string().
 
 /**
  * The hosted store's sync (docs/doperpowers/plans/2026-12-03-hosted-store-h2-machine.md, M1; src/endpoint/store/): for
- * each kind, its last finished list with the stamp it was made under, its holes (files of taken records this machine
- * could not send) and the backoff of a pass that keeps failing. `of` names the enrollment it was made under (the
+ * each kind, its last finished list with the stamp it was made under, its holes (files a record may lack that are not
+ * yet sent, each with every record naming it) and the backoff of a pass that keeps failing. `of` names the enrollment it was made under (the
  * authority, as `records-authority.json` names one, and the machine's ref): one made under another is nothing held, so
  * a list of the org before is never sent to the hub after. Absent, or not holding its shape, it is nothing held (it
  * refuses nothing): losing it costs one read.
@@ -222,7 +222,7 @@ const StoreSyncedSchema = z.strictObject({
     z.string().min(1),
     z.strictObject({
       held: z.strictObject({ stamp: z.string(), list: custom<ListBody>(isListBody) }).nullable(),
-      holes: z.record(Hex64Text, z.strictObject({ id: z.string().min(1), digest: Hex64Text, size: z.number().int().nonnegative() })),
+      holes: z.record(Hex64Text, z.strictObject({ size: z.number().int().nonnegative(), records: z.array(z.strictObject({ id: z.string().min(1), digest: Hex64Text })).min(1), lacked: z.boolean() })),
       retry: z.strictObject({ of: z.string().nullable(), at: z.number().int().nonnegative(), tries: z.number().int().positive(), what: z.enum(['pass', 'read']) }).nullable(),
     }),
   ),
@@ -237,9 +237,10 @@ const StoreSyncedSchema = z.strictObject({
  * moved aside, never written over.
  */
 const AnsweredPartSchema = z.strictObject({ answer: custom<PressAnswer>(isPressAnswer), confirmed: z.number().int().nonnegative().nullable() });
+// `heldBack`: the hub hands another press under the key, so nothing of the entry is sent while it does (road.ts)
 const AnsweredEntrySchema = z.union([
-  z.strictObject({ fingerprint: Hex64Text, kind: z.string().min(1), record: z.string().min(1).nullable(), signed: z.string().min(1), first: AnsweredPartSchema, lines: z.record(z.string().min(1), AnsweredPartSchema.nullable()) }),
-  z.strictObject({ shapeless: z.literal(true), recorded: z.string().min(1), first: AnsweredPartSchema }),
+  z.strictObject({ fingerprint: Hex64Text, kind: z.string().min(1), record: z.string().min(1).nullable(), signed: z.string().min(1), first: AnsweredPartSchema, lines: z.record(z.string().min(1), AnsweredPartSchema.nullable()), heldBack: z.literal(true).optional() }),
+  z.strictObject({ shapeless: z.literal(true), recorded: z.string().min(1), first: AnsweredPartSchema, heldBack: z.literal(true).optional() }),
 ]);
 /**
  * Each part where it belongs: an entry's parts name its key; its first is a refusal or a receipt, a shapeless entry's a
