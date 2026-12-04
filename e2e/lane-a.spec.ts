@@ -42,6 +42,7 @@ import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutc
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
+import { media, PLACING_BODY, recordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
@@ -2014,8 +2015,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   const BOARD_STOPPED = { state: 'stopped', wake: 'woken', thread: '7d000000-0000-4000-8000-0000000000b9', project: 'harbour', project_name: 'quayside' };
   const boardDir = (store: StoreFixture) => join(store.configHome, 'task-board');
   const boardHome = (store: StoreFixture) => join(boardDir(store), 'sminos');
-  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5 is named (FAKE_SMINOS_BOARD_SET)
-  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 } = {}) => (store: StoreFixture): Record<string, string> => {
+  // `set` (the Task Board's B6): the set's version the stand-in plays, 6 unless 5 or 7 is named (FAKE_SMINOS_BOARD_SET)
+  const boardEnv = (opts: { on?: boolean; store?: string; side?: 'before' | 'after'; targets?: Record<string, unknown>; set?: 5 | 6 | 7 } = {}) => (store: StoreFixture): Record<string, string> => {
     const dir = boardDir(store);
     mkdirSync(boardHome(store), { recursive: true });
     writeFileSync(join(dir, 'targets.json'), JSON.stringify({ [BOARD_ASKER]: opts.targets ?? BOARD_RUNNING }));
@@ -2540,6 +2541,58 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(taskCard(page, 't1').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL_TIME}$`));
     await expect(taskCard(page, 't1')).not.toContainText('the console still asks for a login');
     expect(await viewMenu(page, 'sort')).toEqual(['Board order', 'Newest', 'Oldest', 'Due date']);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B7, M5 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M5's Proves; Z.g, K29 to K34,
+  // Y18, Y31): a task's files drawn on the app's card over the stand-in at the set's version 7, their bytes the generated
+  // media under its store's `tasks/files/` (test/support/task-board-files.ts), read in pages over the wire and drawn from
+  // memory. Electron plays the MP4. A file's read is one `task file` of the stand-in's, the service answering every page
+  // from the copy it holds, so the stand-in's record of its calls says which files were read.
+  test('the Task Board’s files: a picture placed inside a list and in a paragraph at its size, the file not placed under Attached, a picture at full size, a video read at its press and played, a comment’s file under its words (B7: Z.g)', async () => {
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current', set: 7 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    const picture = media('console.png');
+    const run = media('run.mp4');
+    storeWithFiles(boardHome(c.store), [picture, run], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: PLACING_BODY,
+        files: [recordOf(picture), recordOf(run)],
+        comments: [{ at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: 'importer', session: BOARD_ASKER }, files: [recordOf(picture)], n: 1, outcome: null, seq: 2, text: 'the page after step 2' }],
+      });
+    });
+    const read = (id: string) => board.heard().filter((call) => call.argv.join(' ') === `task file ${id}`).length;
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const inList = card.locator('[data-task-markdown] li').first().locator('[data-attached-as="placed"] img');
+    await expect(inList).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect(inList).toHaveAttribute('alt', 'the console');
+    expect(await inList.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight, Math.round(image.getBoundingClientRect().width)])).toEqual([160, 90, 160]);
+    await expect(card.locator('[data-task-markdown] [data-attached-as="placed"]')).toHaveCount(2);
+    const attached = card.getByRole('group', { name: 'Attached' });
+    await expect(attached.locator('[data-attached-file]')).toHaveCount(1);
+    await expect(attached.locator(`[data-attached-file="${run.id}"]`)).toContainText('run.mp4');
+    await expect(card.locator('[data-task-markdown] [data-link-refused]')).toHaveText('elsewhere');
+    await expect(card.locator(`[data-task-event="agent"] [data-attached-file="${picture.id}"] img`)).toHaveAttribute('src', /^blob:/);
+    expect(read(picture.id)).toBe(1);
+    // K30: at full size, closed by Escape with the keyboard back on the picture
+    const opener = card.locator('[data-task-markdown] li').first().getByRole('button', { name: 'the console' });
+    await opener.click();
+    await expect(page.getByRole('dialog')).toContainText('console.png');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(opener).toBeFocused();
+    // K31: nothing of the video read before its press; pressed, it is read and plays in its place
+    expect(read(run.id)).toBe(0);
+    await attached.getByRole('button', { name: 'Play run.mp4' }).click();
+    const video = attached.locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+    expect(read(run.id)).toBe(1);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 

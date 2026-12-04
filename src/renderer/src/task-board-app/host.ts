@@ -17,7 +17,14 @@
 // stays as it was under its key and goes again once that is so. A link opens in the
 // system's browser, as a transcript's does; only an http or https one reaches it.
 //
+// A task's file (the Task Board's B7, §35, Y18) is read over the wire's `taskBoard.file` in pages of ATTACHED_PAGE_BYTES
+// until its size is read, each page's size and kind equal to the first's, and drawn from an object URL of the bytes,
+// which the card releases. Bytes of another kind than the record's, or past the kind's bound, are `gone`; a page that
+// does not match the first, a call the wire did not carry, or a read the card ended, `failed`.
+//
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
+import type { AttachedFileHost, AttachedFileLoad } from '@shared/attached-files/host';
+import { ATTACHED_PAGE_BYTES, boundOf, type AttachedKind } from '@shared/attached-files/kinds';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { isUnsent } from '@shared/ipc/unsent';
 import { lineText } from '@shared/task-board/lines';
@@ -48,7 +55,44 @@ const web = (url: string): boolean => {
   }
 };
 
-export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore): TaskBoardHost {
+// A page's content, base64, as its bytes
+function bytesOf(content: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(content);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+// A file's bytes read in pages over the wire, as an object URL typed `kind`
+async function readFile(client: MawsBridge, id: string, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad> {
+  const pages: Uint8Array<ArrayBuffer>[] = [];
+  let size: number | null = null;
+  let offset = 0;
+  try {
+    while (size === null || offset < size) {
+      if (signal.aborted) return { ok: false, why: 'failed' };
+      const result = await client.invoke('taskBoard.file', { id, offset, length: ATTACHED_PAGE_BYTES });
+      if (!result.ok) return { ok: false, why: 'failed' };
+      const page = result.value;
+      if (!page.ok) return { ok: false, why: page.why };
+      if (size === null) {
+        if (page.kind !== kind || page.bytes > boundOf(kind)) return { ok: false, why: 'gone' };
+        size = page.bytes;
+      } else if (page.kind !== kind || page.bytes !== size) return { ok: false, why: 'failed' };
+      const bytes = bytesOf(page.content);
+      if (bytes.length === 0 && offset < size) return { ok: false, why: 'failed' }; // a page that moves nothing
+      pages.push(bytes);
+      offset += bytes.length;
+    }
+  } catch {
+    return { ok: false, why: 'failed' };
+  }
+  if (offset !== size || signal.aborted) return { ok: false, why: 'failed' };
+  const url = URL.createObjectURL(new Blob(pages, { type: kind }));
+  return { ok: true, url, release: () => URL.revokeObjectURL(url) };
+}
+
+export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore): TaskBoardHost & AttachedFileHost {
   // Each key let go and not yet answered: the line it carried, the calls carrying it still out, and whether one may have
   // reached the door
   const unanswered = new Map<string, { line: BoardActLine; out: number; reached: boolean }>();
@@ -93,6 +137,7 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
       if (!web(url)) return;
       void client.invoke('layout.openExternal', { url }).catch(() => {});
     },
+    file: (id, kind, signal) => readFile(client, id, kind, signal),
   };
 }
 

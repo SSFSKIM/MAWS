@@ -121,4 +121,24 @@ export const BOARD_WORDS = {
   reopen: 'Reopen', // K26
   tooManyOpen: 'The board holds its most open tasks. Close one, then reopen this.', // K28: a refusal `too-many-open`
   reopenNotRead: 'Reading the board again before a Reopen can be sent.', // own: a host that no longer knows the door takes one, at the press (W19)
+  // The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, "The look", K29 to K34): the words
+  // of a task's files, all its own, for the owner to see in its pictures (M8)
+  attached: 'Attached', // own (K32): the row of the files the body does not place
+  files: {
+    loading: 'Loading…', // own (K31): a video read after its press
+    cannotPlay: 'This video can’t be played here.', // own (K31)
+    cannotShow: 'This file can’t be shown here.', // own (K34)
+    close: 'Close', // own: the full size's close button
+    play: (name: string) => `Play ${name}`, // own: a video's tile, its accessible name
+    size: (bytes: number) => sizeOf(bytes), // own: as `sminos task show` prints a file's size
+  },
 } as const;
+
+// A file's size as `sminos task show` prints it (the Task Board's B7, §29 as built): bytes under 1 KB, whole KB under
+// 1 MB, MB to a tenth under 10 MB, whole MB above
+function sizeOf(bytes: number): string {
+  if (bytes < 1024) return `${bytes} bytes`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  const mb = bytes / (1024 * 1024);
+  return mb < 10 ? `${mb.toFixed(1)} MB` : `${Math.round(mb)} MB`;
+}

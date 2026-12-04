@@ -3,9 +3,13 @@
 // (P21), whether MAWS on this machine wakes a MAWS-run session (P12), whether the door takes a reopen (the Task Board's
 // B6, §28, W19), and how to open a web link. The page's host is
 // apps/sheet-page/src/board/host.ts; the app's (B3) and the phone's (B4) bring their own.
+//
+// The Task Board's B7 (§35, Y18): a surface that reads a task's files over its own authenticated path gives `file`, the
+// attached-file component's host (@shared/attached-files/host); one that gives none draws each file by its name (K34).
+import type { AttachedFileHost } from '@shared/attached-files/host';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 
-export interface TaskBoardHost {
+export interface TaskBoardHost extends Partial<AttachedFileHost> {
   newKey(): string; // a UUID in lower case; from crypto.getRandomValues where the surface has no randomUUID (T21)
   act(line: BoardActLine): Promise<BoardActResult>; // one press, one line
   current(task: string): boolean; // P21: the surface has read this task on the connection it would send on; a card whose task is not current offers no act

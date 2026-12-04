@@ -8,6 +8,7 @@ import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import type { Page, Route } from '@playwright/test';
 import { storeOf } from '../../../test/support/task-board-records';
+import { media, PLACING_BODY, recordOf, storeWithFiles } from '../../../test/support/task-board-files';
 import { drawnToolbar, toolbarRowsProblems } from '../../../test/support/task-toolbar';
 import { BAR } from './fixtures';
 import { ASKER, boardRead, expect, test } from './board';
@@ -1217,5 +1218,159 @@ test.describe('the pictures for the owner (B6, M6; F.j)', () => {
       await expect(row(page, 't1')).toBeVisible();
       await picture(page, '8-narrow-older-sminos-list');
     });
+  });
+});
+
+// The Task Board's B7 M5 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M5's Proves; Z.g, Z.l, K29 to
+// K34, Y8, Y18, Y31): a task's files drawn on the card from the stand-in's store at the set's version 7, their bytes the
+// generated media under its `tasks/files/` (test/support/task-board-files.ts), fetched with the credential and drawn from
+// memory. The browser suite's Chromium plays the WebM (it has no H.264).
+test.describe('files on a card (B7 M5)', () => {
+  test.use({ boardSet: 7, boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
+  const CONSOLE = media('console.png');
+  const RUN = media('run.webm');
+  const GONE = { id: 'f'.repeat(64), name: 'gone.png', kind: 'image/png', bytes: 512 }; // a record whose bytes the store does not hold
+  const AGENT = { agent: null, alias: 'importer', session: ASKER };
+  const seed = (mawsd: Mawsd) =>
+    storeWithFiles(mawsd.home, [CONSOLE, RUN], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: PLACING_BODY,
+        files: [recordOf(CONSOLE), recordOf(RUN)],
+        comments: [{ at: '2026-11-27T16:05:00.000Z', by: AGENT, files: [recordOf(CONSOLE)], n: 1, outcome: null, seq: 2, text: 'the page after step 2' }],
+      });
+      Object.assign(tasks.t2!, { files: [GONE] });
+      tasks.t3 = { ...tasks.t2!, id: 't3', title: 'Proof of the rotation', state: 'done', files: [], closed: { at: '2026-11-27T16:10:00.000Z', how: 'done', seq: 3, text: 'rotated' }, outcomes: [{ at: '2026-11-27T16:10:00.000Z', endedLine: null, files: [recordOf(CONSOLE)], form: 3, key: 't3.1', kind: 'done', revision: 1, send: null, seq: 3, shown: null, text: 'rotated', wake: false }] };
+    });
+  const fileRequests = (page: Page) => {
+    const paths: string[] = [];
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith('/api/tasks/files/')) paths.push(path.slice('/api/tasks/files/'.length));
+    });
+    return paths;
+  };
+  const placed = (page: Page, id: string) => card(page, id).locator('[data-task-markdown] [data-attached-as="placed"]');
+  const attached = (page: Page, id: string) => card(page, id).getByRole('group', { name: 'Attached' });
+
+  test('a picture is drawn where the body places it, inside the list and in a paragraph, at its size; the file it does not place stands under Attached; an image of no file is as before', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const firstItem = card(page, 't1').locator('[data-task-markdown] li').first();
+    const inList = firstItem.locator('[data-attached-as="placed"] img');
+    await expect(inList).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect(inList).toHaveAttribute('alt', 'the console');
+    expect(await inList.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight, Math.round(image.getBoundingClientRect().width)])).toEqual([160, 90, 160]);
+    await expect(card(page, 't1').locator('[data-task-markdown] li').nth(1).locator('[data-attached-file]')).toHaveCount(0);
+    await expect(placed(page, 't1')).toHaveCount(2);
+    await expect(placed(page, 't1').nth(1).locator('img')).toHaveAttribute('alt', 'again');
+    await expect(attached(page, 't1').locator('[data-attached-file]')).toHaveCount(1);
+    await expect(attached(page, 't1').locator(`[data-attached-file="${RUN.id}"]`)).toContainText('run.webm');
+    await expect(card(page, 't1').locator('[data-task-markdown] [data-link-refused]')).toHaveText('elsewhere'); // B2's drawing of an image of no file
+  });
+
+  test('a picture pressed opens at full size, and Escape closes it with the keyboard back on the picture (K30)', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const picture = card(page, 't1').locator('[data-task-markdown] li').first().getByRole('button', { name: 'the console' });
+    await expect(picture.locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await picture.click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('console.png');
+    await expect(dialog).toContainText('445 bytes');
+    await expect(dialog.locator('img')).toHaveAttribute('src', /^blob:/);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(picture).toBeFocused();
+  });
+
+  test('a video asks for nothing before its press, then is read and plays in its place (K31)', async ({ page, board }) => {
+    seed(board);
+    const asked = fileRequests(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const tile = attached(page, 't1').getByRole('button', { name: 'Play run.webm' });
+    await expect(tile).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => asked.includes(CONSOLE.id)).toBe(true); // the pictures were read: the board is drawn
+    expect(asked).not.toContain(RUN.id);
+    await tile.click();
+    const video = attached(page, 't1').locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(asked.filter((id) => id === RUN.id)).toHaveLength(1);
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+  });
+
+  test('a card left for another revokes every object URL it made and ends its video’s read; opened again, it asks for its picture again (Y31)', async ({ page, board }) => {
+    seed(board);
+    await page.addInitScript(() => {
+      const made: string[] = [];
+      const revoked: string[] = [];
+      const create = URL.createObjectURL.bind(URL);
+      const revoke = URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL = (blob: Blob | MediaSource) => {
+        const url = create(blob);
+        made.push(url);
+        return url;
+      };
+      URL.revokeObjectURL = (url: string) => {
+        revoked.push(url);
+        revoke(url);
+      };
+      (window as unknown as { objectUrls: unknown }).objectUrls = { made, revoked };
+    });
+    const asked = fileRequests(page);
+    const urls = () => page.evaluate(() => (window as unknown as { objectUrls: { made: string[]; revoked: string[] } }).objectUrls);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    await expect(placed(page, 't1').first().locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    // the video's read held on the wire, so it is still out when the card is left
+    let held: Route | null = null;
+    await page.route(`**/api/tasks/files/${RUN.id}`, (route) => void (held = route));
+    const ended = page.waitForEvent('requestfailed', (request) => request.url().endsWith(RUN.id));
+    await attached(page, 't1').getByRole('button', { name: 'Play run.webm' }).click();
+    await expect.poll(() => held !== null).toBe(true);
+    const before = await urls();
+    expect(before.made.length).toBeGreaterThan(0);
+    await row(page, 't2').click();
+    await expect(card(page, 't2')).toBeVisible();
+    await ended;
+    const after = await urls();
+    expect(before.made.filter((url) => !after.revoked.includes(url))).toEqual([]);
+    await (held as Route | null)?.continue().catch(() => {});
+    const reads = asked.filter((id) => id === CONSOLE.id).length;
+    await row(page, 't1').click();
+    await expect(placed(page, 't1').first().locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(asked.filter((id) => id === CONSOLE.id).length).toBeGreaterThan(reads);
+  });
+
+  test('an agent’s comment and a done draw their files under their words, and a file the store no longer holds is said by its name (K33, K34)', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const comment = card(page, 't1').locator('[data-task-event="agent"]');
+    await expect(comment).toContainText('the page after step 2', { timeout: 15_000 });
+    await expect(comment.locator(`[data-attached-files] [data-attached-file="${CONSOLE.id}"] img`)).toHaveAttribute('src', /^blob:/);
+    await row(page, 't2').click();
+    await expect(attached(page, 't2').locator('[data-attached-cannot]')).toHaveText('gone.pngThis file can’t be shown here.', { timeout: 20_000 });
+    await page.getByRole('tab', { name: 'Closed' }).click();
+    await row(page, 't3').click();
+    const closing = card(page, 't3').locator('[data-task-closing="done"]');
+    await expect(closing).toContainText('rotated', { timeout: 20_000 });
+    await expect(closing.locator(`[data-attached-file="${CONSOLE.id}"] img`)).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+  });
+
+  test('over a sminos older than the set’s version 7 whose store holds files, no file is drawn, the body’s image is as before, and no file is asked for (Z.l)', async ({ page, board, playSet }) => {
+    seed(board);
+    playSet(6);
+    const asked = fileRequests(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    await expect(card(page, 't1').locator('[data-task-markdown] li').first()).toContainText('the console', { timeout: 15_000 });
+    await expect(card(page, 't1').locator('[data-task-markdown] li').first().locator('[data-link-refused]')).toHaveText('the console');
+    await expect(card(page, 't1').locator('[data-attached-file]')).toHaveCount(0);
+    await expect(card(page, 't1').locator('[data-task-event="agent"]')).toContainText('the page after step 2');
+    await page.waitForTimeout(1_000); // a read the page would make for a file it drew
+    expect(asked).toEqual([]);
   });
 });

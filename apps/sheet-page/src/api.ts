@@ -6,12 +6,15 @@
 // a session's model and the door's state, a Send's inbox lines, a body as text or an image's bytes, and a pasted
 // image's bytes; each answer is held to its shape before the page uses it. The Task Board's (docs/doperpowers/plans/
 // 2026-11-28-task-board-b2-local-page.md §9, §12): the snapshot, the closed tasks, one task, and an act, whose body is
-// each line as `lineText` writes it, one a line, so the same line sent again is the same bytes (P10, P11).
+// each line as `lineText` writes it, one a line, so the same line sent again is the same bytes (P10, P11). And a task's
+// file (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33, §35, Y18): its bytes with
+// the kind the service read from them, which the page draws from memory.
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
 import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
 import type * as z from 'zod';
 import { lineText } from '@shared/task-board/lines';
-import { BoardActResultSchema, BoardReadSchema, isTaskId, TaskReadSchema, type BoardActLine, type BoardActResult, type BoardRead, type TaskRead } from '@shared/task-board/model';
+import { ATTACHED_KINDS, type AttachedKind } from '@shared/attached-files/kinds';
+import { BoardActResultSchema, BoardReadSchema, isFileId, isTaskId, TaskReadSchema, type BoardActLine, type BoardActResult, type BoardRead, type TaskRead } from '@shared/task-board/model';
 import { isPairing, type StoredPairing } from './credential';
 import { BOARD, SEND } from './copy';
 
@@ -28,6 +31,9 @@ export type UploadAnswer = { ok: true; path: string } | { ok: false; why: string
 // connection, a spine that could not be had (503), or anything else
 export type BoardAnswer = { ok: true; read: BoardRead } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' };
 export type TaskAnswer = { ok: true; read: TaskRead } | { ok: false; why: 'unproven' | 'unavailable' | 'failed' };
+// A task's file: its bytes and the kind the service read from them, or `gone` (no such file, 404), or `failed` (no proven
+// connection, a failure, an answer of another kind or none, or a read ended by its signal)
+export type FileAnswer = { ok: true; kind: AttachedKind; bytes: Blob } | { ok: false; why: 'gone' | 'failed' };
 
 export interface Api {
   pair(code: string): Promise<PairAnswer>;
@@ -44,6 +50,7 @@ export interface BoardApi {
   closed(): Promise<BoardAnswer>; // the tasks closed within their 30 days
   task(id: string): Promise<TaskAnswer>; // one task; an id that is no task's id is no such task, and nothing is asked
   act(lines: readonly BoardActLine[]): Promise<BoardActResult>; // not made, a failure, a 5xx or no answer in time: `failed`
+  file(id: string, signal: AbortSignal): Promise<FileAnswer>; // a task's file's bytes; an id that is no file's id is `gone`, and nothing is asked
 }
 
 export const PUT_WAIT_MS = 30_000; // a Send with no answer by then failed, and is offered again under the same keys
@@ -198,6 +205,20 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
     board: () => boardGet('/api/tasks', BoardReadSchema),
     closed: () => boardGet('/api/tasks/closed', BoardReadSchema),
     task: (id) => (isTaskId(id) ? boardGet(`/api/tasks/${id}`, TaskReadSchema) : Promise.resolve({ ok: true, read: { ok: true, task: null } })),
+
+    async file(id, signal) {
+      if (!isFileId(id)) return { ok: false, why: 'gone' };
+      try {
+        const response = await authorized(`/api/tasks/files/${id}`, { method: 'GET', signal });
+        if (response === 'unproven') return { ok: false, why: 'failed' };
+        if (response.status === 404) return { ok: false, why: 'gone' };
+        const kind = response.headers.get('Content-Type');
+        if (response.status !== 200 || !ATTACHED_KINDS.includes(kind as AttachedKind)) return { ok: false, why: 'failed' };
+        return { ok: true, kind: kind as AttachedKind, bytes: await response.blob() };
+      } catch {
+        return { ok: false, why: 'failed' };
+      }
+    },
 
     async act(lines) {
       // one deadline for the whole of it, the answer's body included

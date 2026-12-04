@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { commentLine, doneLine, reopenLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
+import type { BoardApi } from '../api';
 import { pageBoardHost } from './host';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
@@ -15,7 +16,7 @@ const BUSY: BoardActResult = { ok: false, why: 'busy', message: 'The board is bu
 function harness(current: (task: string) => boolean = () => true, wakesMaws = () => false, answer: () => BoardActResult = () => APPLIED, takesReopen = () => true) {
   const sent: BoardActLine[][] = [];
   let pairing = 0;
-  const api = { act: vi.fn(async (lines: readonly BoardActLine[]) => (sent.push([...lines]), answer())) };
+  const api = { act: vi.fn(async (lines: readonly BoardActLine[]) => (sent.push([...lines]), answer())), file: vi.fn() };
   return { host: pageBoardHost({ api, current, pairing: () => pairing, wakesMaws, takesReopen }), api, sent, repair: () => void (pairing += 1) };
 }
 
@@ -148,8 +149,39 @@ describe('the page’s board host', () => {
 
   it('opens a link in a new tab with no opener and no referrer', () => {
     const open = vi.fn();
-    const host = pageBoardHost({ api: { act: vi.fn() }, current: () => true, pairing: () => 0, wakesMaws: () => false, takesReopen: () => false, open });
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn() }, current: () => true, pairing: () => 0, wakesMaws: () => false, takesReopen: () => false, open });
     host.openLink('https://console.example.com/login');
     expect(open).toHaveBeenCalledWith('https://console.example.com/login', '_blank', 'noopener,noreferrer');
+  });
+});
+
+// The Task Board's B7 (§35, Y18): a file's bytes drawn from an object URL the card releases
+describe('the page’s board host’s files', () => {
+  const ID = 'cd'.repeat(32);
+  const files = (answer: Awaited<ReturnType<BoardApi['file']>>) => {
+    const file = vi.fn(async () => answer);
+    return { host: pageBoardHost({ api: { act: vi.fn(), file }, current: () => true, pairing: () => 0, wakesMaws: () => false, takesReopen: () => false }), file };
+  };
+
+  it('asks the api for the file under the card’s signal and answers an object URL of its bytes, which release revokes', async () => {
+    const bytes = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' });
+    const { host, file } = files({ ok: true, kind: 'image/png', bytes });
+    const create = vi.spyOn(URL, 'createObjectURL');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL');
+    const signal = new AbortController().signal;
+    const load = await host.file(ID, 'image/png', signal);
+    expect(file).toHaveBeenCalledWith(ID, signal);
+    if (!load.ok) throw new Error('not loaded');
+    expect(load.url).toMatch(/^blob:/);
+    expect(create).toHaveBeenCalledWith(bytes); // the bytes as they came, already of the kind
+    load.release();
+    expect(revoke).toHaveBeenCalledWith(load.url);
+  });
+
+  it('answers gone for bytes the service read as another kind than the record’s, or past the kind’s bound, and passes on what the api answered', async () => {
+    expect(await files({ ok: true, kind: 'video/mp4', bytes: new Blob([new Uint8Array(4)]) }).host.file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await files({ ok: true, kind: 'image/png', bytes: new Blob([new Uint8Array(16 * 1024 * 1024 + 1)]) }).host.file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await files({ ok: false, why: 'gone' }).host.file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await files({ ok: false, why: 'failed' }).host.file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
   });
 });

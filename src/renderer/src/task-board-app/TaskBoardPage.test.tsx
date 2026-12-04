@@ -137,3 +137,26 @@ describe('the board’s page', () => {
     expect((press('Done') as HTMLButtonElement).disabled).toBe(false);
   });
 });
+
+// The Task Board's B7 (§35, Y23; M5's Proves): files only from a read whose service said it reads them
+describe('the board’s page and a task’s files', () => {
+  const FILE = { id: 'ab'.repeat(32), name: 'console.png', kind: 'image/png' as const, bytes: 445 };
+  const withFiles = (files?: true): BoardRead => ({ ok: true, board: { v: 1, set: 7, seq: 3, tasks: [pinTask({ body: '![the console](console.png)', files: [FILE] })] }, ...(files && { files }) });
+  beforeEach(() => vi.stubGlobal('IntersectionObserver', undefined));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('draws no file, and never asks for one, from reads that carry the set’s version 7 and no `files` (a daemon of before B7)', async () => {
+    await opened('t1', ON(), withFiles());
+    await act(async () => {});
+    expect(card('t1')!.querySelector('[data-attached-file]')).toBeNull();
+    expect(card('t1')!.querySelector('[data-link-refused]')!.textContent).toBe('the console');
+    expect(fake.invoked('taskBoard.file')).toEqual([]);
+  });
+
+  it('draws the placed picture, asking the wire for its bytes, from a read whose service said it reads files', async () => {
+    await opened('t1', ON(), withFiles(true));
+    await act(async () => {});
+    expect(card('t1')!.querySelector(`[data-attached-as="placed"][data-attached-file="${FILE.id}"]`)).not.toBeNull();
+    expect(fake.invoked('taskBoard.file')).toEqual([{ id: FILE.id, offset: 0, length: 1024 * 1024 }]);
+  });
+});

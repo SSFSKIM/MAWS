@@ -13,7 +13,11 @@
 // the door takes it (X2: an older door refuses the whole call, and the line's verdict would be lost); one held so stays
 // as it was under its key and goes again once that is so. A key is a UUID in
 // lower case from getRandomValues, which a page that is no secure context has (T21). A link opens in a new tab that has
-// no opener.
+// no opener. A task's file (the Task Board's B7, §35, Y18) is fetched with the credential and drawn from an object URL of
+// its bytes, which the card releases; bytes the service read as another kind than the record's, or past the kind's
+// bound, are `gone`.
+import type { AttachedFileHost } from '@shared/attached-files/host';
+import { boundOf } from '@shared/attached-files/kinds';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import { BOARD_WORDS, verdictFor, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
 import type { BoardApi } from '../api';
@@ -36,13 +40,13 @@ function newKey(): string {
 const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined : result.why === 'refused');
 
 export function pageBoardHost(deps: {
-  api: Pick<BoardApi, 'act'>;
+  api: Pick<BoardApi, 'act' | 'file'>;
   current(task: string): boolean; // the board's store's P21
   pairing(): number; // the board's store's pairing, which a line is kept under
   wakesMaws(): boolean; // the board's last snapshot read's word, false where absent (P12)
   takesReopen(): boolean; // the board's store's word that the door takes a reopen (B6's W19)
   open?: (url: string, target: string, features: string) => unknown;
-}): TaskBoardHost {
+}): TaskBoardHost & AttachedFileHost {
   const unanswered = new Map<string, BoardActLine>(); // each key let go and not yet answered, with the line it carried
   let under = deps.pairing();
   return {
@@ -71,5 +75,12 @@ export function pageBoardHost(deps: {
       return deps.takesReopen();
     },
     openLink: (url) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer')),
+    async file(id, kind, signal) {
+      const answer = await deps.api.file(id, signal);
+      if (!answer.ok) return answer;
+      if (answer.kind !== kind || answer.bytes.size > boundOf(kind)) return { ok: false, why: 'gone' };
+      const url = URL.createObjectURL(answer.bytes.type === kind ? answer.bytes : new Blob([answer.bytes], { type: kind }));
+      return { ok: true, url, release: () => URL.revokeObjectURL(url) };
+    },
   };
 }

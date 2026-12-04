@@ -1,7 +1,7 @@
 // The app's TaskBoardHost (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18; Q5, Q7; B2's P10, P11): one
 // line a call as `lineText` writes it, no new line for a task that is not current, the same bytes again for a line the
 // door gave no verdict, and the wake's word read from the store each time.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { doneLine, lineText, reopenLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import { fakeClient } from '../../../../test/support/fake-client';
@@ -193,5 +193,71 @@ describe('appTaskBoardHost', () => {
     const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false });
     for (const url of ['https://console.example.com/login', 'http://localhost:3000/', 'mailto:someone@example.com', 'javascript:alert(1)', 'file:///etc/hosts', 'not a url']) host.openLink(url);
     expect(fake.invoked('layout.openExternal')).toEqual([{ url: 'https://console.example.com/login' }, { url: 'http://localhost:3000/' }]);
+  });
+});
+
+// The Task Board's B7 (§35, Y18): a task's file read in pages over the wire and drawn from an object URL
+describe('appTaskBoardHost’s files', () => {
+  const ID = 'ef'.repeat(32);
+  const PAGE = 1024 * 1024; // ATTACHED_PAGE_BYTES
+  const b64 = (bytes: Uint8Array) => {
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(binary);
+  };
+  // a file of `size` bytes, its first eight a PNG's signature, served in pages as the service serves them
+  const served = (size: number, kind = 'image/png', change: (input: { offset: number }) => Partial<{ kind: string; bytes: number }> = () => ({})) => {
+    const whole = new Uint8Array(size);
+    whole.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    for (let i = 8; i < size; i += 1) whole[i] = i % 251;
+    return { whole, answer: (input: { offset: number; length: number }) => ({ ok: true, kind, bytes: size, content: b64(whole.subarray(input.offset, input.offset + input.length)), ...change(input) }) };
+  };
+  const host = (file: unknown) => appTaskBoardHost(fakeClient({ 'taskBoard.file': file }).client, { current: () => true, wakesMaws: () => false, takesReopen: () => false });
+
+  it('reads the file in pages until its size, each of ATTACHED_PAGE_BYTES, and answers an object URL of the bytes in order', async () => {
+    const { whole, answer } = served(PAGE * 2 + 5);
+    const fake = fakeClient({ 'taskBoard.file': answer });
+    const made: Blob[] = [];
+    const create = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => (made.push(blob as Blob), 'blob:test/1'));
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    try {
+      const load = await appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false }).file(ID, 'image/png', new AbortController().signal);
+      expect(load).toMatchObject({ ok: true, url: 'blob:test/1' });
+      expect(fake.invoked('taskBoard.file')).toEqual([0, PAGE, PAGE * 2].map((offset) => ({ id: ID, offset, length: PAGE })));
+      expect(made[0]!.type).toBe('image/png');
+      expect(new Uint8Array(await made[0]!.arrayBuffer())).toEqual(whole);
+      if (load.ok) load.release();
+      expect(revoke).toHaveBeenCalledWith('blob:test/1');
+    } finally {
+      create.mockRestore();
+      revoke.mockRestore();
+    }
+  });
+
+  it('answers what the service answered for a file it has not, and gone for bytes of another kind than the record’s or past its bound', async () => {
+    expect(await host({ ok: false, why: 'gone' }).file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await host({ ok: false, why: 'failed' }).file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+    expect(await host(served(10, 'video/mp4').answer).file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    expect(await host(served(10, 'image/png', () => ({ bytes: 16 * 1024 * 1024 + 1 })).answer).file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+  });
+
+  it('answers failed for a page whose size or kind is not the first’s, a page that moves nothing, and a read its signal ended', async () => {
+    const otherSize = served(PAGE + 1, 'image/png', ({ offset }) => (offset > 0 ? { bytes: PAGE + 2 } : {}));
+    expect(await host(otherSize.answer).file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+    const otherKind = served(PAGE + 1, 'image/png', ({ offset }) => (offset > 0 ? { kind: 'image/gif' } : {}));
+    expect(await host(otherKind.answer).file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+    expect(await host({ ok: true, kind: 'image/png', bytes: 10, content: '' }).file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+    const ended = new AbortController();
+    ended.abort();
+    const fake = fakeClient({ 'taskBoard.file': served(10).answer });
+    expect(await appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false }).file(ID, 'image/png', ended.signal)).toEqual({ ok: false, why: 'failed' });
+    expect(fake.invoked('taskBoard.file')).toEqual([]);
+  });
+
+  it('answers failed for a call the wire did not carry', async () => {
+    const { fake, host: wired } = setup();
+    const load = wired.file(ID, 'image/png', new AbortController().signal);
+    await fake.fail('taskBoard.file', 'no daemon on the link', 'host_unavailable');
+    expect(await load).toEqual({ ok: false, why: 'failed' });
   });
 });
