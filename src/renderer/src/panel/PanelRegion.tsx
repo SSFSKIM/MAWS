@@ -24,6 +24,7 @@ import { floatPanel } from '../shell/floating'; // P3-G
 import { DropOverlay } from '../shell/DropOverlay'; // P4-B3 M4
 import { moveToPanel, TAB_DRAG_TYPE, useCoverState } from '../shell/transfer'; // P4-B3 M4; UX wave U6b-1: a file's too
 import { TRANSFER_COPY } from '../tools/artifacts/copy'; // P4-B3 M4
+import { ShownProvider } from '../app/shown'; // perf-under-load M7
 
 export const PANEL_REGION_ID = 'region-panel';
 // UX wave U8b: the resizer's restore value for a width in use that is automatic (no width is 0), which a drag past either
@@ -86,7 +87,10 @@ export function PanelRegion() {
       {/* The contents clip here, not on the region, so the resizer can straddle the region's edge. */}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div ref={body} data-panel-content className="min-h-0 flex-1 overflow-auto">
-          <Host maximized={maximized || floating} shown={shown} />
+          {/* perf-under-load M7 (board 951): collapsed to no width or under a page, the column's tools are not shown */}
+          <ShownProvider shown={!collapsed && !page}>
+            <Host maximized={maximized || floating} shown={shown} />
+          </ShownProvider>
         </div>
       </div>
       {floating && !collapsed && <FloatingCardLayer body={body} />}

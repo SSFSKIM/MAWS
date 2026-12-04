@@ -12,6 +12,7 @@ import type { AppSessionId, EventId, MessageUuid, ParentToolUseId } from '@share
 import type { CommandName, CommandResult, EventName, EventPayload, EventSource, MawsBridge } from '@shared/ipc/schema';
 import { bareOf } from '@shared/machine/address';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
+import { sessionEventsOver } from '../../../../../test/support/fake-client'; // perf-under-load M3
 import { openAnchor } from '../../attention/anchor';
 import { createTranscriptStore, useTranscriptStore } from '../../stores/transcript';
 import { turnId } from '../model/keys';
@@ -85,6 +86,7 @@ function fakeHost(events: SessionEvent[], notice: SessionEvent, paged: boolean, 
       listeners.set(name, set);
       return () => set.delete(listener);
     }) as MawsBridge['on'],
+    onSessionEvents: (interest, listener) => sessionEventsOver(client.on as never)(interest, listener), // perf-under-load M3
     pathForFile: () => '',
   };
   const emit = <N extends EventName>(name: N, payload: EventPayload<N>) => {
@@ -151,6 +153,7 @@ describe('a disk-backed session paged in from its newest window', () => {
         listeners.set(name, set);
         return () => set.delete(listener);
       }) as MawsBridge['on'],
+      onSessionEvents: (interest, listener) => sessionEventsOver(client.on as never)(interest, listener), // perf-under-load M3
       pathForFile: () => '',
     };
     const emit = <N extends EventName>(name: N, payload: EventPayload<N>) => {
@@ -385,6 +388,7 @@ describe('a provisional window from the transcript\u2019s end', () => {
         listeners.set(name, set);
         return () => set.delete(listener);
       }) as MawsBridge['on'],
+      onSessionEvents: (interest, listener) => sessionEventsOver(client.on as never)(interest, listener), // perf-under-load M3
       pathForFile: () => '',
     };
     const emit = <N extends EventName>(name: N, payload: EventPayload<N>) => {

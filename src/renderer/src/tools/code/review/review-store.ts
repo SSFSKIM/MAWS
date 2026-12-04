@@ -43,6 +43,7 @@ import { branchReadOf, useBranchReads } from './branch-read';
 import { createHeldDiffs, diffKeys, followGitStatus, HELD_DIFF_REFRESH_MS, mapWith, mapWithout, settled, type DiffRead, type FileDiff, type ScopeDiff } from './held-diffs';
 import { readFailure, servesReads, useServesReads, type ReadError } from './reads';
 import { gitScopeFiles, indexDiffers, dividerOf, turnScopeFiles, type ReviewFile, type ReviewScope } from './review-model';
+import { readable, useHoldsWhileShown, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 
 export type { FileDiff, ScopeDiff } from './held-diffs';
 
@@ -64,7 +65,7 @@ export interface ReviewStore {
   diffs: ReadonlyMap<string, ScopeDiff>; // by diffKey
   files: ReadonlyMap<string, FileDiff>; // by fileKey: one file of a scope past its cap
   onHead: ReadonlyMap<string, boolean>; // UX wave U5b-2: by a commit's diffKey, HEAD's membership as the last check answered
-  hold(target: DiffTarget): () => void; // ref-counted; the first reads, the last forgets
+  hold(target: DiffTarget): (keep?: boolean) => void; // ref-counted; the first reads, the last forgets (with `keep`: kept drawn, perf-under-load M7)
   refresh(target: DiffTarget): void; // re-read now (the tool shown again, a focus request); a kept commit's only when it failed
   statusChanged(checkout: string): void; // a new status for the git store's checkout: every held scope of it re-reads, trailing; never a commit's
   loadFile(target: DiffTarget, path: string, untracked?: boolean): void; // P5 O7 M8: `untracked`, a file the status lists untracked
@@ -77,6 +78,9 @@ export interface ReviewStore {
   keepCommit(tab: object, target: DiffTarget | null, read: boolean): void;
   commitHead(tab: object, head: string | null): void; // the status's head as the tab saw it: a move asks one membership check
   releaseTab(tab: object): void; // the tab closed
+  // board 951, sweep#5: the transcript key holding the tab's selected turn, kept from the transcript store's eviction
+  // (`keep`) until the selection names another key or none, or the tab closes
+  keepTurn(tab: object, key: string | null): void;
   reset(): void; // tests
 }
 
@@ -112,13 +116,15 @@ export function createReviewStore(
   const may = (t: DiffTarget): boolean => machines === undefined || t.read === 'git.diff' || servesReads(t.machine, machines.getState().machines) === true;
   const store = create<ReviewStore>()((set, get) => {
     // a commit's diff is kept (decision 17): read once, and asked again only where it failed
-    const heldDiffs = createHeldDiffs(client, set, { keys, input: diffInput, read: readOf, kept: (t) => t.read === 'git.commitDiff', may });
+    const answered = options.git && ((t: DiffTarget) => options.git!.getState().answered(t.machine, t.directory)); // perf-under-load M7
+    const heldDiffs = createHeldDiffs(client, set, { keys, input: diffInput, read: readOf, kept: (t) => t.read === 'git.commitDiff', may, ...(answered && { answered }) });
     const checking = new Map<string, { again: boolean }>(); // a membership check in flight, by the commit's diffKey
     const owedChecks = new Set<string>(); // Decision Log 49: a membership check `may` refused, by the commit's diffKey
     const kept = new Map<object, { key: string; target: DiffTarget; release: () => void; head: string | null }>(); // by tab
     // M9 fix 2 (Decision Log 38, 2): a commit's membership belongs to the holds that asked it: the last release forgets it
     // and drops a check still out, as it forgets the diff, so the next full read's `onHead` stands until HEAD moves again
     const commitHolds = new Map<string, number>();
+    const turnKeeps = new Map<object, { key: string; release: () => void }>(); // board 951, sweep#5: by tab
     let epoch = 0; // bumped by `reset`: a release made before it touches nothing a hold after it made
 
     // Decision Log 54: a membership check is addressed by a holder of the commit there when it is asked (now, again after
@@ -238,7 +244,18 @@ export function createReviewStore(
         if (before !== null && before !== head) get().checkMembership(entry.target);
       },
 
-      releaseTab: letGo,
+      releaseTab(tab) {
+        letGo(tab);
+        get().keepTurn(tab, null);
+      },
+
+      keepTurn(tab, key) {
+        const was = turnKeeps.get(tab);
+        if (was?.key === key) return;
+        if (key === null) turnKeeps.delete(tab);
+        else turnKeeps.set(tab, { key, release: useTranscriptStore.getState().keep(key) });
+        was?.release();
+      },
 
       reset() {
         epoch += 1;
@@ -246,6 +263,8 @@ export function createReviewStore(
         checking.clear();
         owedChecks.clear();
         kept.clear();
+        for (const { release } of turnKeeps.values()) release();
+        turnKeeps.clear();
         commitHolds.clear();
         set({ diffs: new Map(), files: new Map(), onHead: new Map() });
       },
@@ -258,6 +277,9 @@ export function createReviewStore(
 }
 
 export const useReview = createReviewStore(ipc, { git: useGit, machines: useMachines, sessions: useSessions });
+// perf-under-load M7, group C fix (board 951): the store as a surface reads it while shown (`useWhileShown`); a hidden
+// Review hears nothing of a scope another surface keeps current, and reads it once when shown again
+export const reviewRead = readable(useReview);
 
 // ---- what a Review surface shows for a session's directory and a scope ----------------------------------------------
 
@@ -344,7 +366,9 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
   const read = useBranchReads((s) => (repoRoot !== null ? branchReadOf(s, machine, repoRoot) : undefined));
   const branch = useMemo(() => branchOf(status, reads, read, machineWords), [status, reads, read, machineWords]);
 
-  useEffect(() => useGit.getState().watch(machine, directory, appSessionId), [machine, directory, appSessionId]); // P5 O7 M4: made from the session
+  // P5 O7 M4: made from the session. perf-under-load M7 (board 951): held while Review is shown; hidden, it neither reads
+  // nor highlights again, and reads once on return
+  useHoldsWhileShown(directory === '' ? [] : [`${checkoutKey(machine, directory)}\n${appSessionId}`], () => useGit.getState().watch(machine, directory, appSessionId, 'review', { diff: false }));
   // UX wave U5b-2 (§E): the branch read is held while the surface is in view, and only where the machine serves it
   useEffect(() => {
     if (serves !== true || repoRoot === null || !visible) return;
@@ -364,10 +388,14 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
   );
   const mayRead = known && serves === true;
   useEffect(() => useReview.getState().keepCommit(tab, commitTarget, mayRead), [tab, commitTarget, mayRead]);
-  const commitDiff = useReview((s) => (commitTarget ? diffOf(s, commitTarget) : undefined));
-  const checkedOnHead = useReview((s) => (commitTarget ? onHeadOf(s, commitTarget) : undefined));
+  const commitDiff = useWhileShown(reviewRead, (s) => (commitTarget ? diffOf(s, commitTarget) : undefined));
+  const checkedOnHead = useWhileShown(reviewRead, (s) => (commitTarget ? onHeadOf(s, commitTarget) : undefined));
   const head = status?.head ?? null;
-  useEffect(() => useReview.getState().commitHead(tab, head), [tab, commitTarget, mayRead, head]); // after the keep, which starts a held commit's head afresh
+  // after the keep, which starts a held commit's head afresh. Landing 2 confirming review (board 951): only while shown, so
+  // a hidden Review asks no membership check; shown again, the head it then sees is compared once with the last it saw
+  useEffect(() => {
+    if (visible) useReview.getState().commitHead(tab, head);
+  }, [tab, commitTarget, mayRead, head, visible]);
 
   const target = useMemo<DiffTarget | null>(() => {
     if (!known || scope === null || scope === 'turn') return null;
@@ -377,8 +405,9 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
     if (scope === 'uncommitted' && reads === true) return of('git.changesSince', 'HEAD');
     return of('git.diff', null);
   }, [known, scope, machine, directory, mergeBase, reads, commitTarget, appSessionId]);
-  useEffect(() => (target && target.read !== 'git.commitDiff' ? useReview.getState().hold(target) : undefined), [target]);
-  const diff = useReview((s) => (target ? diffOf(s, target) : undefined));
+  const scopeKey = target && target.read !== 'git.commitDiff' ? keys.diff(target) : null;
+  useHoldsWhileShown(scopeKey === null ? [] : [`${scopeKey}\n${appSessionId}`], () => useReview.getState().hold(target!)); // perf-under-load M7: while shown
+  const diff = useWhileShown(reviewRead, (s) => (target ? diffOf(s, target) : undefined));
   const commitInfo = useMemo<ReviewCommit>(() => {
     const answered = commitDiff?.status === 'ok' ? (commitDiff.commit ?? null) : null;
     return { target: commitTarget, commit: answered?.commit ?? null, onHead: checkedOnHead ?? answered?.onHead ?? null };
@@ -386,7 +415,11 @@ export function useReviewData(input: { appSessionId: AppSessionId; directory: st
 
   // Last turn: the store key holding the turn, then the turn's activity entry, which C6 keeps while the turn is
   // unchanged, so another turn streaming recomputes nothing here; the divider is read with it.
-  const turnKey = useTranscriptStore((s) => (scope === 'turn' && turnId !== null ? turnKeyOf(s.entries, appSessionId, turnId) : null));
+  // board 951, sweep#5: the tab keeps the key holding its saved turn past the transcript store's eviction (no cleanup:
+  // hidden, the tab keeps it), whichever scope is shown, since Last turn chosen again returns to that turn
+  const savedKey = useTranscriptStore((s) => (turnId !== null ? turnKeyOf(s.entries, appSessionId, turnId) : null));
+  useEffect(() => useReview.getState().keepTurn(tab, savedKey), [tab, savedKey]);
+  const turnKey = scope === 'turn' ? savedKey : null;
   const activity = useTranscriptStore((s): TurnActivity | null => (turnKey !== null ? (s.activity(turnKey).find((a) => a.turnId === turnId) ?? null) : null));
   const turn = useMemo(() => {
     if (turnKey === null || turnId === null) return null;

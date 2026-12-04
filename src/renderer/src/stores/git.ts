@@ -22,8 +22,10 @@ import type { CommandName, CommandResult, EventPayload, MawsBridge } from '@shar
 import type { GitDiffFile, GitStatus } from '@shared/ipc/schema/git';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
+import { gauge } from '@shared/perf/counters';
 import { ipc } from '../ipc/client';
 import { checkoutKey, pathTarget } from '../ipc/machine';
+import { sameValue } from './same';
 
 export interface GitEntry {
   root: string | null; // the status's repoRoot; null until git.watch answers, and after it failed
@@ -32,11 +34,28 @@ export interface GitEntry {
   error: string | null; // why the last call failed: git.watch's while there is no status, git.diff's once there is one
 }
 
+// perf-under-load M7 (board 951; the spec's Design §6): a hold names its owner, the surface that holds it, and the load
+// probe reads the holds by owner (`git.holds.<owner>`), so a panel surface that is not shown is seen to hold nothing. A
+// surface that is hidden gives its hold back with `keep`: the watch goes, and what it read stays as it was, no longer
+// kept current, until a watch of the directory answers again (the surface reads once on return); a release without
+// `keep`, even after one with it, forgets the entry as before when nobody holds it. The uncommitted diff is read only
+// while a hold that draws it is current (`diff`, the default: the cards' change line, the Source Control page); a
+// change heard while none is, is read once when one is taken.
+export interface GitWatchOptions {
+  diff?: boolean; // the holder draws the uncommitted diff (default); false: it reads the status alone
+}
+export type GitRelease = (keep?: boolean) => void;
+
 export interface GitStore {
   entries: Map<string, GitEntry>; // by checkoutKey(machine, workingFolder(session).path)
-  watch(machine: MachineRef, directory: string, session?: AppSessionId): () => void; // ref-counted here; the first watcher invokes git.watch, then git.diff when dirty
+  watch(machine: MachineRef, directory: string, session?: AppSessionId, owner?: string, options?: GitWatchOptions): GitRelease; // ref-counted here; the first watcher invokes git.watch, then git.diff when dirty and read
+  holds(): Record<string, number>; // the holds by owner now (the load probe's gauges)
+  // perf-under-load M7, review round 2: settles once every watch of the checkout asked so far has answered (and its status
+  // been taken); at once when nothing watches it. A surface shown again waits on it to read once, after the watch's answer
+  answered(machine: MachineRef, directory: string): Promise<void>;
   applyChanged(event: EventPayload<'git.changed'>, machine: MachineRef): void; // every watched directory of the root on that machine takes the status and re-runs git.diff
   retryUnanswered(machine: MachineRef): void; // that machine's host was heard again (host.status): its watches it could not answer are asked again
+  reset(): void; // tests: forget every entry, hold and release still finishing, without unwatching
 }
 
 // The entry of a checkout, or none for a session with no folder: the index stores '' for a session whose folder it does
@@ -45,13 +64,16 @@ export function entryOf(s: Pick<GitStore, 'entries'>, machine: MachineRef, direc
   return directory ? s.entries.get(checkoutKey(machine, directory)) : undefined;
 }
 
+const CHECKED_AT: ReadonlySet<string> = new Set(['checkedAt']);
 export const GIT_DIFF_DELAY_MS = 250; // trailing debounce of the diffs git.changed schedules
 
 // P5 O7 M4: one session's hold on a watched directory (none: a local panel's), its own git.watch and git.unwatch
 interface Hold {
   session: AppSessionId | undefined;
   count: number;
+  diffs: number; // of `count`, the holds that read the diff themselves
   landed: Promise<void>; // the git.watch call settled (unwatch waits for it, or main would count the watch after)
+  watching: boolean; // its git.watch answered ok: a refused one left main nothing to give back
   unanswered: boolean; // git.watch was answered host_unavailable or timeout: the machine could not answer it then
 }
 
@@ -62,6 +84,7 @@ interface Watched {
   timer: ReturnType<typeof setTimeout> | null;
   diffing: boolean;
   again: boolean; // a change arrived during the diff in flight: run once more when it ends
+  stale: boolean; // a dirty status was taken while nobody read the diff: read it once when somebody does
 }
 
 const holdKey = (session: AppSessionId | undefined) => session ?? '';
@@ -84,6 +107,24 @@ async function settled<N extends CommandName>(call: Promise<CommandResult<N>>): 
 export function createGitStore(client: MawsBridge, options: { diffDelayMs?: number } = {}) {
   const delay = options.diffDelayMs ?? GIT_DIFF_DELAY_MS;
   const watched = new Map<string, Watched>(); // by checkoutKey
+  const kept = new Set<string>(); // by checkoutKey: entries a hidden surface's release kept, no longer kept current
+  // review round 1: by checkoutKey, the hold handles given back with `keep` and not yet given back plainly. Each hidden
+  // surface owns its keep, apart from who holds the watch, so another surface's plain release never drops what it kept.
+  const keepers = new Map<string, number>();
+  // perf-under-load M7, group C fix (board 951): by checkoutKey, the releases still finishing (each unwatch sent and
+  // answered). Main ends the newest unit of a page's watches of a directory on an unwatch, so a watch sent before an
+  // older release has finished could be the unit that release ends; a new git.watch is sent only after them.
+  const leaving = new Map<string, Promise<unknown>>();
+  const owners = new Map<string, number>(); // holds by owner
+  const own = (owner: string, by: number) => {
+    if (!owners.has(owner)) gauge(`git.holds.${owner}`, () => owners.get(owner) ?? 0);
+    owners.set(owner, (owners.get(owner) ?? 0) + by);
+  };
+  // bumped by `reset` (board 951): a watch's answer, or a release, from before it touches nothing after it. Without it a
+  // release waiting on a watch that never answers (a test's fake) would hold every later watch of the checkout back.
+  let epoch = 0;
+  // whether the diff of a watched directory is read: a current hold draws it
+  const reads = (w: Watched) => [...w.holds.values()].some((hold) => hold.diffs > 0);
 
   return create<GitStore>()((set, get) => {
     const patch = (key: string, next: Partial<GitEntry>) =>
@@ -101,8 +142,11 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
       w.diffing = false;
       if (watched.get(key) !== w) return; // released meanwhile
       if (get().entries.get(key)?.status?.dirty) {
-        if (result.ok) patch(key, { uncommitted: { files: result.value.files, at: new Date().toISOString() }, error: null });
-        else patch(key, { uncommitted: null, error: result.error.message });
+        const held = get().entries.get(key);
+        // perf-under-load M7: the same files as held keep the entry (nothing reads `at`), so a re-read draws nothing
+        const same = result.ok && held?.error === null && held.uncommitted !== null && sameValue(held.uncommitted.files, result.value.files);
+        if (!result.ok) patch(key, { uncommitted: null, error: result.error.message });
+        else if (!same) patch(key, { uncommitted: { files: result.value.files, at: new Date().toISOString() }, error: null });
       }
       if (w.again) {
         w.again = false;
@@ -111,6 +155,10 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
     };
 
     const schedule = (key: string, w: Watched) => {
+      if (!reads(w)) {
+        w.stale = true; // the read waits for something that draws it
+        return;
+      }
       if (w.timer !== null) clearTimeout(w.timer);
       w.timer = setTimeout(() => {
         w.timer = null;
@@ -119,62 +167,125 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
     };
 
     // A new status for a watched directory: a dirty tree needs a (fresh) sum, a clean one none.
-    const take = (key: string, status: GitStatus) => {
+    // `answer`: a watch's answer, which says what the checkout is; a `git.changed` says something changed, whatever its
+    // status (a content change to an already-dirty file), and its readers hear it by the status's identity (Review)
+    const take = (key: string, status: GitStatus, answer = false) => {
+      kept.delete(key);
+      const held = get().entries.get(key);
+      // perf-under-load M7: a watch taken again answering the status held (its read time aside, which nothing draws): the
+      // entry is kept, so a surface shown again draws nothing new
+      if (answer && held?.status && held.error === null && held.root === status.repoRoot && sameValue(held.status, status, CHECKED_AT) && (status.dirty || held.uncommitted === null)) return;
       patch(key, { root: status.repoRoot, status, error: null, ...(status.dirty ? {} : { uncommitted: null }) });
+    };
+    // the diff now, if it is read; else once it is
+    const diffNow = (key: string, w: Watched) => {
+      if (reads(w)) void diff(key);
+      else w.stale = true;
+    };
+    const forget = (key: string) => {
+      kept.delete(key);
+      set((s) => {
+        const entries = new Map(s.entries);
+        entries.delete(key);
+        return { entries };
+      });
     };
 
     // One git.watch for the hold; `landed` follows the latest, so a release unwatches after it.
     const install = (key: string, w: Watched, hold: Hold) => {
       hold.unanswered = false;
-      hold.landed = settled(client.invoke('git.watch', { directory: w.directory }, pathTarget(w.machine, hold.session))).then((result) => {
-        if (watched.get(key) !== w || w.holds.get(holdKey(hold.session)) !== hold) return;
+      const at = epoch;
+      const current = () => watched.get(key) === w && w.holds.get(holdKey(hold.session)) === hold;
+      // Landing 2 confirming review (board 951): a watch queued behind a release is sent only if its hold is still
+      // current, so one let go meanwhile costs no watch and no unwatch, and the next holder's goes right after the release
+      const send = () => (current() ? settled(client.invoke('git.watch', { directory: w.directory }, pathTarget(w.machine, hold.session))) : null);
+      const before = leaving.get(key);
+      hold.landed = (before === undefined ? Promise.resolve(send()) : before.then(send)).then((result) => {
+        if (result === null || at !== epoch) return; // never sent, or forgotten by a reset: nothing to give back
+        hold.watching = result.ok;
+        if (!current()) return;
         if (!result.ok) {
           hold.unanswered = UNANSWERED.has(result.error.code);
-          if (get().entries.get(key)?.status) return; // another hold's status stands
+          if (get().entries.get(key)?.status && !kept.has(key)) return; // another hold's status stands (a kept one is no current status)
+          kept.delete(key);
           return patch(key, { root: null, status: null, uncommitted: null, error: result.error.message });
         }
-        take(key, result.value);
-        if (result.value.dirty) void diff(key);
+        take(key, result.value, true);
+        if (result.value.dirty) diffNow(key, w);
       });
     };
 
     return {
       entries: new Map(),
 
-      watch(machine, directory, session) {
+      watch(machine, directory, session, owner = 'other', { diff: readsDiff = true } = {}) {
         if (directory === '') return () => {}; // no folder: no checkout to watch (entryOf)
         const key = checkoutKey(machine, directory);
         let w = watched.get(key);
         if (!w) {
-          w = { machine, directory, holds: new Map(), timer: null, diffing: false, again: false };
+          w = { machine, directory, holds: new Map(), timer: null, diffing: false, again: false, stale: false };
           watched.set(key, w);
         }
+        const current = get().entries.get(key);
+        // the diff is not current for a holder that draws it: a change waited for one, or a dirty status was taken with
+        // none read (and none is in flight); a hold that installs a watch reads it when the watch answers
+        const behind = readsDiff && !reads(w) && current?.status?.dirty === true && !kept.has(key) && (w.stale || (current.uncommitted === null && !w.diffing));
         let hold = w.holds.get(holdKey(session));
         if (hold) hold.count += 1;
         else {
-          hold = { session, count: 1, landed: Promise.resolve(), unanswered: false };
+          hold = { session, count: 1, diffs: 0, landed: Promise.resolve(), watching: false, unanswered: false };
           w.holds.set(holdKey(session), hold);
           install(key, w, hold);
         }
+        if (readsDiff) hold.diffs += 1;
+        if (behind) {
+          w.stale = false;
+          void diff(key);
+        }
+        own(owner, 1);
         const entry = w;
         const held = hold;
-        let released = false;
-        return () => {
-          if (released) return;
-          released = true;
+        const born = epoch;
+        let released: 'no' | 'kept' | 'yes' = 'no';
+        return (keep = false) => {
+          if (born !== epoch) return; // made before a reset: what it held is forgotten
+          if (released === 'kept' && !keep) {
+            // a kept handle given back plainly: the entry is forgotten once no handle keeps it, unless it is watched again
+            released = 'yes';
+            const left = (keepers.get(key) ?? 1) - 1;
+            if (left > 0) keepers.set(key, left);
+            else keepers.delete(key);
+            if (left <= 0 && kept.has(key) && !watched.has(key)) forget(key);
+            return;
+          }
+          if (released !== 'no') return;
+          released = keep ? 'kept' : 'yes';
+          if (keep) keepers.set(key, (keepers.get(key) ?? 0) + 1);
+          own(owner, -1);
+          if (readsDiff) held.diffs -= 1;
           if (--held.count > 0) return;
           entry.holds.delete(holdKey(session));
-          void held.landed.then(() => settled(client.invoke('git.unwatch', { directory }, pathTarget(machine, held.session))));
+          // after its watch has answered; none for a refused one, whose unit main has already removed (an unwatch would end
+          // another). A watch of the checkout taken from here on is sent once this has been answered.
+          const gone = held.landed.then(() => (held.watching ? settled(client.invoke('git.unwatch', { directory }, pathTarget(machine, held.session))) : undefined));
+          const all = Promise.all([leaving.get(key), gone]);
+          leaving.set(key, all);
+          void all.then(() => leaving.get(key) === all && leaving.delete(key));
           if (entry.holds.size > 0) return;
           watched.delete(key);
           if (entry.timer !== null) clearTimeout(entry.timer);
-          // Forgotten: a re-mount shows nothing of this mount's branch or sum, and no stale root takes a git.changed.
-          set((s) => {
-            const entries = new Map(s.entries);
-            entries.delete(key);
-            return { entries };
-          });
+          // Kept, as it was, for a surface that is hidden; else forgotten: a re-mount shows nothing of this mount's branch
+          // or sum, and no stale root takes a git.changed.
+          if ((keepers.get(key) ?? 0) > 0) kept.add(key);
+          else forget(key);
         };
+      },
+
+      holds: () => Object.fromEntries(owners),
+
+      answered(machine, directory) {
+        const w = watched.get(checkoutKey(machine, directory));
+        return w === undefined ? Promise.resolve() : Promise.all([...w.holds.values()].map((hold) => hold.landed)).then(() => {});
       },
 
       applyChanged({ repoRoot, status }, machine) {
@@ -182,11 +293,23 @@ export function createGitStore(client: MawsBridge, options: { diffDelayMs?: numb
           if (w.machine !== machine || get().entries.get(key)?.root !== repoRoot) continue;
           take(key, status);
           if (status.dirty) schedule(key, w);
+          else w.stale = false;
         }
       },
 
       retryUnanswered(machine) {
         for (const [key, w] of watched) if (w.machine === machine) for (const hold of w.holds.values()) if (hold.unanswered) install(key, w, hold);
+      },
+
+      reset() {
+        epoch += 1;
+        for (const w of watched.values()) if (w.timer !== null) clearTimeout(w.timer);
+        watched.clear();
+        kept.clear();
+        keepers.clear();
+        leaving.clear();
+        for (const owner of owners.keys()) owners.set(owner, 0);
+        set({ entries: new Map() });
       },
     };
   });

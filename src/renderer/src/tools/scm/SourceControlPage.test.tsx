@@ -24,6 +24,7 @@ import { branchCommitOf, branchCommitsOf, DIR, prOf, prStateOf, scmMain, scmStat
 import { BRANCH_READ_EVERY_MS, useBranchReads } from '../code/review/branch-read';
 import { reviewLayout } from '../code/review/measure';
 import { createPageUi, SourceControlPage } from './SourceControlPage';
+import { setDocumentHidden } from '../../test-support/document-hidden'; // perf-under-load M7
 
 const LOCAL = addressOf(TEST_MACHINE, 'app-a' as AppSessionId);
 const REMOTE = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
@@ -200,6 +201,27 @@ describe('when the branch read is asked (S3; S21’s page half)', () => {
     page.show(true);
     await tick(0);
     expect(branchAsks()).toBe(5);
+  });
+
+  // perf-under-load M7, review round 1 (board 951): a hidden window stops the poll as a page over the tool does
+  it('asks nothing while the window is hidden, and once when it is shown again', async () => {
+    serves();
+    vi.useFakeTimers();
+    mount();
+    const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await tick(0);
+    expect(branchAsks()).toBe(1);
+    act(() => setDocumentHidden(true));
+    try {
+      await tick(BRANCH_READ_EVERY_MS * 3);
+      act(() => main.emit('git.changed', { repoRoot: DIR, status: FEATURE, reason: 'head' }));
+      await tick(0);
+      expect(branchAsks(), 'no poll and no read while hidden').toBe(1);
+    } finally {
+      act(() => setDocumentHidden(false));
+    }
+    await tick(0);
+    expect(branchAsks()).toBe(2);
   });
 
   it('shows a commit made in the checkout first under "Not pushed" with no reload, and under "Pushed to …" after a push', async () => {

@@ -7,7 +7,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord, SessionDigest } from '@shared/ipc/schema';
 import { waitingTone, type NeedsYouRow, type WaitingTone } from '../attention/derive';
 import { dateFormats, formatAgo } from '@shared/app/date-format';
-import { issuedAt, lastActivity, priorityRank, RANK_REST, sortSessions, type SeenActivity, type SidebarSort } from '../overview/derive';
+import { issuedAt, lastActivity, priorityRank, RANK_REST, sortSessions, type ListDigest, type SeenActivity, type SidebarSort } from '../overview/derive';
 import { branchLabel, recordBranch } from '../sessions/branch-label';
 import { workingBranch, workingWorktree } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { displayTitle, listedTitle } from '../sessions/title'; // E3; P5 O7 M6: listedTitle
@@ -51,7 +51,7 @@ export { issuedAt };
 
 export interface ProjectListInput {
   records: ReadonlyMap<AppSessionId, SessionRecord>;
-  digests: ReadonlyMap<AppSessionId, SessionDigest>;
+  digests: ReadonlyMap<AppSessionId, ListDigest>;
   projects: ReadonlyMap<ProjectId, ProjectRecord>; // every machine's, hidden and discovered ones included
   rows: NeedsYouRow[]; // the Needs-you rows: a project's waiting count is how many of its sessions have one
   local: MachineRef;
@@ -249,7 +249,7 @@ export const leadsAsSpawned = (id: AppSessionId, spawned: ReadonlySet<AppSession
 
 export interface ProjectSessionsInput {
   sessions: readonly SessionRecord[]; // the project's sessions, not archived
-  digests: ReadonlyMap<AppSessionId, SessionDigest>;
+  digests: ReadonlyMap<AppSessionId, ListDigest>;
   rows: NeedsYouRow[];
   sort: SidebarSort;
   matches: (record: SessionRecord) => boolean;
@@ -348,7 +348,7 @@ export const sidebarSessionId = (session: SidebarSession): AppSessionId => (sess
 export interface ProjectItemsInput {
   sorted: readonly SessionRecord[]; // `projectSessions`'s order
   listed: readonly ListedSession[];
-  digests: ReadonlyMap<AppSessionId, SessionDigest>;
+  digests: ReadonlyMap<AppSessionId, ListDigest>;
   rows: NeedsYouRow[];
   sort: SidebarSort;
   spawned?: ReadonlySet<AppSessionId>; // P5 O7 M8: as `projectSessions` was given it

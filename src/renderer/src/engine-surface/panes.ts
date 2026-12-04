@@ -148,7 +148,7 @@ export function connectPluginPanes(client: MawsBridge = ipc): () => void {
   const offLayout = useLayout.subscribe((s, prev) => {
     if (s.hydrated && !prev.hydrated) for (const id of usePaneRosters.getState().rosters.keys()) reconcile(id);
   });
-  const offEvents = client.on('session.eventBatch', ({ appSessionId, events }) => {
+  const offEvents = client.onSessionEvents({ kinds: ['plugin.panes'] }, ({ appSessionId, events }) => {
     const id = appSessionId as AppSessionId;
     const process = useSessions.getState().engine.get(id)?.process;
     if (process === 'exiting' || process === 'exited') return; // a buffered batch cannot revive the ended surface

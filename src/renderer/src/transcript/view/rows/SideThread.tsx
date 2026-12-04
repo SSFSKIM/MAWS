@@ -9,13 +9,15 @@ import { SIDE_COPY, sideRowStatus } from '../../../side/copy';
 import type { Row } from '../../model/rows';
 import { useActions, useRowSession } from '../context';
 import { ThreadIcon } from './icons';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 type SideThreadRowData = Extract<Row, { kind: 'side_thread' }>;
 
 export function SideThreadRow({ row }: { row: SideThreadRowData }) {
   const actions = useActions();
   const parent = useRowSession();
-  const child = useSessions((s) => s.records.get(row.childAppSessionId) ?? null);
+  const child = useWhileShown(sessionsStore, (s) => s.records.get(row.childAppSessionId) ?? null);
   const label = row.label ?? (row.openedBy === null && child !== null ? displayTitle(child) : SIDE_COPY.label(null, row.openedBy));
   return (
     <section className="transcript-side-thread" data-side-thread={row.childAppSessionId} data-state={row.state}>

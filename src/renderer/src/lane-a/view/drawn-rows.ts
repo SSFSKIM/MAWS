@@ -13,6 +13,8 @@ import { liveMarkedRowIds, liveMarksOf, mirrorRows, mirrorsView } from '../../ow
 import { useTranscriptStore, type TranscriptEntry } from '../../stores/transcript';
 import { restingRows, withQueueTail } from '../../transcript/model/derive';
 import type { Row } from '../../transcript/model/rows';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 const NO_ROWS: Row[] = [];
 const NONE_WITHDRAWN: ReadonlySet<string> = new Set();
@@ -41,10 +43,10 @@ export function drawnRows(key: string, tail: readonly Row[], atRest = false): Ro
  * opened, a mark streaming in.
  */
 export function useDrawnRowCount(key: string, atRest = false): number {
-  const rows = useTranscriptStore((s) => s.entries[key]?.rows ?? NO_ROWS);
-  const mirrored = useTranscriptStore((s) => mirrorsView(s.entries[key]?.state.ui));
-  const openStretches = useTranscriptStore((s) => s.entries[key]?.state.ui.openStretches);
-  const liveMarked = useTranscriptStore((s) => (mirrored ? liveMarkedRowIds(s.entries[key]?.state) : ''));
+  const rows = useWhileShown(transcriptStore, (s) => s.entries[key]?.rows ?? NO_ROWS);
+  const mirrored = useWhileShown(transcriptStore, (s) => mirrorsView(s.entries[key]?.state.ui));
+  const openStretches = useWhileShown(transcriptStore, (s) => s.entries[key]?.state.ui.openStretches);
+  const liveMarked = useWhileShown(transcriptStore, (s) => (mirrored ? liveMarkedRowIds(s.entries[key]?.state) : ''));
   return useMemo(
     () => (mirrored || atRest ? project(entryOf(key), rows, NO_ROWS, mirrored, openStretches, liveMarked, atRest).length : rows.length),
     [key, rows, mirrored, openStretches, liveMarked, atRest],

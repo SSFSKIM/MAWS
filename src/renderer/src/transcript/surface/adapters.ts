@@ -57,7 +57,19 @@ function textBlocksOf(live: TurnState['live']): TextBlocks {
   return index;
 }
 
-export function assistantInput(row: RowOf<'assistant_text'>, turn: TurnState | undefined, revealed?: RowId | CellId): RowInput<'AssistantMessage'> | null {
+/**
+ * perf-under-load M5a (board 951): a streaming text's delivered source, from its turn as it is now. A string, so a row
+ * that selects it is drawn again only when its own text moves, not when a sibling block's does.
+ */
+export function deliveredSource(turn: TurnState | undefined, row: Pick<RowOf<'assistant_text'>, 'id'>): string | undefined {
+  if (turn === undefined) return undefined;
+  const identity = row.id.slice(row.id.indexOf(':') + 1);
+  return textBlocksOf(turn.live).sourceOf.get(pairKey(identity.slice(0, identity.lastIndexOf(':')), row.id));
+}
+
+// `live`: a streaming text's delivered source as it is now (`deliveredSource`), read apart from `turn`, which may be the
+// turn of the state's shape (perf-under-load M5a), whose blocks are current but whose streaming text is not.
+export function assistantInput(row: RowOf<'assistant_text'>, turn: TurnState | undefined, revealed?: RowId | CellId, live?: { source: string | undefined }): RowInput<'AssistantMessage'> | null {
   if (!row.markdown.trim() || row.id === revealed) return null;
   const identity = row.id.slice(row.id.indexOf(':') + 1);
   const api = identity.slice(0, identity.lastIndexOf(':'));
@@ -69,7 +81,7 @@ export function assistantInput(row: RowOf<'assistant_text'>, turn: TurnState | u
   const instanceId = row.messageUuid === null ? row.id : row.blockIndex === firstMessageBlock ? row.messageUuid : `${row.messageUuid}:text:${row.blockIndex}`;
   // MessageDisplay may replace tags with ANSI headers that another mod understands. Native markdown is stripped;
   // the hook contract is the engine's delivered block, not MAWS's plain drawing of it.
-  const text = blocks?.sourceOf.get(pairKey(api, row.id)) ?? row.markdown;
+  const text = (live ? live.source : blocks?.sourceOf.get(pairKey(api, row.id))) ?? row.markdown;
   return { instanceId, props: { text, isFirstOfReply: row.blockIndex === firstIndex } };
 }
 

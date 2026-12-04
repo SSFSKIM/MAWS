@@ -16,6 +16,8 @@ import type { Row } from '../../model/rows';
 import { useRowSession } from '../context';
 import { Tip } from '../../../ui/tip';
 import { TouchFact } from '../../../ui/touch-fact';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
 
 type QuestionRowData = Extract<Row, { kind: 'question' }>;
 
@@ -66,7 +68,7 @@ function QuestionLine({ question, answer }: { question: Question; answer: { text
 
 export function QuestionRow({ row }: { row: QuestionRowData }) {
   const session = useRowSession();
-  const receipt = useAttention((state) => (session === null ? undefined : state.receipts.get(session)?.get(row.toolUseId)));
+  const receipt = useWhileShown(attentionStore, (state) => (session === null ? undefined : state.receipts.get(session)?.get(row.toolUseId)));
   return (
     <section className="transcript-question" aria-label={QUESTION.heading}>
       <ul className="transcript-question-lines">

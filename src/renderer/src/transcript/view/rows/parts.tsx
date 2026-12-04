@@ -1,9 +1,12 @@
 // Small pieces the row components share.
-import { useEffect, useState, type ComponentPropsWithRef } from 'react';
+import type { ComponentPropsWithRef } from 'react';
+import { useSecondClock } from '../../../app/second-clock'; // perf-under-load M7
 import { ticks, useTranscriptStore, workingDurationMs } from '../../../stores/transcript';
 import { NamedGlyph } from '../../../ui/glyph';
 import { FOLD } from '../../model/copy';
 import { CopyIcon } from './icons';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // The disclosure chevron; rotates when its button's aria-expanded is true (transcript.css).
 export function Chevron() {
@@ -60,16 +63,9 @@ export function LineCounts({ added, removed, apart = false }: { added: number; r
   );
 }
 
-// Now, re-read once a second while `active` (a working duration ticks from it); frozen otherwise.
-export function useTicker(active: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [active]);
-  return now;
-}
+// Now, re-read once a second while `active` (a working duration ticks from it); frozen otherwise. perf-under-load M7
+// (board 951): every row's ticker is the one clock, aligned to whole seconds and stopped while the row is not shown.
+export const useTicker = (active: boolean): number => useSecondClock(active);
 
 // A polite status line whose elapsed time ticks (scale-review C scalpel-5#2): the time is a `role="timer"` span, whose
 // own live setting is off, so the status announces the line when it changes and never each second's tick. `line` is
@@ -98,7 +94,7 @@ export function TickingStatus({ line, elapsed, ...rest }: { line: (elapsed: stri
 // the wall clock (the divider's rule). P5 O7 M10: a `wall` start is this window's own time (lane A's streamed block,
 // drawn while its bridge streams it), so it ticks from it directly, whatever the store's events and liveness say.
 export function useWorkingMs(storeKey: string, startedAt: string, clock: 'events' | 'wall' = 'events'): number {
-  const frozen = useTranscriptStore((state) => (clock === 'wall' || ticks(state, storeKey) ? null : workingDurationMs(state.entries[storeKey], startedAt, 0, false)));
+  const frozen = useWhileShown(transcriptStore, (state) => (clock === 'wall' || ticks(state, storeKey) ? null : workingDurationMs(state.entries[storeKey], startedAt, 0, false)));
   const now = useTicker(frozen === null);
   if (frozen !== null) return frozen;
   return clock === 'wall' ? Math.max(0, now - Date.parse(startedAt)) : workingDurationMs(useTranscriptStore.getState().entries[storeKey], startedAt, now);

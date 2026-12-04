@@ -8,6 +8,7 @@ import { MACHINE_EVENTS } from '../schema';
 import { classifyWireChange, type WireManifest } from '../wire';
 import { validateCommandInput, validateCommandOutput, validateEventPayload } from '../validate';
 import { commands, events } from './sheet';
+import { readerModel } from '../../../../test/support/sheet-records';
 
 const FIXTURES = join(__dirname, '../../../../test/fixtures/sheet/set/fixtures');
 const SESSION = '5eed0000-0000-4000-8000-000000000004';
@@ -63,8 +64,8 @@ describe('the sheet namespace on the wire', () => {
     for (const door of doors) expect(validateCommandOutput('sheet.list', { sessions: [summary], door }).ok, JSON.stringify(door)).toBe(true);
     expect(validateCommandOutput('sheet.list', { sessions: [], door: { known: true } }).ok).toBe(false);
     for (const name of readdirSync(FIXTURES)) {
-      for (const side of ['before', 'after']) {
-        const model = JSON.parse(readFileSync(join(FIXTURES, name, `show.${side}.json`), 'utf8')) as unknown;
+      for (const side of ['before', 'after'] as const) {
+        const model = readerModel(name, side); // C10 (§W11): the model this build's reader computes
         expect(validateCommandOutput('sheet.read', { model, door: { known: false } }).ok, `${name} ${side}`).toBe(true);
       }
     }

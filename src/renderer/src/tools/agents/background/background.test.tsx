@@ -552,7 +552,7 @@ describe('background work', () => {
       bridge = fakeClient({ 'laneA.watch': { watch: 'w1' }, 'laneA.unwatch': null, ...given });
       const { client } = bridge;
       // the preload's bridge over it: bare ids, its events from the local machine
-      (window as unknown as { maws: unknown }).maws = { localMachine: client.localMachine, invoke: client.invoke, on: (name: EventName, listener: (payload: unknown) => void) => client.on(name, (payload) => listener(payload)) };
+      (window as unknown as { maws: unknown }).maws = { localMachine: client.localMachine, invoke: client.invoke, on: (name: EventName, listener: (payload: unknown) => void) => client.on(name as never, (payload) => listener(payload)) };
     };
     let bridge: FakeClient;
     const plane = (kind: 'snapshot' | 'subagents', jobs: Job[]) =>

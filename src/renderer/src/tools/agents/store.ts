@@ -386,7 +386,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
       const w = watchOf(id);
       w.remote = false;
       const client = agentWorkClient();
-      w.offs.push(client.onEventBatch(({ appSessionId, events }) => appSessionId === id && onBatch(id, events)));
+      w.offs.push(client.onEventBatch(id, ({ events }) => onBatch(id, events)));
       // The current status first, the launch check among it, so a relaunch while nobody watched resets the cursor
       // before any snapshot is read.
       w.initializing = true;

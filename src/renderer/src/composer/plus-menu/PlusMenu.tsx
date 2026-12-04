@@ -32,6 +32,8 @@ import { RefusedMenuItem } from '../../ui/refused-menu-item';
 import { RowNote, useRowNote } from '../../ui/row-note';
 import { Icon } from '../../app/IconButton';
 import { MAWS_TOOLS } from '../../settings-tab/copy'; // the group words and facts Settings › Sessions shows
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 const ITEM = 'flex cursor-default flex-col rounded-sm px-2 py-1 outline-none select-none data-highlighted:bg-bg-hover data-disabled:text-fg-faint';
 const NO_DIRECTORIES: ChipBinding<string[]> = { value: [], options: [], disabled: 'No session to add a directory to', set: async () => ({ ok: false, error: 'No session to add a directory to' }) };
@@ -47,8 +49,8 @@ export interface PlusMenuProps {
 export function PlusMenu({ appSessionId, cwd, editor, directories, tools = null }: PlusMenuProps) {
   const widgets = useRegisteredWidgets();
   const [open, setOpen] = useOpenWhileShown(); // closed as a docked card hides the toolbar
-  const status = useSessions((s) => appSessionId ? s.engine.get(appSessionId) : undefined);
-  const projectId = useSessions((s) => (appSessionId ? s.records.get(appSessionId)?.projectId : null) ?? [...s.projects.values()].find((project) => project.directory === cwd)?.id ?? null);
+  const status = useWhileShown(sessionsStore, (s) => appSessionId ? s.engine.get(appSessionId) : undefined);
+  const projectId = useWhileShown(sessionsStore, (s) => (appSessionId ? s.records.get(appSessionId)?.projectId : null) ?? [...s.projects.values()].find((project) => project.directory === cwd)?.id ?? null);
   const addDirectory = useAddDirectory(directories ?? NO_DIRECTORIES, cwd);
   const connectors = useConnectorMenu(appSessionId, { enabled: open });
   const toolEdits = useToolEdits(tools); // board ticket 421: held here, so a menu closed and opened again keeps a write still out

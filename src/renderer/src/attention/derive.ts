@@ -59,7 +59,7 @@ export function waitingItem(items: AttentionItem[]): Omit<NeedsYouRow, 'appSessi
 
 export function needsYou(
   bySession: Map<AppSessionId, AttentionItem[]>,
-  records: Map<AppSessionId, SessionRecord>,
+  records: ReadonlyMap<AppSessionId, SessionRecord>,
   { listed = NONE_LISTED, greyed = NONE_GREYED }: NeedsYouContext = {},
 ): NeedsYouRow[] {
   const rows: NeedsYouRow[] = [];

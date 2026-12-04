@@ -23,9 +23,10 @@ import type { OrgMember, OrgProjects, OrgRows, RemoteRow } from '@shared/ipc/sch
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { NeedsYouRow } from '../attention/derive';
-import { orderProjects, seenAt, sortSessions, type SidebarSort } from '../overview/derive';
+import { issuedAt, lastActivity, orderProjects, seenActivity, seenAt, sortSessions, type ListDigest, type SidebarSort, type StreamingDigestField } from '../overview/derive';
 import { EMPTY_REGISTRY, registryRecords } from './registry';
 import { timed } from '@shared/perf/counters'; // perf-under-load M0
+import { sameValue } from './same'; // perf-under-load M7
 
 export interface SessionsState {
   loaded: boolean;
@@ -102,6 +103,12 @@ export interface SessionsState {
   // the moment the entry arrives and gone the moment the window stops deriving it.
   liveWords: ReadonlyMap<AppSessionId, LiveWord>;
   applyLive(words: ReadonlyMap<AppSessionId, LiveWord>): void;
+  // perf-under-load M7 (board 951; the spec's Design §6, "The quiet shell"): the latest event seq of a session's status.
+  // A status whose seq alone moved (main publishes one with each batch of a streaming session) is not written to
+  // `engine`, so nothing that reads the status renders again for it; its seq is answered here.
+  lastEventSeq(appSessionId: AppSessionId): number | null;
+  // perf-under-load M7: this store's own key for the list projections' memory (`selectListRecords`), never changed
+  readonly listMemo: object;
 }
 
 /** What this window did to another machine's session (`acted`): `listedAt`, the revision of the listing held at the act. */
@@ -185,6 +192,9 @@ export function createSessionsStore() {
     return next;
   };
 
+  const seqs = new Map<AppSessionId, number>(); // perf-under-load M7: a status's event seq where it moved alone (`lastEventSeq`)
+  const listMemo = {};
+
   return create<SessionsState>()((set, get) => {
     // The UX wave, U9: a held record at `appSessionId` written as this window's act left it, its revision untouched, so
     // what its machine says next replaces it (`noteArchived`, `noteRenamed`, `noteUnarchived`); nothing with none held.
@@ -206,6 +216,7 @@ export function createSessionsStore() {
       for (const id of removed) {
         p.records.delete(id);
         p.statuses.delete(id);
+        seqs.delete(id);
       }
       const { digests, engine, turnsSeen } = get();
       const seen = removed.some((id) => turnsSeen.has(id)) ? { turnsSeen: new Map([...turnsSeen].filter(([id]) => !removed.includes(id))) } : {};
@@ -250,197 +261,220 @@ export function createSessionsStore() {
       for (const d of incoming) {
         if ((p.digestRevs.get(d.appSessionId) ?? -1) >= d.revision) continue;
         p.digestRevs.set(d.appSessionId, d.revision);
+        // perf-under-load M7: the same digest again, its revision alone raised (main republishes one as a stream goes),
+        // is kept as held; the revision to beat still moves, so an older one stays refused
+        const held = (digests ?? get().digests).get(d.appSessionId);
+        if (held !== undefined && sameValue(held, d, REVISION)) continue;
         (digests ??= new Map(get().digests)).set(d.appSessionId, d);
       }
       if (digests !== null) set({ digests, digestsVersion: get().digestsVersion + 1 });
     };
 
-    return timedWrites({
-      loaded: false,
-      reconnecting: false,
-      revision: 0,
-      projects: new Map(),
-      records: new Map(),
-      digests: new Map(),
-      engine: new Map(),
-      unstarted: new Map(),
-      recordsVersion: 0,
-      projectsVersion: 0,
-      digestsVersion: 0,
-      indexing: null,
-      listed: new Map(),
-      listedMachines: new Set(),
-      members: new Map(),
-      member: null,
-      registry: EMPTY_REGISTRY,
-      acted: new Map(),
-      liveWords: new Map(),
-      applyLive(words) {
-        const listed = new Map(get().listed);
-        for (const [appId, entry] of listed) listed.set(appId, withLive(entry, words.get(appId)));
-        set({ liveWords: words, listed });
-      },
-      applyRegistry(registry, local) {
-        fromRegistry = registryRecords(registry, local);
-        set({ registry, projects: withRegistry(answered(get().projects)), projectsVersion: get().projectsVersion + 1 });
-      },
-      turnsSeen: new Map(),
-      applyTurnsSeen({ appSessionId, events }) {
-        const held = get().turnsSeen.get(appSessionId) ?? Number.NEGATIVE_INFINITY;
-        const latest = Math.max(held, ...events.filter(isTurn).map((event) => Date.parse(event.at)).filter(Number.isFinite));
-        if (latest > held) set({ turnsSeen: new Map(get().turnsSeen).set(appSessionId, latest) });
-      },
-      applyRows({ machines, rows, members, member }) {
-        const listed = new Map<AppSessionId, ListedSession>();
-        const acted = new Map(get().acted);
-        for (const row of rows) {
-          const appId = addressOf(row.machine, row.session as AppSessionId);
-          const entry: ListedSession = { ...row, appId };
-          const note = acted.get(appId); // the UX wave, U9: what this window did, until a newer listing says otherwise
-          if (note !== undefined && row.revision > note.listedAt) acted.delete(appId);
-          else if (note?.archived === true) {
-            acted.set(appId, { ...note, hidden: entry });
-            continue;
-          } else if (note?.title != null) entry.title = note.title;
-          listed.set(appId, withLive(entry, get().liveWords.get(appId)));
-        }
-        set({ listed, acted, listedMachines: new Set(machines), members: new Map(members.map((m) => [m.id, m])), member });
-      },
-      noteArchived(appSessionId) {
-        const { listed, acted, records } = get();
-        const listing = listed.get(appSessionId) ?? null;
-        const prior = acted.get(appSessionId);
-        const note: ActedHere = { archived: true, title: prior?.title ?? null, listedAt: listing?.revision ?? prior?.listedAt ?? -1, hidden: listing ?? prior?.hidden ?? null };
-        const nextListed = new Map(listed);
-        nextListed.delete(appSessionId);
-        set({ acted: new Map(acted).set(appSessionId, note), listed: nextListed, ...heldAs(records, appSessionId, (r) => ({ ...r, archived: true })) });
-      },
-      noteRenamed(appSessionId, title) {
-        const { listed, acted, records } = get();
-        const listing = listed.get(appSessionId);
-        const prior = acted.get(appSessionId);
-        const note: ActedHere = { archived: prior?.archived ?? false, title, listedAt: listing?.revision ?? prior?.listedAt ?? -1, hidden: prior?.hidden ?? null };
-        set({
-          acted: new Map(acted).set(appSessionId, note),
-          ...(listing === undefined ? {} : { listed: new Map(listed).set(appSessionId, { ...listing, title }) }),
-          ...heldAs(records, appSessionId, (r) => ({ ...r, title: { ...r.title, text: title, source: 'user' } })),
-        });
-      },
-      noteUnarchived(appSessionId) {
-        const { listed, acted, records } = get();
-        const prior = acted.get(appSessionId);
-        const nextActed = new Map(acted);
-        if (prior?.title != null) nextActed.set(appSessionId, { ...prior, archived: false, hidden: null });
-        else nextActed.delete(appSessionId);
-        // the listing as it was at the archive, with the live word the window holds now (the one kept is stale)
-        const restored = prior?.hidden == null ? null : withLive(prior.title === null ? prior.hidden : { ...prior.hidden, title: prior.title }, get().liveWords.get(appSessionId));
-        const back = restored !== null && !listed.has(appSessionId) ? { listed: new Map(listed).set(appSessionId, restored) } : {};
-        set({ acted: nextActed, ...back, ...heldAs(records, appSessionId, (r) => (r.archived ? { ...r, archived: false } : r)) });
-      },
-      applyList({ sessions, revision }, machine) {
-        const p = partition(machine);
-        const records = new Map(get().records);
-        const listed = new Set<AppSessionId>();
-        for (const r of sessions) {
-          listed.add(r.appId);
-          if ((p.recordRevs.get(r.appId) ?? -1) > revision) continue; // an event (or a removal) is newer
-          records.set(r.appId, r);
-          p.recordRevs.set(r.appId, revision);
-          p.records.add(r.appId);
-        }
-        const removed = [...p.records].filter((id) => !listed.has(id) && (p.recordRevs.get(id) ?? -1) <= revision);
-        for (const id of removed) records.delete(id);
-        p.listRevision = Math.max(p.listRevision, revision);
-        writeRecords(p, records, revision, removed);
-      },
-      applyChanged(event, machine) {
-        return changeMany([event], machine);
-      },
-      applyChangedMany(events, machine) {
-        changeMany(events, machine);
-      },
-      applyScanProgress({ scanned, total }) {
-        const indexing = scanned < total ? { scanned, total } : null;
-        const current = get().indexing;
-        if (current?.scanned === indexing?.scanned && current?.total === indexing?.total) return;
-        set({ indexing });
-      },
-      applyRemoved({ appSessionId, revision }, machine) {
-        const p = partition(machine);
-        const held = get().records.has(appSessionId);
-        if (revision <= known(p, appSessionId, held)) return false;
-        p.recordRevs.set(appSessionId, revision);
-        if (!held) return false; // nothing to remove; the tombstone still guards against a late change
-        const records = new Map(get().records);
-        records.delete(appSessionId);
-        writeRecords(p, records, revision, [appSessionId]);
-        return true;
-      },
-      applyProjects({ projects, revision }, machine) {
-        const p = partition(machine);
-        if (revision < p.projectsRevision) return;
-        p.projectsRevision = revision;
-        // the machine's own records replace what it said before, and any registry record at their addresses
-        const next = new Map(answered(get().projects).filter(([id]) => !p.projects.has(id)));
-        p.projects = new Set(projects.map((project) => project.id));
-        for (const project of projects) next.set(project.id, project);
-        set({ projects: withRegistry(next), projectsVersion: get().projectsVersion + 1 });
-      },
-      applyDigests: keepDigests,
-      applyDigest: (digest, machine) => keepDigests([digest], machine),
-      applyStatus({ appSessionId, status }, machine) {
-        partition(machine).statuses.add(appSessionId);
-        set({ engine: new Map(get().engine).set(appSessionId, status) });
-      },
-      // Statuses carry no revision. The table is read after the subscription, and the host sends its events and its
-      // answer down one channel, so a status that arrived before the table is no newer than it and one after it is
-      // newer: the table overwrites what it lists and keeps what it does not.
-      applyStatuses(statuses, machine) {
-        if (statuses.length === 0) return;
-        const p = partition(machine);
-        const engine = new Map(get().engine);
-        for (const status of statuses) {
-          engine.set(status.appSessionId, status);
-          p.statuses.add(status.appSessionId);
-        }
-        set({ engine });
-      },
-      // E10, as main forgets them (C12, `hostEventSource`): a host that left ready took its processes' statuses along; the
-      // next generation's table and burst say again what is live. P5 O6 M4: one machine's statuses, the others' stand.
-      forgetStatuses(machine, keep) {
-        const p = partition(machine);
-        const kept = keep === undefined ? new Set<AppSessionId>() : new Set([...p.statuses].filter(keep));
-        if (kept.size === p.statuses.size) return;
-        const engine = new Map(get().engine);
-        for (const id of p.statuses) if (!kept.has(id)) engine.delete(id);
-        p.statuses = kept;
-        set({ engine });
-      },
-      resetMachine(machine) {
-        const p = partition(machine);
-        p.recordRevs = new Map();
-        p.digestRevs = new Map();
-        p.listRevision = -1;
-        p.projectsRevision = -1;
-      },
-      setLoaded() {
-        set({ loaded: true });
-      },
-      setReconnecting(on) {
-        if (get().reconnecting !== on) set({ reconnecting: on });
-      },
-      addUnstarted(appSessionId, entry) {
-        set({ unstarted: new Map(get().unstarted).set(appSessionId, entry) });
-      },
-      dropUnstarted(appSessionId) {
-        if (!get().unstarted.has(appSessionId)) return;
-        const unstarted = new Map(get().unstarted);
-        unstarted.delete(appSessionId);
-        set({ unstarted });
-      },
-    });
+    return {
+      ...timedWrites<Omit<SessionsState, 'lastEventSeq' | 'listMemo'>>({
+        loaded: false,
+        reconnecting: false,
+        revision: 0,
+        projects: new Map(),
+        records: new Map(),
+        digests: new Map(),
+        engine: new Map(),
+        unstarted: new Map(),
+        recordsVersion: 0,
+        projectsVersion: 0,
+        digestsVersion: 0,
+        indexing: null,
+        listed: new Map(),
+        listedMachines: new Set(),
+        members: new Map(),
+        member: null,
+        registry: EMPTY_REGISTRY,
+        acted: new Map(),
+        liveWords: new Map(),
+        applyLive(words) {
+          const listed = new Map(get().listed);
+          for (const [appId, entry] of listed) listed.set(appId, withLive(entry, words.get(appId)));
+          set({ liveWords: words, listed });
+        },
+        applyRegistry(registry, local) {
+          fromRegistry = registryRecords(registry, local);
+          set({ registry, projects: withRegistry(answered(get().projects)), projectsVersion: get().projectsVersion + 1 });
+        },
+        turnsSeen: new Map(),
+        applyTurnsSeen({ appSessionId, events }) {
+          const held = get().turnsSeen.get(appSessionId) ?? Number.NEGATIVE_INFINITY;
+          const latest = Math.max(held, ...events.filter(isTurn).map((event) => Date.parse(event.at)).filter(Number.isFinite));
+          if (latest > held) set({ turnsSeen: new Map(get().turnsSeen).set(appSessionId, latest) });
+        },
+        applyRows({ machines, rows, members, member }) {
+          const listed = new Map<AppSessionId, ListedSession>();
+          const acted = new Map(get().acted);
+          for (const row of rows) {
+            const appId = addressOf(row.machine, row.session as AppSessionId);
+            const entry: ListedSession = { ...row, appId };
+            const note = acted.get(appId); // the UX wave, U9: what this window did, until a newer listing says otherwise
+            if (note !== undefined && row.revision > note.listedAt) acted.delete(appId);
+            else if (note?.archived === true) {
+              acted.set(appId, { ...note, hidden: entry });
+              continue;
+            } else if (note?.title != null) entry.title = note.title;
+            listed.set(appId, withLive(entry, get().liveWords.get(appId)));
+          }
+          set({ listed, acted, listedMachines: new Set(machines), members: new Map(members.map((m) => [m.id, m])), member });
+        },
+        noteArchived(appSessionId) {
+          const { listed, acted, records } = get();
+          const listing = listed.get(appSessionId) ?? null;
+          const prior = acted.get(appSessionId);
+          const note: ActedHere = { archived: true, title: prior?.title ?? null, listedAt: listing?.revision ?? prior?.listedAt ?? -1, hidden: listing ?? prior?.hidden ?? null };
+          const nextListed = new Map(listed);
+          nextListed.delete(appSessionId);
+          set({ acted: new Map(acted).set(appSessionId, note), listed: nextListed, ...heldAs(records, appSessionId, (r) => ({ ...r, archived: true })) });
+        },
+        noteRenamed(appSessionId, title) {
+          const { listed, acted, records } = get();
+          const listing = listed.get(appSessionId);
+          const prior = acted.get(appSessionId);
+          const note: ActedHere = { archived: prior?.archived ?? false, title, listedAt: listing?.revision ?? prior?.listedAt ?? -1, hidden: prior?.hidden ?? null };
+          set({
+            acted: new Map(acted).set(appSessionId, note),
+            ...(listing === undefined ? {} : { listed: new Map(listed).set(appSessionId, { ...listing, title }) }),
+            ...heldAs(records, appSessionId, (r) => ({ ...r, title: { ...r.title, text: title, source: 'user' } })),
+          });
+        },
+        noteUnarchived(appSessionId) {
+          const { listed, acted, records } = get();
+          const prior = acted.get(appSessionId);
+          const nextActed = new Map(acted);
+          if (prior?.title != null) nextActed.set(appSessionId, { ...prior, archived: false, hidden: null });
+          else nextActed.delete(appSessionId);
+          // the listing as it was at the archive, with the live word the window holds now (the one kept is stale)
+          const restored = prior?.hidden == null ? null : withLive(prior.title === null ? prior.hidden : { ...prior.hidden, title: prior.title }, get().liveWords.get(appSessionId));
+          const back = restored !== null && !listed.has(appSessionId) ? { listed: new Map(listed).set(appSessionId, restored) } : {};
+          set({ acted: nextActed, ...back, ...heldAs(records, appSessionId, (r) => (r.archived ? { ...r, archived: false } : r)) });
+        },
+        applyList({ sessions, revision }, machine) {
+          const p = partition(machine);
+          const records = new Map(get().records);
+          const listed = new Set<AppSessionId>();
+          for (const r of sessions) {
+            listed.add(r.appId);
+            if ((p.recordRevs.get(r.appId) ?? -1) > revision) continue; // an event (or a removal) is newer
+            records.set(r.appId, r);
+            p.recordRevs.set(r.appId, revision);
+            p.records.add(r.appId);
+          }
+          const removed = [...p.records].filter((id) => !listed.has(id) && (p.recordRevs.get(id) ?? -1) <= revision);
+          for (const id of removed) records.delete(id);
+          p.listRevision = Math.max(p.listRevision, revision);
+          writeRecords(p, records, revision, removed);
+        },
+        applyChanged(event, machine) {
+          return changeMany([event], machine);
+        },
+        applyChangedMany(events, machine) {
+          changeMany(events, machine);
+        },
+        applyScanProgress({ scanned, total }) {
+          const indexing = scanned < total ? { scanned, total } : null;
+          const current = get().indexing;
+          if (current?.scanned === indexing?.scanned && current?.total === indexing?.total) return;
+          set({ indexing });
+        },
+        applyRemoved({ appSessionId, revision }, machine) {
+          const p = partition(machine);
+          const held = get().records.has(appSessionId);
+          if (revision <= known(p, appSessionId, held)) return false;
+          p.recordRevs.set(appSessionId, revision);
+          if (!held) return false; // nothing to remove; the tombstone still guards against a late change
+          const records = new Map(get().records);
+          records.delete(appSessionId);
+          writeRecords(p, records, revision, [appSessionId]);
+          return true;
+        },
+        applyProjects({ projects, revision }, machine) {
+          const p = partition(machine);
+          if (revision < p.projectsRevision) return;
+          p.projectsRevision = revision;
+          // the machine's own records replace what it said before, and any registry record at their addresses
+          const next = new Map(answered(get().projects).filter(([id]) => !p.projects.has(id)));
+          p.projects = new Set(projects.map((project) => project.id));
+          for (const project of projects) next.set(project.id, project);
+          set({ projects: withRegistry(next), projectsVersion: get().projectsVersion + 1 });
+        },
+        applyDigests: keepDigests,
+        applyDigest: (digest, machine) => keepDigests([digest], machine),
+        applyStatus({ appSessionId, status }, machine) {
+          partition(machine).statuses.add(appSessionId);
+          const held = get().engine.get(appSessionId);
+          if (held !== undefined && sameValue(held, status, EVENT_SEQ)) {
+            seqs.set(appSessionId, status.lastEventSeq); // perf-under-load M7: the seq alone moved
+            return;
+          }
+          seqs.delete(appSessionId);
+          set({ engine: new Map(get().engine).set(appSessionId, status) });
+        },
+        // Statuses carry no revision. The table is read after the subscription, and the host sends its events and its
+        // answer down one channel, so a status that arrived before the table is no newer than it and one after it is
+        // newer: the table overwrites what it lists and keeps what it does not.
+        applyStatuses(statuses, machine) {
+          if (statuses.length === 0) return;
+          const p = partition(machine);
+          const engine = new Map(get().engine);
+          for (const status of statuses) {
+            engine.set(status.appSessionId, status);
+            p.statuses.add(status.appSessionId);
+            seqs.delete(status.appSessionId);
+          }
+          set({ engine });
+        },
+        // E10, as main forgets them (C12, `hostEventSource`): a host that left ready took its processes' statuses along; the
+        // next generation's table and burst say again what is live. P5 O6 M4: one machine's statuses, the others' stand.
+        forgetStatuses(machine, keep) {
+          const p = partition(machine);
+          const kept = keep === undefined ? new Set<AppSessionId>() : new Set([...p.statuses].filter(keep));
+          if (kept.size === p.statuses.size) return;
+          const engine = new Map(get().engine);
+          for (const id of p.statuses) if (!kept.has(id)) {
+            engine.delete(id);
+            seqs.delete(id);
+          }
+          p.statuses = kept;
+          set({ engine });
+        },
+        resetMachine(machine) {
+          const p = partition(machine);
+          p.recordRevs = new Map();
+          p.digestRevs = new Map();
+          p.listRevision = -1;
+          p.projectsRevision = -1;
+        },
+        setLoaded() {
+          set({ loaded: true });
+        },
+        setReconnecting(on) {
+          if (get().reconnecting !== on) set({ reconnecting: on });
+        },
+        addUnstarted(appSessionId, entry) {
+          set({ unstarted: new Map(get().unstarted).set(appSessionId, entry) });
+        },
+        dropUnstarted(appSessionId) {
+          if (!get().unstarted.has(appSessionId)) return;
+          const unstarted = new Map(get().unstarted);
+          unstarted.delete(appSessionId);
+          set({ unstarted });
+        },
+      }),
+      // reads, not writes: outside `timedWrites`
+      lastEventSeq: (appSessionId) => seqs.get(appSessionId) ?? get().engine.get(appSessionId)?.lastEventSeq ?? null,
+      listMemo,
+    };
   });
 }
+
+// perf-under-load M7: what a write that moves only these says again is kept as held (`sameValue`)
+const EVENT_SEQ: ReadonlySet<string> = new Set(['lastEventSeq']);
+const REVISION: ReadonlySet<string> = new Set(['revision']);
 
 // perf-under-load M0 (board 951; Interfaces §A): every action of the store is a write, timed as `time.sessions.write`
 // whole, its copies and its subscribers' runs together (an action another calls counts once); a call while the probe is
@@ -510,4 +544,103 @@ export function selectSortedSessions(state: SessionsState, projectId: ProjectId 
     () => sortSessions(selectSessionsOf(state, projectId), sort, { digests: state.digests, rows, now }),
     (a, b) => a.records === b.records && a.digests === b.digests && a.sort === b.sort && a.rows === b.rows && a.now === b.now,
   );
+}
+
+// ---- perf-under-load M7 (board 951; the spec's Design §6, "The quiet shell"): the list's projections -------------------
+//
+// The sidebar's list and the channel's names read the records and digests through these, which ignore what moves only
+// while a session streams, so an append to a session's transcript changes no list and renders no row but the session's
+// own (each row reads its own record and digest from the store). A record's last-record time (`updatedAt`) is ignored
+// while it cannot move the list: when the session's digest carries its turn times, which rank it in its place
+// (`lastActivity`), or when it is already strictly the most recent of everything the list ranks, and so stays first among
+// its siblings and its project first among projects (an unread record with no digest excepted: its freshness reads it).
+// The list then holds the record as it last mattered; one held so is caught up as soon as anything else could rank past
+// it. A digest's streaming fields are never part of the list's digest.
+
+/** The records as the list ranks them, and a version that moves whenever the map does. */
+export interface ListRecords {
+  records: ReadonlyMap<AppSessionId, SessionRecord>;
+  version: number;
+}
+const STREAMING_DIGEST: ReadonlySet<string> = new Set<StreamingDigestField>(['activity', 'lastAssistantLine', 'context', 'cost', 'childAgents', 'revision']);
+const UPDATED_AT: ReadonlySet<string> = new Set(['updatedAt']);
+
+type ListInputs = Pick<SessionsState, 'records' | 'digests' | 'listed' | 'turnsSeen' | 'projects'>;
+interface ListMemo {
+  from: ListInputs;
+  out: ListRecords;
+  digests: { from: SessionsState['digests']; out: ReadonlyMap<AppSessionId, ListDigest> } | null;
+}
+const listMemos = new WeakMap<object, ListMemo>();
+const NO_MEMO = {}; // a state written whole without the store's key (`setState(…, true)`): no memory, nothing held
+
+const hasTurnTimes = (digest: SessionDigest | undefined) => digest !== undefined && (digest.turnStartedAt !== null || digest.lastTurnEndedAt !== null);
+
+/**
+ * The records the list reads. Each is the record the list held when it is the same or equal to it (a snapshot parsed
+ * again), or the live one. A record whose last-record time alone moved forward keeps the time the list held while that
+ * changes no order the list draws: its digest has turn times (its rank reads those), or, held, it still ranks strictly
+ * above every other key the sidebar ranks by (every session's activity, every listing's, every project's creation time,
+ * which is how an empty project ranks). An unread record with no digest is always caught up: its unread mark ranks on
+ * the time. Linear in the records: one pass for the two highest keys, then each candidate in constant time.
+ */
+export function selectListRecords(state: SessionsState): ListRecords {
+  const key = state.listMemo ?? NO_MEMO;
+  const memo = listMemos.get(key);
+  const { records, digests, listed, turnsSeen, projects } = state;
+  if (memo && memo.from.records === records && memo.from.digests === digests && memo.from.listed === listed && memo.from.turnsSeen === turnsSeen && memo.from.projects === projects) return memo.out;
+  const before = key === NO_MEMO ? undefined : memo?.out.records;
+  const list = new Map<AppSessionId, SessionRecord>();
+  const candidates: [AppSessionId, SessionRecord][] = []; // the list's record, whose last-record time alone moved forward
+  for (const [id, live] of records) {
+    const was = before?.get(id);
+    if (was === undefined || was === live) list.set(id, live);
+    else if (sameValue(was, live)) list.set(id, was);
+    else if (live.updatedAt > was.updatedAt && sameValue(was, live, UPDATED_AT)) candidates.push([id, was]);
+    else list.set(id, live);
+  }
+  if (candidates.length > 0) {
+    const seen = seenActivity(listed, turnsSeen);
+    const activityOf = (id: AppSessionId, record: SessionRecord) => lastActivity(record, digests.get(id), seen.get(id));
+    // the two highest keys over everything the sidebar ranks, every record as it is now
+    let first = { id: null as string | null, at: Number.NEGATIVE_INFINITY };
+    let second = Number.NEGATIVE_INFINITY;
+    const consider = (id: string, at: number) => {
+      if (at > first.at) {
+        second = first.at;
+        first = { id, at };
+      } else if (at > second) second = at;
+    };
+    for (const [id, record] of records) consider(id, activityOf(id, record));
+    for (const session of listed.values()) if (!records.has(session.appId)) consider(session.appId, issuedAt(session));
+    for (const [id, project] of projects) consider(`project:${id}`, Date.parse(project.createdAt));
+    for (const [id, was] of candidates) {
+      const digest = digests.get(id);
+      const othersTop = first.id === id ? second : first.at; // every key but this session's own
+      const keep = !(was.unread && digest === undefined) && (hasTurnTimes(digest) || activityOf(id, was) > othersTop);
+      list.set(id, keep ? was : records.get(id)!);
+    }
+  }
+  const same = before !== undefined && before.size === list.size && [...list].every(([id, record]) => before.get(id) === record);
+  const out = same ? memo!.out : { records: list, version: (memo?.out.version ?? 0) + 1 };
+  listMemos.set(key, { from: { records, digests, listed, turnsSeen, projects }, out, digests: memo?.digests ?? null });
+  return out;
+}
+
+export function selectListDigests(state: SessionsState): ReadonlyMap<AppSessionId, ListDigest> {
+  const key = state.listMemo ?? NO_MEMO;
+  selectListRecords(state); // the memo it keeps
+  const memo = listMemos.get(key)!;
+  if (memo.digests?.from === state.digests) return memo.digests.out;
+  const before = memo.digests?.out;
+  let out: ReadonlyMap<AppSessionId, ListDigest> = state.digests;
+  if (before !== undefined) {
+    const same = before.size === state.digests.size && [...state.digests].every(([id, digest]) => {
+      const was = before.get(id);
+      return was !== undefined && (was === digest || sameValue(was, digest, STREAMING_DIGEST));
+    });
+    if (same) out = before;
+  }
+  memo.digests = { from: state.digests, out };
+  return out;
 }

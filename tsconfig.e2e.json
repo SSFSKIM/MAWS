@@ -74,6 +74,7 @@
     "src/pty-host/files.ts", // P5 O3-B: a launch's cleanup removes the pty host's socket fallback with the profile's processes
     "src/engine-host/transport.ts",
     "src/services/git/runner.ts",
+    "src/services/sessions/trust.ts", // perf-under-load M1: the load scene trusts its linked worktree under the key the start guard reads
     "src/services/git/default-base.ts", // UX wave U5b-2 (M11): the hand-run This branch steps read the default-branch rule's base
     "src/services/index/migrations.ts",
     "src/services/index/browser-staging.ts", // P5 O3-A: migration 14's staging step, which migrations.ts imports
@@ -192,6 +193,16 @@
     "test/support/prestart-latency.ts", // ticket 851, M5: the prestart measure's arms, counted runs, medians and bound
     "test/support/load-transcript.ts", // perf-under-load M16: the long transcript the pinned engine resumes
     "test/support/release-cost.ts", // perf-under-load M16: the prefix compared, the cache lifetime, the verdict
+    "test/support/load.ts", // perf-under-load M1: the load scene's windows, summary, validity, budget and baseline
+    "test/support/load-profile.d.mts", // perf-under-load M1: the stream planner the stub plays and the scene counts against
+    "test/support/load-trace.ts", // perf-under-load M1: the switch diagnostic's parts from a trace
+    "test/support/load-prices.ts", // perf-under-load M1: the price list of the spawned forms
+    "test/support/load-failure.ts", // perf-under-load M1: a failed reading by step and code (DL-12)
+    "test/support/load-diag-math.ts", // perf-under-load M1: the diagnostics' arithmetic
+    "test/support/heap-summary.ts", // perf-under-load M1: the owners diagnostic's heap summary
+    "test/support/fixtures.ts", // perf-under-load M1: the scene's ClaudeUsage directory is the redacted fixture
+    "scripts/load-compare.d.mts", // perf-under-load M1: the stop rule and the landing table
+    "scripts/heap-owners.d.mts", // perf-under-load M1: through heap-summary.ts
     "scripts/resume-times.d.mts", // perf-under-load M16: the real-profile reading's rule for a launch's time to ready
     "test/support/loopback-pipe.ts", // P5 O15 M2b: the remote scene's pipes, with the states a sleep leaves (§I)
     "test/support/main-log.ts", // P5 O15 M2b: the wake case's reading of main.log, mawsd.log and host.log

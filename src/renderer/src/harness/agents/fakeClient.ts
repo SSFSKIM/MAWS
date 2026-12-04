@@ -147,7 +147,7 @@ export function createFakeAgentWorkClient(init: { session: AppSessionId; roots?:
       const outcome = stopAnswers.get(taskId) ?? 'ok';
       return track(outcome === 'ok' ? Promise.resolve() : Promise.reject(new Error(FAKE_STOP_REFUSAL)));
     },
-    onEventBatch: (listener) => listen(batchListeners, listener),
+    onEventBatch: (appSessionId, listener) => listen(batchListeners, (batch) => void ((appSessionId === null || batch.appSessionId === appSessionId) && listener(batch))),
     onSubagentsChanged: (listener) => listen(subagentListeners, listener),
     onWorkflowChanged: (listener) => listen(workflowListeners, listener),
     onTasksChanged: (listener) => listen(taskListeners, listener),
