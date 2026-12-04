@@ -26,7 +26,8 @@ To see it working: in a session open in MAWS, ask it to run `sminos spawn helper
 - [x] (2026-12-04) The owner's answers to the second forks (R9 to R11): commands typed in the panel run.
 - [x] (2026-12-04) The second independent review, of that revision: twelve findings, six of them blocking. Eleven are built in; the third, a retired cloud peer in the Ended fold, is scoped out by the landing session (Decision Log 26 to 37). Reread by its writer.
 - [x] (2026-12-04) The third review, narrow, of that revision's fixes: nine findings. Six are built in; three are bounded with a rule that fails closed and recorded as limits, by the landing session's triage (Decision Log 38 to 46). Reread by its writer. The last spec round.
-- [ ] The buildability review of the execution section, run by the landing session.
+- [x] (2026-12-04) The buildability review of the execution section: the first review read it as its second focus, and the second and third checked each acceptance item against a milestone that proves it (Decision Log 46).
+- [x] (2026-12-04) The owner approved the design and its execution section for building (Decision Log 47).
 - [ ] S1: sminos publishes the edge where it is missing, safely and in order, and takes a guarded send (doperpowers).
 - [ ] M0: the facts not yet observed.
 - [ ] M1: the read: the machine's listing in the daemon, and the reader's projection in main.
@@ -854,6 +855,8 @@ Not the owner's; each is for the session named.
 44. **2026-12-04, third review, finding 8, a cloud edge published late had no signal.** A seat of another machine whose spawner is published as null keeps a read due every 20 seconds for three minutes from when it was first seen (§5; M1's test with the time signal off).
 45. **2026-12-04, third review, finding 9, another machine's session that MAWS runs there loses its binding when its tab closes; the landing session's triage: say it, do not build retention.** §3 says so plainly: such a peer is dropped again once its last tab here closes, until FV2's record carries its `appSessionId`.
 46. **2026-12-04, the spec's reviews end here**, by the landing session: no fourth spec review. What remains is checked by M0, each milestone's review and the branch's review at the xhigh rung.
+
+47. **2026-12-04, the owner approved this document for building**, with the consequences under "For the owner to know" put to them in the same message. The build runs from S1 and M0 in order, through a plan executor, with the landing session reviewing each milestone and landing it.
 
 ## Outcomes & Retrospective
 
