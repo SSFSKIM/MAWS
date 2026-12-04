@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { readLine } from '@shared/task-board/lines';
 import type { BoardActResult, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
 import { lineText } from '@shared/task-board/lines';
-import { again, answered, attach, carriesFiles, detach, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
+import type { AttachedCheck } from '@shared/attached-files/stage';
+import { again, answered, attach, carriesFiles, checked, detach, DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, verdictFor, viewing, wakeChoice, type BoardMemory } from './memory';
 import { pinTask } from './test-support/pin';
 
 const KEY = '5eed0000-0000-4000-8000-00000000c001';
@@ -14,6 +15,7 @@ const THREAD = '7d000000-0000-4000-8000-0000000000b1';
 const PROJECT = '1c0de000-0000-5000-8000-0000000000aa';
 
 const withNote = (note: string, task = 't1'): BoardMemory => ({ ...EMPTY_BOARD_MEMORY, tasks: { [task]: { ...taskMemory(EMPTY_BOARD_MEMORY, task), note } } });
+const withTask = (memory: BoardMemory, changes: Partial<ReturnType<typeof taskMemory>>, task = 't1'): BoardMemory => ({ ...memory, tasks: { ...memory.tasks, [task]: { ...taskMemory(memory, task), ...changes } } });
 const verdicts = (...list: BoardVerdict[]): BoardActResult => ({ ok: true, verdicts: list });
 const applied = (key: string): BoardVerdict => ({ v: 1, key, act: 'done', verdict: 'applied', task: 't1', revision: 2, state: 'done', outcome: 't1.1', told: 'next-start' });
 const stale = (key: string): BoardVerdict => ({ v: 1, key, act: 'done', verdict: 'stale', task: 't1', revision: 3, state: 'open' });
@@ -279,22 +281,24 @@ describe('a draft’s files (B7)', () => {
   const RUN = { id: 'da6896a5b198942cc7eb1a784157637d7cf944a9fe459791119c092cea6d44a4', kind: 'video/mp4' as const, bytes: 34 };
   const png = { ok: true as const, kind: 'image/png' as const };
   const mp4 = { ok: true as const, kind: 'video/mp4' as const };
+  // a file chosen and read: its place taken at the choice, then what its check found
+  const chose = (memory: BoardMemory, ref: string, given: string | null, check: AttachedCheck | null, task = 't1') => checked(attach(memory, task, ref, given), task, ref, check);
   // a draft with the note given and the two files chosen and staged, shot.png then run.mp4
   const drafted = (note = '') => {
     let memory = withNote(note);
-    memory = attach(memory, 't1', 'r1', 'shot.png', png);
-    memory = attach(memory, 't1', 'r2', 'run.mp4', mp4);
+    memory = chose(memory, 'r1', 'shot.png', png);
+    memory = chose(memory, 'r2', 'run.mp4', mp4);
     memory = staged(memory, 't1', 'r2', { ok: true, file: RUN });
     return staged(memory, 't1', 'r1', { ok: true, file: SHOT });
   };
   const missing = (key: string): BoardActResult => ({ ok: true, verdicts: [], fileMissing: [key] });
 
   it('a chosen file is attaching under the name given, held to Y5 and distinct; a paste is pasted-<n>; a refused one is kept with why', () => {
-    let memory = attach(EMPTY_BOARD_MEMORY, 't1', 'r1', 'shot.png', png);
-    memory = attach(memory, 't1', 'r2', 'shots/shot.png', png);
-    memory = attach(memory, 't1', 'r3', null, png);
-    memory = attach(memory, 't1', 'r4', 'notes.txt', { ok: false, why: 'kind', kind: null });
-    memory = attach(memory, 't1', 'r5', null, { ok: false, why: 'too-large', kind: 'image/png' });
+    let memory = chose(EMPTY_BOARD_MEMORY, 'r1', 'shot.png', png);
+    memory = chose(memory, 'r2', 'shots/shot.png', png);
+    memory = chose(memory, 'r3', null, png);
+    memory = chose(memory, 'r4', 'notes.txt', { ok: false, why: 'kind', kind: null });
+    memory = chose(memory, 'r5', null, { ok: false, why: 'too-large', kind: 'image/png' });
     expect(taskMemory(memory, 't1').files).toEqual([
       { ref: 'r1', name: 'shot.png', kind: 'image/png', state: 'attaching' },
       { ref: 'r2', name: 'shot-2.png', kind: 'image/png', state: 'attaching' },
@@ -304,32 +308,59 @@ describe('a draft’s files (B7)', () => {
     ]);
   });
 
-  it('takes no more than an act carries, refused files apart', () => {
+  it('a chosen file holds its place from its choice, checking, whatever order the checks end in; a paste is named for its kind once read; one whose bytes could not be read is refused', () => {
+    let memory = attach(EMPTY_BOARD_MEMORY, 't1', 'r1', 'a.png');
+    memory = attach(memory, 't1', 'r2', null);
+    memory = attach(memory, 't1', 'r3', null);
+    memory = attach(memory, 't1', 'r4', 'c.png');
+    expect(taskMemory(memory, 't1').files).toEqual([
+      { ref: 'r1', name: 'a.png', kind: null, state: 'checking', bare: false },
+      { ref: 'r2', name: 'pasted-1', kind: null, state: 'checking', bare: true },
+      { ref: 'r3', name: 'pasted-2', kind: null, state: 'checking', bare: true },
+      { ref: 'r4', name: 'c.png', kind: null, state: 'checking', bare: false },
+    ]);
+    memory = checked(memory, 't1', 'r4', png);
+    memory = checked(memory, 't1', 'r3', png);
+    memory = checked(memory, 't1', 'r2', mp4);
+    memory = checked(memory, 't1', 'r1', null);
+    expect(taskMemory(memory, 't1').files).toEqual([
+      { ref: 'r1', name: 'a.png', kind: null, state: 'refused', why: 'failed' },
+      { ref: 'r2', name: 'pasted-1.mp4', kind: 'video/mp4', state: 'attaching' },
+      { ref: 'r3', name: 'pasted-2.png', kind: 'image/png', state: 'attaching' },
+      { ref: 'r4', name: 'c.png', kind: 'image/png', state: 'attaching' },
+    ]);
+    expect(checked(memory, 't1', 'r4', png), 'a file checked once is not checked again').toBe(memory);
+    const out = detach(attach(EMPTY_BOARD_MEMORY, 't1', 'r1', 'a.png'), 't1', 'r1');
+    expect(checked(out, 't1', 'r1', png), 'one taken out meanwhile stays out').toBe(out);
+  });
+
+  it('takes no more than an act carries, the files still being checked among them and refused files apart', () => {
     let memory = EMPTY_BOARD_MEMORY;
-    for (let n = 1; n <= DRAFT_FILES_MAX + 1; n += 1) memory = attach(memory, 't1', `r${n}`, `${n}.png`, png);
-    memory = attach(memory, 't1', 'bad', 'bad.txt', { ok: false, why: 'kind', kind: null });
+    for (let n = 1; n <= DRAFT_FILES_MAX + 1; n += 1) memory = attach(memory, 't1', `r${n}`, `${n}.png`);
     expect(taskMemory(memory, 't1').files).toHaveLength(DRAFT_FILES_MAX);
-    memory = staged(memory, 't1', 'r1', { ok: false, why: 'full', message: 'full' });
-    memory = attach(memory, 't1', 'r9', '9.png', png);
+    memory = checked(memory, 't1', 'r1', { ok: false, why: 'kind', kind: null });
+    memory = chose(memory, 'r9', '9.png', png);
     expect(taskMemory(memory, 't1').files.map((file) => file.ref)).toEqual(['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9']);
+    memory = staged(memory, 't1', 'r9', { ok: false, why: 'full', message: 'full' });
+    expect(taskMemory(chose(memory, 'r10', '10.png', png), 't1').files.map((file) => file.ref).at(-1)).toBe('r10');
   });
 
   it('a staging answered stages the file or refuses it; one taken out meanwhile stays out', () => {
-    let memory = attach(attach(EMPTY_BOARD_MEMORY, 't1', 'r1', 'shot.png', png), 't1', 'r2', 'b.png', png);
+    let memory = chose(chose(EMPTY_BOARD_MEMORY, 'r1', 'shot.png', png), 'r2', 'b.png', png);
     memory = staged(memory, 't1', 'r1', { ok: true, file: SHOT });
     memory = staged(memory, 't1', 'r2', { ok: false, why: 'full', message: 'The board’s files are full.' });
     expect(taskMemory(memory, 't1').files).toEqual([
       { ref: 'r1', name: 'shot.png', kind: 'image/png', state: 'staged', file: { ...SHOT, name: 'shot.png' } },
       { ref: 'r2', name: 'b.png', kind: 'image/png', state: 'refused', why: 'full' },
     ]);
-    const out = detach(attach(EMPTY_BOARD_MEMORY, 't1', 'r1', 'shot.png', png), 't1', 'r1');
+    const out = detach(chose(EMPTY_BOARD_MEMORY, 'r1', 'shot.png', png), 't1', 'r1');
     expect(staged(out, 't1', 'r1', { ok: true, file: SHOT })).toBe(out);
   });
 
   it('press builds each of the three lines with the draft’s staged files in their order, a refused or attaching one left out', () => {
     let memory = drafted('rotated');
-    memory = attach(memory, 't1', 'r3', 'late.png', png);
-    memory = attach(memory, 't1', 'r4', 'bad.txt', { ok: false, why: 'kind', kind: null });
+    memory = chose(memory, 'r3', 'late.png', png);
+    memory = chose(memory, 'r4', 'bad.txt', { ok: false, why: 'kind', kind: null });
     const files = [{ id: SHOT.id, name: 'shot.png' }, { id: RUN.id, name: 'run.mp4' }];
     expect(press(memory, pinTask({ revision: 2 }), 'done', KEY, null).line).toEqual({ v: 1, key: KEY, act: 'done', task: 't1', revision: 2, text: 'rotated', wake: null, files });
     expect(press(memory, pinTask({ revision: 2 }), 'decline', KEY, true).line).toEqual({ v: 1, key: KEY, act: 'decline', task: 't1', revision: 2, text: 'rotated', wake: true, files });
@@ -338,7 +369,7 @@ describe('a draft’s files (B7)', () => {
   });
 
   it('a draft with no files presses the line of before byte for byte, and so does one whose files were all refused', () => {
-    const refused = attach(withNote('which account?'), 't1', 'r1', 'bad.txt', { ok: false, why: 'kind', kind: null });
+    const refused = chose(withNote('which account?'), 'r1', 'bad.txt', { ok: false, why: 'kind', kind: null });
     for (const memory of [withNote('which account?'), refused]) {
       expect(lineText(press(memory, pinTask(), 'comment', KEY, null).line)).toBe(`{"v":1,"key":"${KEY}","act":"comment","task":"t1","text":"which account?","wake":null}`);
       expect(lineText(press(memory, pinTask({ revision: 2 }), 'done', KEY, null).line)).toBe(`{"v":1,"key":"${KEY}","act":"done","task":"t1","revision":2,"text":"which account?","wake":null}`);
@@ -386,19 +417,35 @@ describe('a draft’s files (B7)', () => {
     expect(hold(failed, NEXT)).toBe(failed);
   });
 
-  it('a press while files attach waits for them: it goes once each is staged, and is let go if one is refused or taken out', () => {
-    let memory = attach(attach(withNote('x'), 't1', 'r1', 'a.png', png), 't1', 'r2', 'b.png', png);
-    memory = queue(memory, 't1', 'comment', KEY);
-    expect(taskMemory(memory, 't1').queued).toEqual({ act: 'comment', key: KEY, refs: ['r1', 'r2'] });
-    expect(queuedState(taskMemory(memory, 't1'))).toBe('wait');
+  it('a press while files are checked or attach waits for them: it goes once each is staged, and is let go if one is refused or taken out', () => {
+    let memory = chose(attach(withNote('x'), 't1', 'r1', 'a.png'), 'r2', 'b.png', png);
+    memory = queue(memory, pinTask({ revision: 2 }), 'comment', KEY, null);
+    expect(taskMemory(memory, 't1').queued).toEqual({ act: 'comment', key: KEY, refs: ['r1', 'r2'], revision: 2, text: 'x', wake: null });
+    expect(queuedState(taskMemory(memory, 't1')), 'r1 still being checked').toBe('wait');
+    memory = checked(memory, 't1', 'r1', png);
     const one = staged(memory, 't1', 'r1', { ok: true, file: SHOT });
     expect(queuedState(taskMemory(one, 't1'))).toBe('wait');
     expect(queuedState(taskMemory(staged(one, 't1', 'r2', { ok: true, file: RUN }), 't1'))).toBe('go');
     expect(queuedState(taskMemory(staged(one, 't1', 'r2', { ok: false, why: 'failed', message: 'no' }), 't1'))).toBe('drop');
     expect(queuedState(taskMemory(detach(one, 't1', 'r2'), 't1'))).toBe('drop');
+    expect(queuedState(taskMemory(detach(one, 't1', 'r1'), 't1')), 'a staged file taken out lets it go too').toBe('drop');
+    expect(queuedState(taskMemory(checked(attach(withNote('x'), 't1', 'r1', 'a.png'), 't1', 'r1', null), 't1'))).toBeNull();
     expect(queuedState(taskMemory(unqueue(memory, 't1'), 't1'))).toBeNull();
-    const go = staged(one, 't1', 'r2', { ok: true, file: RUN });
-    const pressed = press(go, pinTask(), 'comment', KEY, null);
-    expect(taskMemory(pressed.memory, 't1').queued, 'the press it waited for clears it').toBeNull();
+    expect(pressQueued(one, 't1'), 'nothing goes while it waits').toBeNull();
+  });
+
+  it('a waiting press goes as it was pressed: the revision, the note and the wake of the press, and exactly the files it waited for', () => {
+    let memory = chose(attach(withNote('rotated'), 't1', 'r1', 'shot.png'), 'r2', 'run.mp4', mp4);
+    memory = queue(memory, pinTask({ revision: 2 }), 'done', KEY, true);
+    memory = withTask(memory, { note: 'changed since', wake: false });
+    memory = checked(memory, 't1', 'r1', png);
+    memory = staged(memory, 't1', 'r2', { ok: true, file: RUN });
+    memory = chose(memory, 'r3', 'late.png', png);
+    memory = staged(memory, 't1', 'r3', { ok: true, file: { ...SHOT, id: 'b'.repeat(64) } });
+    memory = staged(memory, 't1', 'r1', { ok: true, file: SHOT });
+    const { memory: after, line } = pressQueued(memory, 't1')!;
+    expect(line).toEqual({ v: 1, key: KEY, act: 'done', task: 't1', revision: 2, text: 'rotated', wake: true, files: [{ id: SHOT.id, name: 'shot.png' }, { id: RUN.id, name: 'run.mp4' }] });
+    expect(taskMemory(after, 't1')).toMatchObject({ queued: null, pending: { key: KEY, line, state: 'sending' } });
+    expect(readLine(lineText(line))).toEqual(line);
   });
 });

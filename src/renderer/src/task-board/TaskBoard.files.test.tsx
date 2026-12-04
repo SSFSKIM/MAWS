@@ -11,7 +11,7 @@ import { lineText } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardRead, BoardTask } from '@shared/task-board/model';
 import { DEFAULT_BOARD_VIEW } from '@shared/task-board/view';
 import type { TaskBoardHost } from './host';
-import { EMPTY_BOARD_MEMORY, type BoardMemory } from './memory';
+import { DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, type BoardMemory } from './memory';
 import { TaskBoard } from './TaskBoard';
 import { pinTask } from './test-support/pin';
 
@@ -29,18 +29,20 @@ function filesHost() {
   const stagings: { file: Blob; answer(result: AttachedStageResult): void }[] = [];
   const answers: ((line: BoardActLine) => BoardActResult)[] = [];
   let keys = 0;
-  const state = { takes: true };
+  const state = { takes: true, current: true };
   const host: TaskBoardHost & { lines: BoardActLine[]; stagings: typeof stagings; state: typeof state; answer(next: (line: BoardActLine) => BoardActResult): void } = {
     lines,
     stagings,
     state,
     answer: (next) => void answers.push(next),
     newKey: () => `00000000-0000-4000-8000-${String((keys += 1)).padStart(12, '0')}`,
+    // as the surfaces' hosts do (P21): a key never handed out goes only for a task read on the connection
     act: (line) => {
+      if (!state.current && !lines.some((sent) => sent.key === line.key)) return Promise.resolve({ ok: false, why: 'failed', message: 'Not read here yet.' });
       lines.push(line);
       return Promise.resolve((answers.shift() ?? applied)(line));
     },
-    current: () => true,
+    current: () => state.current,
     wakesMawsSessions: false,
     takesReopen: true,
     get takesFiles() {
@@ -58,7 +60,8 @@ const snapshot = (tasks: BoardTask[], files: boolean): BoardRead => ({ ok: true,
 
 // A surface: the memory and the chosen task kept outside the board, the card drawn from the snapshot, which is read
 // again as the host's word moves
-function Surface({ host, chosen: initial = 't1', tasks = [T1, T2] }: { host: TaskBoardHost; chosen?: string; tasks?: BoardTask[] }) {
+// again as the host's word moves; `changing`, told of each change the board asks of the memory, before it is made
+function Surface({ host, chosen: initial = 't1', tasks = [T1, T2], changing }: { host: TaskBoardHost; chosen?: string; tasks?: BoardTask[]; changing?: () => void }) {
   const [memory, setMemory] = useState<BoardMemory>(EMPTY_BOARD_MEMORY);
   const [chosen, setChosen] = useState<string | null>(initial);
   const board = snapshot(tasks, host.takesFiles);
@@ -66,7 +69,7 @@ function Surface({ host, chosen: initial = 't1', tasks = [T1, T2] }: { host: Tas
     const task = tasks.find((entry) => entry.id === id);
     return task === undefined ? null : { task, seq: 3, set: 7, files: true as const };
   };
-  return <TaskBoard board={board} closed={null} card={card} chosen={chosen} onChoose={setChosen} view={DEFAULT_BOARD_VIEW} onView={() => {}} host={host} memory={memory} onMemory={(update) => setMemory(update)} />;
+  return <TaskBoard board={board} closed={null} card={card} chosen={chosen} onChoose={setChosen} view={DEFAULT_BOARD_VIEW} onView={() => {}} host={host} memory={memory} onMemory={(update) => (changing?.(), setMemory(update))} />;
 }
 
 const settle = () => act(async () => {});
@@ -183,14 +186,20 @@ describe('attaching on an open card (K38; Y23)', () => {
   });
 
   it('a Done and a Decline carry the draft’s files', async () => {
-    const host = filesHost();
-    render(<Surface host={host} />);
-    await pick(new File([PNG], 'proof.png'));
-    await answerStaging(host, 0, { ok: true, file: SHOT });
-    fireEvent.change(field(), { target: { value: 'rotated' } });
-    fireEvent.click(button('Done')!);
-    await settle();
-    expect(host.lines[0]).toMatchObject({ act: 'done', text: 'rotated', files: [{ id: SHOT.id, name: 'proof.png' }] });
+    for (const [name, act] of [
+      ['Done', 'done'],
+      ['Decline', 'decline'],
+    ] as const) {
+      const host = filesHost();
+      render(<Surface host={host} />);
+      await pick(new File([PNG], 'proof.png'));
+      await answerStaging(host, 0, { ok: true, file: SHOT });
+      fireEvent.change(field(), { target: { value: 'rotated' } });
+      fireEvent.click(button(name)!);
+      await settle();
+      expect(host.lines, name).toMatchObject([{ act, text: 'rotated', files: [{ id: SHOT.id, name: 'proof.png' }] }]);
+      cleanup();
+    }
   });
 
   it('a press while a file is attaching waits for it, then goes with it; a press whose file is refused is let go', async () => {
@@ -228,6 +237,111 @@ describe('attaching on an open card (K38; Y23)', () => {
     fireEvent.click(document.querySelector('[data-task-row="t1"] a, [data-task-row="t1"] button')!);
     await settle();
     expect(tiles('t1')).toEqual([['shot.png', 'attached', '28 bytes']]);
+  });
+});
+
+// A file whose first bytes are read only when the test says, or never (`fail`)
+function slowFile(name: string, bytes: Uint8Array = PNG) {
+  let release!: () => void;
+  let refuse!: () => void;
+  const read = new Promise<ArrayBuffer>((resolve, reject) => {
+    release = () => resolve(new Uint8Array(bytes).buffer);
+    refuse = () => reject(new DOMException('The file could not be read.', 'NotReadableError'));
+  });
+  const file = new File([bytes], name);
+  const original = file.slice.bind(file);
+  file.slice = ((start?: number, end?: number) => Object.assign(original(start, end), { arrayBuffer: () => read })) as typeof file.slice;
+  return { file, release, refuse };
+}
+
+describe('what the person chose, as chosen (K38; §37)', () => {
+  it('a file holds its tile from the moment it is chosen, in the order chosen, whatever order the checks end in', async () => {
+    const host = filesHost();
+    render(<Surface host={host} />);
+    const a = slowFile('a.png');
+    const b = slowFile('b.png');
+    fireEvent.change(picker()!, { target: { files: [a.file, b.file] } });
+    expect(tiles(), 'drawn at the choice').toEqual([
+      ['a.png', 'attaching', 'Attaching…'],
+      ['b.png', 'attaching', 'Attaching…'],
+    ]);
+    b.release();
+    await settle();
+    a.release();
+    await vi.waitFor(() => expect(host.stagings).toHaveLength(2));
+    expect(tiles().map((tile) => tile[0])).toEqual(['a.png', 'b.png']);
+  });
+
+  it('a press while a file is still being checked waits for it, and goes with it', async () => {
+    const host = filesHost();
+    render(<Surface host={host} />);
+    const slow = slowFile('shot.png');
+    fireEvent.change(picker()!, { target: { files: [slow.file] } });
+    fireEvent.change(field(), { target: { value: 'this is what I see' } });
+    fireEvent.click(button('Comment')!);
+    await settle();
+    expect(host.lines, 'not sent without the file it was pressed with').toEqual([]);
+    slow.release();
+    await vi.waitFor(() => expect(host.stagings).toHaveLength(1));
+    await answerStaging(host, 0, { ok: true, file: SHOT });
+    await vi.waitFor(() => expect(host.lines).toHaveLength(1));
+    expect(host.lines).toMatchObject([{ act: 'comment', text: 'this is what I see', files: [{ id: SHOT.id, name: 'shot.png' }] }]);
+  });
+
+  it('files chosen past what an act carries are not drawn, read or staged', async () => {
+    const host = filesHost();
+    render(<Surface host={host} />);
+    const many = Array.from({ length: DRAFT_FILES_MAX + 1 }, (_, n) => new File([PNG], `${n + 1}.png`));
+    fireEvent.change(picker()!, { target: { files: many } });
+    await vi.waitFor(() => expect(host.stagings).toHaveLength(DRAFT_FILES_MAX));
+    await settle();
+    expect(host.stagings.map((staging) => staging.file)).toEqual(many.slice(0, DRAFT_FILES_MAX));
+    expect(tiles()).toHaveLength(DRAFT_FILES_MAX);
+  });
+
+  it('a file whose bytes cannot be read is refused on its tile, and nothing of it is staged', async () => {
+    const host = filesHost();
+    render(<Surface host={host} />);
+    const gone = slowFile('gone.png');
+    fireEvent.change(picker()!, { target: { files: [gone.file] } });
+    gone.refuse();
+    await vi.waitFor(() => expect(tiles()).toEqual([['gone.png', 'refused', 'Could not be attached; try again.']]));
+    expect(host.stagings).toEqual([]);
+  });
+});
+
+describe('a press that waits for its files (§37)', () => {
+  const stopped = (revision: number) => pinTask({ updated: false, revision, class: 'blocking', target: { state: 'stopped', thread: '7d000000-0000-4000-8000-0000000000b1', project: '1c0de000-0000-5000-8000-0000000000aa', wake: 'woken', why: '' } });
+
+  it('goes as it was pressed: the revision the card showed and the wake it was pressed with, though the task was revised and the box moved meanwhile', async () => {
+    const host = filesHost();
+    const { rerender } = render(<Surface host={host} tasks={[stopped(2)]} />);
+    await pick(new File([PNG], 'proof.png'));
+    fireEvent.change(field(), { target: { value: 'rotated' } });
+    fireEvent.click(button('Done')!);
+    await settle();
+    fireEvent.click(cardOf('t1').querySelector('[role="checkbox"]')!);
+    rerender(<Surface host={host} tasks={[stopped(3)]} />);
+    await answerStaging(host, 0, { ok: true, file: SHOT });
+    await vi.waitFor(() => expect(host.lines).toHaveLength(1));
+    expect(host.lines).toMatchObject([{ act: 'done', revision: 2, text: 'rotated', wake: true, files: [{ id: SHOT.id, name: 'proof.png' }] }]);
+  });
+
+  it('a file taken out while it waits lets the press go, and nothing is sent', async () => {
+    const host = filesHost();
+    render(<Surface host={host} />);
+    await pick(new File([PNG], 'shot.png'));
+    fireEvent.change(field(), { target: { value: 'this is what I see' } });
+    fireEvent.click(button('Comment')!);
+    await settle();
+    const remove = screen.getByRole('button', { name: 'Remove shot.png' }) as HTMLButtonElement;
+    expect(remove.disabled, 'Remove stays offered while the press waits').toBe(false);
+    fireEvent.click(remove);
+    await settle();
+    expect(tiles()).toEqual([]);
+    expect(button('Comment')!.disabled, 'the press let go: the card offers its acts again').toBe(false);
+    await answerStaging(host, 0, { ok: true, file: SHOT });
+    expect(host.lines).toEqual([]);
   });
 });
 
@@ -288,6 +402,56 @@ describe('what the door answered an act with files (K39, K41; Y35)', () => {
     host.state.takes = true;
     rerender(<Surface host={host} />);
     await vi.waitFor(() => expect(host.lines).toHaveLength(1));
+    expect(host.lines).toMatchObject([{ act: 'done', files: [{ id: SHOT.id, name: 'shot.png' }] }]);
+  });
+  it('a held line whose resend finds files no longer taken is held again, and goes once they are taken again', async () => {
+    const host = filesHost();
+    let lose = false;
+    const changing = () => {
+      if (!lose) return;
+      lose = false;
+      host.state.takes = false; // the grant gone between the render that saw it and the resend
+    };
+    const { rerender } = render(<Surface host={host} changing={changing} />);
+    await pick(new File([PNG], 'shot.png'));
+    await answerStaging(host, 0, { ok: true, file: SHOT });
+    host.state.takes = false;
+    rerender(<Surface host={host} changing={changing} />);
+    fireEvent.click(button('Done')!);
+    await settle();
+    expect(cardOf('t1').querySelector('[data-task-waiting]')).not.toBeNull();
+    lose = true;
+    host.state.takes = true;
+    rerender(<Surface host={host} changing={changing} />);
+    await settle();
+    expect(host.lines).toEqual([]);
+    expect(cardOf('t1').querySelector('[data-task-waiting]')).not.toBeNull();
+    host.state.takes = true;
+    rerender(<Surface host={host} changing={changing} />);
+    await vi.waitFor(() => expect(host.lines).toHaveLength(1));
+    expect(host.lines).toMatchObject([{ act: 'done', files: [{ id: SHOT.id, name: 'shot.png' }] }]);
+  });
+
+  it('a held line never sent goes, once files are taken, only for a card read on the connection (P21): otherwise it is offered as Send again', async () => {
+    const host = filesHost();
+    const { rerender } = render(<Surface host={host} />);
+    await pick(new File([PNG], 'shot.png'));
+    await answerStaging(host, 0, { ok: true, file: SHOT });
+    host.state.takes = false;
+    rerender(<Surface host={host} />);
+    fireEvent.click(button('Done')!);
+    await settle();
+    host.state.current = false;
+    host.state.takes = true;
+    rerender(<Surface host={host} />);
+    await settle();
+    expect(host.lines).toEqual([]);
+    expect(cardOf('t1').querySelector('[data-task-waiting]')).toBeNull();
+    expect(button('Send again')).toBeTruthy();
+    host.state.current = true;
+    rerender(<Surface host={host} />);
+    fireEvent.click(button('Send again')!);
+    await settle();
     expect(host.lines).toMatchObject([{ act: 'done', files: [{ id: SHOT.id, name: 'shot.png' }] }]);
   });
 });

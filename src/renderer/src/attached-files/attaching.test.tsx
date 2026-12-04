@@ -1,7 +1,7 @@
 // The person's attaching (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §37, K38):
 // Attach picks files and reports each with its own name; a paste into the field reports the pasted files with none and
 // leaves text to the field; each tile says what became of its file and offers its Remove; nothing is offered or taken
-// where the surface does not offer it, and nothing is added or taken out while it is disabled.
+// where the surface does not offer it, and nothing is added while it is disabled, nor taken out unless it stays removable.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Attaching, type AttachingFile, type AttachingWords } from './index';
@@ -11,11 +11,11 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 afterEach(cleanup);
 
-function draw(props: { files?: AttachingFile[]; offer?: boolean; disabled?: boolean } = {}) {
+function draw(props: { files?: AttachingFile[]; offer?: boolean; disabled?: boolean; removable?: boolean } = {}) {
   const onAdd = vi.fn();
   const onRemove = vi.fn();
   const view = render(
-    <Attaching files={props.files ?? []} onAdd={onAdd} onRemove={onRemove} words={WORDS} offer={props.offer ?? true} disabled={props.disabled}>
+    <Attaching files={props.files ?? []} onAdd={onAdd} onRemove={onRemove} words={WORDS} offer={props.offer ?? true} disabled={props.disabled} removable={props.removable}>
       <textarea aria-label="note" />
     </Attaching>,
   );
@@ -90,5 +90,14 @@ describe('Attaching (K38)', () => {
     expect((screen.getByRole('button', { name: 'Remove shot.png' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.paste(field, { clipboardData: { files: [new File([PNG], 'image.png')], items: [] } });
     expect(onAdd).not.toHaveBeenCalled();
+  });
+
+  it('disabled and removable: nothing is added, and each Remove can still be pressed (a press that waits for its files, which a Remove lets go)', () => {
+    const { field, onAdd, onRemove } = draw({ disabled: true, removable: true, files: [{ ref: 'r1', name: 'shot.png', state: 'attaching' }] });
+    expect((screen.getByRole('button', { name: 'Attach' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.paste(field, { clipboardData: { files: [new File([PNG], 'image.png')], items: [] } });
+    expect(onAdd).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }));
+    expect(onRemove).toHaveBeenCalledWith('r1');
   });
 });

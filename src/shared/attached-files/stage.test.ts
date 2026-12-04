@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AttachedStageResult } from './host';
 import { IMAGE_MAX, VIDEO_MAX } from './kinds';
-import { checkAttached, inTurn, STAGE_TRIES, type StageAnswer } from './stage';
+import { checkAttached, inTurn, STAGE_LET_GO, STAGE_TRIES, type StageAnswer } from './stage';
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MP4 = [0, 0, 0, 0x18, ...[...'ftypisom'].map((c) => c.charCodeAt(0)), 0, 0, 2, 0];
@@ -62,5 +62,30 @@ describe('inTurn', () => {
     const stage = inTurn(once, () => Promise.resolve());
     expect(await stage(new Blob(['x']))).toEqual({ ok: false, why: 'failed', message: 'busy' });
     expect(once).toHaveBeenCalledTimes(STAGE_TRIES);
+  });
+
+  it('sends nothing of a staging no longer admitted when its turn comes, or when a busy wait ends, and hands each try its admission', async () => {
+    const answers: ((answer: StageAnswer) => void)[] = [];
+    const once = vi.fn((_file: Blob, _admitted: () => boolean) => new Promise<StageAnswer>((resolve) => answers.push(resolve)));
+    const stage = inTurn(once);
+    let admitted = true;
+    const still = () => admitted;
+    const first = stage(new Blob(['1']), () => true);
+    const second = stage(new Blob(['2']), still);
+    await vi.waitFor(() => expect(once).toHaveBeenCalledTimes(1));
+    admitted = false; // the grant it was chosen under is gone while it waits its turn
+    answers[0]!(STAGED);
+    expect(await first).toEqual(STAGED);
+    expect(await second).toEqual({ ok: false, why: 'failed', message: STAGE_LET_GO });
+    expect(once).toHaveBeenCalledTimes(1);
+
+    let held = true;
+    const busy = vi.fn((_file: Blob, admittedNow: () => boolean) => {
+      expect(admittedNow()).toBe(true);
+      held = false; // gone while the busy answer is waited out
+      return Promise.resolve(BUSY);
+    });
+    expect(await inTurn(busy, () => Promise.resolve())(new Blob(['x']), () => held)).toEqual({ ok: false, why: 'failed', message: STAGE_LET_GO });
+    expect(busy).toHaveBeenCalledTimes(1);
   });
 });
