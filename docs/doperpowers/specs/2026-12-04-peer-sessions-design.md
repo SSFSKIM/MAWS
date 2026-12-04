@@ -233,7 +233,7 @@ Main turns the machine's listing into one reader's answer. Nothing of the listin
 **What it reads.**
 
 - *The live listing:* `sminos list --org --json`. Every row that has not ended, and this Mac's retired seats.
-- *One row of history, when asked for:* `sminos list --org --state retired --json`, read only when a shown session's spawner is on this Mac and is in no row of the live listing, which is the case of a seat whose spawner was a person's session that has since ended. It is read at most once in ten minutes, and only rows of this machine are taken from it.
+- *One row of history, when asked for:* `sminos list --org --state retired --json`, read only when a shown session's spawner is on this Mac and is in no row of the live listing, which is the case of a seat whose spawner was a person's session that has since ended. It is read at most once in ten minutes, and only rows of this machine are taken from it. *M0, question 8:* on this MacBook the live listing and this read together held every row of this machine that `--all` lists (1,004 of 1,004), so `--state retired` stands.
 
 *Why so little history:* an ended thread of another machine has no listing and so cannot pass §3; the only ended rows the live listing lacks that Peers can show are this Mac's ended sessions that a person opened.
 
@@ -258,9 +258,9 @@ Main turns the machine's listing into one reader's answer. Nothing of the listin
 **The dirty signals.**
 
 - *An arrival:* a session appears that the kept listing has no row for. Main sees it and tells the service: a record new to its mirror, for a session of this Mac; a listing new to the reader's held listings, for a session of another machine. This is the signal that brings a spawned seat into the list, on this Mac and on a cloud machine alike, without waiting for a timer.
-- *The stamp:* the `stat` of `$SMINOS_HOME/session-records` moved, checked every 2 seconds. It usually comes before the arrival for a local spawn.
+- *The stamp:* the `stat` of `$SMINOS_HOME/session-records` moved, checked every 2 seconds. It usually comes before the arrival for a local spawn. *M0, question 6:* a local spawn moved it by the time `sminos spawn` returned (4 seconds after the command started), and the seat's record reached MAWS's index about 20 seconds after the command started, on a MacBook at a load average near 175.
 - *A turn ended* in a session a window watches.
-- *Time:* 120 seconds since the last read finished.
+- *Time:* 300 seconds since the last read finished. *M0, question 7:* the live listing cost 2.2 to 2.6 seconds of CPU on this MacBook (three runs, 240 KB, 145 rows), over the 2-second line, so the time signal is lengthened to 300 seconds, the most question 7 allows; no acceptance item rests on it.
 
 *Why a withheld edge is watched for three minutes:* S1 lets a cloud seat's row arrive before its edge: the VM publishes the spawner only once its endpoint knows the spawner's audience, by a restatement that makes no new listing and no new record here, so nothing signals it. Without this the seat would be listed with no parent until the time signal, which acceptance 4 does not allow. Three minutes is that item's bound, and at most nine reads.
 
@@ -514,7 +514,7 @@ Each is a thing a person does and sees. 4, 5 and the cross-machine parts of 11 a
 - **X2.** `peers.*` is the only addition. Its commands move `WIRE_MINOR` once, in M1, with the regenerated manifest and fingerprint (`pnpm wire:manifest`); a later milestone that needs another shape says so under Interfaces and moves it again. Each by-effect command gets a `no-rule` row in `src/endpoint/by-effect.ts`: no other machine's app calls them.
 - **Nothing of the machine's listing reaches a window unprojected, and no window names a session to sminos.** Every `peers.*` command that `mawsd` answers is one of the namespace's `mainOnlyCommands`, and its change event one of its `mainOnlyEvents`. Every command a window may send takes an `appSessionId` and nothing else that names a session. A test in M1 fails if a window can invoke a main-only one.
 - **MAWS writes nothing of sminos's itself.** It runs `sminos list` and, in M4, `sminos send`. It parses no log and edits no file under `$SMINOS_HOME`; the one file fact it uses is a `stat` of the `session-records` directory, and a missing directory only means the stamp never moves.
-- **The command is run as the board's is:** located by `locateCommand`, with no shell, with the parent session's variables removed, with a bound on its output (32 MiB) and its time (30 seconds), and never from the `PATH`.
+- **The command is run as the board's is:** located by `locateCommand`, with no shell, with the parent session's variables removed, with a bound on its output (32 MiB) and its time (60 seconds for `sminos list`, 30 for `sminos send`), and never from the `PATH`. *Why 60 for the listing:* M0 measured the live listing at 11 to 32 seconds of wall time on a MacBook at a load average near 175 (question 7); at 30 seconds a heavily loaded Mac would read as a failure.
 - **No test reaches the owner's sminos.** Tests name a scripted command through `MAWS_SMINOS_CLI` and a scratch `SMINOS_HOME`; `sminosHome`'s guard stays.
 - **Fixtures of rows are recorded from a real sminos that has S1**, on a scratch home, and then scrubbed: no alias, machine name, path, owner or text of a real session. A hand-written row may stand in only for a shape sminos cannot be made to produce on one machine, and the test that reads it says so. No address, host name or email is committed.
 - **No milestone edits the acceptance section.** A bound or an item a milestone finds out of reach stops that milestone and goes to the landing session, with the measurement.
