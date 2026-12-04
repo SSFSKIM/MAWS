@@ -355,11 +355,6 @@ export function installFramePolicies(session: Session, env: SeamEnv, appOrigin: 
 // and keeps Electron's default (granted) for everything else, the app page and the PDF viewer included, but for
 // the checks Electron itself denies to every origin: an installed check handler replaces that built-in denial.
 const DENIED_EVERYWHERE = new Set(['deprecated-sync-clipboard-read']); // Electron 32+ denies it when no handler is set
-// The Task Board's B7: Local Network Access's permissions (Electron 44's names: the original type and the two it was split
-// into), denied to every origin of the app's session, so a document counted public (a sealed frame's, served with
-// `treat-as-public-address`) reaches no local address through them. The app's own page is a file: page, which Chromium
-// counts as loopback, so none of its requests asks; the in-app browser's partitions have handlers of their own.
-const LOCAL_NETWORK_PERMISSIONS = new Set(['local-network-access', 'local-network', 'loopback-network']);
 
 export function guardPermissions(session: Session, scope: 'all' | 'store-frames'): void {
   if (scope === 'all') {
@@ -367,13 +362,13 @@ export function guardPermissions(session: Session, scope: 'all' | 'store-frames'
     session.setPermissionCheckHandler(() => false);
     return;
   }
-  session.setPermissionRequestHandler((_contents, permission, callback, details) => {
+  session.setPermissionRequestHandler((_contents, _permission, callback, details) => {
     const { requestingUrl, securityOrigin } = details as { requestingUrl?: string; securityOrigin?: string };
-    callback(!LOCAL_NETWORK_PERMISSIONS.has(permission) && !isStoreFramePermission([requestingUrl, securityOrigin]));
+    callback(!isStoreFramePermission([requestingUrl, securityOrigin]));
   });
   session.setPermissionCheckHandler(
     (_contents, permission, requestingOrigin, details) =>
-      !DENIED_EVERYWHERE.has(permission) && !LOCAL_NETWORK_PERMISSIONS.has(permission) && !isStoreFramePermission([requestingOrigin, details.requestingUrl, details.securityOrigin]),
+      !DENIED_EVERYWHERE.has(permission) && !isStoreFramePermission([requestingOrigin, details.requestingUrl, details.securityOrigin]),
   );
 }
 

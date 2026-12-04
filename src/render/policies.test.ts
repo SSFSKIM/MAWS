@@ -441,19 +441,6 @@ describe('the policies installed on a session and a window', () => {
     expect(session.check!(null, 'clipboard-sanitized-write', 'file:///', { isMainFrame: true, requestingUrl: APP })).toBe(true);
   });
 
-  // The Task Board's B7: Local Network Access's three permission types, denied on the app's session to every origin
-  it('denies Local Network Access’s permissions to every origin of the app’s session, by request and by check', () => {
-    const session = new PermissionSession();
-    guardPermissions(session as unknown as Session, 'store-frames');
-    for (const permission of ['local-network-access', 'local-network', 'loopback-network']) {
-      for (const [origin, requestingUrl] of [['file:///', APP], ['chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai', VIEWER], [`maws-artifact://${ID}`, FRAME], ['https://example.com', 'https://example.com/']]) {
-        expect(session.asked(permission, { requestingUrl, securityOrigin: origin }), `${permission} asked by ${requestingUrl}`).toBe(false);
-        expect(session.check!(null, permission, origin!, { isMainFrame: false, requestingUrl }), `${permission} checked for ${requestingUrl}`).toBe(false);
-      }
-    }
-    expect(session.asked('clipboard-sanitized-write', { requestingUrl: APP })).toBe(true); // every other permission as before
-  });
-
   // An installed check handler replaces Electron's built-in answer, which (Electron 32+) denies this one to every origin.
   it('denies deprecated-sync-clipboard-read to every origin on both sessions, as Electron does without a handler', () => {
     for (const scope of ['all', 'store-frames'] as const) {
