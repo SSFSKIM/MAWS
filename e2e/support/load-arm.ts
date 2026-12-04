@@ -377,7 +377,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     const counts = await scene.stubs();
     const lines = probeLines(scene.probeDir);
     const linesAt = Date.now();
-    // the tested build has the probe unless launched without it (DL-54); a base before the probe has none
+    // a single run's build has the probe; an A/B/A's arms are launched without it (DL-54), and a base before it has none
     const probe = o.probeOff === undefined && (o.build === 'head' || lines.length > 0);
     const streaming = ['shown', 'background', 'untabbed'].map((role) => scene.sessions.find((x) => x.role === role)!);
     const sessions: SceneSessions = { shown: streaming[0]!.id, unshown: [streaming[1]!.id, streaming[2]!.id], streaming: streaming.map((x) => x.id), live: scene.sessions.map((x) => x.id) };

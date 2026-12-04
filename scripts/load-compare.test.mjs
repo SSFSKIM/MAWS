@@ -55,7 +55,7 @@ test('a flag is repeated over its window, or over the whole scene when its readi
 });
 
 const window = (metrics, extra = {}) => ({ valid: true, void: [], metrics: Object.fromEntries(Object.entries(metrics).map(([k, [value, unit]]) => [k, { value, unit }])), ...extra });
-const arm = (build, order, windows, extra = {}) => ({ build, product: build === 'base' ? 'b'.repeat(40) : 'c'.repeat(40), driver: 'd'.repeat(40), order, probe: build === 'head', validity: [], windows, ...extra });
+const arm = (build, order, windows, extra = {}) => ({ build, product: build === 'base' ? 'b'.repeat(40) : 'c'.repeat(40), driver: 'd'.repeat(40), order, probe: false, validity: [], windows, ...extra });
 const summaryOf = (arms, extra = {}) => ({ variant: { sessions: 10, tabs: 5, profile: 1, build: 'harness' }, arms, host: [], ...extra });
 
 test('the table: one line per primary metric, window and process, and nothing else on a clean run', () => {
@@ -127,6 +127,25 @@ test('a metric the base arms read and the tested arm lacks prints as a row that 
   // a metric only one base arm read is unavailable, as before: the tested arm has it
   const oneBase = summaryOf([arm('base', 0, base), arm('head', 1, base), arm('base', 2, { cool: window({ 'cpu.renderer': [0.5, 's/min'] }) })]);
   assert.deepEqual(compare(oneBase).map((r) => [r.metric, r.verdict]), [['cpu.renderer', 'same'], ['heap.renderer', 'unavailable']]);
+});
+
+test('a CPU row gets no verdict when any arm ran with the probe on, which costs CPU itself; it prints its readings and why (DL-54)', () => {
+  const at = (cpu) => ({ stream: window({ 'cpu.main': [cpu, 's/min'], 'longtasks.count': [3, 'count'] }), cool: window({ 'cpu.main': [cpu, 's/min'], 'mem.main': [100, 'MiB'] }) });
+  // Landing 1's look-back: the head with the probe, the base arms without
+  const headOn = summaryOf([arm('base', 0, at(1)), arm('head', 1, at(1.7), { probe: true }), arm('base', 2, at(1))]);
+  assert.deepEqual(compare(headOn).map((r) => [r.window, r.metric, r.verdict, r.reasons ?? null]), [
+    ['cool', 'cpu.main', 'probe', ['head ran with the probe on, whose own cost is in its CPU (DL-54)']],
+    ['stream', 'cpu.main', 'probe', ['head ran with the probe on, whose own cost is in its CPU (DL-54)']],
+    ['cool', 'mem.main', 'same', null],
+    ['stream', 'longtasks.count', 'same', null],
+  ]);
+  assert.equal(lines(headOn)[1], 'P-idle    cool                  main          s/min      1.00     1.00     1.70  no verdict  head ran with the probe on, whose own cost is in its CPU (DL-54)');
+  // instrumented alike is no better: every arm's CPU carries the probe's cost
+  const allOn = summaryOf([arm('base', 0, at(1.7), { probe: true }), arm('head', 1, at(1.7), { probe: true }), arm('base', 2, at(1.7), { probe: true })]);
+  assert.deepEqual(compare(allOn).filter((r) => r.metric === 'cpu.main').map((r) => [r.verdict, r.reasons]), [
+    ['probe', ['A1, head, A2 ran with the probe on, whose own cost is in their CPU (DL-54)']],
+    ['probe', ['A1, head, A2 ran with the probe on, whose own cost is in their CPU (DL-54)']],
+  ]);
 });
 
 test('a single run prints its readings with no verdict, and a void window with its reason', () => {

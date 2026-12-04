@@ -44,7 +44,6 @@ import {
   windowMetrics,
   windowPlan,
   windowStreamCheck,
-  type Arm,
   type ProbeLine,
   type Sample,
   type StubCounts,
@@ -368,9 +367,16 @@ describe('the counted readings and their budget', () => {
     expect(check.misses).toEqual([]);
     expect(check.pending).toEqual([]);
     expect(check.reached).toEqual([]);
+    expect(check.reported).toEqual(['h1.unshown-share in stream: 100 (reported, not bounded: DL-50)', 'h2.unshown-share in stream: 100 (reported, not bounded: DL-50)', 'h3.unshown-share in stream: 100 (reported, not bounded: DL-50)']);
     // the first counted run (037356305) read no H4 count and no gauge: against the budget now, those are misses
     const first = budgetCheck({ ...read, stream: { ...read.stream, 'h4.unwanted.validations': null }, 'idle.panel-hidden': { ...read['idle.panel-hidden'], 'holds.panel': null } });
     expect(first.misses).toEqual(['h4.unwanted.validations in stream: not read', 'holds.panel in idle.panel-hidden: not read']);
+  });
+  test('H1 to H3 are reported, not bounded (Acceptance 4, DL-50): a share over 100% or unread fails nothing and is said', () => {
+    for (const key of ['h1.unshown-share', 'h2.unshown-share', 'h3.unshown-share']) expect(LOAD_COUNT_BUDGET[key], key).toBeUndefined();
+    const check = budgetCheck({ stream: { 'h1.unshown-share': 103.4, 'h2.unshown-share': null } }, {});
+    expect(check.misses).toEqual([]);
+    expect(check.reported).toEqual(['h1.unshown-share in stream: 103.4 (reported, not bounded: DL-50)', 'h2.unshown-share in stream: not read (reported, not bounded: DL-50)', 'h3.unshown-share in stream: not read (reported, not bounded: DL-50)']);
   });
   test('neither git rate has a budget entry: the passes are held by gitPassCheck (DL-49), git status by gitStatusCheck (DL-53)', () => {
     expect(LOAD_COUNT_BUDGET['spawn.git.other']).toBeUndefined();
@@ -638,18 +644,10 @@ describe('the pinned product', () => {
 });
 
 describe('the A/B’s probe (DL-54)', () => {
-  const arm = (build: Arm['build'], probe: boolean): Arm => ({ build, product: 'p', driver: 'd', order: 0, probe, validity: [], windows: {} });
-  test('a base without the probe runs its head without it too, and says why', () => {
-    expect(probeOffReason('head', [arm('base', false)])).toMatch(/base build carries no probe.*outside readings/);
+  test('every arm of an A/B/A launches with the probe off, and says why: its readings are the outside ones, alike in every arm', () => {
+    expect(probeOffReason({ ab: true })).toMatch(/A\/B\/A.*outside readings/);
   });
-  test('a base with the probe, as Landing 2’s, leaves every arm launched with it, as before', () => {
-    expect(probeOffReason('head', [arm('base', true)])).toBeNull();
-    expect(probeOffReason('base', [arm('base', true), arm('head', true)])).toBeNull();
-  });
-  test('the first base decides, before any arm has run and in a single run of the head', () => {
-    expect(probeOffReason('base', [])).toBeNull();
-    expect(probeOffReason('head', [])).toBeNull();
-    // the second base is the same build as the first: its launch is the first's, the probe switched on and unread
-    expect(probeOffReason('base', [arm('base', false), arm('head', false)])).toBeNull();
+  test('a single run (counts, measured, stress) keeps the probe on: the bounds that need it are judged there', () => {
+    expect(probeOffReason({ ab: false })).toBeNull();
   });
 });
