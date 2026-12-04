@@ -110,7 +110,7 @@ import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artif
 import { holdsToSchema, type SessionRanks } from './authorize';
 import { marksFor } from './board-mark';
 import type { ChannelCursors } from './channel-cursors';
-import { PlacementBook, prepare, publish, readViewable, viewableNow, type EntrySession } from './channel-view';
+import { decide, PlacementBook, prepare, publish, readViewable, viewableNow, type EntrySession } from './channel-view';
 import { writeBytes } from './bytes';
 import type { RemoteChannel } from './channels';
 import type { Granted } from './gate';
@@ -374,15 +374,9 @@ export class Calls {
    */
   event(owner: string, message: { name: string; payload: unknown }): void {
     if (owner !== 'machine' || !isObject(message.payload)) return;
-    // the question sheet's C7: a sheet record's keeper, as announced; a pair's binding that named another is looked up again
-    if (message.name === 'sheet.changed') {
-      const session = message.payload.session;
-      const summary = message.payload.summary;
-      if (!isText(session, 512) || (summary !== null && !isObject(summary))) return;
-      const keeper = summary === null ? null : isText(summary.keeper, 512) ? summary.keeper : session;
-      for (const book of this.#books) book.rekept(session, keeper);
-      return;
-    }
+    // the question sheet's C7: an event that could move what a sheet row is ranked on spoils every binding a
+    // `channel.history` call looked up before it (channel-view.ts' `moved`)
+    if (message.name === 'session.changed' || message.name === 'session.removed' || message.name === 'sheet.changed') for (const book of this.#books) book.moved();
     if (message.name === 'session.removed' && isText(message.payload.appSessionId, 512)) {
       for (const book of this.#books) book.heard(message.payload.appSessionId, null);
       return;
@@ -392,10 +386,7 @@ export class Calls {
     if (!isObject(record) || !isText(record.appId, 512)) return;
     const placement = recordedPlacement(record.appId, record);
     for (const heard of this.#heard) heard.set(record.appId, [...(heard.get(record.appId) ?? []), placement]);
-    for (const book of this.#books) {
-      book.heard(record.appId, placement);
-      if (isText(record.engineSessionId, 512)) book.rebound(record.appId, record.engineSessionId); // the question sheet's C7: a pair's binding moved
-    }
+    for (const book of this.#books) book.heard(record.appId, placement);
   }
 
   /** An authorized call, answered by its executor; `decision.askedAt`, its arrival, bounds an acquisition (acquire.ts). */
@@ -881,6 +872,8 @@ export class Calls {
         const stands = () => from === null || views(from) === true;
         const place = (entries: readonly EntrySession[]) => prepare(book, entries, after, dispatch);
         const read = await readViewable(dispatch, { project: input.project, ...(before === undefined ? {} : { before }), limit }, views, place);
+        // a moving event under the read leaves a sheet row's rank unsaid: its pair looked up again (bounded), then judged
+        await decide([...read.kept, ...read.skipped, ...(from === null ? [] : [from])], views, place);
         if (!ranks.current() || !stands() || publish(read, limit, views, seal) === null) continue;
         return () => {
           this.#books.delete(book);

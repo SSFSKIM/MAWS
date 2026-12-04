@@ -10,10 +10,11 @@
 // dedupes the feed's entries against history's by it, across restarts; a cursor opens only for its own project, and
 // nothing the endpoint did not seal opens at all. The session it carries lets a `before` be ranked (a member pages only
 // from an entry they view) without a read of the journal. A sheet entry's carries its pair's session too, since a sheet
-// entry is ranked by its pair (the question sheet's C7, channel-view.ts), in a form of its own: SHEET_FORM first (no
-// journal id's twenty digits), then the id, the lane, and the session and the pair's session as one JSON array, so no
-// session id, which may hold a newline, can make one form read as the other. Any other entry's (and a sheet entry's
-// sealed before C7) is exactly three fields, as it always was; each sheet entry's cursor changed once with its form.
+// entry is ranked by its pair (the question sheet's C7, channel-view.ts), and so does an entry whose session id holds a
+// newline (the host schema and RL10 allow one), in a form of its own: FORM first (no journal id's twenty digits), then the
+// id, the lane, and a JSON array of the session (and the pair's session), so no session id can make one form read as the
+// other. Every other entry's is exactly three fields, as it always was, and a token of three fields whose session would
+// hold a newline (more fields) opens to nothing; each sheet entry's cursor changed once with its form.
 //
 // The key is 64 random bytes, `cursor-key` in the endpoint's state (its `channel/` subdirectory, 0600), made at the first
 // seal and kept: never in the journal, which the machine's other readers hold.
@@ -29,8 +30,8 @@ import { readPrivateText, writeAtomic } from './state/files';
 export type CursorAt = { id: string; lane: 'A' | 'B'; session: string; sheet?: string };
 
 const KEY_FILE = 'cursor-key';
-/** The first line of a sheet entry's cursor (the question sheet's C7): its form's name and version. */
-const SHEET_FORM = 'sheet1';
+/** The first line of a cursor in the question sheet's C7 form (a sheet entry's, or one whose session holds a newline): its name and version. */
+const FORM = 'c2';
 /** A journal id's digits as sealed: an SQLite row id (a signed 64-bit integer) has at most 19. */
 const ID_DIGITS = 20;
 const NONCE = 12;
@@ -52,7 +53,7 @@ export class ChannelCursors {
     const session = (entry.lane === 'A' ? entry.engineSessionId : entry.appSessionId) ?? '';
     const sheet = sheetOfSrc(entry.src)?.engineSessionId;
     const id = entry.id.padStart(ID_DIGITS, '0');
-    const plain = Buffer.from(sheet === undefined ? `${id}\n${entry.lane}\n${session}` : `${SHEET_FORM}\n${id}\n${entry.lane}\n${JSON.stringify([session, sheet])}`, 'utf8');
+    const plain = Buffer.from(sheet === undefined && !session.includes('\n') ? `${id}\n${entry.lane}\n${session}` : `${FORM}\n${id}\n${entry.lane}\n${JSON.stringify(sheet === undefined ? [session] : [session, sheet])}`, 'utf8');
     const key = this.#keys();
     const nonce = this.#nonce(key, entry.project, plain);
     const cipher = createCipheriv('aes-256-gcm', key.seal, nonce);
@@ -79,13 +80,14 @@ export class ChannelCursors {
     }
     if (!this.#nonce(key, project, plain).equals(nonce)) return null;
     const fields = plain.toString('utf8').split('\n');
-    const sheetForm = fields[0] === SHEET_FORM;
-    const [padded, lane, session] = sheetForm ? fields.slice(1) : fields;
-    if (fields.length !== (sheetForm ? 4 : 3) || (lane !== 'A' && lane !== 'B') || padded === undefined || !new RegExp(`^[0-9]{${ID_DIGITS}}$`).test(padded) || session === undefined) return null;
+    const formed = fields[0] === FORM;
+    const [padded, lane, session] = formed ? fields.slice(1) : fields;
+    if (fields.length !== (formed ? 4 : 3) || (lane !== 'A' && lane !== 'B') || padded === undefined || !new RegExp(`^[0-9]{${ID_DIGITS}}$`).test(padded) || session === undefined) return null;
     const id = padded.replace(/^0+(?=[0-9])/, '');
-    if (!sheetForm) return { id, lane, session };
-    const pair = sessionsOf(session);
-    return pair === null ? null : { id, lane, session: pair[0], sheet: pair[1] };
+    if (!formed) return { id, lane, session };
+    const sessions = sessionsOf(session);
+    if (sessions === null) return null;
+    return sessions.length === 1 ? { id, lane, session: sessions[0] } : { id, lane, session: sessions[0], sheet: sessions[1] };
   }
 
   #nonce(key: { nonce: Buffer }, project: string, plain: Buffer): Buffer {
@@ -107,11 +109,12 @@ export class ChannelCursors {
   }
 }
 
-// A sheet cursor's last field: its entry's session and its pair's, as a JSON array of two strings; null for anything else.
-function sessionsOf(text: string): [string, string] | null {
+// A FORM cursor's last field: its entry's session, and a sheet entry's pair's, as a JSON array of strings; null for anything else.
+function sessionsOf(text: string): [string] | [string, string] | null {
   try {
     const value: unknown = JSON.parse(text);
-    return Array.isArray(value) && value.length === 2 && typeof value[0] === 'string' && typeof value[1] === 'string' ? [value[0], value[1]] : null;
+    if (!Array.isArray(value) || !value.every((part): part is string => typeof part === 'string')) return null;
+    return value.length === 1 ? [value[0]] : value.length === 2 ? [value[0], value[1]] : null;
   } catch {
     return null;
   }

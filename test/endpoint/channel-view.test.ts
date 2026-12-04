@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { sheetSrc, type HostEntry } from '@shared/ipc/schema/channel';
 import type { SessionRanks } from '../../src/endpoint/authorize';
-import { CHANNEL_PAGE_BYTES, HEARD_MAX, PlacementBook, prepare, publish, readViewable, SCAN_ENTRIES, viewable, viewableNow, type EntrySession } from '../../src/endpoint/channel-view';
+import { CHANNEL_PAGE_BYTES, HEARD_MAX, PlacementBook, prepare, publish, readViewable, SCAN_ENTRIES, SHEET_ROUNDS, viewable, viewableNow, type EntrySession } from '../../src/endpoint/channel-view';
 import type { EndpointServices } from '../../src/endpoint/services';
 import type { Placement } from '../../src/endpoint/targets';
 
@@ -308,46 +308,45 @@ describe('a sheet pair’s rank', () => {
     expect(viewableNow(rows[0], ranks, book, later)).toBeNull();
   });
 
-  it('lets go of a binding once a record names its session under another app session, keeping it under its own', async () => {
+  // The second high review: a binding is good by epoch, never by which event moved what
+  it('takes no verdict on a binding looked up before an event that could move it, of any kind, until it is looked up again', async () => {
     const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
     const ranks = member(['B:eng-x'], ['B:eng-x']);
     const book = new PlacementBook();
     const after = book.mark();
     await prepare(book, rows, after, s.dispatch);
-    book.rebound(X, S);
     expect(viewableNow(rows[0], ranks, book, after)).toBe(true);
-    book.rebound('app-other', S);
-    expect(viewableNow(rows[0], ranks, book, after)).toBeNull();
+    book.moved(); // any record changed or removed, any sheet record announced
+    expect(rows.map((entry) => viewableNow(entry, ranks, book, after))).toEqual([null, null, null, null]);
+    await prepare(book, rows, after, s.dispatch);
+    expect(rows.map((entry) => viewableNow(entry, ranks, book, after))).toEqual([true, true, true, true]);
+    expect(s.reads('sheet.session')).toBe(2);
   });
 
-  // The high review's finding 2: an app session that names S as before is no proof its record's keeper did not change
-  it('lets go of a binding once its record is announced kept by another session, though its app session names S as before', async () => {
-    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
-    const ranks = member(['B:eng-x'], ['B:eng-x']);
+  it('takes no verdict on a binding whose lookup an event came under, and gives its reader up past SHEET_ROUNDS such lookups in a row', async () => {
+    let answer!: () => void;
+    let asked = 0;
+    const dispatch = (async (_owner: string, name: string) => {
+      if (name !== 'sheet.session') return { ok: true, value: null };
+      asked++;
+      return new Promise((resolve) => (answer = () => resolve({ ok: true, value: { placement: { appSessionId: X }, keeper: K } })));
+    }) as unknown as Dispatch;
     const book = new PlacementBook();
     const after = book.mark();
-    await prepare(book, rows, after, s.dispatch);
-    book.rebound(X, S);
-    book.rekept(S, S); // announced, kept by S as before
-    expect(viewableNow(rows[0], ranks, book, after)).toBe(true);
-    book.rekept(S, K); // the record moved to K
-    expect(viewableNow(rows[0], ranks, book, after)).toBeNull();
-  });
-
-  // The high review's finding 3: a record heard while a lookup is out may have moved what the spine answered
-  it('installs no binding a record heard while its lookup was out may have moved: its keeper K named under another app session', async () => {
-    for (const [app, installed] of [['app-new', false], [X, true]] as const) {
-      let answer!: () => void;
-      const dispatch = (async (_owner: string, name: string) =>
-        name === 'sheet.session' ? new Promise((resolve) => (answer = () => resolve({ ok: true, value: { placement: { appSessionId: X }, keeper: K } }))) : { ok: true, value: null }) as unknown as Dispatch;
-      const book = new PlacementBook();
-      const after = book.mark();
+    for (let round = 0; round <= SHEET_ROUNDS; round++) {
       const looked = book.ensureSheet(S, after, dispatch);
-      book.rebound(app, K); // K named under `app`, heard after the spine read the binding and before its answer is installed
+      book.moved(); // after the spine read the binding, before its answer is taken
       answer();
-      await looked.catch(() => {});
-      expect(book.sheet(S, after) !== undefined, app).toBe(installed);
+      await looked;
+      expect(book.sheet(S, after)).toBeUndefined();
     }
+    expect(asked).toBe(SHEET_ROUNDS + 1);
+    await expect(book.ensureSheet(S, after, dispatch)).rejects.toThrow(/moved under each/);
+    // a round no event comes under is answered, and the count starts again
+    const looked = book.ensureSheet(S, after, dispatch);
+    answer();
+    await looked;
+    expect(book.sheet(S, after)).toEqual({ keeper: K, app: X });
   });
 
   // The high review's finding 4: a placement history past HEARD_MAX is a failure, not an absent lane
