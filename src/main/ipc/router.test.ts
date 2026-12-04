@@ -966,20 +966,26 @@ describe('the peers wall', () => {
   it('refuses a window every main-only peers.* command forbidden_sender, before any handler', async () => {
     const { MAIN_ONLY_COMMANDS } = await import('@shared/ipc/names');
     const mainOnly = MAIN_ONLY_COMMANDS.filter((name) => name.startsWith('peers.'));
-    expect(mainOnly).toEqual(['peers.listing', 'peers.fresh', 'peers.history', 'peers.hold', 'peers.dirty']);
+    expect(mainOnly).toEqual(['peers.listing', 'peers.fresh', 'peers.history', 'peers.hold', 'peers.dirty', 'peers.send', 'peers.seen']);
     const handler = vi.fn(() => undefined);
+    const SESSION = '6d000000-0000-4000-8000-000000000002';
+    const inputs: Record<string, unknown> = { 'peers.hold': { on: true }, 'peers.dirty': { why: 'arrival' }, 'peers.send': { session: SESSION, text: 'hello' }, 'peers.seen': { session: SESSION, id: 'ebd5fd84' } }; // M4: the wake's send and receipt
     for (const name of mainOnly) router.registerMachineHandler(name as never, handler as never);
-    for (const name of mainOnly) await expect(invoke(appWindow(), name, name === 'peers.hold' ? { on: true } : name === 'peers.dirty' ? { why: 'arrival' } : undefined), name).resolves.toMatchObject({ ok: false, error: { code: 'forbidden_sender' } });
+    for (const name of mainOnly) await expect(invoke(appWindow(), name, inputs[name]), name).resolves.toMatchObject({ ok: false, error: { code: 'forbidden_sender' } });
     expect(handler).not.toHaveBeenCalled();
   });
 
   it('gives no window command a field that names a session other than its appSessionId', async () => {
     const { NAMES } = await import('@shared/ipc/names');
     const { REGISTRY } = await import('@shared/ipc/registry');
+    // besides it, a watch's `on`, and M4's wake's `text` (the words) and receipt's `id` (a message's id sminos gave it,
+    // eight hex digits, which no session id is)
+    const NAMES_NO_SESSION = new Set(['on', 'text', 'id']);
     for (const name of NAMES.peers.commands) {
       const shape = (REGISTRY.commands[name].input as unknown as { shape: Record<string, unknown> }).shape;
-      expect(Object.keys(shape).filter((key) => key !== 'on'), name).toEqual(['appSessionId']);
+      expect(Object.keys(shape).filter((key) => !NAMES_NO_SESSION.has(key)), name).toEqual(['appSessionId']);
     }
+    expect(REGISTRY.commands['peers.receipt'].input.safeParse({ appSessionId: 'app-1', id: '6d000000-0000-4000-8000-000000000002' }).success).toBe(false);
   });
 
   it('answers a window’s peers.* for a session of another machine here, with that machine as ctx.target', async () => {
@@ -992,7 +998,12 @@ describe('the peers wall', () => {
     await expect(invoke(appWindow(), 'peers.touch', { appSessionId: 'app-1' }, OTHER)).resolves.toEqual({ ok: true, value: undefined });
     router.registerMainHandler('peers.standing', (_input, context) => (targets.push(context.target), { standing: 'stopped' as const })); // M3
     await expect(invoke(appWindow(), 'peers.standing', { appSessionId: 'app-1' }, OTHER)).resolves.toEqual({ ok: true, value: { standing: 'stopped' } });
-    expect(targets).toEqual([OTHER, OTHER, OTHER]);
+    // M4: main refuses another machine's wake itself, never handing it to that machine
+    router.registerMainHandler('peers.wake', (_input, context) => (targets.push(context.target), { outcome: 'refused' as const, words: 'no', id: null }));
+    router.registerMainHandler('peers.receipt', (_input, context) => (targets.push(context.target), { seen: false }));
+    await expect(invoke(appWindow(), 'peers.wake', { appSessionId: 'app-1', text: 'hello' }, OTHER)).resolves.toEqual({ ok: true, value: { outcome: 'refused', words: 'no', id: null } });
+    await expect(invoke(appWindow(), 'peers.receipt', { appSessionId: 'app-1', id: 'ebd5fd84' }, OTHER)).resolves.toEqual({ ok: true, value: { seen: false } });
+    expect(targets).toEqual([OTHER, OTHER, OTHER, OTHER, OTHER]);
     expect(remote).not.toHaveBeenCalled();
   });
 });
