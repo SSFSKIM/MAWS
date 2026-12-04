@@ -2,8 +2,10 @@
 // ruled R17 and the pre-flight's point (a)): which drawn answer carries Copy, "Fork from here" and its time, the message
 // its Fork passes, and what its Copy takes. Placement reads the drawn list, once per change of it; Copy reads the store's
 // whole turn at the press, never what is drawn, folded or mounted (ruled, F4).
+import { liveEventIdOf } from '@shared/graph/event-id'; // UX wave U3b, landing 2 (decision 35)
 import type { MessageUuid } from '@shared/graph/ids';
 import { expandedTurnRows } from './derive';
+import { rowId } from './keys';
 import type { TranscriptState } from './reduce';
 import type { Row, RowId, TurnId } from './rows';
 import { serializeRows } from './serialize';
@@ -36,27 +38,167 @@ const isAnswer = (row: Row): row is Extract<Row, { kind: 'assistant_text' }> & {
 const isAnswersHead = (row: Row, answered: ReadonlySet<TurnId>): row is Extract<Row, { kind: 'assistant_text' }> & { turnId: TurnId } =>
   row.kind === 'assistant_text' && row.reportOnly === true && !row.live && row.cut !== true && row.turnId !== null && answered.has(row.turnId);
 
-const lastCompactions = new WeakMap<readonly Row[], number>();
-function lastCompaction(rows: readonly Row[]): number {
-  let at = lastCompactions.get(rows);
-  if (at === undefined) {
-    at = rows.findLastIndex((row) => row.kind === 'boundary' && row.boundaryKind === 'compaction');
-    lastCompactions.set(rows, at);
+// A list's compaction boundaries, read once per list (the landing 2 panel, scalpel-4#8: Edit's rule asks for every
+// prompt, Fork's for every placed answer): in drawn order, their indices, row ids, turns and the launches that made them,
+// the last of each turn, and the last whose turn is not the last boundary's (Fork's constant-time check).
+interface Compactions {
+  at: readonly number[];
+  ids: readonly RowId[];
+  turns: readonly (TurnId | null)[];
+  launches: readonly (string | null)[];
+  lastOfTurn: ReadonlyMap<TurnId | null, number>;
+  lastOther: number; // -1: every boundary is of the last one's turn
+  suffixes: (readonly (string | null)[] | undefined)[]; // launches from the nth on, made when first asked
+}
+const compactionsOfList = new WeakMap<readonly Row[], Compactions>();
+function compactions(rows: readonly Row[]): Compactions {
+  let list = compactionsOfList.get(rows);
+  if (list === undefined) {
+    const at: number[] = [];
+    const ids: RowId[] = [];
+    const turns: (TurnId | null)[] = [];
+    const lastOfTurn = new Map<TurnId | null, number>();
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      if (row.kind !== 'boundary' || row.boundaryKind !== 'compaction') continue;
+      lastOfTurn.set(row.turnId, at.length);
+      at.push(i);
+      ids.push(row.id);
+      turns.push(row.turnId);
+    }
+    const lastTurn = turns.at(-1);
+    list = { at, ids, turns, launches: ids.map(launchOfBoundary), lastOfTurn, lastOther: turns.findLastIndex((turn) => turn !== lastTurn), suffixes: [] };
+    compactionsOfList.set(rows, list);
   }
-  return at;
+  return list;
+}
+
+// A typed `/compact` bubble's turn: a rewind to it does not cross the boundary its own turn drew (the engine writes the
+// command after the compaction it made); null for any other row
+const compactTurnOf = (row: Row): TurnId | null => (row.kind === 'user' && row.turnId !== null && commandLineOf(row.text)?.command === 'compact' ? row.turnId : null);
+
+/**
+ * The boundaries (by their place in `list`) a rewind to `row` crosses, `from` the first drawn after it: every one from a
+ * start on, as that start; or, for a `/compact` bubble whose own turn has a boundary after one of another turn (no route
+ * draws that today), those listed.
+ */
+function crossedFrom(list: Compactions, row: Row, from: number): number | readonly number[] {
+  const own = compactTurnOf(row);
+  if (own === null) return from;
+  let start = from;
+  while (start < list.at.length && list.turns[start] === own) start++;
+  if ((list.lastOfTurn.get(own) ?? -1) < start) return start;
+  return list.turns.flatMap((turn, nth) => (nth >= start && turn !== own ? [nth] : []));
+}
+
+// The place in `list` of the first boundary drawn after `index`
+function firstAfter(list: Compactions, index: number): number {
+  let [low, high] = [0, list.at.length];
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (list.at[mid]! > index) high = mid;
+    else low = mid + 1;
+  }
+  return low;
 }
 
 /**
- * Whether the drawn row at `index` lies above the list's last compaction boundary, where the engine's rewind no longer
- * reaches (Engine facts, 20: it refuses any message from before a compaction). The `/compact` bubble whose own turn holds
- * that boundary does not: the engine writes the command after the compaction it made, and accepts a rewind to it. Asked
- * by `answerActionsOf` for Fork, and by landing 2's Edit rule (ticket 698).
+ * The compaction boundaries a rewind to the drawn row at `index` crosses: every one drawn after it, but the one in its own
+ * turn when it is that turn's typed `/compact` bubble (the engine writes the command after the compaction it made, and
+ * accepts a rewind to it). UX wave U3b, landing 2 (decision 35, Interfaces §P): the one reading of `aboveLastCompaction`,
+ * Fork's, and of `compactionLaunchesOf`, Edit's, which needs to know which processes made them.
+ */
+export function compactionsCrossed(rows: readonly Row[], index: number): RowId[] {
+  const list = compactions(rows);
+  const crossed = crossedFrom(list, rows[index]!, firstAfter(list, index));
+  return typeof crossed === 'number' ? list.ids.slice(crossed) : crossed.map((nth) => list.ids[nth]!);
+}
+
+/**
+ * Whether the drawn row at `index` lies above a compaction boundary that a rewind to it would cross, where a new process's
+ * rewind no longer reaches (Engine facts, 20 and 23: it refuses any message from before a compaction). Asked by
+ * `answerActionsOf` for Fork: `compactionsCrossed` is not empty, read in constant time once the list's boundaries are.
  */
 export function aboveLastCompaction(rows: readonly Row[], index: number): boolean {
-  const boundary = lastCompaction(rows);
-  if (boundary < 0 || index >= boundary) return false;
-  const row = rows[index]!;
-  return !(row.kind === 'user' && row.turnId !== null && row.turnId === rows[boundary]!.turnId && commandLineOf(row.text)?.command === 'compact');
+  const list = compactions(rows);
+  const last = list.at.length - 1;
+  if (last < 0 || list.at[last]! <= index) return false;
+  const own = compactTurnOf(rows[index]!);
+  // a /compact bubble of the last boundary's turn crosses one only where a boundary of another turn is drawn after it
+  return own === null || own !== list.turns[last] || (list.lastOther >= 0 && list.at[list.lastOther]! > index);
+}
+
+/**
+ * What a rewound (discarded) branch draws, while its rewind is revealed: its turns' rows, and the boundaries that landed
+ * between its turns, which the store keeps as loose events placed after one of those turns and the view draws with no
+ * turn of their own. The placement and Edit's rule read both as if they were not in the list (the branch panel's finding
+ * 1; M7a's review, finding 1), so revealing an old branch never moves an action row or an Edit on the live one.
+ */
+export interface DiscardedBranch {
+  turns: readonly TurnId[];
+  boundaries: ReadonlySet<RowId>;
+}
+const NO_BOUNDARIES: ReadonlySet<RowId> = new Set();
+const NO_BRANCH: DiscardedBranch = { turns: [], boundaries: NO_BOUNDARIES };
+
+/** The store's rewound branches as the placement reads them: their turns, and the boundary rows placed after one of them. */
+export function discardedBranchOf(state: Pick<TranscriptState, 'hidden' | 'loose' | 'placement'> | undefined): DiscardedBranch {
+  const turns = state?.hidden?.turns ?? [];
+  if (state === undefined || turns.length === 0) return NO_BRANCH;
+  const gone = new Set(turns);
+  const boundaries = new Set<RowId>();
+  for (const event of state.loose) {
+    if (!event.kind.startsWith('boundary.')) continue;
+    const after = state.placement.get(event.id);
+    if (after !== undefined && after !== null && gone.has(after)) boundaries.add(rowId.boundary(event.id));
+  }
+  return { turns, boundaries };
+}
+
+// The rows of the live branch: those of a discarded branch (a rewound branch, drawn muted while its rewind is revealed)
+// are read as if they were not in the list. A bare list of turns is a branch with no boundaries between them.
+function liveBranch(rows: readonly Row[], discarded: readonly TurnId[] | DiscardedBranch): readonly Row[] {
+  const { turns, boundaries } = 'turns' in discarded ? discarded : { turns: discarded, boundaries: NO_BOUNDARIES };
+  if (turns.length === 0 && boundaries.size === 0) return rows;
+  const gone = new Set(turns);
+  return rows.filter((row) => (row.turnId === null ? !boundaries.has(row.id) : !gone.has(row.turnId)));
+}
+
+const BOUNDARY = 'boundary:';
+// The launch that made a compaction boundary, from its row id (`boundary:<event id>`) in the engine host's form of a live
+// event's id; null where the window cannot tell: a boundary read from the transcript file, whose ids are of another form
+const launchOfBoundary = (id: RowId): string | null => liveEventIdOf(id.slice(BOUNDARY.length))?.launchId ?? null;
+
+/**
+ * UX wave U3b, landing 2 (decision 35, Interfaces §P; ticket 698): for each owner's message a rewind to which crosses a
+ * compaction boundary, the launch that made each boundary it crosses (null for one the window cannot place). A message
+ * below every compaction has no entry. Read over the rows before the view's own fold, so a closed stretch of the to-human
+ * view never hides a boundary, and on the live branch only, as `answerActionsOf` reads it.
+ */
+export function compactionLaunchesOf(allRows: readonly Row[], discarded: readonly TurnId[] | DiscardedBranch = NO_BRANCH): Map<RowId, readonly (string | null)[]> {
+  const rows = liveBranch(allRows, discarded);
+  const out = new Map<RowId, readonly (string | null)[]>();
+  const list = compactions(rows);
+  // one pass: `next` follows the first boundary after the row, and the messages between two boundaries share one list
+  let next = 0;
+  for (let i = 0; i < rows.length && next < list.at.length; i++) {
+    if (list.at[next] === i) next++;
+    const row = rows[i]!;
+    if (row.kind !== 'user') continue;
+    const crossed = crossedFrom(list, row, next);
+    const launches = typeof crossed === 'number' ? (list.suffixes[crossed] ??= list.launches.slice(crossed)) : crossed.map((nth) => list.launches[nth]!);
+    if (launches.length > 0) out.set(row.id, launches);
+  }
+  return out;
+}
+
+/**
+ * Whether Edit may be drawn on a message whose rewind crosses boundaries made by `launches`: only while the session's
+ * engine process is running (`running`, its launch) and made every one of them. In that process the engine restores the
+ * conversation from before the boundaries; any later process refuses the rewind (Engine facts, 22 and 23).
+ */
+export function editCrossing(launches: readonly (string | null)[], running: string | null): boolean {
+  return running !== null && launches.every((launch) => launch === running);
 }
 
 /**
@@ -69,16 +211,16 @@ export function aboveLastCompaction(rows: readonly Row[], index: number): boolea
  * that boundary keeps Fork only against a typed `/compact` bubble (`aboveLastCompaction`'s one exception); the prompt that
  * set off an automatic compaction is written before it, and the answer before that prompt draws none (ruled, M3-4).
  *
- * The branch panel's finding 1: the rows of `discarded` turns (a rewound branch, drawn muted while its rewind is
- * revealed) are read as if they were not in the list: they get no action row and are never a target.
+ * The branch panel's finding 1: the rows of a `discarded` branch (a rewound branch, drawn muted while its rewind is
+ * revealed: its turns, and the boundaries between them) are read as if they were not in the list: they get no action
+ * row, are never a target, and a boundary of theirs takes no Fork from a live answer.
  *
  * Statement 13: in U2b's to-human view a turn's answer blocks can be folded under a closed stretch whose head text is
  * drawn; given the rows before the view's fold (`unfolded`), a closed head text of a turn that has an answer block there
  * is placed as an answer block is. Without them no head text is.
  */
-export function answerActionsOf(allRows: readonly Row[], discarded: readonly TurnId[] = [], unfolded?: readonly Row[]): Map<RowId, AnswerAction> {
-  const gone = new Set(discarded);
-  const rows = gone.size === 0 ? allRows : allRows.filter((row) => row.turnId === null || !gone.has(row.turnId));
+export function answerActionsOf(allRows: readonly Row[], discarded: readonly TurnId[] | DiscardedBranch = NO_BRANCH, unfolded?: readonly Row[]): Map<RowId, AnswerAction> {
+  const rows = liveBranch(allRows, discarded);
   const answered = new Set<TurnId>();
   for (const row of unfolded ?? []) if (isAnswer(row)) answered.add(row.turnId);
   const running = new Set<TurnId>();

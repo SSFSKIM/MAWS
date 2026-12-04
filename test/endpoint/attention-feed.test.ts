@@ -401,6 +401,8 @@ function sheetScene(options: { listed?: boolean } = {}) {
   const records = new Map<string, { appId: string; engineSessionId: string | null }>();
   const index = new Map<string, { appSessionId: string }>();
   const sminos = new Map<string, SessionRecord>();
+  // the C6 recomposition (A-F2): the record a session has a role on, by session (none: it keeps its own)
+  const keepers = new Map<string, { storage: string; keeper: string; keeperGen: number }>();
   // `refused`: the spine cannot load (another holds its lock, or it yielded); `loadsOnAsk`: it can, and the next
   // `sheet.session` loads it, the bindings ready from then (their own read loads nothing, as src/mawsd/sheet-seam.ts)
   // `heldAsk`: the next `sheet.session` waits for it (a request that waits on a load while newer ones are answered)
@@ -450,6 +452,7 @@ function sheetScene(options: { listed?: boolean } = {}) {
         if (state.ofFails.has(session)) throw new Error('the binding could not be read');
         return index.get(session) ?? null;
       },
+      record: (session: string) => keepers.get(session) ?? null,
     },
     records: { record: (target: SessionTarget) => sminos.get(`${target.lane}:${target.session}`) ?? null },
     recheckRetryMs: [20, 20],
@@ -483,6 +486,7 @@ function sheetScene(options: { listed?: boolean } = {}) {
     records,
     index,
     sminos,
+    keepers,
     state,
     feeds,
     subs,
@@ -981,5 +985,62 @@ describe('what an attention device is sent of a session beside a sheet it cannot
       }
     }
     expect(sent[0]).toEqual(sent[1]);
+  });
+});
+
+// The C6 recomposition (A-F2): at a keeper change the endpoint hears the record's new keeper (a `sheet.changed`, which
+// works out every feed as a change of access) before the attention service moves the item to the new keeper's app
+// session. An item still listed under the old keeper's session waits for that move, so a member granted on the new keeper
+// alone is never sent it under the old session's group, which their app would draw, and notify, on the old row.
+describe('a sheet item at a keeper change (the C6 recomposition)', () => {
+  const [X, Y] = ['5eed0000-0000-4000-8000-00000000000d', '5eed0000-0000-4000-8000-00000000000e'];
+  it('sends a member granted on the new keeper alone nothing under the old session’s group, and the moved item once, under the new one', async () => {
+    const s = sheetScene({ listed: true });
+    s.terminal(X, 'app-x');
+    s.terminal(Y, 'app-y');
+    s.state.views.add(`A:${Y}`); // Y alone
+    s.machine.set('app-x', [sheetItem('app-x', X)]);
+    s.open();
+    await settle();
+    expect(s.snaps()).toEqual([{ items: [], silent: [] }]);
+    // X's conversation moved to Y: the record, stored under X, is kept by Y, under either address
+    const kept = { storage: X, keeper: Y, keeperGen: 1 };
+    s.keepers.set(X, kept);
+    s.keepers.set(Y, kept);
+    s.feeds.accessChanged(); // the endpoint's `#sheetKeeper`, at the record's `sheet.changed`
+    await settle();
+    expect(s.bodies()).toEqual([]);
+    // the attention service moves the item: X's app session emptied, Y's given it, its id still the record's
+    const moved = { ...sheetItem('app-y', X), sessionId: Y };
+    s.change('app-x', []);
+    s.change('app-y', [moved]);
+    await settle();
+    expect(s.bodies()).toEqual([{ appSessionId: 'app-y', items: [moved], silent: [] }]);
+    expect(s.ended()).toEqual([]);
+  });
+
+  // The branch review: an item queued for credit under the old keeper's group, when the keeper changes, is judged again
+  // on the keeper the item names, so it is taken back, and the moved item goes under the new group alone
+  it('takes back an item queued under the old session’s group when the keeper changes, and sends the moved item under the new one', async () => {
+    const s = sheetScene({ listed: true });
+    s.terminal(X, 'app-x');
+    s.terminal(Y, 'app-y');
+    s.state.views.add(`A:${X}`);
+    s.state.views.add(`A:${Y}`);
+    s.open(1);
+    await settle();
+    s.change('app-x', [sheetItem('app-x', X)]); // queued for credit, under X's group
+    await settle();
+    const kept = { storage: X, keeper: Y, keeperGen: 1 };
+    s.keepers.set(X, kept);
+    s.keepers.set(Y, kept);
+    s.feeds.accessChanged();
+    const moved = { ...sheetItem('app-y', X), sessionId: Y };
+    s.change('app-x', []);
+    s.change('app-y', [moved]);
+    s.credit(1 << 20);
+    await settle();
+    expect(s.bodies()).toEqual([{ appSessionId: 'app-y', items: [moved], silent: [] }]);
+    expect(s.ended()).toEqual([]);
   });
 });

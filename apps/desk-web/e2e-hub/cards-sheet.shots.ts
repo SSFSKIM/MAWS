@@ -156,10 +156,12 @@ function stage(world: World): void {
   terminal(world, S.archive, 'Archive export');
   questionRecord(home, S.index, [question(1, 'Index', 'Rebuild the search index tonight?', [{ label: 'Tonight', recommended: true }, { label: 'At the weekend' }])]);
   terminal(world, S.index, 'Search index');
-  // A record written by a newer sminos: a version this build does not read
+  // A record written by a newer sminos: version 1 still (the set's versions add fields), with a kind of closing this
+  // build does not read. Its state names its keeper, so the endpoint sends that it cannot be read
   questionRecord(home, S.newer, [question(1, 'Cache', 'Clear the build cache?', [{ label: 'Yes' }, { label: 'No' }])]);
   const newer = join(recordOf(home, S.newer), 'state.json');
-  writeFileSync(newer, JSON.stringify({ ...(JSON.parse(readFileSync(newer, 'utf8')) as object), v: 2 }));
+  const state = JSON.parse(readFileSync(newer, 'utf8')) as { closed: Record<string, unknown> };
+  writeFileSync(newer, JSON.stringify({ ...state, closed: { ...state.closed, q9: { how: 'expired', at: '2026-12-01T09:00:00.000Z', revision: 1, asker: 'main' } } }));
   terminal(world, S.newer, 'Build cache');
   questionRecord(home, S.pricing, [question(1, 'Pricing', 'Which plan names should the pricing page show?', [{ label: 'Starter, Team, Business', recommended: true }, { label: 'Free, Pro, Enterprise' }])]);
   terminal(world, S.pricing, 'Pricing page');

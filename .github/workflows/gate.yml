@@ -510,7 +510,9 @@ jobs:
         run: .github/scripts/gate-run.sh '^held by run ' node .github/scripts/gate-peer-wait.mjs
 
   # The docs check runs on every run that selects static: alone in its place on a docs-only change, which still earns a
-  # real green run on this head/tree, and beside it otherwise. No dependency install is needed.
+  # real green run on this head/tree, and beside it otherwise. No dependency install is needed. The home-path check
+  # rides here for that reason: a home-folder path is mostly added in docs and fixtures, which a docs-only change
+  # carries, and it needs only git, with the full history its merge base with master reads (as the plan job's checkout).
   docs:
     needs: plan
     if: needs.plan.outputs.docs == 'true'
@@ -519,12 +521,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           sparse-checkout: |
             .github/scripts
             docs/tech-debt-tracker.md
             docs/doperpowers/plans/2026-10-27-p5-org.md
           sparse-checkout-cone-mode: false
       - run: node .github/scripts/gate-docs.mjs
+      - run: node .github/scripts/gate-home-paths.mjs
 
   # On the pool, gate-bg already overlaps checks; on the Mac it protects the shared memory budget.
   static-local:

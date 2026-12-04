@@ -11,6 +11,7 @@ import { useOlderPages, type OlderPagesController, type OlderPagesView } from '.
 import type { Row } from '../model/rows';
 import type { OlderPages, OlderPagesState, TranscriptSource } from '../source/types';
 import type { TranscriptListHandle } from './Transcript';
+import type { FindPages } from './find/controller';
 
 const NO_PAGES: OlderPages = {
   state: createStore<OlderPagesState>(() => ({ more: false, loadingOlder: false, olderFailed: null, revision: 0 })),
@@ -21,13 +22,15 @@ const NO_PAGES: OlderPages = {
 // when a page's rows go to the store.
 const viewOf = (state: OlderPagesState): OlderPagesView => ({ phase: 'live', more: state.more, loadingOlder: state.loadingOlder, olderFailed: state.olderFailed, source: state.revision });
 
-/** The pager's state, with its pages asked for as the reader reaches the top; `rows` are the rows the list draws. */
-export function useSourcePages(source: TranscriptSource, storeKey: string, list: RefObject<TranscriptListHandle | null>, rows: readonly Row[], atRest: boolean): { state: OlderPagesState; retry: () => void } {
+/** The pager's state, with its pages asked for as the reader reaches the top; `rows` are the rows the list draws. And
+ *  the pager as find walks it (UX wave U3b, landing 2, M10; decision 33): its state's listeners told of each change, so
+ *  find's "Search earlier messages" follows it at once; null for a source without pages. */
+export function useSourcePages(source: TranscriptSource, storeKey: string, list: RefObject<TranscriptListHandle | null>, rows: readonly Row[], atRest: boolean): { state: OlderPagesState; retry: () => void; pager: FindPages | null } {
   const pages = source.older ?? NO_PAGES;
   const state = useStore(pages.state);
   // A source without pages reads no key: the lane A hook then counts no drawn rows on every change for nothing.
   const key = pages === NO_PAGES ? '' : storeKey;
-  const controller = useMemo<OlderPagesController>(() => ({ key, state: { getState: () => viewOf(pages.state.getState()) }, loadOlder: () => pages.loadOlder() }), [key, pages]);
+  const controller = useMemo<OlderPagesController & FindPages>(() => ({ key, state: { getState: () => viewOf(pages.state.getState()), subscribe: (listener: () => void) => pages.state.subscribe(() => listener()) }, loadOlder: () => pages.loadOlder() }), [key, pages]);
   const drawn = useRef(rows);
   useLayoutEffect(() => {
     drawn.current = rows;
@@ -35,5 +38,5 @@ export function useSourcePages(source: TranscriptSource, storeKey: string, list:
   const indexOf = useCallback((id: string) => drawn.current.findIndex((row) => row.id === id), []);
   useKeepPlaceThroughOlderRows(list, rows, state.loadingOlder, indexOf);
   useOlderPages(controller, list, viewOf(state), atRest);
-  return { state, retry: controller.loadOlder };
+  return { state, retry: controller.loadOlder, pager: pages === NO_PAGES ? null : controller };
 }

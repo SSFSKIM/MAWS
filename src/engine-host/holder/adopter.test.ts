@@ -10,6 +10,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDocuments, type Documents } from '../documents'; // P5 O16 M3b fix wave 1
 import type { AppSessionId } from '@shared/graph/ids';
+import type { SessionEvent } from '@shared/graph/events'; // UX wave U3b, landing 2
+import { liveEventIdOf } from '@shared/graph/event-id'; // UX wave U3b, landing 2
 import { MAWS_TOOL_NAMES } from '@shared/maws/tools'; // board ticket 421
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import { autoResponder, scriptedTransport, type Responder, type ScriptedTransport } from '../conformance/scripted-transport';
@@ -107,6 +109,27 @@ describe('the launcher’s adoption', () => {
     expect(session.lifecycle).toBe('ready');
     expect(session.status().pid).toBe(4101);
     expect(session.connectorLaunchContext()).toBeNull(); // PATH and CLAUDE_CONFIG_DIR changed since the launch: unknown, never the capture's
+    a.transports[0]!.exit(0);
+    await session.exited;
+  });
+
+  // UX wave U3b, landing 2 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, Acceptance 28; the
+  // architect, 2026-12-02): a successor that adopts a running engine keeps its launch, on the status and in the ids of
+  // the events it mints, so a window's Edit above a compaction that process made stays where it was
+  it('keeps the adopted launch’s id: the status’s launchId, and the launch every event minted after the adoption names', async () => {
+    const { launchId, entry } = launched();
+    const events: SessionEvent[] = [];
+    const a = await adopter({ deps: { wire: (session) => void session.on('events', (batch) => events.push(...batch)) } });
+    const adopting = a.adopt(entry);
+    await until(() => a.transports.length === 1 && a.table.get(ID) !== undefined, 'the reservation');
+    caughtUp(a.transports[0]!);
+    await adopting;
+    const session = a.table.get(ID)!;
+    expect(session.status()).toMatchObject({ launchId, process: 'ready', holder: { holderId: launchId, adopted: true } });
+    a.transports[0]!.push({ type: 'system', subtype: 'compact_boundary', session_id: SPEC.sessionId, uuid: 'b0a7d1c2-0000-4000-8000-000000000001', compact_metadata: { trigger: 'manual', pre_tokens: 18_000, post_tokens: 3_000 } }, 3);
+    await until(() => events.some((event) => event.kind === 'boundary.compaction'), 'the compaction’s boundary');
+    const boundary = events.find((event) => event.kind === 'boundary.compaction')!;
+    expect(liveEventIdOf(boundary.id)?.launchId).toBe(launchId);
     a.transports[0]!.exit(0);
     await session.exited;
   });

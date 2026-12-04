@@ -9,6 +9,7 @@ import { PresentRoute, presentParams } from './tools/presentation/PresentRoute';
 import { installTerminalsSeam } from './terminal/e2e-seam'; // P5 O2 M7
 import { terminals } from './terminal/registry'; // P5 O2 M7
 import { installLoadProbe } from './perf/load-probe'; // perf-under-load M0 (board 951)
+import { warmCodeAtIdle } from './transcript/view/markdown/warm-up'; // UX wave U3b, landing 2
 import './styles/app.css';
 
 // P3-A M4: the store's e2e seam, in a window main loaded for the e2e harness only
@@ -25,5 +26,9 @@ installLoadProbe(window);
 
 // P3-C M6: a window main opened for `presentations.present` draws the show instead of the app
 const present = presentParams(location.search);
+
+// UX wave U3b, landing 2 (the ruling of 2026-12-04): the code highlighter warmed at idle after launch, so neither the
+// first scroll into code nor find's first jump pays shiki's cold start; a show's window draws no transcript
+if (!present) void warmCodeAtIdle();
 
 createRoot(document.getElementById('root')!).render(<StrictMode>{present ? <PresentRoute params={present} /> : <App />}</StrictMode>);

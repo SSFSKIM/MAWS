@@ -28,8 +28,10 @@
 // keeper now; two that name one generation and differ are `moved`, judged again once and then `unavailable`.
 //
 // M4's fix round: a pair is a record's provenance (`fellBack` too: a fallback moves no pair, but changes what each
-// outcome says). A record that cannot be read names no keeper: its session's verdict is `unavailable` (unread), so
-// nothing of it is handed over on the storage session's standing. The step judges standing only; a path that hands over
+// outcome says). A record that cannot be read and names no keeper: its session's verdict is `unavailable` (unread), so
+// nothing of it is handed over on the storage session's standing. The C6 recomposition (A-F1): a record this build
+// cannot read whose state still names its keeper is judged on that keeper (the inventory names it, `SheetRecordOf`), and
+// what a path hands over of it is only that it cannot be read. The step judges standing only; a path that hands over
 // an answer's content hands it only where the verdict's provenance is the answer's own (`sameKept`), and reads again or
 // withholds it otherwise, an answer read before the record moved among them.
 import type { DeviceClass } from 'org-protocol';
@@ -50,9 +52,10 @@ export const sameKept = (a: SheetKept, b: SheetKept): boolean => a.keeper === b.
 export const keptPair = (kept: SheetKept): SheetKept => ({ keeper: kept.keeper, keeperGen: kept.keeperGen, ...(kept.fellBack === true ? { fellBack: true as const } : {}) });
 /**
  * `unavailable` with `unread`: the bindings were ready and this session's own binding read (or its record's, C8) failed
- * (C6.3, V1). C8: a verdict that holds names the keeper and generation it judged.
+ * (C6.3, V1); with `unreadable` too (A-T5), its record cannot be read and names no keeper. C8: a verdict that holds names
+ * the keeper and generation it judged.
  */
-export type SheetVerdict = (({ is: 'holds'; lane: 'A' } | { is: 'holds'; lane: 'B'; appSessionId: string }) & SheetKept) | { is: 'lost' } | { is: 'moved' } | { is: 'unavailable'; unread?: true };
+export type SheetVerdict = (({ is: 'holds'; lane: 'A' } | { is: 'holds'; lane: 'B'; appSessionId: string }) & SheetKept) | { is: 'lost' } | { is: 'moved' } | { is: 'unavailable'; unread?: true; unreadable?: true };
 /** C8: `answered`, the pair an answer the path holds names; the newer of it and the record's is judged. */
 export type SheetStanding = (session: string, floor: SheetFloor, answered?: SheetKept) => SheetVerdict;
 
@@ -90,6 +93,14 @@ export function lostAs(clientClass: DeviceClass): 'class' | 'grade' {
 
 /** C6.3 (V1): the verdict of a session whose own binding could not be read while the bindings were ready. */
 export const UNREAD = { is: 'unavailable', unread: true } as const;
+/** A-T5: the verdict of a session whose record cannot be read and names no keeper (UNREAD, as every caller hears it). */
+export const UNREADABLE_RECORD = { is: 'unavailable', unread: true, unreadable: true } as const;
+
+/** A-T5: what an `unavailable` verdict says happened, for a log line. */
+export function unavailableWhy(verdict: { is: 'unavailable'; unread?: true; unreadable?: true }): string {
+  if (verdict.unreadable === true) return 'its sheet’s record cannot be read and names no keeper';
+  return verdict.unread === true ? 'its own binding could not be read' : 'the index’s bindings could not be read';
+}
 
 /**
  * C6.3 (V1, V12): what a caller of `clientClass` is told for a verdict that is neither `holds` nor `moved`. `lost` is
@@ -97,7 +108,7 @@ export const UNREAD = { is: 'unavailable', unread: true } as const;
  * session's own binding could not be read, the caller's ownership was not established, which the phone's class hears
  * as `class`. A native device hears `unavailable` for both, as C6.1 built it.
  */
-export function refusedAs(clientClass: DeviceClass, verdict: { is: 'lost' } | { is: 'unavailable'; unread?: true }): 'class' | 'grade' | 'unavailable' {
+export function refusedAs(clientClass: DeviceClass, verdict: { is: 'lost' } | { is: 'unavailable'; unread?: true; unreadable?: true }): 'class' | 'grade' | 'unavailable' {
   if (verdict.is === 'lost') return lostAs(clientClass);
   return verdict.unread === true && clientClass === 'web-cards' ? 'class' : 'unavailable';
 }
@@ -125,7 +136,7 @@ export function standingOver(ranks: SessionRanks, ctx: Pick<SheetStandingContext
     let indexed: SheetIndexed;
     try {
       const record: SheetRecordOf | null = ctx.bindings.record?.(session) ?? null;
-      if (record?.unreadable === true) return UNREAD; // M4's fix round: nothing names its keeper
+      if (record?.unreadable === true) return UNREADABLE_RECORD; // M4's fix round: nothing names its keeper
       const held: SheetKept = record === null ? { keeper: session, keeperGen: 0 } : keptPair(record);
       if (answered === undefined || answered.keeperGen < held.keeperGen) kept = held;
       else if (answered.keeperGen > held.keeperGen) kept = answered;
