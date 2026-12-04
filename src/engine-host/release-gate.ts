@@ -25,6 +25,7 @@ export interface ReleaseTarget {
   engineSessionId: string | null;
   sminosRoots: readonly string[] | null; // null: the engine has not said which plugins it loaded
   cwd: string | null; // the session's directory: where a project's sminos would be installed
+  home: string | null; // the sminos home its engine registered in (EngineSession.sminosHome); null: MAWS's rule gives it
 }
 
 /** Whether the engine may stop now, and whether sminos marked the session (exit 0). */

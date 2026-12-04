@@ -22,6 +22,7 @@ export interface EndTarget {
   session: string;
   cwd: string | null;
   roots?: readonly string[] | null; // the plugin roots its engine loaded sminos from, where known
+  home?: string | null; // the sminos home its engine registered in, where known (the engine host's); else MAWS's rule
 }
 
 /** What is kept of an end still owed: its target, and the failed calls so far. */

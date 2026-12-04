@@ -275,16 +275,16 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   };
   const log = deps.log ?? ((message: string) => console.warn(`[engine-host] ${message}`));
   // MAWS #974: a release asks sminos first (release-gate.ts), the command found afresh at each ask wherever the row's
-  // engine could have loaded sminos, under the login shell's environment; and an archive that met a mark in flight ends
+  // engine could have loaded sminos, under the login shell's environment and the home that engine registered in; and an archive that met a mark in flight ends
   // it once the mark lands (process-table.ts `retired`), on the spine's ladder (sessions/release-end.ts), kept in memory
-  const locateFor = async ({ roots, cwd }: { roots: readonly string[] | null; cwd: string | null }) => {
+  const locateFor = async ({ roots, cwd, home }: { roots: readonly string[] | null; cwd: string | null; home: string | null }) => {
     const shell = await (deps.captureEnv ?? (() => captureShellEnvironment()))();
-    return locateReleaseCli({ env: process.env, shell, configHome: claudeConfigDir(shell, shell.HOME || homedir()), roots, cwd });
+    return locateReleaseCli({ env: process.env, shell, configHome: claudeConfigDir(shell, shell.HOME || homedir()), roots, cwd, home });
   };
-  const releaseAsk = releaseGate({ locate: (target) => locateFor({ roots: target.sminosRoots, cwd: target.cwd }) });
-  const lateEnds = startReleaseEnder({ locate: (target) => locateFor({ roots: target.roots ?? null, cwd: target.cwd }), log: (line) => log(line) });
+  const releaseAsk = releaseGate({ locate: (target) => locateFor({ roots: target.sminosRoots, cwd: target.cwd, home: target.home }) });
+  const lateEnds = startReleaseEnder({ locate: (target) => locateFor({ roots: target.roots ?? null, cwd: target.cwd, home: target.home ?? null }), log: (line) => log(line) });
   const releaseEnd = (target: ReleaseTarget) => {
-    if (target.engineSessionId !== null) lateEnds.end({ session: target.engineSessionId, cwd: target.cwd, roots: target.sminosRoots });
+    if (target.engineSessionId !== null) lateEnds.end({ session: target.engineSessionId, cwd: target.cwd, roots: target.sminosRoots, home: target.home });
   };
   const table = deps.table ?? new ProcessTable({ gate: deps.gate, releaseAsk, releaseEnd }); // O16 M5: the gate; MAWS #974: sminos's
   const store = deps.store ?? new FileSessionStateStore(deps.userData);

@@ -26,7 +26,7 @@ import { ENGINE_BIN, ENGINE_VERSION } from '../../test/support/engine-pin'; // W
 import { TESTED_ENGINE_VERSION } from './engine-compat';
 // C11 start
 import { createBinaryProbe } from './binary-info';
-import { getBinaryConfig, setBinaryConfig, type LaunchPlan } from './launch';
+import { getBinaryConfig, launchSminosHome, setBinaryConfig, type LaunchPlan } from './launch';
 // C11 end
 import { LADDER_MS } from './session';
 // C12 start
@@ -269,7 +269,7 @@ describe('engine host X2 surface', () => {
     const host = engineHost({ spawn, binaryProbe: async () => OK_BINARY, checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin', SMINOS_HOME: home }) });
     expect(await host.call('session.launch', { spec: spec({ gateway: 'direct' }) })).toMatchObject({ status: 'launching' });
     await until(() => plans.length > 0, 'the spawn');
-    expect(plans[0]!.env.SMINOS_HOME).toBe(process.env.SMINOS_HOME || home);
+    expect(launchSminosHome(plans[0]!.args)).toBe(process.env.SMINOS_HOME || home);
     transport.exit(0);
     await host.ipc.table.get('app-ipc' as AppSessionId)!.exited;
   });

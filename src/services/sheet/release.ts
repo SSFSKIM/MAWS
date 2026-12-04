@@ -39,45 +39,71 @@ export interface ReleaseLocateDeps {
   underTest?: boolean; // only MAWS_SMINOS_CLI is read (locate.ts's rule)
   roots?: readonly string[] | null; // the plugin roots the session's engine loaded sminos from (EngineSession.sminosRoots)
   cwd?: string | null; // the session's directory: a project's or a local installation over it is one its engine could load
+  home?: string | null; // the sminos home the session's engine registered in, where known; else MAWS's rule (releaseHome)
   systemRoot?: string; // the tests' seam (locate.ts)
 }
 
 /**
- * The command to call `release` with for a session, or null where none is found. Where the sheet's door runs only a
- * user-scope installation (a machine-wide service must not run code one project chose), `release` names one session,
- * whose engine already runs the sminos it loaded, so it is found wherever that engine could have loaded it: the name in
- * MAWS_SMINOS_CLI; the session's own plugin roots; the user's enabled installation (locate.ts `locateCommand`); then
- * any other installation in the engine's registry that is not another project's (a user-scope one, or a project's or a
- * local one whose project is the session's directory or holds it). A registry that cannot be read is no installation; an
- * unexpected failure rejects, which the caller tells from none found.
+ * The command to call `release` with for a session, null where none is found anywhere, and a rejection where it could
+ * not be looked for: the caller keeps a session running on a failed lookup and stops it only on none found. Where the
+ * sheet's door runs only a user-scope installation (a machine-wide service must not run code one project chose),
+ * `release` names one session, whose engine already runs the sminos it loaded, so it is found wherever that engine could
+ * have loaded it: the name in MAWS_SMINOS_CLI (a full path); the session's own plugin roots; the user's enabled
+ * installation (locate.ts `locateCommand`); then any other installation in the engine's registry that is not another
+ * project's (a user-scope one, or a project's or a local one whose project is the session's directory or holds it). A
+ * name that is not a full path is passed over for the other scopes, and is the lookup's failure if none finds one; so is
+ * a registry or a candidate that cannot be read (anything but its absence).
  */
 export async function locateReleaseCli(deps: ReleaseLocateDeps): Promise<Pick<SminosCli, 'path' | 'env'> | null> {
   const path = await releaseCommand(deps);
   if (path === null) return null;
-  const home = sminosHome(deps.env, deps.shell, deps.underTest === undefined ? {} : { underTest: deps.underTest });
+  const home = deps.home ?? sminosHome(deps.env, deps.shell, deps.underTest === undefined ? {} : { underTest: deps.underTest });
   const env: Record<string, string> = { ...deps.shell, SMINOS_HOME: home };
   delete env.CLAUDE_CODE_SESSION_ID;
   return { path, env };
 }
 
 async function releaseCommand(deps: ReleaseLocateDeps): Promise<string | null> {
-  const found = await locateCommand({ env: deps.env, shell: deps.shell, configHome: deps.configHome, underTest: deps.underTest ?? underTestRunner(), ...(deps.systemRoot !== undefined && { systemRoot: deps.systemRoot }) });
-  if (!('reason' in found) && found.source === 'named') return found.path;
-  if ('reason' in found && found.reason !== 'not-installed') return null; // a name that is not a full path
-  if (deps.underTest ?? underTestRunner()) return null;
-  for (const root of deps.roots ?? []) if (await isFile(join(root, 'bin', PLUGIN))) return join(root, 'bin', PLUGIN);
-  if (!('reason' in found)) return found.path;
-  for (const installPath of await installationsOver(deps.configHome, deps.cwd ?? null)) if (await isFile(join(installPath, 'bin', PLUGIN))) return join(installPath, 'bin', PLUGIN);
+  const named = set(deps.env.MAWS_SMINOS_CLI) ?? set(deps.shell.MAWS_SMINOS_CLI);
+  if (named !== undefined && isAbsolute(named)) return named;
+  const unusable = named === undefined ? null : `MAWS_SMINOS_CLI names ${named}, not a full path`;
+  if (!(deps.underTest ?? underTestRunner())) {
+    for (const root of deps.roots ?? []) if (await isFile(join(root, 'bin', PLUGIN))) return join(root, 'bin', PLUGIN);
+    const unnamed = <T extends Env>(from: T): T => Object.fromEntries(Object.entries(from).filter(([key]) => key !== 'MAWS_SMINOS_CLI')) as T;
+    const found = await locateCommand({ env: unnamed(deps.env), shell: unnamed(deps.shell), configHome: deps.configHome, underTest: false, ...(deps.systemRoot !== undefined && { systemRoot: deps.systemRoot }) });
+    if (!('reason' in found)) return found.path;
+    for (const installPath of await installationsOver(deps.configHome, deps.cwd ?? null)) if (await isFile(join(installPath, 'bin', PLUGIN))) return join(installPath, 'bin', PLUGIN);
+  }
+  if (unusable !== null) throw new Error(unusable);
   return null;
 }
 
 const PLUGIN = 'sminos';
 const underTestRunner = (): boolean => Boolean(process.env.VITEST) || process.env.MAWS_E2E === '1';
-const isFile = async (path: string): Promise<boolean> => (await stat(path).catch(() => null))?.isFile() === true;
+const set = (value: string | undefined): string | undefined => (value === undefined || value === '' ? undefined : value);
+const absent = (error: unknown): boolean => ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '');
 
-// The registry's installations of sminos that are not another project's, in its order
+// whether a candidate is a file; absent is no, anything else unreadable is the lookup's failure
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch (error) {
+    if (absent(error)) return false;
+    throw error;
+  }
+}
+
+// The registry's installations of sminos that are not another project's, in its order: no registry is none; one that
+// cannot be read or parsed is the lookup's failure; one of another version names none MAWS can read
 async function installationsOver(configHome: string, cwd: string | null): Promise<string[]> {
-  const registry = await readFile(join(configHome, 'plugins', 'installed_plugins.json'), 'utf8').then((text) => JSON.parse(text) as unknown, () => null);
+  let text: string;
+  try {
+    text = await readFile(join(configHome, 'plugins', 'installed_plugins.json'), 'utf8');
+  } catch (error) {
+    if (absent(error)) return [];
+    throw error;
+  }
+  const registry = JSON.parse(text) as unknown;
   const plugins = isObject(registry) && registry.version === 2 && isObject(registry.plugins) ? registry.plugins : null;
   if (plugins === null) return [];
   const paths: string[] = [];

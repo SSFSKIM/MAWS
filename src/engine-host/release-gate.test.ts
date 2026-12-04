@@ -8,7 +8,7 @@ import { callRelease, locateReleaseCli, type ReleaseAnswer } from '../services/s
 import { releaseGate, type ReleaseTarget } from './release-gate';
 
 const ID = '3f1c2a90-5b7e-4d21-9c3a-6e8f0a1b2c3d';
-const target = (over: Partial<ReleaseTarget> = {}): ReleaseTarget => ({ appSessionId: 'app-1', engineSessionId: ID, sminosRoots: ['/plugins/sminos'], cwd: '/work/checkout', ...over });
+const target = (over: Partial<ReleaseTarget> = {}): ReleaseTarget => ({ appSessionId: 'app-1', engineSessionId: ID, sminosRoots: ['/plugins/sminos'], cwd: '/work/checkout', home: null, ...over });
 const CLI = { path: '/bin/sminos', env: {} };
 
 // `found`: the command the locator finds (null: none), or an error it throws
@@ -130,7 +130,7 @@ describe('the release call', () => {
     mkdirSync(join(dir, 'plugins'), { recursive: true });
     writeFileSync(join(dir, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'sminos@market': records } }));
   };
-  const find = (over: { roots?: string[] | null; cwd?: string | null } = {}) => locateReleaseCli({ env: { SMINOS_HOME: join(dir, 'home') }, shell: {}, configHome: dir, underTest: false, systemRoot: dir, ...over });
+  const find = (over: { roots?: string[] | null; cwd?: string | null; home?: string | null } = {}) => locateReleaseCli({ env: { SMINOS_HOME: join(dir, 'home') }, shell: {}, configHome: dir, underTest: false, systemRoot: dir, ...over });
 
   it('finds sminos wherever the engine could have loaded it: the session’s own plugin root first, then the user’s, then a project’s or a local installation over the session’s directory', async () => {
     const own = installed('own');
@@ -146,4 +146,25 @@ describe('the release call', () => {
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: {} }));
     expect((await find({ roots: [], cwd: join(dir, 'elsewhere') }))?.path, 'a user installation enabled nowhere the user’s settings say may be a project’s choice').toBe(join(user, 'bin', 'sminos'));
   });
+
+  it('a failed lookup is no “not installed”: a name that is not a full path, or a registry it cannot read, rejects unless another scope finds sminos', async () => {
+    const user = installed('user');
+    registry([{ scope: 'user', installPath: user }]);
+    expect((await find({ env: { MAWS_SMINOS_CLI: 'sminos', SMINOS_HOME: join(dir, 'home') } } as never))?.path, 'the other scopes after a name it cannot run').toBe(join(user, 'bin', 'sminos'));
+    rmSync(join(dir, 'plugins'), { recursive: true });
+    await expect(find({ env: { MAWS_SMINOS_CLI: 'sminos', SMINOS_HOME: join(dir, 'home') } } as never)).rejects.toThrow(/full path/);
+    mkdirSync(join(dir, 'plugins', 'installed_plugins.json'), { recursive: true }); // unreadable as a file
+    await expect(find({ roots: [], cwd: dir })).rejects.toThrow();
+    rmSync(join(dir, 'plugins'), { recursive: true });
+    mkdirSync(join(dir, 'plugins'));
+    writeFileSync(join(dir, 'plugins', 'installed_plugins.json'), '{');
+    await expect(find({ roots: [], cwd: dir })).rejects.toThrow();
+  });
+
+  it('runs the command under the home the engine registered in, where the caller names one', async () => {
+    const own = installed('own');
+    const cli = await find({ roots: [own], home: '/scratch/registered' } as never);
+    expect(cli?.env.SMINOS_HOME).toBe('/scratch/registered');
+  });
 });
+

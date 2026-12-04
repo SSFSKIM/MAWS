@@ -56,7 +56,7 @@ const until = async (check: () => boolean, what: string, ms = 3_000) => {
 };
 const proc = (pid: number, ppid: number, command: string, stat = 'S') => `${pid} ${ppid} 1024 ${stat} ${command}`;
 
-async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean; attentionGraceMs?: number; releaseAsk?: (target: ReleaseTarget) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void } = {}) {
+async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean; attentionGraceMs?: number; releaseAsk?: (target: ReleaseTarget) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void; adopted?: boolean /* MAWS #974: an adopted launch whose arguments name no sminos home */ } = {}) {
   const logs: string[] = [];
   const table = new ProcessTable({ ps: opts.ps ?? (async () => tree.join('\n')), psSync: opts.psSync, sampleMs: 60_000, gate, log: (line) => void logs.push(line), ...(opts.attentionGraceMs !== undefined && { attentionGraceMs: opts.attentionGraceMs }), ...(opts.releaseAsk && { releaseAsk: opts.releaseAsk }), ...(opts.releaseEnd && { releaseEnd: opts.releaseEnd }) });
   tables.push(table);
@@ -67,6 +67,7 @@ async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<
       transport: { pid: ENGINE + i, ...(opts.hosted && { holder: { pid: 4100 + i, holderId: `L-${name}`, fence: 1 } }) }, // P5 O16 M3b fix wave 1: under a session host
       responder: handshakeResponder({ end_session: () => null, mcp_status: () => ({ response: { mcpServers: servers } }) }),
       session: opts.store ? { store: opts.store } : {},
+      ...(opts.adopted && { plan: { environmentRebuilt: true as const } }),
     });
     table.reserve(name as AppSessionId, () => x.session);
     return [name, x];
@@ -717,6 +718,71 @@ describe('the idle release asks sminos first', () => {
     expect(logs).toContain(`idle release of a: kept running: it moved on from engine session ${before} while sminos answered`);
     await until(() => asked.length === 2, 'the ask for the new one', IDLE_MS * 4);
     expect(asked[1]!.engineSessionId).toBe(cleared);
+  });
+
+  it('reads the due time again after the answer: a turn that ran during the call puts it back on its clock', async () => {
+    const asked: ReleaseTarget[] = [];
+    let answer!: (verdict: ReleaseVerdict) => void;
+    const { table, s } = await rows(['a'], { releaseAsk: (target) => (asked.push(target), new Promise((resolve) => (answer = resolve))) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => asked.length === 1, 'the ask');
+    // a turn runs and ends while sminos answers
+    const { messageUuid } = await s.a!.session.send('go');
+    s.a!.transport.push({ type: 'command_lifecycle', command_uuid: messageUuid, state: 'started', uuid: `lc-${messageUuid}`, session_id: 's' });
+    await sleep(20);
+    s.a!.transport.push({ type: 'result', subtype: 'success', session_id: 's', is_error: false, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed', user_message_uuids: [messageUuid], origin: { kind: 'human' } });
+    s.a!.transport.push({ type: 'command_lifecycle', command_uuid: messageUuid, state: 'completed', uuid: `lc-done-${messageUuid}`, session_id: 's' });
+    await sleep(IDLE_MS / 3);
+    const turnEnded = Date.now();
+    answer(MARKED);
+    await sleep(IDLE_MS / 3);
+    expect(releasing(s.a!), 'not stopped early').toBe(false);
+    await until(() => releasing(s.a!) || asked.length > 1, 'its release an idle time after the turn', IDLE_MS * 4);
+    expect(Date.now() - turnEnded).toBeGreaterThanOrEqual(IDLE_MS - 50);
+  });
+
+  it('reads the due time again after the answer: an idle time raised during the call is waited out', async () => {
+    let answer!: (verdict: ReleaseVerdict) => void;
+    const { table, s } = await rows(['a'], { releaseAsk: () => new Promise((resolve) => (answer = resolve)) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => answer !== undefined, 'the ask');
+    table.setIdleRelease({ idleMs: IDLE_MS * 20, active: true });
+    answer(MARKED);
+    await sleep(IDLE_MS * 2);
+    expect(releasing(s.a!)).toBe(false);
+  });
+
+  it('an adopted engine whose sminos home is not known is not released as idle; the budget still marks it, with the best-known home, and stops it', async () => {
+    const asked: ReleaseTarget[] = [];
+    const { table, s, logs } = await rows(['a'], { adopted: true, releaseAsk: async (target) => (asked.push(target), MARKED) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await sleep(IDLE_MS * 2);
+    expect(asked).toEqual([]);
+    expect(releasing(s.a!)).toBe(false);
+    expect(logs).toContain('idle release of a: kept running: it was adopted, and the sminos home its engine registered in is not known');
+    table.setIdleRelease({ idleMs: null, active: false });
+    tree = [proc(ENGINE, 1, 'claude')];
+    table.configure({ enabled: true, limitKiB: 1, statefulMcpServers: [] });
+    await table.sampleMemory();
+    await table.sampleMemory();
+    await until(() => releasing(s.a!), 'the budget release');
+    expect(asked).toEqual([expect.objectContaining({ appSessionId: 'a', home: null })]);
+  });
+
+  it('asks once per row: a budget pick while the idle ask is in flight shares it', async () => {
+    const asked: ReleaseTarget[] = [];
+    let answer!: (verdict: ReleaseVerdict) => void;
+    const { table, s } = await rows(['a'], { releaseAsk: (target) => (asked.push(target), new Promise((resolve) => (answer = resolve))) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => asked.length === 1, 'the idle ask');
+    tree = [proc(ENGINE, 1, 'claude')];
+    table.configure({ enabled: true, limitKiB: 1, statefulMcpServers: [] });
+    await table.sampleMemory();
+    await table.sampleMemory();
+    expect(asked).toHaveLength(1);
+    answer(MARKED);
+    await until(() => releasing(s.a!), 'the release');
+    expect(asked).toHaveLength(1);
   });
 
   it('an archive that meets a mark in flight ends it once it lands; one that meets no ask ends nothing here', async () => {

@@ -148,6 +148,19 @@ export const QUESTION_SHEET_ENV = 'MAWS_QUESTION_SHEET';
 export const QUESTION_SHEET_FORM = 2; // the delivery's form: the tool delivers, MAWS rings (composite §5.4)
 const SHEET_HOME_SETTING = 'SMINOS_HOME'; // the settings' env key the spine names the home under
 
+/** MAWS #974: the sminos home a launch's argument list names in its `--settings` env, or null where it names none. */
+export function launchSminosHome(args: readonly string[]): string | null {
+  const at = args.lastIndexOf('--settings');
+  if (at === -1 || at + 1 >= args.length) return null;
+  try {
+    const env = (JSON.parse(args[at + 1]!) as { env?: Record<string, unknown> }).env;
+    const home = env?.[SHEET_HOME_SETTING];
+    return typeof home === 'string' && home !== '' ? home : null;
+  } catch {
+    return null;
+  }
+}
+
 // Whether `spec` is a sheet launch (above): its set's question tool is the engine's and its settings name the home.
 function isSheetLaunch(spec: LaunchSpec): boolean {
   if ((spec.mawsTools ?? FULL_MAWS_TOOL_SET).question !== 'engine') return false;
@@ -161,7 +174,7 @@ function isSheetLaunch(spec: LaunchSpec): boolean {
 // `spawnerPid` a placeholder the launcher replaces with the session host's pid once it has started (the engine's parent).
 // The question sheet's C5: `sessionId`, the id the launch runs under (buildLaunch's, resolved), which a sheet launch's
 // MAWS_QUESTION_SHEET names.
-export function buildEnvironment(spec: LaunchSpec, captured: Record<string, string>, relayUrl: string, spawnerPid: number, holder: { gateSocket: string } | null, sessionId: SessionId, sminosHome: string | null = null): Record<string, string> {
+export function buildEnvironment(spec: LaunchSpec, captured: Record<string, string>, relayUrl: string, spawnerPid: number, holder: { gateSocket: string } | null, sessionId: SessionId): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(captured)) if (isAllowed(key)) env[key] = value;
   env.CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES = 'false';
@@ -202,9 +215,6 @@ export function buildEnvironment(spec: LaunchSpec, captured: Record<string, stri
   if (holder !== null) env.MAWS_HOLDER_SOCKET = holder.gateSocket;
   // The question sheet's C5 (F2): a sheet launch's form and session, never from the capture (`MAWS_*` fails the allowlist)
   if (isSheetLaunch(spec)) env[QUESTION_SHEET_ENV] = `${QUESTION_SHEET_FORM}:${sessionId}`;
-  // MAWS #974: the sminos home MAWS uses (services/sheet/release.ts `releaseHome`), so the engine's sminos registers the
-  // session where MAWS's `release`, its `--end` and its held listing look; never from the capture (the allowlist drops it)
-  if (sminosHome !== null) env.SMINOS_HOME = sminosHome;
   env.TERM = 'dumb';
   env.DISABLE_AUTOUPDATER = '1'; // W13: MAWS's processes never race the user's own updater; Settings › Engine offers the update
   if (spec.subagentModel !== null) env.CLAUDE_CODE_SUBAGENT_MODEL = spec.subagentModel;
@@ -309,6 +319,14 @@ export function buildLaunch(
     throw new LaunchSpecConflict('sessionId', '--session-id never co-occurs with a non-fork --resume; a resumed launch takes the resumed id');
   }
   const flagSettings = mergeFlagSettings(spec);
+  // MAWS #974: the sminos home MAWS uses (services/sheet/release.ts `releaseHome`), named in the settings' env so the
+  // engine's sminos registers the session where MAWS's `release`, its `--end` and its held listing look, and so the
+  // engine's argument list (the spawn row, a session host's roster) records it for an adopter (launchSminosHome). A
+  // caller's own (a sheet launch's) stands; the capture's value never passes the allowlist.
+  if (opts.sminosHome) {
+    const env = (flagSettings.env ?? {}) as Record<string, unknown>;
+    if (env[SHEET_HOME_SETTING] === undefined) flagSettings.env = { ...env, [SHEET_HOME_SETTING]: opts.sminosHome };
+  }
   // A new session and a fork are pinned (the fork's id is known from spawn, C10's ask); a plain resume keeps its id.
   const pinned = spec.resume === null || spec.resume.fork;
   const sessionId = (pinned ? (spec.sessionId ?? randomUUID()) : spec.resume!.sessionId) as SessionId;
@@ -350,7 +368,7 @@ export function buildLaunch(
   return {
     bin: opts.bin,
     args,
-    env: buildEnvironment(spec, captured, opts.relayUrl, opts.spawnerPid, opts.holder ?? null, sessionId, opts.sminosHome ?? null),
+    env: buildEnvironment(spec, captured, opts.relayUrl, opts.spawnerPid, opts.holder ?? null, sessionId),
     cwd: spec.cwd,
     flagSettings,
     launchId: mintLaunchId(),

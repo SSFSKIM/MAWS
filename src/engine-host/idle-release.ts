@@ -216,6 +216,19 @@ export class IdleRelease {
     return this.handed.has(session);
   }
 
+  // MAWS #974: after the ask before its reap, the row's due time read again from its clock as `track` kept it (a turn
+  // meanwhile moved it, a raised idle time, attention): still due now (true), or back on the clock as it stands (false)
+  stillDue(session: EngineSession): boolean {
+    const clock = this.handed.get(session);
+    if (clock === undefined) return false;
+    const due = this.dueOf(session, clock, this.holds());
+    if (due !== null && due <= Date.now()) return true;
+    this.handed.delete(session);
+    this.rows.set(session, clock);
+    this.schedule();
+    return false;
+  }
+
   // P5 O17 M7: a fresh `mawsd` link applied its first snapshot: every row still waiting asks again, at the next check
   browserSnapshotApplied(): void {
     if (this.waits === null) return;

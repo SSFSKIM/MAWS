@@ -679,15 +679,21 @@ export class ProcessTable {
     if (reap === undefined) return false;
     if (this.releaseAsk === null) return reap.due('idle');
     if (this.releasing === session) return false; // the budget's ask is under way
+    if (session.sminosHome() === 'unknown') {
+      // an adopted engine whose sminos home is not known: a mark could name the wrong home and leave it unheld
+      this.log(`idle release of ${session.status().appSessionId}: kept running: it was adopted, and the sminos home its engine registered in is not known`);
+      return false;
+    }
     const { target, verdict } = this.askRelease(session);
     void verdict.then((answer) => {
       if (this.reapOf(session) !== reap || !this.idle.handing(session)) return;
       const moved = session.status().engineSessionId !== target.engineSessionId;
       if (!answer.stop) this.log(`idle release of ${target.appSessionId}: kept running: ${answer.why ?? 'sminos did not accept it'}`);
       else if (moved) this.log(`idle release of ${target.appSessionId}: kept running: it moved on from engine session ${target.engineSessionId} while sminos answered`);
-      if (!answer.stop || moved || !reap.due('idle')) {
-        if (this.idle.handing(session)) this.idle.restart(session);
-      }
+      if (!answer.stop || moved) return void this.idle.restart(session);
+      // the due time read again: a turn during the call, or a raised idle time, puts it back on its clock
+      if (!this.idle.stillDue(session)) return;
+      if (!reap.due('idle') && this.idle.handing(session)) this.idle.restart(session);
     });
     return true;
   }
@@ -701,7 +707,7 @@ export class ProcessTable {
     const reap = this.reapOf(session);
     if (reap === undefined || reap.state !== 'idle') return; // a reap of its own under way: the next sample may pick it
     this.releasing = session; // published with the verdict that picked it (evaluateBudget)
-    const { target, verdict } = this.askRelease(session);
+    const { target, verdict } = this.asking.get(session) ?? this.askRelease(session); // one ask per row: an idle one in flight is the budget's too
     void verdict.then((answer) => {
       if (this.releasing !== session || this.reapOf(session) !== reap) return;
       if (session.status().engineSessionId !== target.engineSessionId) {
@@ -716,7 +722,8 @@ export class ProcessTable {
   // MAWS #974: sminos asked about the row now (its ask kept while in flight, for `retired`); never rejects
   private askRelease(session: EngineSession): { target: ReleaseTarget; verdict: Promise<ReleaseVerdict> } {
     const status = session.status();
-    const target: ReleaseTarget = { appSessionId: status.appSessionId, engineSessionId: status.engineSessionId, sminosRoots: session.sminosRoots(), cwd: status.cwd };
+    const home = session.sminosHome();
+    const target: ReleaseTarget = { appSessionId: status.appSessionId, engineSessionId: status.engineSessionId, sminosRoots: session.sminosRoots(), cwd: status.cwd, home: home === 'unknown' ? null : home }; // the budget's best-known home where it is not known
     const verdict = this.releaseAsk!(target).catch((error: unknown): ReleaseVerdict => ({ stop: false, marked: false, why: `the ask failed: ${error instanceof Error ? error.message : String(error)}` }));
     const asked = { target, verdict };
     this.asking.set(session, asked);
