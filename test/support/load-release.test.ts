@@ -3,10 +3,10 @@
 // switch-back summary, the footprint around a release, and the follow rows of the heap owners.
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
-import { followReleaseEnv, followRows, footprintAround, readThroughAfter, releasedAfter, servingReads, switchBackSummary, type ReleaseLine } from './load-release';
+import { followReleaseEnv, followRows, footprintAround, readThroughAfter, releasedAfter, servingReads, switchBackByKind, switchBackSummary, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
-const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', at, ...fields });
+const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
 const read = (name: 'historySeam' | 'eventsSnapshot', at: number, ms: number, session = S, outcome = 'reading', page: 'first' | 'older' = 'first') => ({ read: name, page, session, at, ms, outcome });
 
 describe("the engine host's release entries", () => {
@@ -19,14 +19,15 @@ describe("the engine host's release entries", () => {
     line(12_500, { role: 'main', releases: [{ session: S, quiet: true, at: 12_400 }] }), // another role's line
   ];
 
-  test("the session's quiet release at or after a moment, from the engine host only", () => {
-    expect(releasedAfter(lines, S, 0)).toBe(8_800);
+  test("the session's quiet release at or after a moment, from the engine host only, with the pid of the host that released it", () => {
+    expect(releasedAfter(lines, S, 0)).toEqual({ at: 8_800, pid: 41 });
     expect(releasedAfter(lines, S, 8_801)).toBeNull();
+    expect(releasedAfter([...lines, line(20_000, { pid: 77, releases: [{ session: S, quiet: true, at: 19_000 }] })], S, 9_000)).toEqual({ at: 19_000, pid: 77 });
   });
 
   test("the session's quiet read-through started at or after a moment", () => {
-    expect(readThroughAfter(lines, S, 0)).toEqual({ session: S, quiet: true, at: 1_500, ms: 300 });
-    expect(readThroughAfter(lines, S, 9_000)).toEqual({ session: S, quiet: true, at: 11_050, ms: 6_100 });
+    expect(readThroughAfter(lines, S, 0)).toEqual({ session: S, quiet: true, at: 1_500, ms: 300, pid: 41 });
+    expect(readThroughAfter(lines, S, 9_000)).toEqual({ session: S, quiet: true, at: 11_050, ms: 6_100, pid: 41 });
     expect(readThroughAfter(lines, S, 11_051)).toBeNull();
   });
 
@@ -58,15 +59,32 @@ describe('switchBackSummary', () => {
   });
 });
 
+describe('switchBackByKind', () => {
+  const sw = (kind: string, clickToLiveMs: number, invalid: string | null = null) => ({ kind, invalid, clickToLiveMs, reads: [read('historySeam', 1, clickToLiveMs - 100)], readThroughMs: 5_000 });
+  test('each kind of cycle summarised apart, never pooled: an intervention before the click is its own figure', () => {
+    const byKind = switchBackByKind([sw('after-footprint-wait', 2_900), sw('after-heap-snapshot', 1_200), sw('ordinary', 2_300)]);
+    expect(Object.keys(byKind)).toEqual(['after-footprint-wait', 'after-heap-snapshot', 'ordinary']);
+    expect(byKind.ordinary).toEqual(switchBackSummary([sw('ordinary', 2_300)]));
+    expect(byKind['after-heap-snapshot']!.clickToLiveMs).toEqual({ median: 1_200, each: [1_200] });
+  });
+  test("an invalid cycle is left out of its kind's figure, which then has none rather than another kind's", () => {
+    const byKind = switchBackByKind([sw('ordinary', 2_300, 'the engine host changed'), sw('after-heap-snapshot', 1_200)]);
+    expect(byKind.ordinary).toEqual(switchBackSummary([]));
+    expect(byKind['after-heap-snapshot']!.switches).toBe(1);
+  });
+});
+
 describe('footprintAround', () => {
   const sample = (at: number, footprintKiB: number | null, role = 'engine-host'): Sample => ({ at, window: null, procs: [{ pid: 1, role, footprintKiB, cpuMs: 0, wakeups: 0 }] });
   const samples = [sample(0, 500 * 1_024), sample(5_000, 480 * 1_024), sample(9_000, 470 * 1_024, 'main'), sample(10_000, null), sample(15_000, 300 * 1_024), sample(40_000, 200 * 1_024), sample(46_000, 190 * 1_024)];
 
   test("the role's last footprint before the release and its first at least `afterMs` after, in MiB, with the readings between", () => {
     expect(footprintAround(samples, 'engine-host', 12_000, 30_000)).toEqual({
-      before: { at: 5_000, footprintMiB: 480 },
-      after: { at: 46_000, footprintMiB: 190 },
+      before: { at: 5_000, pid: 1, footprintMiB: 480 },
+      after: { at: 46_000, pid: 1, footprintMiB: 190 },
       changeMiB: -290,
+      pid: null,
+      invalid: null,
       series: [
         { sFromRelease: -12, footprintMiB: 500 },
         { sFromRelease: -7, footprintMiB: 480 },
@@ -80,9 +98,22 @@ describe('footprintAround', () => {
     expect(footprintAround(samples, 'engine-host', 12_000, 30_000, { beforeWithinMs: 5_000 })).toMatchObject({ before: null, changeMiB: null });
     expect(footprintAround(samples, 'engine-host', 12_000, 30_000, { beforeWithinMs: 7_000 })).toMatchObject({ before: { at: 5_000 } });
   });
+  test('paired by pid: both sides read the engine host that released, or the cycle is invalid, with no change, and says so', () => {
+    expect(footprintAround(samples, 'engine-host', 12_000, 30_000, { pid: 1 })).toMatchObject({ before: { at: 5_000, pid: 1 }, after: { at: 46_000, pid: 1 }, changeMiB: -290, pid: 1, invalid: null });
+    // a restart in the wait: a smaller replacement reads after, which is no saving
+    const restarted = [...samples.slice(0, 5), { ...sample(40_000, 200 * 1_024), procs: [{ pid: 2, role: 'engine-host', footprintKiB: 200 * 1_024, cpuMs: 0, wakeups: 0 }] }, { ...sample(46_000, 0), procs: [{ pid: 2, role: 'engine-host', footprintKiB: 190 * 1_024, cpuMs: 0, wakeups: 0 }] }];
+    expect(footprintAround(restarted, 'engine-host', 12_000, 30_000, { pid: 1 })).toMatchObject({
+      before: { at: 5_000, pid: 1 },
+      after: { at: 46_000, pid: 2 },
+      changeMiB: null,
+      invalid: 'the engine host that released (pid 1) is not the one read after it (pid 2): a restarted host, so the cycle reads no release',
+    });
+    // the before side read from another host: as invalid
+    expect(footprintAround(samples, 'engine-host', 12_000, 30_000, { pid: 3 })).toMatchObject({ changeMiB: null, invalid: 'the engine host that released (pid 3) is not the one read before it (pid 1) or after it (pid 1): a restarted host, so the cycle reads no release' });
+  });
   test('a side with no reading is null, never zero', () => {
     expect(footprintAround(samples, 'engine-host', 12_000, 60_000)).toMatchObject({ before: { footprintMiB: 480 }, after: null, changeMiB: null });
-    expect(footprintAround(samples, 'mawsd', 12_000, 30_000)).toEqual({ before: null, after: null, changeMiB: null, series: [] });
+    expect(footprintAround(samples, 'mawsd', 12_000, 30_000)).toEqual({ before: null, after: null, changeMiB: null, pid: null, invalid: null, series: [] });
   });
 });
 
