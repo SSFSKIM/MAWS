@@ -62,8 +62,8 @@ import type { SessionRanks } from './authorize';
 import { isMark, marksFor } from './board-mark';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
-import { Deferral, firstAsked, inAskedOrder, prepareOver, sheetSessionOf, standsAtTake, VIEWED, VIEWED_RUN, type Admits } from './sheet-handover';
-import { prepareSheetStanding, type SheetStanding } from './sheet-standing';
+import { admitsItem, Deferral, firstAsked, inAskedOrder, prepareOver, sheetSessionOf, standsAtTake, VIEWED, VIEWED_RUN, type Admits } from './sheet-handover';
+import { prepareSheetStanding, unavailableWhy, type SheetStanding } from './sheet-standing';
 import { NO_RECORDS, type RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
 import { NO_SHEET_BINDINGS, placeRecorded, recordedPlacement, type Placement, type SheetBindingSource } from './targets';
@@ -152,8 +152,8 @@ type Feed = {
   full: boolean;
 };
 
-/** How one session's items are cut now: what is due, and what the sheet's check could not judge. */
-type Cut = { due: Items | null; deferred: boolean; heldUnjudged: boolean; moved: boolean };
+/** How one session's items are cut now: what is due, and what the sheet's check could not judge (`why`, A-T5: for the log). */
+type Cut = { due: Items | null; deferred: boolean; heldUnjudged: boolean; moved: boolean; why?: string };
 
 const SNAPSHOT = 'attention';
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -474,8 +474,8 @@ export class AttentionFeeds {
   }
 
   /**
-   * One session's items cut now: a sheet item where the sheet's check admits it, any other where the member views the
-   * session. A cut that keeps every item is the list itself, so a session holding no sheet item is cut as before. A sheet
+   * One session's items cut now: a sheet item where the sheet's check admits it on the item's own keeper (`admitsItem`),
+   * any other where the member views the session. A cut that keeps every item is the list itself, so a session holding no sheet item is cut as before. A sheet
    * item the check cannot judge (the bindings cannot be read) is withheld: `heldUnjudged` where the device holds it,
    * `deferred` where it does not.
    */
@@ -495,10 +495,12 @@ export class AttentionFeeds {
       }
       const verdict = step(session, 'view');
       if (verdict.is === 'moved') cut.moved = true;
-      else if (admits(verdict)) kept.push(item);
+      else if (admitsItem(admits, verdict, item)) kept.push(item);
       else if (verdict.is === 'unavailable') {
-        if (held.has(idOf(item))) cut.heldUnjudged = true;
-        else cut.deferred = true;
+        if (held.has(idOf(item))) {
+          cut.heldUnjudged = true;
+          cut.why ??= unavailableWhy(verdict);
+        } else cut.deferred = true;
       }
     }
     cut.due = kept.length === 0 ? null : kept.length === items.length ? items : kept;
@@ -589,7 +591,7 @@ export class AttentionFeeds {
         continue;
       }
       if (cut.heldUnjudged) {
-        this.#ctx.log("endpoint: an attention feed ended: the index's bindings could not be read for a sheet item it holds");
+        this.#ctx.log(`endpoint: an attention feed ended: a sheet item it holds cannot be judged: ${cut.why}`);
         sub.end('unavailable');
         return false;
       }

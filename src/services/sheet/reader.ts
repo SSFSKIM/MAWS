@@ -189,9 +189,41 @@ export const recordIo: RecordIo = {
   },
 };
 
-type Read = { state: SheetState } | { unreadable: UnreadableReason } | null;
+/** The keeper and generation a record names (the question sheet's C8), and whether it fell back. */
+export type RecordKept = { keeper: string; keeperGen: number; fellBack?: true };
+/**
+ * A record this build cannot read. `kept`: the keeper its state still names, where it names one (`keptOfState`); the
+ * endpoint judges standing on that keeper and hands over only that the record is unreadable.
+ */
+export type Unreadable = { unreadable: UnreadableReason; kept?: RecordKept };
+
+type Read = { state: SheetState } | Unreadable | null;
 
 const reasonOf = (error: unknown, otherwise: UnreadableReason): UnreadableReason => (error instanceof UnreadableFile ? error.reason : otherwise);
+
+/**
+ * The C6 recomposition (A-F1): the keeper a state this build cannot read still names, read from a JSON object whose
+ * `session` is the directory's, of any version (a newer sminos's record is the case this is for), as the model reads it:
+ * `keeper` (a session id) else the storage session, `keeperGen` else 0, and whether it holds a `fallback`. Null where
+ * one of them is malformed, or the state names no session or another: nothing names a keeper then.
+ */
+export function keptOfState(raw: unknown, session: string): RecordKept | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const state = raw as Record<string, unknown>;
+  if (state.session !== session) return null;
+  const keeper = state.keeper === undefined ? session : state.keeper;
+  const keeperGen = state.keeperGen === undefined ? 0 : state.keeperGen;
+  if (typeof keeper !== 'string' || !isSheetSession(keeper)) return null;
+  if (typeof keeperGen !== 'number' || !Number.isSafeInteger(keeperGen) || keeperGen < 0) return null;
+  const fellBack = typeof state.fallback === 'object' && state.fallback !== null;
+  return { keeper, keeperGen, ...(fellBack ? { fellBack: true as const } : {}) };
+}
+
+/** An unreadable read, with the keeper `raw` still names where it names one. */
+function unreadable(reason: UnreadableReason, raw: unknown, session: string): Unreadable {
+  const kept = keptOfState(raw, session);
+  return kept === null ? { unreadable: reason } : { unreadable: reason, kept };
+}
 
 // One read of a record's state: null when it is gone; unreadable when it is not a state of version 1 that this build
 // reads, or names another session than the directory's.
@@ -203,9 +235,9 @@ async function readState(io: RecordIo, path: string, session: string): Promise<R
     if (codeOf(error) === 'ENOENT') return null;
     return { unreadable: reasonOf(error, UNREADABLE.state) };
   }
-  if ((raw as { v?: unknown } | null)?.v !== 1) return { unreadable: UNREADABLE.version };
+  if ((raw as { v?: unknown } | null)?.v !== 1) return unreadable(UNREADABLE.version, raw, session);
   const parsed = SheetStateSchema.safeParse(raw);
-  if (!parsed.success) return { unreadable: UNREADABLE.schema };
+  if (!parsed.success) return unreadable(UNREADABLE.schema, raw, session);
   return parsed.data.session === session ? { state: parsed.data } : { unreadable: UNREADABLE.session };
 }
 
@@ -213,13 +245,10 @@ async function readState(io: RecordIo, path: string, session: string): Promise<R
  * A record's model, read as C2's I4 step 1 reads it: `state.json`, the inbox from its offset, `state.json` again, over
  * while `seq` moved, at most four times; when it moved every time, `busy`, and no pair that was not verified. Null
  * when the session has no record here, and for a name that is not a session id, before any path is made from it; a
- * record that is there and cannot be read is `unreadable`, with one of `UNREADABLE`'s sentences, never gone.
+ * record that is there and cannot be read is `unreadable`, with one of `UNREADABLE`'s sentences, never gone, and the
+ * keeper its state still names where it names one (`kept`).
  */
-export async function readRecord(
-  home: string,
-  session: string,
-  io: RecordIo = recordIo,
-): Promise<{ model: SheetModel } | { unreadable: UnreadableReason } | { busy: true } | null> {
+export async function readRecord(home: string, session: string, io: RecordIo = recordIo): Promise<{ model: SheetModel } | Unreadable | { busy: true } | null> {
   if (!isSheetSession(session)) return null;
   const record = join(sheetRoot(home), session);
   let kind;
@@ -237,7 +266,7 @@ export async function readRecord(
     try {
       tail = await io.readTail(join(record, 'inbox.jsonl'), first.state.inbox.offset);
     } catch (error) {
-      return { unreadable: reasonOf(error, UNREADABLE.inbox) };
+      return unreadable(reasonOf(error, UNREADABLE.inbox), first.state, session); // the state itself was read
     }
     const second = await readState(io, statePath, session);
     if (second === null || 'unreadable' in second) return second;

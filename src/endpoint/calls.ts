@@ -124,7 +124,7 @@ import { listingWithdrawn, type Member, type RecordSays } from './rl10/members';
 import { dispatchAs, type EndpointServices } from './services';
 import type { RecordSource, SessionTarget } from './sources';
 import { namedSessions, projectSessions, SESSION_NAMING, type SessionSafe } from './session-safe';
-import { firstAsked, inAskedOrder, prepareOver, sheetSessionOf, successorsAsSeen, VIEWED, VIEWED_RUN } from './sheet-handover';
+import { admitsItem, firstAsked, inAskedOrder, prepareOver, sheetSessionOf, successorsAsSeen, VIEWED, VIEWED_RUN } from './sheet-handover';
 import { classFloor, judgedOnce, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, sameKept, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
@@ -816,11 +816,12 @@ export class Calls {
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
       const kept = (id: string | null) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade));
-      // a sheet item goes where the check admits it on its own engine session in this step (one the check cannot judge,
-      // the bindings unreadable, is withheld: N23), any other item by its app session's placements, a blocking task's
-      // mark only to one of the machine's owners (MAWS #994); the sessions by the earliest item of each kept, ties by
-      // their ids, each one's items in the machine's order (`bySession`)
-      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admits(sheetStep(sheetSessionOf(item)!, 'view'))))) : [] };
+      // a sheet item goes where the check admits it on its own engine session in this step, and only on the keeper the
+      // item names (A-F2, `admitsItem`); one the check cannot judge (the bindings unreadable) is withheld (N23). Any other
+      // item goes by its app session's placements, a blocking task's mark only to one of the machine's owners (MAWS
+      // #994). The sessions go by the earliest item of each kept, ties by their ids, each one's items in the machine's
+      // order (`bySession`)
+      if (sheetStep !== null) return { ok: true, output: Array.isArray(output) ? bySession(marksFor(output, ranks.ownsMachine()).filter((item) => (sheetSessionOf(item) === null ? kept(sessionOf(item)) : admitsItem(admits, sheetStep(sheetSessionOf(item)!, 'view'), item)))) : [] };
       return { ok: true, output: filter.keep(output, kept, ranks.ownsMachine(), asked) };
     };
   }
