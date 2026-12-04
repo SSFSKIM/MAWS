@@ -49,9 +49,10 @@ let service: PeersListingService | null = null;
 afterEach(() => service?.stop());
 
 /** A service over the fake clock; each run waits until the suite answers it, unless `auto` gives the answer at once. */
-function scene(options: { auto?: () => ListingRead; stamp?: () => string } = {}) {
+function scene(options: { auto?: (args: readonly string[]) => ListingRead; stamp?: () => string; throws?: Error } = {}) {
   const clock = new FakeClock();
   const runs: Run[] = [];
+  const logged: string[] = [];
   let stampValue = 'a';
   const made = createPeersListingService({
     home: Promise.resolve('/scratch/sminos'),
@@ -59,11 +60,13 @@ function scene(options: { auto?: () => ListingRead; stamp?: () => string } = {})
     env: {},
     configHome: Promise.resolve('/scratch/claude'),
     clock,
+    log: (line) => void logged.push(line),
     stamp: async () => options.stamp?.() ?? stampValue,
     read: (args) =>
-      new Promise<ListingRead>((resolve) => {
+      new Promise<ListingRead>((resolve, reject) => {
         runs.push({ at: clock.t, args, answer: resolve });
-        if (options.auto) resolve(options.auto());
+        if (options.throws) reject(options.throws);
+        else if (options.auto) resolve(options.auto(args));
       }),
   });
   service = made;
@@ -72,6 +75,7 @@ function scene(options: { auto?: () => ListingRead; stamp?: () => string } = {})
     clock,
     service: made,
     runs,
+    logged,
     live,
     moveStamp: () => void (stampValue += 'x'),
     /** Answers the oldest unanswered live run. */
@@ -238,5 +242,25 @@ describe('the service, asked', () => {
     await s.clock.advance(1_000);
     await s.service.history();
     expect(s.runs.filter((run) => run.args.includes('retired'))).toHaveLength(2);
+  });
+
+  it('keeps a failed history read for the ten minutes too, while the live listing reads', async () => {
+    const failed: ListingRead = { ok: false, why: 'failed', detail: 'sminos could not list the sessions (exit 1).' };
+    const s = scene({ auto: (args) => (args.includes('retired') ? failed : ok([])) });
+    expect(await s.service.history()).toEqual(failed);
+    await s.service.listing();
+    await s.clock.advance(30_000);
+    expect(await s.service.history()).toEqual(failed);
+    expect(s.runs.filter((run) => run.args.includes('retired'))).toHaveLength(1);
+    await s.clock.advance(570_000);
+    await s.service.history();
+    expect(s.runs.filter((run) => run.args.includes('retired'))).toHaveLength(2);
+  });
+
+  it('answers a fixed reason for a read that threw, and keeps what it said in the daemon’s log', async () => {
+    const s = scene({ throws: new Error('spawn /Users/someone/plugin/bin/sminos EACCES') });
+    const read = await s.service.listing();
+    expect(read).toEqual({ ok: false, why: 'failed', detail: 'MAWS could not run sminos.' });
+    expect(s.logged.join('\n')).toContain('EACCES');
   });
 });

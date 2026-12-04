@@ -13,6 +13,7 @@ let root: string;
 let plugin: string;
 let command: string;
 let service: PeersListingService | null = null;
+let logged: string[] = [];
 
 const SCRIPT = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -35,6 +36,7 @@ beforeEach(() => {
   chmodSync(command, 0o755);
   version(PEERS_SMINOS_FLOOR);
   knobs({});
+  logged = [];
 });
 afterEach(() => {
   service?.stop();
@@ -57,6 +59,7 @@ function make(named: string | null = command, readMs?: number): PeersListingServ
     env: named === null ? {} : { MAWS_SMINOS_CLI: named },
     configHome: Promise.resolve(join(root, 'claude')),
     locate: { underTest: true },
+    log: (line) => void logged.push(line),
     ...(readMs === undefined ? {} : { timing: { readMs } }),
   });
   return service;
@@ -91,9 +94,10 @@ describe('one read of the listing', () => {
     expect(() => heard()).toThrow(); // nothing ran
   });
 
-  it('answers failed with sminos’s last word for a non-zero exit', async () => {
-    knobs({ code: 2, stderr: 'line one\nsminos: no project here\n' });
-    expect(await make().listing()).toEqual({ ok: false, why: 'failed', detail: 'sminos could not list the sessions (exit 2): sminos: no project here' });
+  it('answers failed with a fixed reason for a non-zero exit, and keeps sminos’s last word in the daemon’s log', async () => {
+    knobs({ code: 2, stderr: 'line one\nsminos: no project at /somewhere/private\n' });
+    expect(await make().listing()).toEqual({ ok: false, why: 'failed', detail: 'sminos could not list the sessions (exit 2).' });
+    expect(logged).toEqual(['peers: `sminos list --org --json` exited 2: sminos: no project at /somewhere/private']);
   });
 
   it('answers unreadable for a listing that is not a JSON array', async () => {

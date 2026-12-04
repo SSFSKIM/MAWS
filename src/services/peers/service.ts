@@ -10,7 +10,8 @@
 //   no shell, the parent session's variables removed and SMINOS_HOME set, its output bound at 32 MiB and the whole call,
 //   finding the command included, at `readMs` (../task-board/cli.ts). The five failures are `not-installed`, `too-old`,
 //   `failed` (a non-zero exit, a command that would not start), `timeout` and `unreadable` (not a JSON array, or past the
-//   output bound). A row is read as it arrives: one with no session (a vacant seat), or a field Peers reads not of its
+//   output bound). Each failure's `detail` is a fixed sentence, since it reaches a window before anything is projected:
+//   what the command said on stderr, or what a run that threw said, goes to the daemon's log alone. A row is read as it arrives: one with no session (a vacant seat), or a field Peers reads not of its
 //   type, is skipped; every field of the rest is kept for an in-process reader (`RawRow`).
 // - When it reads (§5's table, and nothing else): an ask answers from the kept listing while it is younger than
 //   `freshMs` and not dirty, else reads; a dirty signal (an arrival, the stamp, a turn's end) reads whatever the kept
@@ -67,6 +68,8 @@ export interface PeersListingDeps {
   locate?: Pick<LocateDeps, 'underTest' | 'systemRoot'>; // the tests' seam: the locator's own
   timing?: Partial<PeersTiming>;
   clock?: PeersClock;
+  /** The daemon's log: what a failed run said, which no window is told. */
+  log?: (line: string) => void;
   // the tests' seams: one run of the command for `args` (its outcome as the service reads it), and the stamp
   read?: (args: readonly string[]) => Promise<ListingRead>;
   stamp?: (home: string) => Promise<string>;
@@ -85,7 +88,8 @@ const DETAIL = {
   timeout: 'sminos did not answer in time.',
   notArray: 'sminos answered the listing in a form MAWS does not read.',
   tooLarge: 'The listing is too large to read here.',
-  failed: (code: number | null, said: string) => `sminos could not list the sessions${code === null ? '' : ` (exit ${code})`}${said === '' ? '.' : `: ${said}`}`,
+  failed: (code: number | null) => `sminos could not list the sessions${code === null ? '' : ` (exit ${code})`}.`,
+  threw: 'MAWS could not run sminos.',
   stopped: 'The listing is not served now.',
 } as const;
 
@@ -104,7 +108,7 @@ export async function recordsStamp(home: string): Promise<string> {
   return st === null ? '-' : `${st.ino}:${st.mtimeNs}:${st.ctimeNs}`;
 }
 
-/** The last non-empty line of what the command said on stderr, short, as the tool's reason. */
+/** The last non-empty line of what the command said on stderr, short, for the daemon's log. */
 const saidOf = (stderr: string): string => {
   const line = stderr.trim().split('\n').at(-1)?.trim() ?? '';
   return line.length > 200 ? `${line.slice(0, 199)}…` : line;
@@ -130,6 +134,7 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
   const timing: PeersTiming = { ...PEERS_TIMING, ...deps.timing };
   const clock = deps.clock ?? REAL_CLOCK;
   const stampOf = deps.stamp ?? recordsStamp;
+  const log = deps.log ?? (() => {});
   for (const input of [deps.home, deps.shell, deps.configHome]) input.catch(() => {}); // each awaited only when a read runs
   let stopped = false;
 
@@ -152,7 +157,11 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     if (!ran.started) return { ok: false, why: 'failed', detail: DETAIL.notStarted };
     if (ran.timedOut) return { ok: false, why: 'timeout', detail: DETAIL.timeout };
     if (ran.overflowed) return { ok: false, why: 'unreadable', detail: DETAIL.tooLarge };
-    if (ran.code !== 0) return { ok: false, why: 'failed', detail: DETAIL.failed(ran.code, saidOf(ran.stderr)) };
+    if (ran.code !== 0) {
+      const said = saidOf(ran.stderr);
+      log(`peers: \`sminos ${args.join(' ')}\` exited ${ran.code ?? 'by a signal'}${said === '' ? '' : `: ${said}`}`);
+      return { ok: false, why: 'failed', detail: DETAIL.failed(ran.code) };
+    }
     let printed: unknown;
     try {
       printed = JSON.parse(ran.stdout) as unknown;
@@ -169,7 +178,8 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     try {
       return await (deps.read ?? runCommand)(args);
     } catch (error) {
-      return { ok: false, why: 'failed', detail: error instanceof Error ? error.message : String(error) };
+      log(`peers: \`sminos ${args.join(' ')}\` could not be run: ${error instanceof Error ? error.message : String(error)}`);
+      return { ok: false, why: 'failed', detail: DETAIL.threw };
     }
   };
 
@@ -345,7 +355,7 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
       if (historyRunning !== null) return historyRunning;
       const current = read(HISTORY).then((answer) => {
         historyRunning = null;
-        if (answer.ok) history = { read: answer, at: clock.now() }; // a failure is not kept: the next ask tries again
+        history = { read: answer, at: clock.now() }; // a failure too: a failing history read is not run again per ask
         return answer;
       });
       historyRunning = current;

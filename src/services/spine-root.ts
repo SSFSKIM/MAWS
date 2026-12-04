@@ -471,6 +471,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       shell: engineEnv,
       env: deps.env,
       configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      log: (line) => console.warn(line),
     });
     const offChanged = registerPeers(service, bus.register, () => void bus.emit('peers.listingChanged', {}));
     parts.push(['peers', () => {
