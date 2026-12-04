@@ -59,8 +59,9 @@ const textOf=c=>typeof c==='string'?c:Array.isArray(c)?c.map(b=>b.type==='text'?
 const rules=list=>body=>{const last=JSON.stringify(lastUser(body)??'');for(const [needle,t] of list)if(last.includes(needle))return typeof t==='function'?t(body):t;return undefined;};
 
 // ---------------------------------------------------------------- the scratch root, all of it under /tmp
-function scratchRoot(label){
- const root=realpathSync(mkdtempSync(`/tmp/qc7-${label}-`));
+// The root is short: sminos's bridge binds <home>/.claude/sminos/bridge/<session id>.sock, which must fit in 103 bytes.
+function scratchRoot(tag){
+ const root=realpathSync(mkdtempSync(`/tmp/qc7-${tag}-`));
  const r={root,home:join(root,'home'),config:join(root,'config'),work:join(root,'work')};
  r.sminos=join(r.home,'.claude/sminos');
  for(const k of ['home','config','work','sminos']){mkdirSync(r[k],{recursive:true});if(!r[k].startsWith('/private/tmp/')&&!r[k].startsWith('/tmp/'))throw new Error(`${k} is not under /tmp: refused`);}
@@ -88,18 +89,25 @@ const settingsOf=(r,proof)=>({dialogExpiry:'never',...(proof&&{env:{SMINOS_HOME:
 
 // The stand-in's record of a request: the question tools it offers (name, deferral, schema properties), whether any of
 // its text names sminos's tool (a deferred tool is named in a system-role message), and the last user message's results.
+// The engine's system-role reminders name the deferred tools (one a line) and the tools whose definitions it retracted.
+const textsOf=body=>[...(Array.isArray(body.system)?body.system.map(b=>b.text??''):[String(body.system??'')]),...(body.messages??[]).flatMap(m=>typeof m.content==='string'?[m.content]:Array.isArray(m.content)?m.content.flatMap(b=>b.type==='text'?[b.text]:b.type==='tool_result'?[textOf(b.content)]:[]):[])];
+const listedAfter=(texts,head)=>[...new Set(texts.filter(t=>t.includes(head)).flatMap(t=>t.slice(t.indexOf(head)).split('\n').slice(1).map(l=>l.trim()).filter(l=>l&&!l.startsWith('<')&&!l.startsWith('This is ambient'))))];
 const record=body=>{
- const last=lastUser(body);
- const tools=(body.tools??[]).filter(t=>/AskUserQuestion/.test(t?.name??'')).map(t=>({name:t.name,deferred:t.defer_loading??false,properties:Object.keys(t.input_schema?.properties??{})}));
+ const last=lastUser(body);const texts=textsOf(body);
+ const tools=(body.tools??[]).filter(t=>/AskUserQuestion/.test(t?.name??'')).map(t=>({name:t.name,deferred:t.defer_loading??false,properties:Object.keys(t.input_schema?.properties??{}),description:String(t.description??'').slice(0,120)}));
  const results=Array.isArray(last?.content)?last.content.filter(b=>b.type==='tool_result').map(b=>({tool_use_id:b.tool_use_id,is_error:b.is_error??false,text:textOf(b.content).slice(0,800)})):[];
- return {messages:(body.messages??[]).length,tools,toolCount:(body.tools??[]).length,sminosToolNamed:JSON.stringify(body).includes('mcp__sminos__AskUserQuestion'),results,
+ return {messages:(body.messages??[]).length,tools,toolCount:(body.tools??[]).length,
+  deferredAsk:listedAfter(texts,'The following deferred tools are now available').filter(n=>/AskUserQuestion/.test(n)),
+  retracted:listedAfter(texts,'Definitions of the following tools were loaded earlier').filter(n=>n.startsWith('-')),results,
   last:last?{types:Array.isArray(last.content)?last.content.map(b=>b.type):['string'],text:textOf(last.content).slice(-1200)}:null};
 };
 const QUESTION='Which colour should the chart use?';
 const PICK='Blue';
 const ASK={questions:[{question:QUESTION,header:'Colour',options:[{label:'Red',description:'Warm.'},{label:PICK,description:'Cool.'}],multiSelect:false}]};
-const ASK_ID='toolu_c7_ask';
-const SCRIPT=rules([[ASK_ID,textTurn('ANSWER READ')],['QC7-ASK',toolTurn(ASK_ID,'AskUserQuestion',ASK)],['QC7-HELLO',textTurn('HELLO')]]);
+const ASK_ID='toolu_c7_ask',SEARCH_ID='toolu_c7_search';
+// A deferred tool is loaded by ToolSearch before it is called, as a model does (the engine's own reminder says so).
+const SCRIPT=rules([[ASK_ID,textTurn('ANSWER READ')],[SEARCH_ID,toolTurn(ASK_ID,'AskUserQuestion',ASK)],
+ ['QC7-ASK',toolTurn(SEARCH_ID,'ToolSearch',{query:'select:AskUserQuestion',max_results:1})],['QC7-HELLO',textTurn('HELLO')]]);
 
 async function launch(name,r,sid,{proof,resume=false,prestart=false,debug,cell}){
  const stub=await startStubApi({record,respond:SCRIPT,side:()=>textTurn('ok')});
@@ -165,11 +173,14 @@ function noteTranscript(p,r,sid){
  return raw;
 }
 // The debug file's lines of the sheet, the start and initialize, with the root named <root>.
-const DEBUG_RE=/\[sminos\]|session\.start settled|initialize: |MAWS_QUESTION_SHEET|MAWS_PRESTART/;
+const DEBUG_RE=/\[sminos\] \$\.ui\.log \(to debug\): (sheet|ask):|session\.start settled|initialize: the reply/;
 function debugLines(file,r){return existsSync(file)?readFileSync(file,'utf8').split('\n').filter(l=>DEBUG_RE.test(l)).map(l=>l.split(r.root).join('<root>').slice(0,600)):[];}
 // The mod's own lines, `sheet: ...`, each with its time.
 const sheetLines=lines=>lines.map(l=>{const m=l.match(/^(\S+) .*\$\.ui\.log \(to debug\): (sheet: .*)$/);return m?{at:m[1],text:m[2]}:null;}).filter(Boolean);
 const CHOICE=/^sheet: (sheet|today|none)(?: \((maws|terminal)\))?: (.*)$/;
+const bare=l=>l.replace(/^\S+ \[DEBUG\] /,'');
+const settledLines=lines=>lines.filter(l=>/sminos@inline session\.start settled/.test(l)).map(bare);
+const waitLines=lines=>lines.filter(l=>/initialize: the reply waited/.test(l)).map(bare);
 const RETRY=/^sheet: the probe (.*): asked again$/;
 function sweep(p,r){
  const rows=execFileSync('ps',['-axo','pid=,command='],{encoding:'utf8'}).trim().split('\n').map(l=>l.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean);
@@ -195,8 +206,10 @@ function askRound(p,stub){
  const asked=p.frames.filter(x=>x.frame.type==='control_request'&&x.frame.request?.subtype==='can_use_tool').map(x=>({seq:x.seq,request_id:x.frame.request_id,tool_name:x.frame.request.tool_name,tool_use_id:x.frame.request.tool_use_id??null,requires_user_interaction:x.frame.request.requires_user_interaction??null}));
  const results=p.frames.flatMap(x=>x.frame.type==='user'&&Array.isArray(x.frame.message?.content)?x.frame.message.content.filter(b=>b.type==='tool_result').map(b=>({seq:x.seq,tool_use_id:b.tool_use_id,is_error:b.is_error??false,text:textOf(b.content).slice(0,800)})):[]);
  const main=stub.requests.filter(x=>x.main);
+ const loaded=main.find(x=>x.results.some(y=>y.tool_use_id===SEARCH_ID));
  return {call,asked,results,requestResults:main.flatMap(x=>x.results),
-  offered:main[0]?.tools??null,sminosNamed:main.some(x=>x.sminosToolNamed),modelCalls:main.length,end:p.frames.filter(x=>x.frame.type==='result').map(x=>x.frame.result).at(-1)??null};
+  offered:main[0]?.tools??null,deferredAsk:main[0]?.deferredAsk??null,retracted:main[0]?.retracted??null,loaded:loaded?{tools:loaded.tools,search:loaded.results.find(y=>y.tool_use_id===SEARCH_ID)}:null,
+  modelCalls:main.length,end:p.frames.filter(x=>x.frame.type==='result').map(x=>x.frame.result).at(-1)??null};
 }
 
 // ---------------------------------------------------------------- the resumed cells
@@ -212,6 +225,9 @@ async function firstRun(cell,r,sid){
  }catch(e){p.note({event:'scenario_error',error:e.stack});console.error(e.message);}
  const {lines}=await finish(p,stub,r,sid,debug);
  out.choice=sheetLines(lines).filter(l=>CHOICE.test(l.text)).map(l=>l.text);out.files=sheetFiles(r);
+ // the start without a retry, for the resumed launch's time to be read against
+ out.startSettled=settledLines(lines);out.initializeWait=waitLines(lines);
+ const main=stub.requests.filter(x=>x.main);out.offered=main[0]?.tools??null;out.deferredAsk=main[0]?.deferredAsk??null;
  out.answer=out.hello==='HELLO'&&out.record&&out.choice[0]==='sheet: sheet (maws): MAWS_QUESTION_SHEET names this session in form 2'?'the record is made':'fail';
  return verdict(p,cell+'-first',out);
 }
@@ -237,8 +253,8 @@ SH._write_file(rec,'state.json',SH._dumps(st).encode())
 print(json.dumps(moved))`;
 function adoptBy(r,sid,successor){return JSON.parse(execFileSync('python3',['-I','-c',ADOPT_PY,join(SMINOS,'skills/sminos/scripts'),sid,successor],{env:cliEnv(r),encoding:'utf8',timeout:30000}));}
 
-async function resumedCell(cell,{record,proof}){
- const r=scratchRoot(cell),sid=randomUUID();
+async function resumedCell(cell,tag,{record,proof}){
+ const r=scratchRoot(tag),sid=randomUUID();
  const first=await firstRun(cell,r,sid);
  let made;
  if(record==='unread')made={torn:tear(r,sid)};
@@ -259,28 +275,31 @@ async function resumedCell(cell,{record,proof}){
  const after=sheetFiles(r);p.note({event:'qc7_sheet_files',label:'after the launch',files:after});
  const sl=sheetLines(lines);
  const choice=sl.find(l=>CHOICE.test(l.text));const retries=sl.filter(l=>RETRY.test(l.text));
- const ms=(a,b)=>Date.parse(b)-Date.parse(a);
+ // The mod writes the choice's lines together once it is made (sheet.tsx: `chosen.log`), so their times are one; the time
+ // the asks took is read from the start's settling and initialize's wait, beside the first run's.
  Object.assign(out,{initTools:initTools(p),...askRound(p,stub),choice:choice?.text??null,retries:retries.length,
-  retryLines:[...new Set(retries.map(l=>l.text))],retryGapsMs:retries.slice(1).map((l,i)=>ms(retries[i].at,l.at)),
-  firstRetryToChoiceMs:retries.length&&choice?ms(retries[0].at,choice.at):null,
-  startSettled:lines.filter(l=>/sminos@inline session\.start settled/.test(l)).map(l=>l.replace(/^\S+ \[DEBUG\] /,'')),
-  initializeWait:lines.filter(l=>/initialize: the reply waited/.test(l)).map(l=>l.replace(/^\S+ \[DEBUG\] /,'')),
+  retryLines:[...new Set(retries.map(l=>l.text))],linesAt:[...new Set([...retries,...(choice?[choice]:[])].map(l=>l.at))],
+  startSettled:settledLines(lines),initializeWait:waitLines(lines),firstStartSettled:first.startSettled??null,
   recordUnchanged:JSON.stringify(before)===JSON.stringify(after),probeRole:probed.role??null});
- const builtin=out.initTools?.includes('AskUserQuestion')&&!out.initTools.includes('mcp__sminos__AskUserQuestion')&&(out.offered??[]).some(t=>t.name==='AskUserQuestion')&&!(out.offered??[]).some(t=>t.name==='mcp__sminos__AskUserQuestion')&&!out.sminosNamed;
+ // Listed: the init frame names the built-in and not the sheet's tool; the first request names it a deferred tool; the
+ // ToolSearch loads its schema, the engine's own (not the sheet's withdrawn one), into the next request.
+ const loadedAsk=(out.loaded?.tools??[]).find(t=>t.name==='AskUserQuestion');
+ const builtin=out.initTools?.includes('AskUserQuestion')&&!out.initTools.includes('mcp__sminos__AskUserQuestion')&&(out.deferredAsk??[]).includes('AskUserQuestion')
+  &&!!loadedAsk&&loadedAsk.properties.includes('questions')&&!loadedAsk.description.startsWith('Withdrawn');
  const answered=out.call.some(c=>c.name==='AskUserQuestion'&&c.id===ASK_ID)&&out.asked.some(a=>a.tool_name==='AskUserQuestion'&&a.tool_use_id===ASK_ID)
   &&out.results.some(x=>x.tool_use_id===ASK_ID&&!x.is_error&&x.text.includes(`"${QUESTION}"="${PICK}"`))&&out.requestResults.some(x=>x.tool_use_id===ASK_ID&&x.text.includes(`"${QUESTION}"="${PICK}"`));
  out.answer=/^sheet: none: /.test(out.choice??'')&&builtin&&answered&&out.recordUnchanged?'none, and the built-in asked and answered':'fail';
  return verdict(p,cell,out);
 }
-const floorUnread=()=>resumedCell('floor-unread',{record:'unread',proof:true});
-const floorPredecessor=()=>resumedCell('floor-predecessor',{record:'predecessor',proof:false});
-const predecessorProof=()=>resumedCell('predecessor-proof',{record:'predecessor',proof:true});
+const floorUnread=()=>resumedCell('floor-unread','u',{record:'unread',proof:true});
+const floorPredecessor=()=>resumedCell('floor-predecessor','p',{record:'predecessor',proof:false});
+const predecessorProof=()=>resumedCell('predecessor-proof','pp',{record:'predecessor',proof:true});
 
 // ---------------------------------------------------------------- the prestart
 // A New chat's engine MAWS starts ahead of use (a hidden launch: --session-id pinned, the proof, MAWS_PRESTART=1): held
 // with no record until its first frame (Send's first message to the adopted engine), or ended unused.
-async function prestartCell(cell,used){
- const r=scratchRoot(cell),sid=randomUUID();
+async function prestartCell(cell,tag,used){
+ const r=scratchRoot(tag),sid=randomUUID();
  const debug=join(r.root,'engine-debug.log');
  const {p,stub}=await launch(`qsheet-c7-${cell}`,r,sid,{proof:true,prestart:true,debug,cell});
  const out={id8:sid.slice(0,8)};
@@ -299,7 +318,7 @@ async function prestartCell(cell,used){
  const {lines}=await finish(p,stub,r,sid,debug);
  out.exit=await p.closed;
  out.afterExit={files:sheetFiles(r),naming:naming(r,sid)};p.note({event:'qc7_after_exit',...out.afterExit});
- out.initTools=initTools(p);out.lines=sheetLines(lines).map(l=>l.text);
+ out.initTools=initTools(p);out.lines=sheetLines(lines).map(l=>l.text);out.startSettled=settledLines(lines);out.initializeWait=waitLines(lines);
  const choiceOk=out.held?.lines?.includes('sheet: sheet (maws): MAWS_QUESTION_SHEET names this session in form 2');
  const heldOk=out.held?.lines?.includes(`sheet: an engine MAWS started ahead of use (${out.id8}): its sheet starts when it is used`)&&(out.held?.naming??['?']).length===0;
  const usedLine=`sheet: the session is used (${out.id8}): its sheet starts`;
@@ -309,7 +328,7 @@ async function prestartCell(cell,used){
  return verdict(p,cell,out);
 }
 
-const CELLS={'floor-unread':floorUnread,'floor-predecessor':floorPredecessor,'predecessor-proof':predecessorProof,prestart:()=>prestartCell('prestart',true),'prestart-unused':()=>prestartCell('prestart-unused',false)};
+const CELLS={'floor-unread':floorUnread,'floor-predecessor':floorPredecessor,'predecessor-proof':predecessorProof,prestart:()=>prestartCell('prestart','s',true),'prestart-unused':()=>prestartCell('prestart-unused','su',false)};
 export default async()=>{
  const only=(env0.QC7_ONLY||Object.keys(CELLS).join(',')).split(',').filter(Boolean);
  for(const c of only)if(!CELLS[c])throw new Error(`QC7_ONLY: no cell ${c} (${Object.keys(CELLS).join(', ')})`);
