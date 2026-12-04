@@ -1000,13 +1000,13 @@ describe('a sheet pair, to a member who does not hold its session', () => {
     const { f, channel, b } = await start();
     await sminos(f, [terminal(K, false)]);
     maws(f, S, true);
-    let keeper: string | undefined;
-    f.spine.handle('sheet.session', () => ({ placement: { appSessionId: X }, ...(keeper === undefined ? {} : { keeper }) }));
+    const record: { keeper?: string } = {};
+    f.spine.handle('sheet.session', () => ({ placement: { appSessionId: X }, ...record }));
     await channelFeed(b, 'ch', PROJECT, 1);
     await snapshot(b, 'ch'); // the snapshot spends the credit: what follows is queued, not taken
     tell(channel, 'q1', ['B', 'B']);
     await settle();
-    keeper = K; // the sheet moves to the terminal session K; X's record still names S
+    record.keeper = K; // the sheet moves to the terminal session K; X's record still names S
     f.host.emitMachine('sheet.changed', { session: S, summary: { session: S, appSessionId: X, title: null, live: null, seq: 2, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: false, keeper: K } });
     await settle();
     channel.record(laneB('app-1', ++minute, 'after the move'));
