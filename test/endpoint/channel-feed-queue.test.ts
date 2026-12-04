@@ -784,6 +784,7 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
         const { feeds, sub, record, event } = start(m, who);
         await settle();
         sub.take(); // the snapshot
+        await settle(); // taken: the feed is idle, so a row that comes goes by its arrival's rank, not one read at delivery
         await step.run({ m, who, feeds, sub, record, event, move: () => move(m, event) });
         for (let i = 0; i < 3; i++) {
           await settle();
@@ -801,6 +802,7 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
       const { feeds, sub, record, event } = start(m, who);
       await settle();
       sub.take();
+      await settle();
       await step.run({ m, who, feeds, sub, record, event, move: () => {} });
       for (let i = 0; i < 3; i++) {
         await settle();
