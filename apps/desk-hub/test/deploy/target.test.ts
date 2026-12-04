@@ -12,6 +12,9 @@ import { serviceTokenName } from '../../src/protocol/identity.ts';
 
 process.env.DESK_HUB_APP ??= join(import.meta.dirname, '../..');
 
+/** Where a deploy's wrangler target lines go here: nowhere (`workerWrangler`'s own suite reads them). */
+const silent = () => {};
+
 const production = readDeployConfig(join(import.meta.dirname, '../../deploy/config.json'));
 const staging = readDeployConfig(join(import.meta.dirname, '../../deploy/staging.json'));
 
@@ -98,7 +101,7 @@ describe('deploying with the staging configuration', () => {
   it('names desk-hub-staging on every wrangler call, and never desk-hub', async () => {
     const wrangler = fakeWrangler();
     const account = fakeAccount();
-    await deployHub(staging, SECRETS, { assets, quiet: true }, { wrangler: wrangler.run, fetch: account.fetcher });
+    await deployHub(staging, SECRETS, { assets, quiet: true }, { wrangler: wrangler.run, fetch: account.fetcher, print: silent });
     expect(wrangler.calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['deploy --assets', 'secret list', 'secret put', 'secret put']);
     for (const { args, env } of wrangler.calls) {
       expect(args.filter((a) => a === '--name')).toHaveLength(1);
@@ -110,7 +113,7 @@ describe('deploying with the staging configuration', () => {
 
   it("leaves production's Access objects as they were, and makes staging's own", async () => {
     const account = fakeAccount();
-    await deployHub(staging, SECRETS, { assets, quiet: true }, { wrangler: fakeWrangler().run, fetch: account.fetcher });
+    await deployHub(staging, SECRETS, { assets, quiet: true }, { wrangler: fakeWrangler().run, fetch: account.fetcher, print: silent });
     expect(account.unchanged()).toBe(true);
     expect(account.calls.filter((c) => c.includes('/prod-'))).toEqual([]);
     const made = [...account.apps.values(), ...account.policies.values()].filter((r) => !String(r.id).startsWith('prod-')).map((r) => r.name);
@@ -122,7 +125,7 @@ describe("deploying with production's configuration", () => {
   it('runs the calls it always ran, each now naming desk-hub', async () => {
     const wrangler = fakeWrangler(['CF_API_TOKEN', 'VAPID_KEY']);
     const account = fakeAccount();
-    await deployHub(production, SECRETS, { assets, web: 'w', quiet: true }, { wrangler: wrangler.run, fetch: account.fetcher });
+    await deployHub(production, SECRETS, { assets, web: 'w', quiet: true }, { wrangler: wrangler.run, fetch: account.fetcher, print: silent });
     const [deploy, list] = wrangler.calls.map((c) => c.args);
     expect(wrangler.calls).toHaveLength(2);
     expect(deploy.slice(0, 4)).toEqual(['deploy', '--assets', assets, '--define']);
@@ -137,7 +140,7 @@ describe("deploying with production's configuration", () => {
 
   it('puts a missing secret on desk-hub alone, its value on stdin', async () => {
     const wrangler = fakeWrangler(['VAPID_KEY']);
-    await deployHub(production, SECRETS, { assets, quiet: true }, { wrangler: wrangler.run, fetch: fakeAccount().fetcher });
+    await deployHub(production, SECRETS, { assets, quiet: true }, { wrangler: wrangler.run, fetch: fakeAccount().fetcher, print: silent });
     expect(wrangler.calls[2]).toMatchObject({ args: ['secret', 'put', 'CF_API_TOKEN', ...pinned('desk-hub', configOf(wrangler.calls[0].args))], input: 'service-tokens' });
   });
 });
@@ -148,7 +151,7 @@ describe('the target guard', () => {
   it('refuses a config whose Worker is not the one its host names, before Access or wrangler is touched', async () => {
     const wrangler = fakeWrangler();
     const account = fakeAccount();
-    await expect(deployHub(mismatched, SECRETS, { assets, quiet: true }, { wrangler: wrangler.run, fetch: account.fetcher })).rejects.toThrow(
+    await expect(deployHub(mismatched, SECRETS, { assets, quiet: true }, { wrangler: wrangler.run, fetch: account.fetcher, print: silent })).rejects.toThrow(
       /desk-hub-staging\.opencognita-platform\.workers\.dev is not the Worker desk-hub's/,
     );
     expect(wrangler.calls).toEqual([]);

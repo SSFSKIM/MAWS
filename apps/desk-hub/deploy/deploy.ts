@@ -223,8 +223,9 @@ export async function main(argv: string[]): Promise<number> {
   return 0;
 }
 
-/** What `deployHub` reaches the account through: wrangler and Cloudflare's API (suites pass fakes). */
-export type DeployIo = { wrangler: WranglerRun; fetch: typeof fetch };
+/** What `deployHub` reaches the account through: wrangler and Cloudflare's API (suites pass fakes), and where each
+ * wrangler call's target line goes (the console unless given). */
+export type DeployIo = { wrangler: WranglerRun; fetch: typeof fetch; print?: (line: string) => void };
 
 /** The target check and the store's, then Access, then the Worker, then its missing secrets. */
 export async function deployHub(
@@ -238,7 +239,7 @@ export async function deployHub(
   checkTarget(config, 'deploy');
   const file = writeRunConfig(config, storeDeploy(config, secrets.DESK_STORE_SITES));
   try {
-    await deploySteps(config, secrets, options, io, workerWrangler(config, io.wrangler, console.log, file));
+    await deploySteps(config, secrets, options, io, workerWrangler(config, io.wrangler, io.print, file));
   } finally {
     rmSync(file, { force: true });
   }

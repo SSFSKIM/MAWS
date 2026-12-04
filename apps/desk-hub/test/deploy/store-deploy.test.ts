@@ -14,6 +14,9 @@ import type { DeployConfig } from '../../deploy/config.ts';
 import { deployHub, type WranglerRun } from '../../deploy/deploy.ts';
 
 process.env.DESK_HUB_APP ??= join(import.meta.dirname, '../..');
+
+/** Where a deploy's wrangler target lines go here: nowhere (`workerWrangler`'s own suite reads them). */
+const silent = () => {};
 const app = process.env.DESK_HUB_APP;
 
 /** wrangler.jsonc as the tool reads it. */
@@ -76,7 +79,7 @@ function fakeWrangler(during: (call: Call) => Promise<void> = async () => {}) {
 
 /** Deploys `config` with fakes; the wrangler calls it made. */
 async function deployed(config: DeployConfig, sites?: string, wrangler = fakeWrangler()): Promise<Call[]> {
-  await deployHub(config, { ...SECRETS, ...(sites === undefined ? {} : { DESK_STORE_SITES: sites }) }, { assets, quiet: true }, { wrangler: wrangler.run, fetch: fakeAccount().fetcher });
+  await deployHub(config, { ...SECRETS, ...(sites === undefined ? {} : { DESK_STORE_SITES: sites }) }, { assets, quiet: true }, { wrangler: wrangler.run, fetch: fakeAccount().fetcher, print: silent });
   return wrangler.calls;
 }
 
@@ -122,7 +125,7 @@ describe('the configuration a deploy writes', () => {
       if (args[0] === 'deploy') throw new Error('wrangler deploy exited 1');
       return '[]';
     };
-    await expect(deployHub(deployment('hub-fails', 'on'), { ...SECRETS, DESK_STORE_SITES: 'site.test' }, { assets, quiet: true }, { wrangler: failing, fetch: fakeAccount().fetcher })).rejects.toThrow(/exited 1/);
+    await expect(deployHub(deployment('hub-fails', 'on'), { ...SECRETS, DESK_STORE_SITES: 'site.test' }, { assets, quiet: true }, { wrangler: failing, fetch: fakeAccount().fetcher, print: silent })).rejects.toThrow(/exited 1/);
     expect(leftOf('hub-fails')).toEqual([]);
   });
 });
@@ -143,7 +146,7 @@ describe('a deploy with the store on', () => {
       const wrangler = fakeWrangler();
       const account = fakeAccount();
       const secrets = { ...SECRETS, ...(sites === undefined ? {} : { DESK_STORE_SITES: sites }) };
-      await expect(deployHub(deployment('hub-refused', 'on'), secrets, { assets, quiet: true }, { wrangler: wrangler.run, fetch: account.fetcher }), String(sites)).rejects.toThrow(refused);
+      await expect(deployHub(deployment('hub-refused', 'on'), secrets, { assets, quiet: true }, { wrangler: wrangler.run, fetch: account.fetcher, print: silent }), String(sites)).rejects.toThrow(refused);
       expect(wrangler.calls, String(sites)).toEqual([]);
       expect(account.calls, String(sites)).toEqual([]);
     }
@@ -152,7 +155,7 @@ describe('a deploy with the store on', () => {
 
   it('is refused for a store that is neither on nor off', async () => {
     const account = fakeAccount();
-    await expect(deployHub(deployment('hub-other', 'yes'), { ...SECRETS, DESK_STORE_SITES: 'site.test' }, { assets, quiet: true }, { wrangler: fakeWrangler().run, fetch: account.fetcher })).rejects.toThrow(/store is "yes", not "on" or "off"/);
+    await expect(deployHub(deployment('hub-other', 'yes'), { ...SECRETS, DESK_STORE_SITES: 'site.test' }, { assets, quiet: true }, { wrangler: fakeWrangler().run, fetch: account.fetcher, print: silent })).rejects.toThrow(/store is "yes", not "on" or "off"/);
     expect(account.calls).toEqual([]);
   });
 });
