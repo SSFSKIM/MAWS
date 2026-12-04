@@ -81,6 +81,13 @@ describe('channel cursors', () => {
     expect(cursors.open(cursors.seal(sheet), 'proj-1')).toEqual({ id: '8', lane: 'A', session: 'eng\nw', sheet: S });
   });
 
+  // The second high review's finding 6: a cursor sealed now for an entry whose session holds a newline opens again
+  it('seals an entry whose session holds a newline in a form that opens again, and still reads no token of three fields that holds one', () => {
+    const cursors = new ChannelCursors(dir);
+    const odd = entry('9', { lane: 'B', appSessionId: 'app\none' as never, src: 'proj-1/lane-b/app/9' });
+    expect(cursors.open(cursors.seal(odd), 'proj-1')).toEqual({ id: '9', lane: 'B', session: 'app\none' });
+  });
+
   it('opens nothing it did not seal: an id, a tampered cursor, a truncated one, garbage', () => {
     const cursors = new ChannelCursors(dir);
     const cursor = cursors.seal(entry('41'));

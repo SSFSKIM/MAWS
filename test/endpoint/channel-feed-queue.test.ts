@@ -4,7 +4,7 @@
 // that only narrow across a snapshot's reads, a snapshot read again rather than cut again, `more` exact, hidden entries
 // never counted against the feed's bound, `seq` without gaps, and what a feed holds bounded.
 import { describe, expect, it } from 'vitest';
-import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
+import { HISTORY_LIMIT_MAX, sheetSrc, type HostEntry } from '@shared/ipc/schema/channel';
 import type { SessionRanks } from '../../src/endpoint/authorize';
 import { ChannelFeeds, CHANGES_HELD, SNAPSHOT_READS } from '../../src/endpoint/channel-feed';
 import type { EndpointServices } from '../../src/endpoint/services';
@@ -603,5 +603,210 @@ describe('the feed’s bound on what waits', () => {
     await settle();
     for (let i = 0; i <= CHANGES_HELD; i++) record(laneA('la-2', `shown ${i}`));
     expect(sub.endedWith).toBe('behind');
+  });
+});
+
+// The question sheet's C7, the second high review (the class of findings 1 to 4): a sheet row's verdict stands only while
+// nothing that could move what it was ranked on (a record changed or removed, a sheet record announced) came between its
+// pair's lookup and the verdict, and every placement heard from its mark on holds it, whatever its stage. Each case moves
+// the pair, by an event of one kind landing at one step between the row's mark and its going, to where the member may not
+// view it, or past such a place and back: the row never goes.
+describe('a sheet row on the feed, as what it is ranked on moves', () => {
+  const S = '55555555-5555-4555-8555-555555555555';
+  const K = '66666666-6666-4666-8666-666666666666';
+  const R = '77777777-7777-4777-8777-777777777777';
+  const [X, Y, Z] = ['app-x', 'app-y', 'app-z'];
+  const SUMMARY = { title: null, live: null, seq: 1, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: false };
+  const TEXT = 'the pair’s question';
+
+  /** The spine for the pair: each read of a record or of S's binding answers as the spine stood when it was asked, held while `hold` holds its name. */
+  function pairSpine() {
+    const m = machine();
+    const records: Record<string, string> = { [X]: S, [Y]: S, [Z]: 'eng-z', 'app-1': 'eng-1' };
+    const bound: { keeper: string; app: string | null } = { keeper: S, app: X };
+    const holding = new Set<string>();
+    const held: Array<() => void> = [];
+    const asked: string[] = [];
+    const dispatch: EndpointServices['dispatch'] = async (owner, name, input) => {
+      if (name !== 'sheet.session' && name !== 'session.get') return m.dispatch(owner, name, input);
+      asked.push(name);
+      const app = (input as { appSessionId?: string }).appSessionId ?? '';
+      const value = name === 'sheet.session' ? { placement: bound.app === null ? null : { appSessionId: bound.app }, ...(bound.keeper === S ? {} : { keeper: bound.keeper }) } : app in records ? { appSessionId: app, engineSessionId: records[app] } : null;
+      if (holding.has(name)) await new Promise<void>((go) => held.push(go));
+      return { ok: true, value } as never;
+    };
+    const release = () => {
+      holding.clear();
+      for (const go of held.splice(0)) go();
+    };
+    return { ...m, dispatch, records, bound, asked: (name: string) => asked.filter((n) => n === name).length, hold: (name: string) => void holding.add(name), release };
+  }
+  type PairSpine = ReturnType<typeof pairSpine>;
+
+  // lane A by its session; lane B by its app session and the engine session its record places it on
+  const key = (placement: { target: { lane: string; session: string; appSessionId?: string } } | null) =>
+    placement === null ? '' : placement.target.lane === 'A' ? `A:${placement.target.session}` : `B:${placement.target.appSessionId}@${placement.target.session}`;
+  /** The member: S's lane A record, X and Z on their engines viewed; K's lane A record, Y on S and a private engine's placements recorded and not viewed. */
+  function pairMember() {
+    const recorded = new Set([`A:${S}`, `A:${K}`, `B:${X}@${S}`, `B:${Y}@${S}`, `B:${X}@eng-private`, `B:${Z}@eng-z`, `B:${Z}@eng-private`, 'B:app-1@eng-1']);
+    const views = new Set([`A:${S}`, `B:${X}@${S}`, `B:${Z}@eng-z`, 'B:app-1@eng-1']);
+    const issued: Array<{ current: boolean }> = [];
+    const ranks = (): SessionRanks => {
+      const own = { current: true };
+      issued.push(own);
+      return {
+        placed: (placement) => own.current && recorded.has(key(placement)),
+        holds: (placement) => own.current && recorded.has(key(placement)) && views.has(key(placement)),
+        ownsMachine: () => false,
+        holdsRight: () => false,
+        current: () => own.current,
+      };
+    };
+    return { ranks, stale: () => issued.forEach((own) => void (own.current = false)) };
+  }
+
+  type Event = (name: string, payload: unknown) => void;
+  const moves: Array<{ name: string; move: (m: PairSpine, event: Event) => void }> = [
+    {
+      name: 'its record announced kept by K (`sheet.changed`)',
+      move: (m, event) => {
+        m.bound.keeper = K;
+        event('sheet.changed', { session: S, summary: { session: S, appSessionId: m.bound.app, ...SUMMARY, keeper: K } });
+      },
+    },
+    {
+      name: 'its keeper moved to K as another record is announced torn, no keeper named (`sheet.changed`)',
+      move: (m, event) => {
+        m.bound.keeper = K;
+        event('sheet.changed', { session: R, summary: { session: R, appSessionId: null, ...SUMMARY, unreadable: true } });
+      },
+    },
+    {
+      name: 'its app session anew, announced with the same keeper (`sheet.changed`)',
+      move: (m, event) => {
+        m.bound.app = Y;
+        event('sheet.changed', { session: S, summary: { session: S, appSessionId: Y, ...SUMMARY } });
+      },
+    },
+    {
+      name: 'its app session anew, a record naming S under it (`session.changed`)',
+      move: (m, event) => {
+        m.bound.app = Y;
+        event('session.changed', { record: { appId: Y, engineSessionId: S }, revision: 2 });
+      },
+    },
+    {
+      name: 'its app session’s placement private and back (`session.changed`)',
+      move: (m, event) => {
+        m.records[X] = 'eng-private';
+        event('session.changed', { record: { appId: X, engineSessionId: 'eng-private' }, revision: 2 });
+        m.records[X] = S;
+        event('session.changed', { record: { appId: X, engineSessionId: S }, revision: 3 });
+      },
+    },
+    {
+      name: 'its app session anew, private and back before it is read (`session.changed`, no record naming S)',
+      move: (m, event) => {
+        m.bound.app = Z;
+        m.records[Z] = 'eng-private';
+        event('session.changed', { record: { appId: Z, engineSessionId: 'eng-private' }, revision: 2 });
+        m.records[Z] = 'eng-z';
+        event('session.changed', { record: { appId: Z, engineSessionId: 'eng-z' }, revision: 3 });
+      },
+    },
+  ];
+
+  type Case = { m: PairSpine; who: ReturnType<typeof pairMember>; feeds: ChannelFeeds; sub: Sub; record: (entry: HostEntry) => void; event: Event; move: () => void };
+  const row = (): HostEntry => ({ ...laneA(S, TEXT), src: sheetSrc(PROJECT, S, 'q1', 'question') });
+  const steps: Array<{ name: string; run: (t: Case) => Promise<void> }> = [
+    {
+      name: 'before its lookup begins, the member’s ranks read again',
+      run: async (t) => {
+        t.who.stale();
+        t.feeds.accessChanged();
+        t.record(row());
+        t.move();
+      },
+    },
+    {
+      name: 'while its pair’s lookup is out',
+      run: async (t) => {
+        t.m.hold('sheet.session');
+        t.record(row());
+        await settle();
+        expect(t.m.asked('sheet.session')).toBeGreaterThan(0);
+        t.move();
+        t.m.release();
+      },
+    },
+    {
+      name: 'while its app session’s record is read',
+      run: async (t) => {
+        t.m.hold('session.get');
+        t.record(row());
+        await settle();
+        expect(t.m.asked('session.get')).toBeGreaterThan(0);
+        t.move();
+        t.m.release();
+      },
+    },
+    {
+      name: 'queued, before the device takes it',
+      run: async (t) => {
+        t.record(row());
+        await settle();
+        expect(t.sub.queue.map((out) => out.t)).toEqual(['ev']);
+        t.move();
+      },
+    },
+    {
+      name: 'waiting behind another output, while its lookup at delivery is out',
+      run: async (t) => {
+        t.record(laneB('app-1', 'ahead'));
+        await settle();
+        t.record(row());
+        await settle();
+        t.m.hold('sheet.session');
+        t.sub.take(); // 'ahead' taken: the row's turn, read again
+        await settle();
+        t.move();
+        t.event('session.changed', { record: { appId: 'app-1', engineSessionId: 'eng-1' }, revision: 9 }); // a feed reading app-1 settles, and prunes
+        t.m.release();
+      },
+    },
+  ];
+
+  for (const step of steps) {
+    for (const { name, move } of moves) {
+      it(`never goes: ${name}, ${step.name}`, async () => {
+        const m = pairSpine();
+        const who = pairMember();
+        const { feeds, sub, record, event } = start(m, who);
+        await settle();
+        sub.take(); // the snapshot
+        await step.run({ m, who, feeds, sub, record, event, move: () => move(m, event) });
+        for (let i = 0; i < 3; i++) {
+          await settle();
+          sub.take();
+        }
+        expect(sub.evs().map((out) => out.text)).not.toContain(TEXT);
+      });
+    }
+  }
+
+  it('goes when nothing moves it, whatever its step', async () => {
+    for (const step of steps) {
+      const m = pairSpine();
+      const who = pairMember();
+      const { feeds, sub, record, event } = start(m, who);
+      await settle();
+      sub.take();
+      await step.run({ m, who, feeds, sub, record, event, move: () => {} });
+      for (let i = 0; i < 3; i++) {
+        await settle();
+        sub.take();
+      }
+      expect(sub.evs().map((out) => out.text), step.name).toContain(TEXT);
+    }
   });
 });
