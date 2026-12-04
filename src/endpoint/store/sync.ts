@@ -499,18 +499,19 @@ export class KindSync {
       }
       // the files go in the kind's order, the order the records were sent in, whatever order the answer gave
       const byId = new Map(answer.records.map((r) => [r.id, r]));
+      let settled = false;
       for (const record of batch) {
         const r = byId.get(record.envelope.id)!;
         // what the hub said settles what was owed of the record: a file it lacks is owed, one it holds or a record it did not take is not
-        this.#settle(record, new Set<Hex64>(r.taken ? r.lacks : []));
+        if (this.#settle(record, new Set<Hex64>(r.taken ? r.lacks : []))) settled = true;
         if (r.taken) taken.push({ record, digest: r.digest, lacks: new Set(r.lacks) });
         else if (r.why === 'too-large') {
-          this.#ctx.saved();
+          if (settled) this.#ctx.saved();
           this.#refusedBody(epoch, stamp, 'records too-large');
           return 'ended';
         } else again = true;
       }
-      this.#ctx.saved();
+      if (settled) this.#ctx.saved();
     }
     if (again) return 'again';
     for (const { record, digest, lacks } of taken) {
@@ -594,18 +595,25 @@ export class KindSync {
     return added;
   }
 
-  /** The hub answered `record`: of its files, those in `lacks` are owed (and lacked), the rest no longer for this record. */
-  #settle(record: StoreRecord, lacks: ReadonlySet<Hex64>): void {
+  /**
+   * The hub answered `record`: of its files, those in `lacks` are owed (and lacked), the rest no longer for this record.
+   * True where what is kept changed.
+   */
+  #settle(record: StoreRecord, lacks: ReadonlySet<Hex64>): boolean {
+    let changed = false;
     for (const file of record.envelope.bytes) {
       const hole = this.#holes.get(file.sha256);
       if (hole === undefined) continue;
       if (lacks.has(file.sha256)) {
+        if (!hole.lacked) changed = true;
         hole.lacked = true;
         continue;
       }
-      hole.records.delete(record.envelope.id);
+      if (!hole.records.delete(record.envelope.id)) continue;
+      changed = true;
       if (hole.records.size === 0) this.#holes.delete(file.sha256);
     }
+    return changed;
   }
 
   /** The holes of the present link tried again from the backoff, each by its file alone, in the kind's queue. */

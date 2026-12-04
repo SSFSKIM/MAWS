@@ -298,6 +298,7 @@ export class PressRoad {
     const release = this.#deps.hold('the hosted store presses');
     const seen = new Set<string>();
     this.#seen = seen;
+    const generation = this.#deps.book.generation;
     try {
       let after: { recorded: string; key: string } | null = null;
       let waited = false;
@@ -316,6 +317,15 @@ export class PressRoad {
           this.#deps.log(`endpoint: the store's presses were not answered (${result.ok ? 'an answer out of shape or out of its call' : 'refused' in result ? result.refused : result.failed}); tried again`);
           return this.#armPresses();
         }
+        // the hub marked the whole page handed: every key on it under another press than the one answered is held back now,
+        // before any press of it is awaited, so no send meanwhile (the answers' retry among them) carries the answered one
+        for (const handed of answer.presses) {
+          const held = this.#deps.book.get(handed.press.key);
+          if (held !== undefined && !samePress(held, isPress(handed.press) ? pressFingerprint(handed.press) : null)) {
+            this.#deps.book.holdBack(handed.press.key);
+            seen.add(handed.press.key);
+          }
+        }
         for (const handed of answer.presses) {
           const outcome = await this.#press(handed, sweep);
           if (outcome === 'ended') return;
@@ -326,7 +336,9 @@ export class PressRoad {
         const last: HandedPress = answer.presses.at(-1)!;
         after = { recorded: last.recorded, key: last.press.key };
       }
-      // the whole sweep was read: a key it did not see handed under another press is released, and what it owed goes
+      // the whole sweep was read: a key it did not see handed under another press is released, and what it owed goes; only
+      // while the link and the enrollment are still the sweep's, since its view says nothing of another's
+      if (!this.#on(sweep) || this.#deps.book.generation !== generation) return;
       if (this.#deps.book.release((key) => seen.has(key))) await this.#sendAnswers();
       await this.verdicts();
       if (!this.#on(sweep)) return;
