@@ -47,8 +47,21 @@ export function sheetOfSrc(src: string): { project: string; engineSessionId: str
   }
 }
 
-// What a source hands the journal: everything but the journal's own id.
-export const NewHostEntrySchema = HostEntrySchema.omit({ id: true });
+// The question sheet's C7 (one wording): what became of a sheet question, as structure, on the entry of its outcome
+// (`sheetSrc`'s `answered`) a lane hands the journal: an answer, whole while the record holds it pending (its picks and
+// its text) or by the closed question's receipt (the record's own cut); a dismissal; a withdrawal; a removal with its
+// sheet (lane A's alone: sminos's `closed`). The journal's boundary words it, the same for either lane, and keeps only
+// the words (`sheetOutcomeWords`, src/services/channel/register.ts).
+export const SheetOutcomeFactsSchema = z.union([
+  z.strictObject({ how: z.literal('answered'), picks: z.array(z.string()), text: z.string() }),
+  z.strictObject({ how: z.literal('answered'), receipt: z.string() }),
+  z.strictObject({ how: z.enum(['dismissed', 'withdrawn', 'removed']) }),
+]);
+export type SheetOutcomeFacts = z.infer<typeof SheetOutcomeFactsSchema>;
+
+// What a source hands the journal: everything but the journal's own id, and a sheet outcome's structure where the lane
+// has it (never stored).
+export const NewHostEntrySchema = HostEntrySchema.omit({ id: true }).extend({ outcome: SheetOutcomeFactsSchema.optional() });
 export type NewHostEntry = z.infer<typeof NewHostEntrySchema>;
 
 export const commands = {

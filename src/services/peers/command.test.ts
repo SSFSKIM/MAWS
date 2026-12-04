@@ -88,7 +88,7 @@ describe('one read of the listing', () => {
   });
 
   it('answers too-old for a sminos below S1’s version, and for one whose version does not read, and runs nothing', async () => {
-    version('1.81.0'); // the release before S1's, which prints local spawners unredacted
+    version('1.82.0'); // the release before S1's (another change took 1.82.0), which prints local spawners unredacted
     expect(await make().listing()).toMatchObject({ ok: false, why: 'too-old', detail: `Peers needs sminos ${PEERS_SMINOS_FLOOR} or newer.` });
     rmSync(join(plugin, '.claude-plugin', 'plugin.json'));
     expect(await make().fresh()).toMatchObject({ ok: false, why: 'too-old' });

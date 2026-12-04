@@ -81,6 +81,8 @@ export const ACTIONS = {
   'surface.source-control': { title: 'Source control', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },
   // the word cut (T152, T153): the surfaces' names, as their tabs read them
   'surface.subagents': { title: 'Agents', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },
+  // Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6): reached as Agents is
+  'surface.peers': { title: 'Peers', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },
   'surface.background': { title: 'Background', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },
   'surface.session-info': { title: 'Session info', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },
   'surface.ask-sheet': { title: 'Questions', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },

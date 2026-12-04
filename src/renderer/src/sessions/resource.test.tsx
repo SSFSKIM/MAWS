@@ -26,6 +26,7 @@ import type { PanelTool, PanelToolContext } from '../panel/tool';
 import { Summary } from '../panel/summary/Summary';
 import { registerSidePane } from '../side/register';
 import { registerAgentTools } from '../tools/agents';
+import { registerPeersTool } from '../tools/peers';
 import { browserTool } from '../tools/browser/BrowserTool';
 import { registerCodeTools } from '../tools/code';
 import { artifactsTool } from '../tools/artifacts/ArtifactsTool'; // P3-L M6b: the Deliverables tool's place
@@ -93,6 +94,7 @@ function registerAppTools(): void {
   for (const tool of [terminalTool, sessionInfoTool, askSheetTool, artifactsTool, browserTool]) registerPanelTool(tool as PanelTool<unknown, unknown>);
   registerCodeTools();
   registerAgentTools();
+  registerPeersTool();
   registerScmTool();
   registerSidePane();
 }
@@ -166,7 +168,7 @@ describe('mounted surfaces on exited sessions start nothing (G5)', () => {
     mount(ID);
     await settle();
     expect(starts()).toEqual([]);
-    expect(panelHost.tools().map((t) => t.id).sort()).toEqual(['artifacts', 'ask-sheet', 'background', 'browser', 'files', 'log', 'review', 'session-info', 'side', 'source-control', 'subagents', 'tasks', 'terminal']);
+    expect(panelHost.tools().map((t) => t.id).sort()).toEqual(['artifacts', 'ask-sheet', 'background', 'browser', 'files', 'log', 'peers', 'review', 'session-info', 'side', 'source-control', 'subagents', 'tasks', 'terminal']);
     expect([...unmounted].sort(), 'tools that cannot mount in this DOM').toEqual([]);
     expect(screen.getAllByRole('button', { name: 'Load now' }).length).toBeGreaterThan(0);
     fireEvent.click(screen.getAllByRole('button', { name: 'Load now' })[0]);
