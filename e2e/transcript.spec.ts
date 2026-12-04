@@ -4301,6 +4301,11 @@ async function freshPage(page: Page, fixture: string): Promise<void> {
   await settle(page);
 }
 
+// The jump of a scene's warm-up try, the first jump since the app launched, reported and not asserted: its longest task
+// and the gaps on its side. Proof 14's runs 11 and 12 at 668b360c1 showed that jump alone paying a cost the jumps after it,
+// and the reference's, never pay (acceptance 26)
+const coldFirstJump = (read: TaskRead) => ({ longestMs: read.phases!.jump, gaps: read.phases!.gaps.filter(({ side }) => side === 'jump'), read });
+
 // A measured try taken again while its count and its jump fell in one gap (`phases.mixed`), which the split cannot give
 // to either side; three tries at most, and the scene fails, saying so, if all three were mixed
 async function splitTries<T>(take: () => Promise<T>, read: (taken: T) => TaskRead): Promise<{ taken: T; tries: number }> {
@@ -4363,14 +4368,17 @@ test('find, measured: the first open of the bar on 500 turns, its first pass wit
   await harnessReady(page);
   const total = releasedTextCount(SYNTH_500, FRAME_PHRASE);
   expect(total, 'the synthetic session holds the phrase in every fifteenth answer').toBe(33);
-  const { taken: pass, tries } = await splitTries(async () => {
+  const take = async () => {
     await freshPage(page, 'synthetic/500');
     return firstPass(page, FRAME_PHRASE, total);
-  }, (read) => read);
+  };
+  const warm = await take(); // the warm-up: the first jump since launch
+  const { taken: pass, tries } = await splitTries(take, (read) => read);
   expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
   const jump = await jumpReference(page, 'synthetic/500', FRAME_PHRASE, pass.jumpTarget!, async () => {});
-  reportMeasured('find, first open (500 turns)', { firstPass: pass, tries, budgetMs: LONG_TASK_BUDGET_MS, jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, total });
+  reportMeasured('find, first open (500 turns)', { firstPass: pass, tries, budgetMs: LONG_TASK_BUDGET_MS, jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, 'cold first jump since launch': coldFirstJump(warm), total });
   if (MEASURED) {
+    expect(warm.phases!.find, `${FIND_SIDE}, on the warm-up try`).toBeLessThanOrEqual(LONG_TASK_BUDGET_MS);
     expect(pass.phases!.find, FIND_SIDE).toBeLessThanOrEqual(LONG_TASK_BUDGET_MS);
     expectJump(pass, jump.ms);
   }
@@ -4387,7 +4395,7 @@ test('find, measured: a keystroke’s scan on 500 turns, over the words the firs
   // query, through the field's quiet and the scan, to its count, then on to the jump to the new query's first match,
   // which a new query makes. Its frame is find's scan, up to the count (`phases.toCount`); the jump is held to its
   // reference, as every scene's is.
-  const { taken, tries } = await splitTries(async () => {
+  const take = async () => {
     await freshPage(page, 'synthetic/500');
     const pass = await firstPass(page, FRAME_PHRASE, releasedTextCount(SYNTH_500, FRAME_PHRASE));
     await settle(page, 500); // the jump to the first match, done
@@ -4400,12 +4408,15 @@ test('find, measured: a keystroke’s scan on 500 turns, over the words the firs
     const scan = await stopTaskWatch(page, 'landed', 'count');
     await expect(findFieldIn(page)).toBeFocused();
     return { pass, scan, startRow: startRow! };
-  }, ({ scan }) => scan);
+  };
+  const warm = await take(); // the warm-up: its first pass's jump is the first since launch
+  const { taken, tries } = await splitTries(take, ({ scan }) => scan);
   const { pass, scan, startRow } = taken;
   expect(scan.jumpTarget, 'the watch read where the jump went').toBeDefined();
   const jump = await jumpReference(page, 'synthetic/500', BATCH_PHRASE, scan.jumpTarget!, () => page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.scrollToRow(id, 'center'), startRow));
-  reportMeasured('find, keystroke scan (500 turns)', { scan, tries, firstPass: pass, budgetMs: FRAME_BUDGET_MS, jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, total });
+  reportMeasured('find, keystroke scan (500 turns)', { scan, tries, firstPass: pass, budgetMs: FRAME_BUDGET_MS, jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, warmScan: warm.scan, 'cold first jump since launch': coldFirstJump(warm.pass), total });
   if (MEASURED) {
+    expect(warm.scan.phases!.toCount, 'the longest task from before the keystroke to its count, on the warm-up try').toBeLessThanOrEqual(FRAME_BUDGET_MS);
     expect(scan.phases!.toCount, 'the longest task from before the keystroke to its count').toBeLessThanOrEqual(FRAME_BUDGET_MS);
     expectJump(scan, jump.ms);
   }
@@ -4430,14 +4441,17 @@ test('find, measured: one very large turn (2,000 calls) costs find no more than 
   }
   const deriveMs = median(derivations.map(({ read }) => read.longestMs));
   const total = BIG_TURN_CALLS / 10; // "Sweep gauge <k>", every tenth call's line
-  const { taken: pass, tries } = await splitTries(async () => {
+  const take = async () => {
     await freshPage(page, fixture);
     return firstPass(page, 'Sweep gauge', total);
-  }, (read) => read);
+  };
+  const warm = await take(); // the warm-up: the first jump since launch
+  const { taken: pass, tries } = await splitTries(take, (read) => read);
   expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
   const jump = await jumpReference(page, fixture, 'Sweep gauge', pass.jumpTarget!, async () => {});
-  reportMeasured('find, one very large turn', { firstPass: pass, tries, deriveMs, derivations, budgetMs: round(deriveMs + FRAME_BUDGET_MS), jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, total });
+  reportMeasured('find, one very large turn', { firstPass: pass, tries, deriveMs, derivations, budgetMs: round(deriveMs + FRAME_BUDGET_MS), jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, 'cold first jump since launch': coldFirstJump(warm), total });
   if (MEASURED) {
+    expect(warm.phases!.find, `${FIND_SIDE}, on the warm-up try, against the big turn’s own derivation and a frame`).toBeLessThanOrEqual(deriveMs + FRAME_BUDGET_MS);
     expect(pass.phases!.find, `${FIND_SIDE}, against the big turn’s own derivation and a frame`).toBeLessThanOrEqual(deriveMs + FRAME_BUDGET_MS);
     expectJump(pass, jump.ms);
   }
@@ -4467,7 +4481,7 @@ test('find, measured: one very large answer (200,000 characters) costs find no m
   };
   // One try: its first mount, as the list makes it when its turn is brought into view, from before the scroll to the
   // row drawn whole; then the first pass
-  const { taken: { mount, pass }, tries } = await splitTries(async () => {
+  const take = async () => {
     await freshPage(page, fixture);
     await expect(page.locator(row)).toHaveCount(0);
     await startTaskWatch(page, { row: { selector: row, tables } });
@@ -4475,14 +4489,17 @@ test('find, measured: one very large answer (200,000 characters) costs find no m
     const drawn = await stopTaskWatch(page, 'drawn');
     await settle(page, 500);
     return { mount: drawn, pass: await firstPass(page, 'North gauge', total) };
-  }, ({ pass: read }) => read);
+  };
+  const warm = await take(); // the warm-up: the first jump since launch
+  const { taken: { mount, pass }, tries } = await splitTries(take, ({ pass: read }) => read);
   expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
   const jump = await jumpReference(page, fixture, 'North gauge', pass.jumpTarget!, async () => {
     await toTheAnswer();
     await settle(page, 500);
   });
-  reportMeasured('find, one very large answer', { firstPass: pass, tries, mount, budgetMs: round(mount.longestMs + FRAME_BUDGET_MS), jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, total });
+  reportMeasured('find, one very large answer', { firstPass: pass, tries, mount, budgetMs: round(mount.longestMs + FRAME_BUDGET_MS), jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, warmMount: warm.mount, 'cold first jump since launch': coldFirstJump(warm.pass), total });
   if (MEASURED) {
+    expect(warm.pass.phases!.find, `${FIND_SIDE}, on the warm-up try, against that try’s first mount of the big answer and a frame`).toBeLessThanOrEqual(warm.mount.longestMs + FRAME_BUDGET_MS);
     expect(pass.phases!.find, `${FIND_SIDE}, against the big answer’s first mount and a frame`).toBeLessThanOrEqual(mount.longestMs + FRAME_BUDGET_MS);
     expectJump(pass, jump.ms);
   }
