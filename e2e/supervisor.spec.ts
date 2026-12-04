@@ -70,7 +70,7 @@ import { addressed } from './support/address';
 import { unfoldInfoGroup } from './support/session-info';
 import { openSurface, settingsDialog, sideColumn, surface } from './support/shell';
 import { createConnection } from 'node:net'; // P3-A M5
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { SessionEvent } from '@shared/graph/events';
@@ -90,6 +90,7 @@ import { REPO_ROOT, type MawsLaunch } from './support/launch';
 import { isAlive, ps } from './support/processes';
 import { sidebarRow } from './support/sidebar';
 import { newChatTab } from './support/prestart'; // perf-under-load M14
+import { standInSminos } from './support/held-sminos'; // MAWS #974
 import { FakeObserver } from '../src/engine-host/holder/fake-observer'; // O16 M5
 // the case's scratch profile, its supervisors and the kept session's fixtures (moved there for e2e/cross-build.spec.ts)
 import { adoptedOf, attentionOf, eventsOf, firstPrompt, isRequestRow, isTailItemRow, keptQuitLine, pendingPermissions, PERMISSION, PROMPT, startTurn, statusOf, suffix, TAIL_ITEM, TAIL_TOOL_USE, tailFixture, untilRequested, withScratch, type JournalRow, type Run, type Scratch } from './support/supervisor-scratch';
@@ -1574,69 +1575,61 @@ test('(n) perf-under-load M14: the session on screen stays live; idle in a backg
   });
 });
 
-// MAWS #974 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-19 and DL-57): what sminos holds for a
-// session MAWS released resumes it. The case stands in for sminos: its command (MAWS_SMINOS_CLI) answers `release` with
-// 0 and notes each call, and its listing ($SMINOS_HOME/released/held.json, doperpowers `sminos/types/released/`) is
-// written as its daemon writes it, whole, by a rename. Once the session in a background tab is released, an entry held
-// for it starts it once, with nothing sent by MAWS; the listing written again while the session starts and runs (sminos
-// keeps it listed until its inbox answers) starts nothing more; emptied (delivered), nothing follows. Each source of
-// DL-19 that sminos holds is one entry's `kind` and `project`: a peer's `say` in its project, a `sminos send` (the
-// message a peer waits on), and a mention in a declared channel, held in the channel's log.
-const CHANNEL = '0b7e1c2d-3e4f-8a5b-9c6d-7e8f9a0b1c2d'; // a declared channel's id (version 8)
-async function heldResumes(name: string, held: { kind: 'say' | 'send'; project: string }): Promise<void> {
+// MAWS #974 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-19 and DL-57): a message to a session
+// MAWS released resumes it and is delivered once. sminos is a stand-in (support/held-sminos.ts) that keeps 1.81.0's
+// contract: MAWS's idle release asks `release <id>` before the stop (checked), a message to the marked session is held
+// and listed, and once a process of the session answers at its inbox (the stub engine's) the event is pushed there and
+// taken off the listing. MAWS starts the session, once, and sends nothing; the receiving engine gets the event once.
+// One case per source sminos holds for a stopped session: a peer's `say`, and a peer's `send` (what a `sminos` wake
+// delivers to a stopped session). The board's waker has its own cases.
+async function heldResumes(name: string, kind: 'say' | 'send'): Promise<void> {
   const IDLE_MS = 5_000;
   const exits = (s: Scratch, id: string) => s.journal(id).filter((r) => r.direction === 'meta' && r.frame.event === 'exit');
   await withScratch(name, async (s) => {
-    s.useStub();
-    const home = join(s.root, 'sminos');
-    const calls = join(s.root, 'sminos-calls');
-    const cli = join(s.root, 'sminos-cli');
-    writeFileSync(cli, `#!/bin/sh\necho "$@" >> '${calls}'\nexit 0\n`);
-    chmodSync(cli, 0o755);
-    const publish = (entries: object[]) => {
-      mkdirSync(join(home, 'released'), { recursive: true });
-      writeFileSync(join(home, 'released', '.held.tmp'), JSON.stringify({ v: 1, held: entries }));
-      renameSync(join(home, 'released', '.held.tmp'), join(home, 'released', 'held.json'));
-    };
-    const run = await s.launch({ MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS), MAWS_E2E_ATTENTION_GRACE_MS: '1000', MAWS_SMINOS_CLI: cli, SMINOS_HOME: home });
-    const { page } = run;
-    await s.ready(page);
-    const id = await s.record(page);
-    await showSession(page, id);
-    await s.launchSession(page, id, withReply(turnsJournal(s.root, name, 1)), { cwd: s.repo });
-    value(await invoke(page, 'session.send', { appSessionId: id, content: 'turn 1' }));
-    await expect.poll(async () => (await eventsOf(page, id)).some((e) => e.kind === 'turn.ended'), { timeout: 30_000, message: 'its turn ends' }).toBe(true);
-    const engineSessionId = (await statusOf(page, id)).engineSessionId!;
+    const inbox = join(s.root, 'inbox');
+    s.useStub({ inbox });
+    const sminos = standInSminos(s.root, inbox);
+    try {
+      const run = await s.launch({ MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS), MAWS_E2E_ATTENTION_GRACE_MS: '1000', MAWS_SMINOS_CLI: sminos.cli, SMINOS_HOME: sminos.home });
+      const { page } = run;
+      await s.ready(page);
+      const id = await s.record(page);
+      await showSession(page, id);
+      await s.launchSession(page, id, withReply(turnsJournal(s.root, name, 1)), { cwd: s.repo });
+      value(await invoke(page, 'session.send', { appSessionId: id, content: 'turn 1' }));
+      await expect.poll(async () => (await eventsOf(page, id)).some((e) => e.kind === 'turn.ended'), { timeout: 30_000, message: 'its turn ends' }).toBe(true);
+      const engineSessionId = (await statusOf(page, id)).engineSessionId!;
 
-    // released in a background tab, as M14's case (n)
-    await newChatTab(page, s.repo);
-    await expect.poll(() => exits(s, id).at(-1)?.frame.reason, { timeout: IDLE_MS + 20_000, message: 'the session in a background tab is released as idle' }).toBe('idle');
-    const { launchId } = await statusOf(page, id);
-    const called = () => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : []);
-    // the engine either loaded no sminos plugin (stopped with no call) or was told first
-    expect(called().filter((line) => line !== `release ${engineSessionId}`), 'nothing but its release was asked of sminos').toEqual([]);
+      // released in a background tab, as M14's case (n), sminos told first
+      await newChatTab(page, s.repo);
+      await expect.poll(() => exits(s, id).at(-1)?.frame.reason, { timeout: IDLE_MS + 20_000, message: 'the session in a background tab is released as idle' }).toBe('idle');
+      expect(sminos.releases(), 'MAWS asked sminos to hold for it before the stop').toEqual([`release ${engineSessionId}`]);
+      const { launchId } = await statusOf(page, id);
 
-    // sminos holds a message for it: MAWS starts it, once, and sends nothing
-    const entry = { session: engineSessionId, project: held.project, key: 'testhost/7a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d:4', kind: held.kind, owed: new Date().toISOString() };
-    publish([entry]);
-    await expect.poll(async () => { const st = await statusOf(page, id); return st.launchId !== launchId && st.process === 'ready'; }, { timeout: 30_000, message: 'the held message starts the session' }).toBe(true);
-    const resumed = (await statusOf(page, id)).launchId;
-    publish([entry]); // still listed while its inbox does not answer
-    publish([]); // delivered: sminos takes the entry off
-    await new Promise((r) => setTimeout(r, 2_000));
-    const now = await statusOf(page, id);
-    expect(now.launchId, 'started once').toBe(resumed);
-    expect(now.process).toBe('ready');
-    const ofResumed = (await eventsOf(page, id)).filter((e) => e.id.startsWith(`${id}:${resumed}:`)); // ids embed the launch (normalizer.ts)
-    expect(ofResumed.some((e) => e.kind === 'user.message'), 'MAWS sends nothing').toBe(false);
-    expect(exits(s, id).filter((r) => r.frame.reason === 'idle'), 'released once').toHaveLength(1);
-    expect(run.maws.consoleErrors()).toEqual([]);
-  });
+      // a peer's message to it is held; MAWS starts it, and sminos delivers the event to its inbox
+      const event = { session: engineSessionId, project: 'local-work', key: `peer-${kind}/7a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d:7`, kind, owed: new Date().toISOString() };
+      sminos.hold(event);
+      await expect.poll(async () => { const st = await statusOf(page, id); return st.launchId !== launchId && st.process === 'ready'; }, { timeout: 30_000, message: 'the held message starts the session' }).toBe(true);
+      const resumed = (await statusOf(page, id)).launchId;
+      const toIt = () => sminos.delivered().filter((d) => d.frame.key === event.key);
+      await expect.poll(() => toIt().length, { timeout: 15_000, message: 'sminos delivers the held event to the started session' }).toBe(1);
+      await new Promise((resolve) => setTimeout(resolve, 1_500)); // anything twice would land in this
+      expect(toIt(), 'delivered once, to that session, as held').toEqual([{ session: engineSessionId, frame: { key: event.key, kind, project: 'local-work' } }]);
+      expect(sminos.held(), 'nothing held any more').toEqual([]);
+      const now = await statusOf(page, id);
+      expect(now.launchId, 'started once').toBe(resumed);
+      const ofResumed = (await eventsOf(page, id)).filter((e) => e.id.startsWith(`${id}:${resumed}:`)); // ids embed the launch (normalizer.ts)
+      expect(ofResumed.some((e) => e.kind === 'user.message'), 'MAWS sends nothing').toBe(false);
+      expect(exits(s, id).filter((r) => r.frame.reason === 'idle'), 'released once').toHaveLength(1);
+      expect(run.maws.consoleErrors()).toEqual([]);
+    } finally {
+      sminos.stop();
+    }
+  }, { shortRoot: true }); // the stub engine's inbox socket lives under the root
 }
 
-test('(n″) MAWS #974: a peer’s say held for a released session starts it once, MAWS sending nothing', () => heldResumes('held-say', { kind: 'say', project: 'local-work' }));
-test('(n″) MAWS #974: a sminos send held for a released session starts it once, MAWS sending nothing', () => heldResumes('held-send', { kind: 'send', project: 'local-work' }));
-test('(n″) MAWS #974: a channel mention held for a released session starts it once, MAWS sending nothing', () => heldResumes('held-channel', { kind: 'say', project: CHANNEL }));
+test('(n″) MAWS #974: a peer’s say held for a released session starts it once, and is delivered once', () => heldResumes('held-say', 'say'));
+test('(n″) MAWS #974: a peer’s send held for a released session starts it once, and is delivered once', () => heldResumes('held-send', 'send'));
 
 test('(e′) O16 M2b: the spine released just before an idle release: the release’s events load it again, and no engine host starts in place of the one that parks', async () => {
   // The race behind case (e)'s flake (hosted run 41217185059), run on purpose. Two clocks start at about the turn's end:
