@@ -21,7 +21,8 @@
 // ruling of 2026-12-02, "the public internet only"): a sealed token's frame is a store frame to every decision here, and
 // gets one passage the others do not. A request from it, from beneath no other store frame, passes where its address is
 // `https:` or `wss:` and `isLocalAddress` does not call it local (`sealedOf`, the file frames' tokens,
-// asked of each store frame above the request's frame). Navigations, downloads, permissions and WebRTC stay refused for it.
+// asked of each store frame above the request's frame). Navigations, downloads and permissions stay refused for it; WebRTC
+// keeps the store frames' policy, which stops UDP but not a TURN relay over TCP (a known limit, `SEALED_FRAME_POLICY`'s comment).
 //
 // Console attribution (Design §8, Decision Log 9) lives here too: a message an app window's artifact frame logged, read
 // by the frame's URL, becomes the main-owned event `artifacts.console`, cut and rate-bounded.
