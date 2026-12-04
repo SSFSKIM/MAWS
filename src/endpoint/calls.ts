@@ -93,7 +93,8 @@
 //     to any other it says `moved` and names nobody.
 // Every dispatch carries the asking channel's `ClientRef` (P5 O7 M2). A result over the channel's message limit answers
 // `too-large`. For a device that listed `rl2.bytes` (P5 O7 M5a), the input came decoded (gate.ts) and the output goes in the
-// bytes codec's tagged form (bytes.ts), measured so.
+// bytes codec's tagged form (bytes.ts), measured so. An acquisition so refused is given back here (GIVEN_BACK): the device
+// holds nothing it could give back, and the hold, the channel client's, would stand while the channel does.
 import { randomUUID } from 'node:crypto';
 import { MESSAGE_MAX_BYTES, type CallMessage, type Listing, type Signed } from 'org-protocol';
 import { ACQUIRE_WITHIN_MS, LATE, within } from './acquire';
@@ -128,6 +129,12 @@ import { admitsItem, firstAsked, inAskedOrder, prepareOver, sheetSessionOf, succ
 import { classFloor, judgedOnce, keptOfAnswer, NO_SESSION, prepareSheetStanding, refusedAs, sameKept, withoutKept, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import { namesSession, type SessionSubscription, type Subscription } from './subscriptions';
 import { placeRecorded, recordedPlacement, SheetUnavailable, verifiedSheet, type Placement, type RecordPlacement, type SheetBindingSource } from './targets';
+
+/**
+ * board 951, Landing 3's xhigh review: the calls that acquire a hold for the channel's client, by the call that gives it
+ * back. `git.watch` answers the root's status, which a large working tree can take past the channel's bound.
+ */
+const GIVEN_BACK: Readonly<Record<string, string>> = { 'git.watch': 'git.unwatch' };
 
 export type CallsContext = {
   dispatch: EndpointServices['dispatch'];
@@ -393,7 +400,14 @@ export class Calls {
       if (!result.ok) return void channel.send({ t: 'result', id: m.id, ok: false, error: { code: result.code, ...(result.message === undefined ? {} : { message: result.message }) } });
       const output = writeBytes(channel, result.output);
       // the question sheet's C6.1 (N17): a sheet's body past the bound is the remote result's own `too-large`
-      if (Buffer.byteLength(JSON.stringify(output ?? null)) > MESSAGE_MAX_BYTES - 1024) return void channel.send(m.name === 'sheet.body' && row?.target === 'sheet' ? { t: 'result', id: m.id, ok: true, output: { kind: 'too-large' } } : { t: 'result', id: m.id, ok: false, error: { code: 'too-large' } });
+      if (Buffer.byteLength(JSON.stringify(output ?? null)) > MESSAGE_MAX_BYTES - 1024) {
+        const release = Object.hasOwn(GIVEN_BACK, m.name) && row?.executor === 'machine' ? GIVEN_BACK[m.name] : undefined;
+        if (release !== undefined) {
+          const failed = (why: string) => this.ctx.log(`endpoint: a \`${m.name}\` refused too-large was not given back: ${why}`);
+          asReader('machine', release, m.input === null ? undefined : m.input).then((given) => given.ok || failed(given.error.message), (error: unknown) => failed((error as Error).message));
+        }
+        return void channel.send(m.name === 'sheet.body' && row?.target === 'sheet' ? { t: 'result', id: m.id, ok: true, output: { kind: 'too-large' } } : { t: 'result', id: m.id, ok: false, error: { code: 'too-large' } });
+      }
       channel.send({ t: 'result', id: m.id, ok: true, output });
     };
     const asReader = dispatchAs(this.ctx.dispatch, channel.client, decision.reader);
