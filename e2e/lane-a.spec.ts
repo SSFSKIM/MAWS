@@ -47,7 +47,7 @@ import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
 import { TASKS } from '../src/renderer/src/task-board-app/copy'; // the Task Board's B3 M2
 import { frameDocument, httpServer, httpsServer, linkAt, listenForFrame, outsideAt, PLACE, recordsOf, SECOND_PLACE, textAt, type FrameRecord, type RigServer } from '../apps/sheet-page/e2e/sealed-frame'; // the Task Board's B7 M4
-import { framePlacement, sealAndFrame, spinningDocument, trustedNameHook, udpCounter, webTransportControl } from './support/sealed-frame-app'; // the Task Board's B7 M4
+import { framePlacement, sealAndFrame, spinningDocument, trustedNameHook, udpCounter } from './support/sealed-frame-app'; // the Task Board's B7 M4
 import { latencyBudgets } from './support/latency'; // the Task Board's B7 M4: the load-aware bound
 
 function invoke<N extends CommandName>(page: Page, name: N, input: CommandInput<N>): Promise<CommandResult<N>> {
@@ -3540,9 +3540,7 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
     writeFileSync(openLog, '');
     const https = await httpsServer(PUBLIC);
     const http: RigServer = await httpServer();
-    // where a WebTransport session's packets would land: one socket for the sealed frame, one for the control
-    const frameQuic = await udpCounter();
-    const controlQuic = await udpCounter();
+    const frameQuic = await udpCounter(); // where the sealed frame's WebTransport session's packets would land
     try {
       const hook = join(scratch, 'trusted-name.cjs');
       writeFileSync(hook, trustedNameHook(PUBLIC, https.cert));
@@ -3569,23 +3567,24 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
       expect(report.local, 'the rig’s server by its loopback address, refused by main’s filter').toMatch(/^failed: /);
       expect(report.frameHostTasks).toMatch(/^failed: /);
       expect(report.violations).toEqual(expect.arrayContaining([expect.stringMatching(/^connect-src http:\/\/public\.example/)]));
-      // WebTransport never passes main's request filter, and Chromium 152 has no switch that removes it: what keeps a
-      // sealed frame's session off a local address is Local Network Access (kLocalNetworkAccessChecksWebTransport). The
-      // frame aims one at its own UDP socket on 127.0.0.1; no packet may reach it, and where the API exists its `ready`
-      // must reject (a session still pending proves nothing). Then the control: the same call from a loopback page, which
-      // Local Network Access lets through, aimed at a second socket, must reach it, so a probe that sends nothing fails.
-      // The frame's socket is read again after the control has run, so a late packet of the frame's still counts.
-      const control = await webTransportControl(app, `http://127.0.0.1:${http.port}/control`, `https://127.0.0.1:${controlQuic.port}/`);
-      await expect.poll(() => controlQuic.count(), { timeout: 5_000, message: 'the control’s session reached its socket' }).toBeGreaterThan(0);
-      const witness = { frame: { api: report.webTransportApi, outcome: report.webTransport, datagrams: frameQuic.count() }, control: { ...control, datagrams: controlQuic.count() } };
-      test.info().annotations.push({ type: 'WebTransport to a local address', description: JSON.stringify(witness) });
-      expect(witness.frame.datagrams, 'no packet of the sealed frame’s WebTransport session reached its local socket').toBe(0);
-      if (witness.frame.api === 'function') expect(witness.frame.outcome, 'the sealed frame’s session was refused, not left pending').toMatch(/^(rejected|refused): /);
-      else expect(witness.frame.api, 'no WebTransport in the frame at all').toBe('undefined');
-      expect(control.api).toBe('function');
-
+      // WebTransport never passes main's request filter, and with QUIC on, Local Network Access let a sealed frame's
+      // session send to 127.0.0.1 (run 47284463562 at d11b4bc59: 6 datagrams). With QUIC off app-wide
+      // (src/main/chromium-features.ts) the frame aims one at a UDP socket on 127.0.0.1: no packet may reach it, and where
+      // the API exists its `ready` must reject (a session still pending proves nothing). After a wait for any late packet
+      // of the frame's, the control: the test sends one datagram to the same socket, which must arrive, so a socket that
+      // could not have counted fails the case; the count is then exactly that one.
       await page.waitForTimeout(1_000);
-      expect(http.paths, 'nothing of the frame’s reached the plain http server; the control loaded its page').toEqual(['/control']);
+      const frameDatagrams = frameQuic.count();
+      await frameQuic.poke();
+      await expect.poll(() => frameQuic.count(), { timeout: 5_000, message: 'the control’s datagram reached the socket' }).toBeGreaterThan(frameDatagrams);
+      const witness = { before: { run: 47284463562, head: 'd11b4bc59', quic: 'on', frameDatagrams: 6 }, after: { quic: 'off', frame: { api: report.webTransportApi, outcome: report.webTransport, datagrams: frameDatagrams }, controlDatagrams: frameQuic.count() - frameDatagrams } };
+      test.info().annotations.push({ type: 'WebTransport to a local address', description: JSON.stringify(witness) });
+      expect(frameDatagrams, 'no packet of the sealed frame’s WebTransport session reached the local socket').toBe(0);
+      expect(witness.after.controlDatagrams, 'the control’s one datagram, and nothing else').toBe(1);
+      if (report.webTransportApi === 'function') expect(report.webTransport, 'the sealed frame’s session was refused, not left pending').toMatch(/^(rejected|refused): /);
+      else expect(report.webTransportApi, 'no WebTransport in the frame at all').toBe('undefined');
+
+      expect(http.paths, 'nothing reached the plain http server').toEqual([]);
       // the https server: the public name's fetch, and nothing a refusal kept back (no /local, /form, /popup, /top)
       expect(https.paths.filter((path) => path !== '/favicon.ico').sort()).toEqual(['/ok']);
       expect(readFileSync(openLog, 'utf8').split('\n').filter((line) => line.startsWith('openExternal ')), 'the frame’s window.open opened nothing').toEqual([]);
@@ -3594,7 +3593,6 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
       await https.close();
       await http.close();
       await frameQuic.close();
-      await controlQuic.close();
     }
   });
 

@@ -8,7 +8,7 @@
 import { writeSync } from 'node:fs';
 import { app, webContents } from 'electron';
 import { guardStdio } from './stdio-guard'; // cua board #97
-import { disableChromiumFeatures, setBlinkSettings, STARTUP_BLINK_SETTINGS, STARTUP_DISABLED_FEATURES } from './chromium-features'; // P3-F1 fix 3; ticket 662
+import { appendStartupSwitches, disableChromiumFeatures, setBlinkSettings, STARTUP_BLINK_SETTINGS, STARTUP_DISABLED_FEATURES, STARTUP_SWITCHES } from './chromium-features'; // P3-F1 fix 3; ticket 662; the Task Board's B7
 import { registerStoreSchemes } from '../render/scheme'; // P5 O5 M2: the scheme's Electron half
 import { appProcesses, extensionPids, lineField, startLoadProbe } from '@shared/perf/load-probe'; // perf-under-load M0
 
@@ -29,6 +29,8 @@ disableChromiumFeatures(app.commandLine, STARTUP_DISABLED_FEATURES);
 // Ticket 662: Blink's DNS prefetching off for every renderer, so no page can send a name out in a prefetch (see
 // chromium-features.ts, whose setBlinkSettings is the switch's one writer).
 setBlinkSettings(app.commandLine, STARTUP_BLINK_SETTINGS);
+// The Task Board's B7: QUIC off, so no page's WebTransport session sends a packet (see chromium-features.ts).
+appendStartupSwitches(app.commandLine, STARTUP_SWITCHES);
 // E2: the store's scheme is privileged before the app is ready (protocol.registerSchemesAsPrivileged); P3-A M7: the
 // artifact store's; P3-L M6b: the deliverable store's no more
 registerStoreSchemes();

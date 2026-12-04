@@ -88,41 +88,21 @@ app.once('ready', () => session.defaultSession.setCertificateVerifyProc((request
  * A UDP socket on 127.0.0.1 that counts the datagrams it receives and answers none. A WebTransport session is QUIC over
  * UDP, and its client sends its first packet before any answer, so a count above zero means a session's packets left
  * the page that opened it. Main's request filter never sees WebTransport, so this socket is where it is measured.
+ * `poke` sends it one datagram from the test's own process: the control that shows the socket counts what reaches it.
  */
-export async function udpCounter(): Promise<{ port: number; count(): number; close(): Promise<void> }> {
+export async function udpCounter(): Promise<{ port: number; count(): number; poke(): Promise<void>; close(): Promise<void> }> {
   const socket = createSocket('udp4');
   let received = 0;
   socket.on('message', () => void (received += 1));
   await new Promise<void>((done) => socket.bind(0, '127.0.0.1', done));
-  return { port: (socket.address() as AddressInfo).port, count: () => received, close: () => new Promise<void>((done) => socket.close(() => done())) };
-}
-
-/**
- * The control for a WebTransport probe: main opens a hidden window on a partition of its own (no filter, no policy of the
- * app's), loads `page` (a loopback page: a secure context in the local address space, which Local Network Access lets
- * reach a local address), and opens a WebTransport session to `target` from it, as the sealed frame does. Answers what
- * the API was and how `ready` ended; the window is destroyed before it answers.
- */
-export async function webTransportControl(app: ElectronApplication, page: string, target: string): Promise<{ api: string; outcome: string }> {
-  return app.evaluate(async ({ BrowserWindow }, { page, target }) => {
-    const win = new BrowserWindow({ show: false, webPreferences: { partition: 'e2e-webtransport-control', sandbox: true, contextIsolation: true } });
+  const port = (socket.address() as AddressInfo).port;
+  const poke = async () => {
+    const sender = createSocket('udp4');
     try {
-      await win.loadURL(page);
-      return (await win.webContents.executeJavaScript(`(async () => {
-        const api = typeof WebTransport;
-        if (api !== 'function') return { api, outcome: 'none' };
-        try {
-          const session = new WebTransport(${JSON.stringify(target)});
-          const settled = session.ready.then(() => 'ready', (error) => 'rejected: ' + error.name);
-          const outcome = await Promise.race([settled, new Promise((done) => setTimeout(() => done('pending'), 3000))]);
-          try { session.close(); } catch (error) {}
-          return { api, outcome };
-        } catch (error) {
-          return { api, outcome: 'refused: ' + error.name };
-        }
-      })()`)) as { api: string; outcome: string };
+      await new Promise<void>((done, fail) => sender.send('control', port, '127.0.0.1', (error) => (error ? fail(error) : done())));
     } finally {
-      win.destroy();
+      sender.close();
     }
-  }, { page, target });
+  };
+  return { port, count: () => received, poke, close: () => new Promise<void>((done) => socket.close(() => done())) };
 }

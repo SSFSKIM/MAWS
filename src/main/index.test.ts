@@ -51,6 +51,8 @@ function standInRoots(): void {
 
 // Ticket 662: Blink's DNS prefetching off, appended by the entry before any root loads (so before `ready`), this value only.
 const BLINK_SETTINGS = 'switch blink-settings dnsPrefetchingEnabled=false';
+// The Task Board's B7: QUIC off, appended by the entry before any root loads, the real module's list.
+const NO_QUIC = 'switch disable-quic';
 
 describe("main's entry", () => {
   const env = { ...process.env };
@@ -73,7 +75,7 @@ describe("main's entry", () => {
   it('runs the shared bootstrap, then loads the app root', async () => {
     await import('./index');
     await vi.waitFor(() => expect(order).toContain('app'));
-    expect(order).toEqual(['guardStdio', 'setPath userData /scratch/profile', 'switch use-mock-keychain', 'disableChromiumFeatures', BLINK_SETTINGS, 'registerStoreSchemes', 'startLoadProbe main /scratch/profile', 'app']);
+    expect(order).toEqual(['guardStdio', 'setPath userData /scratch/profile', 'switch use-mock-keychain', 'disableChromiumFeatures', BLINK_SETTINGS, NO_QUIC, 'registerStoreSchemes', 'startLoadProbe main /scratch/profile', 'app']);
     expect(process.listenerCount('SIGUSR1')).toBe(listeners.length + 1); // the inspector refusal
     expect(order).not.toContain('render-host root');
   });
@@ -82,7 +84,7 @@ describe("main's entry", () => {
     process.argv = [argv[0]!, 'out/main/index.js', '--render-host', '/scratch/profile'];
     await import('./index');
     await vi.waitFor(() => expect(order).toContain(`runRenderHost ${__dirname}`));
-    expect(order).toEqual(['guardStdio', 'setPath userData /scratch/profile', 'switch use-mock-keychain', 'disableChromiumFeatures', BLINK_SETTINGS, 'registerStoreSchemes', 'render-host root', `runRenderHost ${__dirname}`]); // the entry's own directory, where mawsd.js is
+    expect(order).toEqual(['guardStdio', 'setPath userData /scratch/profile', 'switch use-mock-keychain', 'disableChromiumFeatures', BLINK_SETTINGS, NO_QUIC, 'registerStoreSchemes', 'render-host root', `runRenderHost ${__dirname}`]); // the entry's own directory, where mawsd.js is
     expect(order).not.toContain('app');
     expect(process.listenerCount('SIGUSR1')).toBe(listeners.length + 1);
   });

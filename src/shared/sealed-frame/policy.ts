@@ -9,8 +9,8 @@
 // live press, Y27). Its network is `https:` and `wss:` alone, with `data:`, `blob:` and inline script: a library from a
 // CDN loads, and every plain `http:` or `ws:` request is refused before it is sent (the owner's https-only ruling). No
 // nested frame, no plugin, no base and no form target. WebTransport is allowed by `https:` and never reaches main's request
-// filter, and Chromium 152 has no switch that removes it, so its block from local addresses is Local Network Access's
-// (kLocalNetworkAccessChecksWebTransport, on by default), which lane-a's in-app network case measures.
+// filter; Chromium 152 has no switch that removes the API, and Local Network Access did not keep it off 127.0.0.1, so main
+// turns QUIC off app-wide (src/main/chromium-features.ts), which lane-a's in-app network case measures.
 
 export const SEALED_FRAME_POLICY = "sandbox allow-scripts; default-src https: wss: data: blob: 'unsafe-inline' 'unsafe-eval'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
