@@ -716,7 +716,10 @@ describe('a sealed token’s frame', () => {
     expect(session.asked({ url: 'https://example.com/', webContentsId: 7, frame: chain(APP, t.sealed), initiatorOrigin: 'null' })).toBe(false);
     expect(session.asked({ url: 'https://127.0.0.1/', webContentsId: 7, frame: chain(APP, t.sealed), initiatorOrigin: 'null' })).toBe(true);
     expect(session.asked({ url: 'https://example.com/', webContentsId: 7, frame: chain(APP, t.file), initiatorOrigin: 'null' })).toBe(true);
-    expect(session.asked({ url: 'https://127.0.0.1/', webContentsId: 7, get frame(): never { throw new Error('Render frame was disposed') }, initiatorOrigin: 'null' })).toBe(true);
+    // a disposed frame, handed to the listener itself (a spread of the details would run the throwing getter first)
+    let disposedCancel: boolean | null = null;
+    session.beforeRequest!({ url: 'https://127.0.0.1/', method: 'GET', webContentsId: 7, get frame(): never { throw new Error('Render frame was disposed') }, initiatorOrigin: 'null' }, (answer) => (disposedCancel = answer.cancel));
+    expect(disposedCancel).toBe(true);
     expect(session.asked({ url: 'https://127.0.0.1/', webContentsId: 7, frame: null, initiatorOrigin: 'null' })).toBe(true); // no frame named
     expect(session.asked({ url: 'https://example.com/', webContentsId: 7, frame: null, initiatorOrigin: 'null' })).toBe(false);
     const without = new FakeSession();
