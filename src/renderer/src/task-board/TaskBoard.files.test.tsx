@@ -468,6 +468,7 @@ describe('what the door answered an act with files (K39, K41; Y35)', () => {
     await settle();
     expect(host.lines).toMatchObject([{ act: 'done', files: [{ id: SHOT.id, name: 'shot.png' }] }]);
   });
+});
 
 describe('what the board sends, as the memory it shares stands (round 2)', () => {
   it('a file taken out on a board mounted anew is not staged when its check ends on the board it was chosen on', async () => {
