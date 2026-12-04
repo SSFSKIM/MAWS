@@ -253,6 +253,18 @@ export class Rl10 {
           state.setHandedOff(marks);
         },
       },
+      // MAWS #974: the lane B joins, in the state directory (`lane-b-joins.json`); unread while the state is refused
+      joins: {
+        read: () => {
+          const state = ctx.state();
+          return state === null || state.refusing !== null ? null : { ...state.laneBJoins };
+        },
+        write: (joins) => {
+          const state = ctx.state();
+          if (state === null) throw new Error('the endpoint has not started');
+          state.setLaneBJoins(joins);
+        },
+      },
       // Ticket 851 (R4-6): a prestart's held frame is processed in turn with sminos's frames, and what follows a member's
       // move follows it as it follows a frame: its audience (or none kept, for one pulled back), the projects held
       inTurn: (take) => this.#inTurn(take),

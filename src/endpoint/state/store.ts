@@ -163,6 +163,12 @@ const HostsSchema = z.record(z.string().min(1), z.record(z.string().min(1), z.nu
  * spine's `launchedBy` never applies to them. Not the enrollment's: an unenroll leaves it, so a later enrollment never
  * hands a session back to its spawner.
  */
+/**
+ * MAWS #974: each lane B session's join, engine session to app session (rl10/members.ts's kept joins), so a member with
+ * no live row after the engine host's restart (one MAWS released to save memory) is joined as before it. A machine's own
+ * fact, not the enrollment's. A file of its own; absent, or not holding its shape, it is nothing kept (it refuses nothing).
+ */
+const LaneBJoinsSchema = z.strictObject({ version: z.literal(1), joins: z.record(z.string().min(1), z.string().min(1)) });
 const HandedOffSchema = z.strictObject({ version: z.literal(1), appSessionIds: z.array(z.string().min(1)), engineSessionIds: z.array(z.string().min(1)) });
 
 /**
@@ -299,6 +305,7 @@ export const FILES = {
   retirement: 'retirement.json',
   authority: 'records-authority.json',
   handedOff: 'handed-off.json', // P5 O12 M11
+  laneBJoins: 'lane-b-joins.json', // MAWS #974
   projects: 'projects.json', // the project registry: the machine's own record and its statements
   projectsHeld: 'projects-held.json', // the project registry: the other machines' records
 } as const;
@@ -322,6 +329,7 @@ export class EndpointState {
   #legacy: LegacyFile | null = null;
   #hosts: HostsFile = {};
   #handedOff: Omit<HandedOffFile, 'version'> = { appSessionIds: [], engineSessionIds: [] }; // P5 O12 M11
+  #laneBJoins: Record<string, string> = {}; // MAWS #974
   #delegation: DelegationFile | null = null;
   #provisioning: ProvisioningFile | null = null;
   #retirement: RetirementFile | null = null;
@@ -367,6 +375,7 @@ export class EndpointState {
       const legacy = read(FILES.legacy, LegacySchema);
       const hosts = read(FILES.hosts, HostsSchema);
       const handedOff = read(FILES.handedOff, HandedOffSchema);
+      const laneBJoins = checkPrivateFile(join(dir, FILES.laneBJoins), options.uid) ? (LaneBJoinsSchema.safeParse(parseJson(fs.readFileSync(join(dir, FILES.laneBJoins), 'utf8'))).data ?? null) : null; // MAWS #974
       const delegation = read(FILES.delegation, DelegationSchema);
       const provisioning = read(FILES.provisioning, ProvisioningSchema);
       const retirement = read(FILES.retirement, RetirementSchema);
@@ -399,6 +408,7 @@ export class EndpointState {
       state.#legacy = legacy;
       state.#hosts = hosts ?? {};
       if (handedOff !== null) state.#handedOff = { appSessionIds: handedOff.appSessionIds, engineSessionIds: handedOff.engineSessionIds };
+      if (laneBJoins !== null) state.#laneBJoins = laneBJoins.joins; // MAWS #974
       state.#delegation = delegation;
       state.#provisioning = provisioning;
       state.#retirement = retirement;
@@ -535,6 +545,15 @@ export class EndpointState {
   setHosts(value: HostsFile): void {
     this.#write(FILES.hosts, HostsSchema.parse(value));
     this.#hosts = value;
+  }
+  /** MAWS #974: the kept lane B joins, engine session to app session; empty when none was kept (or it did not parse). */
+  get laneBJoins(): Readonly<Record<string, string>> {
+    return this.#laneBJoins;
+  }
+  setLaneBJoins(value: Record<string, string>): void {
+    const file = LaneBJoinsSchema.parse({ version: 1, joins: { ...value } });
+    this.#write(FILES.laneBJoins, file);
+    this.#laneBJoins = file.joins;
   }
   setHandedOff(value: { appSessionIds: readonly string[]; engineSessionIds: readonly string[] }): void {
     const file = HandedOffSchema.parse({ version: 1, appSessionIds: [...value.appSessionIds], engineSessionIds: [...value.engineSessionIds] });

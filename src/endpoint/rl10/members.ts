@@ -82,6 +82,16 @@
 // nothing, reports nothing. It ends at the first of: the sheet source placing that sheet (by the join, or elsewhere:
 // `releaseKept`), a live row or a spawn joining any member under that listing id (theirs is the listing), the sheet
 // found gone or with nothing waiting (`releaseKept`), the member gone.
+//
+// MAWS #974 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-57): a lane B session MAWS released to save
+// memory stays a member, `stopped`, with no engine row; after a restart of the engine host no live row names it, and
+// only a spawned one has a spawn act to be placed by. So each lane B join is kept on disk (`joins`, in the state
+// directory: engine session to app session, the latest engine session of each app session alone, a member's entry gone
+// with it), and a member the live rows and its spawn leave unjoined is joined by the join kept for it, reading nothing of
+// the machine to place it. It is then listed as any joined member, and nothing of it waits on the index's bindings (the
+// spawners' bridges stay open while the spine is not loaded). And a listing `restated` would withdraw while a first
+// member is held early (the engine host not answering at start) waits until no member is held early, then is judged as
+// `restated` judges it (the C6.3 hold included), so a member held early is not missed.
 import { isChannelId, LISTING_GONE } from 'org-protocol';
 import type { EndpointServices } from '../services';
 import type { SessionReport } from '../listings';
@@ -218,6 +228,11 @@ export type MembersContext = {
    * is kept in memory only.
    */
   marks?: { read(): Marks | null; write(marks: Marks): void };
+  /**
+   * MAWS #974: the lane B joins kept on disk, engine session to app session: `read` null while they can't be read,
+   * `write` throwing when they can't be written. Absent (a suite's), they are kept in memory only.
+   */
+  joins?: { read(): Record<string, string> | null; write(joins: Record<string, string>): void };
   /** Ticket 851 (R4-6): `take` in turn with sminos's frames (RL10's order); absent (a suite's), at once. */
   inTurn?(take: () => Promise<void>): Promise<void>;
   /**
@@ -253,6 +268,10 @@ export class Members implements RecordSource, CheckoutSource {
   readonly #members = new Map<string, Member>();
   /** Lane B: engine session id → appSessionId, from `engine.sessions` (or, Decision Log 190 (b), by the record's spawn). */
   readonly #apps = new Map<string, string>();
+  /** MAWS #974: the lane B joins as on disk, read on first use; null until then. */
+  #joins: Map<string, string> | null = null;
+  /** MAWS #974: listings a `restated` left to be judged once no first member is held early. */
+  readonly #deferred = new Set<string>();
   /**
    * P5 Decision Log 190 (b): the engine sessions joined by their spawn while the spine named another engine session for
    * their app session: superseded, so their records never replace its listing (`#report`).
@@ -313,6 +332,7 @@ export class Members implements RecordSource, CheckoutSource {
   welcome(): void {
     this.#unrestated = new Set([...this.#members.keys(), ...this.#pins.held()]);
     this.#unreported = new Set(this.#ctx.listed());
+    this.#deferred.clear(); // MAWS #974: the new restatement judges them again
   }
 
   /**
@@ -331,6 +351,21 @@ export class Members implements RecordSource, CheckoutSource {
     }
     for (const listing of listed) {
       if (await this.#holdsKept(listing)) continue; // C6.3 (V21)
+      if (this.#pins.anyEarly) {
+        this.#deferred.add(listing); // MAWS #974: a member held early may report it once its hold ends
+        continue;
+      }
+      await this.#withdraw(listing);
+    }
+  }
+
+  /** MAWS #974: the listings a `restated` deferred, judged as it would have once no first member is held early. */
+  async #judgeDeferred(): Promise<void> {
+    if (this.#deferred.size === 0 || this.#pins.anyEarly) return;
+    const listings = [...this.#deferred];
+    this.#deferred.clear();
+    for (const listing of listings) {
+      if (this.#listedBy(listing) || (await this.#holdsKept(listing))) continue;
       await this.#withdraw(listing);
     }
   }
@@ -370,8 +405,9 @@ export class Members implements RecordSource, CheckoutSource {
   }
 
   /** A `member` frame: the session's record as it stands. */
-  member(frame: Record<string, unknown>): Promise<void> {
-    return this.#take(frame, { restates: true });
+  async member(frame: Record<string, unknown>): Promise<void> {
+    await this.#take(frame, { restates: true });
+    await this.#judgeDeferred(); // MAWS #974: an early hold this frame ended (a word of it, `gone`)
   }
 
   /**
@@ -453,6 +489,7 @@ export class Members implements RecordSource, CheckoutSource {
     this.#members.delete(session);
     if (member !== undefined) {
       this.#apps.delete(session);
+      this.#forgetJoin(session); // MAWS #974
       this.#superseded.delete(session);
       this.#changed(member, member);
     }
@@ -482,6 +519,11 @@ export class Members implements RecordSource, CheckoutSource {
    * sminos's frames; `ended` drops it with no trace. Settles once what it set going is done.
    */
   async prestart(payload: unknown): Promise<void> {
+    await this.#prestartWord(payload);
+    await this.#judgeDeferred(); // MAWS #974: a word ends an early hold
+  }
+
+  async #prestartWord(payload: unknown): Promise<void> {
     if (!isObject(payload) || !isId(payload.engineSessionId) || typeof payload.state !== 'string' || !PRESTART_WORDS.has(payload.state)) return;
     const session = payload.engineSessionId;
     const word = payload.state as PrestartWord;
@@ -965,6 +1007,7 @@ export class Members implements RecordSource, CheckoutSource {
       if (!this.#pins.isEarly(session)) return;
       const frame = this.#pins.take(session);
       if (frame !== null) await this.#arrived(session, frame);
+      await this.#judgeDeferred(); // MAWS #974
     });
   }
 
@@ -1084,11 +1127,54 @@ export class Members implements RecordSource, CheckoutSource {
     if (this.#apps.has(session)) return;
     for (const status of rows ?? (await this.#liveRows())) {
       if (this.#members.get(status.engineSessionId)?.lane !== 'B') continue;
-      this.#apps.set(status.engineSessionId, status.appSessionId);
+      this.#setApp(status.engineSessionId, status.appSessionId); // MAWS #974: kept
       this.#superseded.delete(status.engineSessionId); // Decision Log 190 (b): the live rows name it now
       this.#placed(status.engineSessionId, status.appSessionId);
     }
     if (!this.#apps.has(session)) await this.#bySpawn(session);
+    // MAWS #974: a released member after an engine host's restart: no live row, no spawn act; its join from before
+    const kept = this.#apps.has(session) ? undefined : this.#keptJoins()?.get(session);
+    if (kept !== undefined && this.#members.get(session)?.lane === 'B' && !this.#apps.has(session)) this.#joinTo(session, kept);
+  }
+
+  /** MAWS #974: `session` joined to `app`, the join kept on disk (the app session's latest engine session alone). */
+  #setApp(session: string, app: string): void {
+    this.#apps.set(session, app);
+    const joins = this.#keptJoins();
+    if (joins === null || (joins.get(session) === app && [...joins].every(([other, to]) => to !== app || other === session))) return;
+    for (const [other, to] of [...joins]) if (to === app && other !== session) joins.delete(other);
+    joins.set(session, app);
+    this.#writeJoins(joins);
+  }
+
+  /** MAWS #974: a member gone: its kept join goes with it. */
+  #forgetJoin(session: string): void {
+    const joins = this.#keptJoins();
+    if (joins === null || !joins.delete(session)) return;
+    this.#writeJoins(joins);
+  }
+
+  /** MAWS #974: the kept joins, read on first use; null while they can't be read (nothing is kept or joined by them then). */
+  #keptJoins(): Map<string, string> | null {
+    if (this.#joins !== null) return this.#joins;
+    if (this.#ctx.joins === undefined) return (this.#joins = new Map());
+    let read: Record<string, string> | null;
+    try {
+      read = this.#ctx.joins.read();
+    } catch (error) {
+      this.#ctx.log(`endpoint: the kept lane B joins could not be read: ${(error as Error).message}`);
+      return null;
+    }
+    if (read === null) return null;
+    return (this.#joins = new Map(Object.entries(read)));
+  }
+
+  #writeJoins(joins: Map<string, string>): void {
+    try {
+      this.#ctx.joins?.write(Object.fromEntries(joins));
+    } catch (error) {
+      this.#ctx.log(`endpoint: the kept lane B joins could not be written (${(error as Error).message}); a released session may go unlisted after a restart`);
+    }
   }
 
   /**
@@ -1105,7 +1191,7 @@ export class Members implements RecordSource, CheckoutSource {
 
   /** The lane B member `session` joined to `app`, a live row's pairing: placed, its app session marked in its stead. */
   #joinTo(session: string, app: string): void {
-    this.#apps.set(session, app);
+    this.#setApp(session, app); // MAWS #974: kept
     this.#superseded.delete(session);
     this.#placed(session, app);
   }
@@ -1182,7 +1268,7 @@ export class Members implements RecordSource, CheckoutSource {
     // passed on all the same, and each app session it passed to, but not joined under, is told, so a subscription held
     // there by the bridge is decided again.
     if (join && spawns.length === 1 && this.#members.get(session)?.lane === 'B' && !this.#apps.has(session)) {
-      this.#apps.set(session, spawns[0]!);
+      this.#setApp(session, spawns[0]!); // MAWS #974: kept
       const current = spawned[0]!.engineSessionId;
       if (isId(current) && current !== session) this.#superseded.add(session);
     }
