@@ -302,7 +302,7 @@ describe('a synced endpoint', () => {
   it('reads a sibling of its head with no recovery behind it as a fork, keeping its head', async () => {
     const { org, d3, sinces, fetchView } = await siblingAtHead(false);
     const before = fs.readFileSync(join(root, 'endpoint', 'org.json'), 'utf8');
-    expect(await org.sync(fetchView)).toEqual({ adopted: 0, rewound: false, refused: 'fork' });
+    expect(await org.sync(fetchView)).toEqual({ adopted: 0, rewound: false, refused: 'fork', caughtUp: false });
     expect(sinces).toEqual([3]);
     expect(org.head()).toEqual(d3);
     expect(fs.readFileSync(join(root, 'endpoint', 'org.json'), 'utf8')).toBe(before);
@@ -314,7 +314,7 @@ describe('a synced endpoint', () => {
     const stranger = await generateSigningKey();
     const forged = await transition(ORG, 2, [a1], stranger);
     const fetchView = (since: number) => (sinces.push(since), hub([v1, v2, h3], [forged])(since));
-    expect(await org.sync(fetchView)).toEqual({ adopted: 0, rewound: false, refused: 'fork' });
+    expect(await org.sync(fetchView)).toEqual({ adopted: 0, rewound: false, refused: 'fork', caughtUp: false });
     expect(sinces).toEqual([3]);
     expect(org.head()).toEqual(d3);
   });
@@ -535,5 +535,60 @@ describe('a synced endpoint', () => {
     });
     await org.sync(hub([s1, s2e, s3]));
     expect(changes.at(-1)!.removed).toEqual({ members: [], devices: [{ member: A, device: 'a2' }], keys: [] });
+  });
+});
+
+// The hosted store's H2, M1: a sync says whether it caught up with the head the hub served, read after the head
+describe('whether a sync caught up', () => {
+  it('caught up when it reached the head the hub served and holds it, also when that head is the one it held', async () => {
+    const s2 = await successor(s1, [a1]);
+    const { org } = await enrolled();
+    expect(await org.sync(hub([s1, s2], [], 1))).toMatchObject({ adopted: 2, caughtUp: true });
+    expect(await org.sync(hub([s1, s2]))).toMatchObject({ adopted: 0, caughtUp: true });
+  });
+
+  it('not caught up from a view that is an empty object, or one out of shape', async () => {
+    const { org } = await enrolled();
+    await org.sync(hub([s1]));
+    expect(await org.sync(async () => ({}) as OrgStateView)).toMatchObject({ caughtUp: false });
+    expect(await org.sync(async () => ({ head: s1, transitions: 'none', certificates: NO_CERTIFICATES, chain: [] }) as unknown as OrgStateView)).toMatchObject({ caughtUp: false });
+    // a bare head, with no chain and no `more`: the hub's `?since` answer always carries both, so this one read nothing
+    expect(await org.sync(async () => ({ head: s1, transitions: [], certificates: NO_CERTIFICATES }) as OrgStateView)).toMatchObject({ caughtUp: false });
+    expect(org.head()).toEqual(s1);
+  });
+
+  it('not caught up when its pages ran out short of the head, the removal on a later page', async () => {
+    const line = [s1];
+    while (line.length < 4) line.push(await successor(line.at(-1)!, [a1]));
+    const state = EndpointState.open(join(root, 'endpoint'), { log: (l) => lines.push(l) });
+    state.setOrg({ version: 1, org: ORG, pinned: { roots: [await keyId(a1.stepUp.pub)], recoveryPub: recovery.pub }, head: null, chain: [], hashes: [], certificates: NO_CERTIFICATES, acceptedTransitions: [], highWater: 0 });
+    const org = new EndpointOrg(state, { log: (l) => lines.push(l), maxPages: 1 });
+    expect(await org.sync(hub(line, [], 1))).toMatchObject({ adopted: 1, caughtUp: false });
+    expect(await org.sync(hub(line, [], 3))).toMatchObject({ caughtUp: true });
+    expect(org.head()).toEqual(line[3]);
+  });
+
+  it('not caught up when a page named a head the read then went back from', async () => {
+    const s2 = await successor(s1, [a1]);
+    const s3 = await successor(s2, [a1]);
+    const { org } = await enrolled();
+    await org.sync(hub([s1]));
+    // the first page says the head is v3 and more follows, but brings only v2; the last says the head is v2
+    let pages = 0;
+    const backwards = async (): Promise<OrgStateView> => {
+      pages++;
+      return pages === 1 ? { head: s3, transitions: [], certificates: NO_CERTIFICATES, chain: [s2], more: true } : { head: s2, transitions: [], certificates: NO_CERTIFICATES, chain: [], more: false };
+    };
+    expect(await org.sync(backwards)).toMatchObject({ caughtUp: false });
+    expect(org.head()).toEqual(s2);
+  });
+
+  it('not caught up from a hub whose head is older than the one it holds, nor from a fork', async () => {
+    const s2 = await successor(s1, [a1]);
+    const { org } = await enrolled();
+    await org.sync(hub([s1, s2]));
+    expect(await org.sync(hub([s1]))).toMatchObject({ caughtUp: false });
+    const fork = await successor(s1, [a1], (s) => void s.projects.push({ id: 'p9', name: 'other' }));
+    expect(await org.sync(hub([s1, fork]))).toMatchObject({ refused: 'fork', caughtUp: false });
   });
 });

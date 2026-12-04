@@ -68,7 +68,7 @@
 // each moment those move: the hub's welcome and the link's end, a key change, a change of the standing, unenrolment,
 // `stop()`, a project sminos opens on the log plane and the end of sminos's connection.
 import { homedir, networkInterfaces } from 'node:os';
-import { importSigningKey, isListingGone, NO_CERTIFICATES, stateHash, type MachineIdentity, type OrgState, type Right, type Rl1Refusal, type SignedOrgState, type SigningKey } from 'org-protocol';
+import { importSigningKey, isListingGone, NO_CERTIFICATES, RL1_CAPABILITIES, stateHash, type MachineIdentity, type OrgState, type Right, type Rl1Refusal, type SignedOrgState, type SigningKey, type StoreAskFrame } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Home } from '@shared/machine/home-folders';
 import type { MachineRef } from '@shared/machine/ref';
@@ -87,7 +87,7 @@ import { Actions } from './actions';
 import { runCli } from './cli';
 import { EndpointActions, type EffectResult } from './endpoint-actions';
 import { Forwards } from './forwards';
-import { current, speaksFor, syncAndPromote, type EnrollContext, type EnrollmentState } from './enroll';
+import { current, delegationLapsed, speaksFor, syncAndPromote, type EnrollContext, type EnrollmentState } from './enroll';
 import { Freshness } from './freshness';
 import { Gate } from './gate';
 import { acceptGrant, dropRevokedGrants, grantsAnswer, machineOwnerMembers, machineRights, type GrantsRead, type GrantsReader, type GrantsResult } from './grants';
@@ -119,6 +119,10 @@ import type { EndpointModule, EndpointServices } from './services';
 import { SessionSafe } from './session-safe';
 import { anyCheckout, type CheckoutSource, type RecordSource, type SessionTarget } from './sources';
 import { EndpointState, type SheetCountedFile } from './state/store';
+import type { PressCheckContext } from './press-check';
+import { answeredIn, StoreEngine, syncedIn } from './store/engine';
+import type { StoreKind } from './store/kind';
+import { STORE_TIMING, type StoreTiming } from './store/timing';
 import { Streams } from './streams';
 import { Subscriptions } from './subscriptions';
 import { CheckoutBounds, NO_SHEET_BINDINGS, placeRecord, type RecordPlacement, type SheetBindingSource } from './targets';
@@ -171,7 +175,16 @@ export type EndpointOptions = {
   sheetReach?: SheetReachSink;
   /** The suites' seam for the cards registration's beat (sheet-reach.ts' SHEET_REACH_BEAT_MS). */
   sheetReachBeatMs?: number;
+  /**
+   * The hosted store (docs/doperpowers/plans/2026-12-03-hosted-store-h2-machine.md): the kinds this machine keeps on the
+   * hub (`mawsd` injects them: store-seam.ts), and the suites' seam for its clocks. None, or no kind, and the store's
+   * engine does not exist: the hello lists what it listed before, and no store frame or call is made.
+   */
+  store?: { kinds: readonly StoreKind[]; timing?: Partial<StoreTiming> };
 };
+
+/** A read of the hub's org state: whether it listed the machine, and whether it caught up with the hub's head (org-sync.ts). */
+type SyncRead = Awaited<ReturnType<typeof syncAndPromote>>;
 
 /** The whole handshake of a direct connection is this long at most (M4). */
 export const DIRECT_HANDSHAKE_MS = 10_000;
@@ -277,6 +290,8 @@ export class Endpoint implements EndpointModule {
   }
   /** P5 O8 M6b: the local door, this machine's own app's record acts and policy read, served by `mawsd` (local-door.ts). */
   readonly local: LocalDoor;
+  /** The hosted store's engine (store/engine.ts), where a kind was given; else null. */
+  readonly store: StoreEngine | null;
   /** The machine's `defaultMode`, which a `settings` ceiling reads (the user's settings, or a suite's). */
   readonly #settingsMode: () => string;
   /** What `start` subscribed to on mawsd's seam, let go at `stop`. */
@@ -296,7 +311,7 @@ export class Endpoint implements EndpointModule {
   /** Why the engine host's operation ledger is closed, as its last ledger answer said; null while it answers. */
   #engineHostLedger: string | null = null;
   #timer: ReturnType<typeof setInterval> | null = null;
-  #syncing: Promise<unknown> | null = null;
+  #syncing: Promise<SyncRead> | null = null;
   /** The highest version a `state` notice announced while the head is short of it (`#syncTo`); 0 when none is. */
   #target = 0;
   /** `stop()` was called: nothing in flight then (a sync, an adoption) opens the link or a timer again. */
@@ -327,18 +342,83 @@ export class Endpoint implements EndpointModule {
     const log = (line: string) => this.#services?.log(line);
     const sink = options.sheetReach;
     this.#reach = sink === undefined || !this.sheetCardsOffered() ? null : new SheetReachBeat({ sink, reach: () => this.#reachNow(), ...(options.sheetReachBeatMs === undefined ? {} : { beatMs: options.sheetReachBeatMs }), log });
+    // the enrollment written, listed or not (what the hosted store's link is named under), and the same while it stands:
+    // listed, its delegation (where it has one) not lapsed by the clock, and the endpoint not stopping
+    const enrollment = () => {
+      const written = this.#state?.enrolled ? this.#state.enrollment : null;
+      if (written === null || this.#services === null) return null;
+      return { hub: written.hub, credentials: written.credentials, ref: this.#services.machine.ref };
+    };
+    const target = () => {
+      const written = this.#state?.enrolled ? this.#state.enrollment : null;
+      if (this.#stopped || written?.state !== 'org-listed') return null;
+      if (delegationLapsed(written, this.#org?.ready ? this.#org.head().state : null, this.deps.now())) return null;
+      return enrollment();
+    };
+    // The hosted store: its engine exists only where a kind was given, and the hello says `store` only then
+    const kinds = options.store?.kinds ?? [];
+    const byName = new Map(kinds.map((kind) => [kind.name, kind]));
+    // The press check's context (press-check.ts), one object for the engine's life: the org's state, the policy and the
+    // ranks every other decision reads, the sheet's standing over the same records and bindings, the engine's own link.
+    // Read when a press is judged, so the authorizer built below is the one asked.
+    const sheetSource = { bindings: options.sheetBindings ?? NO_SHEET_BINDINGS, records: options.authorization?.records ?? null };
+    const pressRanks = (member: string) => this.authorizer.ranks(member, this.deps.now());
+    const check: PressCheckContext = {
+      ref: () => this.#services?.machine.ref ?? null,
+      org: () => {
+        const org = this.#org;
+        return org?.ready ? { head: org.head(), certificates: org.certificates(), tooOld: org.actionsRefusal() !== null } : null;
+      },
+      link: () => this.store?.link() ?? null,
+      readOnly: () => this.policy.current().read_only,
+      ranks: pressRanks,
+      sheet: {
+        ranks: pressRanks,
+        dispatch: (...request) => {
+          if (this.#services === null) return Promise.reject(new Error('the endpoint has not started'));
+          return this.#services.dispatch(...request);
+        },
+        bindings: sheetSource.bindings,
+        records: { record: (target) => (sheetSource.records ?? this.rl10.members).record(target) },
+      },
+      kind: (name) => byName.get(name) ?? null,
+      now: this.deps.now,
+      log,
+      judgedMs: options.store?.timing?.judgedMs ?? STORE_TIMING.judgedMs,
+    };
+    this.store =
+      kinds.length === 0
+        ? null
+        : new StoreEngine({
+            kinds,
+            target,
+            enrollment,
+            http: this.deps,
+            send: (frame) => this.hub.send(frame),
+            readOrg: () => this.#syncAfter().then((read) => read?.caughtUp === true),
+            readOnly: () => this.policy.current().read_only,
+            synced: syncedIn(() => this.#state),
+            check,
+            answered: answeredIn(() => this.#state),
+            scratch: () => {
+              if (this.#state === null) throw new Error('the endpoint has not started');
+              return this.#state.subdirectory('store-presses');
+            },
+            hold: (reason) => this.#services?.hold(reason) ?? (() => {}),
+            now: this.deps.now,
+            log,
+            ...(options.store?.timing === undefined ? {} : { timing: options.store.timing }),
+          });
     this.hub = new HubLink({
       build: options.build ?? 'unknown',
       now: this.deps.now,
       log,
-      target: () => {
-        const enrollment = this.#state?.enrolled ? this.#state.enrollment : null;
-        if (enrollment?.state !== 'org-listed' || this.#services === null) return null;
-        return { hub: enrollment.hub, credentials: enrollment.credentials, ref: this.#services.machine.ref };
-      },
+      ...(this.store === null ? {} : { capabilities: [RL1_CAPABILITIES.audience, RL1_CAPABILITIES.store] }),
+      target,
       hooks: {
-        welcome: ({ generation }) => {
+        welcome: ({ generation, capabilities }) => {
           this.links.hub = { connected: true, generation };
+          this.store?.welcomed(capabilities); // the hosted store: `store-ready` to a hub that keeps one
           this.#reach?.judge(); // C6.4 (R6): the link is up
           this.rl10.hubWelcomed();
           this.registry.hubWelcomed();
@@ -347,6 +427,7 @@ export class Endpoint implements EndpointModule {
           void this.listings.welcome().then(() => this.notifier.welcome());
         },
         ended: () => {
+          this.store?.ended();
           this.notifier.ended(); // C6.3 (V16): what is in flight on it is told again at the next welcome
           this.links.hub = { connected: false };
           this.#reach?.judge(); // C6.4 (R6): the link ended, so the phone reaches nothing here
@@ -355,6 +436,7 @@ export class Endpoint implements EndpointModule {
           this.registry.hubEnded();
         },
         projects: (frame) => this.registry.hubFrame(frame),
+        ...(this.store === null ? {} : { storeAsk: (frame: StoreAskFrame) => this.store?.asked(frame) }),
         confirmed: (upTo) => this.notifier.confirmed(upTo), // C6.3 (V16): the hub's relay took the frames up to `upTo`
         state: (version) => void this.#syncTo(version),
         stopped: () => this.#syncRl10(),
@@ -913,6 +995,12 @@ export class Endpoint implements EndpointModule {
     const env = this.#options.env ?? process.env;
     if (services.machine.kind === 'unit' || env.MAWS_ENDPOINT_DIRECT === '1') this.#direct = this.#listener(env);
     if (state.enrolled) this.#keepSynced();
+    // the hosted store: the kinds' watches and the slow pass, once the directory is whole; nothing is called before a
+    // `store-ask` names a link
+    if (this.store !== null) {
+      this.#unseam.push(this.policy.onChange(() => this.store?.policyChanged()));
+      this.store.start();
+    }
     this.#ensureLink();
     this.registry.statementsMoved();
     this.registry.adopted(); // the held records read from the file count once verified again (M9's review 1, F4)
@@ -942,6 +1030,7 @@ export class Endpoint implements EndpointModule {
     this.rl10.members.stop();
     await this.rl10.unserve();
     await this.hub.stop();
+    await this.store?.stop();
     this.registry.stop();
   }
 
@@ -1001,7 +1090,8 @@ export class Endpoint implements EndpointModule {
         this.channels.keyReplaced(key.pub);
         void this.#judge();
         // New credentials: the link under the old ones ends, and a stop it came to is cleared; it opens again once the
-        // new key is listed.
+        // new key is listed. The hosted store's link ends with it, and nothing of the enrollment before is held.
+        this.store?.enrollmentChanged();
         void this.hub.stop();
         this.hub.reset();
         this.links.hub = { connected: false };
@@ -1048,6 +1138,7 @@ export class Endpoint implements EndpointModule {
     // reads the state as it is now (its files moved aside: nothing told, nothing kept), so a new enrollment counts anew
     this.sheetCount?.stop();
     this.notifier.restore();
+    this.store?.enrollmentChanged(); // the hosted store: its files moved aside with the rest, nothing of them held
     this.#judgments++;
     this.#speaks = false;
     this.#key = null;
@@ -1069,9 +1160,9 @@ export class Endpoint implements EndpointModule {
   }
 
   /** Reads the hub's org state now (one at a time); a failure is logged and waits for the next. */
-  syncNow(): Promise<unknown> {
+  syncNow(): Promise<SyncRead | undefined> {
     const parts = this.parts;
-    if (parts === null || !parts.state.enrolled || this.#stopped) return Promise.resolve();
+    if (parts === null || !parts.state.enrolled || this.#stopped) return Promise.resolve(undefined);
     if (this.#syncing !== null) return this.#syncing;
     const release = parts.services.hold('the hub sync'); // P5 Decision Log 273: work to the daemon, which collects over none
     this.#syncing = syncAndPromote(this.enrollContext()).finally(() => {
@@ -1085,7 +1176,7 @@ export class Endpoint implements EndpointModule {
   }
 
   /** A read of the hub's org state that begins after this call (`#syncAfter`): `mawsd endpoint sync`'s (P5 O7 M10). */
-  syncAfter(): Promise<unknown> {
+  syncAfter(): Promise<SyncRead | undefined> {
     return this.#syncAfter();
   }
 
@@ -1119,7 +1210,7 @@ export class Endpoint implements EndpointModule {
    * A read that begins after this call, for RL10's held events (`Rl10Context.behind`): one in flight may have begun
    * before the certificate they wait on was stored, so another follows it. Asks while it waits share that one.
    */
-  #syncAfter(): Promise<unknown> {
+  #syncAfter(): Promise<SyncRead | undefined> {
     const syncing = this.#syncing;
     if (syncing === null) return this.syncNow();
     const read = () => this.syncNow();
