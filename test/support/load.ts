@@ -439,6 +439,9 @@ export function countReadings(input: {
     'h2.unshown-share': share(...batches.h2),
     'h3.unshown-share': share(...batches.h3),
     'files.list': perMinute(byName.get('files.list') ?? 0),
+    // perf-under-load M19: the file events mawsd's git watcher missed in the window (a timed re-read that found a change
+    // no event told; `git.missed`), a count, not a rate
+    'git.missed': byName.get('git.missed') ?? 0,
     'spawn.git.status': perMinute(gitForms.filter(([name]) => name === 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
     'spawn.git.other': perMinute(gitForms.filter(([name]) => name !== 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
     // each git form apart, per minute per root (gitPassCheck): a status pass's own three always, 0 when none ran
@@ -538,7 +541,7 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   // the machine (DL-47; final since M9 was cut, DL-49).
   'holds.panel': { window: 'idle.panel-hidden', target: 0, max: 0, since: LANDING2_READ }, // read from the page's gauges (PANEL_OWNERS)
   'files.list': { window: 'idle.panel-hidden', target: 0, max: 30, since: FIRST_READ, allowance: 1 }, // the 2 s listing: a tick is one listing
-  'spawn.git.status': { window: 'idle.panel-hidden', target: 12, max: 12, since: FIRST_READ }, // read at 5: within its target (a ceiling read here would allow its tick, 1)
+  // `git status` itself is held by gitStatusCheck (M19, DL-53): its bound depends on whether mawsd missed a file event
 };
 
 /** The budget held against a run's readings by window: misses fail the run; pending entries assert nothing. */
@@ -611,6 +614,45 @@ export function gitPassCheck(readings: Record<string, Record<string, number | nu
     }
   }
   return misses;
+}
+
+// ---- the git status rate (M19) -------------------------------------------------------------------------------------
+
+// perf-under-load M19 (Design §7a, DL-53): a shown root is re-read once a minute on a Mac whose file events arrive; a root
+// only listed, never. After a missed file event, #908's bound: one read per 5 s.
+export const SHOWN_STATUS_PERIOD_S = 60;
+export const MISSED_STATUS_PERIOD_S = 5;
+
+/**
+ * `git status` in each of `windows` (Acceptance 5, DL-53), held in whole reads over the span the probe saw, as
+ * gitPassCheck holds its passes: reads a period apart number at most `floor(span / period) + 1` in a span, the one more
+ * being the window's phase. The period is SHOWN_STATUS_PERIOD_S per shown root, or MISSED_STATUS_PERIOD_S once mawsd
+ * missed a file event by the window's end (`git.missed.run`, counted from the arm's start), and the report says which.
+ * The scene's one checkout is shown (the composer and the cards hold it), so a read of a root only listed would be one
+ * too many. The readings are per minute per shown root (countReadings' `roots`). `report` is a line a window.
+ */
+export function gitStatusCheck(readings: Record<string, Record<string, number | null>>, windows: readonly string[] = PASS_WINDOWS): { misses: string[]; report: string[] } {
+  const misses: string[] = [];
+  const report: string[] = [];
+  for (const name of windows) {
+    const at = readings[name];
+    const rate = at?.['spawn.git.status'] ?? null;
+    const seconds = at?.seconds ?? null;
+    const missed = at?.['git.missed.run'] ?? null;
+    if (rate === null || seconds === null || missed === null) {
+      misses.push(`git status in ${name}: not read`);
+      continue;
+    }
+    const reads = Math.round(((rate * seconds) / 60) * 100) / 100;
+    const period = missed > 0 ? MISSED_STATUS_PERIOD_S : SHOWN_STATUS_PERIOD_S;
+    const bound = Math.floor(seconds / period) + 1;
+    const inWindow = at?.['git.missed'] ?? 0;
+    const why = missed > 0 ? `mawsd logged ${missed} missed file event${missed === 1 ? '' : 's'} by this window’s end (${inWindow} in it), so the bound is #908’s, one read per 5 s` : 'no missed file event logged, so the bound is one read a minute per shown root';
+    const line = `git status in ${name}: ${reads} read${reads === 1 ? '' : 's'} in ${seconds} s, at most ${bound} (one per ${period} s and one for the window’s phase): ${why}`;
+    report.push(line);
+    if (reads > bound) misses.push(line);
+  }
+  return { misses, report };
 }
 
 // ---- the long tasks ------------------------------------------------------------------------------------------------

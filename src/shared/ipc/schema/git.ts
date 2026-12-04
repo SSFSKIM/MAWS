@@ -93,6 +93,13 @@ export type GitChanged = z.infer<typeof GitChangedSchema>;
 
 const DirectorySchema = z.strictObject({ directory: z.string() });
 
+// perf-under-load M19 (board 951; docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §7a, DL-53): whether
+// the holder is shown. A shown root is re-read on a timer; one only listed is not. Absent: shown, today's behaviour. The
+// unwatch names it too, so the hold given back is one of its kind. Sent only to a peer of GIT_WATCH_SHOWN_MINOR or later.
+export const GIT_WATCH_SHOWN_MINOR = 75;
+const WatchSchema = z.strictObject({ directory: z.string(), shown: z.boolean().optional() });
+export type GitWatchInput = z.infer<typeof WatchSchema>;
+
 // UX wave U5b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md, Interfaces §C): the three reads.
 // `git.branchCommits` answers the default-branch base and the branch's commits since its merge base, `git.commitDiff`
 // one commit against its first parent, `git.changesSince` the working tree against a commit with the new files' added
@@ -203,8 +210,8 @@ export const commands = {
   'git.branchCommits': { input: GitBranchCommitsInputSchema, output: GitBranchCommitsSchema, owner: 'machine' },
   'git.commitDiff': { input: GitCommitDiffInputSchema, output: GitCommitDiffSchema, owner: 'machine' },
   'git.changesSince': { input: GitChangesSinceInputSchema, output: GitChangesSinceSchema, owner: 'machine' },
-  'git.watch': { input: DirectorySchema, output: GitStatusSchema, owner: 'machine' }, // idempotent; ref-counted per repoRoot
-  'git.unwatch': { input: DirectorySchema, output: z.void(), owner: 'machine' },
+  'git.watch': { input: WatchSchema, output: GitStatusSchema, owner: 'machine' }, // idempotent; ref-counted per repoRoot
+  'git.unwatch': { input: WatchSchema, output: z.void(), owner: 'machine' },
   ...c7Commands, // C7
   ...c10Commands, // C10
 } as const satisfies Record<`git.${string}`, CommandSpec<z.ZodType, z.ZodType>>;

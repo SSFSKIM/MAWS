@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { lines } from '../scripts/load-compare.mjs';
-import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, loadConfig, probeOffReason, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
+import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
 import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
@@ -103,6 +103,11 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     for (const line of [...check.pending, ...check.reached]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);
     expect(gitPassCheck(counts[0]!), 'git runs only as whole status passes').toEqual([]);
+    // perf-under-load M19 (DL-53): git status at most once a minute per shown root, or #908's once per 5 s once mawsd
+    // logged a missed file event; each window says which bound it was held to and why
+    const status = gitStatusCheck(counts[0]!);
+    for (const line of status.report) console.log(`load-counts: ${line}`);
+    expect(status.misses, 'git status follows what is shown and whether a file event was missed').toEqual([]);
   }
 });
 

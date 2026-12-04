@@ -432,6 +432,9 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
         const counted = countReadings({ counters: delta.counters, bytes: delta.bytes, renderer: run.renderer, gauges: run.gauges, seconds: delta.seconds || (run.to - countFrom(run)) / SEC, sessions, idle: run.idle, gaps: gapsOf(run), roots: 1 });
         Object.assign(metrics, counted.metrics);
         readings[run.name] = counted.readings;
+        // perf-under-load M19: the file events mawsd's git watcher missed from the arm's start to this window's end, which
+        // decide its git status bound (gitStatusCheck); unknown, never zero, where a role's probe is missing
+        readings[run.name]['git.missed.run'] = gapsOf(run).length > 0 ? null : (probeDelta(lines, started - 1, run.to).counters['mawsd:git.missed'] ?? 0);
         // the daemons' heap and loop delay are sampled readings: the measured scene's only
         for (const role of scene.measured ? new Set(lines.map((l) => l.role)) : []) {
           const own = lines.filter((l) => l.role === role && l.at >= run.from && l.at <= run.to);
