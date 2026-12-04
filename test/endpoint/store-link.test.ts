@@ -4,13 +4,14 @@
 // `store` gets no `store-ready` and no request under `/machine/store/`; one that does gets `store-ready`, and still no
 // request until a `store-ask` names the link. An endpoint given no kind says in its `hello` what it said before the
 // store, and neither frame nor call is made, a `store-ask` sent to it among them.
-import { generateSigningKey, keyId, NO_CERTIFICATES, RL1_PROTOCOL, signPress, STORE_PATHS, type PressFate, type SignedOrgState, type SigningKey } from 'org-protocol';
+import { generateSigningKey, keyId, NO_CERTIFICATES, RL1_PROTOCOL, signPress, STORE_PATHS, type OrgState, type PressFate, type SignedOrgState, type SigningKey } from 'org-protocol';
+import type { EnrollmentFile } from '../../src/endpoint/state/store';
 import { MACHINE_ORG_STATE_PATH } from 'desk-hub/protocol';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEndpoint, type Endpoint } from '../../src/endpoint';
-import { writeEnrollment } from '../../src/endpoint/enroll';
+import { delegationLapsed, writeEnrollment } from '../../src/endpoint/enroll';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { FakeHub, until } from './fake-hub';
@@ -188,5 +189,30 @@ describe('an enrollment replaced under a store that said it is ready', () => {
     expect(seen).toEqual([{ told: 1, link: null }]);
     expect(endpoint.store?.link()).toBeNull();
     expect(hub.requests.slice(calls).filter((r) => r.url.startsWith(STORE))).toEqual([]);
+  });
+});
+
+// The branch review of M3: what reads the store's link as not listed now, with no await.
+describe('the store’s link while the endpoint stops, or its delegation lapses', () => {
+  it('reads as gone from the moment the endpoint begins to stop', async () => {
+    const { hub, endpoint } = await world({ store: true, welcome: ['audience', 'store'] });
+    await until(() => hub.frames('store-ready').length === 1, 'store-ready');
+    hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
+    await until(() => endpoint.store?.link() !== null, 'the link named');
+    const stopping = endpoint.stop();
+    expect(endpoint.store?.link()).toBeNull();
+    await stopping;
+  });
+
+  it('takes a delegated enrollment’s standing as lapsed once its delegation is gone or past its `expires`', () => {
+    const now = Date.parse('2026-12-04T12:00:00.000Z');
+    const enrollment = (cert: boolean) => ({ ...(cert ? { cert: { body: { delegation: 'dlg-1' } } } : {}) }) as unknown as EnrollmentFile;
+    const head = (expires: string | null) => ({ delegations: expires === null ? [] : [{ id: 'dlg-1', expires }] }) as unknown as OrgState;
+    // attended: no deadline of its own
+    expect(delegationLapsed(enrollment(false), null, now)).toBe(false);
+    expect(delegationLapsed(enrollment(true), head('2026-12-05T00:00:00.000Z'), now)).toBe(false);
+    expect(delegationLapsed(enrollment(true), head('2026-12-04T12:00:00.000Z'), now)).toBe(true);
+    expect(delegationLapsed(enrollment(true), head(null), now)).toBe(true);
+    expect(delegationLapsed(enrollment(true), null, now)).toBe(true);
   });
 });

@@ -779,6 +779,80 @@ describe('the review’s findings, third round (M3): a link carries the enrollme
   });
 });
 
+describe('the branch review (M3)', () => {
+  it('sends nothing of an answered press while the hub hands another under its key, its receipt unconfirmed', async () => {
+    const w = await world();
+    const first = await w.press();
+    w.hub.fault('answers', 'fail'); // the receipt is written and its send fails: it stays unconfirmed
+    // the answers retry far off: what this case watches is the send at the end of each page
+    const d = w.start({ timing: { answerRetry: { firstMs: 60_000, capMs: 60_000 } } });
+    d.connect();
+    await until(() => w.hub.calls('answers').length === 1 && w.kind.count('door') === 1, 'the door ran and the answer failed');
+    await d.idle();
+    // the hub breaks its rule: another press under the same key
+    w.hub.forgetPresses();
+    w.put(await w.sign({ key: first.key, record: 't2' }));
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await until(() => d.lines.some((l) => l.includes(`another press under the answered key ${first.key}`)), 'the other press seen');
+    await d.idle();
+    expect(answersNaming(w, first.key)).toEqual([]);
+    expect(w.kind.count('door')).toBe(1);
+    // the hub hands it no more: the next whole sweep releases the key, and the first press's receipt goes
+    w.hub.forgetPresses();
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await until(() => answersNaming(w, first.key).length === 1, 'the receipt sent once the key is the first press’s again');
+  });
+
+  it('settles a `stage` the link ended under, reading its files to the end, and logs nothing of an error', async () => {
+    const w = await world();
+    const sha = w.hub.upload('a picture');
+    await w.press({ bytes: [sha] });
+    const d = w.start();
+    let dropped = false;
+    w.kind.onStage = async () => {
+      d.drop();
+      dropped = true;
+      await sleep(50);
+    };
+    d.connect();
+    await until(() => dropped, 'the link ended while the files were staged');
+    await d.idle();
+    await sleep(100);
+    // the scratch it read stood until it settled: the file it copied is whole
+    expect(fs.readFileSync(join(w.kind.dir, 'staged', sha), 'utf8')).toBe('a picture');
+    expect(w.kind.count('door')).toBe(0);
+  });
+
+  it('settles a lookup the link ended under, its error handled with nothing of it logged', async () => {
+    const w = await world();
+    await w.press();
+    const d = w.start();
+    let dropped = false;
+    w.kind.onKnown = async () => {
+      d.drop();
+      dropped = true;
+      await sleep(20);
+    };
+    w.kind.knownThrows = 'the lighthouse keeper rota';
+    d.connect();
+    await until(() => dropped, 'the link ended while the lookup ran');
+    await d.idle();
+    await sleep(100);
+    expect(d.lines.join('\n')).not.toContain('lighthouse');
+    expect(w.kind.count('door')).toBe(0);
+  });
+
+  it('sends a press refused `too-old` once, though the record of answers would prune it by its age', async () => {
+    const w = await world();
+    w.m.offset = 38 * DAY_MS; // past the press's age and the week kept after it
+    const { key } = await w.press();
+    const d = w.start();
+    d.connect();
+    await until(() => answered(w.fate(key)), 'the refusal sent');
+    expect(refusal(w.fate(key))).toEqual({ refusal: 'too-old' });
+  });
+});
+
 describe('the sweep, beyond the acceptance', () => {
   it('reaches a later page though every press of the first page waits on its door', async () => {
     const w = await world();

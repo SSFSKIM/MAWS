@@ -467,6 +467,14 @@ describe('nothing before the org’s state is read afresh on the present link (a
         w.now = NOW - 1;
         expect(await stepOf(judged)).toEqual({ is: 'moved' });
       });
+
+      it('holds a judgment to the `judgedMs` its context gives, the engine’s timing as resolved', async () => {
+        const judged = await judgePress(handed(await press()), { ...w.ctx, judgedMs: 5 });
+        w.now = NOW + 5;
+        expect(await stepOf(judged)).toMatchObject({ is: 'holds' });
+        w.now = NOW + 6;
+        expect(await stepOf(judged)).toEqual({ is: 'moved' });
+      });
     });
   }
 

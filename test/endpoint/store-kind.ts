@@ -95,6 +95,9 @@ export class TestKind implements StoreKind {
   admitWait: string | null = null;
   /** A receipt its door gives in place of its own, where set. */
   receiptGiven: Record<string, unknown> | null = null;
+  /** Awaited inside `known` before it answers; then, where `knownThrows` is set, it throws an error with that message. */
+  onKnown: (() => Promise<void>) | null = null;
+  knownThrows: string | null = null;
   /** Fields its door adds to a receipt it makes (a session's name, say), cut by the step where it aims at a sheet. */
   receiptExtra: Record<string, unknown> = {};
   /** Bumped to make every admission's `stands()` turn false. */
@@ -281,6 +284,8 @@ export class TestKind implements StoreKind {
     if (this.#options.files === false) return undefined;
     return async (press, ctx) => {
       this.calls.push('known');
+      await this.onKnown?.();
+      if (this.knownThrows !== null) throw new Error(this.knownThrows);
       const raw = this.applied[press.lines[0].key];
       return raw === undefined ? null : this.#receipt(press, raw, ctx);
     };

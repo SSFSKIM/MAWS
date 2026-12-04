@@ -848,3 +848,49 @@ describe('the review’s findings, fourth round (M3)', () => {
     await until(() => mirrors(hub, kind), 'the list sent again, though nothing of the kind moved');
   });
 });
+
+describe('the branch review (M3): a file a stream record lacks is owed until it is sent', () => {
+  const at = (seq: number, files: string[]) => task({ title: `Message ${seq}`, stream: { project: 'p1', writer: 'w1', seq }, files });
+
+  it('a pass asked for while its files go, which the upload yields to, still sends the file left', async () => {
+    const { hub, kind, start } = await world({ form: 'streams' });
+    kind.file('a.png', 'the first picture');
+    kind.file('b.png', 'the second picture');
+    kind.write('w1-1', at(1, ['a.png']));
+    kind.write('w1-2', at(2, ['b.png']));
+    const held = hub.hold('bytes-put');
+    const d = start();
+    d.connect();
+    await held.reached;
+    kind.changed(); // a pass asked for: the upload yields to it before the second file
+    held.release();
+    await until(() => mirrors(hub, kind), 'both records whole');
+  });
+
+  it('a records answer lost after the hub took its stream record still sends the record’s file', async () => {
+    const { hub, kind, start } = await world({ form: 'streams' });
+    kind.file('a.png', 'the first picture');
+    kind.write('w1-1', at(1, ['a.png']));
+    hub.fault('records', 'lose'); // taken, its answer lost: the next list wants nothing of the stream
+    const d = start();
+    d.connect();
+    await until(() => mirrors(hub, kind), 'the record whole');
+  });
+
+  it('a hole two stream records lack stays while either names it', async () => {
+    const { hub, kind, start } = await world({ form: 'streams' });
+    kind.write('w1-1', at(1, ['c.png']));
+    kind.write('w1-2', at(2, ['c.png']));
+    const d = start();
+    d.connect();
+    await until(() => Object.keys(hubHolds(hub, kind)).length === 2, 'both records taken, their file a hole');
+    await d.idle();
+    // the record the hole was last noted under goes; the other still lacks the file
+    kind.remove('w1-2');
+    kind.changed();
+    await until(() => !Object.keys(hubHolds(hub, kind)).includes('w1-2'), 'the record removed at the hub');
+    await d.idle();
+    kind.file('c.png', 'the picture');
+    await until(() => mirrors(hub, kind), 'the file sent for the record left');
+  });
+});
