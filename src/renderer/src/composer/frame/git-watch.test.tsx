@@ -94,3 +94,36 @@ it('keeps its answer when the watch taken again on return answers the same statu
   await act(async () => refused.fail('git.watch', 'not a git repository'));
   expect(again.result.current).toBe(refusal);
 });
+
+// the high review's finding 6: a newer status told while the watch is taken again is kept, not undone by the new
+// watch's older answer
+it('keeps a newer status told during the re-watch over the re-watch’s older answer', async () => {
+  const fake = fakeClient({ 'git.unwatch': () => undefined });
+  let shown = false;
+  const wrapper = ({ children }: { children: ReactNode }) => <ShownProvider shown={shown}>{children}</ShownProvider>;
+  const { result, rerender } = renderHook(() => useGitWatch(APP, '/repo', fake.client), { wrapper });
+  await act(async () => fake.reply('git.watch', { ...status('/repo'), checkedAt: '2026-10-02T00:00:01.000Z' }));
+  shown = true;
+  rerender(); // the shown watch sent, not yet answered
+  const newer = { ...status('/repo'), dirty: true, checkedAt: '2026-10-02T00:00:03.000Z' };
+  act(() => fake.event('git.changed', { repoRoot: '/repo', status: newer, reason: 'worktree' }));
+  expect(result.current?.status?.dirty).toBe(true);
+  await act(async () => fake.reply('git.watch', { ...status('/repo'), checkedAt: '2026-10-02T00:00:02.000Z' })); // read before it
+  expect(result.current?.status?.dirty).toBe(true);
+});
+
+// finding 7: a watch that was refused is never given back, so its unwatch cannot end another holder's unit
+it('gives back only a watch that succeeded', async () => {
+  const fake = fakeClient({ 'git.unwatch': () => undefined });
+  let shown = false;
+  const wrapper = ({ children }: { children: ReactNode }) => <ShownProvider shown={shown}>{children}</ShownProvider>;
+  const { rerender, unmount } = renderHook(() => useGitWatch(APP, '/repo', fake.client), { wrapper });
+  await act(async () => fake.fail('git.watch', 'machine did not answer git.watch within 40 s', 'timeout'));
+  shown = true;
+  rerender();
+  await act(async () => fake.reply('git.watch', status('/repo')));
+  expect(fake.invoked('git.unwatch')).toEqual([]); // the refused listed watch holds nothing
+  unmount();
+  await act(async () => {});
+  expect(fake.invoked('git.unwatch')).toEqual([{ directory: '/repo', shown: true }]);
+});

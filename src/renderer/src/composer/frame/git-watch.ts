@@ -24,39 +24,54 @@ export type GitWatch = { status: GitStatus; error: null } | { status: null; erro
 const CHECKED_AT: ReadonlySet<string> = new Set(['checkedAt']);
 // M19: the same answer as held (a status's read time aside, which nothing draws): a watch taken again on return draws nothing
 const sameAnswer = (a: GitWatch, b: GitWatch) => a.error === b.error && (a.status === null || b.status === null ? a.status === b.status : sameValue(a.status, b.status, CHECKED_AT));
+// M19 (the high review's finding 6): a status read before the one held (a watch's answer that a `git.changed` overtook)
+const older = (held: GitWatch, next: GitWatch) => held.status !== null && next.status !== null && next.status.checkedAt < held.status.checkedAt;
+
+type Held = { machine: MachineRef; directory: string; answer: GitWatch };
 
 export function useGitWatch(appSessionId: AppSessionId, directory: string | null, client: MawsBridge = ipc): GitWatch | null {
   const machine = machineOf(appSessionId);
-  const [watch, setWatch] = useState<{ machine: MachineRef; directory: string; answer: GitWatch } | null>(null);
+  const [watch, setWatch] = useState<Held | null>(null);
   const shown = useShown();
+  // M19: the root the folder's watches found, kept across a re-watch for a change of `shown`, so a `git.changed` told
+  // while the new watch is in flight still reaches the composer
+  const root = useRef<{ machine: MachineRef; directory: string; repoRoot: string } | null>(null);
   // M19: the latest watch sent, so a watch given back for a flag change waits until the next one of its folder answered
   const latest = useRef<{ key: string; landed: Promise<unknown> } | null>(null);
+  const answered = (at: { machine: MachineRef; directory: string }, answer: GitWatch) =>
+    setWatch((held) => (held !== null && held.machine === at.machine && held.directory === at.directory && (sameAnswer(held.answer, answer) || older(held.answer, answer)) ? held : { ...at, answer }));
+  useEffect(() => {
+    if (!directory) return;
+    return client.on('git.changed', (e, from) => {
+      const known = root.current;
+      if (known !== null && known.machine === machine && known.directory === directory && from.machine === machine && e.repoRoot === known.repoRoot) answered({ machine, directory }, { status: e.status, error: null });
+    });
+  }, [machine, directory, client]);
   useEffect(() => {
     if (!directory) return;
     let live = true;
-    let repoRoot: string | null = null;
-    const off = client.on('git.changed', (e, from) => {
-      if (live && repoRoot !== null && from.machine === machine && e.repoRoot === repoRoot) setWatch({ machine, directory, answer: { status: e.status, error: null } });
-    });
     const key = `${machine}\n${appSessionId}\n${directory}`;
-    const answered = (answer: GitWatch) => setWatch((held) => (held !== null && held.machine === machine && held.directory === directory && sameAnswer(held.answer, answer) ? held : { machine, directory, answer }));
+    // M19 (finding 7): whether this watch holds anything to give back; a refusal or a timeout holds nothing
     const landed = client.invoke('git.watch', { directory, shown }, pathTarget(machine, appSessionId)).then((result) => {
-      if (!live) return;
-      if (!result.ok) {
-        answered({ status: null, error: result.error.message });
-        return;
+      if (live) {
+        if (!result.ok) answered({ machine, directory }, { status: null, error: result.error.message });
+        else {
+          root.current = { machine, directory, repoRoot: result.value.repoRoot };
+          answered({ machine, directory }, { status: result.value, error: null });
+        }
       }
-      repoRoot = result.value.repoRoot;
-      answered({ status: result.value, error: null });
+      return result.ok;
     });
     latest.current = { key, landed };
     return () => {
       live = false;
-      off();
       // Main acquires ownership only after its asynchronous repository reads; release cannot overtake that acquire. M19: the
       // watch that replaces this one for the same folder (a flag change) is answered first, read once this one has been
       const replaced = () => (latest.current !== null && latest.current.key === key ? latest.current.landed : undefined);
-      void landed.then(replaced).then(() => client.invoke('git.unwatch', { directory, shown }, pathTarget(machine, appSessionId)));
+      void landed.then(async (held) => {
+        await replaced();
+        if (held) await client.invoke('git.unwatch', { directory, shown }, pathTarget(machine, appSessionId));
+      });
     };
   }, [machine, appSessionId, directory, client, shown]);
   return watch !== null && watch.machine === machine && watch.directory === directory ? watch.answer : null;
