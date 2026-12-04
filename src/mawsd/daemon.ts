@@ -124,7 +124,7 @@ import { endableClientRef, type ClientRef, type Reader } from '@shared/ipc/clien
 import { ipcError } from '@shared/ipc/errors';
 import { HostCommandError } from '@shared/host/runtime';
 import type { HostResponse } from '@shared/ipc/host-protocol';
-import { MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host';
+import { INTEREST_SHOWN_MINOR, MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host'; // perf-under-load M12: INTEREST_SHOWN_MINOR
 import type { DaemonHost, DaemonStatus } from '@shared/ipc/schema/daemon';
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import { WIRE_MINOR } from '@shared/ipc/wire';
@@ -677,22 +677,42 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const clientEngine = engineRequests({ hosts, clocks, log });
 
   // --- the interest union (OX5): the relay connection's set and the endpoint's remote viewers -------------------------
-  const interests = new Map<string, readonly AppSessionId[]>();
+  // perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §G, DL-52): with what the
+  // app shows. A remote viewer's sessions are listed as shown, since no reader reports whether its page is visible, so a
+  // session a reader has open keeps its follow as it did. The list goes upstream only while the app names one, and only
+  // to an engine host of its minor; otherwise the union alone, all of it shown (today's reading).
+  type Holding = { sessions: readonly AppSessionId[]; shown?: readonly AppSessionId[] };
+  const interests = new Map<string, Holding>(); // 'app', or a remote viewer's `viewer:<id>`
   let interestSent = '';
-  const union = (): AppSessionId[] => [...new Set([...interests.values()].flat())].sort();
-  const sendInterest = async (force = false): Promise<HostResponse> => {
-    const sessions = union();
-    clocks.interest(sessions.length === 0);
-    const key = sessions.join('\n');
-    const ok: HostResponse = { t: 'res', id: 'interest', ok: true, value: undefined };
-    if ((!force && key === interestSent) || hosts.parked('engine-host')) return ok; // a parked host hears it at its next link
-    interestSent = key;
-    if (sessions.length > MAX_INTEREST) log(`the interest union holds ${sessions.length} sessions; sending the first ${MAX_INTEREST}`);
-    return hosts.forward('engine-host', { name: 'host.interest', input: { sessions: sessions.slice(0, MAX_INTEREST) } });
+  const union = (pick: (holding: Holding, holder: string) => readonly AppSessionId[] = (holding) => holding.sessions): AppSessionId[] =>
+    [...new Set([...interests].flatMap(([holder, holding]) => pick(holding, holder)))].sort();
+  const interestInput = (): CommandInput<'host.interest'> => {
+    const sessions = union().slice(0, MAX_INTEREST);
+    const shown = interests.get('app')?.shown;
+    if (shown === undefined || (hosts.peer('engine-host')?.minor ?? -1) < INTEREST_SHOWN_MINOR) return { sessions };
+    const kept = new Set(sessions);
+    return { sessions, shown: union((holding, holder) => (holder === 'app' ? shown : holding.sessions)).filter((id) => kept.has(id)) };
   };
-  const setInterest = (holder: string, sessions: readonly AppSessionId[] | null) => {
+  const sendInterest = async (force = false): Promise<HostResponse> => {
+    const all = union();
+    clocks.interest(all.length === 0);
+    const ok: HostResponse = { t: 'res', id: 'interest', ok: true, value: undefined };
+    if (hosts.parked('engine-host')) return ok; // a parked host hears it at its next link
+    // M12 (M14's review): nor is a link with no welcome yet sent anything: what it would carry is read against the host's
+    // minor, and a send queued now would arrive after the link's ready sends the whole state (below, at each fresh link)
+    // and overwrite it. The state is kept and that send carries it; the asker is answered now, since the welcome may never
+    // come (a relaunch that does not answer) and an answer waiting on it would hold the relay's work.
+    if (hosts.peer('engine-host') === null) return ok;
+    const input = interestInput();
+    const key = JSON.stringify(input);
+    if (!force && key === interestSent) return ok;
+    interestSent = key;
+    if (all.length > MAX_INTEREST) log(`the interest union holds ${all.length} sessions; sending the first ${MAX_INTEREST}`);
+    return hosts.forward('engine-host', { name: 'host.interest', input });
+  };
+  const setInterest = (holder: string, sessions: readonly AppSessionId[] | null, shown?: readonly AppSessionId[]) => {
     if (sessions === null) interests.delete(holder);
-    else interests.set(holder, sessions);
+    else interests.set(holder, { sessions, ...(shown !== undefined && { shown }) });
   };
 
   // --- browser work (P5 O17 M3; browser-work.ts): the fence's daemon side ----------------------------------------------
@@ -869,8 +889,9 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const input = (request.input ?? {}) as Record<string, unknown>;
     switch (request.name) {
       case 'host.interest': {
-        if (!Array.isArray(input.sessions) || !input.sessions.every((id) => typeof id === 'string')) return null; // the host refuses it as it is
-        setInterest('app', input.sessions as AppSessionId[]);
+        const ids = (value: unknown): value is AppSessionId[] => Array.isArray(value) && value.every((id) => typeof id === 'string');
+        if (!ids(input.sessions) || (input.shown !== undefined && !ids(input.shown))) return null; // the host refuses it as it is
+        setInterest('app', input.sessions, input.shown as AppSessionId[] | undefined); // perf-under-load M12
         return sendInterest();
       }
       case 'host.stopAll':
