@@ -10,10 +10,10 @@ import { useTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
 import { ipcRewind } from '../../transcript/source/ipc';
 import { useAgentLookup } from '../../transcript/view/agent-lookup';
-import { useRegisteredActions, useRegisteredRequestRenderer } from '../../transcript/view/registry';
+import { useRegisteredActions } from '../../transcript/view/registry';
 import type { TranscriptActions } from '../../transcript/view/context'; // UX wave U3b
 import { Transcript, type TranscriptListHandle } from '../../transcript/view/Transcript';
-import { actsOf, LIVE_LINE_ALONE, peerActions, readOnlyRequest, useViewLane, type TranscriptSlotProps } from '../../transcript/view/TranscriptSlot'; // Peers M3: actsOf, peerActions, readOnlyRequest
+import { actsOf, LIVE_LINE_ALONE, peerActions, useMountRequestRenderer, useViewLane, type TranscriptSlotProps } from '../../transcript/view/TranscriptSlot'; // Peers M3: actsOf, peerActions, useMountRequestRenderer
 import { useRemoteTranscript } from '../remote-source';
 import { useLaneAStreaming } from '../stream/use-overlay';
 import { drawnRows } from './drawn-rows';
@@ -37,8 +37,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
     delete merged.useRunningLaunch;
     return mount === undefined ? merged : peerActions(merged); // Peers M3
   }, [registered, overrides, mount]);
-  const registeredRequest = useRegisteredRequestRenderer();
-  const renderRequest = mount === 'peer-read-only' ? readOnlyRequest : registeredRequest; // Peers M3
+  const renderRequest = useMountRequestRenderer(appSessionId, mount); // Peers M3: a peer's scoped to it
   const transcript = useRemoteTranscript(appSessionId)!;
   const state = useStore(transcript.state);
   const storeKey = transcript.key;

@@ -28,7 +28,7 @@ import { chunksSettled } from '../lazy'; // the U4a landing's unit shard
 import { BASH_RESULT, builder, request, task, tool, uuid } from '../model/test-events';
 import type { Row } from '../model/rows';
 import { registeredActions } from './registry';
-import { viewLaneOf } from './TranscriptSlot'; // UX wave U2b
+import { peerActions, viewLaneOf } from './TranscriptSlot'; // UX wave U2b; Peers M3: peerActions
 import { resetOwnerChannelStore, useOwnerChannelStore } from '../../stores/owner-channel'; // UX wave U2b
 import { useSettings } from '../../stores/settings'; // UX wave U2b
 import { noteOwnPrompt, resetReader } from '../../sessions/share/reader'; // board 525
@@ -175,6 +175,14 @@ describe('TranscriptSlot', () => {
     for (const summary of screen.getAllByRole('button', { name: 'Turn summary' })) fireEvent.click(summary);
     expect(screen.queryAllByRole('button', { name: 'Restore files to before this turn' })).toHaveLength(mount === undefined ? 1 : 0);
     expect(editAndResubmit).not.toHaveBeenCalled();
+  });
+
+  // Peers M3 (§7; the review's finding 3): an artifact of the peer's opens from its conversation, and none is restored
+  // from it; the delete row draws its Undo only with the action (rows/Artifact.tsx), which neither mount keeps
+  it('keeps an artifact’s opening on a peer’s mount and withholds its Undo', () => {
+    const kept = peerActions({ openArtifact: vi.fn(), undeleteArtifact: vi.fn(async () => null) });
+    expect(kept.openArtifact).toBeDefined();
+    expect('undeleteArtifact' in kept).toBe(false);
   });
 
   // The word cut (T20): the session's own folder is not named, so a call that ran in the record's worktree checkout names

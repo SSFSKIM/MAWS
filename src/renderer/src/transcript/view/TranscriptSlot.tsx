@@ -28,7 +28,7 @@
 // ('peer-read-only') draws a waiting request as a line, without its answer controls. Absent, the slot draws as before.
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { useWorkingFolder } from '../../sessions/working-folder';
-import { lazy, Suspense, useEffect, useMemo, type ReactNode } from 'react'; // Peers M3: ReactNode
+import { lazy, Suspense, useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { isAddress, machineOf } from '@shared/machine/address'; // UX wave U2b
 import type { OwnerChannelState } from '@shared/owner/state'; // UX wave U2b
@@ -52,10 +52,9 @@ import { useLaneAStreaming } from '../../lane-a/stream/use-overlay'; // P5 O9 M5
 import { useRemoteLaneA } from '../../lane-a/remote-session'; // P5 O9 M9
 import { useSessionControls } from '../../session/controls/controls-for'; // P5 O9 M5
 import { turnAtRest } from '../../session/controls/types'; // board 940
-import { useRegisteredActions, useRegisteredRequestRenderer } from './registry';
+import { useRegisteredActions, useRegisteredRequestRenderer, type RegisteredRequestRenderer } from './registry';
 import { useSheetKnown } from '../../tools/sheet/known'; // the question sheet's C6.2
-import { storeKeyOf, Transcript } from './Transcript';
-import { END_ROW } from '../model/keys'; // Peers M3
+import { storeKeyOf, Transcript, type TranscriptProps } from './Transcript';
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 const queueStore = readable(useQueueStore); // perf-under-load M7: read while shown (`useWhileShown`)
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
@@ -98,21 +97,20 @@ export function useModDraws(appSessionId: AppSessionId | null): boolean {
 // Peers M3: a peer's mount (`TranscriptSlotProps.mount`)
 export type PeerMount = 'peer-live' | 'peer-read-only';
 const ACTS_OF: Record<PeerMount, 'answers' | 'none'> = { 'peer-live': 'answers', 'peer-read-only': 'none' };
-/** What a peer's mount withholds of the actions: every one that changes the session but an answer. */
+/** What a peer's mount withholds of the actions: every one that changes the session but an answer, and an artifact's Undo. */
 export function peerActions(actions: Partial<TranscriptActions>): Partial<TranscriptActions> {
   const kept: Partial<TranscriptActions> = { ...actions, editAndResubmit: () => {}, editPrompt: () => {} };
   delete kept.forkFrom;
   delete kept.useRunningLaunch;
   delete kept.renderBlockedCall;
+  delete kept.undeleteArtifact; // §7: a peer's artifacts open from its conversation; none is restored from it
   return kept;
 }
-/** A waiting request in a read-only mount: a line naming it, with no controls; the transcript's end draws none. */
-export const readOnlyRequest = (slot: Extract<Row, { kind: 'request_slot' }>): ReactNode =>
-  slot.id === END_ROW ? null : (
-    <p role="status" className="transcript-slot-placeholder">
-      {`Waiting for you · ${slot.toolName ?? slot.requestKind}`}
-    </p>
-  );
+/** The registered request renderer for a mount: a peer's looks in the peer's session alone, read only as words. */
+export function useMountRequestRenderer(appSessionId: AppSessionId, mount: PeerMount | undefined): TranscriptProps['renderRequest'] {
+  const registered = useRegisteredRequestRenderer(); // C7's card; the placeholder until it registers
+  return useMemo(() => (registered === undefined || mount === undefined ? registered : (slot: Parameters<RegisteredRequestRenderer>[0]) => registered(slot, { appSessionId, readOnly: mount === 'peer-read-only' })), [registered, appSessionId, mount]);
+}
 export const actsOf = (mount: PeerMount | undefined): 'answers' | 'none' | undefined => (mount === undefined ? undefined : ACTS_OF[mount]);
 
 export interface TranscriptSlotProps {
@@ -162,8 +160,7 @@ function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presen
     const merged = overrides ? { ...registered, ...overrides } : registered;
     return mount === undefined ? merged : peerActions(merged); // Peers M3
   }, [registered, overrides, mount]);
-  const registeredRequest = useRegisteredRequestRenderer(); // C7's card; the placeholder until it registers
-  const renderRequest = mount === 'peer-read-only' ? readOnlyRequest : registeredRequest; // Peers M3
+  const renderRequest = useMountRequestRenderer(appSessionId, mount); // Peers M3: a peer's scoped to it
   const source = ipcSource(appSessionId, agentId); // memoised per key
   const storeKey = storeKeyOf(source);
   useAgentLookup(storeKey, appSessionId); // L197: an agent no loaded turn launched, named from the session's task graph

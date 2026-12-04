@@ -199,7 +199,7 @@ function UserBubble({ row }: { row: UserRowData }) {
   return (
     <section className="transcript-user" aria-label={author === null ? 'Your message' : `${author}'s message`} data-author={author === null ? undefined : 'other'} data-pending={row.pending} data-steer={row.steer ? '' : undefined} data-dropped={row.dropped ? '' : undefined}>
       {author !== null && <div className="transcript-user-author">{author}</div>}
-      {renderEditor && variant === 'session' ? renderEditor({ storeKey, row, children: bubble }) : bubble}
+      {renderEditor && variant === 'session' && acts === undefined ? renderEditor({ storeKey, row, children: bubble }) : bubble /* Peers M3: an edit started in the tab never draws in a peer's mount */}
     </section>
   );
 }
