@@ -853,11 +853,15 @@ const u6b2Commands = {
 // asking page hands main a document it composed, at most SEALED_DOCUMENT_MAX bytes as UTF-8, and main answers a token of
 // its file frames whose one address serves that document from memory under the sealed frame's policy; the page releases
 // it with `layout.releaseFrame`, as any token. Neutral: the board and the question sheet frame through it alike.
-const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
-export const SealedDocumentSchema = z
-  .string()
-  .max(SEALED_DOCUMENT_MAX) // a UTF-8 encoding is never shorter than the string's code units: a cheap refusal first
-  .refine((document) => utf8Bytes(document) <= SEALED_DOCUMENT_MAX, `at most ${SEALED_DOCUMENT_MAX} bytes as UTF-8`);
+// A UTF-8 encoding takes 1 to 3 bytes for each UTF-16 code unit. So a string longer than the bound is refused by its
+// length alone, one whose every unit could take 3 bytes and still fit is taken by its length alone, and only a string
+// between the two is encoded and counted: no oversize document is ever encoded.
+export function fitsSealedDocument(document: string): boolean {
+  if (document.length > SEALED_DOCUMENT_MAX) return false;
+  if (document.length * 3 <= SEALED_DOCUMENT_MAX) return true;
+  return new TextEncoder().encode(document).length <= SEALED_DOCUMENT_MAX;
+}
+export const SealedDocumentSchema = z.string().refine(fitsSealedDocument, `at most ${SEALED_DOCUMENT_MAX} bytes as UTF-8`);
 const b7Commands = {
   'layout.sealedFrame': { input: z.strictObject({ document: SealedDocumentSchema }), output: z.strictObject({ token: FrameTokenSchema, url: z.string() }), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;

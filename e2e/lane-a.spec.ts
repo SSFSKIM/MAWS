@@ -47,7 +47,7 @@ import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
 import { TASKS } from '../src/renderer/src/task-board-app/copy'; // the Task Board's B3 M2
 import { frameDocument, httpServer, httpsServer, linkAt, listenForFrame, outsideAt, PLACE, recordsOf, SECOND_PLACE, textAt, type FrameRecord, type RigServer } from '../apps/sheet-page/e2e/sealed-frame'; // the Task Board's B7 M4
-import { framePlacement, sealAndFrame, spinningDocument, trustedNameHook } from './support/sealed-frame-app'; // the Task Board's B7 M4
+import { framePlacement, sealAndFrame, spinningDocument, trustedNameHook, udpCounter, webTransportControl } from './support/sealed-frame-app'; // the Task Board's B7 M4
 import { latencyBudgets } from './support/latency'; // the Task Board's B7 M4: the load-aware bound
 
 function invoke<N extends CommandName>(page: Page, name: N, input: CommandInput<N>): Promise<CommandResult<N>> {
@@ -712,6 +712,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     bridge.emit({ type: 'step', phase: 'end', ...step });
     bridge.emit({ type: 'turn', phase: 'complete', turnId: 'turn-s' });
     expect(c.maws.consoleErrors()).toEqual([]);
+    // the Task Board's B7: the app's page with a session open and its reply drawn as markdown; main's filter cancelled
+    // none of its requests as coming from a frame it could not read (main.log holds every line main logged)
+    expect(readFileSync(join(c.maws.userData, 'logs', 'main.log'), 'utf8')).not.toContain('[frame-policies] cancelled');
   });
 
   // The M8 sitting: an interrupt's partial reply stays, settled (no longer streaming). The M10 sitting: the session kept
@@ -3537,6 +3540,7 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
     writeFileSync(openLog, '');
     const https = await httpsServer(PUBLIC);
     const http: RigServer = await httpServer();
+    const quic = await udpCounter(); // where a WebTransport session's packets would land
     try {
       const hook = join(scratch, 'trusted-name.cjs');
       writeFileSync(hook, trustedNameHook(PUBLIC, https.cert));
@@ -3547,7 +3551,7 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
       const windows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
       const before = await windows();
       const httpsOrigin = `https://${PUBLIC}:${https.port}`;
-      const html = frameDocument({ n: 1, link: `${httpsOrigin}/opened`, tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}` } });
+      const html = frameDocument({ n: 1, link: `${httpsOrigin}/opened`, tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}`, transport: `https://127.0.0.1:${quic.port}/` } });
       const url = (await page.evaluate(`(async () => { (${listenForFrame.toString()})(false); return await (${sealAndFrame.toString()})(${JSON.stringify({ document: html, place: PLACE })}); })()`)) as string;
       expect(url).toMatch(/^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
 
@@ -3563,9 +3567,19 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
       expect(report.local, 'the rig’s server by its loopback address, refused by main’s filter').toMatch(/^failed: /);
       expect(report.frameHostTasks).toMatch(/^failed: /);
       expect(report.violations).toEqual(expect.arrayContaining([expect.stringMatching(/^connect-src http:\/\/public\.example/)]));
+      // WebTransport never passes main's request filter, and Chromium 152 has no switch that removes it: what keeps a
+      // sealed frame's session off a local address is Local Network Access (kLocalNetworkAccessChecksWebTransport). The
+      // frame aims one at a UDP socket on 127.0.0.1; no packet may reach it. Then the control: the same call from a
+      // loopback page, which Local Network Access lets through, must reach it, or the socket could not have seen one.
+      const frameDatagrams = quic.count();
+      const control = await webTransportControl(app, `http://127.0.0.1:${http.port}/control`, `https://127.0.0.1:${quic.port}/`);
+      await expect.poll(() => quic.count(), { timeout: 5_000, message: 'the control’s session reached the socket' }).toBeGreaterThan(frameDatagrams);
+      test.info().annotations.push({ type: 'WebTransport to a local address', description: JSON.stringify({ frame: { api: report.webTransportApi, outcome: report.webTransport, datagrams: frameDatagrams }, control: { ...control, datagrams: quic.count() - frameDatagrams } }) });
+      expect(frameDatagrams, 'no packet of the sealed frame’s WebTransport session reached the local socket').toBe(0);
+      expect(control.api).toBe('function');
 
       await page.waitForTimeout(1_000);
-      expect(http.paths, 'nothing reached the plain http server').toEqual([]);
+      expect(http.paths, 'nothing of the frame’s reached the plain http server; the control loaded its page').toEqual(['/control']);
       // the https server: the public name's fetch, and nothing a refusal kept back (no /local, /form, /popup, /top)
       expect(https.paths.filter((path) => path !== '/favicon.ico').sort()).toEqual(['/ok']);
       expect(readFileSync(openLog, 'utf8').split('\n').filter((line) => line.startsWith('openExternal ')), 'the frame’s window.open opened nothing').toEqual([]);
@@ -3573,6 +3587,7 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
     } finally {
       await https.close();
       await http.close();
+      await quic.close();
     }
   });
 

@@ -3,6 +3,8 @@
 // it asks main for a sealed token with `layout.sealedFrame` and frames the token's address as M6 will, at a fixed place,
 // so a press can be aimed with no read of the page. What the page and its frames do is the shared support's
 // (apps/sheet-page/e2e/sealed-frame.ts), so the page's witnesses and the app's read the same frame and the same listener.
+import { createSocket } from 'node:dgram';
+import type { AddressInfo } from 'node:net';
 import type { ElectronApplication } from '@playwright/test';
 import type { Place } from '../../apps/sheet-page/e2e/sealed-frame';
 
@@ -80,4 +82,47 @@ const TRUSTED = ${JSON.stringify(trusted)};
 const body = (pem) => String(pem).replace(/-----[^-]+-----|\\s+/g, '');
 app.once('ready', () => session.defaultSession.setCertificateVerifyProc((request, callback) => callback(body(request.certificate.data) === TRUSTED ? 0 : -3)));
 `;
+}
+
+/**
+ * A UDP socket on 127.0.0.1 that counts the datagrams it receives and answers none. A WebTransport session is QUIC over
+ * UDP, and its client sends its first packet before any answer, so a count above zero means a session's packets left
+ * the page that opened it. Main's request filter never sees WebTransport, so this socket is where it is measured.
+ */
+export async function udpCounter(): Promise<{ port: number; count(): number; close(): Promise<void> }> {
+  const socket = createSocket('udp4');
+  let received = 0;
+  socket.on('message', () => void (received += 1));
+  await new Promise<void>((done) => socket.bind(0, '127.0.0.1', done));
+  return { port: (socket.address() as AddressInfo).port, count: () => received, close: () => new Promise<void>((done) => socket.close(() => done())) };
+}
+
+/**
+ * The control for a WebTransport probe: main opens a hidden window on a partition of its own (no filter, no policy of the
+ * app's), loads `page` (a loopback page: a secure context in the local address space, which Local Network Access lets
+ * reach a local address), and opens a WebTransport session to `target` from it, as the sealed frame does. Answers what
+ * the API was and how `ready` ended; the window is destroyed before it answers.
+ */
+export async function webTransportControl(app: ElectronApplication, page: string, target: string): Promise<{ api: string; outcome: string }> {
+  return app.evaluate(async ({ BrowserWindow }, { page, target }) => {
+    const win = new BrowserWindow({ show: false, webPreferences: { partition: 'e2e-webtransport-control', sandbox: true, contextIsolation: true } });
+    try {
+      await win.loadURL(page);
+      return (await win.webContents.executeJavaScript(`(async () => {
+        const api = typeof WebTransport;
+        if (api !== 'function') return { api, outcome: 'none' };
+        try {
+          const session = new WebTransport(${JSON.stringify(target)});
+          const settled = session.ready.then(() => 'ready', (error) => 'rejected: ' + error.name);
+          const outcome = await Promise.race([settled, new Promise((done) => setTimeout(() => done('pending'), 3000))]);
+          try { session.close(); } catch (error) {}
+          return { api, outcome };
+        } catch (error) {
+          return { api, outcome: 'refused: ' + error.name };
+        }
+      })()`)) as { api: string; outcome: string };
+    } finally {
+      win.destroy();
+    }
+  }, { page, target });
 }

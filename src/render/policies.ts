@@ -108,7 +108,8 @@ export function shouldCancelForOwner(details: { url: string; webContentsId: numb
 export type SealedHost = (host: string) => boolean;
 
 // Whether a frame lies beneath a sealed token's frame and beneath no other store frame: every store frame at or above it
-// is a sealed token, and there is at least one. Null when that cannot be read (a frame Electron has disposed).
+// is a sealed token, and there is at least one. Null when that cannot be read: a frame Electron has disposed, or a chain
+// deeper than MAX_DEPTH, whose top was never reached, so a store frame of another kind may stand above.
 export function beneathSealedFrame(frame: FrameLike | null | undefined, sealedOf: SealedHost): boolean | null {
   try {
     let current = frame ?? null;
@@ -118,6 +119,7 @@ export function beneathSealedFrame(frame: FrameLike | null | undefined, sealedOf
       if (!sealedOf(artifactIdOf(current.url))) return false; // a file's frame or an artifact's above it: judged as that frame
       sealed = true;
     }
+    if (current) return null; // the walk stopped at its cap, short of the top
     return sealed;
   } catch {
     return null;
@@ -135,6 +137,18 @@ function webScheme(url: string): boolean {
 }
 const publicWeb = (url: string): boolean => webScheme(url) && !isLocalAddress(url);
 
+// The cancel for a frame that can no longer be read (see `shouldCancelRequest`): its own rule, so the listener can log
+// each request it refuses and a wrong block shows in main's log instead of failing silently.
+export function unknownFrameToLocal(details: { url: string; initiatorOrigin?: string; sealed?: boolean | null }): boolean {
+  return details.sealed === null && details.initiatorOrigin === 'null' && webScheme(details.url) && isLocalAddress(details.url);
+}
+
+// What main's log says of a request `unknownFrameToLocal` cancelled: the address's host and the resource's type, never
+// its path or query, which may carry what a page sent.
+export function unknownFrameLine(url: string, resourceType: string | undefined): string {
+  return `[frame-policies] cancelled a request from a frame that could not be read, to a local address: ${new URL(url).host} ${resourceType ?? 'unknown'}`;
+}
+
 // A request whose frame is (or lies beneath) a store frame, or whose initiator is the scheme (an unsandboxed frame
 // reports it; a sandboxed one reports the opaque "null"), for anything outside the scheme, the PDF viewer's files and
 // `chrome://resources/`: http, https, ws, wss and file alike. `data:` and `blob:` never reach `webRequest`. Unlike the
@@ -146,15 +160,17 @@ const publicWeb = (url: string): boolean => webScheme(url) && !isLocalAddress(ur
 // elsewhere; no other origin is trusted, an opaque one, a store frame's or the PDF viewer's included.
 // The Task Board's B7 (J6's first condition): `sealed`, `beneathSealedFrame` of the request's frame, given only where
 // sealed tokens can exist (main's two partitions; the render host's pass none). A request beneath a sealed frame alone
-// passes to the public web and nothing else. A frame that can no longer be read may have been a sealed one, whose policy
+// passes to the public web and nothing else: it is decided before the allowances a legacy store frame has (the PDF
+// viewer's files, `chrome://resources/`), so only the scheme's own address is left to it, its own token alone (another
+// was refused above, and the owner's check judges its own). A frame that can no longer be read may have been a sealed one, whose policy
 // lets it fetch over https: so a request from such a frame with an opaque initiator, to a web address that is local, is
 // cancelled too, where the old rule leaned on a frame's policy having no network at all.
 export function shouldCancelRequest(details: { url: string; beneath: boolean | null; initiatorOrigin?: string; shown?: string | null; appOrigin?: string | null; sealed?: boolean | null }): boolean {
   const fromApp = details.appOrigin != null && details.initiatorOrigin === details.appOrigin;
   if (!fromApp && crossesArtifacts(details.url, details.shown)) return true;
+  if (details.sealed === true) return !(isStoreUrl(details.url) || publicWeb(details.url));
+  if (unknownFrameToLocal(details)) return true;
   if (allowedBeneath(details.url)) return false;
-  if (details.sealed === true) return !publicWeb(details.url);
-  if (details.sealed === null && details.initiatorOrigin === 'null' && webScheme(details.url) && isLocalAddress(details.url)) return true;
   return details.beneath === true || isStoreUrl(details.initiatorOrigin);
 }
 
@@ -322,6 +338,7 @@ export function installFramePolicies(session: Session, env: SeamEnv, appOrigin: 
     const cancel =
       (ownerOf !== undefined && shouldCancelForOwner({ url: details.url, webContentsId: details.webContentsId, ownerOf })) ||
       (own ? own(details.url) : shouldCancelRequest({ url: details.url, beneath: beneathRead(() => details.frame), initiatorOrigin: details.initiatorOrigin, shown: shownRead(() => details.frame), appOrigin, ...(sealed !== undefined && { sealed }) }));
+    if (cancel && !own && unknownFrameToLocal({ url: details.url, initiatorOrigin: details.initiatorOrigin, sealed })) console.warn(unknownFrameLine(details.url, details.resourceType));
     if (ownerOf && isStoreUrl(details.url) && ownerOf(artifactIdOf(details.url)) !== undefined) writeSeam(env, `frame-decision ${cancel ? 'cancel' : 'pass'} ${details.webContentsId ?? 'none'} ${details.method} ${details.url}`);
     callback({ cancel });
   });

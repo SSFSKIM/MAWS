@@ -641,6 +641,10 @@ describe('a sealed token’s frame', () => {
     expect(beneathSealedFrame(chain(APP, PAGE, t.sealed), t.table.sealedOf)).toBe(false); // beneath an artifact's
     expect(beneathSealedFrame(chain(APP), t.table.sealedOf)).toBe(false);
     expect(beneathSealedFrame(disposed, t.table.sealedOf)).toBeNull();
+    // a chain deeper than the walk's cap: its top is never reached, so what stands above is unknown
+    const deep = chain(APP, t.sealed, ...Array.from({ length: 70 }, () => 'about:blank'));
+    expect(beneathSealedFrame(deep, t.table.sealedOf)).toBeNull();
+    expect(beneathSealedFrame(chain(APP, t.sealed, ...Array.from({ length: 60 }, () => 'about:blank')), t.table.sealedOf)).toBe(true); // within the cap
     t.table.release(t.sealedToken, t.owner);
     expect(beneathSealedFrame(chain(APP, t.sealed), t.table.sealedOf)).toBe(false); // released: no longer sealed
   });
@@ -651,6 +655,19 @@ describe('a sealed token’s frame', () => {
     for (const url of ['https://cdn.example.com/lib.js', 'http://example.com/', 'ws://example.com/socket', 'wss://example.org/socket', 'https://8.8.8.8/']) expect(from(url, frame, t.table.sealedOf), url).toBe(false);
     for (const url of ['file:///etc/hosts', 'chrome://settings/', 'ftp://example.com/', t.file, PAGE, 'https://127.0.0.1/', 'http://localhost:5173/']) expect(from(url, frame, t.table.sealedOf), url).toBe(true);
     expect(from(t.sealed, frame, t.table.sealedOf)).toBe(false); // its own token: the owner's check judges it, as any token's
+  });
+
+  it('gives a sealed frame none of a legacy store frame’s allowances: the PDF viewer’s files and chrome://resources/ are cancelled from it, and still pass from a file’s frame', () => {
+    const t = tokens();
+    const allowances = ['chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/pdf_embedder.css', 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html', 'chrome://resources/js/assert.js'];
+    for (const url of allowances) {
+      expect(from(url, chain(APP, t.sealed), t.table.sealedOf), `from a sealed frame: ${url}`).toBe(true);
+      expect(from(url, chain(APP, t.file), t.table.sealedOf), `from a file's frame: ${url}`).toBe(false);
+      expect(from(url, chain(APP, t.file, VIEWER), t.table.sealedOf), `from the viewer beneath a file's frame: ${url}`).toBe(false);
+    }
+    expect(from(t.sealed, chain(APP, t.sealed), t.table.sealedOf)).toBe(false); // the same-token exception stands
+    expect(from(t.file, chain(APP, t.sealed), t.table.sealedOf)).toBe(true); // another token, refused as before
+    expect(from(PAGE, chain(APP, t.sealed), t.table.sealedOf)).toBe(true); // an artifact, refused as before
   });
 
   it('judges a sealed frame beneath a file’s frame as the file’s frame, and a file’s frame as today', () => {
@@ -690,6 +707,7 @@ describe('a sealed token’s frame', () => {
     expect(shouldCancelRequest({ url: 'https://example.com/', beneath: null, initiatorOrigin: 'null', sealed: null })).toBe(false);
     expect(shouldCancelRequest({ url: 'https://127.0.0.1/', beneath: null, initiatorOrigin: 'file://', sealed: null })).toBe(false); // the app's own
     expect(shouldCancelRequest({ url: 'https://127.0.0.1/', beneath: null, initiatorOrigin: 'null' })).toBe(false); // no sealed tokens here: as before
+    expect(shouldCancelRequest({ url: 'chrome://resources/js/assert.js', beneath: null, initiatorOrigin: 'null', sealed: null })).toBe(false); // not a web address: as before
   });
 
   it('still refuses a sealed frame’s navigation, download and permissions, as a store frame’s', () => {
@@ -725,5 +743,31 @@ describe('a sealed token’s frame', () => {
     const without = new FakeSession();
     installFramePolicies(without as unknown as Session, {}, 'file://', t.table.ownerOf);
     expect(without.asked({ url: 'https://example.com/', webContentsId: 7, frame: chain(APP, t.sealed), initiatorOrigin: 'null' })).toBe(true);
+  });
+
+  it('logs each request it cancels because its frame could not be read: the host and the resource type, no path or query; and nothing for any other cancel or pass', () => {
+    const t = tokens();
+    const answers: boolean[] = [];
+    type Listener = (details: unknown, callback: (response: { cancel: boolean }) => void) => void;
+    const held: { listener?: Listener } = {};
+    const session = { webRequest: { onBeforeRequest: (_filter: unknown, l: Listener) => void (held.listener = l) }, on: () => {} };
+    installFramePolicies(session as unknown as Session, {}, 'file://', t.table.ownerOf, t.table.sealedOf);
+    const listener = held.listener!;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const ask = (details: Record<string, unknown>) => listener({ method: 'GET', webContentsId: 7, initiatorOrigin: 'null', ...details }, ({ cancel }) => answers.push(cancel));
+      ask({ url: 'https://127.0.0.1:8443/secret/path?token=abc', resourceType: 'xhr', frame: null }); // no frame named: logged
+      listener({ url: 'wss://localhost:9000/socket?k=v', method: 'GET', webContentsId: 7, initiatorOrigin: 'null', resourceType: 'webSocket', get frame(): never { throw new Error('Render frame was disposed') } }, ({ cancel }) => answers.push(cancel));
+      ask({ url: 'https://127.0.0.1/x', resourceType: 'xhr', frame: chain(APP, t.sealed) }); // a sealed frame's local request: its own rule, no line
+      ask({ url: 'https://example.com/x', resourceType: 'xhr', frame: null }); // passes
+      ask({ url: 'https://127.0.0.1/x', resourceType: 'script', frame: null, initiatorOrigin: 'file://' }); // the app's own: passes
+      expect(answers).toEqual([true, true, true, false, false]);
+      expect(warn.mock.calls.map((call) => call.join(' '))).toEqual([
+        '[frame-policies] cancelled a request from a frame that could not be read, to a local address: 127.0.0.1:8443 xhr',
+        '[frame-policies] cancelled a request from a frame that could not be read, to a local address: localhost:9000 webSocket',
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

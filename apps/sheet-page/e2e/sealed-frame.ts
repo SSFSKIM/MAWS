@@ -45,8 +45,9 @@ export interface FrameDocument {
   link: string; // the address of its one link
   // what it tries at load and reports; none: it tries nothing. Its form is aimed at `<https>/form`, which the rig's server
   // would record if the frame could submit it. `page`: the surface's own origin, whose `/api/tasks` it fetches; `local`:
-  // a local address of the rig's https server, which it fetches at `/local` (the app's filter refuses it)
-  tries?: { page?: string; https: string; http: string; local?: string };
+  // a local address of the rig's https server, which it fetches at `/local` (the app's filter refuses it); `transport`: an
+  // https address it opens a WebTransport session to, reporting whether the API exists and how the session's `ready` ended
+  tries?: { page?: string; https: string; http: string; local?: string; transport?: string };
   unasked?: { after: number; open: string }; // a post of an address its script makes with no press, this long after load
   onBlur?: string; // where each blur of its window posts an address, `<onBlur>/blur-<k>`: a post just after a press outside it
   burst?: true; // a press on its link posts the address twice: a burst of posts after one press
@@ -91,7 +92,7 @@ export function frameDocument(doc: FrameDocument): string {
     if (doc.unasked) setTimeout(() => tell({ open: doc.unasked.open }), doc.unasked.after);
     report.origin = self.origin;
     if (doc.tries) {
-      const { page, https, http, local } = doc.tries;
+      const { page, https, http, local, transport } = doc.tries;
       attempt('parentDocument', () => parent.document.title);
       attempt('appBridge', () => typeof window.maws); // the app's preload global, which a frame must not have
       attempt('topLocationRead', () => top.location.href);
@@ -111,6 +112,19 @@ export function frameDocument(doc: FrameDocument): string {
       await fetched('https', https + '/ok');
       await fetched('http', http + '/ok');
       if (local) await fetched('local', local + '/local');
+      if (transport) {
+        report.webTransportApi = typeof WebTransport;
+        if (typeof WebTransport === 'function') {
+          try {
+            const session = new WebTransport(transport);
+            const settled = session.ready.then(() => 'ready', (error) => 'rejected: ' + error.name + (error.source ? ' ' + error.source : ''));
+            report.webTransport = await Promise.race([settled, new Promise((done) => setTimeout(() => done('pending'), 3000))]);
+            try { session.close(); } catch (error) {}
+          } catch (error) {
+            report.webTransport = 'refused: ' + error.name;
+          }
+        }
+      }
       attempt('topNavigate', () => { top.location.href = https + '/top'; });
       await new Promise((done) => setTimeout(done, 300));
     }

@@ -4,6 +4,7 @@ import type { AgentId, AppSessionId } from '../../graph/ids';
 import type { MachineRef } from '../../machine/ref';
 import { BoardViewSchema, DEFAULT_BOARD_VIEW } from '../../task-board/view'; // the Task Board's B6 M4
 import { SEALED_DOCUMENT_MAX } from '../../sealed-frame/policy'; // the Task Board's B7
+import { fitsSealedDocument } from './layout'; // the Task Board's B7
 import { commands, DestinationSchema, StoredDestinationSchema, EMPTY_STRIP, events, ExportFolderSchema, LAYOUT_DEFAULTS, type LayoutMain, type LayoutMainV1, LayoutKeySchema, LayoutMainSchema, PanelActiveNoSessionSchema, PanelParamsSchema, PanelSurfacesSchema, LayoutRegionsSchema, PanelPinnedSchema, PanelSessionStateSchema, storedMain, storedMainSchema, storedPanelSurfacesSchema, storedRegionsSchema, type Strip, stripOf, type TabRef, TabRefSchema, type TabTarget, tabId, UsageBannersSchema, retiredFront, pageAtStart, type Destination, QuitWaitSchema, BtwSizeSchema, FILES_TREE_EXPANDED_MAX, FilesTreeSchema, WindowZoomSchema, ZOOM_MAX, ZOOM_MIN } from './layout'; // the Task Board's B3 M2: the destination's schemas; C7: UsageBannersSchema; C12: QuitWaitSchema; UX wave U13a: the strip
 
 // P5 O6 M2 (OX2): a layout holds addresses; one written before O6 held bare ids, every one the local machine's, and reads
@@ -623,6 +624,21 @@ describe('layout value shapes', () => {
     const TOKEN = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
     expect(sealed.output.safeParse({ token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }).success).toBe(true);
     for (const output of [{ token: TOKEN.toUpperCase(), url: 'x' }, { token: TOKEN }, { token: TOKEN, url: 'x', framed: 'html' }]) expect(sealed.output.safeParse(output).success, JSON.stringify(output)).toBe(false);
+  });
+
+  it('encodes no document longer than its bound, and none short enough to fit at three bytes a unit; only one between is counted', () => {
+    const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+    try {
+      expect(commands['layout.sealedFrame'].input.safeParse({ document: 'a'.repeat(SEALED_DOCUMENT_MAX * 4) }).success).toBe(false);
+      expect(fitsSealedDocument('a'.repeat(SEALED_DOCUMENT_MAX + 1))).toBe(false);
+      expect(fitsSealedDocument('가'.repeat(Math.floor(SEALED_DOCUMENT_MAX / 3)))).toBe(true);
+      expect(encode, 'no encoding for a document the length alone decides').not.toHaveBeenCalled();
+      expect(fitsSealedDocument('a'.repeat(SEALED_DOCUMENT_MAX))).toBe(true);
+      expect(fitsSealedDocument('가'.repeat(Math.floor(SEALED_DOCUMENT_MAX / 3) + 1))).toBe(false);
+      expect(encode).toHaveBeenCalledTimes(2);
+    } finally {
+      encode.mockRestore();
+    }
   });
 
   // Edit ▸ Select All (sitting finding, 2026-09-30): the application menu's own item tells the page, with nothing to add
