@@ -58,6 +58,7 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { BudgetState } from '@shared/ipc/schema/engine';
 import type { ClientRef } from '@shared/ipc/client'; // P5 O2 M2
 import { defaultBudgetKiB, evaluate, EXITED_ROWS_MAX, type BudgetPolicy, type BudgetVerdict } from './budget';
+import type { ReleaseTarget } from './release-gate'; // MAWS #974
 import { IdleRelease, type IdleReleasePolicy, type InterestAttention } from './idle-release'; // P5 O2 M2; M14: InterestAttention
 import type { LiveRow } from './live-ledger'; // E10
 import type { EngineSession } from './session';
@@ -199,6 +200,7 @@ export class ProcessTable {
   // answer named a server still pending, and whether an ask is under way
   private readonly reaps = new WeakMap<EngineSession, RowReap>();
   private readonly gate: Gate | null;
+  private readonly releaseGate: ((target: ReleaseTarget) => Promise<boolean>) | null; // MAWS #974
   private readonly psSync: () => string;
   private lastPs = '';
   private reads = 0; // each tree read numbered at its start, so a late one cannot undo a newer one's bindings (D52)
@@ -212,11 +214,12 @@ export class ProcessTable {
 
   // O16 M5: `gate`, the engine host's (absent: no observer, ever); `psSync`, the reap's step's tree read (by default `ps`
   // itself, or, when a test injects the sampler's `ps`, that sampler's last output: the test's process world)
-  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */; attentionGraceMs?: number /* perf-under-load M14: a test's grace */ } = {}) {
+  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */; attentionGraceMs?: number /* perf-under-load M14: a test's grace */; releaseGate?: (target: ReleaseTarget) => Promise<boolean> /* MAWS #974 */ } = {}) {
     this.ps = opts.ps ?? census;
     // perf-under-load M10: a test's injected `ps` is its whole process world, census and detail alike
     this.psDetail = opts.psDetail ?? (opts.ps ? null : readDetail);
     this.gate = opts.gate ?? null; // O16 M5
+    this.releaseGate = opts.releaseGate ?? null; // MAWS #974
     this.psSync = opts.psSync ?? (opts.ps ? () => this.lastPs : () => countedPs(readTreeSync)); // O16 M5; perf-under-load M0: counted
     this.procStartOf = opts.procStartOf ?? ((pid) => countedPs(() => psProcStart(pid))); // E10; perf-under-load M0: counted
     this.isAlive = opts.isAlive ?? pidAlive; // P5 O16 panel fix wave 1 follow-up
@@ -231,7 +234,7 @@ export class ProcessTable {
     this.idle = new IdleRelease({
       current: (session) => this.currentStatus(session), stateful: () => this.stateful, log: (line) => this.log(line), interestChanged: () => this.holdChanged(),
       ...(opts.attentionGraceMs !== undefined && { graceMs: opts.attentionGraceMs }), // perf-under-load M14
-      release: (session) => (this.isHiddenRow(session) ? (this.hiddenDue(session, 'idle'), false) : this.reapOf(session)?.due('idle') === true) /* O16 M5; ticket 851: a hidden row is ended, not released */,
+      release: (session) => (this.isHiddenRow(session) ? (this.hiddenDue(session, 'idle'), false) : this.idleDue(session)) /* O16 M5; ticket 851: a hidden row is ended, not released; MAWS #974: sminos asked first */,
       browserIdleDue: (appSessionId) => {
         if (this.hiddenIds.has(appSessionId)) return; // M2's review, finding 10: never a hidden id
         for (const listener of this.browserIdleListeners) this.safely('browser idle', () => listener(appSessionId));
@@ -657,6 +660,28 @@ export class ProcessTable {
     });
     this.reaps.set(session, { reap, channel, infrastructure: new Infrastructure(session.restoredInfrastructure), asked: null, pending: false, asking: false });
     session.noteReap({ state: reap.state, observer: reap.observer }, false);
+  }
+
+  // MAWS #974 (release-gate.ts): a row the idle release found due. Where sminos is to be asked first, the ask is a reap
+  // under way to the idle release (true: it keeps the row's clock), and the row goes to its reap only on the answer that
+  // it may stop, and only while that release is still the row's (no exit, no restart meanwhile); the reap then reads
+  // everything again, as at any due. An answer that keeps it running starts its clock again. A reap that does not take
+  // the row (another, the budget's, under way) leaves the clock started again too, as the idle release's own `false` would.
+  private idleDue(session: EngineSession): boolean {
+    const reap = this.reapOf(session);
+    if (reap === undefined) return false;
+    if (this.releaseGate === null) return reap.due('idle');
+    const status = session.status();
+    this.releaseGate({ appSessionId: status.appSessionId, engineSessionId: status.engineSessionId, sminosRoots: session.sminosRoots() })
+      .catch(() => false)
+      .then((mayStop) => {
+        if (this.reapOf(session) !== reap || !this.idle.handing(session)) return;
+        if (!mayStop || !reap.due('idle')) {
+          if (this.idle.handing(session)) this.idle.restart(session);
+        }
+      })
+      .catch((error: unknown) => this.log(`the release of ${status.appSessionId} failed: ${error instanceof Error ? error.message : String(error)}`));
+    return true;
   }
 
   // A budget reap ended without the exit: the marker clears, so the next evaluation may pick another.

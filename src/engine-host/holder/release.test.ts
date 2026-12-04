@@ -16,6 +16,7 @@ import { MemorySessionStateStore } from '../store/memory-session-state-store';
 import { endableClientRef } from '@shared/ipc/client'; // perf-under-load M14
 import { FakeObserver } from './fake-observer';
 import { Gate } from './gate';
+import type { ReleaseTarget } from '../release-gate'; // MAWS #974
 
 const IDLE_MS = 300;
 const SILENCE_MS = 200;
@@ -55,9 +56,9 @@ const until = async (check: () => boolean, what: string, ms = 3_000) => {
 };
 const proc = (pid: number, ppid: number, command: string, stat = 'S') => `${pid} ${ppid} 1024 ${stat} ${command}`;
 
-async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean; attentionGraceMs?: number } = {}) {
+async function rows(names: string[], opts: { mcp?: string[][]; servers?: Record<string, unknown>[]; store?: MemorySessionStateStore; psSync?: () => string; ps?: () => Promise<string>; hosted?: boolean; attentionGraceMs?: number; releaseGate?: (target: ReleaseTarget) => Promise<boolean> /* MAWS #974 */ } = {}) {
   const logs: string[] = [];
-  const table = new ProcessTable({ ps: opts.ps ?? (async () => tree.join('\n')), psSync: opts.psSync, sampleMs: 60_000, gate, log: (line) => void logs.push(line), ...(opts.attentionGraceMs !== undefined && { attentionGraceMs: opts.attentionGraceMs }) });
+  const table = new ProcessTable({ ps: opts.ps ?? (async () => tree.join('\n')), psSync: opts.psSync, sampleMs: 60_000, gate, log: (line) => void logs.push(line), ...(opts.attentionGraceMs !== undefined && { attentionGraceMs: opts.attentionGraceMs }), ...(opts.releaseGate && { releaseGate: opts.releaseGate }) });
   tables.push(table);
   const servers = opts.servers ?? (opts.mcp ?? []).map(([command, ...args], i) => ({ name: `s${i}`, status: 'connected', config: { type: 'stdio', command, args } }));
   const s = Object.fromEntries(names.map((name, i) => {
@@ -646,5 +647,53 @@ describe('the SIGTERM under the lease, through the table (D70)', () => {
     expect(logs.some((l) => /idle reap of a: no SIGTERM: interest held/.test(l))).toBe(true);
     expect(s.a!.session.lifecycle).toBe('ready');
     expect(s.a!.session.status().reap).toEqual({ state: 'idle', observer: 'healthy' });
+  });
+});
+
+// MAWS #974: the idle release asks sminos (`sminos release <id>`, release-gate.ts) before it hands the row to its reap
+describe('the idle release asks sminos first', () => {
+  it('a release sminos does not accept leaves the session running, and is asked again an idle time later', async () => {
+    const asked: ReleaseTarget[] = [];
+    const { table, s } = await rows(['a'], { releaseGate: async (target) => (asked.push(target), false) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => asked.length === 1, 'the first ask');
+    await sleep(IDLE_MS / 2);
+    expect(releasing(s.a!)).toBe(false);
+    expect(s.a!.session.status().reap?.state).toBe('idle');
+    await until(() => asked.length === 2, 'the ask an idle time later', IDLE_MS * 4);
+    expect(releasing(s.a!)).toBe(false);
+    expect(asked[0]).toMatchObject({ appSessionId: 'a', engineSessionId: engineIdOf(s.a!) });
+  });
+
+  it('one it accepts hands the row to its reap, which signals it', async () => {
+    const asked: ReleaseTarget[] = [];
+    const { table, s } = await rows(['a'], { releaseGate: async (target) => (asked.push(target), true) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => releasing(s.a!), 'the release');
+    expect(asked).toHaveLength(1);
+    expect(s.a!.session.status().reap).toEqual({ state: 'signalled', observer: 'absent' });
+  });
+
+  it('the reap reads the row again after the answer: a Keep set while sminos answers holds it', async () => {
+    let answer!: (ok: boolean) => void;
+    const { table, s } = await rows(['a'], { releaseGate: () => new Promise((resolve) => (answer = resolve)) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => answer !== undefined, 'the ask');
+    s.a!.session.setKept(true);
+    answer(true);
+    await sleep(IDLE_MS * 2);
+    expect(releasing(s.a!)).toBe(false);
+  });
+
+  it('a row that exited while sminos answered is not reaped', async () => {
+    let answer!: (ok: boolean) => void;
+    const { table, s, logs } = await rows(['a'], { releaseGate: () => new Promise((resolve) => (answer = resolve)) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => answer !== undefined, 'the ask');
+    s.a!.transport.exit(0);
+    await until(() => s.a!.session.status().process === 'exited', 'the exit');
+    answer(true);
+    await sleep(50);
+    expect(logs.filter((line) => /idle reap of a/.test(line))).toEqual([]);
   });
 });

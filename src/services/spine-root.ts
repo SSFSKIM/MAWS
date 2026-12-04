@@ -106,6 +106,8 @@ import { createSpineView } from './sessions/spine-view';
 import { stopParts, type Part } from './stop-parts';
 import { allSettling, Work, type Settling } from './work';
 import { startYield } from './sessions/yield';
+import { startReleaseEnder } from './sessions/release-end'; // MAWS #974
+import { locateReleaseCli } from './sheet/release'; // MAWS #974
 
 /**
  * A session's current transcript: the index row's path while it names the session's current engine session id (a
@@ -560,8 +562,19 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     // The session service (M3): intents, start, fork, archive, delete, rename and the trust check, reading the global
     // config and the store with the environment the engine receives. Its start resets every stale `self` holder at once
     // (D-16), then forgets stale bootstrap ids and reconciles interrupted handoffs once the engine host answers.
+    // MAWS #974: an archive or a delete ends sminos's release of the session, `sminos release <id> --end`, found as the
+    // sheet's door finds sminos, under the engine's environment
+    const releaseEnder = startReleaseEnder({
+      locate: async () => {
+        const shell = await engineEnv;
+        return locateReleaseCli({ env: deps.env, shell, configHome: claudeConfigDir(shell, shell.HOME || deps.home) });
+      },
+      log: (line) => console.warn(line),
+    });
+    parts.push(['release end', () => releaseEnder.stop()]);
     const service = new SessionService({
       index,
+      releaseEnd: (engineSessionId) => releaseEnder.end(engineSessionId), // MAWS #974
       host: {
         dispatch: hosts.dispatch,
         onEvent: (name, listener) => hosts.onEvent(name, listener),

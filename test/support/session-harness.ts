@@ -59,6 +59,7 @@ export class SessionHarness {
   readonly index: Index;
   readonly events: { name: string; payload: unknown }[] = [];
   readonly trashed: string[] = [];
+  readonly releaseEnded: string[] = []; // MAWS #974: the engine sessions whose sminos release was asked to end
   trashFails: ((path: string) => string | null) | null = null;
   // A crash point: a write the gate matches never completes (the app died before it landed). The gate belongs to one
   // boot's intent store: after `restart()` the old run stays hung at it for good (a dead app writes nothing more), and
@@ -122,6 +123,7 @@ export class SessionHarness {
         this.trashed.push(path);
       },
       port: this.opts.port ?? { reveal: async () => ({ revealed: true }) },
+      releaseEnd: (engineSessionId) => void this.releaseEnded.push(engineSessionId), // MAWS #974
       replay: this.opts.replay ?? null,
       settings: this.opts.settings,
       launchGate: this.opts.launchGate, // C12

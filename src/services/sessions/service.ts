@@ -1316,13 +1316,25 @@ export class SessionService {
   }
 
   archive(appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean; eligible?: () => Promise<boolean>; stillEligible?: () => boolean } = {}): Promise<ArchiveOutcome> {
-    return this.serial(appSessionId, async () => archiveRecord(await this.ready(), appSessionId, opts));
+    return this.serial(appSessionId, async () => {
+      const outcome = await archiveRecord(await this.ready(), appSessionId, opts);
+      if ('archived' in outcome) this.endRelease(appSessionId); // MAWS #974
+      return outcome;
+    });
+  }
+
+  // MAWS #974: the person is done with the session, so sminos's release of it ends (`release --end`, release-end.ts),
+  // whether MAWS released it or not: on a session with no mark sminos changes nothing
+  private endRelease(appSessionId: AppSessionId, engineSessionId = this.deps.index.sessions.get(appSessionId)?.engineSessionId ?? null): void {
+    if (engineSessionId !== null) this.deps.releaseEnd?.(engineSessionId);
   }
 
   remove(appSessionId: AppSessionId, stopIfLive: boolean): Promise<DeleteOutcome> {
     return this.serial(appSessionId, async () => {
+      const engineSessionId = this.deps.index.sessions.get(appSessionId)?.engineSessionId ?? null; // MAWS #974: read before the record goes
       const outcome = await deleteRecord(await this.ready(), { manifests: this.manifests, trash: this.deps.trash }, appSessionId, stopIfLive);
       if (outcome.status === 'deleted') {
+        this.endRelease(appSessionId, engineSessionId); // MAWS #974
         await this.rewinds.clear(appSessionId); // P5 O3-D M4: no conversation to repair
         // P5 O12 M11: the spawner's proof goes with the record; one left behind names a session that is gone
         await this.spawnerProofs.remove(appSessionId).catch((error: unknown) => this.log(`the spawner's proof of ${appSessionId} was not removed: ${error instanceof Error ? error.message : String(error)}`));

@@ -210,6 +210,12 @@ export class IdleRelease {
     this.schedule();
   }
 
+  // MAWS #974: whether the row's reap (or the ask before it, process-table.ts `idleDue`) is still under way for this
+  // release: neither its exit nor a `restart` has ended it
+  handing(session: EngineSession): boolean {
+    return this.handed.has(session);
+  }
+
   // P5 O17 M7: a fresh `mawsd` link applied its first snapshot: every row still waiting asks again, at the next check
   browserSnapshotApplied(): void {
     if (this.waits === null) return;

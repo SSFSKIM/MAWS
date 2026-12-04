@@ -92,6 +92,9 @@ import type { DatasetRefreshRequests } from './connectors/dataset-requests'; // 
 // P2-A end
 import { rendererMcpStatus } from './mcp-status'; // P3-H
 import { PrestartHost } from './prestart-host'; // ticket 851, M2
+import { releaseGate } from './release-gate'; // MAWS #974
+import { locateReleaseCli } from '../services/sheet/release'; // MAWS #974: the door's way of finding sminos
+import { claudeConfigDir } from '@shared/engine/config-dir'; // MAWS #974
 import type { Stage } from './prestart'; // ticket 851, M2
 import { eventUtf8Bytes } from '@shared/graph/history-window'; // ticket 851, M2: the kept events count toward the stage
 import { readCustomizationInventory, registerCustomizationInventory } from './customization/inventory'; // UX2-K; UX wave U11g: the name check's read
@@ -270,7 +273,16 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     hostOn(name, handler);
   };
   const log = deps.log ?? ((message: string) => console.warn(`[engine-host] ${message}`));
-  const table = deps.table ?? new ProcessTable({ gate: deps.gate }); // O16 M5: the gate
+  // MAWS #974: the idle release asks sminos first (release-gate.ts), with the command found afresh at each ask under the
+  // login shell's environment, as the spine's door finds it
+  const releaseAsk = releaseGate({
+    locate: async () => {
+      const shell = await (deps.captureEnv ?? (() => captureShellEnvironment()))();
+      return locateReleaseCli({ env: process.env, shell, configHome: claudeConfigDir(shell, shell.HOME || homedir()) });
+    },
+    log: (line) => log(line),
+  });
+  const table = deps.table ?? new ProcessTable({ gate: deps.gate, releaseGate: releaseAsk }); // O16 M5: the gate; MAWS #974: sminos's
   const store = deps.store ?? new FileSessionStateStore(deps.userData);
   // the question sheet's C5, M4 (§V): the table of what each session's sheet shows owed, and the Stops' holds, one for
   // the engine host beside the process table; each launch's and adoption's ringer reads it
