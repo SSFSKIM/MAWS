@@ -112,6 +112,11 @@
 // fetch a peer from), the shared instances or the guest (it cannot build the peer there). A LAUNCHD_E2E peer
 // group off direct hosting takes EC2 alone, never the home account. Its entry carries the `peer` sha; asked for
 // without a Peer: trailer it has none, and its spec runs nothing.
+// The named-peer groups (PEER_NAMED_E2E; the load scene's A/B/A, e2e/load.spec.ts) take that peer only when the run's
+// gates name them: the plan never adds one, so no older run holds one either, and for every other purpose each is the
+// MEASURED_E2E group it also is (its runner, its minutes, never hosted). Its entry carries `peer` and `peer_variant`, the
+// variant its own script builds this tree with (variantOf), which gate.yml's peer step builds the peer as; a PEER_E2E
+// group's entry names none, and its peer is built plain.
 // Writes the switches, the runners and the e2e matrix to the job's outputs and the set to its summary. Run from the
 // checkout's root.
 import { appendFileSync, readFileSync, realpathSync } from 'node:fs';
@@ -271,6 +276,7 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
   if (live) for (const group of words(env.LIVE_GUARD_E2E)) gates.add(`e2e:${group}`);
   // The peer groups, and the trailers that name their peer: a full sha (it reaches the job's `git fetch`) and two wires.
   const { peerGroups, peer, treeWire, peerWire, minorApart, testsCode, peerCheck } = peerOf(env, scripts);
+  const namedPeerGroups = new Set(words(env.PEER_NAMED_E2E));
   const peerAdditions = peerCheck.groups.filter((group) => !gates.has(`e2e:${group}`));
   const heldBy = /^(\d+) (queued|in_progress|waiting|succeeded|plan (?:queued|in_progress|waiting|pending|requested))$/.exec(env.PEER_HELD_BY ?? '');
   const peerJoined = heldBy ? [] : peerAdditions;
@@ -445,7 +451,7 @@ export function planOf(env, scripts, now, { docsOnly = false } = {}) {
     // The build took 39% of the direct Macs' job time (23 jobs, 2026-10-28: 140 s of 368 s at the median), and a set larger
     // than the account's 5 Macs runs in rounds, whose later jobs can restore what the first ones built.
     const cached = hosted && direct ? variantOf(group) : undefined;
-    return { group, script: scriptOf(group), slug: group.replace(/[^\w-]/g, '-'), build: group === 'default' && !onGuest, libreoffice: libreoffice.has(group), poppler: poppler.has(group), measured: measured.has(group), ...(launchd.has(group) && { launchd: true }), ...(prebuild && { prebuild }), ...(hosted && { hosted }), ...(overflow && { overflow }), ...(eligible && direct && notHosted(group).length === 0 && { retry: true }), ...(cached && { cached }), runner, timeout, ...(onGuest && { test_timeout: testTimeout }), ...guest, ...(peerGroups.has(group) && peer && { peer }) };
+    return { group, script: scriptOf(group), slug: group.replace(/[^\w-]/g, '-'), build: group === 'default' && !onGuest, libreoffice: libreoffice.has(group), poppler: poppler.has(group), measured: measured.has(group), ...(launchd.has(group) && { launchd: true }), ...(prebuild && { prebuild }), ...(hosted && { hosted }), ...(overflow && { overflow }), ...(eligible && direct && notHosted(group).length === 0 && { retry: true }), ...(cached && { cached }), runner, timeout, ...(onGuest && { test_timeout: testTimeout }), ...guest, ...((peerGroups.has(group) || namedPeerGroups.has(group)) && peer && { peer }), ...(namedPeerGroups.has(group) && peer && variantOf(group) && { peer_variant: variantOf(group) }) };
   };
   const e2e = [...gates]
     .filter((gate) => gate.startsWith('e2e:'))

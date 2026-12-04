@@ -12,6 +12,7 @@
 // batch's confirmation would. A directory that can no longer be listed, or can again, goes in as an event naming nothing.
 import fs, { type FSWatcher } from 'node:fs';
 import { basename, join, sep } from 'node:path';
+import { LIST_MS } from '@shared/files/timing';
 import { count } from '@shared/perf/load-probe'; // perf-under-load M0
 import type { AppSessionId } from '@shared/graph/ids';
 import type { FilesChanged } from '@shared/ipc/schema/files';
@@ -41,9 +42,6 @@ export interface WatchTableOptions {
 // event so a writer that never pauses cannot hold a batch off.
 const DEBOUNCE_MS = 250;
 const MAX_WAIT_MS = 1000;
-// The listing's period: a readdir and an lstat per entry of each directory some window holds (a tree's expanded folders
-// and an open file's), and nothing while none is held.
-export const LIST_MS = 2000;
 const LIST_CONCURRENCY = 64; // the lstats a listing has out at once (the explicit listing's own bound); directories go one at a time
 // A name whose birth time is this recent is reported `created`: long enough that one the listing finds a period late,
 // its batch gathered, still is.

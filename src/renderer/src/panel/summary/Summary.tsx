@@ -10,10 +10,11 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CardId } from '@shared/ipc/schema/layout';
 import { workingFolder } from '@shared/sessions/working-folder';
+import { useHoldsWhileShown } from '../../app/shown';
 import { useSlot } from '../../app/slots';
 import { BlockedCard } from '../../blocked-call/BlockedCard'; // board ticket 703
 import { cardsSpeakOf } from '../../app/shell-view';
-import { machineFor } from '../../ipc/machine';
+import { checkoutKey, machineFor } from '../../ipc/machine';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useGit } from '../../stores/git';
 import { useLayout } from '../../stores/layout';
@@ -70,7 +71,9 @@ function RecordCards({ appSessionId, record }: { appSessionId: AppSessionId; rec
   const folder = workingFolder(record);
   const directory = folder.path;
   const machine = machineFor(appSessionId);
-  useEffect(() => useGit.getState().watch(machine, directory, appSessionId), [machine, directory, appSessionId]); // P5 O7 M4: made from the session
+  // P5 O7 M4: made from the session. perf-under-load M7 (board 951): held while the cards are shown, the change line read
+  // once when they are shown again
+  useHoldsWhileShown(directory === '' ? [] : [`${checkoutKey(machine, directory)}\n${appSessionId}`], () => useGit.getState().watch(machine, directory, appSessionId, 'cards'));
   const open = useLayout((s) => s.cardsOpen);
   const fold = (card: CardId): CardFold => ({ open: open.includes(card), onToggle: () => useLayout.getState().setCardOpen(card, !open.includes(card)) });
   return (

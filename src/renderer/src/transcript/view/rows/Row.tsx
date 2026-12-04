@@ -39,6 +39,8 @@ import { SubagentRow } from './Subagent';
 import { TimeRow } from './Time';
 import { ToHumanMessageRow } from '../../../owner/to-human/MessageRow'; // P4-R7
 import { isMessageStop } from '../../model/navigation'; // UX wave U3b, landing 2 (M7): the arrows read the mark alone
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export function body(row: Row) {
   switch (row.kind) {
@@ -112,7 +114,7 @@ function RowFrame({ row, frameRef, children }: { row: Row; frameRef: RefObject<H
     const element = frameRef.current;
     return attach === null || element === null ? undefined : attach(row.id, element);
   }, [attach, row.id, frameRef]);
-  const mark = useTranscriptStore((state) => {
+  const mark = useWhileShown(transcriptStore, (state) => {
     const entry = state.entries[storeKey];
     if (row.turnId === null || !(entry?.state.hidden?.turns.includes(row.turnId) ?? false)) return null;
     return opensTurn(row, entry?.rows) ? 'opens' : 'muted';

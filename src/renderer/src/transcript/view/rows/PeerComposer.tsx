@@ -22,6 +22,8 @@ import { Tip } from '../../../ui/tip';
 import { TouchFact } from '../../../ui/touch-fact';
 import { useActions, useKeptState, type PeerAddress, type PeerReply } from '../context';
 import { TickingStatus, useTicker } from './parts';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // The line over the box, or null when nothing was asked of this address yet: its copy with the time it has waited as
 // the argument, and that time while it ticks (an ask not yet forwarded), else null. The word cut (T79): the line is the
@@ -53,14 +55,14 @@ export function PeerComposer({ appSessionId, target, label, keptAs }: { appSessi
   const actions = useActions();
   const { peerReplies } = actions;
   const reply = useSyncExternalStore(peerReplies.subscribe, () => (appSessionId === null ? undefined : peerReplies.get(appSessionId, target.address)));
-  const ready = useSessions((s) => appSessionId !== null && s.engine.get(appSessionId)?.process === 'ready');
+  const ready = useWhileShown(sessionsStore, (s) => appSessionId !== null && s.engine.get(appSessionId)?.process === 'ready');
   // P2-A start: a session with a record and no ready process is started by Send; the holder or the archive closes the box
   const availability = useAvailability(appSessionId ?? ('' as AppSessionId));
-  const holder = useSessions((s) => (appSessionId === null ? null : (s.records.get(appSessionId)?.holder ?? null)));
+  const holder = useWhileShown(sessionsStore, (s) => (appSessionId === null ? null : (s.records.get(appSessionId)?.holder ?? null)));
   const closed = ready ? null : availabilityRefusal(availability, holder, peerMessageCopy.disabled.notRunningHere(target.mode));
   const [start, setStart] = useKeptState<{ kind: 'idle' } | { kind: 'starting' } | { kind: 'refused'; words: string }>(`${keptAs}:start`, () => ({ kind: 'idle' }));
   // P2-A end
-  const session = displayTitle(useSessions((s) => (appSessionId === null ? null : (s.records.get(appSessionId) ?? null))));
+  const session = displayTitle(useWhileShown(sessionsStore, (s) => (appSessionId === null ? null : (s.records.get(appSessionId) ?? null))));
   const [draft, setDraft] = useKeptState(`${keptAs}:draft`, () => ''); // a box mounted again starts with the draft it kept
   const [sending, setSending] = useKeptState(`${keptAs}:sending`, () => false); // the steer is out and unanswered
   const reason = closed ?? (reply?.state.kind === 'asked' ? peerMessageCopy.disabled.pending(target.mode) : null);

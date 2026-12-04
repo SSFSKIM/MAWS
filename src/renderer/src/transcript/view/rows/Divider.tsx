@@ -9,7 +9,7 @@
 // plugin hooking the Spinner site replaces the working label's text (engine-surface/spinner.ts), nothing else.
 import { Dialog, Popover } from 'radix-ui';
 import { rowId } from '../../model/keys';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { ticks, useTranscriptStore, workingDurationMs } from '../../../stores/transcript';
 import { dividerHead, turnSummaryCopy } from '../../model/copy';
 import { isPersistentRow } from '../../model/derive';
@@ -19,10 +19,13 @@ import { useSpinnerText } from '../../../engine-surface/spinner'; // R2
 import type { CellId, Row, RowId, TurnId } from '../../model/rows';
 import { rowElementId, useTranscriptContext, useWorkMotion } from '../context';
 import { Chevron, LineCounts } from './parts';
+import { useSecondClock } from '../../../app/second-clock'; // perf-under-load M7
 import { CLOSE_MOTION, OPEN_MOTION } from '../../../ui/disclosure';
 import { UnavailableButton } from '../../../ui/tip'; // ticket 815
 import { Backdrop } from '../../../sessions/scrim'; // board 523 (U11a): the one scrim
 import { turnDurationMs } from '../../surface/adapters'; // UX wave U2b
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 type DividerRowData = Extract<Row, { kind: 'divider' }>;
 
@@ -34,16 +37,10 @@ const completedMs = turnDurationMs;
 function useDuration(row: DividerRowData | undefined, storeKey: string): number {
   const startedAt = row?.startedAt;
   const working = row?.state === 'working';
-  const frozen = useTranscriptStore((state) => (working && startedAt !== undefined && !ticks(state, storeKey) ? workingDurationMs(state.entries[storeKey], startedAt, 0, false) : null));
-  const [now, setNow] = useState(Date.now);
-  const ticking = working && frozen === null;
-  useEffect(() => {
-    if (!ticking) return;
-    // Report can introduce a summary into an already-mounted disclosure; sample its clock as it opens.
-    const frame = requestAnimationFrame(() => setNow(Date.now()));
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => { cancelAnimationFrame(frame); clearInterval(timer); };
-  }, [ticking, startedAt]);
+  const frozen = useWhileShown(transcriptStore, (state) => (working && startedAt !== undefined && !ticks(state, storeKey) ? workingDurationMs(state.entries[storeKey], startedAt, 0, false) : null));
+  // perf-under-load M7 (board 951): the rows' one clock, aligned to whole seconds and stopped while the row is not shown; a
+  // summary the report introduces into a mounted disclosure reads it as it opens
+  const now = useSecondClock(working && frozen === null);
   return row === undefined ? 0 : working ? (frozen ?? workingDurationMs(useTranscriptStore.getState().entries[storeKey], row.startedAt, now)) : completedMs(row);
 }
 
@@ -66,7 +63,7 @@ export function useDividerSummary(row: DividerRowData | undefined, open: boolean
   const { storeKey, idPrefix, variant } = useTranscriptContext();
   const durationMs = useDuration(row, storeKey);
   // A string, so the divider re-renders only when the work area's rows change, not with every batch.
-  const controls = useTranscriptStore((state) => {
+  const controls = useWhileShown(transcriptStore, (state) => {
     const rows = open ? state.entries[storeKey]?.rows : undefined;
     return rows && row ? workAreaRowIds(rows, row).map((id) => rowElementId(idPrefix, id)).join(' ') : '';
   });
@@ -83,7 +80,7 @@ export function useDividerSummary(row: DividerRowData | undefined, open: boolean
 export function DividerRow({ row }: { row: DividerRowData }) {
   const { storeKey } = useTranscriptContext();
   // UX wave U2b (decision 8): while the to-human view is in force MAWS folds no turn, so its line folds nothing
-  const unfolding = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.noTurnFold === true);
+  const unfolding = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.noTurnFold === true);
   return unfolding ? <TurnLine row={row} /> : <FoldingDividerRow row={row} />;
 }
 
@@ -156,7 +153,7 @@ export function DividerDetails({ row, durationMs }: { row: DividerRowData; durat
 
 // R1: a string, so the divider re-renders only when the line itself changes.
 export function PluginStatusLine({ storeKey }: { storeKey: string }) {
-  const line = useTranscriptStore((state) => latestPluginLine(state.entries[storeKey]?.state.pluginStatus));
+  const line = useWhileShown(transcriptStore, (state) => latestPluginLine(state.entries[storeKey]?.state.pluginStatus));
   if (line === null) return null;
   return (
     <p className="transcript-plugin-status" title={line}>
@@ -194,8 +191,8 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
   const [error, setError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const receipt = rowId.receipt(row.turnId!);
-  const restoreState = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.receipts.get(receipt)?.state ?? 'applied');
-  const working = useTranscriptStore((state) => [...(state.entries[storeKey]?.state.turns.values() ?? [])].some((turn) => turn.state === 'open'));
+  const restoreState = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.receipts.get(receipt)?.state ?? 'applied');
+  const working = useWhileShown(transcriptStore, (state) => [...(state.entries[storeKey]?.state.turns.values() ?? [])].some((turn) => turn.state === 'open'));
   const busy = checking || restoreState === 'undoing';
   const preview = async () => {
     if (!rewind || rewind.unavailable || busy || working) return;

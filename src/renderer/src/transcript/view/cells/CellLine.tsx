@@ -19,6 +19,9 @@ import { useFoldOnClick } from '../fold-on-click';
 import { useSearched } from '../searched'; // UX wave U3b, landing 2 (decision 27)
 import { Chevron, LineCounts } from '../rows/parts';
 import { CellDetailView } from './CellDetail';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 const EDIT_COUNTS = / \+(\d+) −(\d+)$/;
 
@@ -115,7 +118,7 @@ export function waitsForApproval(state: Pick<AttentionState, 'bySession' | 'deli
 }
 function useWaitsForApproval(cell: Cell): boolean {
   const session = useRowSession();
-  return useAttention((state) => waitsForApproval(state, session, cell));
+  return useWhileShown(attentionStore, (state) => waitsForApproval(state, session, cell));
 }
 
 // UX wave U1c (Design 3; Interfaces §D): what the rule says of a blocked call's row, read from the store's rows (before
@@ -128,7 +131,7 @@ export function blockedStateOf(entry: TranscriptEntry | undefined, cell: Cell): 
 }
 export const drawnCell = (model: Cell, blocked: BlockedState | undefined): Cell => (blocked === undefined ? model : { ...model, label: blockedLabel(model, blocked) });
 function useBlockedState(storeKey: string, cell: Cell): BlockedState | undefined {
-  return useTranscriptStore((state) => blockedStateOf(state.entries[storeKey], cell));
+  return useWhileShown(transcriptStore, (state) => blockedStateOf(state.entries[storeKey], cell));
 }
 
 // Board ticket 852: what a standalone call's line shows under it at rest, indented, while the line is closed: an image

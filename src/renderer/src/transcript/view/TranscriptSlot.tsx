@@ -49,6 +49,9 @@ import { turnAtRest } from '../../session/controls/types'; // board 940
 import { useRegisteredActions, useRegisteredRequestRenderer } from './registry';
 import { useSheetKnown } from '../../tools/sheet/known'; // the question sheet's C6.2
 import { storeKeyOf, Transcript } from './Transcript';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const queueStore = readable(useQueueStore); // perf-under-load M7: read while shown (`useWhileShown`)
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // P5 O9 M9: loaded only when another machine's session is shown, so the plane transcript it draws through stays out of
 // the chunk every local transcript loads.
@@ -151,13 +154,13 @@ function LocalTranscriptSlot({ appSessionId, agentId, className, startAt, presen
   const sessionDirectory = here?.launch ?? null;
   const sessionCwd = here?.cwd ?? null;
   useEffect(() => (agentId === undefined ? attachQueue(appSessionId) : undefined), [appSessionId, agentId]);
-  const queue = useQueueStore((state) => (agentId === undefined ? (state.bySession.get(appSessionId) ?? EMPTY_QUEUE) : EMPTY_QUEUE));
+  const queue = useWhileShown(queueStore, (state) => (agentId === undefined ? (state.bySession.get(appSessionId) ?? EMPTY_QUEUE) : EMPTY_QUEUE));
   const held = useMemo(() => queue.entries.filter((entry) => entry.state === 'queued' && !entry.uncertain), [queue.entries]);
   // L276: an async ask's answer a Stop held back into the queue (its steer waited for the turn's next tool boundary) is
   // no bubble once the transcript recorded it answering the ask's capsule, as derive draws none for the steer; it stays
   // queued and sends as it is
   const askIds = useMemo(() => held.map((entry) => askSteerOf(entry.content)), [held]);
-  const answered = useTranscriptStore(
+  const answered = useWhileShown(transcriptStore, 
     useShallow((store) => {
       const state = store.entries[storeKey]?.state;
       return askIds.map((askId) => askId !== null && state !== undefined && askAnsweredHere(state, askId));
@@ -211,7 +214,7 @@ export const LIVE_LINE_ALONE: { stored: readonly StoredRun[] } = { stored: NO_RU
 // summary is read from another machine in this landing); a child's transcript reads none.
 function useSummaries(appSessionId: AppSessionId | null, storeKey: string): { stored: readonly StoredRun[]; moved?: () => void } | undefined {
   const elsewhere = appSessionId !== null && isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
-  const mirrored = useTranscriptStore((state) => mirrorsView(state.entries[storeKey]?.state.ui));
+  const mirrored = useWhileShown(transcriptStore, (state) => mirrorsView(state.entries[storeKey]?.state.ui));
   const stored = useStoredFolds(elsewhere ? null : appSessionId, mirrored);
   return useMemo(() => {
     if (appSessionId === null) return undefined;

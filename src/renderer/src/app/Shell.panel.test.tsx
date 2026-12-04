@@ -33,6 +33,7 @@ import {
 } from '../test-support/panel';
 import { Shell } from './Shell';
 import { registerSlot, resetSlots } from './slots';
+import { useShown } from './shown';
 
 vi.mock('./Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -76,6 +77,27 @@ afterEach(() => {
   cleanup();
   offs.splice(0).forEach((off) => off());
   resetSlots();
+});
+
+// perf-under-load M7, review round 1 (finding 7): the main area is not shown while the side column is maximized or
+// floating over it, which leaves it zero-width
+describe('what the main area says is shown', () => {
+  it('is not shown while the side column is maximized over it; floating, the session’s card in the column stays live', () => {
+    register(probeTool('files').tool);
+    useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('files:aaaaaaaa')], activeTabId: 'files:aaaaaaaa' }]]) });
+    registerSlot('transcript', () => <output data-testid="main-shown">{useShown() ? 'shown' : 'not shown'}</output>);
+    renderShell();
+    const probe = () => screen.getByTestId('main-shown');
+    expect(probe().textContent).toBe('shown');
+    act(() => useLayout.getState().setPanel({ maximized: true }));
+    expect(probe().closest('[data-region]')?.getAttribute('data-region')).toBe('main');
+    expect(probe().textContent, 'maximized: main is zero-width').toBe('not shown');
+    act(() => useLayout.getState().setPanel({ floating: true }));
+    expect(probe().closest('[data-floating-layer]'), 'floating: the session draws in the column’s card').not.toBeNull();
+    expect(probe().textContent, 'the floating card is on screen').toBe('shown');
+    act(() => useLayout.getState().setPanel({ floating: false }));
+    expect(probe().textContent).toBe('shown');
+  });
 });
 
 describe('shell renders the panel host in the region', () => {

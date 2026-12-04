@@ -8,7 +8,7 @@ import { api, BASH_RESULT, builder, request, tool, uuid } from '../transcript/mo
 import type { TranscriptSource } from '../transcript/source/types';
 import { synthesise } from '../../../../test/support/synth-transcript';
 import { turnDerivations } from '../transcript/model/derive';
-import { createTranscriptStore, liveBuffer } from './transcript';
+import { createTranscriptStore, DETACHED_KEPT, liveBuffer } from './transcript';
 import { runOfOneId } from '../transcript/model/groups';
 
 // A source whose snapshot is fixed and whose batches the test pushes.
@@ -938,5 +938,289 @@ describe('a run’s toggle beside a run of one of the same call', () => {
     const group = store.getState().rows(KEY).find((row) => row.kind === 'group');
     expect([lone().runExpanded, group?.kind === 'group' && group.expanded]).toEqual([true, false]);
     expect(runOfOneId(lone())).not.toBe(rowId.group(cellId.tool(tool('x')))); // a key of its turn's, not the run's site id
+  });
+});
+
+// perf-under-load M4 (board 951; the spec's Design §6, "Retention is bounded"): a detached transcript keeps its derived
+// state only while it is among the 16 most recently shown keys. An evicted key keeps what the reader opened and where
+// they follow, drops its events and rows, and hydrates on return as on its first open.
+describe('detached transcripts', () => {
+  const keyOf = (n: number) => `detached-${n}`;
+  async function opened(store: ReturnType<typeof createTranscriptStore>, key: string) {
+    await store.getState().attach(key, pushSource(twoTurns().events).source);
+  }
+
+  it('the seventeenth detached key drops the oldest’s events and rows and keeps its reader state', async () => {
+    expect(DETACHED_KEPT).toBe(16);
+    const store = createTranscriptStore();
+    await opened(store, keyOf(0));
+    const first = store.getState().entries[keyOf(0)]!.state.order[0]!;
+    store.getState().toggleTurn(keyOf(0), first); // the reader opens the first turn
+    store.getState().setFollowing(keyOf(0), false); // and reads back up the transcript
+    const opens = store.getState().rows(keyOf(0)).length;
+    store.getState().detach(keyOf(0));
+    for (let n = 1; n < DETACHED_KEPT; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    expect(store.getState().entries[keyOf(0)]).toBeDefined(); // sixteen detached: all kept
+    await opened(store, keyOf(DETACHED_KEPT));
+    store.getState().detach(keyOf(DETACHED_KEPT));
+    expect(store.getState().entries[keyOf(0)]).toBeUndefined();
+    expect(store.getState().rows(keyOf(0))).toEqual([]);
+    for (let n = 1; n <= DETACHED_KEPT; n++) expect(store.getState().entries[keyOf(n)]).toBeDefined();
+    // on return it opens through its loading state, with what the reader opened and where they follow
+    const fake = pushSource(twoTurns().events);
+    const attaching = store.getState().attach(keyOf(0), fake.source);
+    expect(store.getState().entries[keyOf(0)]).toMatchObject({ phase: 'hydrating', rows: [], following: false });
+    await attaching;
+    expect(store.getState().rows(keyOf(0))).toHaveLength(opens);
+    expect(store.getState().entries[keyOf(0)]!.state.ui.expandedTurns.has(first)).toBe(true);
+  });
+
+  it('counts a key from its last detach: one shown again since is kept, and an attached key is never let go', async () => {
+    const store = createTranscriptStore();
+    await opened(store, 'held');
+    for (let n = 0; n <= DETACHED_KEPT; n++) {
+      if (n === DETACHED_KEPT) {
+        await store.getState().attach(keyOf(0), pushSource(twoTurns().events).source); // the oldest, shown again
+        store.getState().detach(keyOf(0));
+      }
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    expect(store.getState().entries[keyOf(0)]).toBeDefined();
+    expect(store.getState().entries[keyOf(1)]).toBeUndefined(); // the oldest detach
+    expect(store.getState().entries.held).toBeDefined();
+    expect(store.getState().attached('held')).toBe(true);
+  });
+
+  it('a key dropped is forgotten whole: it returns with no reader state', async () => {
+    const store = createTranscriptStore();
+    await opened(store, keyOf(0));
+    store.getState().setFollowing(keyOf(0), false);
+    store.getState().detach(keyOf(0));
+    for (let n = 1; n <= DETACHED_KEPT; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    store.getState().drop(keyOf(0));
+    void store.getState().attach(keyOf(0), pushSource([]).source);
+    expect(store.getState().entries[keyOf(0)]!.following).toBe(true);
+  });
+
+  // Round 1 (finding 4): what the reader chose is seeded into the key's new entry, so a return that is left before its
+  // read lands, or whose first read fails, keeps it for the next return.
+  it('an evicted key keeps the reader’s choices through a return left before its read lands, and one whose read fails', async () => {
+    const store = createTranscriptStore();
+    await opened(store, keyOf(0));
+    const first = store.getState().entries[keyOf(0)]!.state.order[0]!;
+    store.getState().toggleTurn(keyOf(0), first);
+    store.getState().setFollowing(keyOf(0), false);
+    const evict = async () => {
+      store.getState().detach(keyOf(0));
+      for (let n = 1; n <= DETACHED_KEPT; n++) {
+        await opened(store, keyOf(n));
+        store.getState().detach(keyOf(n));
+      }
+      expect(store.getState().entries[keyOf(0)]).toBeUndefined();
+    };
+    const choices = () => ({ expanded: store.getState().entries[keyOf(0)]!.state.ui.expandedTurns.has(first), following: store.getState().entries[keyOf(0)]!.following });
+    await evict();
+    void store.getState().attach(keyOf(0), { subscribe: () => () => {}, snapshot: () => new Promise<SessionEvent[]>(() => {}) }); // a read that never lands
+    expect(choices()).toEqual({ expanded: true, following: false });
+    await evict(); // left before it landed, and evicted again
+    await store.getState().attach(keyOf(0), { subscribe: () => () => {}, snapshot: () => Promise.reject(new Error('no host')) });
+    expect(store.getState().entries[keyOf(0)]!.phase).toBe('failed');
+    expect(choices()).toEqual({ expanded: true, following: false });
+    await evict();
+    await store.getState().attach(keyOf(0), pushSource(twoTurns().events).source);
+    expect(store.getState().entries[keyOf(0)]!.phase).toBe('live');
+    expect(choices()).toEqual({ expanded: true, following: false });
+    expect(store.getState().rows(keyOf(0)).length).toBeGreaterThan(0);
+  });
+
+  // Round 1 (finding 5): an evicted key keeps its disclosure ids and choices, not what the reader loaded: a spill's text
+  // (up to 2 MiB a read) is let go and loads again on demand.
+  it('an evicted key lets a loaded spill’s text go', async () => {
+    const store = createTranscriptStore();
+    await opened(store, keyOf(0));
+    store.getState().setSpill(keyOf(0), '/tmp/spill.txt', { state: 'loaded', content: 'x'.repeat(1_000_000) });
+    store.getState().toggleBoundary(keyOf(0), 'boundary:kept' as never);
+    store.getState().detach(keyOf(0));
+    for (let n = 1; n <= DETACHED_KEPT; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    void store.getState().attach(keyOf(0), pushSource([]).source);
+    const ui = store.getState().entries[keyOf(0)]!.state.ui;
+    expect(ui.spills.size).toBe(0);
+    expect(ui.revealedBoundaries.has('boundary:kept' as never)).toBe(true);
+  });
+
+  // Round 1: the detach that evicts tells its subscribers once, with the detached order already moved: a reader of the
+  // notice finds the evicted key gone and the detached one kept.
+  it('the detach that evicts notifies once, after the order moved and the oldest left', async () => {
+    const store = createTranscriptStore();
+    for (let n = 0; n < DETACHED_KEPT; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    await opened(store, keyOf(DETACHED_KEPT));
+    const heard: [boolean, boolean, boolean][] = [];
+    const off = store.subscribe((state) => heard.push([state.attached(keyOf(DETACHED_KEPT)), keyOf(0) in state.entries, keyOf(DETACHED_KEPT) in state.entries]));
+    store.getState().detach(keyOf(DETACHED_KEPT));
+    off();
+    expect(heard).toEqual([[false, false, true]]);
+  });
+
+  // Landing 2 review (scalpel-2#2): a key that reads its history again installs it under what the reader chose while
+  // the read was out, not under the choices it started with: the report/transcript toggle and a turn opened during a
+  // slow read both survive the read landing, for an evicted key and for a kept one.
+  it('keeps a reader’s choice made while a key reads its history again', async () => {
+    for (const evicted of [true, false]) {
+      const store = createTranscriptStore();
+      await opened(store, keyOf(0));
+      const first = store.getState().entries[keyOf(0)]!.state.order[0]!;
+      store.getState().detach(keyOf(0));
+      if (evicted) {
+        for (let n = 1; n <= DETACHED_KEPT; n++) {
+          await opened(store, keyOf(n));
+          store.getState().detach(keyOf(n));
+        }
+        expect(store.getState().entries[keyOf(0)]).toBeUndefined();
+      }
+      let answer: (events: SessionEvent[]) => void = () => {};
+      const back = store.getState().attach(keyOf(0), { subscribe: () => () => {}, snapshot: () => new Promise((resolve) => (answer = resolve)) });
+      store.getState().setView(keyOf(0), 'transcript'); // the toggle, while the read is out
+      store.getState().toggleTurn(keyOf(0), first);
+      answer(twoTurns().events.map((event) => ({ ...event, id: `disk:${event.id}` as EventId, seq: null })));
+      await back;
+      const { phase, state } = store.getState().entries[keyOf(0)]!;
+      expect(phase).toBe('live');
+      expect({ view: state.ui.view, opened: state.ui.expandedTurns.has(first) }, evicted ? 'evicted' : 'kept').toEqual({ view: 'transcript', opened: true });
+    }
+  });
+
+  // Landing 2 review (scalpel-2#3): eviction lets go of the key's agent lookup, as `drop` does; the key's slot pushes it
+  // again when it mounts.
+  it('an evicted key lets go of its agent lookup', async () => {
+    const store = createTranscriptStore();
+    const lookup = new Map([['a1', { taskId: 'a1' as TaskId, agentId: 'a1' as AgentId, toolUseId: 'ag1' as ToolUseId, name: 'Survey', glyph: 1, kind: 'agent' as const, subagentType: null }]]);
+    store.getState().setAgents(keyOf(0), lookup);
+    await opened(store, keyOf(0));
+    expect(store.getState().entries[keyOf(0)]!.state.agents).toBe(lookup);
+    store.getState().detach(keyOf(0));
+    for (let n = 1; n <= DETACHED_KEPT; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    await store.getState().attach(keyOf(0), pushSource(twoTurns().events).source);
+    expect(store.getState().entries[keyOf(0)]!.state.agents).toBeUndefined();
+  });
+
+  // Landing 2 review (sweep#5): a key somebody keeps (the turn Review shows) is neither evicted nor counted while kept.
+  // Let go, it is the most recent detach, and the count goes on from there.
+  it('a kept key is not evicted while kept, and is the most recent detach once let go', async () => {
+    const store = createTranscriptStore();
+    await opened(store, keyOf(0));
+    const release = store.getState().keep(keyOf(0));
+    store.getState().detach(keyOf(0));
+    for (let n = 1; n <= DETACHED_KEPT + 1; n++) {
+      await opened(store, keyOf(n));
+      store.getState().detach(keyOf(n));
+    }
+    expect(store.getState().entries[keyOf(0)], 'kept').toBeDefined();
+    expect(store.getState().entries[keyOf(1)], 'the oldest not kept').toBeUndefined();
+    release();
+    release(); // lets go once
+    expect(store.getState().entries[keyOf(0)], 'let go, the most recent detach').toBeDefined();
+    expect(store.getState().entries[keyOf(2)], 'which pushes the oldest out').toBeUndefined();
+    for (let n = 3; n <= DETACHED_KEPT + 1; n++) expect(store.getState().entries[keyOf(n)]).toBeDefined();
+    await opened(store, 'later');
+    store.getState().detach('later');
+    expect(store.getState().entries[keyOf(3)]).toBeUndefined();
+    expect(store.getState().entries[keyOf(0)]).toBeDefined();
+  });
+});
+
+// Round 1 (from finding 6): attach counts its attachment before it tells anyone the key is hydrating, so a subscriber of
+// that first notice (lane B's hold, waiting to acquire) finds the key attached while a slow read is still out.
+it('attach is attached at its first notice, while the read is still out', () => {
+  const store = createTranscriptStore();
+  const heard: boolean[] = [];
+  const off = store.subscribe((state) => heard.push(state.attached('slow')));
+  void store.getState().attach('slow', { subscribe: () => () => {}, snapshot: () => new Promise<SessionEvent[]>(() => {}) });
+  off();
+  expect(heard[0]).toBe(true);
+});
+
+// Round 2 (perf-under-load M4, board 951): the first notice shows a key that is attached but not yet hydrating. Whoever
+// hears it may join the attachment, or let it go, and the attach honours both.
+describe('the first notice of an attach', () => {
+  // A source whose snapshot waits for the test, and which counts its live subscriptions.
+  function slowSource() {
+    let answer: (events: SessionEvent[]) => void = () => {};
+    let subscriptions = 0;
+    let reads = 0;
+    const source: TranscriptSource = {
+      subscribe() {
+        subscriptions += 1;
+        return () => (subscriptions -= 1);
+      },
+      snapshot: () => {
+        reads += 1;
+        return new Promise<SessionEvent[]>((resolve) => (answer = resolve));
+      },
+    };
+    return { source, answer: (events: SessionEvent[] = []) => answer(events), subscriptions: () => subscriptions, reads: () => reads };
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('a holder who joins or retries at that notice waits for the one hydration, as the first holder does', async () => {
+    for (const join of ['attach', 'retry'] as const) {
+      const store = createTranscriptStore();
+      const slow = slowSource();
+      let joined: Promise<void> | null = null;
+      let asked = false;
+      const off = store.subscribe(() => {
+        if (asked || !store.getState().attached('k')) return;
+        asked = true;
+        joined = join === 'attach' ? store.getState().attach('k', slow.source) : store.getState().retry('k');
+      });
+      const first = store.getState().attach('k', slow.source);
+      off();
+      let done = false;
+      void joined!.then(() => (done = true));
+      await settle();
+      expect(done, `${join}: not before the read is answered`).toBe(false);
+      slow.answer();
+      await first;
+      await joined;
+      expect(store.getState().entries.k?.phase, join).toBe('live');
+      expect(slow.reads(), `${join}: one read`).toBe(1);
+      expect(slow.subscriptions(), `${join}: one subscription`).toBe(1);
+    }
+  });
+
+  it('a holder who lets the key go at that notice leaves nothing subscribed, and the attach still resolves', async () => {
+    for (const letGo of ['detach', 'drop', 'replace'] as const) {
+      const store = createTranscriptStore();
+      const slow = slowSource();
+      const other = slowSource();
+      let done = false;
+      const off = store.subscribe(() => {
+        if (done || !store.getState().attached('k')) return;
+        done = true;
+        if (letGo === 'detach') store.getState().detach('k');
+        else if (letGo === 'drop') store.getState().drop('k');
+        else void store.getState().attach('k', other.source);
+      });
+      const first = store.getState().attach('k', slow.source);
+      off();
+      await first;
+      expect(slow.subscriptions(), letGo).toBe(0);
+      expect(store.getState().attached('k'), letGo).toBe(letGo === 'replace');
+    }
   });
 });

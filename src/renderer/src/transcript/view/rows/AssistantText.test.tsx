@@ -15,6 +15,7 @@ import { resolve } from 'node:path';
 import { rowId } from '../../model/keys';
 import { api, builder, uuid } from '../../model/test-events';
 import { renderRow, rowOf, storeWith } from './test-support';
+import { setDocumentHidden } from '../../../test-support/document-hidden'; // perf-under-load M7
 
 afterEach(() => { cleanup(); resetSurfaceRegistry(); });
 
@@ -55,6 +56,23 @@ describe('assistant text row', () => {
       if (previousTheme === undefined) delete document.documentElement.dataset.theme;
       else document.documentElement.dataset.theme = previousTheme;
     }
+  });
+
+  // perf-under-load M7, review round 1 (board 951): a hidden window draws none of the stream; shown again, all of it at once
+  it('holds the streamed text while the window is hidden, and draws what arrived meanwhile when it shows again', async () => {
+    const { b, delta } = streaming();
+    delta('Hello');
+    const store = await storeWith(b.events);
+    const view = renderRow(rowOf(store.rows(), 'assistant_text'), { storeKey: store.key });
+    act(() => setDocumentHidden(true));
+    try {
+      act(() => store.push([delta(' world')]));
+      act(() => store.push([delta(', again')]));
+      expect(view.container.textContent, 'nothing drawn while hidden').not.toContain('world');
+    } finally {
+      act(() => setDocumentHidden(false));
+    }
+    expect(view.container.textContent).toContain('Hello world, again');
   });
 
   it('streams from the live buffer with a caret, then renders the completed block without one under the same key', async () => {

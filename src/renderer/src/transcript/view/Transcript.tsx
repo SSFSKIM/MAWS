@@ -52,6 +52,8 @@ import { registerPaneControls } from './pane-controls'; // UX wave U3b, landing 
 import { useFindHost } from './find-host'; // UX wave U3b, landing 2 (M10): find, loaded at first use
 import type { FindPages } from './find/controller'; // UX wave U3b, landing 2 (M10)
 import './transcript.css';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // Leaving the end, and the logical end (the virtualiser's total against the committed sizer), are read within a pixel:
 // an animated key scroll's first frames move only 2-3px, and a wider band would pin them back to a grown end.
@@ -829,7 +831,7 @@ function RunningLaunch({ actions, appSessionId, store }: { actions: TranscriptAc
 
 export function Transcript({ source, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession, navigationKeys = false, findPages }: TranscriptProps) {
   const storeKey = storeKeyOf(source);
-  const stored = useTranscriptStore((state) => state.entries[storeKey]?.rows ?? NO_ROWS);
+  const stored = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.rows ?? NO_ROWS);
   const derived = useMemo(() => {
     const state = atRest ? useTranscriptStore.getState().entries[storeKey]?.state : undefined; // read when the rows change, as the rows are
     return placedRows(state, stored, { atRest, placed });
@@ -864,7 +866,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // it, the rows are mirrored: a render that sees a first mark in the tail before the flag is written draws them as they
   // are, with the turn fold, and is replaced before paint.
   const outsideMessage = useMemo(() => holdsMessage(tail) || holdsMessage(placed), [tail, placed]);
-  const storedView = useTranscriptStore((state) => {
+  const storedView = useWhileShown(transcriptStore, (state) => {
     const ui = state.entries[storeKey]?.state.ui;
     return ui ? `${ui.ownerLane ?? false} ${ui.tailMessage ?? 'unset'} ${ui.modDraws ?? 'unset'}` : null;
   });
@@ -891,10 +893,10 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     },
     [storeKey, mount],
   );
-  const mirrored = useTranscriptStore((state) => mirrorsView(state.entries[storeKey]?.state.ui));
-  const openStretches = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.openStretches);
-  const storedMarks = useTranscriptStore((state) => (mirrored ? liveMarkedRowIds(state.entries[storeKey]?.state) : ''));
-  const working = useTranscriptStore((state) => state.entries[storeKey]?.working ?? false) && !atRest;
+  const mirrored = useWhileShown(transcriptStore, (state) => mirrorsView(state.entries[storeKey]?.state.ui));
+  const openStretches = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.openStretches);
+  const storedMarks = useWhileShown(transcriptStore, (state) => (mirrored ? liveMarkedRowIds(state.entries[storeKey]?.state) : ''));
+  const working = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.working ?? false) && !atRest;
   // UX wave U2b (M7; §M): each closed line's words, from the rows the mirror runs over and the session's turns (read when
   // the rows change, as the rows are), the stored runs and whether the turn runs
   const labels = useMemo(
@@ -906,7 +908,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     [queued, mirrored, openStretches, storedMarks, tail, labels],
   );
   // P2-E1: a mount that starts later in the session shows the rows from `startAt`'s index, none while it answers null
-  const loaded = useTranscriptStore((state) => state.entries[storeKey]?.phase === 'live');
+  const loaded = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.phase === 'live');
   // UX wave U2b (M7; §M, "The reads"; the review's finding 1): a round of reads of the mod's summaries at each close of
   // a stretch and each end of a turn, the two moments at which the mod asks, told by their own identities (a stretch
   // newly closed, a turn newly ended), so a batch that brings several, or ends a turn and starts the next, still starts
@@ -936,8 +938,8 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // text carries its turn's folded answer (statement 13)
   // (M7a's review, finding 1): and the boundaries that landed between a rewound branch's turns, drawn with no turn of
   // their own, by the store's placement of them; read when the branch or the loose events change
-  const hidden = useTranscriptStore((state) => state.entries[storeKey]?.state.hidden ?? null);
-  const loose = useTranscriptStore((state) => state.entries[storeKey]?.state.loose ?? NO_EVENTS);
+  const hidden = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.hidden ?? null);
+  const loose = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.loose ?? NO_EVENTS);
   const discarded = useMemo(() => discardedBranchOf({ hidden, loose, placement: useTranscriptStore.getState().entries[storeKey]?.state.placement ?? NO_PLACEMENT }), [hidden, loose, storeKey]);
   const placement = useMemo(() => answerActionsOf(rows, discarded, mirrored ? queued : undefined), [rows, discarded, mirrored, queued]);
   const [answerActions] = useState(() => new AnswerActionsStore());
@@ -950,13 +952,13 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   const [findMarks] = useState(() => new FindMarks()); // UX wave U3b, landing 2 (M10): the rows' marks, once find has loaded
   useLayoutEffect(() => editAbove.publish(crossed), [editAbove, crossed]);
   const estimate = useCallback((row: Row) => estimateRow(row, placement.has(row.id)), [placement]);
-  const jump = useTranscriptStore((state) => state.entries[storeKey]?.jump ?? null);
-  const failed = useTranscriptStore((state) => (state.entries[storeKey]?.phase === 'failed' ? (state.entries[storeKey].error ?? '') : null));
+  const jump = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.jump ?? null);
+  const failed = useWhileShown(transcriptStore, (state) => (state.entries[storeKey]?.phase === 'failed' ? (state.entries[storeKey].error ?? '') : null));
   // The UX wave, U9 (O-39, A3): a read with nothing to draw says so, on every route; the word cut (T111): by the quiet
   // spinner, which shows nothing for its first half second
-  const reading = useTranscriptStore((state) => state.entries[storeKey] === undefined || state.entries[storeKey].phase === 'hydrating');
+  const reading = useWhileShown(transcriptStore, (state) => state.entries[storeKey] === undefined || state.entries[storeKey].phase === 'hydrating');
   const waitingForHistory = reading && rows.length === 0;
-  const reach = useTranscriptStore((state) => state.entries[storeKey]?.reach ?? null);
+  const reach = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.reach ?? null);
   const [following, setFollowing] = useState(true);
   const listRef = useRef<TranscriptListHandle>(null);
   const keepRow = useCallback((rowId: RowId, ms: number) => listRef.current?.keepInPlace(rowId, ms), []); // board ticket 789
@@ -964,7 +966,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // reaches the top, the reader's place kept through each (lane A's rules, source-pages.ts)
   const pages = useSourcePages(source, storeKey, listRef, rows, atRest);
   // Reader movement is local to each list, even when two views share a key. Only an accepted send requests follow.
-  const sendFollowRequest = useTranscriptStore((state) => state.entries[storeKey]?.sendFollowRequest ?? 0);
+  const sendFollowRequest = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.sendFollowRequest ?? 0);
   const lastSendFollow = useRef({ storeKey, request: sendFollowRequest });
   useLayoutEffect(() => {
     const requested = lastSendFollow.current.storeKey === storeKey && sendFollowRequest > lastSendFollow.current.request;
@@ -975,7 +977,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   const [motion] = useState(() => new WorkMotion());
   // UX wave U2b (R5): no turn folds while the view is in force, so a fold the reader started is settled at once, before
   // paint, as the flag sets: the view draws no row that waits on its close, and the turn is folded once the flag clears
-  const noTurnFold = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.noTurnFold === true);
+  const noTurnFold = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.noTurnFold === true);
   useLayoutEffect(() => {
     if (noTurnFold) motion.settleFolds();
   }, [noTurnFold, motion]);
@@ -990,7 +992,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // UX wave U2b (R6; decision 15): a jump's reveal ends when the row that holds its target (looked up again among the
   // drawn rows at each change of them: a cell's is the run that holds it) has been in the list's mounted range since the
   // jump and no longer is; a jump whose row has not yet mounted keeps it. The next jump replaces it in the store.
-  const revealed = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.revealed);
+  const revealed = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.revealed);
   const reveal = useRef<{ id: RowId | CellId | undefined; seen: boolean; mounted: ReadonlySet<string>; rows: readonly Row[] }>({ id: undefined, seen: false, mounted: new Set(), rows: NO_ROWS });
   const checkReveal = useCallback(() => {
     const at = reveal.current;

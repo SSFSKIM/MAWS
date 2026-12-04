@@ -15,6 +15,9 @@ import { useDisclosure, useRowSession, useTranscriptContext } from '../view/cont
 import { asksAsRun, callsOfTurn, resultInput, standaloneRunInput, toolInputs, withToolProps, type ToolInput } from './adapters';
 import { useTranscriptSurface } from './context';
 import { SearchedDrawing } from '../view/searched'; // UX wave U3b, landing 2 (decisions 27 and 31)
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export function SurfaceCellLine({ cell, turnId, standalone = false, focusable = false }: { cell: Cell; turnId: TurnId | null; standalone?: boolean; focusable?: boolean }) {
   const { appSessionId, state, turn } = useTranscriptSurface({ turnId });
@@ -103,7 +106,7 @@ export function heldAlone(cell: Cell, variant: 'session' | 'child', waiting: Rea
 function useHeld(cell: Cell, turnId: TurnId | null, storeKey: string): boolean {
   const { variant } = useTranscriptContext();
   const session = useRowSession();
-  const waiting = useAttention((state) => (session === null ? NO_CALLS : selectWaitingByCall(state, session)));
-  return useTranscriptStore((state) => turnId !== null && heldAlone(cell, variant, waiting, state.entries[storeKey]?.state.turns.get(turnId)));
+  const waiting = useWhileShown(attentionStore, (state) => (session === null ? NO_CALLS : selectWaitingByCall(state, session)));
+  return useWhileShown(transcriptStore, (state) => turnId !== null && heldAlone(cell, variant, waiting, state.entries[storeKey]?.state.turns.get(turnId)));
 }
 const NO_CALLS: ReadonlyMap<ToolUseId, AttentionItem> = new Map();

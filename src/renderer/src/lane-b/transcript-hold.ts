@@ -25,13 +25,15 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { machineOf } from '@shared/machine/address';
 import { useMachines } from '../stores/machines';
 import { useTranscriptStore } from '../stores/transcript';
-import { ipcSource } from '../transcript/source/ipc';
 import { useIsRemoteLaneB, useRemoteLaneB, whenHistoryReads } from './remote-session';
 
 /** Holds the session's transcript key from when a pane attached it with the machine `up`; the returned function lets go. */
 export function holdRemoteTranscript(appSessionId: AppSessionId): () => void {
-  const source = ipcSource(appSessionId);
-  const key = source.key!;
+  // The session's key, as its source names it (../transcript/source/ipc.ts). The hold brings no source of its own: it keeps
+  // the pane's attachment as one more holder (the store's `hold`), so a tab mounted long before its pane (offline past
+  // the source cache's grace) never puts an expired source in place of the one the pane attached (perf-under-load M4,
+  // round 2, board 951).
+  const key: string = appSessionId;
   const machine = machineOf(appSessionId);
   const transcripts = () => useTranscriptStore.getState();
   const up = () => useMachines.getState().machines.get(machine)?.state === 'up';
@@ -41,7 +43,7 @@ export function holdRemoteTranscript(appSessionId: AppSessionId): () => void {
   let settling = false; // the return's settled word (or its backstop) is waited for
   let linkWas = said()?.link.state ?? null; // the link as main last said it for the session
   const phase = () => transcripts().entries[key]?.phase;
-  let held = false;
+  let release: (() => void) | null = null; // the hold on the pane's attachment, once acquired
   let ended = false;
   let losses = 0; // each loss of the pane's key heard, held or not yet
   let returning = false; // a loss whose return has not yet been met
@@ -69,16 +71,15 @@ export function holdRemoteTranscript(appSessionId: AppSessionId): () => void {
     // a loss of the pane's key counts whether or not the hold has acquired it: the store counts a pane's attachment
     // after it publishes `hydrating`, and main says the roster's `down` before the session's, so a hold mounted before
     // its pane may hear neither word of the loss with the roster up and acquire only at the return
-    if (lost && !returning && (held || transcripts().attached(key))) {
+    if (lost && !returning && (release !== null || transcripts().attached(key))) {
       losses += 1;
       lostIn = generation();
       returning = true;
     }
-    if (!held) {
+    if (release === null) {
       if (!up() || !transcripts().attached(key)) return;
-      held = true;
       offTranscripts();
-      void transcripts().attach(key, source); // the same source: the pane's attachment, counted once more
+      release = transcripts().hold(key); // the pane's attachment, counted once more
     }
     if (returning && !settling && up() && generation() > lostIn) {
       settling = true;
@@ -100,7 +101,7 @@ export function holdRemoteTranscript(appSessionId: AppSessionId): () => void {
     offTranscripts();
     offMachines();
     offStreams();
-    if (held) transcripts().detach(key);
+    release?.();
   };
 }
 

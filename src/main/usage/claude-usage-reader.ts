@@ -28,6 +28,12 @@ export const STAT_MS = 2_000;
 // The directory's files a read reads; every `history/*.jsonl` is stat'ed beside them.
 const READ_FILE = /^(accounts|pins|gateway|codex-accounts|codex-pins(\..+)?)\.json$|^gateway-requests\.jsonl$/;
 
+// perf-under-load M1 (board 951; docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §1's *usage*
+// diagnostic): a test-only switch. In a test launch (MAWS_E2E=1), while main's global `__maws_e2eUsagePollOff` is true
+// (set through the app by e2e/support/load-diag.ts), the stat tick reads nothing, so the diagnostic reads what the poll
+// costs main as the difference with it on and off. The watches and the floor's read are untouched.
+const pollSwitchedOff = (): boolean => process.env.MAWS_E2E === '1' && (globalThis as { __maws_e2eUsagePollOff?: unknown }).__maws_e2eUsagePollOff === true;
+
 export function claudeUsageDir(env: NodeJS.ProcessEnv, home: string): string {
   return env.MAWS_CLAUDE_USAGE_DIR || join(home, 'Library', 'Application Support', 'ClaudeUsage');
 }
@@ -165,7 +171,7 @@ export class ClaudeUsageReader {
   // One STAT_MS period: a refresh when the files differ from what the last read stat'ed. A read in flight is left to
   // finish; its stamp, taken before it read, is the next tick's to compare.
   private async statFiles(): Promise<void> {
-    if (this.reading !== null || this.stamped === null) return;
+    if (this.reading !== null || this.stamped === null || pollSwitchedOff()) return;
     const stamp = await this.stampOf();
     if (this.statTick !== null && this.reading === null && stamp !== this.stamped) await this.refresh(); // a stop meanwhile reads nothing
   }

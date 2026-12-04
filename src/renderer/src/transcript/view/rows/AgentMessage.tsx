@@ -22,6 +22,8 @@ import { useSearched } from '../searched'; // UX wave U3b, landing 2 (decision 2
 import { TouchFact } from '../../../ui/touch-fact'; // ticket 815
 import { ArrivalBody, ArrivalLine } from './Line';
 import { PeerComposer } from './PeerComposer'; // E7
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 type AgentMessageData = Extract<Row, { kind: 'agent_message' }>;
 
@@ -114,8 +116,8 @@ function PeerWords({ peer, who, owners }: { peer: PeerMessage; who: string; owne
 // alone own it) with `me` and `members` from the sessions store; a name the store doesn't hold is drawn as written. The
 // tip lists every owner, with its email where the store has one.
 function useSenderOwners(names: string[] | null): { label: string; every: string } | null {
-  const me = useSessions((s) => s.member);
-  const members = useSessions((s) => s.members);
+  const me = useWhileShown(sessionsStore, (s) => s.member);
+  const members = useWhileShown(sessionsStore, (s) => s.members);
   if (names === null) return null;
   const ids = ownerIdsOf(names, members);
   const asWritten = (id: string) => id;
