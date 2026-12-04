@@ -339,6 +339,13 @@ describe('what it holds', () => {
     expect(fake.invoked('peers.touch')).toHaveLength(1);
   });
 
+  it('says no turn end for an engine that starts and settles idle with no turn', async () => {
+    useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'starting' })]]) });
+    await mount();
+    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'idle' })]]) }));
+    expect(fake.invoked('peers.touch')).toEqual([]);
+  });
+
   it('lets its watch go while the window is hidden, and asks again once it is shown', async () => {
     await mount();
     await answer(read(1));

@@ -7,8 +7,8 @@
 // While the tab is in view (selected, the panel not collapsed or covered, and the window's document not hidden) the body
 // shows its session through the store (`showPeers`): main holds the machine's listing for it and the list is asked for,
 // and again at each raise. A turn of the shown session that ends while in view is said to main (`peers.touch`), since a
-// spawn is made inside a turn. The turn's end is the session's digest leaving a busy phase (working, starting, waiting)
-// for a settled one (idle, exited, failed): the one turn signal the window holds for every session of this Mac whatever
+// spawn is made inside a turn. The turn's end is the session's digest leaving a busy phase (working, waiting)
+// for a settled one (idle, exited, failed); an engine's start is no turn: the one turn signal the window holds for every session of this Mac whatever
 // runs it, MAWS's engine or a bridge. `lastTurnEndedAt` is not one: for a terminal's session the index takes it from the
 // transcript's last record, which a prompt or a tool's result inside the turn moves. A session with no digest (another
 // machine's) says none; its spawns reach the listing by their arrival.
@@ -84,7 +84,8 @@ export class PeersHandle {
   dispose = () => {}; // what the tab holds of main (the watch) is the body's, released as it stops showing
 }
 
-const BUSY: ReadonlySet<SessionDigest['phase']> = new Set(['working', 'starting', 'waiting']);
+// `starting` is no turn: an engine that starts and settles idle has run none
+const BUSY: ReadonlySet<SessionDigest['phase']> = new Set(['working', 'waiting']);
 const SETTLED: ReadonlySet<SessionDigest['phase']> = new Set(['idle', 'exited', 'failed']);
 
 // The shown session's turn ends are said while the tool shows it: its digest going from busy to settled.
