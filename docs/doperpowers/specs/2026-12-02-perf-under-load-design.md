@@ -118,7 +118,7 @@ Landing 3: the services and the daemons.
   - [ ] The engine host's physical footprint before the release and at least 30 s after it, beside the heap owners, in the same diag run. A freed heap the allocator does not give back to the system saves the person nothing; if the footprint does not drop, the spec's author hears before M12 is called done.
   - [ ] In the same diag run, main's idle CPU read with the probe off, and its top functions by self time (DL-54). It decides whether main's idle CPU becomes a Landing 3 item; until then it is not one.
   - [ ] The probe's own cost, read once: the same build, probe on against off, over the same idle stretch, for main and the engine host (`probeCost.json`), so readings taken with the probe on can be read with it named beside them.
-  - [ ] Landing 1's comparison again, with its arms instrumented alike (DL-54), on Landing 3's pushed driver.
+  - [ ] Landing 1's comparison again, with its arms instrumented alike (DL-54), on Landing 3's pushed driver. The rule is built at `ae0a5c250` (`probeOffReason`, class 1a run 47300129306).
 - [ ] M19: git status follows what can be seen, and whether this Mac's file events are reliable (Design §7a, DL-53).
 - [ ] M15: acceptance, with the real-day reading's second take.
 - [ ] Landing 3: its visible changes shown to the owner, the sampled comparison, the xhigh review panel, the whole Mac set, merge.
@@ -1128,6 +1128,7 @@ Groups: `e2e:load-counts`, `e2e:load`, `e2e:load-stress`, `e2e:load-ab`, `e2e:lo
     }
     export interface Arm {
       build: 'base' | 'head'; product: string; driver: string; order: number; probe: boolean;   // the product's commit and the scene's, apart; probe false: outside readings only
+      probeOff?: string;   // present: the arm launched with the probe switched off (neither MAWS_LOAD_PROBE_DIR nor MAWS_LOAD_PROBE_MS set), and why: a head whose A/B's first base carried no probe (DL-54)
       validity: { check: string; ok: boolean; detail: string }[];
       windows: Record<string, WindowSummary>;        // by the window names of Design §1
     }
