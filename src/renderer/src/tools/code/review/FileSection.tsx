@@ -22,6 +22,7 @@ import type { DiffBlockData } from './FileBody';
 import { reviewLayout } from './measure';
 import { diffViewHunks, tooLarge, type ReviewFile } from './review-model';
 import { useMachineMark } from '../../../app/machine-mark';
+import { useShown } from '../../../app/shown'; // perf-under-load M7
 import { commitFailure, fileDiffOf, useReview, type DiffTarget, type ScopeDiff } from './review-store';
 import type { StackSection } from './Stack';
 import type { ReviewMode } from './view-state';
@@ -75,8 +76,10 @@ export function FileSection({ section, drawn, near, spacer, width, mode, wrap, t
   const untrackedDirectory = untracked && file.path.endsWith('/');
 
   // The file's own read (a scope past its cap, an untracked file, a binary's header), asked near the scroll position
-  // only, and again after the scope re-read.
-  const wanted = fetch && near;
+  // only, and again after the scope re-read. perf-under-load M7, group C fix (board 951): and only while shown, since
+  // another surface's hold of the same scope keeps such a read allowed while this one is hidden
+  const onScreen = useShown();
+  const wanted = fetch && near && onScreen;
   useEffect(() => {
     if (wanted && target) useReview.getState().loadFile(target, file.path, untracked);
   }, [wanted, target, file.path, untracked, scopeDiff]);

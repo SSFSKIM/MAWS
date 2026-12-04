@@ -350,6 +350,9 @@ describe('Reply through the human send seam', () => {
     b.emit('queue.transition', { action: 'release', queueId: 'q3', messageUuid: uuid('t3'), reason: null }); // the host's release, journalled
     b.turn('t3', 'Later then');
     b.emit('command.lifecycle', { commandUuid: uuid('t3'), state: 'started' });
+    // the host journals the batch as it sends it, so the watch the release starts, subscribed during this batch's
+    // delivery and so hearing only the next (perf-under-load M3: as Electron delivers), reads the row and its start there
+    snapshot.push(...b.events.slice(-4));
     push(b.events.slice(-4));
     await waitFor(() => expect(within(within(card()!).getAllByRole('region', { name: 'Your message' }).at(-1)!).getByRole('img', { name: 'Sent to Claude' })).toBeTruthy());
   });

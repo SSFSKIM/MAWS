@@ -3,13 +3,14 @@
 // carries, a choice that opens the page at another and keeps it mounted, an address that writes nothing, the wake's box
 // as the board's state says, and no new act on a card read before the link to this machine's daemon last came back.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, BoardTask } from '@shared/task-board/model';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { openTaskBoard } from '../main/task-board';
 import { useLayout } from '../stores/layout';
-import { connectTaskBoard, resetTaskBoardStore } from '../stores/task-board';
+import { BOARD_SHOWN_MS, connectTaskBoard, resetTaskBoardStore } from '../stores/task-board';
 import { BOARD_WORDS, type TaskBoardHost } from '../task-board';
 import { PIN_LIST, pinTask } from '../task-board/test-support/pin';
 import { daemonLink } from '../test-support/daemon-link';
@@ -111,6 +112,19 @@ describe('the board’s page', () => {
     });
   }
 
+  // perf-under-load M7, review round 2 (board 951): the page subscribes to each value apart, so the wake bit moving alone
+  // (the board's snapshot unchanged) must still redraw the box
+  it('shows the wake box when only the state’s wake bit turns on, and hides it when it turns off', async () => {
+    const gone = pinTask({ target: { state: 'gone', runner: 'maws' } }, 't1');
+    await opened('t1', ON(false), read([gone, pinTask({}, 't2')]));
+    const box = () => screen.queryByRole('checkbox', { name: BOARD_WORDS.wake(ASKER) });
+    expect(box()).toBeNull();
+    act(() => fake.event('taskBoard.changed', ON(true)));
+    expect(box()?.getAttribute('aria-checked'), 'the box, once MAWS wakes').toBe('true');
+    act(() => fake.event('taskBoard.changed', ON(false)));
+    expect(box(), 'no box once it does not').toBeNull();
+  });
+
   it('offers no new act on a card read before the link came back, until its first read since has landed; a line pressed before is offered as it was (Q5)', async () => {
     await opened('t1');
     act(() => fireEvent.click(press('Done')));
@@ -135,5 +149,21 @@ describe('the board’s page', () => {
     await answer('taskBoard.board', read());
     expect(document.querySelector('[data-task-not-current]')).toBeNull();
     expect((press('Done') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  // perf-under-load M7, review round 1 (finding 5): an unchanged read draws nothing, the chosen card's included
+  it.each([null, 't2'])('commits nothing when the board is read again unchanged (at %s)', async (task) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await answer('machines.list', daemonLink(true));
+    await answer('taskBoard.state', ON());
+    act(() => openTaskBoard(task));
+    let commits = 0;
+    render(<Profiler id="board" onRender={() => void (commits += 1)}><Page /></Profiler>);
+    await answer('taskBoard.board', read());
+    const before = commits;
+    act(() => vi.advanceTimersByTime(BOARD_SHOWN_MS));
+    await answer('taskBoard.board', read()); // the same board again
+    expect(commits, 'an unchanged read').toBe(before);
+    vi.useRealTimers();
   });
 });

@@ -62,8 +62,7 @@ export function useSiteFocus(ref: RefObject<HTMLDivElement | null>, site: Site &
     };
     host.addEventListener('focusin', onFocus);
     host.addEventListener('focusout', onBlur);
-    const off = client.on('session.eventBatch', (batch) => {
-      if (batch.appSessionId !== appSessionId) return;
+    const off = client.onSessionEvents({ appSessionId, kinds: ['plugin.focus'] }, (batch) => {
       for (const event of batch.events) {
         if (event.kind !== 'plugin.focus' || event.component !== component || event.instanceId !== instanceId) continue;
         generation += 1;

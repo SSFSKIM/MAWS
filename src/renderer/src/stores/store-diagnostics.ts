@@ -108,7 +108,7 @@ export function createStoreDiagnosticsStore(client: MawsBridge, options: { flush
           const followed = get().followed;
           if (followed?.appSessionId === state.appSessionId && state.agentId === null) set({ followed: { ...followed, state } });
         }),
-        client.on('session.eventBatch', ({ appSessionId, events }) => addEvents(appSessionId, events)),
+        client.onSessionEvents({}, ({ appSessionId, events }) => addEvents(appSessionId, events)), // every session's: a diagnostics surface, off in the scene (M3)
       ];
 
       const readState = () => {

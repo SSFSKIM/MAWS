@@ -54,7 +54,7 @@ export const MOVES_READS = (s: EngineSessionStatus): string => `${s.launchId}|${
 // happened in the session reads again even when the answer is fresh by age (C11 M6, live: `/diff` opened just after a
 // turn that wrote a file showed the read from before it; the turn left MOVES_READS' facts where they were).
 const readAtSeq = new Map<string, number | null>();
-const lastSeq = (id: AppSessionId): number | null => useSessions.getState().engine.get(id)?.lastEventSeq ?? null;
+const lastSeq = (id: AppSessionId): number | null => useSessions.getState().lastEventSeq(id); // perf-under-load M7: the status keeps a seq that alone moved, this reads it
 
 export type ReadState = 'loading' | 'ready' | 'error' | 'dormant' | 'starting' | 'unavailable';
 

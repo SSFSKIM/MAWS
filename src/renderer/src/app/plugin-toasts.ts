@@ -19,7 +19,7 @@ export function shownHere(appSessionId: AppSessionId): boolean {
 }
 
 export function connectPluginToasts(client: MawsBridge = ipc): () => void {
-  return client.on('session.eventBatch', ({ appSessionId, events }) => {
+  return client.onSessionEvents({ kinds: ['plugin.toast'] }, ({ appSessionId, events }) => {
     for (const event of events) {
       if (event.kind !== 'plugin.toast' || !shownHere(appSessionId as AppSessionId)) continue;
       toast({ id: `plugin:${event.id}`, level: 'info', text: PLUGIN.toast(event.plugin, event.text), actions: [], dismissible: true, durationMs: event.timeoutMs });

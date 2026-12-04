@@ -37,7 +37,9 @@ import { setCarrierConcealed, useCarrierConcealed } from './carrier-drawing'; //
 import { SurfaceCellLine } from './Tools';
 
 import { useDisclosure, useTranscriptContext } from '../view/context';
-import { useOwnerChannelSurface, useTranscriptSurface } from './context';
+import { useDeliveredSource, useOwnerChannelSurface, useShapeTurn, useTranscriptSurface } from './context';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
 export function SurfaceUserRow({ row }: { row: Extract<Row, { kind: 'user' }> }) {
   const { appSessionId, state, turn } = useTranscriptSurface(row);
@@ -93,10 +95,13 @@ function FollowingNotice({ row, appSessionId, instanceId }: { row: Extract<Row, 
 function useAssistantInput(row: Extract<Row, { kind: 'assistant_text' }>) {
   const { storeKey } = useTranscriptContext();
   const appSessionId = useOwnerChannelSurface(); // local comment threads never ask the attached session's surface
-  const turn = useTranscriptStore((s) => row.turnId === null ? undefined : s.entries[storeKey]?.state.turns.get(row.turnId));
-  const live = useTranscriptStore((s) => liveBuffer(s.entries[storeKey], row));
-  const revealed = useTranscriptStore((s) => s.entries[storeKey]?.state.ui.revealed); // UX wave U3
-  const input = assistantInput({ ...row, markdown: live ?? row.markdown }, turn, revealed);
+  // perf-under-load M7, review round 1 (board 951): read while shown; hidden or covered it holds still, and reads once on return
+  // perf-under-load M5a (board 951): the turn's shape, and the ask's delivered source apart, so a sibling's delta draws nothing here
+  const turn = useShapeTurn(row);
+  const source = useDeliveredSource(row);
+  const live = useWhileShown(transcriptStore, (s) => liveBuffer(s.entries[storeKey], row));
+  const revealed = useWhileShown(transcriptStore, (s) => s.entries[storeKey]?.state.ui.revealed); // UX wave U3
+  const input = assistantInput({ ...row, markdown: live ?? row.markdown }, turn, revealed, source);
   const attached = useSurfaceAttached(appSessionId);
   const text = live ?? row.markdown;
   const reportInk = useCallback((ink: boolean) => {
@@ -110,7 +115,7 @@ function useAssistantInput(row: Extract<Row, { kind: 'assistant_text' }>) {
 // the fold; tool/group sites still wait for expansion. Shared registry addresses mean one ask per text block.
 export function FoldedAssistantProbes({ row }: { row: Extract<Row, { kind: 'divider' }> }) {
   const { storeKey } = useTranscriptContext();
-  const ownRows = useTranscriptStore((s) => {
+  const ownRows = useWhileShown(transcriptStore, (s) => {
     const state = s.entries[storeKey]?.state;
     return !row.expanded && state && row.turnId !== null ? turnRows(state, row.turnId) : undefined;
   });

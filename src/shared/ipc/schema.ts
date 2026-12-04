@@ -9,6 +9,7 @@ import type { BridgedCommandName, BridgedEventName, MainOnlyCommandName, MainOnl
 import type { PathCommandName } from './routes'; // P5 O6 M2
 import type { MachineRef } from '../machine/ref'; // P5 O6 M2
 import type { AppSessionId } from '../graph/ids'; // P5 O7 M4
+import type { SessionEvent } from '../graph/events'; // perf-under-load M3
 import * as attention from './schema/attention';
 import type { CommandSpec, Namespace } from './schema/common';
 import * as engine from './schema/engine';
@@ -361,11 +362,24 @@ export interface EventSource {
   machine: MachineRef;
 }
 
+// perf-under-load M3 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §E): what a listener of
+// `session.eventBatch` wants, a session (an address), a set of event kinds, or both; neither, every batch. The client reads
+// both from a batch before validating it, and a batch no listener wants is dropped unvalidated.
+export interface SessionEventsInterest {
+  appSessionId?: AppSessionId;
+  kinds?: readonly SessionEvent['kind'][];
+}
+
 // The renderer client's surface over `window.maws`: components and stores use it through `ipc`.
 export interface MawsBridge {
   readonly localMachine: MachineRef;
   invoke<N extends CommandName>(name: N, input: CommandInput<N>, ...opts: InvokeRest<N>): Promise<CommandResult<N>>;
-  on<N extends EventName>(name: N, listener: (payload: EventPayload<N>, from: EventSource) => void): () => void; // returns unsubscribe
+  // returns unsubscribe. Every listener of one name receives the same validated value, which none may mutate (M3).
+  // `session.eventBatch` is heard through `onSessionEvents` alone, so each of its listeners says what it wants.
+  on<N extends Exclude<EventName, 'session.eventBatch'>>(name: N, listener: (payload: EventPayload<N>, from: EventSource) => void): () => void;
+  // the whole validated batch, when its session matches the declared one (or none is declared) and, where kinds are
+  // declared, it holds at least one of them
+  onSessionEvents(interest: SessionEventsInterest, listener: (batch: EventPayload<'session.eventBatch'>, from: EventSource) => void): () => void;
   pathForFile(file: File): string; // C7: a dropped file's path through Electron's webUtils.getPathForFile; '' when Electron has none (a file dragged from a browser)
 }
 

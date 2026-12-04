@@ -4,6 +4,7 @@
 // handler renders disabled everywhere: in the page through `useActionEnabled`, in the application menu through the
 // enabled set the dispatcher reports to main.
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
+import type { SessionRecord } from '@shared/graph/session';
 import { tabId, type Strip, type TabRef, type TabTarget } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
@@ -18,13 +19,15 @@ import { allTabs, currentSet, locateTab } from '../stores/layout-model';
 import { surfaceSession } from '../panel/surface-model';
 import { focusPaneElement, paneDomId } from '../main/pane-dom';
 import { useMachines } from '../stores/machines';
-import { useSessions, type SessionsState } from '../stores/sessions';
+import { selectListRecords, useSessions, type SessionsState } from '../stores/sessions';
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 import { localProjectOfSet, rowOfListed, selectOrgIndex, sessionSetKey, type RowKey } from '../stores/org-projects'; // P5 O6 M5
 import { machineKey } from '@shared/machine/org-key';
 import { newChatElsewhere, registrySpawnTarget } from '../sidebar/registry-new-chat'; // U13a: New chat's place elsewhere
 import { ipc } from '../ipc/client';
 import { create } from 'zustand';
 import { createHandlerRegistry } from './registry';
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export type ActionHandler = (arg: number | null) => void | Promise<void>;
 
@@ -377,7 +380,7 @@ export const unstartedProjectOf = (appSessionId: AppSessionId): ProjectId | null
 // current project is the sidebar row it sits under. It decides the title bar's chip, where New chat starts and the
 // project Customize is opened for. A page or a dialog changes neither.
 
-type RowState = Pick<SessionsState, 'projects' | 'registry' | 'records' | 'listed' | 'unstarted'>;
+type RowState = Pick<SessionsState, 'projects' | 'registry' | 'listed' | 'unstarted'> & { records: ReadonlyMap<AppSessionId, SessionRecord> }; // perf-under-load M7: the list's records
 
 // The row a session sits under (rule 5), what the shell filed a session's tabs by before U13a, unchanged: its record's
 // project's row (a hidden project's included, so that the chip can bring it back), a machine's own row for a session in
@@ -419,11 +422,11 @@ export function currentRow(): RowKey | null {
 export function useCurrentRow(): RowKey | null {
   const session = useLayout(surfaceSession);
   const loaded = useMachines((s) => s.loaded);
-  const projects = useSessions((s) => s.projects);
-  const registry = useSessions((s) => s.registry);
-  const records = useSessions((s) => s.records);
-  const listed = useSessions((s) => s.listed);
-  const unstarted = useSessions((s) => s.unstarted);
+  const projects = useWhileShown(sessionsStore, (s) => s.projects);
+  const registry = useWhileShown(sessionsStore, (s) => s.registry);
+  const records = useWhileShown(sessionsStore, (s) => selectListRecords(s).records); // perf-under-load M7: a record's row, which no append moves
+  const listed = useWhileShown(sessionsStore, (s) => s.listed);
+  const unstarted = useWhileShown(sessionsStore, (s) => s.unstarted);
   const revision = useTitleRevision((s) => s.n);
   return session === null ? null : rowOrNone(rowOf(session, { projects, registry, records, listed, unstarted }, loaded, revision));
 }
@@ -431,11 +434,11 @@ export function useCurrentRow(): RowKey | null {
 /** `sessionRow` of each session, as a hook (U13a: the place each session tab names, `main/tab-place.ts`). */
 export function useSessionRows(appSessionIds: readonly AppSessionId[]): (RowKey | null | undefined)[] {
   const loaded = useMachines((s) => s.loaded);
-  const projects = useSessions((s) => s.projects);
-  const registry = useSessions((s) => s.registry);
-  const records = useSessions((s) => s.records);
-  const listed = useSessions((s) => s.listed);
-  const unstarted = useSessions((s) => s.unstarted);
+  const projects = useWhileShown(sessionsStore, (s) => s.projects);
+  const registry = useWhileShown(sessionsStore, (s) => s.registry);
+  const records = useWhileShown(sessionsStore, (s) => selectListRecords(s).records); // perf-under-load M7: a record's row, which no append moves
+  const listed = useWhileShown(sessionsStore, (s) => s.listed);
+  const unstarted = useWhileShown(sessionsStore, (s) => s.unstarted);
   const revision = useTitleRevision((s) => s.n);
   return appSessionIds.map((id) => rowOf(id, { projects, registry, records, listed, unstarted }, loaded, revision));
 }

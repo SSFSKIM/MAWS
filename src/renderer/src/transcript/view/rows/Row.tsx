@@ -37,6 +37,8 @@ import { SheetRow } from './SheetRow'; // the question sheet's C3 M5
 import { SubagentRow } from './Subagent';
 import { TimeRow } from './Time';
 import { ToHumanMessageRow } from '../../../owner/to-human/MessageRow'; // P4-R7
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 function body(row: Row) {
   switch (row.kind) {
@@ -100,7 +102,7 @@ export function RowView({ row }: { row: Row }) {
 
 function RowFrame({ row, frameRef, children }: { row: Row; frameRef?: Ref<HTMLDivElement>; children: ReactNode }) {
   const { idPrefix, storeKey } = useTranscriptContext();
-  const mark = useTranscriptStore((state) => {
+  const mark = useWhileShown(transcriptStore, (state) => {
     const entry = state.entries[storeKey];
     if (row.turnId === null || !(entry?.state.hidden?.turns.includes(row.turnId) ?? false)) return null;
     return opensTurn(row, entry?.rows) ? 'opens' : 'muted';

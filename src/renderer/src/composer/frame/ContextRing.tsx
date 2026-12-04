@@ -16,6 +16,8 @@ import { useSessions } from '../../stores/sessions';
 import { Tip } from '../../ui/tip';
 import { CHIP, focusPopoverItself } from './chip-style';
 import { useOpenWhileShown } from './draft-shown';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 const CONTENT = 'z-50 w-80 max-h-[var(--radix-popover-content-available-height)] overflow-auto rounded-md border border-border-strong bg-bg-overlay text-ui text-fg';
 const R = 6;
@@ -33,14 +35,14 @@ export function contextRingOf(context: Context | null): { percent: number | null
 }
 
 export function ContextRing({ appSessionId }: { appSessionId: AppSessionId }) {
-  const record = useSessions((s) => s.records.get(appSessionId) ?? null);
+  const record = useWhileShown(sessionsStore, (s) => s.records.get(appSessionId) ?? null);
   return record ? <Ring record={record} /> : null;
 }
 
 function Ring({ record }: { record: SessionRecord }) {
   const appSessionId = record.appId;
-  const sampled = useSessions((s) => s.digests.get(appSessionId)?.context ?? null);
-  const live = useSessions((s) => s.engine.get(appSessionId)?.process === 'ready');
+  const sampled = useWhileShown(sessionsStore, (s) => s.digests.get(appSessionId)?.context ?? null);
+  const live = useWhileShown(sessionsStore, (s) => s.engine.get(appSessionId)?.process === 'ready');
   // P2-A: not live, the last reading the host kept, dated. It is never older than the digest's sample (the recorder
   // writes every sample the digest folds), which carries no time; the digest's stands only when the host kept none.
   const { facts } = useObservedFacts(appSessionId, { enabled: !live });

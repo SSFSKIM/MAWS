@@ -49,6 +49,8 @@ function fakeClient() {
       listeners.get(name)!.add(listener);
       return () => listeners.get(name)!.delete(listener);
     }),
+    // perf-under-load M3: the diagnostics hear every session's batches, declaring nothing
+    onSessionEvents: vi.fn((_interest: unknown, listener: (payload: unknown) => void) => client.on('session.eventBatch', listener)),
   };
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
   return {

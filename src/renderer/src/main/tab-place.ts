@@ -12,6 +12,8 @@ import { allTabs } from '../stores/layout-model';
 import { useMachines } from '../stores/machines';
 import { machineName, machineOfRow, rowName, selectOrgIndex, type OrgIndex, type RowKey } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // One session's place, or null for none: an unstarted chat with no project, a row with no name, and a session on this
 // Mac before this Mac has answered. Before another machine has answered, its row is not known and the machine alone is
@@ -29,7 +31,7 @@ function placeOf(row: RowKey | null | undefined, machine: MachineRef, local: Mac
 export function useStripPlaces(): ReadonlyMap<string, string> | null {
   const main = useLayout((s) => s.main);
   const local = ipc.localMachine;
-  const index = useSessions((s) => selectOrgIndex(s, local));
+  const index = useWhileShown(sessionsStore, (s) => selectOrgIndex(s, local));
   const machines = useMachines((s) => s.machines);
   const sessionTabs = allTabs(main).filter((tab): tab is Extract<TabRef, { kind: 'session' }> => tab.kind === 'session');
   const rows = useSessionRows(sessionTabs.map((tab) => tab.appSessionId));

@@ -48,8 +48,9 @@ describe('agent-work client', () => {
     const client = createAgentWorkClient(fake.client);
     const seen: unknown[] = [];
     const off = client.onTasksChanged((p) => seen.push(p));
-    client.onEventBatch((p) => seen.push(p.appSessionId));
+    client.onEventBatch('A' as AppSessionId, (p) => seen.push(p.appSessionId));
     fake.event('fs.tasksChanged', { listId: 'l' });
+    fake.event('session.eventBatch', { appSessionId: 'B', events: [] }); // another session's: not this listener's
     fake.event('session.eventBatch', { appSessionId: 'A', events: [] });
     off();
     fake.event('fs.tasksChanged', { listId: 'm' });

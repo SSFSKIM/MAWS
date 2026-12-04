@@ -18,6 +18,7 @@ import { useRemoteLaneA } from '../../../lane-a/remote-session';
 import { useSessionControls } from '../../../session/controls/controls-for'; // P5 O9 M5
 import type { SessionControls } from '../../../session/controls/types'; // P5 O9 M5
 import { ipcSource, SubagentGlyph, Transcript, useRegisteredActions, useTranscriptStore, type TranscriptSource } from '../../../transcript';
+import { useAgentLookup } from '../../../transcript/view/agent-lookup';
 import { agentTranscriptActions } from '../actions';
 import { SUBAGENTS_COPY } from '../copy';
 import { elapsedOf, formatElapsed, formatTokens } from '../model/elapsed';
@@ -77,6 +78,7 @@ export function DrillIn({ appSessionId, agentId, handle, draft, ctx }: Props) {
   const recorded = useSessions((s) => s.records.has(appSessionId));
   const remote = listedA && !recorded; // controls-for's rule: a listed lane A row with no record here
   const source = useMemo(() => (gap === null && !remote ? childSourceFor(appSessionId, agentId) : null), [appSessionId, agentId, gap, remote]);
+  useAgentLookup(source?.key ?? null, appSessionId); // a sibling named from the session's task graph (board 951: again after an eviction); `ipcSource` names its key
   const registered = useRegisteredActions();
   const actions = useMemo(() => ({ ...registered, ...agentTranscriptActions }), [registered]);
   const renderRequest = useMemo(() => renderInlineRequest(appSessionId), [appSessionId]);

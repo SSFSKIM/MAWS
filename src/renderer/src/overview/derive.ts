@@ -14,6 +14,12 @@ import { isWorking, listedStateOf } from '../sessions/listed-state'; // P5 O7 M1
 import { machineOfRow, machineOrder } from '../stores/org-projects';
 import type { ListedSession } from '../stores/sessions';
 
+// perf-under-load M7 (board 951; the spec's Design §6): what of a digest a ranking reads (the sidebar's order, rollups and
+// working tier, `lastActivity`): never a field that moves only while its session streams, so the sidebar's list can hold
+// a digest as it last mattered (stores/sessions.ts, `selectListDigests`) and the compiler holds every ranking to it.
+export type StreamingDigestField = 'activity' | 'lastAssistantLine' | 'context' | 'cost' | 'childAgents' | 'revision';
+export type ListDigest = Omit<SessionDigest, StreamingDigestField>;
+
 const LIVE = new Set<SessionPhase>(['starting', 'working', 'waiting', 'idle', 'failed', 'foreign']);
 
 const time = (iso: string | null | undefined) => (iso ? Date.parse(iso) : Number.NEGATIVE_INFINITY);
@@ -154,7 +160,7 @@ export function seenActivity(listed: ReadonlyMap<AppSessionId, ListedSession>, t
 // transcript's last record), else its record's update. The update is when the index last wrote the record, discovery
 // included, so it never outranks a turn time. P5 O7 M10: a record with no turn times (another machine's lane B record)
 // takes the newer of its update and what this window saw of it (`seen`, its `SeenActivity`).
-export function lastActivity(record: SessionRecord, digest: SessionDigest | null | undefined, seen = Number.NEGATIVE_INFINITY): number {
+export function lastActivity(record: SessionRecord, digest: ListDigest | null | undefined, seen = Number.NEGATIVE_INFINITY): number {
   const turn = Math.max(time(digest?.turnStartedAt), time(digest?.lastTurnEndedAt));
   return turn === Number.NEGATIVE_INFINITY ? Math.max(time(record.updatedAt), seen) : turn;
 }
@@ -168,7 +174,7 @@ export const UNREAD_FRESH_MS = 24 * 60 * 60_000;
 // When a session became unread, the time its unread tier keys on: its digest's last turn end, else (a record with no
 // digest, another machine's lane B record, P5 O7 M10) its last activity, `seen` included, the nearest it has to a turn
 // end. An unread digest with no turn end has no such time, and so is never fresh.
-export const unreadAt = (record: SessionRecord, digest: SessionDigest | undefined, seen?: number): number =>
+export const unreadAt = (record: SessionRecord, digest: ListDigest | undefined, seen?: number): number =>
   digest === undefined ? lastActivity(record, undefined, seen) : time(digest.lastTurnEndedAt);
 
 // A record's place under `priority`: its group (0 a Needs-you row, 1 unread, 2 working, 3 the rest) and its key within
@@ -180,7 +186,7 @@ export const unreadAt = (record: SessionRecord, digest: SessionDigest | undefine
 // machine's lane B record, with no digest, is working while its listing says `busy` (`isWorking`), keyed by its last
 // activity as a listed row is by its listing's issue.
 export const RANK_REST = 3;
-export function priorityRank(record: SessionRecord, digest: SessionDigest | undefined, row: number | undefined, now: number, seen?: number, listed?: ListedSession): [group: number, key: number] {
+export function priorityRank(record: SessionRecord, digest: ListDigest | undefined, row: number | undefined, now: number, seen?: number, listed?: ListedSession): [group: number, key: number] {
   if (row !== undefined) return [0, row];
   if (record.unread) {
     const at = unreadAt(record, digest, seen);
@@ -197,7 +203,7 @@ export function priorityRank(record: SessionRecord, digest: SessionDigest | unde
 export function sortSessions(
   sessions: SessionRecord[],
   sort: SidebarSort,
-  { digests, rows, seen, listings, now }: { digests: ReadonlyMap<AppSessionId, SessionDigest>; rows: NeedsYouRow[]; seen?: SeenActivity; listings?: ReadonlyMap<AppSessionId, ListedSession>; now: number },
+  { digests, rows, seen, listings, now }: { digests: ReadonlyMap<AppSessionId, ListDigest>; rows: NeedsYouRow[]; seen?: SeenActivity; listings?: ReadonlyMap<AppSessionId, ListedSession>; now: number },
 ): SessionRecord[] {
   const rowIndex = new Map(rows.map((row, i) => [row.appSessionId, i]));
   // Each session's keys are computed once, not per comparison (debt wave 5: a cold index sorts thousands per render).

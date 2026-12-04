@@ -15,7 +15,9 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf } from '@shared/machine/address';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { createClient } from '../../../ipc/client';
-import { checkoutKey } from '../../../ipc/machine';
+import { checkoutKey, machineFor } from '../../../ipc/machine';
+import { ShownProvider } from '../../../app/shown'; // perf-under-load M7
+import { createGitStore, useGit } from '../../../stores/git'; // perf-under-load M7
 import { connectPanelEvents } from '../../../ipc/events';
 import { panelHost, registerPanelTool } from '../../../panel/host';
 import { filesTool } from '../files/FilesTool'; // UX wave U6b-1
@@ -31,6 +33,7 @@ import { accessibleDescription } from '../../../test-support/accessible-text';
 import { A, B, panelOf, resetPanelStores, TestHost } from '../../../test-support/panel';
 import { useTranscriptStore, type Row, type TranscriptSource, type TurnActivity, type TurnId } from '../../../transcript';
 import { journalToEvents } from '../../../transcript/dev/journal';
+import { DETACHED_KEPT } from '../../../stores/transcript'; // board 951, sweep#5
 import { api, builder, parent, task, tool, uuid } from '../../../transcript/model/test-events';
 import { codeProbes } from '../../../harness/code/codeProbes';
 import { codeTranscriptActions } from '../open-file';
@@ -444,6 +447,108 @@ describe('review store', () => {
     expect(slice?.status === 'ok' && [...slice.patch!.keys()]).toEqual(['src/app.ts']);
     offs.forEach((off) => off());
     expect(diffOf(store.getState(), { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null })).toBeUndefined();
+  });
+
+  // perf-under-load M7 (board 951): Review hidden neither re-reads nor re-highlights; it reads once on return
+  it('a hold given back keeping what it read is re-read by no new status, and read once when held again', async () => {
+    vi.useFakeTimers();
+    const main = diffMain();
+    const store = createReviewStore(createClient(() => main.bridge));
+    const target: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null };
+    const off = store.getState().hold(target);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(main.callsOf('git.diff')).toHaveLength(1);
+    off(true);
+    store.getState().statusChanged(checkoutKey(TEST_MACHINE, DIR));
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 2);
+    expect(main.callsOf('git.diff'), 'hidden: no read').toHaveLength(1);
+    expect(diffOf(store.getState(), target)?.status, 'what it read stays drawn').toBe('ok');
+    const again = store.getState().hold(target);
+    expect(diffOf(store.getState(), target)?.status, 'drawn until the read answers').toBe('ok');
+    store.getState().refresh(target); // the tool shown again asks too: one read, after the refresh's window
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS);
+    expect(main.callsOf('git.diff')).toHaveLength(2);
+    off(); // the kept hold given back plainly, its target held again: nothing goes
+    expect(diffOf(store.getState(), target)?.status).toBe('ok');
+    again(true);
+    again();
+    expect(diffOf(store.getState(), target)).toBeUndefined();
+  });
+
+  // review round 1 (finding 3): hidden, edited, shown again: the hold taken again and the watch's changed answer are one read
+  it('shown again after an edit while hidden, reads once for both the return and the watch’s changed status', async () => {
+    vi.useFakeTimers();
+    let files = APP_FILES;
+    const main = diffMain(() => ({ patch: APP_PATCH, files }));
+    const store = createReviewStore(createClient(() => main.bridge));
+    const target: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null };
+    const off = store.getState().hold(target);
+    await vi.advanceTimersByTimeAsync(0);
+    off(true); // hidden
+    files = APP_FILES.map((file) => ({ ...file, insertions: file.insertions + 7 })); // an edit while hidden
+    const again = store.getState().hold(target); // shown again
+    store.getState().refresh(target); // the tool's own ask on show
+    await vi.advanceTimersByTimeAsync(10);
+    store.getState().statusChanged(checkoutKey(TEST_MACHINE, DIR)); // the watch taken again answers a changed status
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 3);
+    expect(main.callsOf('git.diff'), 'one read on return').toHaveLength(2);
+    expect(diffOf(store.getState(), target)).toMatchObject({ status: 'ok' });
+    const drawn = diffOf(store.getState(), target);
+    expect(drawn?.status === 'ok' && drawn.files[0]?.insertions, 'the edit drawn').toBe(APP_FILES[0].insertions + 7);
+    // a real change heard while that read is out is still read
+    store.getState().statusChanged(checkoutKey(TEST_MACHINE, DIR));
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 3);
+    expect(main.callsOf('git.diff')).toHaveLength(3);
+    again();
+    off();
+  });
+
+  // perf-under-load M7, review round 2 (board 951): a remote watch can answer long after the debounce; the return read
+  // waits for it, so its changed status is that read and not a second one, and a change heard after it is still read
+  it('shown again, reads once when the watch taken again answers after the debounce, and again for a later change', async () => {
+    vi.useFakeTimers();
+    let files = APP_FILES;
+    let watchReply: ReturnType<typeof deferred<void>> | null = null;
+    const dirty = (insertions: number) => statusOf({ dirty: true, files: [{ path: 'src/app.ts', oldPath: null, index: '.', worktree: 'M', untracked: false }], head: `h${insertions}` });
+    let status = dirty(2);
+    const main = installFakeMain(async (name) => {
+      if (name === 'git.diff') return ok({ patch: APP_PATCH, files });
+      if (name === 'git.watch') {
+        if (watchReply) await watchReply.promise;
+        return ok(status);
+      }
+      return ok();
+    });
+    const client = createClient(() => main.bridge);
+    const git = createGitStore(client);
+    const store = createReviewStore(client, { git });
+    const target: DiffTarget = { machine: TEST_MACHINE, directory: DIR, scope: 'uncommitted', read: 'git.diff', against: null };
+    const showReview = () => [git.getState().watch(TEST_MACHINE, DIR, undefined, 'review', { diff: false }), store.getState().hold(target)];
+    const [watch, scope] = showReview();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(main.callsOf('git.diff')).toHaveLength(1);
+    watch(true); // hidden
+    scope(true);
+    files = APP_FILES.map((file) => ({ ...file, insertions: file.insertions + 7 })); // an edit while hidden
+    status = dirty(9);
+    watchReply = deferred<void>(); // a slow watch, answered past the debounce
+    const [again, scopeAgain] = showReview();
+    store.getState().refresh(target); // the tool's own ask on show
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 4);
+    expect(main.callsOf('git.diff'), 'nothing read before the watch answers').toHaveLength(1);
+    watchReply.resolve();
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 4);
+    expect(main.callsOf('git.diff'), 'one read for the return and the watch’s changed status').toHaveLength(2);
+    const drawn = diffOf(store.getState(), target);
+    expect(drawn?.status === 'ok' && drawn.files[0]?.insertions, 'the edit drawn').toBe(APP_FILES[0].insertions + 7);
+    // a change heard after that is a new read
+    git.getState().applyChanged({ repoRoot: DIR, status: dirty(11), reason: 'worktree' }, TEST_MACHINE);
+    await vi.advanceTimersByTimeAsync(REVIEW_REFRESH_MS * 4);
+    expect(main.callsOf('git.diff')).toHaveLength(3);
+    again();
+    scopeAgain();
+    watch();
+    scope();
   });
 
   it('re-reads a held scope once, 250 ms after the last new status for its directory, and once more for a change during a read', async () => {
@@ -1138,13 +1243,50 @@ describe('review tool', () => {
     expect(footer()).toBeNull();
     expect(scopeWords()).toBe('main · Working tree against HEAD');
     expect(header()).not.toContain('Working tree');
-    // C8a's git store reads the same diff once for Environment's change line, Review once, and the untracked file, whose
-    // section is unfolded, is read on its own (as Source control reads it)
+    // Review reads the diff once (C8a's git store reads none for Review's watch, perf-under-load M7: no change line is
+    // drawn here), and the untracked file, whose section is unfolded, is read on its own (as Source control reads it)
     await waitFor(() => expect(reads('scratch.txt')).toEqual([{ directory: '/repo', scope: 'untracked', path: 'scratch.txt' }]));
-    expect(reads()).toEqual([
-      { directory: '/repo', scope: 'all' },
-      { directory: '/repo', scope: 'all' },
-    ]);
+    expect(reads()).toEqual([{ directory: '/repo', scope: 'all' }]);
+  });
+
+  // perf-under-load M7, group C fix (board 951; scalpel-4#5): a diff tab that is shown holds the same scope as a hidden
+  // Review. Its re-read neither rebuilds the hidden Review nor makes it read a file on its own; shown again, it draws the
+  // new answer.
+  it('hidden, takes nothing from a scope another surface re-reads, and draws it when shown again', async () => {
+    const view = render(<ShownProvider shown><TestHost /></ShownProvider>);
+    openReview();
+    await waitFor(() => expect(header()).toBe('3 files · +3 −0'));
+    await waitFor(() => expect(reads('scratch.txt')).toHaveLength(1));
+    const tab = useReview.getState().hold({ machine: machineFor(A), directory: '/repo', scope: 'uncommitted', read: 'git.diff', against: null, session: A }); // a diff tab, shown
+    view.rerender(<ShownProvider shown={false}><TestHost /></ShownProvider>);
+    main().state.uncommitted = { patch: APP_PATCH, files: APP_FILES }; // staged.ts is gone
+    const before = reads().length;
+    act(() => useReview.getState().refresh({ machine: machineFor(A), directory: '/repo', scope: 'uncommitted', read: 'git.diff', against: null, session: A }));
+    await waitFor(() => expect(reads().length).toBe(before + 1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, REVIEW_REFRESH_MS * 2)));
+    expect(header(), 'hidden: not rebuilt').toBe('3 files · +3 −0');
+    expect(reads('scratch.txt'), 'hidden: no file read through the shown tab’s hold').toHaveLength(1);
+    view.rerender(<ShownProvider shown><TestHost /></ShownProvider>);
+    await waitFor(() => expect(header()).toBe('2 files · +2 −0'));
+    tab();
+  });
+
+  // the same hold, Review first drawn while hidden (a column restored collapsed): it draws what the store holds, and
+  // reads no file on its own until it is shown
+  it('drawn first while hidden, reads no file through a scope another surface holds until shown', async () => {
+    const target = { machine: machineFor(A), directory: '/repo', scope: 'uncommitted', read: 'git.diff', against: null, session: A } as const;
+    const watch = useGit.getState().watch(machineFor(A), '/repo', A, 'other', { diff: false }); // another surface's watch and scope, shown
+    const tab = useReview.getState().hold(target);
+    await waitFor(() => expect(diffOf(useReview.getState(), target)?.status).toBe('ok'));
+    const view = render(<ShownProvider shown={false}><TestHost /></ShownProvider>);
+    openReview();
+    await waitFor(() => expect(header()).toBe('3 files · +3 −0'));
+    await act(() => new Promise((resolve) => setTimeout(resolve, REVIEW_REFRESH_MS * 2)));
+    expect(reads('scratch.txt'), 'hidden: no read of its own').toHaveLength(0);
+    view.rerender(<ShownProvider shown><TestHost /></ShownProvider>);
+    await waitFor(() => expect(reads('scratch.txt')).toHaveLength(1));
+    tab();
+    watch();
   });
 
   it('shows Staged only while the index differs, and leaves This branch unsettled, with no reason, where the window cannot tell whether the machine serves the reads', async () => {
@@ -1529,13 +1671,13 @@ describe('review tool', () => {
     openReview();
     render(<TestHost />);
     await waitFor(() => expect(paths()).toHaveLength(3));
-    expect(reads()).toHaveLength(2); // C8a's git store's and Review's
+    expect(reads()).toHaveLength(1); // Review's: C8a's git store reads no diff for Review's watch (perf-under-load M7)
     fold('src/staged.ts');
     main().state.uncommitted = { patch: APP_PATCH + STAGED_PATCH, files: [{ ...APP_FILES[0], insertions: 5 }, { path: 'src/staged.ts', oldPath: null, insertions: 1, deletions: 0, binary: false }] };
     act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
     act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
     await waitFor(() => expect(header()).toBe('3 files · +6 −0'));
-    expect(reads()).toHaveLength(4); // one more each, the two events coalesced
+    expect(reads()).toHaveLength(2); // one more, the two events coalesced
     expect(paths()).toEqual(['src/app.ts', 'src/staged.ts', 'scratch.txt']);
     expect(folded('src/staged.ts')).toBe(true); // the person's fold stands
   });
@@ -1550,7 +1692,7 @@ describe('review tool', () => {
     const before = reads().length;
     main().state.uncommitted = { patch: APP_PATCH + STAGED_PATCH.replace('+export const staged = 1;', '+export const staged = 2;'), files: main().state.uncommitted.files };
     act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(reads()).toHaveLength(before + 2)); // the re-read, 250 ms on
+    await waitFor(() => expect(reads()).toHaveLength(before + 1)); // the re-read, 250 ms on
     await painted(() => bodyOf('src/staged.ts')?.textContent?.includes('staged = 2') ?? false);
     expect(bodyOf('src/app.ts')!.querySelector('table')).toBe(appTable); // the same rows, not drawn again
     expect(bodyOf('src/staged.ts')!.querySelector('table')).not.toBe(stagedTable);
@@ -1561,9 +1703,9 @@ describe('review tool', () => {
     render(<TestHost />);
     await waitFor(() => expect(paths()).toHaveLength(3));
     await act(() => new Promise((resolve) => setTimeout(resolve, REVIEW_REFRESH_MS + 50)));
-    expect(reads()).toHaveLength(2); // C8a's git store's and Review's own: the mount's focus request read nothing more
+    expect(reads()).toHaveLength(1); // Review's own (C8a's git store reads none for its watch): the mount's focus request read nothing more
     act(() => panelHost.selectTab(panelOf(A)!.tabs[0].id)); // the host's focus request for the selected tab
-    await waitFor(() => expect(reads()).toHaveLength(3));
+    await waitFor(() => expect(reads()).toHaveLength(2));
   });
 
   it('says a file past the cap is too large and offers it at its first changed line', async () => {
@@ -1910,6 +2052,58 @@ describe('review tool', () => {
     expect(result.current.list).toBe(before);
   });
 
+  // Landing 2 review (board 951, sweep#5): the transcript store evicts a key after 16 newer detaches. A child's turn
+  // selected in Review stays reachable: the tab keeps the key holding it, hidden or shown, until its selection changes
+  // or the tab closes.
+  it('keeps a selected child turn loaded past the transcript store’s eviction, until the tab lets it go', async () => {
+    const child = `${A}:a1`;
+    const events = journalToEvents(loadSyntheticJournal('edit-and-receipt'));
+    const fixed = (snapshot: SessionEvent[]): TranscriptSource => ({ subscribe: () => () => {}, snapshot: () => Promise.resolve(snapshot) });
+    await act(() => useTranscriptStore.getState().attach(child, fixed(events)));
+    const divider = useTranscriptStore.getState().rows(child).find((row) => row.kind === 'divider' && row.files?.length);
+    const tab = {};
+    const shown = renderHook(() => useReviewData({ appSessionId: A, directory: '/repo', scope: 'turn', turnId: divider!.turnId!, tab }));
+    expect(shown.result.current.list.phase).toBe('ready');
+    shown.unmount(); // the tab hidden: its body unmounts
+    const evict = async () => {
+      for (let n = 0; n <= DETACHED_KEPT; n++) {
+        await act(() => useTranscriptStore.getState().attach(`other-${n}`, fixed([])));
+        act(() => useTranscriptStore.getState().detach(`other-${n}`));
+      }
+    };
+    act(() => useTranscriptStore.getState().detach(child)); // the child's transcript closed
+    await evict();
+    const again = renderHook(() => useReviewData({ appSessionId: A, directory: '/repo', scope: 'turn', turnId: divider!.turnId!, tab }));
+    expect(again.result.current.list.phase, 'shown again').toBe('ready');
+    again.unmount();
+    act(() => useReview.getState().releaseTab(tab)); // the tab closed
+    await evict();
+    expect(useTranscriptStore.getState().entries[child], 'let go with the tab').toBeUndefined();
+  });
+
+  // Landing 2 confirming review (board 951): another scope shown keeps the tab's saved turn, which Last turn returns
+  // to (`selectLastTurn`), so its key stays kept while Uncommitted is shown
+  it('keeps the saved turn’s key while another scope is shown, so Last turn chosen again still has the turn', async () => {
+    const child = `${A}:a1`;
+    const events = journalToEvents(loadSyntheticJournal('edit-and-receipt'));
+    const fixed = (snapshot: SessionEvent[]): TranscriptSource => ({ subscribe: () => () => {}, snapshot: () => Promise.resolve(snapshot) });
+    await act(() => useTranscriptStore.getState().attach(child, fixed(events)));
+    const divider = useTranscriptStore.getState().rows(child).find((row) => row.kind === 'divider' && row.files?.length);
+    const tab = {};
+    const view = renderHook((scope: 'turn' | 'uncommitted') => useReviewData({ appSessionId: A, directory: '/repo', scope, turnId: divider!.turnId!, tab }), { initialProps: 'turn' });
+    expect(view.result.current.list.phase).toBe('ready');
+    view.rerender('uncommitted'); // Uncommitted chosen: the tab keeps its turn
+    act(() => useTranscriptStore.getState().detach(child));
+    for (let n = 0; n <= DETACHED_KEPT; n++) {
+      await act(() => useTranscriptStore.getState().attach(`other-${n}`, fixed([])));
+      act(() => useTranscriptStore.getState().detach(`other-${n}`));
+    }
+    view.rerender('turn'); // Last turn chosen again
+    expect(view.result.current.list.phase, 'the saved turn still loaded').toBe('ready');
+    view.unmount();
+    act(() => useReview.getState().releaseTab(tab));
+  });
+
   it('says the turn is not loaded when the transcript store holds no such turn', async () => {
     render(<TestHost />);
     openReview({ scope: 'turn', turnId: T });
@@ -1980,7 +2174,7 @@ describe('review tool', () => {
       return late.promise;
     };
     act(() => main().emit('git.changed', { repoRoot: '/repo', status: statusOf({ ...DIRTY }), reason: 'worktree' }));
-    await waitFor(() => expect(held).toBeGreaterThan(1)); // the card's diff and Review's re-read of /repo, both out
+    await waitFor(() => expect(held).toBe(1)); // Review's re-read of /repo, out
     moveTo(WT);
     await waitFor(() => expect(main().callsOf('git.diff')).toContainEqual({ directory: WT, scope: 'all' }));
     await waitFor(() => expect(paths()).toEqual(['src/app.ts', 'src/staged.ts', 'scratch.txt']));
@@ -2156,6 +2350,35 @@ describe('This branch and the new files counted (UX wave U5b-2)', () => {
       { directory: '/repo', commit: SHA },
       { directory: '/repo', commit: SHA, patch: false },
     ]);
+  });
+
+  // Landing 2 confirming review (board 951): HEAD moving while Review is hidden (another surface keeps the status current)
+  // asks no membership check; shown again, one is asked for the HEAD it then sees
+  it('asks no membership check while hidden when HEAD moves, and one when shown again', async () => {
+    serveReads();
+    main().state.commits = (input) => (input.patch === false ? ok({ commit: commitOf(SHA), onHead: false, patch: '', files: [] }) : commitAnswer(SHA));
+    openCommitted(SHA);
+    const view = render(<ShownProvider shown><TestHost /></ShownProvider>);
+    await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names', null]));
+    const cards = useGit.getState().watch(machineFor(A), '/repo', A, 'cards', { diff: false }); // another surface, shown
+    try {
+      view.rerender(<ShownProvider shown={false}><TestHost /></ShownProvider>);
+      for (const head of ['fedcba9876543210', 'abcdef0123456789']) {
+        const moved = { ...FEATURE, head };
+        main().state.status = moved;
+        act(() => main().emit('git.changed', { repoRoot: '/repo', status: moved, reason: 'head' }));
+        await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      }
+      expect(main().callsOf('git.commitDiff'), 'hidden: no check').toEqual([{ directory: '/repo', commit: SHA }]);
+      view.rerender(<ShownProvider shown><TestHost /></ShownProvider>);
+      await waitFor(() => expect(commitWords()).toEqual(['Quote the berth names', 'Not on feature/x now']));
+      expect(main().callsOf('git.commitDiff')).toEqual([
+        { directory: '/repo', commit: SHA },
+        { directory: '/repo', commit: SHA, patch: false },
+      ]);
+    } finally {
+      cards();
+    }
   });
 
   it('says a merge commit is read against its first parent, and a detached HEAD’s commit is not in HEAD now', async () => {

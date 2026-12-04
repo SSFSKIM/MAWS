@@ -19,7 +19,25 @@ export const MARKER_SOURCE = '⟦t(\\d+):(\\d+)⟧';
 export interface LatencyEngineOptions {
   initMs?: number;
   startsFile?: string;
+  load?: LatencyEngineLoad;
 }
+
+// Performance under load, M1 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §B): the load
+// scene's engine. `profile` is the stream profile file (test/fixtures/load/stream-profile.json), `counts` the directory
+// that gets one counts file per stub process, `<sessionId>-<pid>.json` (load-profile.d.mts's LoadCounts; one wrapper
+// serves every session); `noSamples` writes no samples file; `promptMs` (tests only) shortens the 30 s composer ask.
+// Load mode reads the store's paths through src/engine-host/fs/paths.ts, which Node loads by type stripping, so the
+// wrapper switches that on and quiets its two warnings.
+export interface LatencyEngineLoad {
+  profile: string;
+  counts: string;
+  noSamples: boolean;
+  promptMs?: number;
+}
+const LOAD_NODE_FLAGS = ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON'];
+
+// The counts file of the stub process `pid` serving `sessionId`
+export const loadCountsPath = (counts: string, sessionId: string, pid: number): string => join(counts, `${sessionId}-${pid}.json`);
 
 // One process start of the stub, as it writes it to its starts file: its pid, its clock's read (the bench's clock,
 // `performance.timeOrigin + performance.now()`), the session id it was launched under, its folder and its engine
@@ -43,7 +61,14 @@ export function writeLatencyEngine(path: string, samples: string, options: Laten
     `MAWS_LATENCY_STUB_VERSION=${quote(FIXTURE_ENGINE_VERSION)}`,
     ...(options.initMs === undefined ? [] : [`MAWS_LATENCY_STUB_INIT_MS=${quote(String(options.initMs))}`]),
     ...(options.startsFile === undefined ? [] : [`MAWS_LATENCY_STUB_STARTS_FILE=${quote(options.startsFile)}`]),
+    ...(options.load === undefined ? [] : [
+      `MAWS_LATENCY_STUB_LOAD=${quote(options.load.profile)}`,
+      `MAWS_LATENCY_STUB_COUNTS_FILE=${quote(options.load.counts)}`,
+      ...(options.load.noSamples ? ['MAWS_LATENCY_STUB_NO_SAMPLES=1'] : []),
+      ...(options.load.promptMs === undefined ? [] : [`MAWS_LATENCY_STUB_PROMPT_MS=${quote(String(options.load.promptMs))}`]),
+    ]),
   ];
-  writeFileSync(path, `#!/bin/sh\n${vars.join(' ')} exec ${quote(process.execPath)} ${quote(LATENCY_STUB)} ${quote(samples)} "$@"\n`, { mode: 0o755 });
+  const node = [quote(process.execPath), ...(options.load === undefined ? [] : LOAD_NODE_FLAGS)].join(' ');
+  writeFileSync(path, `#!/bin/sh\n${vars.join(' ')} exec ${node} ${quote(LATENCY_STUB)} ${quote(samples)} "$@"\n`, { mode: 0o755 });
   return path;
 }

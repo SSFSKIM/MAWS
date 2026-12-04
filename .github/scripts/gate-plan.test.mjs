@@ -7,7 +7,7 @@ import process from 'node:process';
 import test from 'node:test';
 import { URL, fileURLToPath } from 'node:url';
 import { READ_AS_DATA, SOURCE_READERS, affected } from './gate-affected.mjs';
-import { FINAL_LABELS, planOf } from './gate-plan.mjs';
+import { FINAL_LABELS, peerCheckOf, planOf } from './gate-plan.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const scenarios = [
@@ -433,9 +433,11 @@ test("gate.yml's proven-VM groups run on Solo Mac, or the named VM lane alone; e
   assert.deepEqual(placement(plan({ ...named, HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:composer,e2e:layout\nLane: vm' }).outputs), { composer: [vmMac, 65], layout: [vmMac, 65] });
   // The measured groups, which only a run naming them takes; class 1a on the Mac carries the wait too.
   const measured = plan({ ...own, HEAD_MESSAGE: `ci-gate: test\n\nGates: ${own.MEASURED_E2E.split(/\s+/).filter((group) => !own.LIVE_E2E.includes(group)).map((group) => `e2e:${group}`).join(',')}\nRunner: macos\nClass1a: macos` }).outputs;
-  // daemon-idle-render's three windows take its own 90 minutes (E2E_MINUTES, P5 O17 M7), the home Mac's wait on top.
-  assert.equal(own.E2E_MINUTES, 'daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80');
-  for (const [group, where] of Object.entries(placement(measured))) assert.deepEqual(where, [homeMac, group === 'daemon-idle-render' ? 100 : UNBUILT_MEASURED.has(group) ? 55 : 70], group);
+  // daemon-idle-render's three windows take its own 90 minutes (E2E_MINUTES, P5 O17 M7), and the load scene's groups their
+  // own (perf-under-load M1), the home Mac's wait on top.
+  assert.equal(own.E2E_MINUTES, 'daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=170 load-ab-idle=110 load-ab-stream=140 load-diag=110 load-counts=40');
+  const ownMinutes = { 'daemon-idle-render': 100, load: 85, 'load-stress': 95, 'load-ab': 180, 'load-ab-idle': 120, 'load-ab-stream': 150, 'load-diag': 120 };
+  for (const [group, where] of Object.entries(placement(measured))) assert.deepEqual(where, [homeMac, ownMinutes[group] ?? (UNBUILT_MEASURED.has(group) ? 55 : 70)], group);
   assert.deepEqual(JSON.parse(measured.timeouts), { static: 40, unit: 40, probes: 40, unit_darwin: 40 });
   // A live run of every live group: all on the home Mac; p1-live, every sitting in one invocation, its own 45 minutes.
   const live = plan({ ...own, HEAD_MESSAGE: `ci-gate: test\n\nGates: ${own.LIVE_E2E.split(/\s+/).map((group) => `e2e:${group}`).join(',')}\nRunner: macos\nLive: yes` }).outputs;
@@ -1055,13 +1057,16 @@ test("gate.yml carries ci-kit's VM contract line, and keeps its promise: every t
   const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 
   // Every group that turns a measurement switch on is measured; and the switch is how the list's groups are known, but
-  // for tool-time-heavy-live, the tool-time guard's vitest fixture, whose per-call bounds run under MAWS_LIVE.
+  // for tool-time-heavy-live, the tool-time guard's vitest fixture, whose per-call bounds run under MAWS_LIVE, and
+  // load-diag (perf-under-load M1), the load scene's diagnostics under MAWS_LOAD_DIAG, which assert no time and are
+  // measured for the posture their heap and profile readings need.
+  const unswitched = ['tool-time-heavy-live', 'load-diag'];
   const switched = Object.entries(scripts).filter(([name, script]) => /^e2e(:|$)/.test(name) && switches(script).length > 0).map(([name]) => name.slice(4));
   assert.ok(switched.length >= 6, `the switched groups (${switched.join(', ')})`);
   for (const group of switched) assert.ok(measured.includes(group), `e2e:${group} turns on ${switches(scripts[`e2e:${group}`]).join(', ')}, so it is on MEASURED_E2E`);
   for (const group of measured) {
     assert.ok(scripts[`e2e:${group}`], `e2e:${group} has a package script`);
-    assert.ok(switches(scripts[`e2e:${group}`]).length > 0 || group === 'tool-time-heavy-live', `e2e:${group} turns a measurement switch on`);
+    assert.ok(switches(scripts[`e2e:${group}`]).length > 0 || unswitched.includes(group), `e2e:${group} turns a measurement switch on`);
   }
   // Each spec a switch gates runs its bounds under it alone, so no other group runs them (`default` collects it): it
   // skips without the switch, or reads the switch into a const its bounds sit behind, as presentations-drag's class-1
@@ -1778,6 +1783,50 @@ test('a peer group never goes to a hosted Mac: Lane: hosted names it with its re
   assert.equal(refused.stderr, 'gate-plan: HOSTED_MAC_E2E names what never goes to a hosted Mac: cross-build (peer)\n');
 });
 
+// The named-peer groups (PEER_NAMED_E2E; perf-under-load M1's A/B/A of the load scene against a base build, up to two
+// hours of the measured instance): each takes the peer only when a run names it, built as its script builds this tree,
+// and keeps a measured group's placement; the plan never adds one.
+const namedPeer = { PEER_E2E: 'cross-build', PEER_NAMED_E2E: 'load-ab load-ab-idle load-ab-stream', MEASURED_E2E: 'load-ab load-ab-idle load-ab-stream', E2E_MINUTES: 'load-ab=130 load-ab-idle=60 load-ab-stream=70' };
+const loadAbEntry = (group, timeout, extra = {}) => ({ group, script: `e2e:${group}`, slug: group, build: false, libreoffice: false, poppler: false, measured: true, prebuild: 'harness', runner: JSON.stringify(homeMac), timeout, ...extra });
+
+test('a named-peer group named in Gates takes the peer and its own build variant, on the measured instance whatever the lane or route', () => {
+  for (const [group, timeout] of [['load-ab', 140], ['load-ab-idle', 70], ['load-ab-stream', 80]]) {
+    for (const [peerWire, wire] of [['3.1', '3.1'], ['3.0', '3.1']]) {
+      for (const [route, lane] of [['', ''], ['', '\nLane: vm'], ['', '\nLane: hosted'], ['direct', ''], ['direct', '\nLane: hosted']]) {
+        const context = `${group} ${peerWire}/${wire} ${route}${lane}`;
+        const { outputs } = plan({ ...namedPeer, HOSTED_MAC_ROUTE: route, HEAD_MESSAGE: `ci-gate: test\n\nGates: e2e:${group}\nRunner: macos${lane}\n${peerTrailers(peerWire, wire)}` });
+        // a minor apart, e2e:cross-build joins beside it, as beside any e2e group
+        const e2e = JSON.parse(outputs.e2e);
+        assert.deepEqual(e2e.map((entry) => entry.group), peerWire === wire ? [group] : [group, 'cross-build'], context);
+        assert.deepEqual(e2e[0], loadAbEntry(group, timeout, { peer: PEER, peer_variant: 'harness' }), context);
+        assert.deepEqual(JSON.parse(outputs.e2e_host)[0], e2e[0], context);
+        assert.equal(outputs.e2e_hosted, '[]', context);
+        assert.equal(outputs.e2e_build, '[]', context);
+      }
+    }
+  }
+  // asked for without a Peer: trailer, or dispatched, it has no peer and so no variant: its spec has no base to compare
+  assert.deepEqual(JSON.parse(plan({ ...namedPeer, HEAD_MESSAGE: 'ci-gate: test\n\nGates: e2e:load-ab\nRunner: macos' }).outputs.e2e), [loadAbEntry('load-ab', 140)]);
+  assert.deepEqual(JSON.parse(plan({ ...namedPeer, EVENT: 'workflow_dispatch', INPUT_GATES: 'e2e:load-ab', INPUT_RUNNER: 'macos' }).outputs.e2e), [loadAbEntry('load-ab', 140)]);
+  // beside e2e:cross-build, whose entry is the PEER_E2E group's as ever
+  const both = JSON.parse(plan({ ...namedPeer, HEAD_MESSAGE: `ci-gate: test\n\nGates: e2e:load-ab,e2e:cross-build\nRunner: macos\n${peerTrailers('3.0', '3.1')}` }).outputs.e2e);
+  assert.deepEqual(both, [loadAbEntry('load-ab', 140, { peer: PEER, peer_variant: 'harness' }), peerEntry]);
+});
+
+test('the plan never adds a named-peer group: a run a minor from its peer that does not name one takes the PEER_E2E groups alone', () => {
+  const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  for (const asked of ['Gates: unit\n', 'Gates: static,unit,probes\nClass1a: pool\n', 'Gates: e2e:side\n', '']) {
+    const message = `ci-gate: test\n\n${asked}Runner: macos\n${peerTrailers('3.0', '3.1')}`;
+    const { outputs, summary } = plan({ ...namedPeer, CLASS1_E2E: 'side', HEAD_MESSAGE: message });
+    const groups = JSON.parse(outputs.e2e).map((entry) => entry.group);
+    assert.ok(groups.includes('cross-build'), message);
+    assert.ok(!groups.some((group) => namedPeer.PEER_NAMED_E2E.split(' ').includes(group)), message);
+    assert.match(summary, /, a minor apart, so e2e:cross-build joined\./, message);
+    // and an older run's held check, which follows the plan's own additions, holds none of them
+    assert.deepEqual(peerCheckOf({ ...namedPeer, HEAD_MESSAGE: message }, scripts).groups, ['cross-build'], message);
+  }
+});
+
 test("gate.yml lists e2e:cross-build as its peer group, and its e2e job builds the peer, hands the spec its root and stops both builds' supervisors", () => {
   const workflow = readWorkflow();
   assert.equal(workflowList(workflow, 'PEER_E2E'), 'cross-build');
@@ -1786,12 +1835,39 @@ test("gate.yml lists e2e:cross-build as its peer group, and its e2e job builds t
   for (const list of ['CLASS1_E2E', 'MAC_VM_E2E', 'MAC_SHARED_E2E', 'HOSTED_MAC_E2E']) assert.ok(!workflowList(workflow, list).split(/\s+/).includes('cross-build'), list);
   for (const job of ['e2e', 'e2e-vm']) {
     const body = jobBody(workflow, job);
-    assert.match(body, /\n {6}- id: peer\n {8}if: matrix\.peer\n {8}env:\n {10}PEER: \$\{\{ matrix\.peer \}\}\n {8}run: \.github\/scripts\/gate-run\.sh '[^']*' \.github\/scripts\/gate-peer\.sh prepare "\$PEER" "\$RUNNER_TEMP\/maws-peer"\n/, job);
+    // built plain, as its own e2e groups build it, unless the entry names its variant (a PEER_NAMED_E2E group's)
+    assert.match(body, /\n {6}- id: peer\n {8}if: matrix\.peer\n {8}env:\n {10}PEER: \$\{\{ matrix\.peer \}\}\n {10}PEER_VARIANT: \$\{\{ matrix\.peer_variant \|\| 'plain' \}\}\n {8}run: \.github\/scripts\/gate-run\.sh '[^']*' \.github\/scripts\/gate-peer\.sh prepare "\$PEER" "\$RUNNER_TEMP\/maws-peer" "\$PEER_VARIANT"\n/, job);
     assert.match(body, /\n {10}MAWS_E2E_PEER_ROOT: \$\{\{ matrix\.peer && format\('\{0\}\/maws-peer', runner\.temp\) \|\| '' \}\}\n/, job);
     assert.match(body, /\n {6}- if: always\(\) && matrix\.peer && steps\.checkout\.outcome == 'success'\n {8}run: \.github\/scripts\/gate-peer\.sh stop "\$RUNNER_TEMP\/maws-peer"\n/, job);
     // in that order: the peer before the run, the stop after it
     assert.ok(body.indexOf('gate-peer.sh prepare') < body.indexOf('MAWS_E2E_PEER_ROOT: ') && body.indexOf('MAWS_E2E_PEER_ROOT: ') < body.indexOf('gate-peer.sh stop'), job);
   }
+});
+
+// perf-under-load M1's groups as gate.yml places them: the A/B/A groups named-peer and measured, the other measured
+// scenes beside them, each with its own minutes; the counted scene a macOS lane's ordinary job, never Linux, and not
+// hosted before a green trial there.
+test("gate.yml's named-peer groups are the load scene's A/B/A, measured on their own minutes, never a PEER_E2E, class-1, Linux, guest or hosted group", () => {
+  const workflow = readWorkflow();
+  const list = (name) => workflowList(workflow, name).split(/\s+/).filter(Boolean);
+  const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  assert.deepEqual(list('PEER_NAMED_E2E'), ['load-ab', 'load-ab-idle', 'load-ab-stream']);
+  for (const group of list('PEER_NAMED_E2E')) {
+    assert.ok(scripts[`e2e:${group}`].startsWith('scripts/e2e-build.sh harness && '), group);
+    for (const other of ['PEER_E2E', 'CLASS1_E2E', 'LINUX_E2E', 'POOL_E2E', 'MAC_SHARED_E2E', 'MAC_VM_E2E', 'HOSTED_MAC_E2E', 'LAUNCHD_E2E']) assert.ok(!list(other).includes(group), `${group} on ${other}`);
+  }
+  for (const group of ['load', 'load-stress', 'load-ab', 'load-ab-idle', 'load-ab-stream', 'load-diag']) assert.ok(list('MEASURED_E2E').includes(group), group);
+  for (const other of ['MEASURED_E2E', 'CLASS1_E2E', 'LINUX_E2E', 'HOSTED_MAC_E2E']) assert.ok(!list(other).includes('load-counts'), `load-counts on ${other}`);
+  const minutes = Object.fromEntries(list('E2E_MINUTES').map((entry) => entry.split('=')).filter(([group]) => group.startsWith('load')));
+  assert.deepEqual(minutes, { load: '75', 'load-stress': '85', 'load-ab': '170', 'load-ab-idle': '110', 'load-ab-stream': '140', 'load-diag': '110', 'load-counts': '40' });
+  // the plan on the workflow's own lists, the home Mac's wait on top of each measured group's minutes
+  const own = { ...ownLists(), PEER_E2E: workflowList(workflow, 'PEER_E2E'), PEER_NAMED_E2E: workflowList(workflow, 'PEER_NAMED_E2E') };
+  const { outputs } = plan({ ...own, HEAD_MESSAGE: `ci-gate: test\n\nGates: e2e:load,e2e:load-stress,e2e:load-ab,e2e:load-ab-idle,e2e:load-ab-stream,e2e:load-diag,e2e:load-counts\nRunner: macos\n${peerTrailers('3.1', '3.1')}` });
+  assert.deepEqual(placement(outputs), {
+    load: [homeMac, 85], 'load-stress': [homeMac, 95], 'load-ab': [homeMac, 180], 'load-ab-idle': [homeMac, 120], 'load-ab-stream': [homeMac, 150], 'load-diag': [homeMac, 120], 'load-counts': [mac, 50],
+  });
+  const peered = JSON.parse(outputs.e2e).filter((entry) => Object.hasOwn(entry, 'peer')).map((entry) => [entry.group, entry.peer, entry.peer_variant]);
+  assert.deepEqual(peered, [['load-ab', PEER, 'harness'], ['load-ab-idle', PEER, 'harness'], ['load-ab-stream', PEER, 'harness']]);
 });
 
 test('a held peer check omits only the automatic join and names its run in the summary and stdout', () => {

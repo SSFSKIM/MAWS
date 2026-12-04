@@ -180,7 +180,7 @@ export function resetPanelStores(opts: { hydrated?: boolean } = {}): void {
   // The summary's stores (M2): main answered by the quiet bridge, no git facts held, every section expanded.
   window.maws = quietBridge;
   queryClient.clear();
-  useGit.setState({ entries: new Map() });
+  useGit.getState().reset(); // board 951: and any release still waiting on a watch a test's fake never answered
   useSummary.setState({ collapsed: new Set() });
 }
 

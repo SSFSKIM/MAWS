@@ -2,6 +2,7 @@
 // is on; `__maws_loadProbe.read()` answers what was counted, without stopping it.
 import { afterEach, describe, expect, it } from 'vitest';
 import { count, probing } from '@shared/perf/counters';
+import { parseCacheOn, setParseCache } from '../transcript/view/markdown/parse-cache';
 import { installLoadProbe } from './load-probe';
 
 type ProbeWindow = Pick<Window, '__maws_loadProbeOn' | '__maws_loadProbe'>;
@@ -34,5 +35,20 @@ describe("the page's load probe", () => {
     }
     expect(win.__maws_loadProbe).toBeUndefined();
   });
-});
 
+  it('switched on, turns the markdown parse cache off and on for the switch diagnostic (perf-under-load M18)', () => {
+    const win: ProbeWindow = { __maws_loadProbeOn: true };
+    const stop = installLoadProbe(win);
+    try {
+      expect(win.__maws_loadProbe!.parseCache()).toBe(true); // on by default; a call with no value only reads
+      expect(win.__maws_loadProbe!.parseCache(false)).toBe(false);
+      expect(parseCacheOn()).toBe(false);
+      expect(win.__maws_loadProbe!.parseCache(true)).toBe(true);
+      expect(parseCacheOn()).toBe(true);
+      expect(win.__maws_loadProbe!.parseCacheSize()).toEqual({ entries: 0, chars: 0, objects: 0 }); // what it holds, for the diagnostic's memory reading
+    } finally {
+      stop();
+      setParseCache(true);
+    }
+  });
+});
