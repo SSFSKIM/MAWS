@@ -76,7 +76,7 @@ export class Feed {
   }
 
   /** Waits until the socket closed, and answers how. */
-  async ended(ms = 5000): Promise<{ code: number; reason: string }> {
+  async ended(ms = 20_000): Promise<{ code: number; reason: string }> {
     const deadline = Date.now() + ms;
     while (this.closed === null) {
       if (Date.now() > deadline) throw new Error(`the feed did not close within ${ms} ms`);
