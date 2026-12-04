@@ -110,7 +110,7 @@ import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artif
 import { holdsToSchema, type SessionRanks } from './authorize';
 import { marksFor } from './board-mark';
 import type { ChannelCursors } from './channel-cursors';
-import { Epoch, judgeSheetsWithin, PlacementBook, prepare, publish, readViewable, SHEET_ATTEMPTS, sheetSessionOf, verdictKey, viewableNow, type EntrySession } from './channel-view';
+import { Epoch, judgeSheetsWithin, PlacementBook, prepare, publish, readViewable, SHEET_ATTEMPTS, verdictKey, viewableNow, type EntrySession } from './channel-view';
 import { writeBytes } from './bytes';
 import type { RemoteChannel } from './channels';
 import type { Granted } from './gate';
@@ -868,7 +868,7 @@ export class Calls {
         const views = (entry: EntrySession) => viewableNow(entry, ranks, book, after, verdict);
         // a fresh attempt at the verdicts of `entries`' sheet rows; spoiled SHEET_ATTEMPTS times in a row, `unavailable`
         const judge = async (entries: readonly EntrySession[]) => {
-          const rows = entries.filter((entry) => sheetSessionOf(entry) !== null);
+          const rows = entries.filter((entry) => verdictKey(entry) !== null);
           if (rows.length === 0) return;
           const taken = await judgeSheetsWithin(rows, ranks, dispatch, epoch);
           if (taken === null) throw new Error(`a sheet row's verdict was spoiled under each of its ${SHEET_ATTEMPTS} attempts`);
