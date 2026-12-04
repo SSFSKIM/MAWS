@@ -307,6 +307,14 @@ export const FLEET_TIMING = {
 
 *The reading (M1) and the count (M2) are written here when taken:* the listing's median, each channel's, the number of channels, the constants as set, and the count's two numbers.
 
+**The reading (M1, 2026-12-04),** on one of the owner's Macs at an ordinary load, sminos 1.84.0, each command under `nice` with the parent session's variables removed, user plus system CPU seconds, three runs each:
+
+- `sminos list --org --json`: 1.61, 1.64, 1.66; **median 1.64 s** (154 rows, 133 of them local).
+- Channels a local row lists: **none**. The four channels this machine's sminos knows had all been left here, so `channel show <id> --json` was read on those four instead: medians **1.66, 1.66, 1.63 and 1.84 s**. A show costs about what the listing costs, whether or not this machine has a member in the channel; it is the org-wide roster read, not the channel's size. A failing show (an unknown id, exit 4) still costs 0.3 s.
+- `sminos channel act --set`: `{"v":1,"door":"channel-act","set":1,"acts":["add","remove","pin","unpin","retire","create"]}`, exit 0, as expected: set 2 is not yet published.
+- **The bound holds, and the constants stand as written.** With this machine's channels (none): 13 × 1.64 = 21.3 s of the hour's 36. At the count's eight channels and the four channels' readings (1.63 to 1.84 s), 21.3 + 13.0 to 14.7 = 34.3 to 36.0 s: at the edge, so a machine with more than about eight channels under continuous churn, or a slower one, is where `channelMs` and `churnMs` would first need raising (M2's count is where this is seen again).
+- **Shapes, compared by key path and type:** the listing's rows are as `fleetRow` reads them: each `*_age` a number of seconds or null, `summary` an object of strings or null, `owners` a list of strings or null, `origin` with `requester` beside `kind` and `spawnerSession` (not carried), `seat` with many keys (only `created` is carried), and the fields F3 leaves out (`cwd`, `repo`, `branch`, `worktree`, `engine`, `by`, `name_source`, `charge_source`, `active_age`). No row was `released` or listed `channels`, so those two were taken from sminos's `member_json`. Of `channel show`'s, `id`, `name`, `members`, `pool`, `pins` and each request's `id`, `op`, `thread`, `session`, `target`, `by`, `ts`, `state`, `reason`, `machine` and `mine` were seen as `cutChannel` reads them; `lead_event`, a pin's fields and `pool[].vm` were in none of the copies held, so their shapes are read from sminos's `show` as published (`sminos_channels.py`), which `cutChannel`'s suite writes out. No shape here differs from what this document says.
+
 ### The pace (`src/endpoint/fleet/`), kept in `fleet-kept.json`
 
     kept = { v: 1,
