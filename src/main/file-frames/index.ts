@@ -44,8 +44,7 @@ import { ipcError, type IpcError } from '@shared/ipc/errors';
 import type { CommandOutput } from '@shared/ipc/schema';
 import { REMOTE_COPY_MAX_BYTES } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
-import { SEALED_FRAME_POLICY } from '@shared/sealed-frame/policy'; // the Task Board's B7
-import { STORE_FRAME_CSP, type SchemeResponder } from '../../render/store-serving';
+import { SEALED_FRAME_POLICY, STORE_FRAME_CSP, type SchemeResponder } from '../../render/store-serving'; // the Task Board's B7: SEALED_FRAME_POLICY
 import type { registerMainHandler } from '../ipc/router';
 import { FRAME_HEAD_BYTES, htmlContentType } from './charset';
 import { neighboursOf } from './neighbours';

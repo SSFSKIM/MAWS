@@ -41,9 +41,11 @@ export async function framePlacement(app: ElectronApplication, url: string): Pro
 }
 
 /**
- * A frame's document that, when its parent posts `'spin'`, posts `{ spinning: true }` and then runs a busy loop for
- * `ms` on its own thread, then posts `{ spun: <its length> }`. A frame in the page's own process would hold the page's
- * interface for that long.
+ * A frame's document that, when its parent posts `'spin'`, runs a busy loop for `ms` on its own thread. It posts
+ * `{ spinning: true, startedAt }` just before the loop and `{ spun, startedAt, endedAt }` just after it, each time read
+ * from its own `Date.now()` (one clock for the machine, so the page can compare). A frame's posts made during its loop
+ * reach the page only once the loop ends, so the page reads the loop's span from these times, never from when the posts
+ * arrive. A frame in the page's own process would hold the page's interface for the whole loop.
  */
 export function spinningDocument(ms: number): string {
   return `<!doctype html>
@@ -52,12 +54,30 @@ export function spinningDocument(ms: number): string {
 <script>
 addEventListener('message', (event) => {
   if (event.data !== 'spin') return;
-  parent.postMessage({ spinning: true }, '*');
-  const start = Date.now();
-  while (Date.now() - start < ${ms}) {}
-  parent.postMessage({ spun: Date.now() - start }, '*');
+  const startedAt = Date.now();
+  parent.postMessage({ spinning: true, startedAt }, '*');
+  while (Date.now() - startedAt < ${ms}) {}
+  const endedAt = Date.now();
+  parent.postMessage({ spun: endedAt - startedAt, startedAt, endedAt }, '*');
 });
 addEventListener('load', () => parent.postMessage({ loaded: true }, '*'));
 </script>
+`;
+}
+
+/**
+ * The main-process hook (launchMaws's `requireFirst`) for the in-app network case: the app resolves `name` to 127.0.0.1
+ * (`--host-resolver-rules`, mapping that one name and nothing else), and the window's session trusts `cert`, the rig's
+ * https server's certificate, by its exact bytes. It is a certificate the harness trusts, never a switch that ignores
+ * certificate errors: any other certificate is judged by Chromium as before (`-3`). The built app only: a packaged
+ * app's fuses refuse `-r`.
+ */
+export function trustedNameHook(name: string, cert: string): string {
+  const trusted = cert.replace(/-----[^-]+-----|\s+/g, '');
+  return `const { app, session } = require('electron');
+app.commandLine.appendSwitch('host-resolver-rules', ${JSON.stringify(`MAP ${name} 127.0.0.1`)});
+const TRUSTED = ${JSON.stringify(trusted)};
+const body = (pem) => String(pem).replace(/-----[^-]+-----|\\s+/g, '');
+app.once('ready', () => session.defaultSession.setCertificateVerifyProc((request, callback) => callback(body(request.certificate.data) === TRUSTED ? 0 : -3)));
 `;
 }

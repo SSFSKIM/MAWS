@@ -43,8 +43,10 @@ export const outsideAt = (place: Place) => ({ x: place.left + 8, y: place.top + 
 export interface FrameDocument {
   n: number; // the frame's number in its posts, `{ sealedFrame: n, … }`
   link: string; // the address of its one link
-  tries?: { page: string; https: string; http: string }; // what it tries at load and reports; none: it tries nothing. Its form is
-  // aimed at `<https>/form`, which the rig's server would record if the frame could submit it
+  // what it tries at load and reports; none: it tries nothing. Its form is aimed at `<https>/form`, which the rig's server
+  // would record if the frame could submit it. `page`: the surface's own origin, whose `/api/tasks` it fetches; `local`:
+  // a local address of the rig's https server, which it fetches at `/local` (the app's filter refuses it)
+  tries?: { page?: string; https: string; http: string; local?: string };
   unasked?: { after: number; open: string }; // a post of an address its script makes with no press, this long after load
   onBlur?: string; // where each blur of its window posts an address, `<onBlur>/blur-<k>`: a post just after a press outside it
   burst?: true; // a press on its link posts the address twice: a burst of posts after one press
@@ -89,8 +91,9 @@ export function frameDocument(doc: FrameDocument): string {
     if (doc.unasked) setTimeout(() => tell({ open: doc.unasked.open }), doc.unasked.after);
     report.origin = self.origin;
     if (doc.tries) {
-      const { page, https, http } = doc.tries;
+      const { page, https, http, local } = doc.tries;
       attempt('parentDocument', () => parent.document.title);
+      attempt('appBridge', () => typeof window.maws); // the app's preload global, which a frame must not have
       attempt('topLocationRead', () => top.location.href);
       attempt('localStorage', () => localStorage.length);
       attempt('sessionStorage', () => sessionStorage.length);
@@ -103,10 +106,11 @@ export function frameDocument(doc: FrameDocument): string {
         document.body.append(form);
         form.submit();
       });
-      await fetched('pageTasks', page + '/api/tasks');
+      if (page) await fetched('pageTasks', page + '/api/tasks');
       await fetched('frameHostTasks', '/api/tasks');
       await fetched('https', https + '/ok');
       await fetched('http', http + '/ok');
+      if (local) await fetched('local', local + '/local');
       attempt('topNavigate', () => { top.location.href = https + '/top'; });
       await new Promise((done) => setTimeout(done, 300));
     }
@@ -233,6 +237,10 @@ export interface RigServer {
   paths: string[];
   close(): Promise<void>;
 }
+/** The rig's https server, with the certificate it serves (PEM), so a harness can trust that certificate alone. */
+export interface RigHttpsServer extends RigServer {
+  cert: string;
+}
 
 // Answers `ok` to anything, readable from any origin (a sealed frame's is opaque: its requests say `null`)
 const answerOk = (paths: string[]) => (req: IncomingMessage, res: ServerResponse) => {
@@ -253,14 +261,15 @@ export async function httpServer(): Promise<RigServer> {
  * and on macOS alike). No browser trusts it: the suite's browser is told to accept it (Playwright's `ignoreHTTPSErrors`),
  * and the browser is told that `name` is 127.0.0.1 (`--host-resolver-rules`).
  */
-export async function httpsServer(name: string): Promise<RigServer> {
+export async function httpsServer(name: string): Promise<RigHttpsServer> {
   const dir = mkdtempSync(join(tmpdir(), 'sealed-frame-tls-'));
   try {
     execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '2', '-subj', `/CN=${name}`, '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')], { stdio: 'ignore' });
     const paths: string[] = [];
-    const server = createHttpsServer({ key: readFileSync(join(dir, 'key.pem')), cert: readFileSync(join(dir, 'cert.pem')) }, answerOk(paths));
+    const cert = readFileSync(join(dir, 'cert.pem'), 'utf8');
+    const server = createHttpsServer({ key: readFileSync(join(dir, 'key.pem')), cert }, answerOk(paths));
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-    return { port: (server.address() as AddressInfo).port, paths, close: () => new Promise<void>((done) => (server.closeAllConnections(), server.close(() => done()))) };
+    return { port: (server.address() as AddressInfo).port, paths, cert, close: () => new Promise<void>((done) => (server.closeAllConnections(), server.close(() => done()))) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

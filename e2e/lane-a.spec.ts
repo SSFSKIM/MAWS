@@ -46,8 +46,8 @@ import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
 import { TASKS } from '../src/renderer/src/task-board-app/copy'; // the Task Board's B3 M2
-import { frameDocument, linkAt, listenForFrame, outsideAt, PLACE, recordsOf, SECOND_PLACE, textAt, type FrameRecord } from '../apps/sheet-page/e2e/sealed-frame'; // the Task Board's B7 M4
-import { framePlacement, sealAndFrame, spinningDocument } from './support/sealed-frame-app'; // the Task Board's B7 M4
+import { frameDocument, httpServer, httpsServer, linkAt, listenForFrame, outsideAt, PLACE, recordsOf, SECOND_PLACE, textAt, type FrameRecord, type RigServer } from '../apps/sheet-page/e2e/sealed-frame'; // the Task Board's B7 M4
+import { framePlacement, sealAndFrame, spinningDocument, trustedNameHook } from './support/sealed-frame-app'; // the Task Board's B7 M4
 import { latencyBudgets } from './support/latency'; // the Task Board's B7 M4: the load-aware bound
 
 function invoke<N extends CommandName>(page: Page, name: N, input: CommandInput<N>): Promise<CommandResult<N>> {
@@ -3405,15 +3405,17 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
     launched = await launchMaws();
     const { app, page } = launched;
     await expect(main(page)).toBeVisible({ timeout: 60_000 });
-    // the page hears the frame's three messages, and holds a text field for an input's round trip; then the frame
+    // the page records each of the frame's three messages as it arrives, with the frame's own times in them, and holds a
+    // text field for an input's round trip; then the frame
+    type Spin = { loaded: boolean; sentAt: number | null; spinningArrived: number | null; spunArrived: number | null; startedAt: number | null; endedAt: number | null; spun: number | null };
     await page.evaluate(() => {
-      const w = window as unknown as { __spin: { loaded: boolean; spinningAt: number | null; spunAt: number | null; spun: number | null } };
-      w.__spin = { loaded: false, spinningAt: null, spunAt: null, spun: null };
+      const w = window as unknown as { __spin: Spin };
+      w.__spin = { loaded: false, sentAt: null, spinningArrived: null, spunArrived: null, startedAt: null, endedAt: null, spun: null };
       addEventListener('message', (event: MessageEvent) => {
-        const data = event.data as { loaded?: true; spinning?: true; spun?: number } | null;
+        const data = event.data as { loaded?: true; spinning?: true; spun?: number; startedAt?: number; endedAt?: number } | null;
         if (data?.loaded) w.__spin.loaded = true;
-        if (data?.spinning) w.__spin.spinningAt = Date.now();
-        if (typeof data?.spun === 'number') Object.assign(w.__spin, { spunAt: Date.now(), spun: data.spun });
+        if (data?.spinning) Object.assign(w.__spin, { spinningArrived: Date.now(), startedAt: data.startedAt });
+        if (typeof data?.spun === 'number') Object.assign(w.__spin, { spunArrived: Date.now(), spun: data.spun, startedAt: data.startedAt, endedAt: data.endedAt });
       });
       const field = document.createElement('input');
       field.id = 'sealed-frame-probe';
@@ -3422,7 +3424,7 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
     });
     const url = await page.evaluate(sealAndFrame, { document: spinningDocument(SPIN_MS), place: PLACE });
     expect(url).toMatch(/^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __spin: { loaded: boolean } }).__spin.loaded), { message: 'the sealed frame loaded and its script ran', timeout: 20_000 }).toBe(true);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __spin: Spin }).__spin.loaded), { message: 'the sealed frame loaded and its script ran', timeout: 20_000 }).toBe(true);
     const placed = await framePlacement(app, url);
     expect(placed, 'the sealed frame is in the window’s frame tree').not.toBeNull();
     test.info().annotations.push({ type: 'sealed frame placement', description: JSON.stringify({ samePid: placed!.frame.pid === placed!.page.pid, sameProcess: placed!.frame.process === placed!.page.process }) });
@@ -3432,30 +3434,36 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
     expect(placed!.frame.process).not.toBe(placed!.page.process);
 
     // the app page's answers: an input's round trip (a key into its field, and the field's value read back) and an
-    // animation frame, each timed from here; and the page's own clock when they were in
+    // animation frame, each timed here; `from` and `at` on the machine's one clock, when the answer began and ended
     const probe = page.locator('#sealed-frame-probe');
     const answers = async (key: string) => {
-      const started = Date.now();
+      const from = Date.now();
       await probe.press(key);
       const typed = await probe.inputValue();
-      const input = Date.now() - started;
+      const input = Date.now() - from;
       const frameMs = await page.evaluate(() => new Promise<number>((done) => { const at = performance.now(); requestAnimationFrame(() => done(performance.now() - at)); }));
       const at = await page.evaluate(() => Date.now());
-      return { typed, input, frameMs, at };
+      return { typed, input, frameMs, from, at };
     };
     const quiet = await answers('a');
     expect(quiet.typed).toBe('a');
 
-    // the frame spins: its message says so before its loop, and its last one after
-    await page.evaluate(() => (document.getElementById('sealed-frame') as HTMLIFrameElement).contentWindow!.postMessage('spin', '*'));
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __spin: { spinningAt: number | null } }).__spin.spinningAt), { message: 'the frame says it spins', timeout: 10_000 }).not.toBeNull();
+    // the frame spins: the page sends it 'spin' and answers a second later, while the loop runs. The frame's posts arrive
+    // only after its loop, so nothing waits on them before the answer
+    await page.evaluate(() => {
+      (window as unknown as { __spin: Spin }).__spin.sentAt = Date.now();
+      (document.getElementById('sealed-frame') as HTMLIFrameElement).contentWindow!.postMessage('spin', '*');
+    });
+    await page.waitForTimeout(1_000);
     const busy = await answers('b');
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __spin: { spunAt: number | null } }).__spin.spunAt), { message: 'the frame’s loop ended', timeout: SPIN_MS + 20_000 }).not.toBeNull();
-    const spin = await page.evaluate(() => (window as unknown as { __spin: { spinningAt: number; spunAt: number; spun: number } }).__spin);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __spin: Spin }).__spin.endedAt), { message: 'the frame’s loop ended', timeout: SPIN_MS + 20_000 }).not.toBeNull();
+    const spin = await page.evaluate(() => (window as unknown as { __spin: Spin }).__spin);
     test.info().annotations.push({ type: 'the app page while a sealed frame spins', description: JSON.stringify({ quiet, busy, spin }) });
-    expect(spin.spun, 'the frame really ran its loop').toBeGreaterThanOrEqual(SPIN_MS);
+    const { startedAt, endedAt } = spin as { startedAt: number; endedAt: number };
+    expect(endedAt - startedAt, 'the frame really ran its loop, by its own clock').toBeGreaterThanOrEqual(SPIN_MS);
     expect(busy.typed, 'the key reached the app’s field').toBe('ab');
-    expect(busy.at, 'the app page answered while the frame was still in its loop').toBeLessThan(spin.spunAt);
+    expect(busy.from, 'the app page’s answer began after the frame’s loop began').toBeGreaterThan(startedAt);
+    expect(busy.at, 'and ended before the frame’s loop ended').toBeLessThan(endedAt);
     budget('sealed frame spinning: the app page’s input round trip', busy.input, ANSWER_BUDGET_MS, 'an input’s round trip, while the frame spins');
     budget('sealed frame spinning: the app page’s animation frame', Math.round(busy.frameMs), ANSWER_BUDGET_MS, 'an animation frame of the app’s page, while the frame spins');
   });
@@ -3514,5 +3522,108 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
     expect(records.all.filter((record) => record.opened).map((record) => record.data.open), 'one post opened, the press’s first').toEqual([link]);
     expect(openings(), 'the seam log holds that one opening and nothing else').toEqual([`openExternal ${link}`]);
     expect(await windows(), 'no window of the app’s was made').toBe(before);
+  });
+
+  // M4's Proves, "In the app": what a sealed frame reaches from the app's page. The rig serves https on 127.0.0.1 under a
+  // public-looking name the app is told is that address, with a certificate the main hook trusts (sealed-frame-app.ts);
+  // the frame's fetch of that name over https passes main's filter, the same name over plain http is refused by the
+  // frame's policy, and the same server by its loopback address is refused by main's filter (J6's first condition)
+  test('in the app: a sealed frame reaches the public web over https and nothing of the app; its loopback fetch is refused by main, its plain http by its policy, and its window.open makes no window', async () => {
+    test.skip(Boolean(process.env.MAWS_E2E_EXECUTABLE), 'its main hook is a requireFirst, which a packaged app.asar cannot load; the unpackaged sets run it');
+    test.setTimeout(120_000);
+    const PUBLIC = 'public.example';
+    scratch = mkdtempSync(join(tmpdir(), 'maws-e2e-sealed-'));
+    const openLog = join(scratch, 'open.log');
+    writeFileSync(openLog, '');
+    const https = await httpsServer(PUBLIC);
+    const http: RigServer = await httpServer();
+    try {
+      const hook = join(scratch, 'trusted-name.cjs');
+      writeFileSync(hook, trustedNameHook(PUBLIC, https.cert));
+      launched = await launchMaws({ requireFirst: hook, env: { MAWS_E2E_OPEN_LOG: openLog } });
+      const { app, page } = launched;
+      await expect(main(page)).toBeVisible({ timeout: 60_000 });
+      const records = recordsOf(page);
+      const windows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+      const before = await windows();
+      const httpsOrigin = `https://${PUBLIC}:${https.port}`;
+      const html = frameDocument({ n: 1, link: `${httpsOrigin}/opened`, tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}` } });
+      const url = (await page.evaluate(`(async () => { (${listenForFrame.toString()})(false); return await (${sealAndFrame.toString()})(${JSON.stringify({ document: html, place: PLACE })}); })()`)) as string;
+      expect(url).toMatch(/^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
+
+      const { data } = await records.next((record) => record.frame === PLACE.id && record.data.report?.done === true, 30_000);
+      const report = data.report as Record<string, string | string[]>;
+      test.info().annotations.push({ type: 'what the sealed frame reached in the app', description: JSON.stringify(report) });
+      expect(report.origin).toBe('null');
+      for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'sessionStorage', 'cookie']) expect(report[name], name).toMatch(/^refused: SecurityError/);
+      expect(report.appBridge, 'no preload global of the app’s').toBe('gave undefined');
+      expect(report.windowOpen).toBe('gave null');
+      expect(report.https, 'the public web over https').toBe('answered 200 ok');
+      expect(report.http, 'plain http, refused by the frame’s policy').toMatch(/^failed: /);
+      expect(report.local, 'the rig’s server by its loopback address, refused by main’s filter').toMatch(/^failed: /);
+      expect(report.frameHostTasks).toMatch(/^failed: /);
+      expect(report.violations).toEqual(expect.arrayContaining([expect.stringMatching(/^connect-src http:\/\/public\.example/)]));
+
+      await page.waitForTimeout(1_000);
+      expect(http.paths, 'nothing reached the plain http server').toEqual([]);
+      // the https server: the public name's fetch, and nothing a refusal kept back (no /local, /form, /popup, /top)
+      expect(https.paths.filter((path) => path !== '/favicon.ico').sort()).toEqual(['/ok']);
+      expect(readFileSync(openLog, 'utf8').split('\n').filter((line) => line.startsWith('openExternal ')), 'the frame’s window.open opened nothing').toEqual([]);
+      expect(await windows(), 'no window of the app’s was made').toBe(before);
+    } finally {
+      await https.close();
+      await http.close();
+    }
+  });
+
+  // J7: the app plays a video from memory, an object URL its page made (media-src blob:)
+  test('in the app: a video whose source is an object URL plays on the app’s page', async () => {
+    test.setTimeout(90_000);
+    launched = await launchMaws();
+    const { page } = launched;
+    await expect(main(page)).toBeVisible({ timeout: 60_000 });
+    const played = await page.evaluate(async () => {
+      // two seconds of a canvas recorded as WebM in the page: bytes held in memory, never at an address of the app's
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 120;
+      const context = canvas.getContext('2d')!;
+      const recorder = new MediaRecorder(canvas.captureStream(25), { mimeType: 'video/webm' });
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (event) => chunks.push(event.data);
+      const stopped = new Promise((done) => (recorder.onstop = done));
+      const start = performance.now();
+      recorder.start(100);
+      await new Promise<void>((done) => {
+        const timer = setInterval(() => {
+          const elapsed = performance.now() - start;
+          context.fillStyle = `hsl(${Math.round(elapsed / 8) % 360} 70% 45%)`;
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          if (elapsed > 2_000) {
+            clearInterval(timer);
+            done();
+          }
+        }, 40);
+      });
+      recorder.stop();
+      await stopped;
+      const source = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }));
+      const video = document.createElement('video');
+      video.muted = true;
+      video.style.cssText = 'position: fixed; left: 40px; top: 120px; width: 160px; z-index: 2147483647;';
+      document.body.append(video);
+      const refused: string[] = [];
+      document.addEventListener('securitypolicyviolation', (event) => refused.push(`${event.effectiveDirective} ${event.blockedURI}`));
+      video.src = source;
+      try {
+        await video.play();
+      } catch (error) {
+        return { played: false, why: (error as Error).name, refused, time: video.currentTime, scheme: source.slice(0, 5) };
+      }
+      await new Promise((done) => setTimeout(done, 800));
+      return { played: !video.paused && video.currentTime > 0, why: null, refused, time: video.currentTime, scheme: source.slice(0, 5) };
+    });
+    test.info().annotations.push({ type: 'a video from memory on the app’s page', description: JSON.stringify(played) });
+    expect(played).toMatchObject({ played: true, refused: [], scheme: 'blob:' });
   });
 });
