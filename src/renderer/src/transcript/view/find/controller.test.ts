@@ -320,6 +320,27 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
     expect(log, 'the old match is not revealed').toEqual([`jump ${text('m1')}`]);
   });
 
+  // The review of the merge with performance under load (2026-12-04): a pane covered while find jumped does not read the
+  // list's jump; shown again, the mount asks find to bring its current match into view once more
+  it('reveals the current match again when asked, as a jump after a count does, and nothing while closed or with no match', async () => {
+    const { controller, log, elements } = await harness(threeTurns());
+    elements.set(text('m1'), drawnScope('text', 'The gauge reads north.'));
+    controller.revealCurrent();
+    controller.open();
+    await search(controller, 'gauge');
+    expect(log).toEqual([`jump ${text('m1')}`, 'reveal “gauge”']);
+    controller.revealCurrent();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log).toEqual([`jump ${text('m1')}`, 'reveal “gauge”', `jump ${text('m1')}`, 'reveal “gauge”']);
+    await search(controller, 'nothing like it');
+    log.length = 0;
+    controller.revealCurrent();
+    controller.close();
+    controller.revealCurrent();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log).toEqual([]);
+  });
+
   it('Enter before the keystroke’s quiet ends searches at once and goes to that query’s first match', async () => {
     const { controller, log } = await harness(threeTurns());
     controller.open();
