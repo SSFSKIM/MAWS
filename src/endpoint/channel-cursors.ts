@@ -9,9 +9,11 @@
 // under the other half, the project as associated data. The same entry always seals to the same cursor, so a device
 // dedupes the feed's entries against history's by it, across restarts; a cursor opens only for its own project, and
 // nothing the endpoint did not seal opens at all. The session it carries lets a `before` be ranked (a member pages only
-// from an entry they view) without a read of the journal; a sheet entry's carries its pair's session too, a fourth field,
-// since a sheet entry is ranked by its pair (the question sheet's C7, channel-view.ts). A cursor of three fields (one sealed
-// before, or of any other entry) opens as it always did, and so each sheet entry's cursor changed once with that field.
+// from an entry they view) without a read of the journal. A sheet entry's carries its pair's session too, since a sheet
+// entry is ranked by its pair (the question sheet's C7, channel-view.ts), in a form of its own: SHEET_FORM first (no
+// journal id's twenty digits), then the id, the lane, and the session and the pair's session as one JSON array, so no
+// session id, which may hold a newline, can make one form read as the other. Any other entry's (and a sheet entry's
+// sealed before C7) is exactly three fields, as it always was; each sheet entry's cursor changed once with its form.
 //
 // The key is 64 random bytes, `cursor-key` in the endpoint's state (its `channel/` subdirectory, 0600), made at the first
 // seal and kept: never in the journal, which the machine's other readers hold.
@@ -27,6 +29,8 @@ import { readPrivateText, writeAtomic } from './state/files';
 export type CursorAt = { id: string; lane: 'A' | 'B'; session: string; sheet?: string };
 
 const KEY_FILE = 'cursor-key';
+/** The first line of a sheet entry's cursor (the question sheet's C7): its form's name and version. */
+const SHEET_FORM = 'sheet1';
 /** A journal id's digits as sealed: an SQLite row id (a signed 64-bit integer) has at most 19. */
 const ID_DIGITS = 20;
 const NONCE = 12;
@@ -47,7 +51,8 @@ export class ChannelCursors {
   seal(entry: HostEntry): string {
     const session = (entry.lane === 'A' ? entry.engineSessionId : entry.appSessionId) ?? '';
     const sheet = sheetOfSrc(entry.src)?.engineSessionId;
-    const plain = Buffer.from(`${entry.id.padStart(ID_DIGITS, '0')}\n${entry.lane}\n${session}${sheet === undefined ? '' : `\n${sheet}`}`, 'utf8');
+    const id = entry.id.padStart(ID_DIGITS, '0');
+    const plain = Buffer.from(sheet === undefined ? `${id}\n${entry.lane}\n${session}` : `${SHEET_FORM}\n${id}\n${entry.lane}\n${JSON.stringify([session, sheet])}`, 'utf8');
     const key = this.#keys();
     const nonce = this.#nonce(key, entry.project, plain);
     const cipher = createCipheriv('aes-256-gcm', key.seal, nonce);
@@ -73,9 +78,14 @@ export class ChannelCursors {
       return null;
     }
     if (!this.#nonce(key, project, plain).equals(nonce)) return null;
-    const [padded, lane, session, sheet, ...rest] = plain.toString('utf8').split('\n');
-    if (rest.length > 0 || (lane !== 'A' && lane !== 'B') || !new RegExp(`^[0-9]{${ID_DIGITS}}$`).test(padded) || session === undefined) return null;
-    return { id: padded.replace(/^0+(?=[0-9])/, ''), lane, session, ...(sheet === undefined ? {} : { sheet }) };
+    const fields = plain.toString('utf8').split('\n');
+    const sheetForm = fields[0] === SHEET_FORM;
+    const [padded, lane, session] = sheetForm ? fields.slice(1) : fields;
+    if (fields.length !== (sheetForm ? 4 : 3) || (lane !== 'A' && lane !== 'B') || padded === undefined || !new RegExp(`^[0-9]{${ID_DIGITS}}$`).test(padded) || session === undefined) return null;
+    const id = padded.replace(/^0+(?=[0-9])/, '');
+    if (!sheetForm) return { id, lane, session };
+    const pair = sessionsOf(session);
+    return pair === null ? null : { id, lane, session: pair[0], sheet: pair[1] };
   }
 
   #nonce(key: { nonce: Buffer }, project: string, plain: Buffer): Buffer {
@@ -94,5 +104,15 @@ export class ChannelCursors {
     if (bytes.length !== 64) throw new Error(`the channel's cursor key (${join(dir, KEY_FILE)}) is not 64 bytes`);
     this.#key = { seal: bytes.subarray(0, 32), nonce: bytes.subarray(32) };
     return this.#key;
+  }
+}
+
+// A sheet cursor's last field: its entry's session and its pair's, as a JSON array of two strings; null for anything else.
+function sessionsOf(text: string): [string, string] | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return Array.isArray(value) && value.length === 2 && typeof value[0] === 'string' && typeof value[1] === 'string' ? [value[0], value[1]] : null;
+  } catch {
+    return null;
   }
 }

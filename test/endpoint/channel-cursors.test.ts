@@ -61,7 +61,7 @@ describe('channel cursors', () => {
   });
 
   // The question sheet's C7: a sheet entry is ranked by its pair's session, so a `before` naming one must carry it
-  it('seals a sheet entry’s pair session as a fourth field, and opens a cursor of three as before', () => {
+  it('seals a sheet entry’s pair session in a sheet cursor’s own form, and opens a cursor of three fields as before', () => {
     const cursors = new ChannelCursors(dir);
     const S = '55555555-5555-4555-8555-555555555555';
     const sheet = entry('9', { lane: 'A', appSessionId: null, engineSessionId: 'eng-w' as never, src: sheetSrc('proj-1', S, 'q1', 'answered') });
