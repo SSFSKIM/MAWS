@@ -161,8 +161,7 @@ export function createRemoteCheckout(deps: RemoteCheckoutDeps): RemoteCheckout {
     // call to its schema strictly and this app does not know the other machine's wire minor, so a remote root stays
     // shown, as it was. The kept watch is the same one either way: the remote counts it as shown.
     if (name === 'git.watch' || name === 'git.unwatch') {
-      const { shown: _shown, ...plain } = input;
-      input = plain;
+      input = Object.fromEntries(Object.entries(input).filter(([key]) => key !== 'shown'));
     }
     const app = sessionOf(name, input, ctx);
     if (app === undefined) return dispatchOverLink(link, name, input, ctx.session);
