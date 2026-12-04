@@ -882,6 +882,7 @@ export class Members implements RecordSource, CheckoutSource {
   stop(): void {
     this.#unrestated = null;
     this.#unreported = null;
+    this.#deferred.clear(); // MAWS #974: what it deferred is the unfinished restatement's
   }
 
   // ---- Inside -----------------------------------------------------------------------------------------------------
@@ -1268,9 +1269,11 @@ export class Members implements RecordSource, CheckoutSource {
     // passed on all the same, and each app session it passed to, but not joined under, is told, so a subscription held
     // there by the bridge is decided again.
     if (join && spawns.length === 1 && this.#members.get(session)?.lane === 'B' && !this.#apps.has(session)) {
-      this.#setApp(session, spawns[0]!); // MAWS #974: kept
       const current = spawned[0]!.engineSessionId;
-      if (isId(current) && current !== session) this.#superseded.add(session);
+      if (isId(current) && current !== session) {
+        this.#apps.set(session, spawns[0]!);
+        this.#superseded.add(session); // MAWS #974: not kept, which is its app session's current engine session's
+      } else this.#setApp(session, spawns[0]!); // MAWS #974: kept
     }
     for (const app of spawns) {
       this.#placed(session, app);
