@@ -165,7 +165,7 @@ describe('a press', () => {
     expect((await m.answers([receiptOf('00000000-never-pressed')])).body).toEqual({ v: 1, confirmed: [], gone: [{ key: '00000000-never-pressed', part: 'receipt' }] });
   });
 
-  it('whose row went leaves its key spent: no other press is taken under it, a late part for it is gone, and sixty-seven days from its signing the key is free', async () => {
+  it('whose row went leaves its key spent for good: no other press is taken under it, and a late part for it is gone, through the machine’s silence and its return', async () => {
     const m = await machine();
     const press = await owner.press('mac', m.ref);
     await owner.send('app', press);
@@ -174,16 +174,19 @@ describe('a press', () => {
     // Seven days after the refusal the row goes, at the next entry.
     await hub.storeClock(m.ref, 7 * DAY_MS + 1000);
     expect((await owner.fate('app', m.ref, press.key)).status).toBe(404);
-    expect(await owner.send('app', await owner.press('mac', m.ref, { key: press.key }))).toMatchObject({ status: 409, body: { error: 'key-used' } });
-    expect(await other.send('app', await other.press('mac', m.ref, { key: press.key }))).toMatchObject({ status: 409, body: { error: 'key-used' } });
+    const reused = async () => {
+      expect(await owner.send('app', await owner.press('mac', m.ref, { key: press.key }))).toMatchObject({ status: 409, body: { error: 'key-used' } });
+      expect(await other.send('app', await other.press('mac', m.ref, { key: press.key }))).toMatchObject({ status: 409, body: { error: 'key-used' } });
+    };
+    await reused();
     expect((await m.answers([receiptOf(press.key)])).body).toEqual({ v: 1, confirmed: [], gone: [{ key: press.key, part: 'receipt' }] });
+    // A hundred days on, the machine silent past its bound meanwhile: the key is spent still, and a part the machine
+    // sends when it comes back is gone, as is a part for the key after that.
+    await hub.storeClock(m.ref, 100 * DAY_MS);
+    await reused();
+    expect((await m.answers([receiptOf(press.key)])).body).toEqual({ v: 1, confirmed: [], gone: [{ key: press.key, part: 'receipt' }] });
+    await reused();
     expect((await owner.fate('app', m.ref, press.key)).status).toBe(404);
-    // The machine heard from as the days pass, so what frees the key is its time and not the machine's silence.
-    for (let hop = 0; hop < 3; hop++) {
-      await hub.storeClock(m.ref, 20 * DAY_MS);
-      await m.presses();
-    }
-    expect((await owner.send('app', await owner.press('mac', m.ref, { key: press.key }))).status).toBe(201);
   });
 
   it('still waiting thirty days after it was signed reads expired and is not handed, the alarm not yet run', async () => {
@@ -359,6 +362,33 @@ describe('a file a press brings', () => {
     await hub.storeClock(m.ref, 2 * 60_000);
     await hub.storeAlarm(m.ref);
     expect(await hub.bucketKeys(`${ORG}/${m.ref}/${sha(brought)}`)).toEqual([]);
+  });
+
+  it('sent again and confirmed after the bound let its upload go is not wanted, and its file keeps its day', async () => {
+    const m = await machine();
+    const shared = bytesOf(11, 200);
+    await owner.upload('app', m.ref, shared);
+    const press = await owner.press('mac', m.ref, { bytes: [sha(shared)] });
+    await owner.send('app', press);
+    // The file sent again while the press brings it takes no place among the sixty-four; its confirmation is held.
+    await hub.storeHold(m.ref, 'confirm');
+    const again = owner.upload('app', m.ref, shared);
+    await hub.storeHeld(m.ref, 'confirm');
+    const rest = Array.from({ length: 64 }, (_, n) => bytesOf(400 + n, 32));
+    for (let at = 0; at < 64; at += 16) {
+      const answers = await Promise.all(rest.slice(at, at + 16).map((bytes) => owner.upload('app', m.ref, bytes)));
+      expect(answers.map((a) => a.status)).toEqual(answers.map(() => 200));
+    }
+    const mine = async () => (await hub.storeView(m.ref)).uploads.filter((u) => u.member === owner.id).map((u) => u.sha256);
+    // The press ends at the bound: the oldest upload, the one held at its confirmation, is let go.
+    expect((await owner.cancel('app', m.ref, press.key)).status).toBe(200);
+    const kept = rest.map((bytes) => sha(bytes)).sort();
+    expect(await mine()).toEqual(kept);
+    await hub.storeRelease(m.ref, 'confirm');
+    expect(await again).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
+    expect(await mine()).toEqual(kept);
+    // The file is the press's still to keep its day from: its bytes are not deleted by the refusal.
+    expect(await hub.bucketKeys(`${ORG}/${m.ref}/${sha(shared)}`)).toEqual([`${ORG}/${m.ref}/${sha(shared)}`]);
   });
 
   it('is refused too-many past sixty-four uploads of a member that no open press brings', async () => {
