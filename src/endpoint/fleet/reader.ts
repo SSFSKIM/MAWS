@@ -432,6 +432,10 @@ export class FleetReader implements ThreadSource {
       timer.unref?.();
       this.#linkWaiters.add(done);
     });
+    return this.#isLinked(); // read again: the wait's tellings moved it
+  }
+
+  #isLinked(): boolean {
     return this.#link === 'linked';
   }
 
