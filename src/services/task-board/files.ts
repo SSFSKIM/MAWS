@@ -8,8 +8,9 @@
 //   a name), pages answered from the copy. One run of the command a file while it is held; a copy idle `idleMs` (two
 //   minutes) is dropped. The bound is kept while copies fill, not only once they are full: a fill sets aside the most a
 //   file may hold (VIDEO_MAX) before its file is opened, so the copies held and the room set aside are at most
-//   HELD_MAX_BYTES together (at most HELD_MAX_BYTES / VIDEO_MAX fills at once), and a miss with no room waits. Room is
-//   made by dropping the least lately read copy no page is being read from.
+//   HELD_MAX_BYTES together (at most HELD_MAX_BYTES / VIDEO_MAX fills at once), and a miss with no room waits. The open
+//   files are bounded beside the bytes: the copies held and filling are at most HELD_MAX_HANDLES. Room is made by
+//   dropping the least lately read copy no page is being read from.
 // - Uploads (Y20): bytes a surface hands piece by piece before they are staged. An upload holds one of UPLOADS_MAX places
 //   from its begin until its file is closed, after its commit or its drop; one idle `idleMs` (ten minutes) is dropped;
 //   one past VIDEO_MAX is refused and dropped. A piece whose write failed marks its upload failed, and its commit then
@@ -32,6 +33,12 @@ export const FILE_TIMING = { heldIdleMs: 2 * 60_000, uploadIdleMs: 10 * 60_000, 
 export const TASK_BOARD_COPIES = 'task-board-copies';
 /** The most bytes the held copies take together. */
 export const HELD_MAX_BYTES = 256 * 1024 * 1024;
+/**
+ * The most copies held and filling at once, each an open file of the daemon's: many small files would otherwise keep a
+ * descriptor each for two minutes while their bytes sit far under HELD_MAX_BYTES. 64 is a card's 12 frames several
+ * times over, beside the far larger number the daemon may open for everything else.
+ */
+export const HELD_MAX_HANDLES = 64;
 /** The most uploads open at once. */
 export const UPLOADS_MAX = 4;
 
@@ -96,11 +103,13 @@ export function createHeldCopies(deps: {
   now?: () => number;
   open?: OpenCopy;
   maxBytes?: number; // the tests' seam: HELD_MAX_BYTES
+  maxHandles?: number; // the tests' seam: HELD_MAX_HANDLES
   reserve?: number; // the tests' seam: what one fill sets aside, VIDEO_MAX
 }): HeldCopies {
   const now = deps.now ?? Date.now;
   const openCopy = deps.open ?? namelessFile;
   const maxBytes = deps.maxBytes ?? HELD_MAX_BYTES;
+  const maxHandles = deps.maxHandles ?? HELD_MAX_HANDLES;
   const reserve = deps.reserve ?? VIDEO_MAX;
   const failed: BoardFileRead = { ok: false, why: 'failed' };
   const held = new Map<string, Held>();
@@ -112,7 +121,8 @@ export function createHeldCopies(deps: {
 
   const heldBytes = (): number => [...held.values()].reduce((sum, copy) => sum + copy.bytes, 0);
   const usage = (): number => heldBytes() + filling * reserve;
-  const room = (): boolean => heldBytes() + (filling + 1) * reserve <= maxBytes;
+  // room for one more fill: its bytes set aside, and one more open file, within both bounds
+  const room = (): boolean => heldBytes() + (filling + 1) * reserve <= maxBytes && held.size + filling + 1 <= maxHandles;
   const drop = (id: string): void => {
     const copy = held.get(id);
     if (copy === undefined) return;
