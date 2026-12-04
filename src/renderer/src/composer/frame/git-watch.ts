@@ -29,8 +29,9 @@ export type GitWatch = { status: GitStatus; error: null } | { status: null; erro
 const CHECKED_AT: ReadonlySet<string> = new Set(['checkedAt']);
 // M19: the same answer as held (a status's read time aside, which nothing draws): a watch taken again on return draws nothing
 const sameAnswer = (a: GitWatch, b: GitWatch) => a.error === b.error && (a.status === null || b.status === null ? a.status === b.status : sameValue(a.status, b.status, CHECKED_AT));
-// M19 (the high review's finding 6): a status read before the one held (a watch's answer that a `git.changed` overtook)
-const older = (held: GitWatch, next: GitWatch) => held.status !== null && next.status !== null && next.status.checkedAt < held.status.checkedAt;
+// M19 (the high review's finding 6): a status read before `seenAt`, the newest read time of the answer held (a watch's
+// answer that a `git.changed` overtook)
+const older = (seenAt: string | null, next: GitWatch) => seenAt !== null && next.status !== null && next.status.checkedAt < seenAt;
 
 type Held = { machine: MachineRef; directory: string; answer: GitWatch };
 // A watch sent: its folder (the machine, the session and the directory, which its call names), its flag, and the client
@@ -43,9 +44,9 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
   const [watch, setWatch] = useState<Held | null>(null);
   const hostShown = useShown();
   const shown = machine === client.localMachine ? hostShown : true;
-  // the answer held, read time aside as the state's: the newest read time seen for an answer equal to the drawn one,
-  // which is not drawn again (the render budget's return), so a read older than it does not replace the drawn answer
-  const held = useRef<Held | null>(null);
+  // the answer drawn (the state's) and the newest read time seen for it: an equal answer read later is not drawn again
+  // (the render budget's return) and only its time is kept, so a read older than it does not replace the drawn answer
+  const held = useRef<{ drawn: Held; seenAt: string | null } | null>(null);
   // M19: the root the folder's watches found, kept across a re-watch for a change of `shown`, so a `git.changed` told
   // while the new watch is in flight still reaches the composer
   const root = useRef<{ machine: MachineRef; directory: string; repoRoot: string } | null>(null);
@@ -53,12 +54,13 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
   const wanted = useRef<Watch | null>(null); // the latest watch sent; null once none is (no folder, or unmounted)
   const answered = (at: { machine: MachineRef; directory: string }, answer: GitWatch) => {
     const now = held.current;
-    if (now !== null && now.machine === at.machine && now.directory === at.directory) {
-      if (older(now.answer, answer)) return;
-      if (sameAnswer(now.answer, answer)) return void (held.current = { ...now, answer });
+    if (now !== null && now.drawn.machine === at.machine && now.drawn.directory === at.directory) {
+      if (older(now.seenAt, answer)) return;
+      if (sameAnswer(now.drawn.answer, answer)) return void (now.seenAt = answer.status?.checkedAt ?? now.seenAt);
     }
-    held.current = { ...at, answer };
-    setWatch(held.current);
+    const drawn = { ...at, answer };
+    held.current = { drawn, seenAt: answer.status?.checkedAt ?? null };
+    setWatch(drawn);
   };
   useEffect(() => {
     if (!directory) return;
