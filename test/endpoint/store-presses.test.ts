@@ -539,6 +539,132 @@ describe('a press’s bytes (acceptance 10)', () => {
   });
 });
 
+describe('the review’s findings (M3)', () => {
+  /** `enroll --replace` under another org, as the engine is told of it (store-sync.test.ts does the same). */
+  const enrollAnew = (d: ReturnType<Awaited<ReturnType<typeof world>>['start']>) => {
+    const state = d.state.current;
+    state.claimRecords({ org: 'org-next', hub: 'https://hub.test', recoveryPub: 'recovery-two' }, Date.now());
+    state.setEnrollment({ ...state.enrollment!, org: 'org-next' });
+    state.setOrg({ ...state.org!, org: 'org-next', pinned: { roots: ['root'], recoveryPub: 'recovery-two' } });
+    d.engine.enrollmentChanged();
+  };
+
+  it('drops a door’s answer that comes back after the enrollment changed, and sends nothing of it under the new one', async () => {
+    const w = await world();
+    const press = await w.press();
+    const d = w.start();
+    let changed = false;
+    w.kind.onDoor = async () => {
+      enrollAnew(d);
+      w.hub.forgetPresses(); // the new org's hub holds none of the old one's presses
+      d.connect();
+      await until(() => d.engine.link()?.fresh === true, 'the new enrollment’s link fresh');
+      changed = true;
+    };
+    d.connect();
+    await until(() => changed, 'the enrollment changed while the door ran');
+    await d.idle();
+    expect(w.kind.count('door')).toBe(1);
+    expect(answersNaming(w, press.key)).toEqual([]);
+    const path = join(w.stateDir, 'store-answered.json');
+    expect(fs.existsSync(path) ? (JSON.parse(fs.readFileSync(path, 'utf8')) as { presses: object }).presses : {}).toEqual({});
+  });
+
+  it('keeps a door’s answer that comes back after a reconnect of the same enrollment, and sends it on the new link', async () => {
+    const w = await world();
+    const press = await w.press();
+    const d = w.start();
+    let reconnected = false;
+    w.kind.onDoor = async () => {
+      if (reconnected) return;
+      d.drop();
+      d.connect();
+      await until(() => d.engine.link()?.fresh === true, 'the new link fresh');
+      reconnected = true;
+    };
+    d.connect();
+    await until(() => answered(w.fate(press.key)), 'the press answered on the new link');
+    expect(receipt(w.fate(press.key))).toEqual({ verdict: 'applied', revision: 2 });
+    expect(w.kind.count('door')).toBe(1);
+  });
+
+  it('hands nothing over from a sweep whose link ended while its judgment was suspended, though a new link is fresh', async () => {
+    const w = await world();
+    const { key } = await w.press();
+    const d = w.start();
+    // the second admission is the door's judgment: the link ends and a new one is fresh before it answers
+    w.kind.onAdmit = async (n) => {
+      if (n !== 2) return;
+      d.drop();
+      d.connect();
+      await until(() => d.engine.link()?.fresh === true, 'the new link fresh');
+    };
+    d.connect();
+    await until(() => answered(w.fate(key)), 'the press answered');
+    // the door ran in the new link's sweep, after that sweep's own lookup, not in the old sweep's judgment again
+    expect(w.kind.calls.slice(0, w.kind.calls.indexOf('door')).filter((c) => c === 'known')).toHaveLength(2);
+    expect(w.kind.count('door')).toBe(1);
+  });
+
+  it('asks for no later page once the head has grown too old, and sweeps again from the first page once it is not', async () => {
+    const w = await world();
+    const first: Array<{ key: string }> = [];
+    for (let i = 0; i < 64; i += 1) first.push(await w.press());
+    const last = await w.press();
+    w.kind.doorWait = (press) => {
+      if (press.key === first[0].key) w.m.tooOld = true; // the head ages while the first page is taken
+      return true;
+    };
+    const d = w.start();
+    d.connect();
+    await until(() => w.kind.count('door') >= 1 && first.every((p) => w.fate(p.key)?.state === 'handed'), 'the first page handed', 15_000);
+    await sleep(300);
+    expect(w.hub.calls('presses')).toHaveLength(1);
+    expect(w.fate(last.key)).toEqual({ key: last.key, state: 'waiting' });
+    w.kind.doorWait = false;
+    w.m.tooOld = false;
+    await until(() => answered(w.fate(last.key)), 'the later press answered', 15_000);
+    expect((w.hub.calls('presses')[1].body as { after: unknown }).after).toBeNull();
+  });
+
+  it('reads a verdict once more when the stamp moved while the read before it was held open', async () => {
+    const w = await world({ kind: { verdictsLater: true } });
+    const press = await w.press();
+    let release!: () => void;
+    const open = new Promise<void>((resolve) => (release = resolve));
+    let reached = false;
+    w.kind.onVerdict = async (n) => {
+      if (n !== 1) return;
+      reached = true;
+      await open;
+    };
+    const d = w.start();
+    d.connect();
+    await until(() => reached, 'the first verdict read held open');
+    await sleep(200);
+    w.kind.settle(press.lines[0].key, { verdict: 'accepted' });
+    w.kind.changed();
+    await sleep(200);
+    release();
+    await until(() => Object.keys((w.fate(press.key) as { verdicts?: object } | undefined)?.verdicts ?? {}).length === 1, 'the verdict sent');
+    expect(w.fate(press.key)).toMatchObject({ verdicts: { [press.lines[0].key]: { verdict: 'accepted' } } });
+  });
+
+  it('sends the receipt as it was taken, though the kind changes the object it returned', async () => {
+    const w = await world();
+    w.kind.tamper = true;
+    const press = await w.press();
+    w.hub.fault('answers', 'lose'); // taken by the hub, its confirmation lost: sent again after the kind changed its object
+    const d = w.start();
+    d.connect();
+    await until(() => answersNaming(w, press.key).length >= 2, 'the receipt sent again');
+    await d.idle();
+    const bodies = answersNaming(w, press.key).map((c) => (c.body as { answers: PressAnswer[] }).answers.find((a) => a.key === press.key));
+    expect(new Set(bodies.map((b) => JSON.stringify(b))).size).toBe(1);
+    expect(receipt(w.fate(press.key))).toEqual({ verdict: 'applied', revision: 2 });
+  });
+});
+
 describe('the sweep, beyond the acceptance', () => {
   it('reaches a later page though every press of the first page waits on its door', async () => {
     const w = await world();

@@ -1,10 +1,9 @@
 // One way to a door (docs/doperpowers/plans/2026-12-03-hosted-store-h2-machine.md, acceptance 12): a kind's `door`,
 // `stage` and `known` are called in one file under src/endpoint/, the press's road (store/road.ts), after the check.
-// This test reads every .ts file under src/endpoint/ but the suites and fails on a second file that calls one of them.
-//
-// What it counts: a call of `.door(`, `.stage(` or `.known(` (with `!` or `?.` before the parenthesis, or none) in a
-// file that names a kind (`StoreKind`, or an import of the store's kind module). A call made through other names, a
-// bracket or a destructured method it cannot see, and the rule holds there all the same.
+// This test reads every .ts file under src/endpoint/ but the suites and fails on any other call of `.door(`, `.stage(`
+// or `.known(` (with `!` or `?.` before the parenthesis, or none), whatever its receiver's type, but those the list below
+// names, each a call of something that is not a kind. A call made through a bracket or a destructured method it cannot
+// see, and the rule holds there all the same.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -15,12 +14,16 @@ const ENDPOINT = join(ROOT, 'src/endpoint');
 const THE_ROAD = 'src/endpoint/store/road.ts';
 
 const CALL = /\.(door|stage|known)\s*(?:!|\?\.)?\s*\(/g;
-const NAMES_A_KIND = /\bStoreKind\b|from\s*['"][./]*(?:store\/)?kind['"]/;
 
-/** The calls of a kind's door, stage or lookup in `text`, where it names a kind. */
-function kindCalls(text: string): number {
-  return NAMES_A_KIND.test(text) ? (text.match(CALL)?.length ?? 0) : 0;
-}
+// A file whose calls of these names are not a kind's. Adding one is an edit here, with its count and its reason.
+const NOT_A_KIND: Record<string, { count: number; why: string }> = {
+  'src/endpoint/policy.ts': { count: 1, why: 'a checkout source’s `known(path)`' },
+  'src/endpoint/projects.ts': { count: 1, why: 'the projects context’s `known()`, the candidates it holds' },
+  'src/endpoint/sources.ts': { count: 1, why: 'a checkout source’s `known(path)`, in the union of sources' },
+};
+
+/** The calls of `door`, `stage` or `known` in `text`. */
+const calls = (text: string): number => text.match(CALL)?.length ?? 0;
 
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -32,22 +35,28 @@ function sources(dir: string): string[] {
 
 describe('the recogniser', () => {
   it.each([
-    "import type { StoreKind } from './store/kind';\nawait kind.door(press, ctx);",
-    "import type { StoreKind } from '../store/kind';\nconst answer = await kind.known!(press, pair);",
-    "import { type StoreKind } from './kind';\nawait kind.stage?.(press, files);",
-    "const k: StoreKind = kinds[0];\nk.door (press, ctx);",
-  ])('counts one call in %j', (text) => expect(kindCalls(text)).toBe(1));
+    'await kind.door(press, ctx);',
+    'const answer = await kind.known!(press, pair);',
+    'await kind.stage?.(press, files);',
+    'const k = kinds[0];\nk.door (press, ctx);', // a type inferred, named nowhere
+  ])('counts one call in %j', (text) => expect(calls(text)).toBe(1));
 
   it.each([
-    'checkouts.known(path)', // another thing with the name, in a file that names no kind
-    "import type { StoreKind } from './store/kind';\nconst door = kind.door;", // read, not called
-    "import type { StoreKind } from './store/kind';\n// the door() runs once",
-  ])('counts none in %j', (text) => expect(kindCalls(text)).toBe(0));
+    'const door = kind.door;', // read, not called
+    '// the door runs once',
+    'const doorway = open(path);',
+  ])('counts none in %j', (text) => expect(calls(text)).toBe(0));
 });
 
 describe('one way to a door', () => {
-  it('calls a kind’s door, stage and lookup in the road alone', () => {
-    const calling = sources(ENDPOINT).filter((path) => kindCalls(readFileSync(join(ROOT, path), 'utf8')) > 0);
-    expect(calling).toEqual([THE_ROAD]);
+  it('calls a kind’s door, stage and lookup in the road alone; every other such call is one the list names', () => {
+    const found = Object.fromEntries(
+      sources(ENDPOINT)
+        .filter((path) => path !== THE_ROAD)
+        .map((path) => [path, calls(readFileSync(join(ROOT, path), 'utf8'))] as const)
+        .filter(([, n]) => n > 0),
+    );
+    expect(found).toEqual(Object.fromEntries(Object.entries(NOT_A_KIND).map(([path, { count }]) => [path, count])));
+    expect(calls(readFileSync(join(ROOT, THE_ROAD), 'utf8'))).toBeGreaterThan(0);
   });
 });

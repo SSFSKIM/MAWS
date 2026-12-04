@@ -40,6 +40,8 @@ class CheckKind implements StoreKind {
   /** Its door is older than a press needs; `detail` the word its refusal gives. */
   oldDoor: { detail?: string } | null = null;
   busy = false;
+  /** The word its `admit` waits with. */
+  busyWord = 'busy';
   throws = false;
   /** Bumped to make a kind's `stands()` turn false with the switch still on. */
   version = 1;
@@ -72,7 +74,7 @@ class CheckKind implements StoreKind {
     if (this.throws) throw new Error('a secret the log must not carry');
     if (!this.on) return { ok: false, refusal: 'switched-off' };
     if (this.oldDoor !== null) return { ok: false, refusal: 'old-door', ...this.oldDoor };
-    if (this.busy) return { ok: false, wait: 'busy' };
+    if (this.busy) return { ok: false, wait: this.busyWord };
     return new Admission(this.aim(press), this, this.version);
   }
   async stage(): Promise<{ ok: true }> {
@@ -384,6 +386,9 @@ describe('nothing before the org’s state is read afresh on the present link (a
   it('waits on a kind that says wait or fails, logging nothing of its error', async () => {
     w.machine.busy = true;
     expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'busy' });
+    // a wait's reason is logged by the road: a kind's that is not a plain word is the check's own `kind-wait`
+    w.machine.busyWord = 'Waiting on "Lighthouse keeper rota"';
+    expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'kind-wait' });
     w.machine.busy = false;
     w.machine.throws = true;
     expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'admit-failed' });

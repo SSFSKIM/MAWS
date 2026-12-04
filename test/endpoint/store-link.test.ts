@@ -4,13 +4,15 @@
 // `store` gets no `store-ready` and no request under `/machine/store/`; one that does gets `store-ready`, and still no
 // request until a `store-ask` names the link. An endpoint given no kind says in its `hello` what it said before the
 // store, and neither frame nor call is made, a `store-ask` sent to it among them.
-import { generateSigningKey, keyId, NO_CERTIFICATES, RL1_PROTOCOL, STORE_PATHS, type SignedOrgState } from 'org-protocol';
+import { generateSigningKey, keyId, NO_CERTIFICATES, RL1_PROTOCOL, signPress, STORE_PATHS, type PressFate, type SignedOrgState } from 'org-protocol';
+import { MACHINE_ORG_STATE_PATH } from 'desk-hub/protocol';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEndpoint, type Endpoint } from '../../src/endpoint';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { FakeHub, until } from './fake-hub';
+import { StoreHub } from './store-hub';
 import { fakeServices } from './fake-services';
 import { genesis, iso, memberId, newDevice, successor } from './org-fixtures';
 import { TestKind } from './store-kind';
@@ -25,7 +27,7 @@ afterEach(async () => {
 });
 
 /** An endpoint enrolled with the stand-in hub, listed in its org's state; `kind`: the store's one kind, or none. */
-async function world(options: { store: boolean; welcome: string[] }) {
+async function world(options: { store: boolean; welcome: string[]; fetch?: typeof fetch }) {
   const owner = memberId();
   const device = await newDevice('a1');
   const recovery = await generateSigningKey();
@@ -51,12 +53,12 @@ async function world(options: { store: boolean; welcome: string[] }) {
   await new EndpointOrg(state, { log: () => {} }).adopt(chain, []);
   const kind = new TestKind(join(scratch(closers as Array<() => void>), 'kind'));
   kind.write('t1', { title: 'Review the change', state: 'open', revision: 1 });
-  const endpoint: Endpoint = createEndpoint({ env: {}, sleep: (ms) => sleep(Math.min(ms, 50)), ...(options.store ? { store: { kinds: [kind], timing: FAST } } : {}) });
+  const endpoint: Endpoint = createEndpoint({ env: {}, sleep: (ms) => sleep(Math.min(ms, 50)), ...(options.fetch === undefined ? {} : { fetch: options.fetch }), ...(options.store ? { store: { kinds: [kind], timing: FAST } } : {}) });
   await endpoint.start(services);
   closers.push(() => endpoint.stop());
   await until(() => endpoint.links.hub.connected, 'the RL1 welcome');
   const storeCalls = () => hub.requests.filter((r) => r.url.startsWith(STORE));
-  return { hub, endpoint, kind, ref, storeCalls };
+  return { hub, endpoint, kind, ref, storeCalls, owner, device, chain };
 }
 
 describe('the hosted store on the hub link', () => {
@@ -101,5 +103,49 @@ describe('the hosted store on the hub link', () => {
     await sleep(300);
     expect(hub.frames('store-ready')).toEqual([]);
     expect(storeCalls()).toEqual([]);
+  });
+});
+
+// The review of M3: one press through a started endpoint, so the press check's context it builds (its org, its policy,
+// its authorizer's ranks, the engine's link) and its read of the org's state (`#syncAfter`, `caughtUp`) are the ones
+// judged. The endpoint's HTTP goes through its `fetch` option: the store's calls to the hub's double, the org's state to
+// a stand-in that serves a view that stops short and then the whole of it. The socket is the stand-in hub's.
+describe('a press through a started endpoint', () => {
+  it('holds a press back while the org read stops short, and applies it once the read catches up', async () => {
+    let whole = false;
+    let served: SignedOrgState[] = [];
+    let orgReads = 0;
+    const orgState = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      // every other call goes on to the stand-in hub, as it would without the option
+      if (url.pathname !== MACHINE_ORG_STATE_PATH) return fetch(input, init);
+      orgReads += 1;
+      // short: an empty view, which no sync can call caught up; whole: the head the machine holds, nothing after it
+      if (!whole) return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+      const since = Number(url.searchParams.get('since') ?? 0);
+      const view = { head: served.at(-1), transitions: [], certificates: NO_CERTIFICATES, chain: served.filter((s) => s.state.version > since), more: false };
+      return new Response(JSON.stringify(view), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const store = new StoreHub({ fallback: orgState });
+    const { hub, kind, ref, owner, device, chain } = await world({ store: true, welcome: ['audience', 'store'], fetch: store.fetch });
+    served = chain;
+    await until(() => hub.frames('store-ready').length === 1, 'store-ready');
+    const key = 'press-key-endpoint';
+    const press = await signPress(
+      { v: 1, key, org: ORG, machine: ref, member: owner, device: 'a1', kind: kind.name, record: 't1', bound: null, lines: [{ key: 'line-key-endpoint', act: 'done', revision: 1 }], bytes: [], signed: new Date().toISOString() },
+      device.channel,
+    );
+    store.connect();
+    store.record({ press, recorded: new Date().toISOString() });
+    const fate = (): PressFate | undefined => store.fates().find((f) => f.key === key);
+    hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
+    const reads = orgReads;
+    await until(() => orgReads >= reads + 3, 'the org’s state read again while it stops short');
+    expect(store.calls('presses')).toEqual([]);
+    expect(fate()).toEqual({ key, state: 'waiting' });
+    whole = true;
+    await until(() => fate()?.state === 'answered', 'the press answered');
+    expect(fate()).toMatchObject({ receipt: { verdict: 'applied', revision: 2 } });
+    expect(kind.count('door')).toBe(1);
   });
 });
