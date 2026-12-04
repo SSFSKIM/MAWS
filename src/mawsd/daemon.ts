@@ -124,7 +124,7 @@ import { endableClientRef, type ClientRef, type Reader } from '@shared/ipc/clien
 import { ipcError } from '@shared/ipc/errors';
 import { HostCommandError } from '@shared/host/runtime';
 import type { HostResponse } from '@shared/ipc/host-protocol';
-import { INTEREST_SHOWN_MINOR, MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host'; // perf-under-load M12: INTEREST_SHOWN_MINOR
+import { commands as hostCommands, INTEREST_SHOWN_MINOR, MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host'; // perf-under-load M12: INTEREST_SHOWN_MINOR, the interest's schema
 import type { DaemonHost, DaemonStatus } from '@shared/ipc/schema/daemon';
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import { WIRE_MINOR } from '@shared/ipc/wire';
@@ -889,9 +889,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const input = (request.input ?? {}) as Record<string, unknown>;
     switch (request.name) {
       case 'host.interest': {
-        const ids = (value: unknown): value is AppSessionId[] => Array.isArray(value) && value.every((id) => typeof id === 'string');
-        if (!ids(input.sessions) || (input.shown !== undefined && !ids(input.shown))) return null; // the host refuses it as it is
-        setInterest('app', input.sessions, input.shown as AppSessionId[] | undefined); // perf-under-load M12
+        // perf-under-load M12 (its review): checked against the command's own schema and refused here when it fails. Not
+        // forwarded as it came: an older engine host would read its `sessions` alone and replace the union, dropping the
+        // readers' holds. The last accepted report stands.
+        const parsed = hostCommands['host.interest'].input.safeParse(request.input);
+        if (!parsed.success) return Promise.resolve({ t: 'res', id: request.id, ok: false, error: ipcError('invalid_input', 'host.interest: malformed input', parsed.error.issues) });
+        setInterest('app', parsed.data.sessions as AppSessionId[], parsed.data.shown as AppSessionId[] | undefined);
         return sendInterest();
       }
       case 'host.stopAll':

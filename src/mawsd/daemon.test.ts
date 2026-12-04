@@ -540,6 +540,27 @@ describe('the interceptions', () => {
     expect(daemon.hosts.peer('engine-host')).toBeNull();
   });
 
+  // M12's review: a report whose `shown` is malformed is answered as bad input by mawsd itself. It is not forwarded as
+  // it came (an older engine host would read its `sessions` alone and replace the union, dropping the readers' holds),
+  // and the last accepted report stands.
+  it('host.interest: a malformed shown is refused by mawsd, never forwarded, and the last report stands', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a'], shown: ['a'] });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a'], shown: ['a'] }), 3_000, 'the welcome’s send');
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'z'], shown: ['a', 'z'] }));
+    const sent = engine.named('host.interest').length;
+    for (const shown of [[1], 'a', [null]]) {
+      expect(await app.request('host.interest', { sessions: ['b'], shown })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    }
+    expect(await app.request('host.interest', { sessions: 'b' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(engine.named('host.interest')).toHaveLength(sent); // nothing went upstream
+    daemon.services.interest.report('viewer-1', ['y' as AppSessionId]); // the app's last accepted report still stands
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'y'], shown: ['a', 'y'] }));
+  });
+
   it('host.interest: an engine host of an earlier minor is sent the set alone', async () => {
     scene.engineSpawn = { minor: INTEREST_SHOWN_MINOR - 1 };
     const daemon = await scene.start();
