@@ -17,8 +17,13 @@ import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../../ipc/client';
 import { pathTarget } from '../../ipc/machine';
+import { sameValue } from '../../stores/same';
 
 export type GitWatch = { status: GitStatus; error: null } | { status: null; error: string };
+
+const CHECKED_AT: ReadonlySet<string> = new Set(['checkedAt']);
+// M19: the same answer as held (a status's read time aside, which nothing draws): a watch taken again on return draws nothing
+const sameAnswer = (a: GitWatch, b: GitWatch) => a.error === b.error && (a.status === null || b.status === null ? a.status === b.status : sameValue(a.status, b.status, CHECKED_AT));
 
 export function useGitWatch(appSessionId: AppSessionId, directory: string | null, client: MawsBridge = ipc): GitWatch | null {
   const machine = machineOf(appSessionId);
@@ -34,14 +39,15 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
       if (live && repoRoot !== null && from.machine === machine && e.repoRoot === repoRoot) setWatch({ machine, directory, answer: { status: e.status, error: null } });
     });
     const key = `${machine}\n${appSessionId}\n${directory}`;
+    const answered = (answer: GitWatch) => setWatch((held) => (held !== null && held.machine === machine && held.directory === directory && sameAnswer(held.answer, answer) ? held : { machine, directory, answer }));
     const landed = client.invoke('git.watch', { directory, shown }, pathTarget(machine, appSessionId)).then((result) => {
       if (!live) return;
       if (!result.ok) {
-        setWatch({ machine, directory, answer: { status: null, error: result.error.message } });
+        answered({ status: null, error: result.error.message });
         return;
       }
       repoRoot = result.value.repoRoot;
-      setWatch({ machine, directory, answer: { status: result.value, error: null } });
+      answered({ status: result.value, error: null });
     });
     latest.current = { key, landed };
     return () => {

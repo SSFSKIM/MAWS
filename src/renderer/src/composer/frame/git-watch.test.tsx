@@ -67,3 +67,30 @@ it('watches as listed under a hidden host, and when it becomes shown gives back 
   await act(async () => fake.reply('git.watch', status('/repo')));
   expect(fake.invoked('git.unwatch')).toEqual([{ directory: '/repo', shown: false }]);
 });
+
+// perf-under-load M19, the render budget's return: a watch taken again on return that answers what is held (its read time
+// aside) keeps the answer, so the composer draws nothing for it; a refusal answered again keeps it too
+it('keeps its answer when the watch taken again on return answers the same status or the same refusal', async () => {
+  const fake = fakeClient({ 'git.unwatch': () => undefined });
+  let shown = true;
+  const wrapper = ({ children }: { children: ReactNode }) => <ShownProvider shown={shown}>{children}</ShownProvider>;
+  const { result, rerender } = renderHook(() => useGitWatch(APP, '/repo', fake.client), { wrapper });
+  await act(async () => fake.reply('git.watch', status('/repo')));
+  const held = result.current;
+  for (const next of [false, true]) {
+    shown = next;
+    rerender();
+    await act(async () => fake.reply('git.watch', { ...status('/repo'), checkedAt: `2026-10-02T00:00:0${next ? 2 : 1}.000Z` }));
+    expect(result.current).toBe(held);
+  }
+
+  const refused = fakeClient({ 'git.unwatch': () => undefined });
+  shown = true;
+  const again = renderHook(() => useGitWatch(APP, '/tmp', refused.client), { wrapper });
+  await act(async () => refused.fail('git.watch', 'not a git repository'));
+  const refusal = again.result.current;
+  shown = false;
+  again.rerender();
+  await act(async () => refused.fail('git.watch', 'not a git repository'));
+  expect(again.result.current).toBe(refusal);
+});
