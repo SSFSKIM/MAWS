@@ -347,3 +347,19 @@ describe('a session ends', () => {
     expect(feed.texts).toEqual([]);
   });
 });
+
+// Last in the file: it starts the hub again, which drops every connection.
+describe('a site taken away', () => {
+  it('ends the sessions made on it at their next request, a deploy that gives the site back included', async () => {
+    const member = await StoreMember.join(org, 'moved@example.com');
+    await member.signIn();
+    expect(await member.browserFetch('/api/store/session')).toMatchObject({ status: 200, body: { member: member.id } });
+    await hub.restart({ store: { sites: ['elsewhere.test'] } });
+    try {
+      expect(await member.browserFetch('/api/store/session')).toMatchObject({ status: 401, body: { error: 'no-session', detail: 'ended' } });
+    } finally {
+      await hub.restart({ store: { sites: [SITE] } });
+    }
+    expect(await member.browserFetch('/api/store/session')).toMatchObject({ status: 401, body: { error: 'no-session', detail: 'ended' } });
+  });
+});

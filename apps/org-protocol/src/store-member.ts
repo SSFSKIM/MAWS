@@ -3,10 +3,13 @@
 // answers them. Every shape has a guard held to its exact keys, as the store's other modules' are.
 //
 // A page reconciles against the index, by digest: for each kind, the records it may read as `{ id, digest }`, or for a
-// kind kept by streams each readable stream with the numbers it shows (`from`, `to`, `count`, and `streamDigest` of
-// exactly those). It fetches what it lacks and drops what the index no longer names; a feed frame only says when to
-// read again. A press is in the index as a summary, and its fate is read by its key.
+// kind kept by streams each readable stream with the numbers it shows (`from`, `to`, `count`) and `shownStreamDigest`
+// of exactly the records shown, their numbers with their record digests (the hub takes a replacement at a number it
+// holds, which changes no number). It fetches what it lacks and drops what the index no longer names; a feed frame only
+// says when to read again. A press is in the index as a summary, and its fate is read by its key.
+import { canonicalize } from './canonical.ts';
 import { isIsoMillis, isMachineName, isMachineRef } from './names.ts';
+import { sha256Hex } from './sha256.ts';
 import { isBase64urlOf } from './base64url.ts';
 import { isStoreBody, isStoreEnvelope, isStoreId, isStoreKey, isStoreKind, isStoreName, recordDigest, STORE_RECORDS_MAX, type StoreBody, type StoreEnvelope } from './store.ts';
 import { isPressFate, PRESS_REFUSALS, type PressFate, type PressRefusal } from './store-answer.ts';
@@ -14,9 +17,18 @@ import { isPress, PRESS_STATES, type Press, type PressState } from './store-pres
 import { exactly, isHex64, isListOf, isStoreCount, isStoreText, type Hex64 } from './store-shape.ts';
 
 export type StoreMachines = { v: 1; machines: Array<{ ref: string; name: string; store: boolean }> };
-/** `digest` is `streamDigest` of the numbers shown; `session` is the stream's when its records are a session's; `mark`
- * is how far the member has read it. */
+/** `digest` is `shownStreamDigest` of the records shown; `session` is the stream's when its records are a session's;
+ * `mark` is how far the member has read it. */
 export type StoreIndexStream = { project: string; writer: string; session: string | null; from: number; to: number; count: number; digest: Hex64; mark: number | null };
+/**
+ * The digest of the records a member is shown of one stream: SHA-256, hexadecimal, of the canonical list of their
+ * `[seq, record digest]` pairs in rising `seq`. The index's `StoreIndexStream.digest`; a page computes it from the
+ * `StoreRead.digest` of each record it holds of the stream. The machine's list keeps H0's `streamDigest`, of the numbers
+ * alone.
+ */
+export function shownStreamDigest(shown: ReadonlyArray<{ seq: number; digest: Hex64 }>): Hex64 {
+  return sha256Hex(canonicalize([...shown].sort((a, b) => a.seq - b.seq).map((r) => [r.seq, r.digest])));
+}
 type IndexKind = { kind: string; listed: string; status: { on: boolean; readOnly: boolean; set: number | null }; private: number };
 export type StoreIndexKind = (IndexKind & { form: 'whole'; records: Array<{ id: string; digest: Hex64 }> }) | (IndexKind & { form: 'streams'; streams: StoreIndexStream[] });
 export type StorePressView = { fate: PressFate; kind: string; record: string | null; recorded: string };

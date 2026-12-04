@@ -1,7 +1,8 @@
 // Z4, what a member reads (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, Interfaces): each shape the
 // member's routes carry, held to its exact keys and refusing a value out of rule, and the paths the routes are at.
 import { describe, expect, it } from 'vitest';
-import { STORE_RECORDS_MAX } from '../src/store.ts';
+import { recordDigest, STORE_RECORDS_MAX } from '../src/store.ts';
+import { streamDigest } from '../src/store-sync.ts';
 import {
   isStoreFeedFrame,
   isStoreIndex,
@@ -20,6 +21,7 @@ import {
   isStoreRecordsRead,
   isStoreRecordsReadAnswer,
   isStoreStreamRead,
+  shownStreamDigest,
   STORE_MEMBER_PATHS,
   STORE_MEMBER_REFUSALS,
   STORE_PUSH_KINDS_MAX,
@@ -102,6 +104,20 @@ describe('the member’s shapes', () => {
 
   it('answer every refusal under its status', () => {
     expect(STORE_MEMBER_REFUSALS).toMatchObject({ 'no-session': 401, 'foreign-site': 403, 'not-found': 404, 'key-used': 409, range: 416, 'press-refused': 422 });
+  });
+});
+
+describe('a stream’s digest in the index', () => {
+  it('is the SHA-256 of the [seq, record digest] pairs in rising order, which a record replaced at its number changes', () => {
+    const a = 'a'.repeat(64);
+    const b = 'b'.repeat(64);
+    // Computed outside the package: SHA-256 of `[[30,"b…b"],[41,"a…a"]]`.
+    expect(shownStreamDigest([{ seq: 41, digest: a }, { seq: 30, digest: b }])).toBe('0399a8b69eb40805f2c84c91ca89159633d4c33c348e393ce74693908b0dca5f');
+    expect(shownStreamDigest([{ seq: 30, digest: b }, { seq: 41, digest: 'c'.repeat(64) }])).toBe('b0b541d5d0be9f63193d1d1fda96d7ca52a735670264da78fac0d5d47064704c');
+    expect(shownStreamDigest([{ seq: 30, digest: b }, { seq: 41, digest: a }])).not.toBe(streamDigest([30, 41]));
+    // The fixture's index gives its one record's.
+    const message = F.streamRead.records[0];
+    expect(stream.digest).toBe(shownStreamDigest([{ seq: message.envelope.stream!.seq, digest: recordDigest(message.envelope, message.body) }]));
   });
 });
 

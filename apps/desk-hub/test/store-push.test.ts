@@ -3,12 +3,13 @@
 // subscriptions of the members who may read it, nothing a first sync brings up is announced, a notice is never pushed
 // twice (a resend, a new link, a restart, an eviction, a call that failed), and the older road is quiet exactly where
 // the store speaks. Pushes are read as the user agent decrypts them.
-import { isStorePush } from 'org-protocol';
+import { generateSigningKey, isStorePush } from 'org-protocol';
+import { SoftwareAuthenticator } from 'org-protocol/test-support';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { listing } from '../fake-machine/org';
 import { SILENCE_MS } from '../src/objects/store-times';
 import { ORG, startLocalHub, type LocalHub } from './support/local';
-import { revokedDevice } from './support/org';
+import { endorsed, revokedDevice } from './support/org';
 import { decrypt, userAgent, type UserAgent } from './support/push';
 import { TestOrg } from './support/rl1';
 import { ON, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
@@ -391,5 +392,28 @@ describe('a device', () => {
       s.revoked.push(...revoked);
     });
     expect(await pushesOf(() => m.sync('task', [task('k', 'notice-k-0001'), task('l', 'notice-l-0001')]), 1)).toEqual([noticeTo(otherStore, m, 'task', 'l', 'notice-l-0001')]);
+  });
+});
+
+describe('a passkey', () => {
+  it('replaced on its device stops the store subscription a session made under it registered, which a sign-out keeps', async () => {
+    const member = await StoreMember.join(org, 'rekeyed@example.com');
+    await member.signIn();
+    const ua = await agent('rekeyed-store');
+    await storeSubscribe(member, ua, ['task']);
+    expect(await member.browserFetch('/api/store/session', { method: 'DELETE' })).toMatchObject({ status: 200, body: { v: 1 } });
+    const m = await machine({ owners: [org.admin, member.id] });
+    await m.sync('task', []);
+    expect((await pushesOf(() => m.sync('task', [task('r', 'notice-r-0001')]), 1)).map((p) => p.to)).toContain(ua.endpoint);
+    // The device keeps its id and its channel keys; only its passkey is another.
+    const passkey = new SoftwareAuthenticator(await generateSigningKey(), Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url'), SITE, 'none');
+    const device = await endorsed(ORG, member.id, { ...member.browser, device: { ...member.browser.device, passkey: passkey.passkey } }, member.mac);
+    await org.accept((s) => {
+      const devices = s.members.find((x) => x.id === member.id)!.devices;
+      devices.splice(devices.findIndex((d) => d.id === device.device.id), 1, device.device);
+    });
+    expect((await pushesOf(() => m.sync('task', [task('r', 'notice-r-0001'), task('s', 'notice-s-0001')]), 0)).map((p) => p.to)).not.toContain(ua.endpoint);
+    const listed = (await (await hub.fetchAs(member.email, '/api/push/subscriptions')).json()) as { subscriptions: Array<{ endpoint: string }> };
+    expect(listed.subscriptions.map((x) => x.endpoint)).not.toContain(ua.endpoint);
   });
 });

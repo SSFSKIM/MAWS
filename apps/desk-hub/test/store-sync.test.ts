@@ -2,6 +2,7 @@
 // acceptance 1 and 2): a list, its records and their files go up, and a record is shown only once it is whole; the
 // fences of H0's transcripts hold against the hub, with the link its relay gave; and what the guards and the bucket
 // refuse leaves nothing behind. What a Store holds and shows is read through its seam until a member's routes exist.
+import { whoseDigest } from 'org-protocol';
 import { STORE_FIXTURES, STORE_TRANSCRIPTS, type StoreTranscript } from 'org-protocol/vectors';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ORG, startLocalHub, type LocalHub } from './support/local';
@@ -110,6 +111,21 @@ describe('up, whole or not at all', () => {
     expect(now.records.map((r) => [r.state, r.digest])).toEqual([['shown', digestOf(after)]]);
     // The first file is named by nothing now: it is kept a day from this moment.
     expect(now.files.find((f) => f.sha256 === sha(first))).toMatchObject({ state: 'held', unnamed: expect.any(Number) });
+  });
+
+  it('never shows a record arriving under a list that named it with another whose, though its digest is the same', async () => {
+    const m = await machine();
+    const file = bytesOf(15, 128);
+    const record = wholeRecord('task', 't-whose', { title: 'whose' }, { bytes: [fileOf(file)] });
+    const list = m.list('task', [record]);
+    expect((await m.sendList(list)).status).toBe(200);
+    expect((await m.sendRecords(list, [record])).body.records).toMatchObject([{ taken: true, lacks: [sha(file)] }]);
+    // The next list names the record under the same digest and another whose, before its file is sent.
+    const theirs = whoseDigest({ of: 'session', session: 's-whose', project: null, owners: [org.admin] });
+    const relisted = m.list('task', [record]);
+    expect((await m.sendList({ ...relisted, entries: [{ ...entryOf(record), whose: theirs }] })).status).toBe(200);
+    expect(await m.put(file)).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
+    expect(await recordsOf(m)).toEqual([]);
   });
 
   it('makes whole only a record that gives its file the size its bytes have, before the upload and after', async () => {

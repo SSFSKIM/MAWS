@@ -4,14 +4,14 @@
 // reads its records and no task; a file is served only through a record that names it, with the headers that keep a
 // browser from running it; a press is answered to the member who pressed it alone; and a member who loses ownership is
 // sent nothing from the next request.
-import { generateSigningKey, keyId, STORE_CALL_MAX_BYTES, STORE_PATHS, storeBytesPath, streamDigest, type StoreRecord } from 'org-protocol';
+import { generateSigningKey, keyId, recordDigest, shownStreamDigest, STORE_CALL_MAX_BYTES, STORE_PATHS, storeBytesPath, storePressPath, type StoreRecord } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SILENCE_MS } from '../src/objects/store-times';
 import { ORG, startLocalHub, type LocalHub } from './support/local';
 import { BUCKET_FAULT_HEADER } from './support/send-fault';
 import { TestOrg } from './support/rl1';
 import { ON, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
-import { Feed, SITE, StoreMember, type Way } from './support/store-member';
+import { Feed, SITE, StoreMember, type Answered, type Way } from './support/store-member';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const HOUR_MS = 3_600_000;
@@ -409,8 +409,65 @@ describe('a stream and its mark', () => {
     expect((await mark(10)).body).toEqual({ v: 1, seq: 40 });
     expect((await owner.browserFetch(marks, { method: 'PUT', body: { v: 1, kind: 'message', project: 'p-2', writer: 'mini/s-2', seq: 41 } })).body).toEqual({ v: 1, seq: 41 });
     const index = (await owner.appFetch(`${base(m)}/index`)).body;
-    expect(index.kinds[0].streams).toEqual([{ project: 'p-2', writer: 'mini/s-2', session: 's-2', from: 1, to: 70, count: 70, digest: streamDigest(Array.from({ length: 70 }, (_, i) => i + 1)), mark: 41 }]);
+    const digest = shownStreamDigest(records.map((r) => ({ seq: r.envelope.stream!.seq, digest: recordDigest(r.envelope, r.body) })));
+    expect(index.kinds[0].streams).toEqual([{ project: 'p-2', writer: 'mini/s-2', session: 's-2', from: 1, to: 70, count: 70, digest, mark: 41 }]);
     expect(await mark(0)).toMatchObject({ status: 400, body: { error: 'bad-shape' } });
+  });
+
+  it('gives a stream’s digest of the records shown, which a record replaced at its number changes once the replacement is whole', async () => {
+    const m = await machine();
+    const project = 'p-replaced';
+    const writer = 'mini/s-r';
+    const at = (seq: number, body: Record<string, unknown>, more = {}) => streamRecord('message', project, writer, seq, body, more);
+    await m.sync('message', [at(1, { n: 1 }), at(2, { n: 2 })], new Map(), { form: 'streams' });
+    const indexed = async () => (await owner.appFetch(`${base(m)}/index`)).body.kinds[0].streams[0] as { count: number; digest: string };
+    /** The digest a page computes from the records it reads. */
+    const readDigest = async () => {
+      const read = await owner.appFetch(`${base(m)}/stream?kind=message&project=${project}&writer=${encodeURIComponent(writer)}&after=0`);
+      return shownStreamDigest((read.body.records as Array<{ envelope: { stream: { seq: number } }; digest: string }>).map((r) => ({ seq: r.envelope.stream.seq, digest: r.digest })));
+    };
+    const before = await indexed();
+    expect(before.digest).toBe(await readDigest());
+    const file = bytesOf(30, 64);
+    const replaced = at(2, { n: 2, again: true }, { bytes: [pngOf(file)] });
+    const list = m.list('message', [at(1, { n: 1 }), replaced], { form: 'streams' });
+    expect((await m.sendList(list)).status).toBe(200);
+    expect((await m.sendRecords(list, [replaced])).body.records).toMatchObject([{ taken: true, lacks: [sha(file)] }]);
+    // Shown as it was until the replacement is whole.
+    expect(await indexed()).toEqual(before);
+    expect((await m.put(file)).status).toBe(200);
+    const after = await indexed();
+    expect(after.count).toBe(before.count);
+    expect(after.digest).not.toBe(before.digest);
+    expect(after.digest).toBe(await readDigest());
+  });
+});
+
+describe('a member’s answers', () => {
+  it('are each kept by no cache, a refusal’s and the Worker’s own guard’s included', async () => {
+    const m = await machine();
+    await m.sync('message', [streamRecord('message', 'p-cache', 'mini/s-c', 1, { n: 1 })], new Map(), { form: 'streams' });
+    const answers: Array<[string, Answered]> = [
+      ['index', await owner.appFetch(`${base(m)}/index`)],
+      ['records', await owner.browserFetch(`${base(m)}/records`, { method: 'POST', body: { v: 1, kind: 'task', ids: ['t-none'] } })],
+      ['stream', await owner.appFetch(`${base(m)}/stream?kind=message&project=p-cache&writer=mini%2Fs-c&after=0`)],
+      ['a press’s fate', await owner.browserFetch(storePressPath(m.ref, crypto.randomUUID()))],
+      ['the session', await owner.browserFetch('/api/store/session')],
+      ['the machines', await owner.appFetch('/api/store/machines')],
+      ['no session', await owner.browserFetch(`${base(m)}/index`, { cookie: null })],
+      ['a foreign site', await owner.browserFetch(`${base(m)}/index`, { headers: { 'Sec-Fetch-Site': 'cross-site' } })],
+    ];
+    expect(answers.map(([what, a]) => [what, a.status])).toEqual([
+      ['index', 200],
+      ['records', 200],
+      ['stream', 200],
+      ['a press’s fate', 404],
+      ['the session', 200],
+      ['the machines', 200],
+      ['no session', 401],
+      ['a foreign site', 403],
+    ]);
+    for (const [what, answered] of answers) expect(answered.headers.get('cache-control'), what).toBe('private, no-store');
   });
 });
 

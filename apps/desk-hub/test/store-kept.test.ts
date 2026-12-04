@@ -3,9 +3,13 @@
 // store's clock with no machine connected and before any alarm has run; a machine silent thirty days loses its copy; a
 // machine that left the org is refused at once and purged a day later; and the store deletes on time with its switch
 // off. The three orders the bucket is written and emptied in are each held open through a seam.
-import { generateSigningKey, keyId } from 'org-protocol';
+import { generateSigningKey, keyId, STORE_PATHS } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { credentialHeaders } from '../fake-machine/link';
+import { enrollDelegated, machineFetch, retirement, type DelegationKey } from '../fake-machine/org';
 import { DAY_MS, PURGE_WAIT_MS, SILENCE_MS } from '../src/objects/store-times';
+import { delegationFor } from '../src/protocol/identity';
+import { provisioningKey } from './support/clients';
 import { ADMIN, ORG, startLocalHub, type LocalHub } from './support/local';
 import { TestOrg } from './support/rl1';
 import { entryOf, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
@@ -53,6 +57,19 @@ async function relist(m: StoreMachine): Promise<void> {
     s.machines.push({ name: m.rl1.name, ref: m.ref, pub: key.pub, owners: [org.admin] });
   });
 }
+
+let delegations = 0;
+/** A provisioning key the head re-issues as a delegation, for machines certified under it (no `machines` entry). */
+async function delegated(): Promise<{ id: string; token: string; prefix: string; delegation: DelegationKey }> {
+  const prefix = `sd${++delegations}-`;
+  const key = await provisioningKey(hub, ADMIN, { label: `store ${delegations}`, prefix, max_uses: null, offline_revoke_s: null });
+  const delegation = { id: key.id, key: await generateSigningKey() };
+  await org.accept((s) => s.delegations.push(delegationFor(key.key, delegation.key.pub, 'org')));
+  return { id: key.id, token: key.token, prefix, delegation };
+}
+
+/** A store call to the machine's presses, under `credentials`. */
+const pressesCall = (credentials: Parameters<typeof machineFetch>[1]) => machineFetch(hub.url, credentials, STORE_PATHS.presses, { v: 1, after: null });
 
 /** Runs the purge's passes until the Store holds nothing: a page of the bucket each, then the last look past the wait. */
 async function finishPurge(m: StoreMachine): Promise<void> {
@@ -229,6 +246,54 @@ describe('a machine that goes', () => {
     await finishPurge(m);
     expect(await hub.bucketKeys(prefix(m))).toEqual([]);
     expect(await hub.storeView(m.ref)).toMatchObject({ rows: 0, purging: null });
+  });
+
+  it('is refused a call whose body it was still sending when it left the org', async () => {
+    const m = await machine();
+    const encoder = new TextEncoder();
+    let finish = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode('{"v":1,'));
+        finish = () => {
+          controller.enqueue(encoder.encode('"after":null}'));
+          controller.close();
+        };
+      },
+    });
+    const answer = fetch(`${hub.url}${STORE_PATHS.presses}`, { method: 'POST', headers: { ...credentialHeaders(m.rl1.creds), 'content-type': 'application/json' }, body, duplex: 'half' } as RequestInit);
+    // The Worker holds the call, its body still coming, when the state that drops the machine is accepted.
+    await sleep(500);
+    await remove(m);
+    finish();
+    const response = await answer;
+    expect([response.status, await response.json()]).toMatchObject([409, { error: 'not-listed' }]);
+  });
+
+  it('renamed is served to the name a live certificate binds it by, and to no older enrollment of its old name', async () => {
+    const { token, prefix, delegation } = await delegated();
+    const old = await enrollDelegated(hub.url, token, `${prefix}old`, delegation);
+    expect((await pressesCall(old.credentials)).status).toBe(200);
+    // The old name's certificate retired by the delegation's key, and the ref certified under a new name.
+    expect((await hub.fetchAs(ADMIN, '/api/org/cert-retirements', { body: await retirement(ORG, old.key, delegation) })).status).toBe(201);
+    const renamed = await enrollDelegated(hub.url, token, `${prefix}new`, delegation, { ref: old.ref });
+    expect((await pressesCall(renamed.credentials)).status).toBe(200);
+    const refused = await pressesCall(old.credentials);
+    expect([refused.status, await refused.json()]).toMatchObject([409, { error: 'not-listed' }]);
+  });
+
+  it('known by a certificate alone, has its day counted from its certificate’s end, not from the pass that meets it', async () => {
+    const { id, token, prefix, delegation } = await delegated();
+    const vm = await enrollDelegated(hub.url, token, `${prefix}vm`, delegation);
+    // A member's upload has the Registry's pass judge the machine, though the machine made no store call.
+    expect((await member.upload('app', vm.ref, bytesOf(9, 64))).status).toBe(200);
+    const end = Date.now() + 2_000;
+    await org.accept((s) => void (s.delegations.find((d) => d.id === id)!.expires = new Date(end).toISOString()));
+    expect((await hub.storeOwed()).owed.map((o) => o.ref)).not.toContain(vm.ref);
+    // The certificate runs out by its date, which no event announces; the pass meets it later.
+    await sleep(end - Date.now() + 1_500);
+    await hub.registrySweep();
+    expect((await hub.storeOwed()).owed.find((o) => o.ref === vm.ref)).toEqual({ ref: vm.ref, since: end, due: end + DAY_MS });
   });
 
   it('keeps its copy when it is listed again within the day', async () => {
