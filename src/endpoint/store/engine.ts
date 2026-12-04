@@ -92,7 +92,8 @@ export function answeredIn(state: () => EndpointState | null): StoreEngineDeps['
   };
 }
 
-type Named = { at: 'named'; link: number; sites: readonly string[]; fresh: boolean; enrollment: HubTarget | null; paused: boolean };
+/** `owed`: the reasons of the passes a pause cut off, asked for again when it ends. */
+type Named = { at: 'named'; link: number; sites: readonly string[]; fresh: boolean; enrollment: HubTarget | null; paused: boolean; owed: PassFlags };
 type LinkState = { at: 'off' } | { at: 'ready' } | Named | { at: 'stopped' };
 
 /** The same enrollment as the store's calls see it: its hub, its machine and its credentials (or none on either side). */
@@ -204,15 +205,15 @@ export class StoreEngine {
     }
     if (state.at === 'named' && state.link === frame.link) {
       state.sites = frame.sites;
-      if (frame.lists) this.#each((sync) => sync.request({ forced: true, lists: true }));
+      if (frame.lists) this.#passes({ forced: true, lists: true });
       if (frame.presses && state.fresh) this.#road.request();
       return;
     }
     if (state.at === 'named') this.#end('ready');
     this.#load();
     this.#epoch += 1;
-    this.#state = { at: 'named', link: frame.link, sites: frame.sites, fresh: false, enrollment: this.#deps.enrollment(), paused: false };
-    this.#each((sync) => sync.request({ forced: true, lists: frame.lists }));
+    this.#state = { at: 'named', link: frame.link, sites: frame.sites, fresh: false, enrollment: this.#deps.enrollment(), paused: false, owed: {} };
+    this.#passes({ forced: true, lists: frame.lists });
     this.#readOrg(this.#epoch);
   }
 
@@ -263,21 +264,37 @@ export class StoreEngine {
       return null;
     }
     if (this.#deps.target() === null) {
-      if (!state.paused) this.#deps.log('endpoint: the store\'s link waits: its enrollment is not listed now');
+      if (!state.paused) {
+        this.#deps.log('endpoint: the store\'s link waits: its enrollment is not listed now');
+        // a pass already asked for, forced, may meet the pause before it reads anything: it is owed as one
+        state.owed = { forced: true, lists: state.owed.lists === true };
+      }
       state.paused = true;
       return null;
     }
     if (state.paused) {
       state.paused = false;
       const epoch = this.#epoch;
-      // asked once this look is answered: a pass or a sweep the pause cut off is not re-armed by itself
+      const owed = state.owed;
+      state.owed = {};
+      // asked once this look is answered: a pass or a sweep the pause cut off is not re-armed by itself, and a pass the
+      // hub asked to be forced (`lists`) while it lasted is forced still
       queueMicrotask(() => {
         if (epoch !== this.#epoch || this.#state.at !== 'named') return;
-        this.#each((sync) => sync.request());
+        this.#each((sync) => sync.request(owed));
         if (this.#state.fresh) this.#road.request();
       });
     }
     return state;
+  }
+
+  /** Every kind's pass asked for with `flags`; on a paused link, its reasons are kept to be asked for when it resumes. */
+  #passes(flags: PassFlags): void {
+    const state = this.#state;
+    if (state.at === 'named' && this.#named() === null && this.#state === state && state.paused) {
+      state.owed = { forced: state.owed.forced === true || flags.forced === true, lists: state.owed.lists === true || flags.lists === true };
+    }
+    this.#each((sync) => sync.request(flags));
   }
 
   async stop(): Promise<void> {
