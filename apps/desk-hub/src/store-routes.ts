@@ -157,9 +157,6 @@ async function upload(request: Request, env: Env, store: DurableObjectStub<Store
 // ---- A member's routes (M2) ----------------------------------------------------------------------------------------
 
 type MemberRefusal = keyof typeof STORE_MEMBER_REFUSALS;
-/** Red until the milestone is built. */
-const UNBUILT = true as boolean;
-
 const refuseMember = (error: MemberRefusal, message?: string, extra: Pick<StoreMemberRefused, 'detail'> = {}) =>
   json(STORE_MEMBER_REFUSALS[error], { error, ...(message ? { message } : {}), ...extra } satisfies StoreMemberRefused);
 /** A Registry's answer: its value, or its refusal under its own status. */
@@ -210,7 +207,6 @@ async function memberBody(request: Request): Promise<{ value: unknown; sha256: s
  * caller the Registry answered.
  */
 async function memberRoute(request: Request, url: URL, env: Env, registry: DurableObjectStub<Registry>, identity: AccessIdentity): Promise<Response> {
-  if (UNBUILT) return refuseMember('not-found', 'not built');
   const { pathname } = url;
   const { method } = request;
   const signIn = (pathname === STORE_MEMBER_PATHS.challenge || pathname === STORE_MEMBER_PATHS.session) && method === 'POST';
@@ -344,11 +340,8 @@ async function fileAnswer(request: Request, url: URL, env: Env, store: DurableOb
     'Accept-Ranges': 'bytes',
     'Content-Disposition': INLINE_TYPES.has(type) ? 'inline' : 'attachment',
   });
-  if (!range) {
-    headers.set('Content-Length', String(size));
-    return fileHeaders(new Response(object.body, { status: 200, headers }));
-  }
-  headers.set('Content-Length', String(range.length));
+  // The bucket's body is of a known length, which the answer carries.
+  if (!range) return fileHeaders(new Response(object.body, { status: 200, headers }));
   headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`);
   return fileHeaders(new Response(object.body, { status: 206, headers }));
 }

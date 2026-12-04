@@ -25,9 +25,6 @@ import { SIGNING_DOMAINS, type Device, type OrgState } from './types.ts';
 import type { VerdictCode } from './verdict.ts';
 
 /** The cookie a browser holds its session in: `__Host-` prefixed, so only a secure page of the exact host sets it. */
-/** Red until the milestone is built. */
-const UNBUILT = true as boolean;
-
 export const STORE_SESSION_COOKIE = '__Host-store-session';
 /** The header the MAWS app's proof rides in. */
 export const STORE_REQUEST_HEADER = 'X-Store-Request';
@@ -51,27 +48,22 @@ const METHODS = ['GET', 'POST', 'PUT', 'DELETE'];
 const isRequestPath = (value: unknown): value is string => typeof value === 'string' && value.length <= 2048 && /^\/[\x21-\x7e]*$/.test(value);
 
 export function isStoreChallenge(value: unknown): value is StoreChallenge {
-  if (UNBUILT) return false;
   return exactly(value, ['v', 'challenge', 'expires']) && value.v === 1 && isChallengeValue(value.challenge) && isIsoMillis(value.expires);
 }
 
 export function isStoreSessionClaim(value: unknown): value is StoreSessionClaim {
-  if (UNBUILT) return false;
   return exactly(value, ['v', 'org', 'member', 'challenge', 'origin']) && value.v === 1 && isStoreText(value.org, 512) && isMember(value.member) && isChallengeValue(value.challenge) && isSiteOrigin(value.origin);
 }
 
 export function isStoreSessionCall(value: unknown): value is StoreSessionCall {
-  if (UNBUILT) return false;
   return exactly(value, ['v', 'claim', 'certified', 'sig']) && value.v === 1 && isStoreSessionClaim(value.claim) && isCertifiedKey(value.certified) && isSig(value.sig);
 }
 
 export function isStoreSession(value: unknown): value is StoreSession {
-  if (UNBUILT) return false;
   return exactly(value, ['v', 'member', 'device', 'until']) && value.v === 1 && isMember(value.member) && isStoreText(value.device, 512) && isIsoMillis(value.until);
 }
 
 export function isStoreRequestProof(value: unknown): value is StoreRequestProof {
-  if (UNBUILT) return false;
   return (
     exactly(value, ['v', 'org', 'member', 'device', 'at', 'method', 'path', 'body', 'sig']) &&
     value.v === 1 &&
@@ -102,7 +94,7 @@ export async function signStoreSession(claim: StoreSessionClaim, key: SigningKey
  * admitted, and the request's `Origin` header.
  */
 export async function checkStoreSession(call: unknown, input: { state: OrgState; sites: readonly string[]; now: number }): Promise<{ ok: true; device: Device; until: string } | { ok: false; code: VerdictCode }> {
-  if (UNBUILT || !isStoreSessionCall(call)) return { ok: false, code: 'malformed' };
+  if (!isStoreSessionCall(call)) return { ok: false, code: 'malformed' };
   const { claim, certified, sig } = call;
   const { certificate } = certified;
   if (claim.org !== input.state.org || certificate.org !== claim.org) return { ok: false, code: 'malformed' };
@@ -129,7 +121,7 @@ export async function signStoreRequest(proof: Omit<StoreRequestProof, 'sig'>, ke
  * to be the member Access admitted.
  */
 export async function checkStoreRequest(proof: unknown, input: { state: OrgState; now: number; method: string; path: string; body: Hex64 | null }): Promise<{ ok: true; device: Device } | { ok: false; code: VerdictCode }> {
-  if (UNBUILT || !isStoreRequestProof(proof) || proof.org !== input.state.org) return { ok: false, code: 'malformed' };
+  if (!isStoreRequestProof(proof) || proof.org !== input.state.org) return { ok: false, code: 'malformed' };
   const device = input.state.members.find((m) => m.id === proof.member)?.devices.find((d) => d.id === proof.device);
   if (device === undefined) return { ok: false, code: 'not-listed' };
   if (!Object.hasOwn(PRESS_SIGNERS, device.class) || PRESS_SIGNERS[device.class] !== 'device') return { ok: false, code: 'unknown-signer' };
@@ -148,7 +140,7 @@ export const encodeStoreRequest = (proof: StoreRequestProof): string => base64ur
 export function decodeStoreRequest(header: string): unknown {
   if (header.length > PROOF_HEADER_MAX) return undefined;
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(base64urlDecode(header))) as unknown;
+    return JSON.parse(new TextDecoder().decode(base64urlDecode(header))) as unknown;
   } catch {
     return undefined;
   }
