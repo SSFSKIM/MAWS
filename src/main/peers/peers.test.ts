@@ -261,6 +261,15 @@ describe('the projection', () => {
     expect(read.ok && read.spawned.map((p) => [p.alias, p.state])).toEqual([['k12', 'working'], ['k14', 'idle'], ['k13', 'ended'], ['k11', 'ended']]);
   });
 
+  it('keeps a released row, which reads stopped, among the started as stopped and never under ended', async () => {
+    const s = scene();
+    const kid = (n: number, extra: Partial<SminosRow>) => row({ session: ids(n), alias: `k${n}`, first_joined: `2026-12-04T10:00:0${n - 30}.000Z`, ...by(LEAD), ...extra });
+    s.setLive([row({ session: LEAD, alias: 'lead' }), kid(31, { state: 'stopped', released: true }), kid(32, { state: 'retired' }), kid(33, { state: 'idle' })]);
+    for (const n of [1, 31, 32, 33]) s.addRecord(record(`app-${n}`, ids(n)));
+    const read = await s.list(LOCAL, 'app-1');
+    expect(read.ok && read.spawned.map((p) => [p.alias, p.state, p.released])).toEqual([['k31', 'stopped', true], ['k33', 'idle', false], ['k32', 'ended', false]]);
+  });
+
   it('reads the history only for a local spawner in no live row, and takes only this machine’s rows from it', async () => {
     const s = scene();
     s.setLive([row({ session: LEAD, alias: 'lead' }), row({ session: HELPER, alias: 'helper', ...by(LEAD) })]);
