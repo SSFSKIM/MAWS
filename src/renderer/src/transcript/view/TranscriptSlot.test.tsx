@@ -741,10 +741,12 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
   });
 
   // UX wave U3b (M3; "Routes"): a terminal session on another machine has no MAWS session id there to fork by, so its
-  // answers carry Copy and the time and no Fork, whatever the registered actions hold.
-  it('draws no Fork from here under an answer, though the app registered the act', async () => {
+  // answers carry Copy and the time and no Fork, whatever the registered actions hold; nor an engine status, so its mount
+  // asks no running launch (landing 2, Interfaces §P) and draws no Edit above a compaction.
+  it('draws no Fork from here under an answer, and asks no running launch, though the app registered both', async () => {
     listed();
-    register({ forkFrom: { useUnavailable: () => null, run: vi.fn(async () => {}) } });
+    const useRunningLaunch = vi.fn(() => 'L1');
+    register({ forkFrom: { useUnavailable: () => null, run: vi.fn(async () => {}) }, useRunningLaunch });
     const listeners = new Map<string, (payload: unknown, machine: string) => void>();
     const invoke = vi.fn((name: string) => Promise.resolve(name === 'laneA.watch' ? { ok: true, value: { watch: 'w1' } } : { ok: false, error: { code: 'internal', message: 'unexpected' } }));
     const on = vi.fn((name: string, listener: (payload: unknown, machine: string) => void) => (listeners.set(name, listener), () => {}));
@@ -760,6 +762,7 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
     await settle();
     expect(document.querySelector('[data-kind="assistant_text"] .transcript-answer-actions')?.textContent).toContain('Copy');
     expect(screen.queryByRole('button', { name: 'Fork from here' })).toBeNull();
+    expect(useRunningLaunch).not.toHaveBeenCalled();
   });
 
   // Fix wave 2: an underfilled pane cannot scroll to ask again, so an older page the link could not carry says why at

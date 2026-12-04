@@ -190,17 +190,19 @@ export function askAnsweredHere(state: TranscriptState, askId: string): boolean 
   return owner !== undefined && state.turns.get(owner)?.askSteers?.has(askId) === true;
 }
 
-const isUnread = (row: Row): boolean => row.kind === 'user' && row.unread === true; // UX wave U4a
+// W1: a prompt held back into MAWS's queue (the engine reports it cancelled, and it is not lost: it waits in the queue).
+// UX wave U4a (decision 12): on a mount with a stack (`'stacked'`), a message the stack draws while it is unread. The
+// transcript draws neither (`withQueueTail`), and find counts neither (UX wave U3b, landing 2's panel, sweep#3).
+export function queueOnly(row: Row, withdrawn: ReadonlySet<string>, waiting?: 'stacked'): boolean {
+  if (row.kind !== 'user') return false;
+  const message = row.messageUuid ?? row.beside ?? null; // UX wave U1c: an approval row drawn beside a message goes with it
+  return (message !== null && withdrawn.has(message) && (row.dropped || row.pending !== undefined)) || (waiting === 'stacked' && row.unread === true);
+}
 
-// W1: what the session's transcript shows around its derived rows: no bubble for a prompt held back into MAWS's queue
-// (the engine reports it cancelled, and it is not lost: it waits in the queue), and the held messages at the tail.
-// UX wave U4a (decision 12): a mount with a stack (`'stacked'`) draws a message there while it is unread, so no row
-// marked unread either.
+// W1: what the session's transcript shows around its derived rows: none that is the queue's (`queueOnly`), and the held
+// messages at the tail.
 export function withQueueTail(rows: Row[], withdrawn: ReadonlySet<string>, tail: readonly Row[], waiting?: 'stacked'): Row[] {
-  // UX wave U1c: an approval row drawn beside a message goes with it (`beside`)
-  const ofMessage = (row: RowOf<'user'>) => row.messageUuid ?? row.beside ?? null;
-  const kept = withdrawn.size === 0 ? rows : rows.filter((row) => !(row.kind === 'user' && ofMessage(row) !== null && withdrawn.has(ofMessage(row)!) && (row.dropped || row.pending !== undefined)));
-  const read = waiting === 'stacked' && kept.some(isUnread) ? kept.filter((row) => !isUnread(row)) : kept;
+  const read = rows.some((row) => queueOnly(row, withdrawn, waiting)) ? rows.filter((row) => !queueOnly(row, withdrawn, waiting)) : rows;
   const composed = tail.length === 0 ? read : [...read, ...tail];
   // board ticket 789: the running turn's line is the last row, below a prompt waiting for the engine and the messages
   // held for the next turn; it is the last line of the list read from its end

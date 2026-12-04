@@ -9,6 +9,7 @@ import { useMemo, type ComponentProps, type ComponentType } from 'react';
 import { Streamdown, type ExtraProps } from 'streamdown';
 import type { Root } from 'hast';
 import type { Plugin } from 'unified';
+import { useTranscriptContext } from '../context';
 import { MermaidFence } from './MermaidFence';
 import { STREAMDOWN_OPTIONS } from './options';
 import { code, math } from './plugins';
@@ -17,7 +18,11 @@ import { holdBackTable } from './streaming';
 
 // Every `mermaid` fence renders through MermaidFence: code until the mermaid module has loaded and its fence has
 // closed, and the first closed fence loads the module.
-const PLUGINS = { code, math, renderers: [{ language: 'mermaid', component: MermaidFence }] };
+const RENDERERS = [{ language: 'mermaid', component: MermaidFence }];
+const PLUGINS = { code, math, renderers: RENDERERS };
+// Find's off-screen drawing (the context's `offscreen`) has no highlighter: Streamdown then draws each block's plain
+// lines, as it does before highlighting arrives, with the same text
+const OFFSCREEN_PLUGINS = { math, renderers: RENDERERS };
 
 export interface MarkdownProps {
   markdown: string;
@@ -35,8 +40,9 @@ const wholeDocument = (text: string) => [text];
 const STATIC_REMARK = [remarkParseCache, ...STREAMDOWN_OPTIONS.remarkPlugins];
 
 export function Markdown({ markdown: text, live, decorate, link, cache = false }: MarkdownProps) {
+  const { offscreen } = useTranscriptContext();
   const markdown = useMemo(() => (live ? holdBackTable(text) : text), [text, live]);
-  const kept = cache && !live;
+  const kept = cache && !live && !offscreen; // find's off-screen drawing keeps the words it reads itself: it leaves the shared cache alone
   const remarkPlugins = useMemo(() => {
     const base = kept ? STATIC_REMARK : STREAMDOWN_OPTIONS.remarkPlugins;
     return decorate ? [decorate.source, ...base] : base;
@@ -54,7 +60,7 @@ export function Markdown({ markdown: text, live, decorate, link, cache = false }
       isAnimating={live}
       caret={live ? 'block' : undefined}
       parseIncompleteMarkdown={live}
-      plugins={PLUGINS}
+      plugins={offscreen ? OFFSCREEN_PLUGINS : PLUGINS}
       dir="auto"
       className={live ? 'transcript-prose transcript-prose-live' : 'transcript-prose'}
     >

@@ -15,7 +15,13 @@ import { expectDrawnWhole, expectDrawnWholeAtBothWidths } from './support/editor
 import { clickRevealed } from './support/hover';
 import { REPO_ROOT, test } from './support/launch';
 import { MEASURED_WAIT_MS } from './support/latency';
-import { hideSurface, openSurface } from './support/shell';
+import { hideSurface, mainTabById, openSettings, openSurface, settingsDialog, surface } from './support/shell';
+import { addressed } from './support/address'; // UX wave U3b, landing 2 (M7's spike)
+import { addressOf } from './support/browser-scene'; // UX wave U3b, landing 2 (M7's spike)
+import { startBrowserServer } from './support/browser-server'; // UX wave U3b, landing 2 (M7's spike)
+import { activeElementOf, expectNoSessionBar, findBar, findField, focusWindowPage, listOffset, pickTranscriptRow, pressTranscriptKey, tintsSeen, watchTints, type TranscriptKey } from './support/find'; // UX wave U3b, landing 2 (M11)
+import { FIND_SESSION_TURNS, NEEDLE, withFindSession, type FindSession } from './support/find-session'; // UX wave U3b, landing 2 (M11)
+import { sidebarRow } from './support/sidebar'; // UX wave U3b, landing 2 (M11)
 
 const APP = 'src/app.ts';
 const MERGE = 'conflicts/merge.ts';
@@ -617,3 +623,321 @@ async function exitWithin(exited: Promise<void>, ms: number, lines: () => string
     clearTimeout(timer);
   }
 }
+
+// UX wave U3b, landing 2 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, M7 and M11; decision
+// 22; Probes, 1; Proof, 7 and 12). Not a check: a hold for a person pressing the real transcript keys, which only real
+// presses can make (a scene's keys never reach the macOS menu, `e2e/support/menu.ts`). Skipped unless
+// MAWS_U3B2_KEYS_HOLD=1. It opens, in one foreground window, a long session with its history drawn (M11: the product in
+// index mode over the code scratch, `withFindSession`; the stub mode this hold first ran in answers a session's history
+// with no events, so its pane drew no rows), an editable file beside the chat, the Browser surface on a local page, and a
+// document in a main tab (Settings is ⌘, by hand), and holds the app open until the person quits it, or for
+// MAWS_U3B2_KEYS_HOLD_MS (default 30 minutes). What a key did is seen in the window. A surface that fails to open is
+// reported as `[u3b2-hold] <surface> not set up: …` and the hold goes on with the others.
+const KEYS_HOLD = process.env.MAWS_U3B2_KEYS_HOLD === '1';
+const KEYS_HOLD_MS = Number(process.env.MAWS_U3B2_KEYS_HOLD_MS ?? 30 * 60_000);
+const FOREGROUND = { MAWS_E2E_FOREGROUND: '1' }; // a window a person can see, and one macOS makes key, so main's gate sees its page hold the keyboard
+
+// A product command through the window's bridge, its failure thrown
+const invokeIn = (page: Page, name: string, input: unknown) =>
+  page.evaluate(async ([n, i]) => {
+    const result = await (window as unknown as { maws: { invoke(n: string, i: unknown): Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string } }> } }).maws.invoke(n, i);
+    if (!result.ok) throw new Error(result.error.message);
+    return result.value;
+  }, [name, input] as const);
+
+// A document made through the product's own command, opened from the Library in a main tab, with a line typed in it
+async function openDocument(page: Page, title: string): Promise<Locator> {
+  await expect.poll(async () => ((await invokeIn(page, 'engine.hostState', undefined)) as { state: string }).state, { timeout: 20_000 }).toBe('ready');
+  const { artifact } = (await invokeIn(page, 'artifacts.create', { kind: 'document', title })) as { artifact: { id: string } };
+  await page.locator('[data-region="sidebar"]').getByRole('button', { name: 'Artifacts', exact: true }).click();
+  await page.locator('[data-library]').getByRole('article', { name: title, exact: true }).click({ timeout: 15_000 });
+  const editor = page.locator(`[data-region="main"] [data-artifact-tab="${artifact.id}"] .ds-doc .ProseMirror`);
+  await expect(editor).toBeVisible({ timeout: 15_000 });
+  await editor.click();
+  await page.keyboard.insertText('Find the needle in this document; a second needle.');
+  return editor;
+}
+
+test('M7 and M11: holds a long session, an editable file, a browser page and a document open for the hands-on key check', async () => {
+  test.skip(!KEYS_HOLD, 'a hold for a person pressing keys: MAWS_U3B2_KEYS_HOLD=1');
+  test.setTimeout(KEYS_HOLD_MS + 5 * 60_000);
+  const server = await startBrowserServer();
+  try {
+    await withFindSession({ env: FOREGROUND }, async (s) => {
+      const { maws, page, panel, product } = s;
+      const step = async (name: string, body: () => Promise<void>) => {
+        try {
+          await body();
+          console.log(`[u3b2-hold] ${name} set up`);
+        } catch (error) {
+          console.log(`[u3b2-hold] ${name} not set up: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
+        }
+      };
+      await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.maximize());
+      const sessionTab = mainTabById(page, `session:${await addressed(page, s.ids[0])}`);
+      const pane = s.pane(0);
+      console.log(`[u3b2-hold] the session draws its history: ${FIND_SESSION_TURNS} turns seeded, ${await pane.locator('[data-row-id]').count()} rows mounted, ${await pane.locator('[data-kind="user"]').count()} of them prompts`);
+
+      await step('document', async () => void (await openDocument(page, 'Key check notes')));
+      await step('session pane in front', async () => {
+        await sessionTab.click();
+        await expect(sessionTab).toHaveAttribute('aria-selected', 'true');
+      });
+
+      // The editable file beside the chat, in the side column.
+      await step('editable file', async () => {
+        const viewer = await openInViewer(product, APP);
+        await expect(viewer).toHaveAttribute('data-editable', 'true');
+        await expect(viewer.locator('.cm-content')).toHaveAttribute('contenteditable', 'true');
+      });
+
+      // The Browser surface on a local page (it holds the word `needle` three times, and lists the keys it receives).
+      await step('browser page', async () => {
+        await openSurface(page, 'Browser');
+        const view = panel.locator('[data-browser-view="panel"]');
+        await expect(view).toBeVisible();
+        const field = addressOf(view);
+        await field.click();
+        await field.fill(server.url('/a.html'));
+        await field.press('Enter');
+        await expect.poll(() => maws.app.windows().some((shown) => shown.url().endsWith('/a.html')), { timeout: 15_000 }).toBe(true);
+      });
+
+      console.log(`[u3b2-hold] ready: holding until the app quits, or ${Math.round(KEYS_HOLD_MS / 1000)} s`);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([new Promise<void>((resolve) => (timer = setTimeout(resolve, KEYS_HOLD_MS))), new Promise<void>((resolve) => maws.app.once('close', () => resolve()))]);
+      clearTimeout(timer);
+    });
+  } finally {
+    await server.close();
+  }
+});
+
+// ---- UX wave U3b, landing 2 (M11): acceptance 22, one region only, and the composer halves of 16, 17, 23 and 24 ----------
+// docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decisions 21, 24, 25 and 32, Interfaces §I, and
+// M7's Decision Log entries of 2026-12-02. A scene's keys never reach the macOS menu, so a key is its menu item clicked
+// with an accelerator's event (`pressTranscriptKey`): main sends it only to the app page that holds the keyboard, which
+// each case gives first (`focusWindowPage`, a native focus that leaves the page's own active element where the case put
+// it). A pick from the menu is a click with no accelerator (`pickTranscriptRow`). The regions' own ⌘F is a page key and
+// is pressed. The real keys are the hands-on check of Proof, rows 7 and 12. Each launch is in the foreground: main's gate
+// reads the native focus.
+
+const KEYS: readonly TranscriptKey[] = ['transcript.find', 'transcript.findNext', 'transcript.findPrevious', 'transcript.previousPrompt', 'transcript.nextPrompt'];
+const inPanel = (page: Page) => page.evaluate(() => Boolean(document.activeElement?.closest('#region-panel')));
+
+// Each key fired from where the keyboard is now: no session pane opens a bar, the pane's list does not move and no prompt
+// takes a jump's tint.
+async function expectKeysActOnNoPane(s: FindSession, where: string, keys: readonly TranscriptKey[] = KEYS): Promise<void> {
+  const before = await listOffset(s.pane(0));
+  const tints = await tintsSeen(s.page);
+  for (const id of keys) await pressTranscriptKey(s.maws.app, id);
+  await expectNoSessionBar(s.page, `${where}: no session pane opens its bar`);
+  expect(await listOffset(s.pane(0)), `${where}: the transcript did not move`).toBe(before);
+  expect(await tintsSeen(s.page), `${where}: no prompt was jumped to`).toBe(tints);
+}
+
+test('find, one region (acceptance 22): a key’s transcript row from the file’s editor, a side surface, the terminal or Settings acts on no session pane, and from the sidebar or from nothing opens the focused pane’s bar; a pick from the menu opens it from the editor; the editor, Settings and a document keep their own ⌘F', async () => {
+  test.setTimeout(180_000);
+  await withFindSession({ env: FOREGROUND }, async (s) => {
+    const { maws, page, product } = s;
+    const app = maws.app;
+    const bar = findBar(s.pane(0));
+    await watchTints(page);
+    const closeBar = async (message: string) => {
+      await findField(bar).press('Escape');
+      await expect(bar, message).toHaveCount(0);
+    };
+
+    // The caret in a file tab's editor: the keys are not the session's; ⌘F is the editor's own search; a pick from the
+    // menu is the session's act, the bar opening with the caret in its field
+    const viewer = await openInViewer(product, APP);
+    await expect(viewer).toHaveAttribute('data-editable', 'true');
+    const caretInEditor = async () => {
+      await viewer.locator('.cm-content .cm-line').first().click({ position: { x: 3, y: 4 } });
+      await expect(viewer.locator('.cm-content')).toBeFocused();
+    };
+    await focusWindowPage(app);
+    await caretInEditor();
+    await expectKeysActOnNoPane(s, 'the caret in the file’s editor');
+    await page.keyboard.press('Meta+f');
+    await expect(viewer.locator('.cm-search'), 'the editor’s own search opens').toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(viewer.locator('.cm-search')).toHaveCount(0);
+    await caretInEditor();
+    await pickTranscriptRow(app, 'transcript.find');
+    await expect(bar, 'a pick from the menu opens the active session pane’s bar').toBeVisible();
+    await expect(findField(bar)).toBeFocused();
+    await closeBar('Esc closes the picked bar');
+
+    // Focus in a side surface: a row of Files
+    await openSurface(page, 'Files');
+    await focusWindowPage(app);
+    await surface(page, 'files').locator('[role="treeitem"]').first().focus();
+    expect(await inPanel(page), `the focus is in the side column (${await activeElementOf(page)})`).toBe(true);
+    await expectKeysActOnNoPane(s, 'focus in Files');
+
+    // Focus in the terminal, a side surface too
+    await openSurface(page, 'Terminal');
+    await expect(surface(page, 'terminal').getByText('Starting shell…', { exact: true }), 'the shell has started').toHaveCount(0, { timeout: 20_000 });
+    await focusWindowPage(app);
+    await surface(page, 'terminal').locator('[data-testid="terminal-surface"]').filter({ visible: true }).click();
+    expect(await inPanel(page), `the focus is in the terminal (${await activeElementOf(page)})`).toBe(true);
+    await expectKeysActOnNoPane(s, 'focus in the terminal');
+
+    // Settings open: its dialog owns the focus; ⌘F from its page is its own search's
+    const settings = await openSettings(app, page);
+    await focusWindowPage(app);
+    await expectKeysActOnNoPane(s, 'Settings open', ['transcript.find', 'transcript.findNext', 'transcript.previousPrompt']);
+    await settings.getByRole('group', { name: 'Theme', exact: true }).getByText('Theme', { exact: true }).click();
+    await page.keyboard.press('Meta+F');
+    await expect(settings.getByRole('combobox', { name: 'Search settings' }), 'Settings’ own search takes the focus').toBeFocused();
+    await expect(async () => {
+      await page.keyboard.press('Escape');
+      await expect(settingsDialog(page)).toHaveCount(0, { timeout: 1_000 });
+    }, 'Esc closes Settings').toPass({ timeout: 10_000 });
+
+    // Focus in the sidebar: the focused pane's bar opens with the caret in its field, and Esc gives the keyboard back
+    await focusWindowPage(app);
+    await (await sidebarRow(page, { appSessionId: s.ids[0] })).focus();
+    await pressTranscriptKey(app, 'transcript.find');
+    await expect(bar, 'from the sidebar the focused session pane’s bar opens').toBeVisible();
+    await expect(findField(bar)).toBeFocused();
+    await closeBar('Esc closes the bar opened from the sidebar');
+    expect(await activeElementOf(page), 'the keyboard is back in the sidebar').toMatch(/ in sidebar$/);
+
+    // Focus on nothing (the page's body, where a click on a transcript's bare area leaves it): the focused pane's bar
+    await focusWindowPage(app);
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(await activeElementOf(page)).toBe('body');
+    await pressTranscriptKey(app, 'transcript.find');
+    await expect(bar, 'from nothing the focused session pane’s bar opens').toBeVisible();
+    await findField(bar).fill(NEEDLE);
+    await expect(bar.getByRole('status').locator('[aria-hidden="true"]'), 'the needle is counted').toHaveText(/^\d+ \/ \d+$/);
+    await closeBar('Esc closes the bar opened from nothing');
+
+    // A document in a main tab: ⌘F is its own find; the key acts on no session pane (the focused pane shows no session)
+    await openDocument(page, 'Region notes');
+    await focusWindowPage(app);
+    await page.keyboard.press('ControlOrMeta+f');
+    await expect(page.getByRole('searchbox', { name: 'Find in document' }), 'the document’s own find takes the focus').toBeFocused();
+    await page.keyboard.press('Escape');
+    await expectNoSessionBar(page, 'the document in front');
+    await pressTranscriptKey(app, 'transcript.find');
+    await expectNoSessionBar(page, 'a key from the document acts on no session pane');
+  });
+});
+
+test('find, one region (acceptance 22): in a split each session pane opens its own bar', async () => {
+  test.setTimeout(120_000);
+  await withFindSession({ sessions: 2, env: FOREGROUND }, async (s) => {
+    const { maws, page } = s;
+    await (await sidebarRow(page, { appSessionId: s.ids[1] })).click({ modifiers: ['Meta'] });
+    await menu(maws, 'pane.split');
+    await expect(s.pane(1).locator('[data-kind="user"]').first(), 'the second session in the right pane').toBeVisible({ timeout: 20_000 });
+    for (const [mine, other] of [[0, 1], [1, 0]] as const) {
+      // a click on a row's bare area makes that pane the focused one
+      await s.pane(mine).locator('.transcript-row[data-kind="user"]').first().click({ position: { x: 4, y: 4 } });
+      await focusWindowPage(maws.app);
+      await pressTranscriptKey(maws.app, 'transcript.find');
+      await expect(findBar(s.pane(mine)), `pane ${mine} opens its own bar`).toBeVisible();
+      await expect(findField(findBar(s.pane(mine)))).toBeFocused();
+      await expect(findBar(s.pane(other)), `pane ${other} opens none`).toHaveCount(0);
+      await findField(findBar(s.pane(mine))).press('Escape');
+      await expect(findBar(s.pane(mine))).toHaveCount(0);
+    }
+  });
+});
+
+// The prompt brought to the pane's top by a jump: 20 px under the list's top (no bar is open), or, where the rows under it
+// are shorter than the pane, as high as the list's end lets it (decision 24 as clarified).
+const landed = (pane: Locator) =>
+  pane.evaluate((root) => {
+    const scroller = root.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    const top = scroller.getBoundingClientRect().top;
+    const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+    const prompts = Array.from(root.querySelectorAll('.transcript-row[data-kind="user"]')).map((row) => row.getBoundingClientRect().top - top);
+    return { atGap: prompts.some((offset) => Math.abs(offset - 20) <= 2), atEnd };
+  });
+
+test('find and the prompt keys from the composer (acceptance 16, 17, 23 and 24): the bar takes the caret and Esc gives it back to the draft; ⌥⌘↑ and ⌥⌘↓ each move the transcript and leave the caret where it was in a draft of three lines; ↑ and ↓ each move the caret a line and move no transcript', async () => {
+  test.setTimeout(120_000);
+  await withFindSession({ env: FOREGROUND }, async (s) => {
+    const { maws, page } = s;
+    const app = maws.app;
+    const pane = s.pane(0);
+    const bar = findBar(pane);
+    const message = pane.getByRole('textbox', { name: 'Message', exact: true });
+    // three lines of one length, so ↑ and ↓ keep the caret's column; each line's words its own, so the caret's text node
+    // names its line
+    const LINES = ['first line of the draft', 'other line of the draft', 'third line of the draft'] as const;
+    const caret = () => page.evaluate(() => {
+      const selection = window.getSelection();
+      return { node: selection?.anchorNode?.textContent ?? null, offset: selection?.anchorOffset ?? -1 };
+    });
+    const draft = () => message.evaluate((box) => (box as HTMLElement).innerText.trim());
+    await watchTints(page);
+    await focusWindowPage(app);
+    await message.click();
+    for (const [i, line] of LINES.entries()) {
+      if (i > 0) await page.keyboard.press('Shift+Enter');
+      await page.keyboard.type(line);
+    }
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft'); // inside the last line, not at its end
+    await page.keyboard.press('ArrowUp'); // and up to the middle one, so both arrows have a line to go to
+    const written = await draft();
+    expect(written.split('\n').map((line) => line.trim()).filter(Boolean), 'the draft holds its three lines').toEqual([...LINES]);
+    const placed = await caret();
+    expect(placed.node, 'the caret is in the middle line').toBe(LINES[1]);
+
+    // 16 and 17 from the composer: ⌘F opens the bar with the caret in its field; Esc gives the keyboard back to the draft
+    await pressTranscriptKey(app, 'transcript.find');
+    await expect(bar).toBeVisible();
+    await expect(findField(bar), 'the caret is in the bar’s field').toBeFocused();
+    await findField(bar).fill(NEEDLE);
+    await expect(bar.getByRole('status').locator('[aria-hidden="true"]'), 'the needle is counted').toHaveText(/^\d+ \/ \d+$/);
+    await page.keyboard.press('Escape');
+    await expect(bar).toHaveCount(0);
+    await expect(message, 'Esc gives the keyboard back to the composer').toBeFocused();
+    expect(await draft()).toBe(written);
+    expect(await caret(), 'Esc gives the caret back where it was').toEqual(placed);
+
+    // 23 from the composer, each direction on its own: the transcript moves, a prompt comes to the pane's top tinted, and
+    // the caret stays where it was in the draft
+    const presses: [string, TranscriptKey, boolean][] = [
+      ['⌥⌘↑', 'transcript.previousPrompt', true], // from the list's end, a prompt may land as high as the end lets it
+      ['⌥⌘↑ again', 'transcript.previousPrompt', false],
+      ['⌥⌘↓', 'transcript.nextPrompt', false],
+    ];
+    for (const [name, key, nearEnd] of presses) {
+      const offset = await listOffset(pane);
+      const tints = await tintsSeen(page);
+      await pressTranscriptKey(app, key);
+      await expect.poll(() => tintsSeen(page), { message: `${name}: a prompt was jumped to and tinted` }).toBeGreaterThan(tints);
+      await expect.poll(() => listOffset(pane), { message: `${name}: the transcript moved` }).not.toBe(offset);
+      await expect.poll(async () => { const at = await landed(pane); return at.atGap || (nearEnd && at.atEnd); }, { message: `${name}: the prompt lands 20 px under the pane’s top${nearEnd ? ', or as high as the list’s end lets it' : ''}` }).toBe(true);
+      await expect(message, `${name}: the keyboard stays in the composer`).toBeFocused();
+      expect(await draft(), `${name}: the draft is untouched`).toBe(written);
+      expect(await caret(), `${name}: the caret stays where it was`).toEqual(placed);
+    }
+
+    // 24 in the composer: ↑ and ↓ are the draft's (a draft is there, so no recall), each on its own: the caret moves a
+    // line, the list does not move and no message takes the focus
+    const arrows: [string, string, string][] = [
+      ['ArrowUp', '↑', LINES[0]],
+      ['ArrowDown', '↓', LINES[1]],
+      ['ArrowDown', '↓ again', LINES[2]],
+    ];
+    for (const [press, name, line] of arrows) {
+      const offset = await listOffset(pane);
+      const tints = await tintsSeen(page);
+      await page.keyboard.press(press);
+      await expect.poll(async () => (await caret()).node, { message: `${name}: the caret moves to the line “${line}”` }).toBe(line);
+      await expect(message, `${name}: the keyboard stays in the composer`).toBeFocused();
+      expect(await draft(), `${name}: the draft is untouched`).toBe(written);
+      await page.waitForTimeout(300); // a jump would have scrolled by now
+      expect(await listOffset(pane), `${name}: the arrow in the composer does not move the transcript`).toBe(offset);
+      expect(await tintsSeen(page), `${name}: no prompt was jumped to`).toBe(tints);
+      await expect(pane.locator('[data-message]:focus'), `${name}: no message takes the focus`).toHaveCount(0);
+    }
+  });
+});

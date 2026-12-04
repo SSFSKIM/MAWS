@@ -7,6 +7,7 @@ import '../styles/app.css';
 import { Harness } from './Harness';
 import { connectEditClaimants } from '../keymap/edit-claimants'; // P4-B2 K6
 import { turnFileLinks } from '../transcript/view/context'; // UX wave U6b-4b
+import { warmCodeAtIdle } from '../transcript/view/markdown/warm-up'; // UX wave U3b, landing 2
 // C8a start
 import { PanelHarness } from './panel/PanelHarness';
 // C8a end
@@ -49,6 +50,7 @@ import { SheetHarness } from './sheet/SheetHarness';
 ROUTES.sheet = () => <SheetHarness />;
 // Question sheet C3 end
 
+void warmCodeAtIdle(); // UX wave U3b, landing 2 (the ruling of 2026-12-04): as the app's entry warms the code highlighter
 turnFileLinks(true); // UX wave U6b-4b (decision 17): the harness pages are the window's, and draw a `file:` link as App does
 
 const routeOf = () => location.hash.replace(/^#/, '') || 'transcript';
