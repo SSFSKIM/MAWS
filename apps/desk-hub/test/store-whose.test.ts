@@ -1,0 +1,291 @@
+// Whose record (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, M2; acceptance 8 and 12, and the member's
+// side of 1 to 4 and 10): at each place something leaves the hub, a member who owns neither the machine nor a session
+// on it is sent nothing, and what they may not read is answered as what does not exist. A member who owns one session
+// reads its records and no task; a file is served only through a record that names it, with the headers that keep a
+// browser from running it; and a member who loses ownership is sent nothing from the next request.
+import { generateSigningKey, keyId, streamDigest, type StoreRecord } from 'org-protocol';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SILENCE_MS } from '../src/objects/store-times';
+import { startLocalHub, type LocalHub } from './support/local';
+import { TestOrg } from './support/rl1';
+import { ON, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
+import { Feed, SITE, StoreMember, type Way } from './support/store-member';
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const HOUR_MS = 3_600_000;
+let hub: LocalHub;
+let org: TestOrg;
+let owner: StoreMember;
+let other: StoreMember;
+let guest: StoreMember;
+const machines: StoreMachine[] = [];
+const feeds: Feed[] = [];
+let named = 0;
+
+async function machine(): Promise<StoreMachine> {
+  const m = await StoreMachine.listed(org, `whose-${++named}`);
+  machines.push(m);
+  await m.ready();
+  return m;
+}
+
+const bytesOf = (seed: number, length: number) => Uint8Array.from({ length }, (_, i) => (i * 13 + seed) % 241);
+const files = (...all: Uint8Array[]) => new Map(all.map((b) => [sha(b), b]));
+const m_ = (m: StoreMachine) => `/api/store/machines/${m.ref}`;
+const fileOf = (m: StoreMachine, kind: string, record: string, bytes: Uint8Array) => `${m_(m)}/bytes/${sha(bytes)}?kind=${kind}&record=${encodeURIComponent(record)}`;
+/** A session's record, owned by `owners`. */
+const sessionWhose = (session: string, owners: string[]) => ({ of: 'session' as const, session, project: null, owners: [...owners].sort() });
+const kept = (feed: Feed | number): Feed => {
+  if (typeof feed === 'number') throw new Error(`the feed was refused ${feed}`);
+  feeds.push(feed);
+  return feed;
+};
+/** The ids the member's index shows for `kind`, or null when the kind is not in it. */
+async function shown(member: StoreMember, m: StoreMachine, kind: string, way: Way = 'app'): Promise<string[] | null> {
+  const index = await member.fetch(way, `${m_(m)}/index`);
+  if (index.status !== 200) throw new Error(`index: ${index.status} ${JSON.stringify(index.body)}`);
+  const entry = (index.body.kinds as Array<{ kind: string; records?: Array<{ id: string }>; streams?: Array<{ project: string; writer: string }> }>).find((k) => k.kind === kind);
+  if (!entry) return null;
+  return entry.records ? entry.records.map((r) => r.id) : entry.streams!.map((s) => `${s.project}/${s.writer}`);
+}
+
+beforeAll(async () => {
+  hub = await startLocalHub({ store: { sites: [SITE] } });
+  org = await TestOrg.root(hub);
+  owner = await StoreMember.owner(org);
+  other = await StoreMember.join(org, 'other@example.com');
+  guest = await StoreMember.join(org, 'guest@example.com');
+  for (const member of [owner, other, guest]) await member.signIn();
+});
+afterAll(async () => {
+  for (const feed of feeds) feed.close();
+  for (const m of machines) m.close();
+  await hub?.close();
+});
+
+describe('up, whole or not at all, as a member reads it', () => {
+  it('names a record under its digest only once its file is there, and the file reads back whole and by a range', async () => {
+    const m = await machine();
+    const file = bytesOf(1, 50_000);
+    const r = wholeRecord('task', 't-up', { title: 'up' }, { bytes: [{ sha256: sha(file), size: file.length, type: 'image/png' }] });
+    const list = m.list('task', [r]);
+    await m.sendList(list);
+    await m.sendRecords(list, [r]);
+    expect(await shown(owner, m, 'task')).toEqual([]);
+    expect((await m.put(file)).status).toBe(200);
+    const index = await owner.appFetch(`${m_(m)}/index`);
+    expect(index.body.kinds[0].records).toEqual([{ id: 't-up', digest: list.form === 'whole' ? list.entries[0].digest : '' }]);
+    for (const way of ['app', 'browser'] as const) {
+      const whole = await owner.fetch(way, fileOf(m, 'task', 't-up', file));
+      expect(whole.status, way).toBe(200);
+      expect(whole.headers.get('accept-ranges')).toBe('bytes');
+    }
+    const ranged = await hub.mf().dispatchFetch(`https://${SITE}${fileOf(m, 'task', 't-up', file)}`, {
+      headers: { 'Cf-Access-Jwt-Assertion': await hub.standin.person(owner.email), 'Sec-Fetch-Site': 'same-origin', Cookie: `__Host-store-session=${owner.token}`, Range: 'bytes=100-199' },
+    });
+    expect(ranged.status).toBe(206);
+    expect(ranged.headers.get('content-range')).toBe(`bytes 100-199/${file.length}`);
+    expect(new Uint8Array(await ranged.arrayBuffer())).toEqual(file.slice(100, 200));
+    const beyond = await owner.browserFetch(fileOf(m, 'task', 't-up', file), { headers: { Range: `bytes=${file.length}-` } });
+    expect(beyond.status).toBe(416);
+  });
+
+  it('shows a record sent again under a new digest as it was until its new file is there', async () => {
+    const m = await machine();
+    const before = wholeRecord('task', 't-again', { title: 'first' });
+    await m.sync('task', [before]);
+    const file = bytesOf(2, 1000);
+    const after = wholeRecord('task', 't-again', { title: 'second' }, { bytes: [{ sha256: sha(file), size: file.length, type: 'image/png' }] });
+    const list = m.list('task', [after]);
+    await m.sendList(list);
+    await m.sendRecords(list, [after]);
+    const read = async () => (await owner.appFetch(`${m_(m)}/records`, { body: { v: 1, kind: 'task', ids: ['t-again'] } })).body.records[0].body;
+    expect(await read()).toEqual({ title: 'first' });
+    await m.put(file);
+    expect(await read()).toEqual({ title: 'second' });
+  });
+});
+
+describe('dropped, lapsed, and gone, as a member reads it', () => {
+  it('drops a record a list omits from every answer at once', async () => {
+    const m = await machine();
+    await m.sync('task', [wholeRecord('task', 't-a', { n: 1 }), wholeRecord('task', 't-b', { n: 2 })]);
+    expect(await shown(owner, m, 'task')).toEqual(['t-a', 't-b']);
+    await m.sync('task', [wholeRecord('task', 't-a', { n: 1 })]);
+    expect(await shown(owner, m, 'task')).toEqual(['t-a']);
+    expect((await owner.appFetch(`${m_(m)}/records`, { body: { v: 1, kind: 'task', ids: ['t-b'] } })).body).toEqual({ v: 1, records: [], rest: [] });
+  });
+
+  it('serves no record whose whose changed, from the moment the list arrives', async () => {
+    const m = await machine();
+    await m.sync('question', [wholeRecord('question', 'q-1', { n: 1 }, { whose: sessionWhose('s-1', [owner.id]) })]);
+    expect(await shown(owner, m, 'question')).toEqual(['q-1']);
+    await m.sendList(m.list('question', [wholeRecord('question', 'q-1', { n: 1 }, { whose: sessionWhose('s-1', [other.id]) })]));
+    expect(await shown(owner, m, 'question')).toEqual([]);
+  });
+
+  it('serves no record past its lapses, the alarm not yet run', async () => {
+    const m = await machine();
+    const view = await hub.storeView(m.ref);
+    await m.sync('task', [wholeRecord('task', 't-lapse', { n: 1 }, { lapses: new Date(view.now + HOUR_MS).toISOString() })]);
+    expect(await shown(owner, m, 'task')).toEqual(['t-lapse']);
+    await hub.storeClock(m.ref, HOUR_MS + 1000);
+    expect(await shown(owner, m, 'task')).toEqual([]);
+  });
+
+  it('says a machine thirty days silent is silent, and serves nothing of its copy', async () => {
+    const m = await machine();
+    await m.sync('task', [wholeRecord('task', 't-quiet', { n: 1 })]);
+    await hub.storeClock(m.ref, SILENCE_MS + HOUR_MS);
+    expect((await owner.appFetch(`${m_(m)}/index`)).body).toMatchObject({ silent: true, kinds: [] });
+  });
+
+  it('serves a machine that left the org to no one, its owner included, from the state that drops it', async () => {
+    const m = await machine();
+    const file = bytesOf(3, 100);
+    await m.sync('task', [wholeRecord('task', 't-left', { n: 1 }, { bytes: [{ sha256: sha(file), size: file.length, type: 'image/png' }] })], files(file));
+    const pub = m.rl1.machine.key.pub;
+    const kid = await keyId(pub);
+    await org.accept((s) => {
+      s.machines = s.machines.filter((e) => e.ref !== m.ref);
+      s.retired.push({ keyId: kid, pub, notAfter: new Date().toISOString(), holder: { machine: m.ref } });
+    });
+    for (const way of ['app', 'browser'] as const) {
+      expect(await owner.fetch(way, `${m_(m)}/index`), way).toMatchObject({ status: 404, body: { error: 'not-found' } });
+      expect(await owner.fetch(way, `${m_(m)}/records`, { body: { v: 1, kind: 'task', ids: ['t-left'] } }), way).toMatchObject({ status: 404 });
+      expect((await owner.fetch(way, fileOf(m, 'task', 't-left', file))).status, way).toBe(404);
+    }
+    expect(await owner.appFetch(`/api/store/machines/mref-never-0000001/index`)).toMatchObject({ status: 404 });
+    const relisted = await generateSigningKey();
+    await org.accept((s) => s.machines.push({ name: m.rl1.name, ref: m.ref, pub: relisted.pub, owners: [org.admin] }));
+  });
+});
+
+describe('the other member', () => {
+  it('is sent nothing at any exit: the index, a read, a stream, a file, a mark, the feed', async () => {
+    const m = await machine();
+    const file = bytesOf(4, 300);
+    const task = wholeRecord('task', 't-mine', { title: 'mine' }, { bytes: [{ sha256: sha(file), size: file.length, type: 'image/png' }] });
+    const messages = [1, 2].map((seq) => streamRecord('message', 'p-1', 'mini/s-1', seq, { text: `m${seq}` }, { whose: sessionWhose('s-1', [owner.id]) }));
+    const otherFeed = kept(await other.feed('browser'));
+    const ownerFeed = kept(await owner.feed('browser'));
+    await m.sync('task', [task], files(file));
+    await m.sync('message', messages, new Map(), { form: 'streams' });
+    await ownerFeed.next((f) => f.t === 'store' && (f.kinds as string[]).includes('message'), 'the owner’s frame');
+    for (const way of ['app', 'browser'] as const) {
+      expect((await other.fetch(way, `${m_(m)}/index`)).body, way).toEqual({ v: 1, machine: m.ref, heard: expect.any(String), silent: false, kinds: [], presses: [] });
+      expect((await other.fetch(way, `${m_(m)}/records`, { body: { v: 1, kind: 'task', ids: ['t-mine', 't-none'] } })).body, way).toEqual({ v: 1, records: [], rest: [] });
+      expect(await other.fetch(way, `${m_(m)}/stream?kind=message&project=p-1&writer=mini%2Fs-1&after=0`), way).toMatchObject({ status: 404, body: { error: 'not-found' } });
+      expect(await other.fetch(way, `${m_(m)}/stream?kind=message&project=p-1&writer=mini%2Fs-9&after=0`), way).toMatchObject({ status: 404, body: { error: 'not-found' } });
+      const otherFile = await other.fetch(way, fileOf(m, 'task', 't-mine', file));
+      expect(otherFile.status, way).toBe(404);
+      expect(otherFile.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(await other.fetch(way, `${m_(m)}/marks`, { method: 'PUT', body: { v: 1, kind: 'message', project: 'p-1', writer: 'mini/s-1', seq: 1 } }), way).toMatchObject({ status: 404 });
+    }
+    // A file is never reached by its hash alone, through a record that does not name it.
+    await m.sync('task', [task, wholeRecord('task', 't-plain', { n: 1 })], files(file));
+    expect((await owner.appFetch(fileOf(m, 'task', 't-plain', file))).status).toBe(404);
+    await sleep(200);
+    expect(otherFeed.frames).toEqual([]);
+  });
+
+  it('who owns one session reads its records and no task, though a task names them among a session’s owners', async () => {
+    const m = await machine();
+    await m.sync('question', [
+      wholeRecord('question', 'q-theirs', { n: 1 }, { whose: sessionWhose('s-guest', [guest.id]) }),
+      wholeRecord('question', 'q-owner', { n: 2 }, { whose: sessionWhose('s-owner', [owner.id]) }),
+    ]);
+    await m.sync('task', [wholeRecord('task', 't-sessioned', { n: 1 }, { whose: sessionWhose('s-guest', [guest.id]) })]);
+    expect(await shown(guest, m, 'question')).toEqual(['q-theirs']);
+    expect(await shown(guest, m, 'task')).toBeNull();
+    expect((await guest.appFetch(`${m_(m)}/records`, { body: { v: 1, kind: 'task', ids: ['t-sessioned'] } })).body).toEqual({ v: 1, records: [], rest: [] });
+    expect(await shown(owner, m, 'task')).toEqual(['t-sessioned']);
+    // An owner of the machine reads a session's record only where its envelope names them.
+    expect(await shown(owner, m, 'question')).toEqual(['q-owner']);
+  });
+
+  it('named only by a private count’s owner set has that kind with its count and no record', async () => {
+    const m = await machine();
+    const status = { ...ON, private: [{ owners: [guest.id], count: 3, notices: [] }, { owners: [owner.id, other.id].sort(), count: 2, notices: [] }] };
+    await m.sendList(m.list('question', [], { status }));
+    const index = (await guest.appFetch(`${m_(m)}/index`)).body;
+    expect(index.kinds).toEqual([{ kind: 'question', listed: expect.any(String), status: { on: true, readOnly: false, set: null }, private: 3, form: 'whole', records: [] }]);
+    expect((await other.appFetch(`${m_(m)}/index`)).body.kinds[0]).toMatchObject({ kind: 'question', private: 2, records: [] });
+    // A private count of tasks is given only to an owner of the machine.
+    await m.sendList(m.list('task', [], { status: { ...ON, private: [{ owners: [guest.id], count: 1, notices: [] }] } }));
+    expect((await guest.appFetch(`${m_(m)}/index`)).body.kinds.map((k: { kind: string }) => k.kind)).toEqual(['question']);
+  });
+
+  it('who loses ownership is sent nothing from the next request, with no reconnect', async () => {
+    const m = await machine();
+    await org.accept((s) => {
+      s.machines.find((e) => e.ref === m.ref)!.owners = [org.admin, other.id].sort();
+    });
+    await m.sync('task', [wholeRecord('task', 't-shared', { n: 1 })]);
+    expect(await shown(other, m, 'task', 'browser')).toEqual(['t-shared']);
+    const feed = kept(await other.feed('browser'));
+    await org.accept((s) => {
+      s.machines.find((e) => e.ref === m.ref)!.owners = [org.admin];
+    });
+    expect(await shown(other, m, 'task', 'browser')).toBeNull();
+    await m.sync('task', [wholeRecord('task', 't-shared', { n: 1 }), wholeRecord('task', 't-later', { n: 2 })]);
+    await sleep(200);
+    expect(feed.frames).toEqual([]);
+  });
+});
+
+describe('a stream and its mark', () => {
+  it('answers a stream in rising order from after, says when more remain, and keeps a mark that only rises', async () => {
+    const m = await machine();
+    const records: StoreRecord[] = Array.from({ length: 70 }, (_, i) => streamRecord('message', 'p-2', 'mini/s-2', i + 1, { text: `m${i + 1}` }, { whose: sessionWhose('s-2', [owner.id]) }));
+    await m.sync('message', records, new Map(), { form: 'streams' });
+    const path = (after: number) => `${m_(m)}/stream?kind=message&project=p-2&writer=mini%2Fs-2&after=${after}`;
+    const first = (await owner.appFetch(path(0))).body;
+    expect(first.records.map((r: { envelope: { stream: { seq: number } } }) => r.envelope.stream.seq)).toEqual(Array.from({ length: 64 }, (_, i) => i + 1));
+    expect(first.more).toBe(true);
+    const rest = (await owner.appFetch(path(64))).body;
+    expect(rest).toMatchObject({ more: false });
+    expect(rest.records.map((r: { envelope: { stream: { seq: number } } }) => r.envelope.stream.seq)).toEqual([65, 66, 67, 68, 69, 70]);
+    const marks = `${m_(m)}/marks`;
+    const mark = (seq: number) => owner.appFetch(marks, { method: 'PUT', body: { v: 1, kind: 'message', project: 'p-2', writer: 'mini/s-2', seq } });
+    expect((await mark(40)).body).toEqual({ v: 1, seq: 40 });
+    expect((await mark(10)).body).toEqual({ v: 1, seq: 40 });
+    expect((await owner.browserFetch(marks, { method: 'PUT', body: { v: 1, kind: 'message', project: 'p-2', writer: 'mini/s-2', seq: 41 } })).body).toEqual({ v: 1, seq: 41 });
+    const index = (await owner.appFetch(`${m_(m)}/index`)).body;
+    expect(index.kinds[0].streams).toEqual([{ project: 'p-2', writer: 'mini/s-2', session: 's-2', from: 1, to: 70, count: 70, digest: streamDigest(Array.from({ length: 70 }, (_, i) => i + 1)), mark: 41 }]);
+    expect(await mark(0)).toMatchObject({ status: 400, body: { error: 'bad-shape' } });
+  });
+});
+
+describe('a file is served safely', () => {
+  it('with nosniff, a sandbox and no cache on every answer; a PNG and an MP4 inline, an SVG and HTML a download', async () => {
+    const m = await machine();
+    const kinds = [
+      ['image/png', 'inline'],
+      ['video/mp4', 'inline'],
+      ['image/svg+xml', 'attachment'],
+      ['text/html', 'attachment'],
+    ] as const;
+    const made = kinds.map(([type], i) => ({ bytes: bytesOf(10 + i, 64 + i), type }));
+    const records = made.map((f, i) => wholeRecord('task', `t-file-${i}`, { n: i }, { bytes: [{ sha256: sha(f.bytes), size: f.bytes.length, type: f.type }] }));
+    await m.sync('task', records, files(...made.map((f) => f.bytes)));
+    for (const [i, [type, disposition]] of kinds.entries()) {
+      const answered = await owner.browserFetch(fileOf(m, 'task', `t-file-${i}`, made[i].bytes));
+      expect(answered.status, type).toBe(200);
+      expect(answered.headers.get('content-type')).toBe(type);
+      expect(answered.headers.get('content-disposition')).toBe(disposition);
+      expect(answered.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(answered.headers.get('content-security-policy')).toBe("sandbox; default-src 'none'");
+      expect(answered.headers.get('cache-control')).toBe('private, no-store');
+    }
+  });
+});
+
+describe('the list of machines', () => {
+  it('names every machine to every member, with whether the store serves it', async () => {
+    const m = await machine();
+    await m.sync('task', []);
+    const listed = (await guest.appFetch('/api/store/machines')).body;
+    expect(listed.machines).toContainEqual({ ref: m.ref, name: m.rl1.name, store: true });
+  });
+});

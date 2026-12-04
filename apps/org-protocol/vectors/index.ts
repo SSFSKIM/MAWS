@@ -56,5 +56,5 @@ export { replayVectors } from './replay.ts';
 // The hosted store's fixtures (store.ts): its records, lists, calls and answers, the transcripts of the failures both
 // sides agree on, and the presses real browsers signed (store-browser.json), which `replayBrowserPresses` verifies.
 export const STORE_BROWSER = storeBrowser as unknown as { about: string; presses: BrowserPress[] };
-export { pressTranscripts, STORE_FIXTURES, STORE_MACHINE, STORE_ORG, STORE_OTHER, STORE_OWNER, STORE_PINNED, STORE_TRANSCRIPTS, type StoreStep, type StoreTranscript } from './store.ts';
+export { pressTranscripts, STORE_FIXTURES, STORE_MEMBER_FIXTURES, STORE_MACHINE, STORE_ORG, STORE_OTHER, STORE_OWNER, STORE_PINNED, STORE_TRANSCRIPTS, type StoreStep, type StoreTranscript } from './store.ts';
 export { replayBrowserPresses, type BrowserPress } from './store-replay.ts';

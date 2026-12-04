@@ -94,14 +94,14 @@ import { described } from './project';
 import { relayObjectName } from './relay';
 import { checkRequest, ProvisioningKeys, type KeyRow } from './provisioning-keys';
 import { lacksMethod, RETRY_ATTEMPTS, RETRY_BASE_MS, RETRY_CAP_MS, retryDelay } from './retry';
-import { StoreGate } from './store-gate';
+import { StoreGate, type StoreCaller, type StoreReport, type StoreWay } from './store-gate';
 
 /** Who a request is. (O14 M5a marked a machine `v2` once its enrollment posted a machine key, to keep it off DX2; with
  * DX2 gone from the hub since M5b, nothing reads the mark.) */
 export type Principal = { kind: 'member'; org: OrgRecord; member: MemberRecord } | { kind: 'machine'; org: OrgRecord; machine: MachineRecord };
 
 /** An answer for the Worker to send: a value, or an HTTP status with DX7's `{error, message?}`. */
-export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string; message?: string; conflicts?: CertConflict[] };
+export type Result<T> = { ok: true; value: T } | { ok: false; status: number; error: string; message?: string; conflicts?: CertConflict[]; detail?: string };
 /** A v2 machine's key as its enrollment posted it (`OrgRecords.keepMachineKey`): its MachineRef and its public key. */
 export type PostedKey = { ref: string; pub: string };
 
@@ -253,7 +253,7 @@ export class Registry extends DurableObject<Env> {
     this.records = new OrgRecords(ctx.storage, this.chain);
     this.sessionPolicies = new Policies(ctx.storage);
     this.storeGate = new StoreGate(
-      ctx.storage,
+      ctx,
       env,
       this.chain,
       this.records,
@@ -841,6 +841,8 @@ export class Registry extends DurableObject<Env> {
    */
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    // The hosted store's feed (store-gate.ts): the Worker hands its upgrade on with the identity and the way in.
+    if (url.pathname === '/store-feed') return this.storeGate.feed(request);
     if (url.pathname !== '/grid') return new Response('not found', { status: 404 });
     if (request.headers.get('Upgrade') !== 'websocket') return new Response('expected a WebSocket', { status: 426 });
     // Resolved before a state that dropped the member, and reaching here after it.
@@ -867,8 +869,10 @@ export class Registry extends DurableObject<Env> {
     return { t: 'grid', projects: this.projects().filter((p) => !p.retired).map((p) => this.summaryOf(p)) };
   }
 
-  /** The grid takes nothing up. */
-  async webSocketMessage(): Promise<void> {}
+  /** The grid takes nothing up; a store feed's `ping` is answered `pong`. */
+  async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    if (this.storeGate.isFeed(socket)) this.storeGate.feedMessage(socket, message);
+  }
 
   /**
    * A project's counts and its machines' leases, as its `Project` object reports them when they change. A report older
@@ -920,14 +924,15 @@ export class Registry extends DurableObject<Env> {
     return { id: project.id, name: project.name, kind: project.kind, ...(counts ?? { machines: 0, machines_online: 0, working: 0, waiting: 0, live: 0 }) };
   }
 
+  /** A frame of the grid, to every socket but the store's feeds, which are sent feed frames alone. */
   private toGrid(frame: GridDown): void {
-    for (const socket of this.ctx.getWebSockets()) this.send(socket, frame);
+    for (const socket of this.ctx.getWebSockets()) if (!this.storeGate.isFeed(socket)) this.send(socket, frame);
   }
 
   /** A frame of the app's connection, to the sockets opened as an app's alone. */
   private toApps(frame: RegistryAppFrame): void {
     for (const socket of this.ctx.getWebSockets()) {
-      if ((socket.deserializeAttachment() as RegistrySocketAttachment | null)?.app === true) this.send(socket, frame);
+      if (!this.storeGate.isFeed(socket) && (socket.deserializeAttachment() as RegistrySocketAttachment | null)?.app === true) this.send(socket, frame);
     }
   }
 
@@ -1388,6 +1393,8 @@ export class Registry extends DurableObject<Env> {
     for (const target of targets) this.owe(target, version, members);
     for (const target of targets) void this.announce(org.id, { project: target, version, members });
     this.toApps({ t: 'state', version });
+    // The store's sessions and feeds the new state ends (a device dropped, or listed with another passkey).
+    this.storeGate.stateMoved();
     await this.passStore();
     await this.scheduleAlarm();
     return ok({ version });
@@ -1615,6 +1622,41 @@ export class Registry extends DurableObject<Env> {
   /** The machine a store call's credential is, and its org (`StoreGate.storeMachine`). */
   storeMachine(identity: AccessIdentity): Promise<Result<{ ref: string; org: string }>> {
     return this.storeGate.storeMachine(identity);
+  }
+
+  /** A sign-in's challenge (`StoreGate.storeChallenge`). */
+  storeChallenge(identity: AccessIdentity): ReturnType<StoreGate['storeChallenge']> {
+    return this.storeGate.storeChallenge(identity);
+  }
+
+  /** A browser's sign-in to the store (`StoreGate.storeSignIn`). */
+  storeSignIn(identity: AccessIdentity, call: unknown, origin: string | null): ReturnType<StoreGate['storeSignIn']> {
+    return this.storeGate.storeSignIn(identity, call, origin);
+  }
+
+  /** The request's session (`StoreGate.storeSession`). */
+  storeSession(identity: AccessIdentity, way: StoreWay): ReturnType<StoreGate['storeSession']> {
+    return this.storeGate.storeSession(identity, way);
+  }
+
+  /** Ends the request's session (`StoreGate.storeSignOut`). */
+  storeSignOut(identity: AccessIdentity, way: StoreWay): ReturnType<StoreGate['storeSignOut']> {
+    return this.storeGate.storeSignOut(identity, way);
+  }
+
+  /** Who a member's store request is, and whether they own `ref` (`StoreGate.storeCaller`). */
+  storeCaller(identity: AccessIdentity, way: StoreWay, ref: string | null): Promise<Result<StoreCaller>> {
+    return this.storeGate.storeCaller(identity, way, ref);
+  }
+
+  /** The machines a member may name to the store (`StoreGate.storeMachines`). */
+  storeMachines(identity: AccessIdentity, way: StoreWay): ReturnType<StoreGate['storeMachines']> {
+    return this.storeGate.storeMachines(identity, way);
+  }
+
+  /** What a Store's step changed, for its feeds (`StoreGate.storeChanged`). */
+  storeChanged(ref: string, report: StoreReport): Promise<void> {
+    return this.storeGate.storeChanged(ref, report);
   }
 
   /** The store's pass over the machines it served (`StoreGate.pass`); a failure is logged and the next pass tries again. */
