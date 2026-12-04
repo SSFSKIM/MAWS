@@ -69,7 +69,7 @@ function Mounted({ state, appSessionId, visible }: { state: PeersHandle; appSess
 
 // The tool as the host creates it for `appSessionId`, in view, its watch landed and its first ask waiting.
 async function mount(appSessionId: AppSessionId | null = S, visible = true) {
-  const handle = peersTool.createState({ appSessionId, session: null, instanceId: 'peers:test', params: undefined });
+  const handle = peersTool.createState({ appSessionId, session: null, instanceId: 'peers:test', params: {} });
   handles.push(handle);
   const view = render(<Mounted state={handle} appSessionId={appSessionId} visible={visible} />);
   await settle();
