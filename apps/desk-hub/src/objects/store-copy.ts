@@ -649,7 +649,8 @@ export class StoreCopy {
    * The member's index of the machine: the kinds in which they may read a record or are named by a private count's
    * owner set, or every kind the machine listed when they own it; within a kind, the records and streams they may read,
    * by digest; and the private count summed over the owner sets that name them (a task's only for an owner of the
-   * machine, since a machine's tasks are its owners' alone). Presses are M3's.
+   * machine, since a machine's tasks are its owners' alone). The member's presses are the inbox's, which the object
+   * adds (store-inbox.ts, `summaries`).
    */
   index(caller: StoreCaller, machine: string): StoreIndex {
     const kinds: StoreIndexKind[] = [];

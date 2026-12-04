@@ -84,8 +84,6 @@ type PressRow = {
 };
 const COLUMNS = 'key, member, device, kind, record, fingerprint, signed, recorded, state, lines, answered, answer, goes';
 const OPEN = "state != 'answered'";
-/** RED: the inbox is not built yet, and refuses or answers nothing. */
-const UNBUILT: boolean = true;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const utf8Length = (text: string) => new TextEncoder().encode(text).length;
@@ -132,7 +130,6 @@ export class StoreInbox {
 
   /** Whether a press waits or is handed (`store-ask`'s `presses`). */
   holdsOpen(): boolean {
-    if (UNBUILT) return false;
     return this.sql.exec(`SELECT 1 FROM presses WHERE ${OPEN} LIMIT 1`).toArray().length > 0;
   }
 
@@ -220,7 +217,6 @@ export class StoreInbox {
    * its own bytes are confirmed (`uploaded`): a hash alone opens nothing.
    */
   admitUpload(member: MemberId, sha: Hex64, length: number | null, now: number): Answer<{ admission: string }> {
-    if (UNBUILT) return refused('not-found', 'not built');
     if (length === null) return refused('bad-shape', 'Content-Length is required');
     if (length > STORE_FILE_MAX_BYTES) return refused('too-large', `a file is at most ${STORE_FILE_MAX_BYTES} bytes`);
     const state = this.sql.exec<{ state: string }>('SELECT state FROM files WHERE sha256 = ?', sha).toArray()[0]?.state;
@@ -254,7 +250,6 @@ export class StoreInbox {
 
   /** A file the machine may fetch: held, and named by a press that waits or is handed; `not-found` otherwise. */
   file(sha: Hex64): Answer<{ size: number }> {
-    if (UNBUILT) return refused('not-found', 'not built');
     const row = this.sql
       .exec<{ size: number }>("SELECT size FROM files WHERE sha256 = ? AND state = 'held' AND EXISTS (SELECT 1 FROM press_files WHERE sha256 = ?)", sha, sha)
       .toArray()[0];
@@ -272,7 +267,6 @@ export class StoreInbox {
    * `ROWS_MAX` go. On a machine silent past its bound it is recorded and ended `machine-gone` at once.
    */
   take(caller: StoreCaller, press: Press, verdict: PressChecked, now: number): Answer<{ view: StorePressView; made: boolean }> {
-    if (UNBUILT) return refused('not-found', 'not built');
     const fingerprint = pressFingerprint(press);
     const held = this.row(press.key);
     if (held && held.member === caller.member && held.fingerprint === fingerprint) return ok({ view: this.viewOf(held), made: false });
@@ -313,14 +307,12 @@ export class StoreInbox {
 
   /** A press's view, for the member who pressed it alone; `not-found` for any other, as for a key never pressed. */
   fate(member: MemberId, key: string): Answer<StorePressView> {
-    if (UNBUILT) return refused('not-found', 'not built');
     const row = this.row(key);
     return row && row.member === member ? ok(this.viewOf(row)) : { ok: false, error: 'not-found' };
   }
 
   /** The member's cancel: a waiting press ends `cancelled`; a handed one is `handed`, an answered one `answered`. */
   cancel(member: MemberId, key: string, now: number): Answer<StorePressView> {
-    if (UNBUILT) return refused('not-found', 'not built');
     const row = this.row(key);
     if (!row || row.member !== member) return { ok: false, error: 'not-found' };
     if (row.state === 'handed') return refused('handed', 'the machine was handed the press: it can no longer be cancelled');
@@ -347,7 +339,6 @@ export class StoreInbox {
    * made handed in this step, which is what keeps a cancel and a delivery from both winning.
    */
   hand(call: StorePressesCall): StorePressesAnswer {
-    if (UNBUILT) return { v: 1, presses: [], more: false };
     const select = `SELECT key, member, state, press, recorded FROM presses WHERE ${OPEN}`;
     const order = 'ORDER BY recorded, key LIMIT ?';
     type Open = { key: string; member: string; state: PressState; press: string; recorded: number };
@@ -381,7 +372,6 @@ export class StoreInbox {
    * answered. Answered at `now`.
    */
   answer(call: StoreAnswersCall, now: number): StoreAnswersAnswer {
-    if (UNBUILT) return { v: 1, confirmed: [], gone: call.answers.map(answerRef) };
     const confirmed: PressAnswerRef[] = [];
     const gone: PressAnswerRef[] = [];
     this.storage.transactionSync(() => {
@@ -436,7 +426,6 @@ export class StoreInbox {
   /** A summary of each of the member's own presses, in the order they were recorded: what the index carries. `parts` is
    * the answer's parts held, which rises when the fate is worth reading again. */
   summaries(member: MemberId): StorePressSummary[] {
-    if (UNBUILT) return [];
     const verdicts = new Map(
       this.sql
         .exec<{ key: string; n: number }>('SELECT v.key, COUNT(*) AS n FROM press_verdicts v JOIN presses p ON p.key = v.key WHERE p.member = ? GROUP BY v.key', member)

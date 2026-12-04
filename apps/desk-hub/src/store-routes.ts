@@ -232,14 +232,15 @@ const MACHINE_PATH = /^\/api\/store\/machines\/([^/]+)\/(.+)$/;
 /** A member's upload, whose body is the file: never read as a call's. */
 const UPLOAD_PATH = /^\/api\/store\/machines\/[^/]+\/uploads\/([0-9a-f]{64})$/;
 type MachineRoute =
-  | { what: 'index' | 'records' | 'stream' | 'marks' | 'presses' }
+  | { what: 'presses' }
+  | { what: 'index' | 'records' | 'stream' | 'marks' }
   | { what: 'bytes' | 'uploads'; sha256: string }
   | { what: 'press' | 'cancel'; key: string };
 
 /** The route `rest` (the path after `<m>/`) names under `method`; null for none. */
 function machineRoute(rest: string, method: string): MachineRoute | null {
   const fixed = { index: 'GET', records: 'POST', stream: 'GET', marks: 'PUT', presses: 'POST' } as const;
-  if (Object.hasOwn(fixed, rest)) return fixed[rest as keyof typeof fixed] === method ? { what: rest as keyof typeof fixed } : null;
+  if (Object.hasOwn(fixed, rest)) return fixed[rest as keyof typeof fixed] === method ? ({ what: rest } as MachineRoute) : null;
   const file = /^(bytes|uploads)\/([0-9a-f]{64})$/.exec(rest);
   if (file) return method === (file[1] === 'bytes' ? 'GET' : 'PUT') ? { what: file[1] as 'bytes' | 'uploads', sha256: file[2] } : null;
   const press = /^presses\/([^/]+?)(\/cancel)?$/.exec(rest);
@@ -352,7 +353,8 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
   if (at.what === 'presses') {
     // The press is proven in the call that judges the way in; one out of shape is refused there, after the way in.
     const press = isStorePressCall(body.value) ? body.value.press : undefined;
-    const admitted = await registry.storeAdmitPress(identity, asked, ref, press);
+    // Typed as the Registry answers it: the RPC's own typing of a press, whose lines are the kind's open shape, loses it.
+    const admitted = (await registry.storeAdmitPress(identity, asked, ref, press)) as Awaited<ReturnType<Registry['storeAdmitPress']>>;
     if (!admitted.ok) return result(admitted);
     const taken = await store.takePress(admitted.value.caller, admitted.value.press, admitted.value.verdict);
     return taken.ok ? json(taken.value.made ? 201 : 200, taken.value.view) : memberAnswer(taken);
