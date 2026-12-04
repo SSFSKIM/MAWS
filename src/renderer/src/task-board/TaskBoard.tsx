@@ -244,11 +244,14 @@ export function TaskBoard(props: TaskBoardProps) {
   // The task's line not sent, or held, claimed in the memory as it stands and sent again as it was; nothing where none
   // waits there, or another board's attempt already carries it
   function resend(task: string): void {
-    const line = transact((current) => {
+    const line = claimAgain(task);
+    if (line) void send(line);
+  }
+  function claimAgain(task: string): BoardActLine | null | undefined {
+    return transact((current) => {
       const offered = again(current, task);
       return offered === null ? { memory: current, found: null } : { memory: offered.memory, found: offered.line };
     });
-    if (line) void send(line);
   }
 
   // A file chosen on a task's card (K38): its place taken in the task's draft at once, then checked, and staged while it
@@ -281,9 +284,12 @@ export function TaskBoard(props: TaskBoardProps) {
   // goes: a press whose files are staged goes as it was pressed, under its key, and one whose file was refused or taken
   // out is let go; a held line with files goes as it was once the connection takes files again (its claim the pending
   // line's `sending`, which its attempt leaves held again if files are no longer taken), and a line not sent while they
-  // are not is held (Y35)
+  // are not is held (Y35). A line claimed here is sent once the effect is done, as an event's would be
   const takesFiles = host.takesFiles;
   useEffect(() => {
+    const later = (line: BoardActLine | null | undefined) => {
+      if (line) queueMicrotask(() => void send(line));
+    };
     for (const [id, kept] of Object.entries(memory.tasks)) {
       const ready = queuedState(kept);
       const waiting = kept.queued?.key;
@@ -293,12 +299,12 @@ export function TaskBoard(props: TaskBoardProps) {
           const going = pressQueued(current, id);
           return going === null || going.line.key !== waiting ? { memory: current, found: null } : { memory: going.memory, found: going.line };
         });
-        if (line) void send(line);
+        later(line);
       }
       const pending = kept.pending;
       if (pending === null || !carriesFiles(pending.line)) continue;
       if (!takesFiles && pending.state === 'not-sent') onMemory((current) => (taskMemory(current, id).pending?.key === pending.key && taskMemory(current, id).pending?.state === 'not-sent' ? hold(current, pending.key) : current));
-      if (takesFiles && pending.state === 'held') resend(id);
+      if (takesFiles && pending.state === 'held') later(claimAgain(id));
     }
   });
 
