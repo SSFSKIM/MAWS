@@ -10,6 +10,7 @@ import { fakeClient, type FakeClient } from '../../../../../test/support/fake-cl
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import { connectPeers, keepLevel, retryPeers, showLevel, showPeers, touchPeers, usePeers } from './store';
+import { resetThreadStanding, useThreadStanding } from '../../sessions/thread-standing'; // M3
 
 const S = at('app-s' as AppSessionId);
 const P = at('app-p' as AppSessionId);
@@ -207,5 +208,26 @@ describe('a turn’s end', () => {
     touchPeers(S);
     await settle();
     expect(fake.invoked('peers.touch')).toEqual([{ appSessionId: S }]);
+  });
+});
+
+// M3 (§9): every peer it shows that is a thread is marked, with what its answer says of it, for the tab's guard
+describe('the marks', () => {
+  beforeEach(() => resetThreadStanding());
+
+  it('marks each thread an answer shows, the spawner’s and a level’s too, and no session MAWS runs', async () => {
+    const lead = at('app-lead' as AppSessionId);
+    const ended = at('app-ended' as AppSessionId);
+    const maws = at('app-maws' as AppSessionId);
+    await shown();
+    await fake.reply('peers.list', { ...read(1, [peer(P, { state: 'stopped' }), peer(ended, { state: 'ended' }), peer(maws, { thread: false })]), spawner: { kind: 'peer', peer: peer(lead, { state: 'working' }) } });
+    const release = keepLevel(P);
+    showLevel(P);
+    await settle();
+    await fake.reply('peers.list', read(1, [peer(R)]));
+    const { marked, known } = useThreadStanding.getState();
+    expect([...marked].sort()).toEqual([P, R, ended, lead].sort());
+    expect(Object.fromEntries(known)).toEqual({ [P]: 'stopped', [ended]: 'ended', [lead]: 'live', [R]: 'live' });
+    release();
   });
 });

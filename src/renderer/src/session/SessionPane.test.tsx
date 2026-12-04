@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { addressOf } from '@shared/machine/address';
-import { item, record, remoteRow, T0 } from '../../../../test/support/builders';
+import { item, record, remoteRow, status, T0 } from '../../../../test/support/builders'; // Peers M3: status
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { useAttention } from '../stores/attention';
@@ -30,6 +30,7 @@ import { builder } from '../transcript/model/test-events'; // UX wave U12a
 import { COMPUTER_USE_COPY } from '../computer-use/copy'; // UX wave U12a
 import { COMPUTER_USE_SETTLE_MS } from '../computer-use/strip-state'; // UX wave U12a
 import { openBtwCard, resetSideQuestions } from '../side/store'; // UX wave U4a
+import { markThread, resetThreadStanding, STANDING_COPY } from '../sessions/thread-standing'; // Peers M3
 
 const nine = scenarioFile('nine-sessions');
 const idOf = (title: string) => pageScenario(nine).sessions.find((r) => r.title.text === title)!.appId; // P5 O6 M2: the page's id
@@ -391,5 +392,40 @@ describe('session pane', () => {
       act(() => applyRemoteSession(remoteSessionState(REMOTE, { stream: 'ended', reason: READ_REFUSED })));
       expect(screen.getByRole('status').textContent).toContain('mini can’t place this session');
     });
+  });
+});
+
+// Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §9, R9): a sminos thread Peers showed, in its tab
+describe('a thread Peers showed', () => {
+  const T = at('app-thread' as AppSessionId);
+  beforeEach(() => {
+    resetThreadStanding();
+    registerSlot('transcript', () => <p>transcript</p>);
+    registerSlot('composer', ({ appSessionId }) => <p>composer {appSessionId}</p>);
+    useSessions.setState((s) => ({ records: new Map(s.records).set(T, record(T, { holder: { kind: 'none' } })), engine: new Map() }));
+  });
+  afterEach(() => resetThreadStanding());
+
+  it('draws Ended where its composer was once known ended, and no input', () => {
+    markThread(T, 'ended');
+    render(<SessionPane appSessionId={T} paneIndex={0} />);
+    expect(screen.getByText(STANDING_COPY.ended)).toBeTruthy();
+    expect(screen.queryByText(`composer ${T}`)).toBeNull();
+  });
+
+  it('says above its composer that a send restarts it in MAWS while no process runs it, and shows it once it stops while open', () => {
+    markThread(T, 'live');
+    act(() => useSessions.getState().applyStatus({ appSessionId: T, status: status(T, { process: 'ready' }) }, TEST_MACHINE));
+    render(<SessionPane appSessionId={T} paneIndex={0} />);
+    expect(screen.queryByText(STANDING_COPY.stopped)).toBeNull();
+    act(() => useSessions.getState().applyStatus({ appSessionId: T, status: status(T, { process: 'exited' }) }, TEST_MACHINE));
+    const notice = screen.getByText(STANDING_COPY.stopped);
+    expect(notice.compareDocumentPosition(screen.getByText(`composer ${T}`)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('says nothing for a session Peers never showed', () => {
+    render(<SessionPane appSessionId={T} paneIndex={0} />);
+    expect(screen.queryByText(STANDING_COPY.stopped)).toBeNull();
+    expect(screen.getByText(`composer ${T}`)).toBeTruthy();
   });
 });

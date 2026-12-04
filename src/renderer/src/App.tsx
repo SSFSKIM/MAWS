@@ -67,6 +67,7 @@ import { connectSignInEvents } from './customize/connectors/sign-in';
 import { connectAgentWorkEvents } from './ipc/events';
 import { agentsDevSurface, agentTranscriptActions, registerAgentTools } from './tools/agents';
 import { registerPeersTool } from './tools/peers'; // Peers M2: beside the agent tools
+import { connectThreadStanding } from './sessions/thread-standing'; // Peers M3: the guard before a thread Peers showed is started
 // C8b end
 // C11 start
 import { registerGatewayActions } from './gateway/actions';
@@ -266,6 +267,7 @@ export function App() {
   // on disk refreshes its checklist; development builds expose the stores the live acceptance reads.
   useEffect(() => registerAgentTools(), []);
   useEffect(() => registerPeersTool(), []); // Peers M2 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6): after Agents
+  useEffect(() => connectThreadStanding(), []); // Peers M3 (§9): the command client asks where a thread Peers showed stands before starting it
   useEffect(() => registerTranscriptActions(agentTranscriptActions), []);
   useEffect(() => connectAgentWorkEvents(), []);
   useEffect(() => {
