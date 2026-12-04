@@ -27,7 +27,7 @@ import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
 import { DOOR_NOT_STARTED, putLines } from './door';
 import { GONE, imageTypeOfName, isInboxConfined, isRecord, readBody, writeUpload } from './files';
 import { locateSminos, type LocateDeps, type Located, type ProofCache } from './locate';
-import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, recordStamp, recordStampSync, sheetRoot, type RecordIo } from './reader';
+import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, recordStamp, recordStampSync, sheetRoot, type RecordIo, type RecordKept, type Unreadable } from './reader';
 import { SHEET_TIMING, type SheetTiming } from './timing';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { admitPut, byOf, keptOf } from './remote'; // the question sheet's C6.1
@@ -73,7 +73,9 @@ export type SheetHeld = { complete: boolean; records: ReadonlyMap<string, string
  * keeps the record, a former keeper, or any of them on a record that fell back, which has no deliverer).
  */
 // C8 (M4's fix round): `fellBack`, the record fell back (its keeper takes no more answers); `unreadable`, the session's own
-// record cannot be read, so nothing names its keeper: its storage session stands in, and no answer is judged on it
+// record cannot be read and nothing in it names a keeper: its storage session stands in, and no answer is judged on it.
+// The C6 recomposition (A-F1): a record that cannot be read but whose state still names its keeper resolves as a
+// readable one does, under that keeper (reader.ts' `keptOfState`), and carries no `unreadable`.
 export type SheetResolved = { storage: string; keeper: string; keeperGen: number; role: 'keeper' | 'predecessor'; fellBack?: true; unreadable?: true };
 /**
  * C8 (M4's fix round): the record an answer was read from, as the endpoint binds it: its keeper and generation, and whether
@@ -98,7 +100,8 @@ export interface SheetService {
   readVerified(session: string, options?: { locate?: boolean }): Promise<VerifiedRead>;
   // C8 (M4's fix round): the provenance of the record `session` has a role on as the disk holds it now (its files' stamp
   // looked at, the record read again where it moved since the last read); null where it cannot be verified now (being
-  // written) or cannot be read (an unreadable record names no keeper)
+  // written) or names no keeper (a record it cannot read whose state names none; one whose state names its keeper
+  // answers that keeper: A-F1)
   current(session: string): Promise<SheetProvenance | null>;
   // C8 (M4's fix round 2): synchronous, two `stat` calls: whether the record `session` has a role on moved on the disk
   // since the service last read it (its files' stamp differs from that read's, or that read could not pair); false where
@@ -125,9 +128,11 @@ export interface SheetService {
 }
 
 // One record as the service last verified it: its model (null when unreadable), its summary, what an announcement is
-// decided by (`mark`), and the files' stamp the poll compares (null: read again at the next tick).
+// decided by (`mark`), and the files' stamp the poll compares (null: read again at the next tick). `kept` (A-F1): for a
+// record it cannot read, the keeper its state still names, where it names one.
 interface Entry {
   model: SheetModel | null;
+  kept?: RecordKept;
   summary: SheetSummary;
   mark: string;
   stamp: string | null;
@@ -139,6 +144,7 @@ const BUSY: SheetRecordRead = { status: 'busy' };
 const sameFacts = (a: Facts, b: Facts): boolean => a.appSessionId === b.appSessionId && a.title === b.title && a.live === b.live;
 const refused = (message: string): SheetPutResult => ({ ok: false, why: 'refused', message });
 const NO_SHEET: SheetPutResult = { ok: false, why: 'no-sheet', message: 'This session has no question sheet on this Mac.' };
+const UNREADABLE_PUT = 'This sheet was written by a newer sminos, so it can’t be answered from another device.';
 const OUT_OF_TIME: SheetPutResult = { ok: false, why: 'failed', message: 'The sminos command did not answer in time; send again.' };
 const sameDoor = (a: DoorState, b: DoorState): boolean => JSON.stringify(a) === JSON.stringify(b); // each built here, keys in one order
 // Something a person could act on: an open question, or a dismissal they could take back.
@@ -169,21 +175,30 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   const toldUnknown = new Set<string>();
   let listedUnknown = false;
 
-  // C8 (N20): a record's app session is its keeper's, else its storage session's; one that cannot be read, its storage session's
-  const factsOf = (session: string, model: SheetModel | null): Facts => {
-    const keeper = model?.keeper;
-    return (keeper !== undefined && keeper !== session ? deps.sessionOf(keeper) : null) ?? deps.sessionOf(session) ?? NO_FACTS;
-  };
+  // C8 (N20): a record's app session is its keeper's, else its storage session's; one that cannot be read, the keeper's its
+  // state still names (A-F1), else its storage session's
+  const keeperNamed = (entry: Pick<Entry, 'model' | 'kept'>): string | undefined => entry.model?.keeper ?? entry.kept?.keeper;
+  const factsOf = (session: string, keeper: string | undefined): Facts =>
+    (keeper !== undefined && keeper !== session ? deps.sessionOf(keeper) : null) ?? deps.sessionOf(session) ?? NO_FACTS;
 
   // C8 (§T7): the record a session has a role on, from the records held: one whose keeper or former keepers name it (the
-  // pointer sminos keeps, read from the record itself), else its own directory's. A record that cannot be read names
-  // only its own session, as its keeper.
+  // pointer sminos keeps, read from the record itself), else its own directory's. A record that cannot be read is named
+  // by its own session and by the keeper its state still names (A-F1), else by its own session alone, as its keeper.
   const roleOf = (session: string, model: SheetModel): SheetResolved | null => {
     const named = session === model.session || session === model.keeper || (model.formerKeepers ?? []).includes(session);
     if (!named) return null;
     const keeper = keeperOf(model);
     return { storage: model.session, keeper, keeperGen: model.keeperGen ?? 0, role: model.fallback === undefined && session === keeper ? 'keeper' : 'predecessor', ...(model.fallback === undefined ? {} : { fellBack: true as const }) };
   };
+  // A-F1: the role of `session` on a record this build cannot read, whose state names `kept` (its storage session, its
+  // keeper or a former keeper asked)
+  const unreadableRole = (session: string, storage: string, kept: RecordKept): SheetResolved => ({
+    storage,
+    keeper: kept.keeper,
+    keeperGen: kept.keeperGen,
+    role: kept.fellBack !== true && session === kept.keeper ? 'keeper' : 'predecessor',
+    ...(kept.fellBack === true ? { fellBack: true as const } : {}),
+  });
   const provenanceOf = (resolved: Pick<SheetResolved, 'keeper' | 'keeperGen' | 'fellBack'>): SheetProvenance => ({ keeper: resolved.keeper, keeperGen: resolved.keeperGen, ...(resolved.fellBack === true ? { fellBack: true as const } : {}) });
   // Two reads of one record agree on its provenance: its keeper, its generation and whether it fell back (or neither is)
   const sameProvenance = (a: SheetModel | null, b: SheetModel | null): boolean =>
@@ -192,7 +207,14 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     if (!isSheetSession(session)) return null;
     let former: SheetResolved | null = null;
     for (const [storage, entry] of entries) {
-      if (storage === session || entry.model === null) continue;
+      if (storage === session) continue;
+      if (entry.model === null) {
+        // A-F1: as a readable record: named its keeper first, else a former keeper
+        if (entry.kept === undefined) continue;
+        if (entry.kept.keeper === session) return unreadableRole(session, storage, entry.kept);
+        if (entry.kept.formerKeepers?.includes(session) === true) former ??= unreadableRole(session, storage, entry.kept);
+        continue;
+      }
       const found = roleOf(session, entry.model);
       if (found === null) continue;
       if (entry.model.keeper === session) return found;
@@ -201,7 +223,8 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     if (former !== null) return former;
     const own = entries.get(session);
     if (own === undefined) return null;
-    return own.model === null ? { storage: session, keeper: session, keeperGen: 0, role: 'keeper', unreadable: true } : roleOf(session, own.model);
+    if (own.model !== null) return roleOf(session, own.model);
+    return own.kept === undefined ? { storage: session, keeper: session, keeperGen: 0, role: 'keeper', unreadable: true } : unreadableRole(session, session, own.kept);
   }
   // The directory a session's acts reach: its record's storage session, else its own name (a record not held yet)
   const storageOf = (session: string): string => resolve(session)?.storage ?? session;
@@ -225,7 +248,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   // tick. It answers what it verified (C6.3).
   async function readOnce(session: string): Promise<VerifiedRead> {
     const stamp = await stampOf(session);
-    const result = await readRecord(home!, session, io).catch(() => ({ unreadable: UNREADABLE.record }));
+    const result = await readRecord(home!, session, io).catch((): Unreadable => ({ unreadable: UNREADABLE.record }));
     if (stopped) return { fresh: false };
     const was = entries.get(session) ?? null;
     if (result === null) found.delete(session);
@@ -241,11 +264,17 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       if (was !== null) was.stamp = null;
       return { fresh: false };
     }
-    const facts = factsOf(session, 'model' in result ? result.model : null);
-    const entry: Entry =
-      'model' in result
-        ? { model: result.model, summary: summaryOf(result.model, facts), mark: markOf(result.model, stamp), stamp }
-        : { model: null, summary: { session, ...facts, seq: 0, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: true }, mark: `unreadable:${result.unreadable}`, stamp };
+    const facts = (keeper: string | undefined) => factsOf(session, keeper);
+    let entry: Entry;
+    if ('model' in result) entry = { model: result.model, summary: summaryOf(result.model, facts(result.model.keeper)), mark: markOf(result.model, stamp), stamp };
+    else {
+      // A-F1: the keeper its state still names, which the summary names as a readable record's would, and whose change is announced
+      const { kept } = result;
+      const keeper = kept !== undefined && kept.keeper !== session ? { keeper: kept.keeper } : {};
+      const summary: SheetSummary = { session, ...facts(kept?.keeper), seq: 0, open: 0, queued: 0, pending: 0, hidden: 0, oldestAskedAt: null, unreadable: true, ...keeper };
+      const mark = `unreadable:${result.unreadable}:${kept === undefined ? '' : `${kept.keeper}:${kept.keeperGen}:${kept.fellBack === true ? 'fell-back' : ''}`}`;
+      entry = { model: null, ...(kept === undefined ? {} : { kept }), summary, mark, stamp };
+    }
     entries.set(session, entry);
     if (was === null || was.mark !== entry.mark || !sameFacts(was.summary, entry.summary)) announce(session, entry.summary, was?.summary ?? null);
     return { fresh: true, model: entry.model };
@@ -373,7 +402,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     queueMicrotask(() => {
       projecting = false;
       for (const [session, entry] of entries) {
-        const facts = factsOf(session, entry.model);
+        const facts = factsOf(session, keeperNamed(entry));
         if (sameFacts(entry.summary, facts)) continue;
         const was = entry.summary;
         entry.summary = { ...entry.summary, ...facts };
@@ -697,6 +726,14 @@ export function registerSheet(service: SheetService, register: Register): void {
     if (!context.remote) return service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const }))); // a local caller's `bound` and `judged` are not read
     const op = context.op;
     if (op === undefined) return refused('A remote put is a claimed act.');
+    // The C6 recomposition (the branch review): a record this build cannot read is shown to another device as that alone,
+    // so it takes no line from one either. `current` brings the inventory up to the disk first (after the first scan, the
+    // record read again where its files moved), so the word is the record's now. The phone's put is refused already, in
+    // its own words, since its check finds no model (`admitPut`)
+    if (op.clientClass === 'native-mac') {
+      await service.current(session);
+      if (service.summary(service.resolve(session)?.storage ?? session)?.unreadable === true) return refused(UNREADABLE_PUT);
+    }
     // C6.3 (V8): the phone's lines checked against a model this act's own read verified, before the door
     const refusal = await admitPut(op.clientClass, () => service.readVerified(session), lines, bound);
     if (refusal !== null) return refusal;

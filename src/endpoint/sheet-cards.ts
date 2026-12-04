@@ -41,7 +41,7 @@
 // (an outcome's `notDelivered` keeps its disposition without the id): the phone draws none.
 import { randomBytes } from 'node:crypto';
 import { SHEET_WITHDRAWN, type SheetCardsBody } from '@shared/sheet/cards';
-import type { SheetViewPage } from '@shared/sheet/view';
+import type { SheetViewItem, SheetViewPage } from '@shared/sheet/view';
 import type { SessionRanks } from './authorize';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
@@ -110,13 +110,23 @@ type Part = {
 /** M4's fix round: a page as the phone is given it: no successor named (the step that admits none). */
 const withoutSuccessors = <T>(value: T): T => successorsAsSeen(() => ({ is: 'lost' }), value);
 /**
- * C8 (the branch review): a page as this channel's phone reads it: page 0's `withdrawn` only for a phone that listed
- * `rl2.sheet-withdrawn`; an older phone's strict page schema would refuse the whole page with it.
+ * C8 (the branch review): a page as this channel's phone reads it. A phone that did not list `rl2.sheet-withdrawn` is a
+ * build from before C8, whose page schema is strict throughout and refuses a whole page that holds a field it does not
+ * know. So it gets page 0 without `withdrawn` and, the C6 recomposition (B-F1), each pending stub without `seam` and
+ * `notDelivered`. The build that lists the name is the one that reads all three.
  */
 const pageFor = (channel: { capabilities: readonly string[] }, page: SheetViewPage): SheetViewPage => {
-  if (page.withdrawn === undefined || channel.capabilities.includes(SHEET_WITHDRAWN)) return page;
+  if (channel.capabilities.includes(SHEET_WITHDRAWN)) return page;
   const { withdrawn: _withdrawn, ...older } = page;
   void _withdrawn;
+  return { ...older, items: page.items.map(olderItem) };
+};
+/** B-F1: a pending stub as a phone from before C8 reads it: without the move's disposition. Any other item as it is. */
+const olderItem = (item: SheetViewItem): SheetViewItem => {
+  if (item.part !== 'stub' || item.of !== 'pending' || (item.seam === undefined && item.notDelivered === undefined)) return item;
+  const { seam: _seam, notDelivered: _notDelivered, ...older } = item;
+  void _seam;
+  void _notDelivered;
   return older;
 };
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);

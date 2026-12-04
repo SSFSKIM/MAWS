@@ -524,6 +524,64 @@ describe('a page of the phone’s cut', () => {
     expect(await t.service.current(NONE)).toEqual({ keeper: NONE, keeperGen: 0 });
   });
 
+  // The C6 recomposition (A-F1): a record a newer sminos wrote still names its keeper in its state. Both its addresses
+  // resolve to it, on that keeper; its answers name that keeper and hold nothing of it but that it cannot be read
+  it('names the keeper a record it cannot read still names, under either address, and its answers hold nothing else of it', async () => {
+    const t = start();
+    const [X, Y] = ['5eed0000-0000-4000-8000-0000000c63bc', '5eed0000-0000-4000-8000-0000000c63bd'];
+    seedRecord(t.home, 'two-surfaces', 'before', X);
+    // moved to Y, then rewritten with a closing of a kind this build does not read
+    rewriteState(t.home, X, (state) => ({ ...state, keeper: Y, keeperGen: 1, closed: { ...state.closed, q9: { how: 'expired', at: AT, revision: 1, asker: 'main' } } }));
+    await t.service.read(X);
+    expect(t.service.summary(X)).toMatchObject({ session: X, unreadable: true, open: 0, keeper: Y });
+    for (const address of [X, Y]) {
+      expect(t.service.resolve(address), address).toEqual({ storage: X, keeper: Y, keeperGen: 1, role: address === Y ? 'keeper' : 'predecessor' });
+      expect(await t.service.current(address), address).toEqual({ keeper: Y, keeperGen: 1 });
+      expect(await cardsPage(t.service, address, 0), address).toMatchObject({ unreadable: true, keeper: Y, keeperGen: 1, page: { session: address, exists: false, items: [], pages: 1 } });
+      expect(await viewPage(t.service, address, 0), address).toMatchObject({ exists: false, items: [], keeper: Y, keeperGen: 1 });
+    }
+  });
+
+  // The branch review: a chain X to Y to Z names Y a former keeper; Y's address resolves to the record, on Z, as it does
+  // for a record this build can read
+  it('resolves a former keeper a record it cannot read still names to that record, on its keeper', async () => {
+    const t = start();
+    const [X, Y, Z] = ['5eed0000-0000-4000-8000-0000000c63be', '5eed0000-0000-4000-8000-0000000c63bf', '5eed0000-0000-4000-8000-0000000c63c0'];
+    seedRecord(t.home, 'two-surfaces', 'before', X);
+    rewriteState(t.home, X, (state) => ({ ...state, keeper: Z, keeperGen: 2, formerKeepers: [Y], closed: { ...state.closed, q9: { how: 'expired', at: AT, revision: 1, asker: 'main' } } }));
+    await t.service.read(X);
+    expect(t.service.summary(X)).toMatchObject({ unreadable: true, keeper: Z });
+    expect(t.service.resolve(Y)).toEqual({ storage: X, keeper: Z, keeperGen: 2, role: 'predecessor' });
+    expect(await t.service.current(Y)).toEqual({ keeper: Z, keeperGen: 2 });
+  });
+
+  // The branch review: a record this build cannot read takes no line from another device; it says so, and nothing is run
+  it('refuses a remote put to a record it cannot read, and runs no door', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces', 'before', TWO);
+    rewriteState(t.home, TWO, (state) => ({ ...state, closed: { ...state.closed, q9: { how: 'expired', at: AT, revision: 1, asker: 'main' } } }));
+    await t.service.read(TWO);
+    expect(t.service.summary(TWO)).toMatchObject({ unreadable: true });
+    const handlers = wire(t.service);
+    const line: SheetLine = { v: 1, key: 'maws-0000c63c', kind: 'answer', id: 'q1', revision: 1, picks: ['Yes'], by: 'maws' };
+    expect(await handlers.remote('sheet.put', { session: TWO, lines: [line] }, { clientClass: 'native-mac' })).toMatchObject({ ok: false, why: 'refused' });
+    expect(t.ran()).toEqual([]);
+    expect(t.inbox(TWO)).toEqual([]);
+  });
+
+  // The branch review's re-check: the refusal reads the record as the disk holds it, not as the watch last saw it
+  it('refuses a remote put to a record rewritten unreadable a moment before, the watch not caught up', async () => {
+    const t = start(undefined, { pollMs: 60_000, debounceMs: 60_000 }); // the watch does not read it again in this test
+    seedRecord(t.home, 'two-surfaces', 'before', TWO);
+    await t.service.read(TWO);
+    expect(t.service.summary(TWO)).toMatchObject({ unreadable: false });
+    rewriteState(t.home, TWO, (state) => ({ ...state, closed: { ...state.closed, q9: { how: 'expired', at: AT, revision: 1, asker: 'main' } } }));
+    const handlers = wire(t.service);
+    const line: SheetLine = { v: 1, key: 'maws-0000c63d', kind: 'answer', id: 'q1', revision: 1, picks: ['Yes'], by: 'maws' };
+    expect(await handlers.remote('sheet.put', { session: TWO, lines: [line] }, { clientClass: 'native-mac' })).toMatchObject({ ok: false, why: 'refused' });
+    expect(t.inbox(TWO)).toEqual([]);
+  });
+
   it('says the door only for a sheet that can be answered, as the view does (N23)', async () => {
     const t = start();
     seedRecord(t.home, 'two-surfaces');
