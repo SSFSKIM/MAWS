@@ -10,11 +10,11 @@
 // measures the page's rows at their sizes, each of which, above the reader, moves them again. A row the list has not
 // rendered (a page longer than its overscan) is jumped to by index first, then held the same way: its index among the
 // rows the list draws (`indexOf`), which in the report are not the held rows (a closed working record stands for the
-// rows it folds).
+// rows it folds). A reader's own move, or a jump the list's handle was asked for, ends the hold.
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 import type { Row } from '../../transcript/model/rows';
 import type { TranscriptListHandle } from '../../transcript/view/Transcript';
-import { watchReaderIntent } from './reader-intent';
+import { LIST_COMMANDED, watchReaderIntent } from './reader-intent';
 
 /** Rows keyed by their turn (which a rebuild can rename), a record line of the to-human view (whose id changes as it opens or folds), or drawn by the stream (which a row replaces). */
 const VOLATILE = /^(time|divider|record-fold|desk-stream):/;
@@ -76,6 +76,8 @@ export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandl
       correcting.current = null;
     };
     const stopWatching = watchReaderIntent(scroller, yieldToReader); // ahead of `scrolled`: a reader's scroll stops the hold first
+    // and so does a jump the list was asked for (find's, a prompt's): where it took the reader is their place
+    scroller.addEventListener(LIST_COMMANDED, yieldToReader);
     const scrolled = () => {
       if (correcting.current === null) place.current = placeOf(scroller);
     };
@@ -83,6 +85,7 @@ export function useKeepPlaceThroughOlderRows(list: RefObject<TranscriptListHandl
     scroller.addEventListener('scroll', scrolled, { passive: true });
     return () => {
       stopWatching();
+      scroller.removeEventListener(LIST_COMMANDED, yieldToReader);
       scroller.removeEventListener('scroll', scrolled);
       yieldToReader();
     };

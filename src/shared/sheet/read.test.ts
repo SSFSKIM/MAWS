@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { SheetModelSchema, SheetStateSchema, type SheetModel, type SheetState } from './model';
 import { lineError, modelOf, sheetHolds, summaryOf } from './read';
 import { codePoints } from './text';
+import { readerModel } from '../../../test/support/sheet-records';
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/sheet/set/fixtures');
 const CASES = readdirSync(FIXTURES).sort();
@@ -34,8 +35,9 @@ describe('modelOf over the pinned fixtures', () => {
 
   for (const name of CASES) {
     for (const side of ['before', 'after'] as const) {
-      it(`${name}, ${side}: the model is show.${side}.json`, () => {
-        const want = readJson(join(FIXTURES, name, `show.${side}.json`));
+      // C10 (§W11): a case of version 4 that publishes `earlier.<side>.json` is read as a reader of version 3 reads it
+      it(`${name}, ${side}: the model is the set's model of this reader`, () => {
+        const want = readerModel(name, side);
         const got = sideOf(name, side);
         if (got === null) {
           expect(want).toBeNull();

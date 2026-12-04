@@ -5,6 +5,9 @@
 // it makes are the reader's too. Something waiting to move the reader (the place kept through an older page, a
 // landing) gives way to any of these. A landing also gives way to focus taken elsewhere (`focus`): the reader went to
 // the composer, the column, another control.
+/** Raised on a transcript list's scroller by a command of its handle that moves it (a jump, a find reveal): a move a
+ *  caller asked for, which is the reader's as much as their own scroll is (the U3b landing 2 panel's scalpel-3#2). */
+export const LIST_COMMANDED = 'transcript-list-commanded';
 const INTENT = ['wheel', 'touchstart', 'touchmove', 'pointerdown'] as const;
 /** A press or a touch, from its start on the scroller until it ends anywhere: while one is down, a scroll is the reader's. */
 const GESTURE_START = ['touchstart', 'pointerdown'] as const;

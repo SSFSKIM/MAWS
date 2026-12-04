@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { modelOf } from '@shared/sheet/read';
 import { SheetStateSchema } from '@shared/sheet/model';
 import { UNREADABLE, listRecords, readRecord, recordIo, sheetRoot, type RecordIo } from './reader';
+import { readerModel } from '../../../test/support/sheet-records';
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/sheet/set/fixtures');
 const CASES = readdirSync(FIXTURES).sort();
@@ -75,10 +76,11 @@ describe('listRecords', () => {
 });
 
 describe('readRecord', () => {
-  it('reads every side of every fixture of the pin as its show.*.json, in place', async () => {
+  // C10 (§W11): a case of version 4 that publishes `earlier.<side>.json` is read as a reader of version 3 reads it
+  it('reads every side of every fixture of the pin as the set’s model of this reader, in place', async () => {
     for (const name of CASES) {
       for (const side of ['before', 'after'] as const) {
-        const want = readJson(join(FIXTURES, name, `show.${side}.json`));
+        const want = readerModel(name, side);
         const got = await readRecord(join(FIXTURES, name, side), sessionOf(name));
         expect(got, `${name} ${side}`).toStrictEqual(want === null ? null : { model: want });
       }
@@ -90,12 +92,15 @@ describe('readRecord', () => {
     const session = sessionOf('references');
     const path = join(sheetRoot(home), session, 'state.json');
     const state = readJson(path) as Record<string, unknown>;
+    // the C6 recomposition (A-F1): a state of version 1 naming this record's session still names its keeper (here
+    // none, so its own session, at generation 0); a state of another version names none
+    const own = { keeper: session, keeperGen: 0 };
     writeFileSync(path, JSON.stringify({ ...state, v: 2 }));
     expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String) });
     writeFileSync(path, '{"v": 1, "session"');
     expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String) });
     writeFileSync(path, JSON.stringify({ ...state, questions: 'none' }));
-    expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String) });
+    expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String), kept: own });
     rmSync(path);
     expect(await readRecord(home, session)).toBeNull();
     expect(await readRecord(tempDir(), session)).toBeNull();
@@ -126,10 +131,50 @@ describe('readRecord', () => {
     for (const [content, reason] of cases) {
       writeFileSync(path, content);
       const read = await readRecord(home, session);
-      expect(read, reason).toEqual({ unreadable: reason });
+      // A-F1: a state of version 1 naming this record's session still names its keeper
+      const named = reason === UNREADABLE.schema;
+      expect(read, reason).toEqual({ unreadable: reason, ...(named ? { kept: { keeper: session, keeperGen: 0 } } : {}) });
       expect(JSON.stringify(read)).not.toContain('private-plan');
     }
     expect(Object.values(UNREADABLE).every((reason) => !reason.includes('/'))).toBe(true);
+  });
+
+  // The C6 recomposition (A-F1): the endpoint judges a record it cannot read on the keeper its state still names
+  it('names the keeper a state it cannot read still names, and none where the state names no keeper of this record', async () => {
+    const home = homeOf('references', 'before');
+    const session = sessionOf('references');
+    const path = join(sheetRoot(home), session, 'state.json');
+    const state = readJson(path) as Record<string, unknown>;
+    // a closing of a kind this build does not read, as a newer sminos may write one
+    const newer = { closed: { q9: { how: 'expired', at: '2026-12-03T10:00:00.000Z', revision: 1, asker: 'main' } } };
+    const write = (value: unknown) => writeFileSync(path, JSON.stringify(value));
+    write({ ...state, ...newer });
+    expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.schema, kept: { keeper: session, keeperGen: 0 } });
+    write({ ...state, ...newer, keeper: A, keeperGen: 2, formerKeepers: [B], fallback: { successor: B, at: '2026-12-03T10:00:00.000Z', why: 'later' } });
+    expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.schema, kept: { keeper: A, keeperGen: 2, formerKeepers: [B], fellBack: true } });
+    // the branch review: a keeper and its generation come as a pair, of version 1, or nothing names a keeper
+    const malformed = [
+      { keeper: 'not-a-session', keeperGen: 1 },
+      { keeper: A, keeperGen: -1 },
+      { keeper: A, keeperGen: 1.5 },
+      { keeper: A, keeperGen: 0 },
+      { keeper: A }, // no generation
+      { keeperGen: 2 }, // a generation, and no keeper
+      { formerKeepers: [B] }, // former keepers, and no keeper
+      { keeper: A, keeperGen: 1, formerKeepers: 'none' },
+      { keeper: A, keeperGen: 1, formerKeepers: [B] }, // history at generation 1, which has none (C8, §T1)
+      { keeper: A, keeperGen: 2, formerKeepers: [B, session] }, // more keepers before than generations
+      { keeper: A, keeperGen: 2, formerKeepers: ['not-a-session'] },
+      { session: A },
+    ];
+    for (const named of malformed) {
+      write({ ...state, ...newer, ...named });
+      expect(await readRecord(home, session), JSON.stringify(named)).toEqual({ unreadable: UNREADABLE.schema });
+    }
+    write({ ...state, ...newer, keeper: A, keeperGen: 1, v: 2 }); // of a version this build does not know
+    expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.version });
+    write([state]);
+    expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.version });
   });
 
   it('reads a record whose directory cannot be looked at as unreadable, never as gone', async () => {
@@ -196,7 +241,8 @@ describe('readRecord', () => {
     cpSync(join(record, 'inbox.jsonl'), inbox);
     rmSync(join(record, 'inbox.jsonl'));
     symlinkSync(inbox, join(record, 'inbox.jsonl'));
-    expect(await readRecord(elsewhere, session)).toEqual({ unreadable: UNREADABLE.notFile });
+    // the C6 recomposition (A-F1): the state itself was read, so the keeper it names is known
+    expect(await readRecord(elsewhere, session)).toEqual({ unreadable: UNREADABLE.notFile, kept: { keeper: session, keeperGen: 0 } });
   });
 
   it('marks a reference changed by its file’s size and modification time, to the millisecond', async () => {

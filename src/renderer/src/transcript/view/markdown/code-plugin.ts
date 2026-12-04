@@ -96,8 +96,35 @@ function reusable(kept: Kept, code: string): number {
   return lines;
 }
 
-/** The plugin, with a reading of what it holds for tests (perf-under-load M5a). Streamdown sees the plugin alone. */
-export type TranscriptCodePlugin = CodeHighlighterPlugin & { cached(): { characters: number; entries: number; streams: number; candidates: number } };
+/** What the idle warm-up (./warm-up.ts) does to the plugin, one step at a time (UX wave U3b, landing 2; the ruling of
+ *  2026-12-04). A language's highlighter is the one real blocks use (the plugin's own themes); `has` is true once one
+ *  is being made, by a request or by `create`, and `ready` once it is built. `sample` tokenizes one of the language's
+ *  short samples on it directly: nothing it tokenizes is cached, kept or counted, so `cached()` reads the same after. */
+export interface WarmTarget {
+  has(language: string): boolean;
+  create(language: string): void;
+  ready(language: string): boolean;
+  samples(language: string): number;
+  sample(language: string, n: number): void;
+}
+
+// Each warmed language's samples: a declaration with a string, a function, a comment, a line of control flow. Short, so
+// one sample is one short step; what they warm is the grammar's rules and the engine's compiled patterns.
+const WARM_SAMPLES: Record<string, readonly string[]> = {
+  typescript: ['const name: string = `row ${1}`;', 'export function sum(rows: number[]): number { return rows.reduce((a, b) => a + b, 0); }', '// a comment, and /* a block */', 'if (ready && rows.length > 0) { for (const row of rows) await run(row); } else throw new Error("no");'],
+  tsx: ['const label = <span className="x">{name}</span>;', 'export function Row({ row }: { row: Row }) { return <div data-id={row.id}>{row.text}</div>; }', '// a comment {/* in JSX */}', 'return items.length > 0 ? <ul>{items.map((item) => <li key={item}>{item}</li>)}</ul> : null;'],
+  javascript: ["const name = 'row' + 1;", 'export async function load(url) { const response = await fetch(url); return response.json(); }', '// a comment, and /* a block */', 'for (let i = 0; i < 10; i += 1) { if (i % 2) continue; else break; }'],
+  python: ['name: str = f"row {1}"', 'def total(rows: list[int]) -> int:\n    return sum(row for row in rows)', '# a comment', 'if rows and len(rows) > 0:\n    for row in rows:\n        print(row)\nelse:\n    raise ValueError("no")'],
+  shellscript: ['NAME="row-$1"', 'build() { local out; out=$(pnpm build 2>&1) || return 1; echo "$out"; }', '# a comment', 'if [ -f "$FILE" ]; then cat "$FILE" | grep -n "x"; else exit 1; fi'],
+  json: ['{"name": "row", "count": 1, "ok": true, "none": null}', '{"rows": [{"id": 1, "tags": ["a", "b"]}, {"id": 2.5e3}]}', '[]', '{"nested": {"deep": {"value": "\\u00e9"}}}'],
+  diff: ['--- a/src/main.ts\n+++ b/src/main.ts', '@@ -1,3 +1,4 @@\n const a = 1;\n-const b = 2;\n+const b = 3;\n+const c = 4;', 'diff --git a/x b/x\nindex 1234567..89abcde 100644', ' unchanged line\n\\ No newline at end of file'],
+  markdown: ['# A heading with `code`', '- a list item with **bold** and _italic_\n- [a link](https://example.com)', '<!-- a comment -->', '> a quote\n\n```ts\nconst x = 1;\n```'],
+  yaml: ['name: "row"\ncount: 1', 'jobs:\n  build:\n    runs-on: macos-latest\n    steps:\n      - run: pnpm build', '# a comment', 'on:\n  push:\n    branches: [main]\nenv: &defaults\n  CI: true'],
+};
+
+/** The plugin, with a reading of what it holds for tests (perf-under-load M5a) and the idle warm-up's steps (UX wave
+ *  U3b). Streamdown sees the plugin alone. */
+export type TranscriptCodePlugin = CodeHighlighterPlugin & { cached(): { characters: number; entries: number; streams: number; candidates: number }; warm: WarmTarget };
 
 export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, ThemeInput] }): TranscriptCodePlugin {
   const highlighters = new Map<string, Promise<Highlighter>>(); // per language (and theme pair)
@@ -107,14 +134,30 @@ export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, Th
   const live = new Set<Kept>(); // least recently extended first
   const candidates = new Set<Kept>(); // oldest first
 
+  const built = new Map<string, Highlighter>(); // each highlighter once it is built (the warm-up's `ready`)
+  const familyKey = (language: string, pair: [ThemeInput, ThemeInput]) => `${language}\u0000${themeName(pair[0])}\u0000${themeName(pair[1])}`;
   const highlighterFor = (language: string, pair: [ThemeInput, ThemeInput]) => {
-    const key = `${language}\u0000${themeName(pair[0])}\u0000${themeName(pair[1])}`;
+    const key = familyKey(language, pair);
     let highlighter = highlighters.get(key);
     if (!highlighter) {
       highlighter = createHighlighter({ themes: pair as ShikiThemes, langs: language === PLAIN ? [] : [language], engine }) as Promise<Highlighter>;
       highlighters.set(key, highlighter);
+      highlighter.then((done) => void built.set(key, done), () => {}); // a failure is the request's to report
     }
     return highlighter;
+  };
+  // UX wave U3b, landing 2: the idle warm-up's steps, on the highlighters real blocks use (the plugin's own themes)
+  const warm: WarmTarget = {
+    has: (language) => highlighters.has(familyKey(language, themes)),
+    create: (language) => void highlighterFor(language, themes),
+    ready: (language) => built.has(familyKey(language, themes)),
+    samples: (language) => WARM_SAMPLES[language]?.length ?? 0,
+    sample: (language, n) => {
+      const highlighter = built.get(familyKey(language, themes));
+      const text = WARM_SAMPLES[language]?.[n];
+      if (highlighter === undefined || text === undefined) return;
+      highlighter.codeToTokens(text, { lang: language as BundledLanguage, themes: { light: themeName(themes[0]), dark: themeName(themes[1]) } }); // not cached, kept or counted
+    },
   };
 
   const kept = () => {
@@ -250,6 +293,7 @@ export function createTranscriptCodePlugin({ themes }: { themes: [ThemeInput, Th
 
   return {
     cached: () => ({ characters: answers + kept(), entries: tokens.size, streams: live.size, candidates: candidates.size }),
+    warm,
     name: 'shiki',
     type: 'code-highlighter',
     getThemes: () => themes,

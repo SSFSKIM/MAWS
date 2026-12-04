@@ -128,6 +128,7 @@
     "src/renderer/src/composer/dev/resume-spec.ts",
     "src/renderer/src/harness/agents/api.ts",
     "src/renderer/src/harness/api.ts",
+    "src/renderer/src/transcript/view/pane-controls.ts", // UX wave U3b, landing 2 (M11): the harness API's key ids
     "src/renderer/src/harness/code/api.ts",
     "src/renderer/src/harness/composer/api.ts",
     "src/renderer/src/harness/composer/editor-api.ts",
@@ -233,6 +234,7 @@
     "test/support/staged-move.ts", // board 940 (the continued session's M5): e2e:lane-a stages the engine's move
     "test/support/stub-engine-bin.ts", // P5 O16 M2b: the hosted supervisor scenes' engine (e2e/support/stub-engine.ts)
     "test/support/synth-transcript.ts",
+    "test/support/task-split.ts", // UX wave U3b, landing 2 (acceptance 26): the measured find scenes split a window at the jump
     "test/support/terminal-lines.ts", // UX wave U8b (Addendum 5): the terminal spec reads soft-wrapped rows joined
     "test/support/to-human-plugin.ts", // P4-R7z: the to-human spec installs the plugin's style and the plugin in its scratch home
     "test/support/widget-backend.ts",

@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { bareOf } from '@shared/machine/address';
-import { digest, record } from '../../../../test/support/builders';
+import { digest, record, status } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { resetSlots, useSlot } from '../app/slots';
@@ -15,7 +15,7 @@ import { useSessions } from '../stores/sessions';
 import { ticks, useTranscriptStore } from '../stores/transcript';
 import { resetShellStores } from '../test-support/shell-stores';
 import { builder } from './model/test-events';
-import { connectTranscript, ShellTranscript } from './shell';
+import { connectTranscript, ShellTranscript, useRunningLaunch } from './shell';
 import { DEFAULT_ACTIONS } from './view/default-actions';
 import { registeredActions } from './view/registry';
 import { useForkUnavailable } from '../lane-b/remote-unavailable'; // UX wave U3b
@@ -65,6 +65,27 @@ describe('the answer’s Fork', () => {
     disconnect();
     expect(registeredActions().forkFrom).toBeUndefined();
     disconnect = connectTranscript();
+  });
+});
+
+// UX wave U3b, landing 2 (decision 35, Interfaces §P): Edit above a compaction reads the session's running launch from the
+// engine status this window holds; none while the process ends or has ended, or where no status is held.
+describe('the running launch', () => {
+  it('is registered, and reads the status’s launch while its process runs', () => {
+    expect(registeredActions().useRunningLaunch).toBe(useRunningLaunch);
+    const id = at('app-launch') as AppSessionId;
+    const { result } = renderHook(() => useRunningLaunch(id));
+    expect(result.current).toBeNull(); // no status in this window
+    act(() => useSessions.setState({ engine: new Map([[id, { ...status(id), launchId: 'L1', process: 'ready' }]]) }));
+    expect(result.current).toBe('L1');
+    act(() => useSessions.setState({ engine: new Map([[id, { ...status(id), launchId: 'L1', process: 'initializing' }]]) }));
+    expect(result.current).toBe('L1');
+    for (const process of ['exiting', 'exited'] as const) {
+      act(() => useSessions.setState({ engine: new Map([[id, { ...status(id), launchId: 'L1', process }]]) }));
+      expect(result.current, process).toBeNull();
+    }
+    act(() => useSessions.setState({ engine: new Map([[id, { ...status(id), launchId: 'L2', process: 'ready' }]]) }));
+    expect(result.current).toBe('L2'); // launched again
   });
 });
 

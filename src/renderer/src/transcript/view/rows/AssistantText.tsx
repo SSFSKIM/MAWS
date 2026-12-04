@@ -10,17 +10,19 @@ import { readable, useWhileShown } from '../../../app/shown';
 import type { Row } from '../../model/rows';
 import { useTranscriptContext } from '../context';
 import { Markdown } from '../markdown/Markdown';
+import { useSearched } from '../searched'; // UX wave U3b, landing 2 (decision 27)
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
 export function AssistantTextRow({ row, text }: { row: Extract<Row, { kind: 'assistant_text' }>; text?: string }) {
   const { storeKey } = useTranscriptContext();
   const buffer = useWhileShown(transcriptStore, (state) => liveBuffer(state.entries[storeKey], row)); // perf-under-load M7: held while not shown
   const markdown = text ?? buffer ?? row.markdown;
+  const searched = useSearched();
   if (!row.live && markdown.trim() === '') return null;
   const streaming = row.live ? assistantPresentation(markdown, true) : null;
   if (streaming) return streaming.render({ live: true });
   return (
-    <div className={row.phase === 'answer' || row.forHuman ? 'transcript-answer' : 'transcript-commentary'}>
+    <div className={row.phase === 'answer' || row.forHuman ? 'transcript-answer' : 'transcript-commentary'} data-find-part={searched && !row.live ? 'text' : undefined}>
       {/* perf-under-load M18 (board 951): a finished block's parse is kept */}
       <Markdown markdown={markdown} live={row.live} cache={!row.live} />
     </div>
@@ -42,11 +44,13 @@ export const PARTWAY_NOTE = 'starts partway';
 // the mirror classed them (an ellipsis before a fence glued to its tag would hide the fence from the one reading).
 export function CutTextRow({ row }: { row: Extract<Row, { kind: 'assistant_text' }> }) {
   const { markdown } = row;
+  const searched = useSearched();
   return (
     <div className="transcript-cut" data-cut="" data-partway={row.partway ? '' : undefined}>
       <div className="transcript-cut-note">{row.partway ? `${CUT_NOTE} · ${PARTWAY_NOTE}` : CUT_NOTE}</div>
       {row.partway && <span className="transcript-cut-partway" aria-hidden="true">…</span>}
-      {hasMessages(markdown) ? <MarkedText text={markdown} live={false} /> : <Markdown markdown={markdown} live={false} />}
+      {/* UX wave U3b, landing 2 (decision 27): its words are the searched part, its note is not */}
+      <div data-find-part={searched ? 'text' : undefined}>{hasMessages(markdown) ? <MarkedText text={markdown} live={false} /> : <Markdown markdown={markdown} live={false} />}</div>
     </div>
   );
 }
