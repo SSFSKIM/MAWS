@@ -244,24 +244,6 @@ describe('the credential and the browsers’ file (T9, T10)', () => {
     expect(pairing.valid('0badc0de')).toBe(false);
   });
 
-  it('tells a browser’s end when it is pruned idle: at the timer’s tick, and at a later pairing’s write', () => {
-    const pairing = make();
-    const revoked: string[] = [];
-    pairing.onRevoked((gone) => void revoked.push(gone));
-    const first = paired(pairing);
-    expect(pairing.retry()).toBe(true);
-    expect(revoked).toEqual([]); // alive: nothing told
-    clock += 90 * DAY;
-    expect(pairing.retry()).toBe(true);
-    expect(revoked).toEqual([first.id]);
-    expect(pairing.retry()).toBe(true);
-    expect(revoked).toEqual([first.id]); // told once
-    const second = paired(pairing);
-    clock += 90 * DAY;
-    paired(pairing); // the exchange's own prune
-    expect(revoked).toEqual([first.id, second.id]);
-  });
-
   it('reads a file that does not parse, or whose v is not 1, as no browsers', () => {
     writeFileSync(file, '{ not json');
     expect(make().list()).toEqual({ browsers: [] }); // read as no browsers, no failure surfaced

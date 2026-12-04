@@ -52,8 +52,8 @@ export interface Pairing {
   // reads saved while the file holds a revoked credential); why: the failure's code when it did not; unread: the file
   // could not be read, so nothing was revoked
   revoke(id: string | null): { ids: string[]; saved: boolean; why?: string; unread?: true };
-  retry(): boolean; // a replace still owed is tried again, and a browser gone idle pruned; true once none is owed
-  onRevoked(listener: (id: string) => void): () => void; // the live connections' end: a revocation, a browser dropped for a newer one, or one pruned idle
+  retry(): boolean; // a replace still owed is tried again; true once none is owed
+  onRevoked(listener: (id: string) => void): () => void; // the live connections' end: a revocation, or a browser dropped for a newer one
 }
 
 export interface PairingDeps {
@@ -101,17 +101,9 @@ export function createPairing(deps: PairingDeps): Pairing {
   const alive = (browser: Kept) => now() - Date.parse(browser.lastSeenAt) < timing.credentialIdleMs;
   const shown = ({ id, label, pairedAt, lastSeenAt }: Kept): PairedBrowser => ({ id, label, pairedAt, lastSeenAt });
 
-  // Drops the browsers idle past their bound from memory, and tells each one's end (B7: a frame's tickets go with it)
-  const prune = () => {
-    const idle = browsers.filter((browser) => !alive(browser));
-    if (idle.length === 0) return;
-    browsers = browsers.filter(alive);
-    for (const browser of idle) tellRevoked(browser.id);
-  };
-
   // The whole of what memory holds, by replace; true when it was written (and nothing is owed any more)
   const save = (): boolean => {
-    prune();
+    browsers = browsers.filter(alive);
     const text = JSON.stringify({ v: 1, browsers: browsers.map((browser) => ({ ...shown(browser), hash: browser.hash.toString('hex'), proof: browser.proof.toString('hex') })) });
     try {
       write(file, `${text}\n`);
@@ -178,11 +170,10 @@ export function createPairing(deps: PairingDeps): Pairing {
       if (!readable()) return { ok: false, why: 'not-saved' }; // the file that would keep it cannot be read; the code stays live
       const bytes = random(32);
       const stamp = new Date(at).toISOString();
-      prune(); // first, so a failed save below restores no browser already told gone
       const before = browsers;
       const id = freshId();
       const added: Kept = { id, label: labelOf(userAgent), pairedAt: stamp, lastSeenAt: stamp, hash: sha256(bytes), proof: proofKey(bytes) };
-      browsers = [...browsers, added];
+      browsers = [...browsers.filter(alive), added];
       let dropped: Kept | null = null;
       if (browsers.length > BROWSERS_MAX) {
         dropped = browsers.reduce((a, b) => (Date.parse(b.lastSeenAt) < Date.parse(a.lastSeenAt) ? b : a));
@@ -250,7 +241,6 @@ export function createPairing(deps: PairingDeps): Pairing {
 
     retry() {
       if (owed) save();
-      else prune(); // the timer's tick: a browser gone idle is let go of (and its tickets with it) with nothing written
       return !owed;
     },
 

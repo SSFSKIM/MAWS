@@ -3,6 +3,7 @@
 // the page's host and answers its document on the frame host alone, with FRAME_HEADERS, written out here and not read
 // from the code under test; it goes with its browser's unpair, and the 65th of a browser drops its first. Over
 // `createSheetPage` with no sheets and, where it matters, the board off: the frame host is the page server's.
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { HOST, JSON_BODY, ORIGIN, bearer, jsonOf, request, type Answer } from '../../../test/support/sheet-page-client';
 import { admit, frameRouteOf, hostOf } from './checks';
 import { createFrames, FRAME_TICKETS_MAX, type Frames } from './frames';
+import { createPairing } from './pairing';
+import { SHEET_PAGE_TIMING } from './timing';
 import { NO_BOARD } from './board-access';
 import { createSheetPage, type SheetPage } from './serve';
 import { NO_SHEETS } from './sheets';
@@ -223,7 +226,7 @@ describe('the frame host, served', () => {
 // since a dropped ticket and a refused one both answer 404
 describe('the ticket table', () => {
   type Seen = { json: unknown[]; refused: number[]; served: number };
-  function table(): { frames: Frames; seen: Seen; body: (bytes: Buffer | 'aborted') => void; mint(browser: string): Promise<string | null>; serve(ticket: string): 'served' | number } {
+  function table(paired: (browser: string) => boolean = () => true): { frames: Frames; seen: Seen; body: (bytes: Buffer | 'aborted') => void; mint(browser: string): Promise<string | null>; serve(ticket: string): 'served' | number } {
     const seen: Seen = { json: [], refused: [], served: 0 };
     let arrive!: (bytes: Buffer | 'aborted') => void;
     const frames = createFrames({
@@ -232,7 +235,7 @@ describe('the ticket table', () => {
       json: (_res, _status, value) => void seen.json.push(value),
       refuse: (_res, refused) => void seen.refused.push(refused.status),
       hold: () => () => {},
-      paired: () => true, // every browser stays paired: only the table decides
+      paired, // by default every browser stays paired: only the table decides
     });
     const res = { writeHead: () => res, write: () => true, end: () => void (seen.served += 1), once: () => res, destroyed: false, writableEnded: false } as unknown as ServerResponse;
     return {
@@ -255,13 +258,49 @@ describe('the ticket table', () => {
     };
   }
 
-  it('drops a browser’s tickets when it is forgotten (its unpair, or its pairing pruned idle), and no other browser’s', async () => {
+  it('drops a browser’s tickets when it is forgotten (its unpair), and no other browser’s', async () => {
     const at = table();
     const gone = (await at.mint('aaaaaaaa'))!;
     const kept = (await at.mint('bbbbbbbb'))!;
     expect([at.serve(gone), at.serve(kept)]).toEqual(['served', 'served']);
     at.frames.forget('aaaaaaaa');
     expect([at.serve(gone), at.serve(kept)]).toEqual([404, 'served']);
+  });
+
+  it('drops an idle browser’s tickets at the next mint or serve of any browser, by the pairing’s own clock', async () => {
+    const start = Date.parse('2026-12-03T10:00:00.000Z');
+    let now = start;
+    const pairing = createPairing({ file: join(scratch, 'mawsd', 'sheet-page.json'), now: () => now, random: randomBytes, log: () => {}, timing: SHEET_PAGE_TIMING });
+    const pair = (at: number) => {
+      now = at;
+      const answer = pairing.exchange(pairing.mint().code, 'Mozilla/5.0 (Macintosh)');
+      if (!answer.ok) throw new Error(answer.why);
+      return answer.id;
+    };
+    const IDLE = SHEET_PAGE_TIMING.credentialIdleMs;
+    const [first, second, third] = [pair(start), pair(start + 60_000), pair(start + 120_000)]; // each idle a minute after the last
+    const asked: string[] = []; // the browsers the table asked the pairing about, in order
+    const at = table((browser) => (asked.push(browser), pairing.valid(browser)));
+    const tickets = { first: (await at.mint(first))!, second: (await at.mint(second))!, third: (await at.mint(third))! };
+
+    // the first gone idle: the next mint, another browser's, asks after every browser the table holds and drops the first
+    now = start + IDLE + 10_000;
+    asked.length = 0;
+    expect(await at.mint(second)).not.toBeNull();
+    expect(asked.toSorted()).toEqual([first, second, third].toSorted());
+    asked.length = 0;
+    expect(at.serve(tickets.third)).toBe('served');
+    expect(asked.toSorted()).toEqual([second, third].toSorted()); // the first is no longer held
+
+    // the second gone idle: the next serve drops it the same way
+    now = start + 60_000 + IDLE + 10_000;
+    asked.length = 0;
+    expect(at.serve(tickets.third)).toBe('served');
+    expect(asked.toSorted()).toEqual([second, third].toSorted());
+    asked.length = 0;
+    expect(at.serve(tickets.third)).toBe('served');
+    expect(asked).toEqual([third]);
+    expect([at.serve(tickets.first), at.serve(tickets.second)]).toEqual([404, 404]);
   });
 
   it('stores nothing after its stop: a mint whose body was still coming is refused 503, and every earlier ticket is gone', async () => {

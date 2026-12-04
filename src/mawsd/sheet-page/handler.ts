@@ -36,8 +36,9 @@
 // The frame host (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33; the holder's J2):
 // a ticket's document is frames.ts's, answered with its own headers and never through the standing ones; a mint asks
 // the credential as the sheet's routes do, and is served whatever the board's switch says. A browser's tickets go at its
-// unpair or its idle prune (`onRevoked`), and all at the stop, after which none is minted. The board's two file routes
-// (J1) are board-routes.ts's, handed the browser so that its stagings come one at a time.
+// unpair (`onRevoked`) or at the first frame request after its pairing has gone idle, and all at the stop, after which
+// none is minted. The board's two file routes (J1) are board-routes.ts's, handed the browser so that its stagings come
+// one at a time.
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';

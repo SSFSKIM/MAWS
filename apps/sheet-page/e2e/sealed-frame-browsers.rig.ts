@@ -4,8 +4,9 @@
 //
 //   pnpm --filter sheet-page check:sealed-frame-browsers
 //
-// Safari is quit at the end of its case, unless it was already running when the case began (then its automation
-// session alone is ended, and the run says so).
+// At the end of its case the rig ends the Safari session it opened (WebDriver's delete, which closes its automation
+// window) and stops the safaridriver it started, each wait bounded. It quits no Safari by name, so a Safari the Mac's
+// user opened is never touched; one the session's end leaves running is the queue's to quit.
 //
 // For each browser: a daemon of the rig; the page at `http://sheet.localhost:<port>/` paired and given a minted frame,
 // which must load from `sealed-frame.localhost:<port>` and report its height; then a real press on the frame's link, and
@@ -22,7 +23,7 @@
 // --enable`) and runs headed only. The spec touches the page only where it must: one script that pairs, mints and
 // frames, then nothing (a press with the mouse, sleeps) until one read at the end, since a script run by an automation
 // can itself count as the user's.
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer, type AddressInfo } from 'node:net';
 import { chromium } from '@playwright/test';
 import { expect, test } from './fixtures';
@@ -135,51 +136,52 @@ const freePort = (): Promise<number> =>
     });
   });
 
-// Whether Safari's app is running, by its process's name
-const safariRuns = (): boolean => {
-  try {
-    execFileSync('/usr/bin/pgrep', ['-x', 'Safari'], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false; // pgrep exits 1 when nothing matches
+// The process has ended: by its own exit (exitCode) or by a signal (signalCode, while exitCode stays null)
+const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
+
+// Stops a child the rig started, SIGTERM and then SIGKILL, each wait bounded; true once it has ended
+async function stopChild(child: ChildProcess, ms = 5_000): Promise<boolean> {
+  for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+    if (ended(child)) return true;
+    const exited = new Promise<void>((done) => child.once('exit', () => done()));
+    child.kill(signal);
+    await Promise.race([exited, pause(ms)]);
   }
-};
+  return ended(child);
+}
 
 class WebDriver {
   private readonly base: string;
   private readonly driver: ChildProcess;
-  private readonly safariWasRunning: boolean;
   readonly session: string;
   readonly version: string;
 
-  private constructor(base: string, driver: ChildProcess, safariWasRunning: boolean, session: string, version: string) {
+  private constructor(base: string, driver: ChildProcess, session: string, version: string) {
     this.base = base;
     this.driver = driver;
-    this.safariWasRunning = safariWasRunning;
     this.session = session;
     this.version = version;
   }
 
   static async start(): Promise<WebDriver> {
-    const safariWasRunning = safariRuns();
     const port = await freePort();
     const driver = spawn('/usr/bin/safaridriver', ['-p', String(port)], { stdio: 'ignore' });
     const base = `http://127.0.0.1:${port}`;
     for (const end = Date.now() + 15_000; ; await pause(200)) {
-      if (driver.exitCode !== null) throw new Error(`safaridriver exited ${driver.exitCode}: is it enabled (safaridriver --enable)?`);
+      if (ended(driver)) throw new Error(`safaridriver exited ${driver.exitCode ?? driver.signalCode}: is it enabled (safaridriver --enable)?`);
       if (Date.now() > end) throw new Error('safaridriver did not answer in 15 s');
-      if ((await fetch(`${base}/status`).catch(() => null))?.ok) break;
+      if ((await fetch(`${base}/status`, { signal: AbortSignal.timeout(2_000) }).catch(() => null))?.ok) break;
     }
-    const opened = (await (await fetch(`${base}/session`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ capabilities: { alwaysMatch: { browserName: 'safari' } } }) })).json()) as { value: { sessionId?: string; capabilities?: { browserVersion?: string }; message?: string } };
+    const opened = (await (await fetch(`${base}/session`, { method: 'POST', signal: AbortSignal.timeout(60_000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ capabilities: { alwaysMatch: { browserName: 'safari' } } }) })).json()) as { value: { sessionId?: string; capabilities?: { browserVersion?: string }; message?: string } };
     if (!opened.value.sessionId) {
-      driver.kill();
+      await stopChild(driver);
       throw new Error(`no Safari session: ${opened.value.message ?? JSON.stringify(opened.value)}`);
     }
-    return new WebDriver(base, driver, safariWasRunning, opened.value.sessionId, opened.value.capabilities?.browserVersion ?? 'unknown');
+    return new WebDriver(base, driver, opened.value.sessionId, opened.value.capabilities?.browserVersion ?? 'unknown');
   }
 
-  async send(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown): Promise<unknown> {
-    const answer = await fetch(`${this.base}/session/${this.session}${path}`, { method, headers: { 'Content-Type': 'application/json' }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+  async send(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown, ms = 60_000): Promise<unknown> {
+    const answer = await fetch(`${this.base}/session/${this.session}${path}`, { method, signal: AbortSignal.timeout(ms), headers: { 'Content-Type': 'application/json' }, ...(body !== undefined && { body: JSON.stringify(body) }) });
     const { value } = (await answer.json()) as { value: unknown };
     if (!answer.ok) throw new Error(`${method} ${path}: ${JSON.stringify(value)}`);
     return value;
@@ -190,27 +192,11 @@ class WebDriver {
     return this.send('POST', '/actions', { actions: [{ type: 'pointer', id: 'mouse', parameters: { pointerType: 'mouse' }, actions: [{ type: 'pointerMove', duration: 0, origin: 'viewport', x, y }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
   }
 
-  // Ends the session (Safari closes its automation window), stops safaridriver, and quits Safari unless it was running
-  // before: a signal, not an Apple Event, which would ask the Mac's user for leave to control Safari
+  // Ends the rig's own session (Safari closes its automation window) and stops the safaridriver it started, each wait
+  // bounded; whatever does not end in time is said on standard error, never forced on a process the rig did not start
   async stop(): Promise<void> {
-    await this.send('DELETE', '').catch((error: unknown) => process.stderr.write(`sealed-frame-browsers: ending Safari's session: ${String(error)}\n`));
-    if (this.driver.exitCode === null) {
-      const exited = new Promise((done) => this.driver.once('exit', done));
-      this.driver.kill();
-      await exited;
-    }
-    if (this.safariWasRunning) {
-      process.stderr.write('sealed-frame-browsers: Safari was running before the check, so it is left running\n');
-      return;
-    }
-    try {
-      execFileSync('/usr/bin/pkill', ['-x', 'Safari'], { stdio: 'ignore' });
-    } catch {
-      return; // nothing to quit
-    }
-    for (const end = Date.now() + 10_000; safariRuns(); await pause(200)) {
-      if (Date.now() > end) throw new Error('Safari did not quit in 10 s');
-    }
+    await this.send('DELETE', '', undefined, 15_000).catch((error: unknown) => process.stderr.write(`sealed-frame-browsers: ending the Safari session: ${String(error)}\n`));
+    if (!(await stopChild(this.driver))) process.stderr.write('sealed-frame-browsers: safaridriver did not end after SIGKILL\n');
   }
 }
 
