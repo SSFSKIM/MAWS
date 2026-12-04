@@ -158,8 +158,22 @@ describe('a level', () => {
     expect(answer(P)?.ok).toBe(true);
     level();
     keep();
+    await settle();
     expect(answer(P)).toBeUndefined();
     expect(fake.invoked('peers.watch')).toEqual([{ on: true, appSessionId: S }]); // a level holds no watch of its own
+  });
+
+  it('keeps a level’s answer that another holder keeps in the same task (a drill-in opened from it, M3)', async () => {
+    await shown();
+    await fake.reply('peers.list', read(3, [peer(P, { spawned: 1 })]));
+    const keep = keepLevel(P);
+    showLevel(P);
+    await fake.reply('peers.list', read(3, [peer(R)]));
+    keep();
+    const drill = keepLevel(P);
+    await settle();
+    expect(answer(P)).toEqual(read(3, [peer(R)]));
+    drill();
   });
 
   it('an answer for a level whose disclosure closed while it was asked is not kept', async () => {

@@ -1,0 +1,298 @@
+// One peer's conversation in the Peers tool (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7, §8, §10; R3, R4;
+// M3): Back, the peer's name, its machine and state, Open in tab, its conversation, and an input.
+//
+// - The peer is the one the window's answers hold now: the drill-in keeps the answer it was opened from (a level's
+//   included, asked again while in view). While no answer is held, after a raise that says the reader's view could have
+//   shrunk, nothing of the peer is drawn; once the answers come back without it, the drill-in closes, its transcript
+//   unmounted, and the draft typed to it goes with the tab's other drafts only when the tab closes.
+// - The conversation is the session's own transcript view (`TranscriptSlot`, the peer's target), mounted only while the
+//   tool is in view, and then published as shown (`showPeerThread`), so a message read there is not left unread. Its
+//   mount says what it may do (§7): a running peer whose port takes words is live (a waiting request answered in its
+//   card); every other is read only. A file, a link, a subagent or a log opened from it is the peer's, never the focused
+//   pane's session's.
+// - While a tab of the peer is open in this window, one line says so, with Go to tab, and nothing else is drawn: one
+//   place draws a session with an input. A peer the reader may list and not read says so, with whom to ask.
+// - The input is the boundary's (`sendToPeer`), by the peer's route now: none for an ended peer; the port's words for one
+//   the reader may not converse with; Stopped for a thread of this Mac no bridge drives (its wake is M4's), and Stopped
+//   on ‹machine› for another machine's; otherwise the field, a Stop while its turn runs, a line for what a send came to,
+//   and the pending sends of a terminal session, whose Send again goes back through the boundary.
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import type { AppSessionId } from '@shared/graph/ids';
+import { tabId } from '@shared/ipc/schema/layout';
+import { machineOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
+import type { Peer, PeersRead } from '@shared/peers/model';
+import { PendingSends } from '../../composer/PendingSends';
+import { ipc } from '../../ipc/client';
+import { panelHost } from '../../panel/host';
+import { useSessionControls } from '../../session/controls/controls-for';
+import { openListed } from '../../sessions/remote-openers';
+import { READER } from '../../sessions/share/copy';
+import { useCantRead, useReaderGrade, useWhomToAsk } from '../../sessions/share/reader';
+import { showPeerThread } from '../../side/card/store';
+import { selectPendingOf, useAttention } from '../../stores/attention';
+import { useLaneAState, type PendingSend } from '../../stores/lane-a';
+import { useLayout } from '../../stores/layout';
+import { isOpen } from '../../stores/layout-model';
+import { useMachines } from '../../stores/machines';
+import { machineName } from '../../stores/org-projects';
+import { useSessions } from '../../stores/sessions';
+import { TranscriptSlot } from '../../transcript';
+import type { TranscriptActions } from '../../transcript/view/context';
+import { registeredActions } from '../../transcript/view/registry';
+import { openFullLogOf, openSubagentOf } from '../agents/actions';
+import { routeOf, sendToPeer, stopPeer, stoppedOn, type PeerRoute, type PeerSend } from './boundary';
+import { PEERS_COPY } from './copy';
+import type { PeersHandle } from './PeersTool';
+import { rowStateOf } from './row-state';
+import { keepLevel, showLevel, usePeers } from './store';
+
+// The peer `target` in the answer `from` (else in the shown session's, for a peer opened by params): undefined while that
+// answer is not held or could not be read, null once it is held without the peer.
+export function peerIn(answers: ReadonlyMap<AppSessionId, PeersRead>, session: AppSessionId, from: AppSessionId, target: AppSessionId): Peer | null | undefined {
+  const held = answers.get(from) ?? answers.get(session);
+  if (held === undefined || !held.ok) return undefined;
+  const peers = [...(held.spawner?.kind === 'peer' ? [held.spawner.peer] : []), ...held.spawned];
+  return peers.find((peer) => peer.target === target) ?? null;
+}
+
+const BUTTON = 'h-7 shrink-0 rounded-sm border border-border px-2 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 disabled:text-fg-faint';
+const QUIET = 'h-7 shrink-0 rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
+
+/** Opens the peer as a tab, or brings its open tab forward: another machine's through its lane's opener. */
+export function openPeerTab(target: AppSessionId): void {
+  if (!openListed(target)) useLayout.getState().openSession(target);
+}
+
+interface Props {
+  appSessionId: AppSessionId; // the shown session
+  target: AppSessionId;
+  from: AppSessionId;
+  handle: PeersHandle;
+  inView: boolean;
+}
+
+export function PeerDrillIn({ appSessionId, target, from, handle, inView }: Props) {
+  const peer = usePeers((s) => peerIn(s.answers, appSessionId, from, target));
+  // the answer the peer came from stays while the drill-in is open: a level's is kept, and asked again while in view
+  useEffect(() => (from === appSessionId ? undefined : keepLevel(from)), [from, appSessionId]);
+  useEffect(() => (from !== appSessionId && inView ? showLevel(from) : undefined), [from, appSessionId, inView]);
+  useEffect(() => {
+    if (peer === null) handle.back(); // the window's answers no longer hold it (§3)
+  }, [peer, handle]);
+  if (peer === undefined || peer === null) {
+    return (
+      <div data-view="peer" aria-busy="true" className="flex h-full min-h-0 flex-col">
+        <Back handle={handle} />
+      </div>
+    );
+  }
+  return <PeerView peer={peer} shownMachine={machineOf(appSessionId)} handle={handle} inView={inView} />;
+}
+
+function Back({ handle }: { handle: PeersHandle }) {
+  return (
+    <button type="button" onClick={handle.back} className={`m-2 mb-0 self-start ${QUIET}`}>
+      {PEERS_COPY.back}
+    </button>
+  );
+}
+
+// The peer's route as the window knows it now, drawn again as what decides it changes.
+function usePeerRoute(peer: Peer): PeerRoute {
+  useLaneAState(peer.target);
+  useSessions((s) => s.engine.get(peer.target)?.process);
+  useReaderGrade(peer.target);
+  useWhomToAsk(peer.target);
+  return routeOf(peer);
+}
+
+// What the conversation opens is the peer's: a file, a link, a subagent, a log, a turn's changes.
+function usePeerActions(target: AppSessionId): Partial<TranscriptActions> {
+  return useMemo<Partial<TranscriptActions>>(
+    () => ({
+      openFile: (path, line, appSessionId, options) => registeredActions().openFile(path, line, appSessionId ?? target, options),
+      openExternal: (url, appSessionId, options) => registeredActions().openExternal(url, appSessionId ?? target, options),
+      openSubagent: (ref) => openSubagentOf(target, ref),
+      openFullLog: (cell) => openFullLogOf(target, cell),
+      reviewChanges: (turnId, path) => panelHost.addTool('review', { appSessionId: target, params: { scope: 'turn', turnId, ...(path ? { path } : {}) } }),
+    }),
+    [target],
+  );
+}
+
+function PeerView({ peer, shownMachine, handle, inView }: { peer: Peer; shownMachine: MachineRef; handle: PeersHandle; inView: boolean }) {
+  const { target } = peer;
+  const tabOpen = useLayout((s) => isOpen(s.main, tabId({ kind: 'session', appSessionId: target })));
+  const cantRead = useCantRead(target);
+  const whom = useWhomToAsk(target);
+  const route = usePeerRoute(peer);
+  const actions = usePeerActions(target);
+  const digest = useSessions((s) => s.digests.get(target));
+  const listed = useSessions((s) => s.listed.get(target));
+  const pending = useAttention((s) => selectPendingOf(s, target));
+  const machine = useMachines((s) => (peer.machine === shownMachine ? null : machineName(s.machines, peer.machine, ipc.localMachine)));
+  const { word } = rowStateOf(peer, digest, listed, pending);
+  const drawn = inView && !tabOpen && !cantRead;
+  useEffect(() => (drawn ? showPeerThread(target) : undefined), [drawn, target]);
+  const alias = peer.alias === '' ? PEERS_COPY.unnamed : peer.alias;
+  const meta = [machine, word].filter((part): part is string => part !== null && part !== '').join(' · ');
+  return (
+    <div data-view="peer" data-peer={target} className="flex h-full min-h-0 flex-col">
+      <header className="flex shrink-0 flex-col border-b border-border">
+        <Back handle={handle} />
+        <div className="flex items-start gap-2.5 px-4 pt-2 pb-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-ui font-semibold">{alias}</h2>
+            {meta !== '' && (
+              <p data-part="peer-meta" className="truncate text-ui-sm text-fg-muted">
+                {meta}
+              </p>
+            )}
+            {route.kind === 'wake' && (
+              <p data-part="tab-restarts" className="mt-1 text-ui-sm text-fg-muted">
+                {PEERS_COPY.tabRestarts}
+              </p>
+            )}
+          </div>
+          {!tabOpen && (
+            <button type="button" onClick={() => openPeerTab(target)} className={BUTTON}>
+              {PEERS_COPY.openInTab}
+            </button>
+          )}
+        </div>
+      </header>
+      {tabOpen ? (
+        <div role="status" data-part="in-its-tab" className="flex flex-col items-center gap-2 p-4 text-center text-ui text-fg-muted">
+          <p className="m-0">{PEERS_COPY.openInItsTab}</p>
+          <button type="button" onClick={() => openPeerTab(target)} className={BUTTON}>
+            {PEERS_COPY.goToTab}
+          </button>
+        </div>
+      ) : cantRead ? (
+        <div role="status" className="flex flex-col gap-1 p-4 text-center text-ui text-fg-muted">
+          <p className="m-0 text-fg">{READER.cantRead}</p>
+          <p className="m-0">{READER.askForView(whom)}</p>
+        </div>
+      ) : (
+        <>
+          {drawn && <TranscriptSlot appSessionId={target} mount={route.kind === 'port' ? 'peer-live' : 'peer-read-only'} actions={actions} className="min-h-0 flex-1" />}
+          {!drawn && <div className="min-h-0 flex-1" />}
+          <PeerInput peer={peer} route={route} handle={handle} alias={alias} />
+        </>
+      )}
+    </div>
+  );
+}
+
+type Line = { words: string; text: string; chooser?: true; again?: true };
+
+// The input's place by the route, and above it, whatever the route, the lines of what earlier sends came to: a terminal
+// session's pending sends (their Send again back through the boundary) and the last send's own line.
+function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRoute; handle: PeersHandle; alias: string }) {
+  const { target } = peer;
+  const [text, setText] = useState(() => handle.draftOf(target));
+  const [line, setLine] = useState<Line | null>(null);
+  const sending = useRef(false); // a send in flight is not sent twice
+  const [busy, setBusy] = useState(false);
+  const write = (next: string) => {
+    setText(next);
+    handle.setDraft(target, next);
+  };
+
+  // What a send came to: sent, or waiting on its fate in the pending lines, clears the line; anything else is a line, and
+  // a refusal puts the words back if the field is empty.
+  const settle = (sent: PeerSend, words: string) => {
+    if (sent.state === 'sent' || sent.state === 'pending') return setLine(null);
+    if (sent.state === 'held') return setLine({ words: sent.words, text: words });
+    if (sent.state === 'unknown') return setLine({ words: sent.words, text: words, again: true });
+    setLine({ words: sent.words, text: words, ...(sent.chooser && { chooser: true as const }) });
+    if (handle.draftOf(target) === '') write(words);
+  };
+
+  const send = async (words: string, retryOf?: PendingSend) => {
+    if (sending.current || words.trim() === '') return;
+    sending.current = true;
+    setBusy(true);
+    if (retryOf === undefined && words === text) write('');
+    try {
+      settle(await sendToPeer(peer, words, retryOf), words);
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  };
+
+  if (route.kind === 'ended') return null;
+  const place = route.kind === 'closed' ? route.words : route.kind === 'stopped' ? stoppedOn(route.machine) : route.kind === 'wake' ? PEERS_COPY.stopped : null;
+  return (
+    <div data-part="peer-input" className="flex shrink-0 flex-col gap-2 border-t border-border px-3 py-3">
+      <PendingSends appSessionId={target} sendAgain={(pendingSend) => send(pendingSend.text, pendingSend)} />
+      {line !== null && (
+        <div role="alert" data-part="send-line" className="flex flex-wrap items-center gap-2 rounded-sm border border-border px-2 py-1 text-ui-sm text-fg">
+          <span className="min-w-0 flex-1 break-words">{line.words}</span>
+          {line.chooser && (
+            <button type="button" onClick={() => openPeerTab(target)} className={QUIET}>
+              {PEERS_COPY.openInTab}
+            </button>
+          )}
+          {line.again && (
+            <button type="button" disabled={busy} onClick={() => void send(line.text)} className={QUIET}>
+              {PEERS_COPY.sendAgain}
+            </button>
+          )}
+          <button type="button" onClick={() => setLine(null)} className={QUIET}>
+            {PEERS_COPY.dismiss}
+          </button>
+        </div>
+      )}
+      {place !== null ? (
+        <p role="status" data-part="input-place" className="m-0 text-ui-sm text-fg-muted">
+          {place}
+        </p>
+      ) : (
+        <Field peer={peer} alias={alias} text={text} busy={busy} write={write} send={() => void send(text)} />
+      )}
+    </div>
+  );
+}
+
+function Field({ peer, alias, text, busy, write, send }: { peer: Peer; alias: string; text: string; busy: boolean; write: (text: string) => void; send: () => void }) {
+  const controls = useSessionControls(peer.target);
+  const engineTurn = useSessions((s) => s.engine.get(peer.target)?.turn ?? null);
+  const turn = controls?.turn() ?? null;
+  const running = turn !== null ? turn.running : engineTurn !== null;
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    send();
+  };
+  return (
+    <form
+      className="flex items-end gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        send();
+      }}
+    >
+      <textarea
+        aria-label={PEERS_COPY.input(alias)}
+        placeholder={PEERS_COPY.input(alias)}
+        rows={1}
+        value={text}
+        readOnly={busy}
+        onChange={(event) => write(event.target.value)}
+        onKeyDown={onKeyDown}
+        className="max-h-[calc(4lh+0.5rem)] min-w-0 flex-1 resize-none rounded-sm border border-border bg-bg px-2 py-1 text-ui leading-snug outline-accent field-sizing-content read-only:text-fg-muted focus-visible:outline-2"
+      />
+      {running && (
+        <button type="button" onClick={() => void stopPeer(peer)} className={BUTTON}>
+          {PEERS_COPY.stop}
+        </button>
+      )}
+      <button type="submit" disabled={busy || text.trim() === ''} className={BUTTON}>
+        {PEERS_COPY.send}
+      </button>
+    </form>
+  );
+}

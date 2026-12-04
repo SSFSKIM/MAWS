@@ -193,6 +193,7 @@ describe('a row’s disclosure', () => {
     expect(fake.invoked('peers.list')).toHaveLength(2); // sub's level waits for its own disclosure
     fireEvent.click(under);
     expect(rows('started')).toEqual(['helper', 'writer']);
+    await settle(); // the level is forgotten a microtask later, so a drill-in into it can keep it
     expect(usePeers.getState().answers.has(H)).toBe(false);
   });
 

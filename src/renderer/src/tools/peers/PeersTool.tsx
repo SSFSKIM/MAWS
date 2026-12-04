@@ -1,15 +1,15 @@
-// The Peers tool (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6; R2): one single-instance, pinnable tool
-// beside Agents, whose body is the shown session's peers (and, from M3, one peer's conversation; Back is a state change,
-// the host sees one tab). Its state is a small handle holding an immutable snapshot the body reads through
+// The Peers tool (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6, §7; R2, R3): one single-instance, pinnable
+// tool beside Agents, whose body is the shown session's peers or one peer's conversation (the drill-in, PeerDrillIn.tsx;
+// Back is a state change, the host sees one tab). Its state is a small handle holding an immutable snapshot the body reads through
 // useSyncExternalStore, modelled on the Agents tool's (`SubagentsHandle`): its view state belongs to one session and
 // resets when a pinned tab's session changes under it.
 //
 // While the tab is in view (selected, the panel not collapsed or covered, and the window's document not hidden) the body
 // shows its session through the store (`showPeers`): main holds the machine's listing for it and the list is asked for,
 // and again at each raise. A turn of the shown session that ends while in view is said to main (`peers.touch`), since a
-// spawn is made inside a turn. The turn's end is the session's digest leaving a busy phase (working, waiting)
-// for a settled one (idle, exited, failed); an engine's start is no turn: the one turn signal the window holds for every session of this Mac whatever
-// runs it, MAWS's engine or a bridge. `lastTurnEndedAt` is not one: for a terminal's session the index takes it from the
+// spawn is made inside a turn. The turn's end is the session's digest leaving a busy phase (working, waiting) for a
+// settled one (idle, exited, failed), an engine's start being no turn: the one turn signal the window holds for every
+// session of this Mac whatever runs it, MAWS's engine or a bridge. `lastTurnEndedAt` is not one: for a terminal's session the index takes it from the
 // transcript's last record, which a prompt or a tool's result inside the turn moves. A session with no digest (another
 // machine's) says none; its spawns reach the listing by their arrival.
 import { useEffect, useRef, useSyncExternalStore } from 'react';
@@ -19,6 +19,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTool, PanelToolContext } from '../../panel/tool';
 import { useSessions } from '../../stores/sessions';
 import { PEERS_COPY } from './copy';
+import { PeerDrillIn } from './PeerDrillIn';
 import { ENDED_AT_FIRST, PeerList } from './PeerList';
 import { PeersIcon } from './PeersIcon';
 import { showPeers, touchPeers } from './store';
@@ -32,18 +33,26 @@ export interface PeersParams {
   appSessionId?: AppSessionId;
 }
 
+// M3: the list, or one peer's conversation; `from`, the key of the answer that holds the peer (the shown session's, or a
+// level's), which the drill-in keeps while it is open
+export type PeersView = { kind: 'list' } | { kind: 'peer'; target: AppSessionId; from: AppSessionId };
+
 export interface PeersState {
   appSessionId: AppSessionId | null; // the session the view state belongs to
+  view: PeersView;
   endedOpen: boolean;
   endedShown: number;
   scrollTop: number;
 }
 
-const AT_FIRST = { endedOpen: false, endedShown: ENDED_AT_FIRST, scrollTop: 0 } as const;
+const LIST: PeersView = { kind: 'list' };
+const AT_FIRST = { view: LIST, endedOpen: false, endedShown: ENDED_AT_FIRST, scrollTop: 0 } as const;
 
 export class PeersHandle {
   private state: PeersState;
   private readonly listeners = new Set<() => void>();
+  // M3: what is typed to each peer, kept by its target: it survives Back and a pinned tab's follow, and goes with the tab
+  private readonly drafts = new Map<AppSessionId, string>();
 
   constructor(appSessionId: AppSessionId | null, params: PeersParams | undefined) {
     this.state = { appSessionId, ...AT_FIRST };
@@ -61,9 +70,25 @@ export class PeersHandle {
     this.listeners.forEach((listener) => listener());
   }
 
-  // X5's `open`: the session the params name is followed; the list is what it shows until M3 opens a peer.
+  // X5's `open`: the session the params name is followed, then the peer they name opened, found in that session's answer.
   open = (params: PeersParams | undefined) => {
     if (params?.appSessionId !== undefined) this.follow(params.appSessionId);
+    const session = this.state.appSessionId;
+    if (params?.peer !== undefined && session !== null) this.openPeer(params.peer, session);
+  };
+
+  // M3: a row opens its peer's conversation in the panel; Back returns to the list as it was
+  openPeer = (target: AppSessionId, from: AppSessionId) => this.update({ view: { kind: 'peer', target, from } });
+
+  back = () => {
+    if (this.state.view.kind !== 'list') this.update({ view: LIST });
+  };
+
+  draftOf = (target: AppSessionId): string => this.drafts.get(target) ?? '';
+
+  setDraft = (target: AppSessionId, text: string) => {
+    if (text === '') this.drafts.delete(target);
+    else this.drafts.set(target, text);
   };
 
   toggleEnded = () => this.update({ endedOpen: !this.state.endedOpen });
@@ -113,6 +138,9 @@ function PeersBody({ state, ctx }: { state: PeersHandle; ctx: PanelToolContext }
   }
   const own = snapshot.appSessionId === appSessionId; // until the follow lands, another session's view state is not shown
   const view = own ? snapshot : { ...AT_FIRST };
+  if (view.view.kind === 'peer') {
+    return <PeerDrillIn key={view.view.target} appSessionId={appSessionId} target={view.view.target} from={view.view.from} handle={state} inView={visible} />;
+  }
   return (
     <PeerList
       key={appSessionId} // another session's list mounts afresh, its scroll restored from this session's state
@@ -122,6 +150,7 @@ function PeersBody({ state, ctx }: { state: PeersHandle; ctx: PanelToolContext }
       endedShown={view.endedShown}
       scrollTop={view.scrollTop}
       inView={visible}
+      onOpen={(peer, from) => state.openPeer(peer.target, from)}
     />
   );
 }

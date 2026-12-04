@@ -169,13 +169,19 @@ export function showLevel(key: AppSessionId): () => void {
   return once(() => void down(shown, key));
 }
 
-/** The level of the peer `key` is open: its answer is kept until the release, then forgotten. */
+/**
+ * The level of the peer `key` is open: its answer is kept until the release, then forgotten. The forgetting waits for
+ * the current task's effects (M3): a drill-in opened from a level keeps it as the list that held it unmounts.
+ */
 export function keepLevel(key: AppSessionId): () => void {
   up(kept, key);
   return once(() => {
     if (down(kept, key) > 0 || sessions.has(key)) return;
-    const answers = new Map(usePeers.getState().answers);
-    if (answers.delete(key)) usePeers.setState({ answers });
+    queueMicrotask(() => {
+      if (kept.has(key) || sessions.has(key)) return;
+      const answers = new Map(usePeers.getState().answers);
+      if (answers.delete(key)) usePeers.setState({ answers });
+    });
   });
 }
 
