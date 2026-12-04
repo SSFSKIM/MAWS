@@ -59,7 +59,9 @@ function journal(f: Fixture): ProjectChannel & { index: Index } {
   return Object.assign(channel, { index });
 }
 
-const AT = Date.parse('2026-11-06T10:00:00.000Z');
+// A day before the run: the journal keeps nothing older than CHANNEL_BOUNDS.maxAgeMs by the real clock, so a fixed date
+// would age every entry out of these cases a month after it was written.
+const AT = Date.now() - 24 * 60 * 60_000;
 const at = (minute: number) => new Date(AT + minute * 60_000).toISOString();
 
 /** A sminos host event of session `session`, as RL10 carries it (body `{id, event}`). */
