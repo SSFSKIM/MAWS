@@ -132,13 +132,13 @@ describe('doorSet', () => {
     expect(await make().doorSet()).toEqual({ is: 'none', token: 'sminos 1.84.0' });
   });
 
-  it('answers unknown for any other exit, an answer it cannot read, and a timeout; none of them is kept', async () => {
+  it('answers unknown for any other exit, an answer it cannot read (one with no `v`, or another `v`, among them), and a timeout; none of them is kept', async () => {
     const door = make(command, { setMs: 300 });
-    for (const knob of [{ code: 1 }, { code: 75 }, { stdout: '{"v":1,"door":"channel-act","set":"2","acts":[]}' }, { stdout: '{"v":1,"door":"other","set":2,"acts":[]}' }, { stdout: 'no' }, { sleepMs: 5_000 }]) {
+    for (const knob of [{ code: 1 }, { code: 75 }, { stdout: '{"v":1,"door":"channel-act","set":"2","acts":[]}' }, { stdout: '{"v":1,"door":"other","set":2,"acts":[]}' }, { stdout: '{"door":"channel-act","set":2,"acts":["add"]}' }, { stdout: '{"v":2,"door":"channel-act","set":2,"acts":["add"]}' }, { stdout: 'no' }, { sleepMs: 5_000 }]) {
       knobs({ set: knob });
       expect(await door.doorSet()).toEqual({ is: 'unknown' });
     }
-    expect(runs()).toHaveLength(6);
+    expect(runs()).toHaveLength(8); // each asked again: none was kept
   });
 
   it('marks a sminos whose manifest does not read by its command’s file, which an update moves', async () => {

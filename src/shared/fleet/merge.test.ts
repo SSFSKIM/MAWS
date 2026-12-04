@@ -12,7 +12,7 @@ const C = 'c0ffee00-0000-4000-8000-000000000001';
 const D = 'c0ffee00-0000-4000-8000-000000000002';
 
 function session(id: string, channels?: string[], thread: string | null = `t-${id}`): SessionBody {
-  return { v: 1, read_at: '2026-12-04T10:00:00.000Z', lane: 'A', appSessionId: null, row: { session: id, machine: 'host', state: 'idle', thread, ...(channels === undefined ? {} : { channels }) } };
+  return { v: 1, read_at: '2026-12-04T10:00:00.000Z', lane: 'A', appSessionId: null, row: { session: id, machine: 'host.test', state: 'idle', thread, ...(channels === undefined ? {} : { channels }) } };
 }
 function channel(id: string, fields: Partial<ChannelBody> = {}): ChannelBody {
   return { v: 1, id, name: 'work', lead: null, pins: [], requests: [], hosts: [], ...fields };
@@ -54,7 +54,7 @@ describe('mergeFleet (F6)', () => {
   });
 
   it('pins a machine whose newest event, by its name without regard to case, is an add', () => {
-    const pin = (machine: string, op: 'add' | 'remove', ts: string, seq = 1) => ({ machine, op, id: null, person: 'host', ts, seq });
+    const pin = (machine: string, op: 'add' | 'remove', ts: string, seq = 1) => ({ machine, op, id: null, person: 'host.test', ts, seq });
     const pinned = one([
       copy(X, [], [channel(C, { pins: [pin('vm-a.test', 'add', '2026-12-04T10:00:00Z'), pin('vm-b.test', 'add', '2026-12-04T10:00:00Z', 2)] })]),
       copy(Y, [], [channel(C, { pins: [pin('VM-A.test', 'remove', '2026-12-04T11:00:00Z'), pin('vm-b.test', 'remove', '2026-12-04T10:00:00Z', 1), pin('vm-c.test', 'add', '2026-12-04T09:00:00Z')] })]),

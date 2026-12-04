@@ -146,6 +146,10 @@ export function fleetRow(raw: unknown): FleetRow | null {
 const EVENT_ID = /^[0-9a-f]{32}$/;
 /** A reason kept as given: a plain word. */
 const PLAIN_WORD = /^[a-z0-9-]+$/;
+/** An event's time as sminos writes it (`now`, UTC ISO-8601, its fraction optional): a log's `ts` is free text to sminos's
+ *  parser, so a time is held to this form here and nothing else is carried in its place. */
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+const isTime = (value: unknown): value is string => isStr(value) && TIME.test(value);
 /** A person's writer, `<machine>/human`, by sminos's grammar (`person_writer`): a machine's name that is neither `hub` nor `legacy`. */
 const PERSON_WRITER = /^([A-Za-z0-9][A-Za-z0-9._-]{0,62})\/human$/;
 const NOT_MACHINES = new Set(['hub', 'legacy']);
@@ -162,7 +166,8 @@ const isOp = (value: unknown): value is 'add' | 'remove' => value === 'add' || v
 /**
  * What `sminos channel show <id> --json` printed, cut to a `channel` record's body (F5): null where its id or name is not
  * of its type. `open`: the thread ids of this machine's open sessions sent in the same step; a thread's id outside it
- * is null wherever it would be named, and a lead so nulled says it is cut. Never carried: the members, the pool's
+ * is null wherever it would be named, and a lead so nulled says it is cut. A time is carried only in the form sminos
+ * writes one (a lead or pin event with another is dropped, a request's is null). Never carried: the members, the pool's
  * counts, a request's session, target, writer and machine, a request this machine did not write, a host's account and
  * creator and its owner's session and alias, the devcloud coverage, and a writer that is not a person's.
  */
@@ -172,14 +177,14 @@ export function cutChannel(shown: unknown, open: ReadonlySet<string>): ChannelBo
 
   let lead: ChannelBody['lead'] = null; // absent, or not of its shape: this copy cannot say
   const event = shown.lead_event;
-  if (isObj(event) && (event.thread === null || isStr(event.thread)) && isStr(event.ts) && isNum(event.seq)) {
+  if (isObj(event) && (event.thread === null || isStr(event.thread)) && isTime(event.ts) && isNum(event.seq)) {
     const thread = kept(event.thread);
     lead = { thread, cut: event.thread !== null && thread === null, ts: event.ts, seq: event.seq };
   }
 
   const pins: ChannelBody['pins'] = [];
   for (const pin of Array.isArray(shown.pins) ? shown.pins : []) {
-    if (!isObj(pin) || !isStr(pin.machine) || !isOp(pin.op) || !isStr(pin.ts) || !isNum(pin.seq)) continue;
+    if (!isObj(pin) || !isStr(pin.machine) || !isOp(pin.op) || !isTime(pin.ts) || !isNum(pin.seq)) continue;
     const person = personOf(pin.writer);
     pins.push({ machine: pin.machine, op: pin.op, id: person !== null && isStr(pin.id) && EVENT_ID.test(pin.id) ? pin.id : null, person, ts: pin.ts, seq: pin.seq });
   }
@@ -190,7 +195,7 @@ export function cutChannel(shown: unknown, open: ReadonlySet<string>): ChannelBo
     const state = REQUEST_STATES.find((word) => word === request.state);
     if (state === undefined) continue;
     const reason = isStr(request.reason) && PLAIN_WORD.test(request.reason) ? request.reason : null;
-    requests.push({ id: request.id, op: request.op, thread: kept(request.thread), ts: strOrNull(request.ts), state, reason });
+    requests.push({ id: request.id, op: request.op, thread: kept(request.thread), ts: isTime(request.ts) ? request.ts : null, state, reason });
   }
 
   const hosts: ChannelBody['hosts'] = [];

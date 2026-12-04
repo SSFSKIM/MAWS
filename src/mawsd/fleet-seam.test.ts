@@ -7,7 +7,7 @@ import type { ChannelsService } from '../services/channels/service';
 import type { SpineRoot } from '../services/spine-root';
 import { fleetSource } from './fleet-seam';
 
-const ROW = { session: 's1', machine: 'testhost', local: true, state: 'idle' };
+const ROW = { session: 's1', machine: 'testhost.test', local: true, state: 'idle' };
 
 function spineOf(parts: { peers?: Partial<PeersListingService>; channels?: Partial<ChannelsService> } | 'refused') {
   const ensure = vi.fn((reason: string) => {

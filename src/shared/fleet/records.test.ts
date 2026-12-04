@@ -11,7 +11,7 @@ import { ChannelBodySchema, cutChannel, FLEET_ROW_FIELDS, fleetRow, FleetRowSche
 const ROW = {
   project: 'work', project_id: '43be5452-1b93-4734-ad77-afa0a691339c', project_kind: 'hub',
   alias: 'helper', session: '6d000000-0000-4000-8000-000000000002', short: '6d000000', name_source: 'derived',
-  kind: 'seat', machine: 'testhost', local: true, state: 'idle', state_age: 12.5, active_age: 3.0,
+  kind: 'seat', machine: 'testhost.test', local: true, state: 'idle', state_age: 12.5, active_age: 3.0,
   charge: 'the parser', charge_source: 'set', charge_age: 40.25, by: '', status: 'reading', cwd: '/scratch/work',
   repo: 'work', branch: 'main', worktree: '', seat: { created: '2026-12-04T10:00:00Z', brief: 'do the thing', options: {} },
   former: ['6d000000-0000-4000-8000-0000000000ff'], thread: 'a1b2c3d4-0000-4000-8000-000000000002', opened: 'spawned',
@@ -98,22 +98,22 @@ function shownNaming(): Record<string, unknown> {
     id: 'c0ffee00-0000-4000-8000-000000000001',
     name: 'parser-work',
     lead: T,
-    members: [{ alias: ALIAS, session: S, short: SHORT, thread: T, machine: 'mac-a', owners: ['bbbb'], summary: { doing: 'x' }, channels: ['c0ffee00-0000-4000-8000-000000000001'] }],
+    members: [{ alias: ALIAS, session: S, short: SHORT, thread: T, machine: 'mac-a.test', owners: ['bbbb'], summary: { doing: 'x' }, channels: ['c0ffee00-0000-4000-8000-000000000001'] }],
     requests: [
-      { id: REQ(1), op: 'add', thread: T, session: S, target: `${ALIAS}#${SHORT}`, by: `${ALIAS} (mac-a)`, ts: '2026-12-04T10:00:00Z', state: 'refused', reason: 'not-owner', machine: 'mac-a', mine: true },
-      { id: REQ(2), op: 'remove', thread: OTHER_T, session: '0a0a0a0a-0000-4000-8000-0000000000aa', target: 'someone', by: 'the person at mac-a', ts: null, state: 'pending', reason: null, machine: 'mac-b', mine: true },
+      { id: REQ(1), op: 'add', thread: T, session: S, target: `${ALIAS}#${SHORT}`, by: `${ALIAS} (mac-a.test)`, ts: '2026-12-04T10:00:00Z', state: 'refused', reason: 'not-owner', machine: 'mac-a.test', mine: true },
+      { id: REQ(2), op: 'remove', thread: OTHER_T, session: '0a0a0a0a-0000-4000-8000-0000000000aa', target: 'someone', by: 'the person at mac-a.test', ts: null, state: 'pending', reason: null, machine: 'mac-b.test', mine: true },
       { id: REQ(3), op: 'add', thread: T, session: S, target: ALIAS, by: ALIAS, ts: '2026-12-04T10:00:00Z', state: 'applied', reason: null, machine: null, mine: false },
       { id: REQ(4), op: 'add', thread: T, session: S, target: ALIAS, by: ALIAS, ts: '2026-12-04T10:00:00Z', state: 'refused', reason: `held by ${ALIAS}`, machine: null, mine: true },
     ],
     pool: [
-      { machine: 'mac-a', live: 3, stopped: 1, by_hand: false },
+      { machine: 'mac-a.test', live: 3, stopped: 1, by_hand: false },
       { machine: 'vm-b.test', live: 1, stopped: 0, by_hand: true, vm: { adopted: true, account: ACCOUNT, provider: 'gcp', owner: { creator: `@${SHORT}`, thread: T, session: S, alias: ALIAS }, created: 1764849600, spent: 1.25, currency: 'USD' } },
     ],
     devcloud: { state: 'asked', why: '', coverage: 'whole', unknown: [{ account: ACCOUNT, failed: 'time' }], unused: [ACCOUNT], ambiguous: [] },
-    lead_event: { thread: T, writer: `mac-a/${S}`, seq: 7, ts: '2026-12-04T10:00:05Z' },
+    lead_event: { thread: T, writer: `mac-a.test/${S}`, seq: 7, ts: '2026-12-04T10:00:05Z' },
     pins: [
-      { machine: 'mac-a', op: 'add', writer: 'mac-a/human', seq: 3, ts: '2026-12-04T09:00:00Z', id: REQ(9) },
-      { machine: 'vm-b.test', op: 'remove', writer: `mac-a/${S}`, seq: 4, ts: '2026-12-04T09:30:00Z' },
+      { machine: 'mac-a.test', op: 'add', writer: 'mac-a.test/human', seq: 3, ts: '2026-12-04T09:00:00Z', id: REQ(9) },
+      { machine: 'vm-b.test', op: 'remove', writer: `mac-a.test/${S}`, seq: 4, ts: '2026-12-04T09:30:00Z' },
       { machine: 'vm-c.test', op: 'add', writer: 'hub/human', seq: 5, ts: '2026-12-04T09:40:00Z' },
     ],
   };
@@ -125,7 +125,7 @@ describe('cutChannel (F5)', () => {
   it('names nothing of a session whose thread is not open: no id, short, alias, thread, member, count, non-person writer or account', () => {
     const cut = cutChannel(shownNaming(), new Set())!;
     const text = JSON.stringify(cut);
-    for (const word of [...NEVER, T, 'hub/human', `mac-a/${S}`, 'coverage', '"live"', '"stopped"']) expect(text).not.toContain(word);
+    for (const word of [...NEVER, T, 'hub/human', `mac-a.test/${S}`, 'coverage', '"live"', '"stopped"']) expect(text).not.toContain(word);
     expect(ChannelBodySchema.parse(cut)).toEqual(cut);
   });
 
@@ -145,7 +145,7 @@ describe('cutChannel (F5)', () => {
       name: 'parser-work',
       lead: { thread: null, cut: true, ts: '2026-12-04T10:00:05Z', seq: 7 },
       pins: [
-        { machine: 'mac-a', op: 'add', id: REQ(9), person: 'mac-a', ts: '2026-12-04T09:00:00Z', seq: 3 },
+        { machine: 'mac-a.test', op: 'add', id: REQ(9), person: 'mac-a.test', ts: '2026-12-04T09:00:00Z', seq: 3 },
         { machine: 'vm-b.test', op: 'remove', id: null, person: null, ts: '2026-12-04T09:30:00Z', seq: 4 },
         { machine: 'vm-c.test', op: 'add', id: null, person: null, ts: '2026-12-04T09:40:00Z', seq: 5 },
       ],
@@ -158,9 +158,23 @@ describe('cutChannel (F5)', () => {
     });
   });
 
+  it('carries no time that is not one: a withheld session id put in a timestamp does not leave', () => {
+    const shown = shownNaming();
+    const cut = cutChannel({
+      ...shown,
+      lead_event: { thread: T, writer: 'mac-a.test/human', seq: 7, ts: S },
+      pins: [{ machine: 'mac-a.test', op: 'add', writer: 'mac-a.test/human', seq: 3, ts: `2026-12-04T09:00:00Z ${S}` }, { machine: 'vm-b.test', op: 'add', writer: 'mac-a.test/human', seq: 4, ts: '2026-12-04T09:00:00.123Z' }],
+      requests: [{ id: REQ(1), op: 'add', thread: T, session: S, ts: S, state: 'pending', reason: null, mine: true }],
+    }, new Set([T]))!;
+    expect(JSON.stringify(cut)).not.toContain(SHORT);
+    expect(cut.lead).toBeNull(); // a lead event with no time of its form: this copy cannot say
+    expect(cut.pins).toEqual([{ machine: 'vm-b.test', op: 'add', id: null, person: 'mac-a.test', ts: '2026-12-04T09:00:00.123Z', seq: 4 }]);
+    expect(cut.requests).toEqual([{ id: REQ(1), op: 'add', thread: T, ts: null, state: 'pending', reason: null }]);
+  });
+
   it('tells a cut lead from a cleared one, and from a copy that cannot say', () => {
     const shown = shownNaming();
-    expect(cutChannel({ ...shown, lead_event: { thread: null, writer: 'mac-a/human', seq: 8, ts: '2026-12-04T11:00:00Z' } }, new Set())!.lead).toEqual({ thread: null, cut: false, ts: '2026-12-04T11:00:00Z', seq: 8 });
+    expect(cutChannel({ ...shown, lead_event: { thread: null, writer: 'mac-a.test/human', seq: 8, ts: '2026-12-04T11:00:00Z' } }, new Set())!.lead).toEqual({ thread: null, cut: false, ts: '2026-12-04T11:00:00Z', seq: 8 });
     expect(cutChannel(shown, new Set())!.lead).toEqual({ thread: null, cut: true, ts: '2026-12-04T10:00:05Z', seq: 7 });
     const noEvent = { ...shown };
     delete noEvent.lead_event;
@@ -179,10 +193,10 @@ describe('cutChannel (F5)', () => {
   });
 
   it('takes a pin’s person only from a person’s writer, and its id only of a pin’s shape', () => {
-    const pins = (writer: string, id?: unknown) => cutChannel({ id: 'c1', name: 'n', pins: [{ machine: 'm', op: 'add', writer, seq: 1, ts: 't', ...(id === undefined ? {} : { id }) }] }, new Set())!.pins[0]!;
-    expect(pins('mac-a/human')).toMatchObject({ person: 'mac-a', id: null });
-    expect(pins('mac-a/human', REQ(1))).toMatchObject({ person: 'mac-a', id: REQ(1) });
-    expect(pins('mac-a/human', S)).toMatchObject({ id: null });
-    for (const writer of ['legacy/human', 'HUB/human', '-x/human', 'mac-a/human~d1', `mac-a/${S}`, 'human']) expect(pins(writer)).toMatchObject({ person: null });
+    const pins = (writer: string, id?: unknown) => cutChannel({ id: 'c1', name: 'n', pins: [{ machine: 'm', op: 'add', writer, seq: 1, ts: '2026-12-04T09:00:00.000Z', ...(id === undefined ? {} : { id }) }] }, new Set())!.pins[0]!;
+    expect(pins('mac-a.test/human')).toMatchObject({ person: 'mac-a.test', id: null });
+    expect(pins('mac-a.test/human', REQ(1))).toMatchObject({ person: 'mac-a.test', id: REQ(1) });
+    expect(pins('mac-a.test/human', S)).toMatchObject({ id: null });
+    for (const writer of ['legacy/human', 'HUB/human', '-x/human', 'mac-a.test/human~d1', `mac-a.test/${S}`, 'human']) expect(pins(writer)).toMatchObject({ person: null });
   });
 });

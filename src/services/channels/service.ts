@@ -144,7 +144,7 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
         if (ran === null || !ran.started || ran.timedOut || ran.overflowed) return { is: 'unknown' };
         if (ran.code === 2) return (kept = { is: 'none', token }); // a sminos with no door: argparse's exit for a verb it does not know
         const said = ran.code === 0 ? parsed(ran.stdout) : undefined;
-        if (isObj(said) && said.door === 'channel-act' && Number.isInteger(said.set) && (said.set as number) >= 1 && Array.isArray(said.acts) && said.acts.every((act) => typeof act === 'string')) {
+        if (isObj(said) && said.v === 1 && said.door === 'channel-act' && Number.isInteger(said.set) && (said.set as number) >= 1 && Array.isArray(said.acts) && said.acts.every((act) => typeof act === 'string')) {
           return (kept = { is: 'set', set: said.set as number, acts: [...(said.acts as string[])], token });
         }
         log(`channels: \`sminos channel act --set\` answered no set: ${why(ran)}`);
