@@ -203,8 +203,12 @@ export function Harness() {
         expandedTurnRows(state, session.turnId(n));
         return performance.now() - started;
       },
+      topInset: async (px) => {
+        listRef.current?.setTopInset(px);
+        await painted();
+      },
       revealFound: async ({ target, turn, row, scope, nth, query }) => {
-        const [{ revealMatch }, { rangesIn, scopeIn }, { fold }] = await Promise.all([import('../transcript/view/find/reveal'), import('../transcript/view/find/scope'), import('../transcript/model/find')]);
+        const [{ revealMatch, DOM_GEOMETRY }, { rangesIn, scopeIn }, { fold }] = await Promise.all([import('../transcript/view/find/reveal'), import('../transcript/view/find/scope'), import('../transcript/model/find')]);
         api.jumpTo(target, turn);
         const list = listRef.current;
         if (list === null) throw new Error('no transcript list');
@@ -214,21 +218,22 @@ export function Harness() {
           const part = element === null ? null : scopeIn(element, scope);
           return part === null ? null : (rangesIn(part, folded)[nth] ?? null);
         };
-        for (let frame = 0; resolve() === null; frame += 1) {
-          if (frame >= 12) return null;
+        // as find's jump does (`goTo`): a frame after the store's jump, so the list has applied it, then the range looked
+        // up at each of at most three frames (`REVEAL_FRAMES`)
+        let found = false;
+        for (let tries = 0; tries < 3 && !found; tries += 1) {
           await nextFrame();
+          found = resolve() !== null;
         }
+        if (!found) return null;
+        // the tops the reveal itself reads, noted as it reads them: no reading of its own inside the timed window
         const tops: number[] = [];
-        let done = false;
-        const record = () => {
-          if (done) return;
-          const range = resolve();
-          tops.push(range === null ? Number.NaN : Math.round(range.getBoundingClientRect().top * 10) / 10);
-          requestAnimationFrame(record);
-        };
-        requestAnimationFrame(record);
-        const revealed = await revealMatch(resolve, { list, disclosures: { isOpen: () => true, open: () => {} }, frame: nextFrame, settle: async () => false, stale: () => false });
-        done = true;
+        const geometry = { ...DOM_GEOMETRY, rect: (range: Range) => {
+          const rect = DOM_GEOMETRY.rect(range);
+          tops.push(rect === null ? Number.NaN : Math.round(rect.top * 10) / 10);
+          return rect;
+        } };
+        const revealed = await revealMatch(resolve, { list, disclosures: { isOpen: () => true, open: () => {} }, frame: nextFrame, settle: async () => false, stale: () => false, geometry });
         return revealed === null ? null : { ...revealed, tops };
       },
       drawnWords: async (id) => {
