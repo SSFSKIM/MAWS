@@ -75,7 +75,8 @@ export class Feed {
     }
   }
 
-  /** Waits until the socket closed, and answers how. */
+  /** Waits until the socket closed, and answers how. A close the Registry began reaches a client on the local runtime about
+   * ten seconds after it is sent (seen on the gate's runner: 10 to 14 s), so the wait is longer than a frame's. */
   async ended(ms = 20_000): Promise<{ code: number; reason: string }> {
     const deadline = Date.now() + ms;
     while (this.closed === null) {

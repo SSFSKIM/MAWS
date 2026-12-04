@@ -874,10 +874,6 @@ export class Registry extends DurableObject<Env> {
     if (this.storeGate.isFeed(socket)) this.storeGate.feedMessage(socket, message);
   }
 
-  /** A socket's close needs nothing of the Registry; the handler is there so the runtime completes a close the Registry
-   * began (a store feed's whose session ended) as it does for the objects that answer one. */
-  async webSocketClose(): Promise<void> {}
-
   /**
    * A project's counts and its machines' leases, as its `Project` object reports them when they change. A report older
    * than the latest taken from the project changes nothing; a newer one supersedes all the project said before. One
