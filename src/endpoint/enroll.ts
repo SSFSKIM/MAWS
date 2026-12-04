@@ -15,13 +15,14 @@ import {
   NO_CERTIFICATES,
   verifyMachineCert,
   type Certificates,
+  type OrgState,
   type SignedOrgState,
   type SigningKey,
 } from 'org-protocol';
 import { decodeEnrollmentCodeV2, MACHINE_KEY_PATH, REDEEM_PATH, type Redeemed } from 'desk-hub/protocol';
 import { admittedRequest, fetchOrgState, hubRequest, refusalOf, type Credentials, type HubDeps } from './hub-http';
 import { REDEEM_BUDGET_MS } from '@shared/machine/enroll-budgets'; // board ticket 934: beside ADMIT_MS, where the command line reads both
-import type { AdoptResult, EndpointOrg } from './org-sync';
+import type { EndpointOrg, SyncResult } from './org-sync';
 import type { EndpointState, EnrollmentFile } from './state/store';
 
 /** Where an enrollment lands: the endpoint's state and org view, the profile's ref, and the machine key it then holds. */
@@ -121,10 +122,10 @@ const READ_FLOOR_MS = 10_000;
  * Reads the hub's org state and adopts what verifies; promotes a `hub-confirmed` enrollment the head now lists. Each page
  * has the request deadline, or, under `--wait` (`until`), what is left of the wait and at least `READ_FLOOR_MS`.
  */
-export async function syncAndPromote(ctx: EnrollContext, until?: number): Promise<{ listed: boolean; refused?: string }> {
+export async function syncAndPromote(ctx: EnrollContext, until?: number): Promise<{ listed: boolean; refused?: string; caughtUp: boolean }> {
   const enrollment = ctx.state.enrollment;
-  if (enrollment === null) return { listed: false };
-  let read: AdoptResult | null = null;
+  if (enrollment === null) return { listed: false, caughtUp: false };
+  let read: SyncResult | null = null;
   const timeout = () => (until === undefined ? undefined : Math.max(READ_FLOOR_MS, until - ctx.deps.now()));
   try {
     read = await ctx.org.sync((since) => fetchOrgState(ctx.deps, enrollment.hub, enrollment.credentials, since, timeout()));
@@ -132,7 +133,7 @@ export async function syncAndPromote(ctx: EnrollContext, until?: number): Promis
     ctx.log(`endpoint: the org state could not be read: ${(error as Error).message}`);
   }
   const listed = await promoteIfListed(ctx);
-  return { listed, ...(read?.refused === undefined ? {} : { refused: read.refused }) };
+  return { listed, ...(read?.refused === undefined ? {} : { refused: read.refused }), caughtUp: read?.caughtUp === true };
 }
 
 /**
@@ -165,6 +166,18 @@ export async function speaksFor(head: SignedOrgState, certificates: Certificates
   if (contested) return false;
   for (const pub of keys) if ((await keyId(pub)) === machineKey) return true;
   return false;
+}
+
+/**
+ * Whether a delegated enrollment's standing has lapsed by the clock alone: its delegation gone from `head` (or no head
+ * held) or past its `expires` at `now`. Read with no await, so a link can treat it as not listed between the reads of
+ * the org's state that judge the standing again; an attended enrollment has no such deadline.
+ */
+export function delegationLapsed(enrollment: EnrollmentFile, head: OrgState | null, now: number): boolean {
+  const cert = enrollment.cert?.body;
+  if (cert === undefined) return false;
+  const delegation = head?.delegations.find((d) => d.id === cert.delegation);
+  return delegation === undefined || !(Date.parse(delegation.expires) > now);
 }
 
 async function listedIn(head: SignedOrgState, enrollment: EnrollmentFile, machineKey: string, now: Date): Promise<boolean> {
@@ -210,20 +223,25 @@ const samePins = (a: Pins, b: Pins) => a.recoveryPub === b.recoveryPub && a.root
  * enrollment record, then the org file with the code's pins, kept as it is when it is the same org's under the same
  * recovery key, so a re-enrollment never lowers the high-water mark. It runs in the org view's queue, the ledger it
  * keeps read there: a grant or an adoption that landed while the enrollment was at the hub is not written over.
+ *
+ * The key the endpoint will hold is imported before the first write, so the writes and `keyChanged` run in one step:
+ * nothing that awaits sees the new enrollment written with the old key, link or store still in place.
  */
-function writeEnrollment(ctx: EnrollContext, key: SigningKey, keepLedger: boolean, enrollment: EnrollmentFile, pins: Pins): Promise<void> {
+export function writeEnrollment(ctx: EnrollContext, key: SigningKey, keepLedger: boolean, enrollment: EnrollmentFile, pins: Pins): Promise<void> {
   return ctx.org.exclusive(async () => {
     const { state } = ctx;
     refuseOtherOrg(state, enrollment.org, pins);
     const id = await keyId(key.pub);
     const jwk = (await crypto.subtle.exportKey('jwk', key.privateKey)) as JsonWebKey;
+    const held = await importSigningKey(jwk);
+    // nothing awaits from here to `keyChanged`
     if (state.claimRecords({ org: enrollment.org, hub: enrollment.hub, recoveryPub: pins.recoveryPub }, ctx.deps.now())) ctx.recordsMoved();
     const kept = keepLedger ? state.ledger : null;
     state.setMachineKey({ version: 1, keyId: id, jwk, created: new Date(ctx.deps.now()).toISOString() });
     state.setLedger(kept === null ? { version: 1, heldKeys: [id], grants: {}, highWater: {} } : { ...kept, heldKeys: [...kept.heldKeys.filter((k) => k !== id), id] });
     state.setEnrollment(enrollment);
     pinOrg(state, enrollment.org, pins);
-    ctx.keyChanged(await importSigningKey(jwk));
+    ctx.keyChanged(held);
   });
 }
 

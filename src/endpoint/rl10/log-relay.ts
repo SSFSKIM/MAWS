@@ -456,6 +456,10 @@ export class LogRelay {
     if (audience !== null && audience.length === 0) return { refuse: 'no member may read it: the audiences it names do not meet' };
     if (digestOf(audience) !== digest) return { refuse: digest === null ? 'it names a private session: it is written under its audience stream' : "the writer's digest is not the audience the endpoint computes for it" };
     const redacted = refs.filter((r) => r.role === 'provenance' && !contains(known.get(r.session) ?? null, audience)).map((r) => r.path);
+    // the Peers spec (S1): a spawner's machine goes with its session, so `by_machine` is withheld wherever the event's
+    // own spawner is (redacted here, or not a session sminos published)
+    const spawnerKept = isObject(form.origin) && typeof form.origin.spawnerSession === 'string' && !redacted.includes('origin.spawnerSession');
+    if (form.by_machine !== undefined && form.by_machine !== null && !spawnerKept) redacted.push('by_machine');
     const spawner = typeof member?.origin.spawnerSession !== 'string' || contains(known.get(member.origin.spawnerSession) ?? null, audience);
     const snapshot = own !== null && (form.kind === 'joined' || form.kind === 'state') && form.session === own;
     return { audience, ...(snapshot && member?.policyRev !== undefined ? { policyRev: member.policyRev } : {}), redact: redacted, spawner };

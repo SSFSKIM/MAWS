@@ -60,6 +60,7 @@ import { createProjectRegistry } from './org/project-registry'; // the project r
 import { startProjectActs } from './org/project-acts'; // the project registry's M12: maws aimed at another machine
 import { orgFiles } from './org/files'; // P5 O8 M1
 import { createRemoteRows } from './org/rows'; // P5 O8 M2
+import { startPeers } from './peers'; // the Peers spec's M1
 import { createOrgPolicies } from './org/policy'; // P5 O8 M6b
 import type { GrantDoor } from './org/grants'; // P5 O8 M4b
 import { installOrgPageFixture } from './org/page-fixture'; // P5 O8 M4a Task 8: a harness build's only
@@ -766,6 +767,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   registerProjectsHandlers({ register: registerMainHandler, registry });
   const projectActs = startProjectActs({ hosts, registry, roster: () => roster, link: (ref) => machines.remote(ref), send: (link, name, input) => remoteLaneB.dispatch(link, name, input, { client: mainClient, target: link.machine }), register: registerMainHandler, emit: (value) => void emit('org.projectActs.changed', value), log: (line) => console.log(line) });
   shutdown.add('project acts', projectActs.stop);
+  const rowsListeners = new Set<() => void>(); // the Peers spec's M1
   const remoteRows = createRemoteRows({
     session,
     feed: orgFeed,
@@ -778,6 +780,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       if (!rowsHeld) void emit('org.rows.changed', rows);
       remoteLaneB.refresh(); // P5 O7 M2: a row's lane decides whether its tab is remote lane B's
       registry.refresh(); // the project registry: a project the member sees only through a session
+      for (const listener of [...rowsListeners]) listener(); // the Peers spec's M1: the reader's held listings moved
     },
     log: (line) => console.log(`[org-rows] ${line}`),
   });
@@ -785,6 +788,23 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   othersRow = (machine, session) => remoteRows.rows().rows.some((row) => row.machine === machine && row.session === session && !row.mine); // board #525
   void remoteRows.loaded.then(() => remoteLaneB.refresh());
   registerRowsHandler({ register: registerMainHandler, rows: remoteRows });
+  // The Peers spec's M1 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §3, §5): the reader's projection of
+  // this Mac's listing, which mawsd's spine keeps (`peers.*`, main's alone across the boundary), over the mirror's records,
+  // the reader's held listings, the remote lane B records and the org state's names; `peers.changed` to every window
+  const peers = startPeers({
+    local,
+    invoke: (name, input) => bus.invoke(name, input, { client: mainClient }) as never,
+    onListingChanged: (listener) => bus.onEmitted('peers.listingChanged', () => listener()),
+    onStreaming: (listener) => hosts.onStreaming('machine', listener),
+    view,
+    rows: { rows: () => remoteRows.rows(), onRows: (listener) => (rowsListeners.add(listener), () => void rowsListeners.delete(listener)) },
+    session,
+    remote: { records: () => remoteLaneB.records(), onRecords: (listener) => remoteLaneB.onRecords(listener) },
+    emit: (payload) => void emit('peers.changed', payload),
+    register: registerMainHandler,
+    log: (line) => console.log(line),
+  });
+  shutdown.add('peers', () => peers.stop());
   // P5 O8 M6b: a session's reach (src/main/org/policy.ts): another machine's over its link, this Mac's over its own
   // endpoint's local door (mawsd's main-only endpoint.local.*, through main's own route); after each act the rows read
   // that machine's channel listings again, and org.policies.changed tells the windows a machine's whole read
