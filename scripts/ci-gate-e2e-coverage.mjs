@@ -58,15 +58,21 @@ function atCommit({ gitDir, sha, wanted = () => true, check, none }) {
   const ts = typescript(gitDir, git);
   if (!ts) return check({ root: '', ts, changed });
   const root = mkdtempSync(join(tmpdir(), 'maws-e2e-coverage-'));
+  const tarball = `${root}.tar`;
   try {
     // Read the tested commit, never a worktree's dirty files (and support a bare sha). Only source/config files;
     // assets, fixtures and build output are not needed. A single archive avoids a git subprocess per graph edge.
+    // It goes through a file, not a buffer: no fixed maxBuffer holds it for long (143 MiB at 2026-12-04 master, past the
+    // 128 MiB one, which failed every run's coverage and mini copies with ENOBUFS from 2026-12-01).
     const files = git('ls-tree', '-r', '--name-only', '-z', sha).toString().split('\0');
     const extensions = ['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs', 'json'].filter((ext) => files.some((file) => file.endsWith(`.${ext}`)));
-    const archive = git('archive', sha, '--', ...extensions.map((ext) => `*.${ext}`), ...files.filter((file) => file === 'pnpm-workspace.yaml'));
-    execFileSync('tar', ['-xf', '-', '-C', root], { input: archive, stdio: ['pipe', 'pipe', 'pipe'] });
+    git('archive', '--format=tar', '-o', tarball, sha, '--', ...extensions.map((ext) => `*.${ext}`), ...files.filter((file) => file === 'pnpm-workspace.yaml'));
+    execFileSync('tar', ['-xf', tarball, '-C', root], { stdio: ['pipe', 'pipe', 'pipe'] });
     return check({ root, ts, changed });
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(tarball, { force: true });
+  }
 }
 
 export function coverageAt({ gitDir, sha, gates }) {
