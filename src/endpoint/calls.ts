@@ -374,6 +374,15 @@ export class Calls {
    */
   event(owner: string, message: { name: string; payload: unknown }): void {
     if (owner !== 'machine' || !isObject(message.payload)) return;
+    // the question sheet's C7: a sheet record's keeper, as announced; a pair's binding that named another is looked up again
+    if (message.name === 'sheet.changed') {
+      const session = message.payload.session;
+      const summary = message.payload.summary;
+      if (!isText(session, 512) || (summary !== null && !isObject(summary))) return;
+      const keeper = summary === null ? null : isText(summary.keeper, 512) ? summary.keeper : session;
+      for (const book of this.#books) book.rekept(session, keeper);
+      return;
+    }
     if (message.name === 'session.removed' && isText(message.payload.appSessionId, 512)) {
       for (const book of this.#books) book.heard(message.payload.appSessionId, null);
       return;
@@ -856,21 +865,26 @@ export class Calls {
         const after = book.mark();
         const views = (entry: EntrySession) => viewableNow(entry, ranks, book, after);
         let before: string | undefined;
+        let named: EntrySession | null = null; // the entry `before` names, held to the member's view of it until the page goes
         if (input.before !== undefined) {
           const at = this.ctx.cursors.open(input.before, input.project);
-          const named: EntrySession | null = at === null ? null : { lane: at.lane, appSessionId: at.lane === 'B' ? at.session : null, engineSessionId: at.lane === 'A' ? at.session : null, ...(at.sheet === undefined ? {} : { sheet: at.sheet }) };
+          named = at === null ? null : { lane: at.lane, appSessionId: at.lane === 'B' ? at.session : null, engineSessionId: at.lane === 'A' ? at.session : null, ...(at.sheet === undefined ? {} : { sheet: at.sheet }) };
           // one placement read whatever a cursor that names no sheet entry names; a sheet entry's ranked by its pair (C7)
           if (named?.sheet === undefined) await book.ensure(at?.lane === 'B' ? at.session : randomUUID(), after, dispatch);
           else await prepare(book, [named], after, dispatch);
-          if (at === null || named === null || views(named) !== true) return done(none);
+          const from = at === null || named === null ? false : views(named);
+          if (at === null || from === false) return done(none);
+          if (from === null) continue; // its pair's binding let go of under the read: read again
           before = at.id;
         }
+        const from = named;
+        const stands = () => from === null || views(from) === true;
         const place = (entries: readonly EntrySession[]) => prepare(book, entries, after, dispatch);
         const read = await readViewable(dispatch, { project: input.project, ...(before === undefined ? {} : { before }), limit }, views, place);
-        if (!ranks.current() || publish(read, limit, views, seal) === null) continue;
+        if (!ranks.current() || !stands() || publish(read, limit, views, seal) === null) continue;
         return () => {
           this.#books.delete(book);
-          const page = ranks.current() ? publish(read, limit, views, seal) : null;
+          const page = ranks.current() && stands() ? publish(read, limit, views, seal) : null;
           return page === null ? { ok: false, code: 'unavailable' } : { ok: true, output: page };
         };
       }

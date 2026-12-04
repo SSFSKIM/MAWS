@@ -84,13 +84,32 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= 512;
 
 type Read = { start: number; placement: Placement; landed: boolean; promise: Promise<void> };
-type Heard = { at: number; placement: Placement };
+// `overflow`: past HEARD_MAX distinct placements: the session is placed nowhere for every reader since, which a sheet
+// pair counts as lane B applying and failing, never as lane B absent
+type Heard = { at: number; placement: Placement; overflow?: true };
 /**
  * The question sheet's C7: the spine's binding of a sheet pair's session S (`sheet.session`): the keeper of the record S
  * has a role on (S where it never moved), and the app session the index joins that keeper to, or null.
  */
 export type SheetBinding = { keeper: string; app: string | null };
-type Bound = { start: number; binding: SheetBinding | null; promise: Promise<void> };
+// What may move a binding: a record naming an engine session under an app session (`session.changed`), or a sheet record
+// announced with its keeper, null when it went (`sheet.changed`)
+type Rebinding = { kind: 'record'; app: string; engine: string } | { kind: 'kept'; session: string; keeper: string | null };
+// A lookup of a binding: out (`landed` false, what was heard meanwhile kept to check its answer against), or landed with it
+type Bound = { start: number; landed: boolean; binding: SheetBinding | null; heard: Rebinding[]; promise: Promise<void> };
+
+/**
+ * Whether `event` may have moved sheet session `session`'s `binding`: a record naming the session or its keeper under
+ * another app session; a record announced gone (any binding: a gone record's former keepers are not told); one announced
+ * kept by its own session, of a binding of that session naming another keeper; one announced kept by another session (a
+ * moved record), of any binding naming another keeper, since which sessions were its keepers before is not told.
+ */
+function moves(event: Rebinding, session: string, binding: SheetBinding): boolean {
+  if (event.kind === 'record') return (event.engine === session || event.engine === binding.keeper) && event.app !== binding.app;
+  if (event.keeper === null) return true;
+  if (event.keeper === event.session) return session === event.session && binding.keeper !== event.session;
+  return binding.keeper !== event.keeper;
+}
 
 const samePlacement = (a: Placement, b: Placement): boolean =>
   a === null || b === null ? a === b : a.target.session === b.target.session && a.target.appSessionId === b.target.appSessionId && a.launchedBy?.member === b.launchedBy?.member;
@@ -103,6 +122,12 @@ const samePlacement = (a: Placement, b: Placement): boolean =>
  * distinct ones the session is placed nowhere. A read is begun only when none begun after the mark is held or out; while
  * one is out, every later reader waits on one more, begun once it lands, so a burst of entries costs a read a round
  * trip. What no reader still needs is let go of (`prune`).
+ *
+ * The question sheet's C7: it keeps a sheet pair session's binding too (`ensureSheet`, `sheet`), looked up as a record is
+ * read; one that a record heard may have moved (`rebound`: a record naming its session or keeper under another app
+ * session; `rekept`: its record announced kept by another session, or gone) is let go of, and one out when such a record
+ * is heard installs nothing. While a binding is out, the session it will name is not known, so a reader keeps every
+ * hearing from its mark on (`looking`, `prune`).
  */
 export class PlacementBook {
   #clock = 0;
@@ -110,6 +135,7 @@ export class PlacementBook {
   readonly #heard = new Map<string, Heard[]>();
   readonly #next = new Map<string, Promise<void>>();
   readonly #bound = new Map<string, Bound[]>();
+  readonly #nextBound = new Map<string, Promise<void>>();
 
   /** A reader's mark: what it ranks by is read, or heard, after it. */
   mark(): number {
@@ -138,9 +164,14 @@ export class PlacementBook {
   /** A record of the session heard (null: removed, or placing no engine session): one more placement its readers since are held to. */
   heard(appSessionId: string, placement: Placement): void {
     const at = ++this.#clock;
-    const heard = (this.#heard.get(appSessionId) ?? []).filter((h) => !samePlacement(h.placement, placement));
+    const heard = (this.#heard.get(appSessionId) ?? []).filter((h) => h.overflow === true || !samePlacement(h.placement, placement));
     heard.push({ at, placement });
-    this.#heard.set(appSessionId, heard.length > HEARD_MAX ? [{ at, placement: null }] : heard);
+    this.#heard.set(appSessionId, heard.filter((h) => h.overflow !== true).length > HEARD_MAX ? [{ at, placement: null, overflow: true }] : heard);
+  }
+
+  /** Whether the session's placements heard since `after` ran past HEARD_MAX (it is placed nowhere for that reader). */
+  overflowed(appSessionId: string, after: number): boolean {
+    return (this.#heard.get(appSessionId) ?? []).some((h) => h.overflow === true && h.at > after);
   }
 
   /** Every placement seen of the session from `after` on: its reads begun since and what was heard since; undefined while none of the reads landed. */
@@ -150,25 +181,28 @@ export class PlacementBook {
     return [...landed.map((read) => read.placement), ...(this.#heard.get(appSessionId) ?? []).filter((h) => h.at > after).map((h) => h.placement)];
   }
 
-  /** A lookup of sheet session `session`'s binding begun after `after`, held or out, or one begun for it; throws as `askSheetSession` does. */
+  /**
+   * A lookup of sheet session `session`'s binding begun after `after`, held or out, or one begun for it; throws as
+   * `askSheetSession` does. Coalesced as `ensure` is: while one is out, every later reader waits on one more, begun once it
+   * lands. One that lands after a record heard meanwhile may have moved its answer (`moves`) installs nothing, and is
+   * looked up again when next asked.
+   */
   ensureSheet(session: string, after: number, dispatch: EndpointServices['dispatch']): Promise<void> {
-    const reads = this.#bound.get(session) ?? [];
-    const fresh = reads.find((read) => read.start > after);
+    const reads = this.#bound.get(session);
+    const fresh = reads?.find((read) => read.start > after);
     if (fresh !== undefined) return fresh.promise;
-    const read: Bound = { start: ++this.#clock, binding: null, promise: Promise.resolve() };
-    this.#bound.set(session, [...reads, read]);
-    read.promise = askSheetSession(session, dispatch).then(
-      ({ indexed, keeper }) => {
-        read.binding = { keeper, app: indexed?.appSessionId ?? null };
-      },
-      (error: unknown) => {
-        const left = (this.#bound.get(session) ?? []).filter((r) => r !== read);
-        if (left.length === 0) this.#bound.delete(session);
-        else this.#bound.set(session, left);
-        throw error;
-      },
-    );
-    return read.promise;
+    const next = this.#nextBound.get(session);
+    if (next !== undefined) return next;
+    const out = reads?.find((read) => !read.landed);
+    if (out === undefined) return this.#lookUp(session, dispatch);
+    const queued = out.promise
+      .catch(() => {})
+      .then(() => {
+        this.#nextBound.delete(session);
+        return this.#lookUp(session, dispatch);
+      });
+    this.#nextBound.set(session, queued);
+    return queued;
   }
 
   /** The binding of sheet session `session` its newest lookup landed since `after` gave; undefined while none did. */
@@ -177,34 +211,37 @@ export class PlacementBook {
     return landed[landed.length - 1]?.binding ?? undefined;
   }
 
-  /**
-   * A record heard naming engine session `engineSessionId` under app session `appSessionId`: every lookup of a sheet
-   * session that is it, or whose keeper is, and that bound another app session (or is out, of that session itself) is let
-   * go of, to be looked up again when next asked. True when any was.
-   */
+  /** Whether a lookup of any binding is out or waits to begin: what is heard of any session may come to rank a reader. */
+  looking(): boolean {
+    return this.#nextBound.size > 0 || [...this.#bound.values()].some((reads) => reads.some((read) => !read.landed));
+  }
+
+  /** A record heard naming engine session `engineSessionId` under app session `appSessionId` (`session.changed`); true when it let a binding go. */
   rebound(appSessionId: string, engineSessionId: string): boolean {
-    let dropped = false;
-    for (const [session, reads] of this.#bound) {
-      const stale = (read: Bound) => (read.binding === null ? session === engineSessionId : (session === engineSessionId || read.binding.keeper === engineSessionId) && read.binding.app !== appSessionId);
-      const kept = reads.filter((read) => !stale(read));
-      if (kept.length === reads.length) continue;
-      dropped = true;
-      if (kept.length === 0) this.#bound.delete(session);
-      else this.#bound.set(session, kept);
-    }
-    return dropped;
+    return this.#rebind({ kind: 'record', app: appSessionId, engine: engineSessionId });
+  }
+
+  /** A sheet record announced (`sheet.changed`) under its storage session, kept by `keeper` (null: gone); true when it let a binding go. */
+  rekept(session: string, keeper: string | null): boolean {
+    return this.#rebind({ kind: 'kept', session, keeper });
   }
 
   /**
    * Lets go of every landed read and every hearing but those a reader still ranks by: per session, those after its oldest
    * mark; and of every landed binding but those after the oldest mark of a reader that ranks a pair of that sheet session.
+   * While a reader's pair binding is not landed since its mark, the session it will name is not known: every hearing after
+   * that mark is kept.
    */
   prune(needs: Iterable<readonly [string, number]>, sheets: Iterable<readonly [string, number]> = []): void {
     const bound = new Map<string, number>();
-    for (const [session, after] of sheets) bound.set(session, Math.min(bound.get(session) ?? Infinity, after));
+    let unbound = Infinity;
+    for (const [session, after] of sheets) {
+      bound.set(session, Math.min(bound.get(session) ?? Infinity, after));
+      if (this.sheet(session, after) === undefined) unbound = Math.min(unbound, after);
+    }
     for (const [session, reads] of this.#bound) {
       const after = bound.get(session);
-      const kept = reads.filter((read) => read.binding === null || (after !== undefined && read.start > after));
+      const kept = reads.filter((read) => !read.landed || (after !== undefined && read.start > after));
       if (kept.length === 0) this.#bound.delete(session);
       else this.#bound.set(session, kept);
     }
@@ -217,8 +254,8 @@ export class PlacementBook {
       else this.#reads.set(id, kept);
     }
     for (const [id, heard] of this.#heard) {
-      const after = oldest.get(id);
-      const kept = after === undefined ? [] : heard.filter((h) => h.at > after);
+      const after = Math.min(oldest.get(id) ?? Infinity, unbound);
+      const kept = heard.filter((h) => h.at > after);
       if (kept.length === 0) this.#heard.delete(id);
       else this.#heard.set(id, kept);
     }
@@ -232,6 +269,44 @@ export class PlacementBook {
   /** The sessions it holds reads or hearings of. */
   get size(): number {
     return new Set([...this.#reads.keys(), ...this.#heard.keys()]).size;
+  }
+
+  #lookUp(session: string, dispatch: EndpointServices['dispatch']): Promise<void> {
+    const read: Bound = { start: ++this.#clock, landed: false, binding: null, heard: [], promise: Promise.resolve() };
+    this.#bound.set(session, [...(this.#bound.get(session) ?? []), read]);
+    const drop = () => {
+      const left = (this.#bound.get(session) ?? []).filter((r) => r !== read);
+      if (left.length === 0) this.#bound.delete(session);
+      else this.#bound.set(session, left);
+    };
+    read.promise = askSheetSession(session, dispatch).then(
+      ({ indexed, keeper }) => {
+        const binding: SheetBinding = { keeper, app: indexed?.appSessionId ?? null };
+        read.landed = true;
+        if (read.heard.some((event) => moves(event, session, binding))) drop();
+        else read.binding = binding;
+        read.heard = [];
+      },
+      (error: unknown) => {
+        drop();
+        throw error;
+      },
+    );
+    return read.promise;
+  }
+
+  // A rebinding heard: every landed binding it may have moved is let go of; every lookup out keeps it, to check its answer
+  #rebind(event: Rebinding): boolean {
+    let dropped = false;
+    for (const [session, reads] of this.#bound) {
+      for (const read of reads) if (!read.landed) read.heard.push(event);
+      const kept = reads.filter((read) => !read.landed || read.binding === null || !moves(event, session, read.binding));
+      if (kept.length === reads.length) continue;
+      dropped = true;
+      if (kept.length === 0) this.#bound.delete(session);
+      else this.#bound.set(session, kept);
+    }
+    return dropped;
   }
 
   #begin(appSessionId: string, dispatch: EndpointServices['dispatch']): Promise<void> {
@@ -290,11 +365,14 @@ export async function prepare(book: PlacementBook, entries: readonly EntrySessio
   await Promise.all([...apps].map((app) => book.ensure(app, after, dispatch)));
 }
 
-/** The reads `entry`'s rank since `after` waits on: its pair's binding while it isn't looked up, else each lane B session not placed. */
+/**
+ * The reads `entry`'s rank since `after` waits on: its pair's binding while it isn't looked up, and each lane B session it
+ * is ranked on that isn't placed since (its own at once, beside the binding; the one the binding names once it lands).
+ */
 export function waitsOn(book: PlacementBook, entry: EntrySession, after: number, dispatch: EndpointServices['dispatch']): Promise<void>[] {
   const { sheet, apps } = rankedOn(entry, book, after);
-  if (sheet !== null && book.sheet(sheet, after) === undefined) return [book.ensureSheet(sheet, after, dispatch)];
-  return apps.filter((app) => book.seen(app, after) === undefined).map((app) => book.ensure(app, after, dispatch));
+  const binding = sheet !== null && book.sheet(sheet, after) === undefined ? [book.ensureSheet(sheet, after, dispatch)] : [];
+  return [...binding, ...apps.filter((app) => book.seen(app, after) === undefined).map((app) => book.ensure(app, after, dispatch))];
 }
 
 /**
@@ -325,6 +403,13 @@ function pairViewable(entry: EntrySession, sheet: string, ranks: SessionRanks, b
   if (!isSheetSession(sheet)) return false;
   const binding = book.sheet(sheet, after);
   if (binding === undefined) return null;
+  // every lane B session it is ranked on placed since `after` before any verdict
+  const laneB: Array<[app: string, placements: readonly Placement[]]> = [];
+  for (const app of laneBOn(entry, binding)) {
+    const placements = book.seen(app, after);
+    if (placements === undefined) return null;
+    laneB.push([app, placements]);
+  }
   const placed = (placement: Placement | LaneASession) => ranks.placed?.(placement) === true;
   const laneA = new Set([sheet, binding.keeper, ...(entry.lane === 'A' && isId(entry.engineSessionId) ? [entry.engineSessionId] : [])]);
   let applies = false;
@@ -334,9 +419,8 @@ function pairViewable(entry: EntrySession, sheet: string, ranks: SessionRanks, b
     applies = true;
     if (!ranks.holds(placement, 'view')) return false;
   }
-  for (const app of laneBOn(entry, binding)) {
-    const placements = book.seen(app, after);
-    if (placements === undefined) return null;
+  for (const [app, placements] of laneB) {
+    if (book.overflowed(app, after)) return false; // past HEARD_MAX: lane B applies, and fails
     if (!placements.some(placed)) continue;
     applies = true;
     if (!placements.every((placement) => ranks.holds(placement, 'view'))) return false;
@@ -353,9 +437,11 @@ function journalPage(value: unknown): { entries: HostEntry[]; more: boolean } | 
 
 /**
  * What a member's read kept, newest first (the page's entries and the one past them), and the sessions of what it passed
- * by, each once: what `publish` checks again. `full`: it stopped at the page's bound, not the journal's end.
+ * by, each once: what `publish` checks again; `undecided`, the entries it passed by because their rank could not be said
+ * (a binding let go of under the read), which a reader that must not lose an entry reads again. `full`: it stopped at the
+ * page's bound, not the journal's end.
  */
-export type ViewableRead = { kept: HostEntry[]; skipped: EntrySession[]; full: boolean };
+export type ViewableRead = { kept: HostEntry[]; skipped: EntrySession[]; undecided: HostEntry[]; full: boolean };
 
 /**
  * A project's journal from before `before` (a journal id; none: the newest), ranked page by page as it is read: `place`
@@ -371,6 +457,7 @@ export async function readViewable(
   place: (entries: readonly HostEntry[]) => Promise<void>,
 ): Promise<ViewableRead> {
   const kept: HostEntry[] = [];
+  const undecided: HostEntry[] = [];
   const skipped = new Map<string, EntrySession>();
   const pageBytes = ask.pageBytes ?? CHANNEL_PAGE_BYTES;
   let keptBytes = 0;
@@ -378,7 +465,9 @@ export async function readViewable(
     const entries = ask.among === undefined ? all : all.filter(ask.among);
     await place(entries);
     for (const entry of entries) {
-      if (views(entry) !== true) {
+      const verdict = views(entry);
+      if (verdict !== true) {
+        if (verdict === null) undecided.push(entry);
         const sheet = sheetSessionOf(entry);
         const session: EntrySession = { lane: entry.lane, appSessionId: entry.lane === 'B' ? entry.appSessionId : null, engineSessionId: entry.lane === 'A' ? entry.engineSessionId : null, ...(sheet === null ? {} : { sheet }) };
         skipped.set(`${session.lane}\n${session.appSessionId ?? session.engineSessionId ?? ''}${sheet === null ? '' : `\n${sheet}`}`, session);
@@ -386,10 +475,10 @@ export async function readViewable(
       }
       kept.push(entry);
       keptBytes += Buffer.byteLength(JSON.stringify(entry));
-      if (kept.length > ask.limit || (kept.length > 1 && keptBytes > pageBytes)) return { kept, skipped: [...skipped.values()], full: true };
+      if (kept.length > ask.limit || (kept.length > 1 && keptBytes > pageBytes)) return { kept, skipped: [...skipped.values()], undecided, full: true };
     }
   }
-  return { kept, skipped: [...skipped.values()], full: false };
+  return { kept, skipped: [...skipped.values()], undecided, full: false };
 }
 
 /** Every id the journal holds of a project, read to its end. Throws as `readViewable` does. */

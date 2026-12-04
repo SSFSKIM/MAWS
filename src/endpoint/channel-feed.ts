@@ -25,8 +25,10 @@
 //
 // A sheet entry is ranked by its pair (the question sheet's C7, channel-view.ts): its session's binding is looked up after
 // the entry came as a placement is read, it and the placements of every lane B session the pair is ranked on are what the
-// entry waits on (`waitsOn`), lane A rows' too, and a record heard naming the pair's session or its keeper under another
-// app session lets the binding go, so it is looked up again before anything ranked by it goes on.
+// entry waits on (`waitsOn`), lane A rows' too, and no verdict is taken before all of them landed. A record heard naming
+// the pair's session or its keeper under another app session, or a sheet record announced kept by another session
+// (`sheet.changed`), lets the binding go, so it is looked up again before anything ranked by it goes on; and while any
+// binding is being looked up, every placement heard is kept, since the binding may name that session.
 //
 // A lane B entry is ranked by its session's record as read after the entry came, and every record of it heard since
 // (channel-view.ts' `PlacementBook`); one that waited behind another output is read again when its turn comes, so what
@@ -198,17 +200,22 @@ export class ChannelFeeds {
       if (isId(payload.record.engineSessionId)) this.#rebound(payload.record.appId, payload.record.engineSessionId);
     } else if (name === 'session.removed' && isId(payload.appSessionId)) {
       this.#heard(payload.appSessionId, null); // a removed record places the session nowhere: nobody views it
+    } else if (name === 'sheet.changed' && isId(payload.session) && (payload.summary === null || isObject(payload.summary))) {
+      // the question sheet's C7: a sheet record's keeper, as announced; a binding that named another is looked up again
+      const keeper = payload.summary === null ? null : isId(payload.summary.keeper) ? payload.summary.keeper : payload.session;
+      for (const feed of this.#feeds.values()) if (feed.book.rekept(payload.session, keeper)) this.#settle(feed);
     }
   }
 
   /**
    * A lane B session's record heard: one more placement every reader of it since their mark is held to, for each feed
-   * that reads it or whose snapshot's read is out (it may come to read it); a feed reading it is settled.
+   * that reads it, whose snapshot's read is out, or that looks a sheet pair's binding up (either may come to read it); a
+   * feed reading it is settled.
    */
   #heard(appSessionId: string, placement: Placement): void {
     for (const feed of this.#feeds.values()) {
       const reads = feed.book.has(appSessionId);
-      if (!reads && !this.#readOut(feed)) continue;
+      if (!reads && !this.#readOut(feed) && !feed.book.looking()) continue;
       feed.book.heard(appSessionId, placement);
       if (reads) this.#settle(feed);
     }
@@ -479,7 +486,7 @@ export class ChannelFeeds {
       }
       if (snapshot.read === null) return false;
       const read = snapshot.read;
-      const views = (entry: EntrySession) => this.#views(feed, entry, snapshot.after) === true;
+      const views = (entry: EntrySession) => this.#views(feed, entry, snapshot.after);
       const seal = (entry: HostEntry) => this.#sealed(entry);
       feed.snapshot = null;
       const page = publish(read, HISTORY_LIMIT_MAX, views, seal);
@@ -546,7 +553,8 @@ export class ChannelFeeds {
       // nothing, when they view none.
       for (const id of catchUp.ids) feed.letGo.delete(id);
       feed.catchUpReads = 0;
-      const found = new Map(read.kept.map((entry): [string, Change] => [entry.id, { entry, after: catchUp.after, ranked: false, deliverAfter: null }]));
+      // what it could not rank (a binding let go of under the read) is ranked again as a new entry is, not forgotten
+      const found = new Map([...read.kept, ...read.undecided].map((entry): [string, Change] => [entry.id, { entry, after: catchUp.after, ranked: false, deliverAfter: null }]));
       for (const change of feed.changes) if (!found.has(change.entry.id)) found.set(change.entry.id, change);
       feed.changes = [...found.values()].sort((a, b) => Number(a.entry.id) - Number(b.entry.id));
       if (!this.#rank(feed)) return false;

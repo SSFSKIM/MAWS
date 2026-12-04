@@ -61,13 +61,24 @@ describe('channel cursors', () => {
   });
 
   // The question sheet's C7: a sheet entry is ranked by its pair's session, so a `before` naming one must carry it
-  it('seals a sheet entry’s pair session as a fourth field, and opens a cursor of three as before', () => {
+  it('seals a sheet entry’s pair session in a sheet cursor’s own form, and opens a cursor of three fields as before', () => {
     const cursors = new ChannelCursors(dir);
     const S = '55555555-5555-4555-8555-555555555555';
     const sheet = entry('9', { lane: 'A', appSessionId: null, engineSessionId: 'eng-w' as never, src: sheetSrc('proj-1', S, 'q1', 'answered') });
     expect(cursors.open(cursors.seal(sheet), 'proj-1')).toEqual({ id: '9', lane: 'A', session: 'eng-w', sheet: S });
     expect(cursors.open(cursors.seal({ ...sheet, src: 'proj-1/mini/9' }), 'proj-1')).toEqual({ id: '9', lane: 'A', session: 'eng-w' });
     expect(cursors.open(cursors.seal(entry('41')), 'proj-1')).toEqual({ id: '41', lane: 'B', session: 'app-1' });
+  });
+
+  // The high review's finding 6: a session id may hold a newline (the host schema's and RL10's), so a cursor of three
+  // fields is read as exactly three, and a sheet entry's as its own form
+  it('reads a cursor of three fields as exactly three, so a session holding a newline names no sheet; a sheet entry’s session may hold one', () => {
+    const cursors = new ChannelCursors(dir);
+    const S = '55555555-5555-4555-8555-555555555555';
+    const odd = entry('7', { lane: 'A', appSessionId: null, engineSessionId: `eng\n${S}` as never, src: 'proj-1/mini/7' });
+    expect(cursors.open(cursors.seal(odd), 'proj-1')).toBeNull();
+    const sheet = entry('8', { lane: 'A', appSessionId: null, engineSessionId: 'eng\nw' as never, src: sheetSrc('proj-1', S, 'q1', 'question') });
+    expect(cursors.open(cursors.seal(sheet), 'proj-1')).toEqual({ id: '8', lane: 'A', session: 'eng\nw', sheet: S });
   });
 
   it('opens nothing it did not seal: an id, a tampered cursor, a truncated one, garbage', () => {
