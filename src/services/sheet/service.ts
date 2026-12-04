@@ -31,8 +31,10 @@ import { UNREADABLE, listRecords, pruneSheetDirectory, readRecord, recordIo, rec
 import { SHEET_TIMING, type SheetTiming } from './timing';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
 import { admitPut, byOf, keptOf } from './remote'; // the question sheet's C6.1
+import { HeldRecords, type SheetResolved } from './keepers'; // the question sheet's C8 (§T7), C7
 
 export type { DoorState } from '@shared/ipc/schema/sheet';
+export type { SheetResolved } from './keepers';
 
 type Env = Record<string, string | undefined>;
 type Facts = Pick<SheetSummary, 'appSessionId' | 'title' | 'live'>;
@@ -67,16 +69,6 @@ export type VerifiedRead = { fresh: true; model: SheetModel | null } | { fresh: 
  */
 export type SheetHeld = { complete: boolean; records: ReadonlyMap<string, string | null> };
 
-/**
- * The record a session has a role on (C8, §T7): its storage session, its keeper and the keeper's generation (0 where the
- * record names none), and whether the session asked is that keeper or a predecessor (the storage session once another
- * keeps the record, a former keeper, or any of them on a record that fell back, which has no deliverer).
- */
-// C8 (M4's fix round): `fellBack`, the record fell back (its keeper takes no more answers); `unreadable`, the session's own
-// record cannot be read and nothing in it names a keeper: its storage session stands in, and no answer is judged on it.
-// The C6 recomposition (A-F1): a record that cannot be read but whose state still names its keeper resolves as a
-// readable one does, under that keeper (reader.ts' `keptOfState`), and carries no `unreadable`.
-export type SheetResolved = { storage: string; keeper: string; keeperGen: number; role: 'keeper' | 'predecessor'; fellBack?: true; unreadable?: true };
 /**
  * C8 (M4's fix round): the record an answer was read from, as the endpoint binds it: its keeper and generation, and whether
  * it fell back (a fallback moves no pair, but changes what each outcome says).
@@ -129,10 +121,11 @@ export interface SheetService {
 
 // One record as the service last verified it: its model (null when unreadable), its summary, what an announcement is
 // decided by (`mark`), and the files' stamp the poll compares (null: read again at the next tick). `kept` (A-F1): for a
-// record it cannot read, the keeper its state still names, where it names one.
+// record it cannot read, the keeper its state still names, where it names one. The model and kept are replaced only
+// with the entry (`HeldRecords.set`), which keeps the keepers' reverse map.
 interface Entry {
-  model: SheetModel | null;
-  kept?: RecordKept;
+  readonly model: SheetModel | null;
+  readonly kept?: RecordKept;
   summary: SheetSummary;
   mark: string;
   stamp: string | null;
@@ -153,7 +146,7 @@ const answerable = (model: SheetModel): boolean => model.open.length > 0 || mode
 export function createSheetService(deps: SheetServiceDeps): SheetService {
   const timing: SheetTiming = { ...SHEET_TIMING, ...deps.timing };
   const io = deps.io ?? recordIo;
-  const entries = new Map<string, Entry>();
+  const entries = new HeldRecords<Entry>(); // C8 (§T7), C7: with the reverse map of the keepers they name (./keepers.ts)
   const listeners = new Set<SheetListener>();
   const reading = new Map<string, { again: boolean; done: Promise<VerifiedRead> }>();
   const found = new Map<string, SheetRecordRead>(); // what each record's latest read found: `readStatus`'s answer
@@ -181,51 +174,12 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   const factsOf = (session: string, keeper: string | undefined): Facts =>
     (keeper !== undefined && keeper !== session ? deps.sessionOf(keeper) : null) ?? deps.sessionOf(session) ?? NO_FACTS;
 
-  // C8 (§T7): the record a session has a role on, from the records held: one whose keeper or former keepers name it (the
-  // pointer sminos keeps, read from the record itself), else its own directory's. A record that cannot be read is named
-  // by its own session and by the keeper its state still names (A-F1), else by its own session alone, as its keeper.
-  const roleOf = (session: string, model: SheetModel): SheetResolved | null => {
-    const named = session === model.session || session === model.keeper || (model.formerKeepers ?? []).includes(session);
-    if (!named) return null;
-    const keeper = keeperOf(model);
-    return { storage: model.session, keeper, keeperGen: model.keeperGen ?? 0, role: model.fallback === undefined && session === keeper ? 'keeper' : 'predecessor', ...(model.fallback === undefined ? {} : { fellBack: true as const }) };
-  };
-  // A-F1: the role of `session` on a record this build cannot read, whose state names `kept` (its storage session, its
-  // keeper or a former keeper asked)
-  const unreadableRole = (session: string, storage: string, kept: RecordKept): SheetResolved => ({
-    storage,
-    keeper: kept.keeper,
-    keeperGen: kept.keeperGen,
-    role: kept.fellBack !== true && session === kept.keeper ? 'keeper' : 'predecessor',
-    ...(kept.fellBack === true ? { fellBack: true as const } : {}),
-  });
   const provenanceOf = (resolved: Pick<SheetResolved, 'keeper' | 'keeperGen' | 'fellBack'>): SheetProvenance => ({ keeper: resolved.keeper, keeperGen: resolved.keeperGen, ...(resolved.fellBack === true ? { fellBack: true as const } : {}) });
   // Two reads of one record agree on its provenance: its keeper, its generation and whether it fell back (or neither is)
   const sameProvenance = (a: SheetModel | null, b: SheetModel | null): boolean =>
     a === null || b === null ? a === b : keeperOf(a) === keeperOf(b) && (a.keeperGen ?? 0) === (b.keeperGen ?? 0) && (a.fallback === undefined) === (b.fallback === undefined);
-  function resolve(session: string): SheetResolved | null {
-    if (!isSheetSession(session)) return null;
-    let former: SheetResolved | null = null;
-    for (const [storage, entry] of entries) {
-      if (storage === session) continue;
-      if (entry.model === null) {
-        // A-F1: as a readable record: named its keeper first, else a former keeper
-        if (entry.kept === undefined) continue;
-        if (entry.kept.keeper === session) return unreadableRole(session, storage, entry.kept);
-        if (entry.kept.formerKeepers?.includes(session) === true) former ??= unreadableRole(session, storage, entry.kept);
-        continue;
-      }
-      const found = roleOf(session, entry.model);
-      if (found === null) continue;
-      if (entry.model.keeper === session) return found;
-      former ??= found;
-    }
-    if (former !== null) return former;
-    const own = entries.get(session);
-    if (own === undefined) return null;
-    if (own.model !== null) return roleOf(session, own.model);
-    return own.kept === undefined ? { storage: session, keeper: session, keeperGen: 0, role: 'keeper', unreadable: true } : unreadableRole(session, session, own.kept);
-  }
+  // C8 (§T7): the record a session has a role on, from the records held (./keepers.ts)
+  const resolve = (session: string): SheetResolved | null => entries.resolve(session);
   // The directory a session's acts reach: its record's storage session, else its own name (a record not held yet)
   const storageOf = (session: string): string => resolve(session)?.storage ?? session;
 
