@@ -25,7 +25,7 @@ The owner presses Done on the hosted page for a task whose Mac is asleep. Nothin
 
 - [x] (2026-12-03) This document written against `b9869e024`, with the sheet's holder's advice folded.
 - [x] (2026-12-03) The document's buildability review (`doperpowers:adversarial-reviewer`, two rounds; the second read only what the first changed and returned five more, all taken: a want is read for unless only holes stand and the hub did not ask; the step's clock; `known` cut as a door is; `caughtUp` on the forward read and by hash; a confirmed answer sent again to a press handed again). The first round: twelve findings, all taken, each in the section it bears on (a sheet judged on the machine's own record of its keeper, never on the pair a press names; a full judgment before each of `stage` and `door`; the org's state caught up, not merely answered; the kept files bound to their enrollment; a lookup at the door before a press's files; a stream listed again until the hub wants nothing; the list last sent on a link, not the last finished; an answer of the hub held to its call; the record of answers as a journal; a stamp taken on a read that changed nothing; a file that could not be sent kept as a hole; a press out of shape in the record of answers).
-- [ ] M1 — the link and the sync.
+- [x] (2026-12-03) M1 — the link and the sync. Reviewed clean after three fix rounds (`fc8c6073e..ae3c8fc38`); `static,unit` green on `ae3c8fc38`. The double's stream repeat follows the design holder's ruling (the double's decision above).
 - [ ] M2 — the press check.
 - [ ] M3 — the road, the answers, and the acceptance.
 - [ ] The branch review (doperpowers:review-code, high).
