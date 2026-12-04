@@ -36,6 +36,11 @@ export function launchEnvironment(runner: Env, userData: string, sminosHome?: st
   delete env.SMINOS_HOME; // P5 O9 M5: the runner's, which may be the owner's
   delete env.DAEMON_HOME;
   delete env.MAWS_SHEET_PORT; // the question sheet's C4 (T2)
+  // perf-under-load: the load probe and the follow release's grace are the launch's own to set (e2e/support/load-scene.ts);
+  // a runner's would switch the probe on in a launch recorded without it, or shorten the product's grace
+  delete env.MAWS_LOAD_PROBE_DIR;
+  delete env.MAWS_LOAD_PROBE_MS;
+  delete env.MAWS_E2E_FOLLOW_RELEASE_MS;
   return {
     ...env,
     MAWS_E2E: '1',
