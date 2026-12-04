@@ -38,7 +38,7 @@ import { Bindings } from './bindings';
 import { readContinuation, readConversationPast, storeTranscript } from './continuation';
 import type { FileReader, LastWord } from './chain-follower';
 import { Discovery, mapConcurrent, matchesKnown, SUMMARY_CONCURRENCY, type ListedTranscript, type StoreHooks } from './discovery';
-import { Follow, FsFileReader, SNAPSHOT_WAIT_MS, type HistoryPage, type HistoryRequest } from './follow';
+import { Follow, FsFileReader, QuietFollow, SNAPSHOT_WAIT_MS, type FollowOptions, type HistoryPage, type HistoryRequest } from './follow'; // perf-under-load M12: QuietFollow
 import { HolderRegistry, type HolderDeps } from './holders';
 import { isMissing } from './sidecars';
 import type { StorePaths } from './paths';
@@ -537,8 +537,7 @@ export class FsService {
     const dir = this.sessionDir(sessionId);
     const read = readTail({
       reader: this.openReader(() => path),
-      follow: (reader, startAt, subagents) => new Follow({
-        quiet: true,
+      follow: (reader, startAt, subagents) => new QuietFollow({
         ...(this.window && { window: this.window }),
         appSessionId,
         sessionId,
@@ -937,8 +936,7 @@ export class FsService {
     quiet = false,
   ): FollowEntry {
     const location = { path };
-    const follow = new Follow({
-      quiet,
+    const options: Omit<FollowOptions, 'quiet'> = {
       ...(this.window && { window: this.window }),
       appSessionId,
       sessionId,
@@ -950,7 +948,8 @@ export class FsService {
       runs: (word) => this.conversationRun(appSessionId, sessionId, word), // board 940
       isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
       emit: this.send,
-    });
+    };
+    const follow = quiet ? new QuietFollow(options) : new Follow(options); // perf-under-load M12: named apart in a heap snapshot
     return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), usedAt: Date.now(), quiet, holds: new Map() };
   }
 

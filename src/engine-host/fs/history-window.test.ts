@@ -10,7 +10,7 @@ import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { longTranscript as transcript, turnLines, LONG_SESSION as SESSION, LONG_DIR as DIR } from '../../../test/support/long-transcript';
 import { StoreFixture } from '../../../test/support/store-fixture';
-import { agentSlice, UNKNOWN_CURSOR } from './follow';
+import { agentSlice, QuietFollow, UNKNOWN_CURSOR } from './follow';
 import { FsService, type InterestSource } from './service';
 import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
 
@@ -392,6 +392,8 @@ describe('a long transcript is read in windows', () => {
       const interest = source([APP], [APP]);
       fs.watchInterest(interest.value);
       await fs.eventsSnapshot(APP, null, {}, true); // a live session's older pages
+      const kinds = () => [...(fs as unknown as { follows: Map<string, { follow: object }> }).follows.values()].map(({ follow }) => follow.constructor.name);
+      expect(kinds()).toEqual([QuietFollow.name]); // named apart in a heap snapshot's owners
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(fs.state().followed).toEqual(FOLLOWED); // shown: kept
       interest.set({ shown: [] }); // its tab stays open, another tab is in front
@@ -412,6 +414,7 @@ describe('a long transcript is read in windows', () => {
       const interest = source([APP], []);
       fs.watchInterest(interest.value);
       await fs.eventsSnapshot(APP, null); // a session no engine of MAWS's writes: its follow sends what is appended
+      expect([...(fs as unknown as { follows: Map<string, { follow: object }> }).follows.values()].map(({ follow }) => follow.constructor.name)).toEqual(['Follow']);
       await new Promise((resolve) => setTimeout(resolve, 600));
       expect(fs.state().followed).toEqual(FOLLOWED);
       interest.set({ interest: [] }); // its tab closed: let go after the release time, as before

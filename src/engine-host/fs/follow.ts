@@ -439,3 +439,12 @@ export class Follow {
     return this.delivered.slice(0, end);
   }
 }
+
+// perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-52): a quiet follow under its own
+// class name, so a heap snapshot's owners (M1's *owners* diagnostic, scripts/heap-owners.mjs) count the quiet follows,
+// which the engine host lets go once their session is unshown, apart from the ones that send events. Nothing else.
+export class QuietFollow extends Follow {
+  constructor(options: Omit<FollowOptions, 'quiet'>) {
+    super({ ...options, quiet: true });
+  }
+}

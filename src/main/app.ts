@@ -107,7 +107,8 @@ import { saveTextFile } from './files/save-text';
 import { captureChords } from './settings/capture-chords';
 import { captureRegion } from './layout/capture-region'; // P3-G
 import { createClaudeUsageApp, execRunner } from './gateway/claude-usage-app';
-import { appInterest, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest
+import { appInterest, shownKnownBy, startInterest } from './sessions/interest'; // P5 O2 M2; P5 O3-C: appInterest; perf-under-load M12: shownKnownBy
+import { createOnScreen } from './sessions/on-screen'; // perf-under-load M12
 import { revealPath } from './settings/reveal';
 import { skillFile } from './customization/skill-file'; // UX wave U11: a skill's Open in
 import { CUSTOMIZATION_INVENTORY_COVERAGE } from '@shared/ipc/schema/customization';
@@ -861,13 +862,21 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   // C11 start: the plumbing of settings v3 (C11 execution document, M1): ClaudeUsage's hand-off and status; the reveal
   // guard; the export's Save as…. (P5 O3-C: the engine host's configure relays, which follow the machine half, are the
   // spine's.)
-  // P5 O2 M2: the sessions this app holds open, which the engine host's idle release never stops
+  // P5 O2 M2: the sessions this app holds open, which the engine host's idle release never stops. perf-under-load M12:
+  // with what the pages draw (on-screen.ts), to a mawsd of its minor, for the engine host's release of a quiet follow
+  const onScreen = createOnScreen();
+  registerMainHandler('attention.onScreen', (input, { client }) => onScreen.report(client, input));
   const stopInterest = startInterest({
     sessions: () => interest.set(),
-    onChange: (listener) => interest.onChange(listener),
+    onChange: (listener) => {
+      const offs = [interest.onChange(listener), onScreen.onChange(listener), hosts.onState('machine', () => listener())]; // M12: mawsd's welcome decides the list
+      return () => offs.forEach((off) => off());
+    },
     streaming: () => hosts.streaming('engine-host'),
     onStreaming: (listener) => hosts.onStreaming('engine-host', listener),
     dispatch: (input) => hosts.dispatch('engine-host', 'host.interest', input) as Promise<CommandResult<'host.interest'>>,
+    shown: () => onScreen.shown(),
+    shownKnown: () => shownKnownBy(hosts.peer('machine')), // M12: the receiving mawsd's own minor, not the relayed engine host's
   });
   shutdown.add('interest', () => {
     stopInterest();
