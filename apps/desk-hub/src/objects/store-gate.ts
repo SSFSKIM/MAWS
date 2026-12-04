@@ -489,7 +489,8 @@ export class StoreGate {
    * the notices it announces, each pushed (`StorePushes.plan`): all with the machine's name and owners as the head reads
    * them in the step that judges. A push is made ready after that step (the push key, the encryption), and is sent only
    * from a step that finds the head and the certificates where they were judged, so a state or a certificate accepted
-   * meanwhile, which may drop an owner or a device, has the pushes judged again. A machine that left the org, or a
+   * meanwhile, which may drop an owner or a device, has the pushes judged again; and only to a subscription still the
+   * one chosen (`StorePushes.deliver`). A machine that left the org, or a
    * judgement the state kept moving under, sends and pushes nothing, and a feed socket that no longer holds is closed
    * either way. Never retried: a frame is a hint, and a notice is pushed at most once.
    */

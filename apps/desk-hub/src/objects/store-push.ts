@@ -27,8 +27,11 @@ export const PUSH_SUBSCRIPTIONS_MAX = 20;
 
 /** What a push did, for the suites and the logs. */
 export type Pushed = { sent: number; gone: number; failed: number };
-/** A push made ready for one subscription, not sent: the push service's request, or null for one that could not be made. */
-export type PreparedPush = { endpoint: string; request: Request | null };
+/** A push made ready for one subscription, not sent: the subscription as it was chosen, and the push service's request
+ * (encrypted to its keys), or null for one that could not be made. */
+export type PreparedPush = { target: PushSubscriptionRecord; request: Request | null };
+/** A store push made ready, with the kind its subscription was chosen for reading. */
+export type ReadyPush = PreparedPush & { kind: string };
 /** The Registry's push key at work: a push made ready for each of `targets`, and pushes made ready sent, every fetch begun
  * before `deliver` first waits. */
 export type PushWire = {
@@ -154,13 +157,32 @@ export class StorePushes {
   }
 
   /** What `plan` planned, made ready to send and not sent: the caller judges again, synchronously, before `deliver`. */
-  async prepare(planned: readonly PlannedPush[]): Promise<PreparedPush[]> {
-    return (await Promise.all(planned.map((p) => this.wire.prepare(p.targets, p.payload)))).flat();
+  async prepare(planned: readonly PlannedPush[]): Promise<ReadyPush[]> {
+    const ready = await Promise.all(planned.map(async (p) => (await this.wire.prepare(p.targets, p.payload)).map((r) => ({ ...r, kind: p.payload.kind }))));
+    return ready.flat();
   }
 
-  /** Sends what `prepare` made ready, every fetch begun before this first waits; never again, whatever came of it. */
-  async deliver(prepared: readonly PreparedPush[], report: Pick<StoreReport, 'notices' | 'privates'>): Promise<void> {
-    const done = await this.wire.deliver(prepared);
-    console.log(JSON.stringify({ desk: 'registry', event: 'store-push', notices: report.notices.length, privates: report.privates.length, ...done }));
+  /**
+   * Sends what `prepare` made ready, each only to a subscription that is still the one chosen (`chosen`): a browser
+   * may register the endpoint again, under another member or device or with other keys, while the push is made ready,
+   * moving neither the head nor the certificates. Every fetch begins before this first waits; never again, whatever came
+   * of it.
+   */
+  async deliver(prepared: readonly ReadyPush[], report: Pick<StoreReport, 'notices' | 'privates'>): Promise<void> {
+    const still = prepared.filter((p) => this.chosen(p));
+    const done = await this.wire.deliver(still);
+    console.log(JSON.stringify({ desk: 'registry', event: 'store-push', notices: report.notices.length, privates: report.privates.length, ...done, moved: prepared.length - still.length }));
+  }
+
+  /** Whether `p`'s subscription is still a store subscription of the same member, device and keys, reading its kind, its
+   * device listed for its member (as `readers` chose it). */
+  private chosen({ target, kind }: ReadyPush): boolean {
+    const row = this.sql
+      .exec<{ kinds: string }>(
+        'SELECT p.kinds FROM push_subscriptions s JOIN store_push p ON p.endpoint = s.endpoint WHERE s.endpoint = ? AND s.member = ? AND s.device = ? AND s.p256dh = ? AND s.auth = ? AND EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member)',
+        target.endpoint, target.member, target.device ?? null, target.keys.p256dh, target.keys.auth,
+      )
+      .toArray()[0];
+    return row !== undefined && (JSON.parse(row.kinds) as string[]).includes(kind);
   }
 }

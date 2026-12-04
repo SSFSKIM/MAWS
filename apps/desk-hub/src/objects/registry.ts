@@ -1100,14 +1100,14 @@ export class Registry extends DurableObject<Env> {
     if (targets.length === 0) return [];
     const vapid = await this.vapidKey();
     const subject = `mailto:${this.config.org.adminEmail}`;
-    return Promise.all(targets.map(async (target) => ({ endpoint: target.endpoint, request: await pushRequest(vapid, subject, target, payload).catch(() => null) })));
+    return Promise.all(targets.map(async (target) => ({ target, request: await pushRequest(vapid, subject, target, payload).catch(() => null) })));
   }
 
   /** Sends pushes made ready. Every fetch begins before this first waits, so what its caller checked just before the
    * call is what decided them. A push service that answers 404 or 410 has dropped the subscription, so the hub does too. */
   private async deliverPushes(prepared: readonly PreparedPush[]): Promise<Pushed> {
     const outcomes = await Promise.all(
-      prepared.map(async ({ endpoint, request }): Promise<'sent' | 'gone' | 'failed'> => {
+      prepared.map(async ({ target: { endpoint }, request }): Promise<'sent' | 'gone' | 'failed'> => {
         if (request === null) return 'failed';
         try {
           const response = await fetch(request);
