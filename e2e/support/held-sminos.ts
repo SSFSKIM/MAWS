@@ -1,7 +1,8 @@
 // MAWS #974 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-19 and DL-57): a stand-in for sminos
 // 1.81.0's side of a session MAWS released (doperpowers `sminos/types/released/`), for the scenes on the stub engine.
-// Its command (MAWS_SMINOS_CLI) notes each call in `$SMINOS_HOME/release-calls`, the home MAWS passes it, and answers 0,
-// so `release <id>` marks the session. An event held for a marked session is listed in `$SMINOS_HOME/released/
+// Its command (MAWS_SMINOS_CLI) notes each call in `$SMINOS_HOME/release-calls`, the home MAWS passes it. A mark
+// (`release <id>`) answers what `$SMINOS_HOME/answer` holds once it is there (0 from the start unless a scene holds it,
+// to see that MAWS stops nothing before sminos answers; 1, a refusal); any other call answers 0. An event held for a marked session is listed in `$SMINOS_HOME/released/
 // held.json`, written whole by a rename as sminos's daemon writes it, and stays held until a process of the session
 // answers at its inbox (the stub engine's, test/support/stub-engine.ts `--stub-inbox`: a record naming the session and
 // its socket); then it is pushed there once, as one JSON line, and taken off the listing. MAWS only starts the session.
@@ -22,20 +23,34 @@ export interface StandInSminos {
   cli: string; // MAWS_SMINOS_CLI
   home: string; // SMINOS_HOME
   releases(): string[]; // each call of the command, its arguments
+  answer(code: number): void; // what a mark answers from now on, a mark waiting for it included
   hold(entry: HeldEntry): void; // a message said to a marked session that no process runs
   held(): HeldEntry[]; // the listing as written
   delivered(): { session: string; frame: { key: string; kind: string; project: string } }[]; // what each inbox received
   stop(): void;
 }
 
-const CLI = '#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$SMINOS_HOME/release-calls"\nexit 0\n';
+const CLI = [
+  '#!/bin/sh',
+  'printf \'%s\\n\' "$*" >> "$SMINOS_HOME/release-calls"',
+  '[ "$1" = release ] && [ "$3" != --end ] || exit 0',
+  'while [ ! -f "$SMINOS_HOME/answer" ]; do sleep 0.1; done',
+  'exit "$(cat "$SMINOS_HOME/answer")"',
+  '',
+].join('\n');
 
-export function standInSminos(root: string, inbox: string): StandInSminos {
+// `answer`: what a mark answers from the start; null holds every mark until the scene answers
+export function standInSminos(root: string, inbox: string, options: { answer?: number | null } = {}): StandInSminos {
   const home = join(root, 'sminos');
   const cli = join(root, 'sminos-cli');
   mkdirSync(home, { recursive: true });
   writeFileSync(cli, CLI);
   chmodSync(cli, 0o755);
+  const answer = (code: number) => {
+    writeFileSync(join(home, '.answer.tmp'), String(code));
+    renameSync(join(home, '.answer.tmp'), join(home, 'answer'));
+  };
+  if (options.answer !== null) answer(options.answer ?? 0);
   const lines = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : []);
   const releases = () => lines(join(home, 'release-calls'));
   const marked = (session: string) => {
@@ -86,6 +101,7 @@ export function standInSminos(root: string, inbox: string): StandInSminos {
     cli,
     home,
     releases,
+    answer,
     hold(entry) {
       if (!marked(entry.session)) throw new Error(`sminos holds nothing for ${entry.session}: it was never released`);
       owed.push(entry);

@@ -40,8 +40,9 @@
 //       an observer gone silent holds its session past two periods.
 //   (n) perf-under-load M14: with the app open, the session on screen stays live; idle in a background tab it is
 //       released and marked, the first keystroke in its composer starts it and Send's reply arrives in its tab.
-//   (n″) MAWS #974 (DL-19): a peer's `say`, a `sminos send` and a channel mention held for a released session each start
-//       it once, MAWS sending nothing (sminos delivers what it held, once its inbox answers).
+//   (n″) MAWS #974 (DL-19): a peer's `say` and a `sminos send` held for a released session each start it once, MAWS
+//       sending nothing (sminos delivers what it held, once its inbox answers); the idle release stops nothing before
+//       sminos's mark answers, and a refused mark keeps the engine running.
 // The evidence (`relaunch.txt`, `crash.txt`, `idle.txt`, the screenshots in both themes) is written from what the cases
 // observe, under MAWS_E10_SHOTS=1 only (E11 W-E: a gate run leaves the committed evidence alone; the both-themes token
 // scans run either way). Run by `pnpm e2e:supervisor-daemon` (MAWS_SUPERVISOR_E2E=1), part of `pnpm verify`.
@@ -1630,6 +1631,51 @@ async function heldResumes(name: string, kind: 'say' | 'send'): Promise<void> {
 
 test('(n″) MAWS #974: a peer’s say held for a released session starts it once, and is delivered once', () => heldResumes('held-say', 'say'));
 test('(n″) MAWS #974: a peer’s send held for a released session starts it once, and is delivered once', () => heldResumes('held-send', 'send'));
+
+// MAWS #974 (DL-19): the idle release's stop waits for sminos's mark. The stand-in holds its answer to `release <id>`
+// while the scene sees the engine stay live past the idle time; answered 0, the engine stops as idle. Answered 1 (a
+// refusal), nothing is stopped: the session stays live, unmarked, and is asked again at its next idle time.
+async function markGatesStop(name: string, refused: boolean): Promise<void> {
+  const IDLE_MS = 5_000;
+  const exits = (s: Scratch, id: string) => s.journal(id).filter((r) => r.direction === 'meta' && r.frame.event === 'exit');
+  await withScratch(name, async (s) => {
+    const inbox = join(s.root, 'inbox');
+    s.useStub({ inbox });
+    const sminos = standInSminos(s.root, inbox, { answer: refused ? 1 : null });
+    try {
+      const run = await s.launch({ MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS), MAWS_E2E_ATTENTION_GRACE_MS: '1000', MAWS_SMINOS_CLI: sminos.cli, SMINOS_HOME: sminos.home });
+      const { page } = run;
+      await s.ready(page);
+      const id = await s.record(page);
+      await showSession(page, id);
+      await s.launchSession(page, id, withReply(turnsJournal(s.root, name, 1)), { cwd: s.repo });
+      value(await invoke(page, 'session.send', { appSessionId: id, content: 'turn 1' }));
+      await expect.poll(async () => (await eventsOf(page, id)).some((e) => e.kind === 'turn.ended'), { timeout: 30_000, message: 'its turn ends' }).toBe(true);
+      const { engineSessionId, pid } = await statusOf(page, id);
+      await newChatTab(page, s.repo); // idle in a background tab
+      await expect.poll(() => sminos.releases(), { timeout: IDLE_MS + 20_000, message: 'the idle release asks sminos to mark it' }).toContain(`release ${engineSessionId}`);
+      await new Promise((resolve) => setTimeout(resolve, 3_000)); // the mark unanswered (refused: answered) this long
+      expect(exits(s, id), refused ? 'a refused mark stops nothing' : 'nothing stops before sminos answers').toEqual([]);
+      expect((await statusOf(page, id)).process).toBe('ready');
+      expect(isAlive(pid!), 'the engine is live').toBe(true);
+      if (refused) {
+        expect(sminos.releases().filter((call) => call.endsWith('--end')), 'no mark to end').toEqual([]);
+      } else {
+        sminos.answer(0);
+        await expect.poll(() => exits(s, id).at(-1)?.frame.reason, { timeout: 15_000, message: 'marked, it is released as idle' }).toBe('idle');
+        await expect.poll(() => isAlive(pid!), { timeout: 10_000, message: 'the released engine is gone' }).toBe(false);
+        expect(sminos.releases().filter((call) => call === `release ${engineSessionId}`), 'one mark').toHaveLength(1);
+      }
+      expect(run.maws.consoleErrors()).toEqual([]);
+    } finally {
+      sminos.answer(0); // a mark still waiting ends
+      sminos.stop();
+    }
+  }, { shortRoot: true });
+}
+
+test('(n″) MAWS #974: the idle release stops nothing before sminos’s mark answers, and stops it once marked', () => markGatesStop('mark-held', false));
+test('(n″) MAWS #974: a refused mark keeps the engine running', () => markGatesStop('mark-refused', true));
 
 test('(e′) O16 M2b: the spine released just before an idle release: the release’s events load it again, and no engine host starts in place of the one that parks', async () => {
   // The race behind case (e)'s flake (hosted run 41217185059), run on purpose. Two clocks start at about the turn's end:
