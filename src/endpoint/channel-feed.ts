@@ -23,14 +23,14 @@
 // it waits for the next change of rights and reads once more, or ends `unavailable` past SNAPSHOT_SETTLE_MS or a read that
 // moved again: no page whose `more` it can't vouch for goes.
 //
-// A sheet entry is ranked by its pair (the question sheet's C7, channel-view.ts): its session's binding is looked up after
-// the entry came as a placement is read, it and the placements of every lane B session the pair is ranked on are what the
-// entry waits on (`waitsOn`), lane A rows' too, and no verdict is taken before all of them landed. Its verdict holds only
-// while no event that could move what it is ranked on (`session.changed`, `session.removed`, `sheet.changed`) came since
-// its binding's lookup began: each such event spoils every binding looked up before it, and a feed holding a sheet row
-// judges it again, holding what it queued until it is looked up again (bounded: SHEET_ROUNDS lookups in a row spoiled
-// end the feed `unavailable`). While it holds a sheet row, at any stage, every placement heard from that row's mark on is
-// kept (`#sheetFloor`), since the binding it is ranked by may name any session.
+// A sheet entry is ranked by its pair (the question sheet's C7, channel-view.ts), its verdict always a fresh read: an
+// attempt (`judgeSheets`) begins with its own mark, reads the pair's binding and every lane B record after it, and counts
+// only if nothing moved the feed's epoch meanwhile (any `session.changed`, `session.removed`, `sheet.changed`, a change of
+// rights, a refresh of its ranks). Wherever a sheet row is ranked (as it comes, at its delivery, queued, in the snapshot
+// and its catch-up) it goes by a verdict of an attempt begun after that point and in the current epoch, so no verdict
+// taken as it came is reused at its delivery, and each move of the epoch lets every verdict go and holds what is queued
+// of one until it is judged again. Nothing of a sheet row is kept between attempts. Its attempts an event spoiled
+// SHEET_ATTEMPTS times in a row, a row is held and judged again after a backoff (SHEET_BACKOFF_MS, doubling).
 //
 // A lane B entry is ranked by its session's record as read after the entry came, and every record of it heard since
 // (channel-view.ts' `PlacementBook`); one that waited behind another output is read again when its turn comes, so what
@@ -57,7 +57,7 @@ import { HISTORY_LIMIT_MAX } from '@shared/ipc/schema/channel';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { SessionRanks } from './authorize';
 import type { ChannelCursors } from './channel-cursors';
-import { JOURNAL_ENTRIES, journalIds, PlacementBook, prepare, publish, rankedOn, readViewable, sheetSessionOf, viewableNow, waitsOn, type EntrySession, type ViewableRead } from './channel-view';
+import { Epoch, JOURNAL_ENTRIES, journalIds, judgeSheets, judgeSheetsWithin, PlacementBook, prepare, publish, readViewable, SHEET_ATTEMPTS, sheetSessionOf, verdictKey, viewableNow, waitsOn, type EntrySession, type ViewableRead } from './channel-view';
 import { dispatchAs, type EndpointServices } from './services';
 import type { Subscription } from './subscriptions';
 import { recordedPlacement, type Placement } from './targets';
@@ -85,6 +85,13 @@ export const SNAPSHOT_READS = 3;
  * usually lands within a second or two. Past that, the device's own reopen (its backoff from about a second) does as well.
  */
 export const SNAPSHOT_SETTLE_MS = 2_000;
+/**
+ * The question sheet's C7: how long a sheet row whose verdict's attempts an event spoiled SHEET_ATTEMPTS times in a row
+ * waits before its next attempt, doubling with each attempt spoiled past them, to SHEET_BACKOFF_MAX_MS: it is held
+ * meanwhile, and no attempt is begun but by the timer.
+ */
+export const SHEET_BACKOFF_MS = 250;
+export const SHEET_BACKOFF_MAX_MS = 8_000;
 
 
 /**
@@ -131,6 +138,19 @@ type Feed = {
   waiting: Set<Promise<void>>;
   ranks: SessionRanks | null;
   rankReads: number;
+  /**
+   * The question sheet's C7: what its verdicts on sheet rows are taken against, moved by every event that could move what
+   * one is ranked on and by every refresh of its ranks; the verdicts of the current epoch by verdict key, each with the mark
+   * its attempt began after (cleared as the epoch moves); the rows that want one now; whether an attempt is out or about to
+   * be begun; the attempts in a row an event spoiled, by key (only the last attempt's rows); and the backoff past them.
+   */
+  epoch: Epoch;
+  verdicts: Map<string, { verdict: boolean; from: number }>;
+  wanted: Map<string, EntrySession>;
+  judging: boolean;
+  judgeSoon: boolean;
+  spoiled: Map<string, number>;
+  backoff: ReturnType<typeof setTimeout> | null;
 };
 
 const SNAPSHOT = 'channel';
@@ -149,7 +169,7 @@ export class ChannelFeeds {
   open(sub: Subscription): void {
     const project = sub.message.feed === 'channel' && 'project' in sub.message ? sub.message.project : undefined;
     if (!isId(project)) return void sub.end('no-target');
-    const feed: Feed = { sub, project, seq: 0, subbed: false, book: new PlacementBook(), snapshot: null, snapshotted: false, letGo: new Set(), catchUp: null, catchUpReads: 0, trimming: false, reads: 0, stall: null, waited: false, known: new Set(), changes: [], pending: null, waiting: new Set(), ranks: null, rankReads: 0 };
+    const feed: Feed = { sub, project, seq: 0, subbed: false, book: new PlacementBook(), snapshot: null, snapshotted: false, letGo: new Set(), catchUp: null, catchUpReads: 0, trimming: false, reads: 0, stall: null, waited: false, known: new Set(), changes: [], pending: null, waiting: new Set(), ranks: null, rankReads: 0, epoch: new Epoch(), verdicts: new Map(), wanted: new Map(), judging: false, judgeSoon: false, spoiled: new Map(), backoff: null };
     this.#feeds.set(sub, feed);
     sub.onRoom = () => this.#settle(feed);
     void this.#readRanks(feed);
@@ -158,11 +178,15 @@ export class ChannelFeeds {
   close(sub: Subscription): void {
     const feed = this.#feeds.get(sub);
     if (feed?.stall != null) clearTimeout(feed.stall);
+    if (feed?.backoff != null) clearTimeout(feed.backoff);
     this.#feeds.delete(sub);
   }
 
   stop(): void {
-    for (const feed of this.#feeds.values()) if (feed.stall !== null) clearTimeout(feed.stall);
+    for (const feed of this.#feeds.values()) {
+      if (feed.stall !== null) clearTimeout(feed.stall);
+      if (feed.backoff !== null) clearTimeout(feed.backoff);
+    }
     this.#feeds.clear();
   }
 
@@ -172,6 +196,7 @@ export class ChannelFeeds {
    */
   accessChanged(): void {
     for (const feed of this.#feeds.values()) {
+      this.#moved(feed); // the question sheet's C7: a verdict taken before a change of rights is none
       if (feed.stall !== null) {
         clearTimeout(feed.stall);
         feed.stall = null;
@@ -200,54 +225,47 @@ export class ChannelFeeds {
       return;
     }
     if (name !== 'session.changed' && name !== 'session.removed' && name !== 'sheet.changed') return;
-    // the question sheet's C7: an event that could move what a sheet row is ranked on spoils every binding looked up
-    // before it, first, so no verdict in this step is taken on one (channel-view.ts' `moved`)
-    for (const feed of this.#feeds.values()) feed.book.moved();
+    // the question sheet's C7: an event that could move what a sheet row is ranked on spoils every verdict on one taken
+    // before it, and every attempt out, first, so no verdict in this step is taken on what it may have moved
+    for (const feed of this.#feeds.values()) this.#moved(feed);
     if (name === 'session.changed' && isObject(payload.record) && isId(payload.record.appId)) {
       this.#heard(payload.record.appId, recordedPlacement(payload.record.appId, payload.record));
     } else if (name === 'session.removed' && isId(payload.appSessionId)) {
       this.#heard(payload.appSessionId, null); // a removed record places the session nowhere: nobody views it
     }
     // a feed holding a sheet row judges again what it queued of one, or what of one waits
-    for (const feed of this.#feeds.values()) if (this.#sheetFloor(feed) < Infinity) this.#settle(feed);
+    for (const feed of this.#feeds.values()) if (this.#holdsSheet(feed)) this.#settle(feed);
   }
 
   /**
    * A lane B session's record heard: one more placement every reader of it since their mark is held to, for each feed
-   * that reads it, whose snapshot's read is out, or that holds a sheet row (whose binding may come to name it); a feed
-   * reading it is settled.
+   * that reads it or whose snapshot's read is out (it may come to read it); a feed reading it is settled.
    */
   #heard(appSessionId: string, placement: Placement): void {
     for (const feed of this.#feeds.values()) {
       const reads = feed.book.has(appSessionId);
-      if (!reads && !this.#readOut(feed) && this.#sheetFloor(feed) === Infinity) continue;
+      if (!reads && !this.#readOut(feed)) continue;
       feed.book.heard(appSessionId, placement);
       if (reads) this.#settle(feed);
     }
   }
 
-  /**
-   * The question sheet's C7: the oldest mark of a sheet row the feed holds, at any stage (waiting, queued, its snapshot's or
-   * its catch-up's, a read of either still out counting as holding one); Infinity while it holds none. Every placement heard
-   * after it is kept (`#heard`, `#prune`), since the binding such a row is ranked by may name any session.
-   */
-  #sheetFloor(feed: Feed): number {
-    let floor = Infinity;
-    const holds = (entries: readonly EntrySession[], after: number) => {
-      if (after < floor && entries.some((entry) => sheetSessionOf(entry) !== null)) floor = after;
-    };
-    for (const change of feed.changes) holds([change.entry], change.after);
-    if (feed.pending?.kind === 'change') holds([feed.pending.change.entry], feed.pending.after);
-    if (feed.pending?.kind === 'snapshot') holds([...feed.pending.kept, ...feed.pending.skipped], feed.pending.after);
-    if (feed.snapshot !== null) {
-      if (feed.snapshot.read === null) floor = Math.min(floor, feed.snapshot.after);
-      else holds([...feed.snapshot.read.kept, ...feed.snapshot.read.skipped], feed.snapshot.after);
-    }
-    if (feed.catchUp !== null) {
-      if (feed.catchUp.read === null) floor = Math.min(floor, feed.catchUp.after);
-      else holds([...feed.catchUp.read.kept, ...feed.catchUp.read.skipped, ...feed.catchUp.read.undecided], feed.catchUp.after);
-    }
-    return floor;
+  /** The question sheet's C7: the feed's epoch moved; every verdict on a sheet row taken before it is let go of. */
+  #moved(feed: Feed): void {
+    feed.epoch.move();
+    feed.verdicts.clear();
+  }
+
+  /** Whether the feed holds a sheet row at any stage: waiting, queued, its snapshot's or its catch-up's. */
+  #holdsSheet(feed: Feed): boolean {
+    const any = (entries: readonly EntrySession[]) => entries.some((entry) => sheetSessionOf(entry) !== null);
+    return (
+      feed.changes.some((change) => sheetSessionOf(change.entry) !== null) ||
+      (feed.pending?.kind === 'change' && any([feed.pending.change.entry])) ||
+      (feed.pending?.kind === 'snapshot' && any([...feed.pending.kept, ...feed.pending.skipped])) ||
+      (feed.snapshot?.read != null && any([...feed.snapshot.read.kept, ...feed.snapshot.read.skipped])) ||
+      (feed.catchUp?.read != null && any([...feed.catchUp.read.kept, ...feed.catchUp.read.skipped, ...feed.catchUp.read.undecided]))
+    );
   }
 
   #arrive(feed: Feed, entry: HostEntry): void {
@@ -270,6 +288,7 @@ export class ChannelFeeds {
   async #readRanks(feed: Feed): Promise<void> {
     const n = ++feed.rankReads;
     feed.ranks = null;
+    this.#moved(feed); // the question sheet's C7: a refresh of the ranks spoils every verdict on a sheet row
     let ranks: SessionRanks;
     try {
       ranks = await this.#ctx.ranks(feed.sub.who.member);
@@ -292,12 +311,12 @@ export class ChannelFeeds {
     feed.snapshot = snapshot;
     feed.reads++;
     const dispatch = dispatchAs(this.#ctx.dispatch, feed.sub.channel.client);
-    const place = (entries: readonly HostEntry[]) => prepare(feed.book, entries, snapshot.after, dispatch);
-    // Each page ranked by the member's ranks as they stand then (those it began with while they are re-read).
-    // what ranks no longer current can't say is not said (the second high review's finding 5)
+    const place = (entries: readonly HostEntry[]) => this.#prepare(feed, entries, snapshot.after, ranks, dispatch);
+    // Each page ranked by the member's ranks as they stand then (those it began with while they are re-read); what ranks
+    // no longer current can't say is not said
     const views = (entry: HostEntry) => {
       const now = feed.ranks ?? ranks;
-      return now.current() ? viewableNow(entry, now, feed.book, snapshot.after) : null;
+      return now.current() ? viewableNow(entry, now, feed.book, snapshot.after, (row) => this.#verdict(feed, row, snapshot.after)) : null;
     };
     readViewable(dispatch, { project: feed.project, limit: HISTORY_LIMIT_MAX }, views, place).then(
       (read) => {
@@ -321,11 +340,11 @@ export class ChannelFeeds {
     const catchUp: NonNullable<Feed['catchUp']> = { after: feed.book.mark(), ids: new Set(feed.letGo), read: null };
     feed.catchUp = catchUp;
     const dispatch = dispatchAs(this.#ctx.dispatch, feed.sub.channel.client);
-    const place = (entries: readonly HostEntry[]) => prepare(feed.book, entries, catchUp.after, dispatch);
+    const place = (entries: readonly HostEntry[]) => this.#prepare(feed, entries, catchUp.after, ranks, dispatch);
     const among = (entry: HostEntry) => catchUp.ids.has(entry.id) && !feed.known.has(entry.id);
     const views = (entry: HostEntry) => {
       const now = feed.ranks ?? ranks;
-      return now.current() ? viewableNow(entry, now, feed.book, catchUp.after) : null;
+      return now.current() ? viewableNow(entry, now, feed.book, catchUp.after, (row) => this.#verdict(feed, row, catchUp.after)) : null;
     };
     readViewable(dispatch, { project: feed.project, limit: CHANGES_HELD, pageBytes: Infinity, among }, views, place).then(
       (read) => {
@@ -365,9 +384,20 @@ export class ChannelFeeds {
   }
 
   /**
-   * What `entry`'s rank waits on, read after `after` for the feed (a lane B session's record; a sheet pair's binding, then
-   * the records of the lane B sessions it names: channel-view.ts' `waitsOn`); settled again as each lands.
+   * What a journal read's page needs to be ranked: the placements of what is not a sheet row, read after `after`; and the
+   * verdicts of its sheet rows, by an attempt begun now (retried while an event spoils it, SHEET_ATTEMPTS times at most:
+   * past them its rows can't be said, and the read is read again as for any moved read).
    */
+  async #prepare(feed: Feed, entries: readonly HostEntry[], after: number, ranks: SessionRanks, dispatch: EndpointServices['dispatch']): Promise<void> {
+    await prepare(feed.book, entries, after, dispatch);
+    const rows = entries.filter((entry) => sheetSessionOf(entry) !== null);
+    if (rows.length === 0) return;
+    const from = feed.book.mark();
+    const verdicts = await judgeSheetsWithin(rows, feed.ranks ?? ranks, dispatch, feed.epoch);
+    if (verdicts !== null) for (const [key, verdict] of verdicts) feed.verdicts.set(key, { verdict, from });
+  }
+
+  /** A non-sheet entry's placement, read after `after` for the feed; settled again once it lands. */
   #place(feed: Feed, entry: EntrySession, after: number): void {
     for (const read of waitsOn(feed.book, entry, after, dispatchAs(this.#ctx.dispatch, feed.sub.channel.client))) {
       if (feed.waiting.has(read)) continue;
@@ -390,14 +420,79 @@ export class ChannelFeeds {
   /** Whether the member views `entry` by what was seen since `after`; null while that can't be said (no ranks, its read out). */
   #views(feed: Feed, entry: EntrySession, after: number): boolean | null {
     if (feed.ranks === null) return null;
-    return viewableNow(entry, feed.ranks, feed.book, after);
+    return viewableNow(entry, feed.ranks, feed.book, after, (row) => this.#verdict(feed, row, after));
+  }
+
+  /** The question sheet's C7: a sheet row's verdict, of an attempt begun after `after` in the current epoch, under current ranks; else none. */
+  #verdict(feed: Feed, entry: EntrySession, after: number): boolean | null {
+    if (feed.ranks?.current() !== true) return null;
+    const key = verdictKey(entry);
+    const taken = key === null ? undefined : feed.verdicts.get(key);
+    return taken !== undefined && taken.from > after ? taken.verdict : null;
   }
 
   /** `#views`, and what can't be said for want of a read (not of ranks) read: the feed settled again once it lands. */
   #ranked(feed: Feed, entry: EntrySession, after: number): boolean | null {
     const views = this.#views(feed, entry, after);
-    if (views === null && feed.ranks !== null) this.#place(feed, entry, after);
+    if (views === null && feed.ranks !== null) {
+      if (sheetSessionOf(entry) === null) this.#place(feed, entry, after);
+      else this.#want(feed, entry);
+    }
     return views;
+  }
+
+  /** The question sheet's C7: a sheet row wants a verdict; an attempt is begun for every row that wants one, once this step is done. */
+  #want(feed: Feed, entry: EntrySession): void {
+    feed.wanted.set(verdictKey(entry)!, entry);
+    if (feed.judgeSoon) return;
+    feed.judgeSoon = true;
+    queueMicrotask(() => {
+      feed.judgeSoon = false;
+      this.#judge(feed);
+    });
+  }
+
+  /**
+   * The question sheet's C7: one attempt at the verdicts of the sheet rows that want one (`judgeSheets`): its verdicts
+   * kept, or, spoiled, each row's count of attempts spoiled in a row moved on; the feed settled again either way. A row past
+   * SHEET_ATTEMPTS is held, and the next attempt waits a backoff (SHEET_BACKOFF_MS, doubling, to SHEET_BACKOFF_MAX_MS).
+   */
+  #judge(feed: Feed): void {
+    if (!this.#live(feed) || feed.judging || feed.backoff !== null || feed.ranks === null || feed.wanted.size === 0) return;
+    const rows = [...feed.wanted];
+    const past = Math.max(...rows.map(([key]) => feed.spoiled.get(key) ?? 0)) - SHEET_ATTEMPTS;
+    if (past >= 0) {
+      feed.backoff = setTimeout(() => {
+        feed.backoff = null;
+        this.#judge(feed);
+      }, Math.min(SHEET_BACKOFF_MAX_MS, SHEET_BACKOFF_MS * 2 ** past));
+      feed.backoff.unref?.();
+      return;
+    }
+    feed.wanted.clear();
+    feed.judging = true;
+    const from = feed.book.mark();
+    judgeSheets(rows.map(([, entry]) => entry), feed.ranks, dispatchAs(this.#ctx.dispatch, feed.sub.channel.client), feed.epoch).then(
+      (verdicts) => {
+        feed.judging = false;
+        if (!this.#live(feed)) return;
+        for (const key of feed.spoiled.keys()) if (!rows.some(([row]) => row === key)) feed.spoiled.delete(key);
+        if (verdicts === null) for (const [key] of rows) feed.spoiled.set(key, (feed.spoiled.get(key) ?? 0) + 1);
+        else {
+          for (const [key, verdict] of verdicts) {
+            feed.verdicts.set(key, { verdict, from });
+            feed.spoiled.delete(key);
+          }
+        }
+        this.#settle(feed);
+      },
+      (error: unknown) => {
+        feed.judging = false;
+        if (!this.#live(feed)) return;
+        this.#ctx.log(`endpoint: a channel feed could not judge a sheet row: ${(error as Error).message}`);
+        feed.sub.end('unavailable');
+      },
+    );
   }
 
   /**
@@ -609,25 +704,17 @@ export class ChannelFeeds {
     return { ...entry, id: this.#ctx.cursors.seal(entry) };
   }
 
-  /** Lets go of the placements nothing the feed holds is ranked by; none while the snapshot's read is out. */
+  /** Lets go of the placements nothing the feed holds is ranked by; none while the snapshot's read is out. A sheet row holds none. */
   #prune(feed: Feed): void {
     if (this.#readOut(feed)) return;
     const needs: Array<readonly [string, number]> = [];
-    const sheets: Array<readonly [string, number]> = [];
     const need = (entries: readonly EntrySession[], after: number) => {
-      for (const entry of entries) {
-        const { sheet, apps } = rankedOn(entry, feed.book, after);
-        for (const app of apps) needs.push([app, after]);
-        if (sheet !== null) sheets.push([sheet, after]);
-      }
+      for (const entry of entries) if (sheetSessionOf(entry) === null && entry.lane === 'B' && isId(entry.appSessionId)) needs.push([entry.appSessionId, after]);
     };
     if (feed.snapshot?.read != null) need([...feed.snapshot.read.kept, ...feed.snapshot.read.skipped], feed.snapshot.after);
     if (feed.pending?.kind === 'snapshot') need([...feed.pending.kept, ...feed.pending.skipped], feed.pending.after);
     if (feed.pending?.kind === 'change') need([feed.pending.change.entry], feed.pending.after);
-    for (const change of feed.changes) {
-      need([change.entry], change.after);
-      if (change.deliverAfter !== null) need([change.entry], change.deliverAfter);
-    }
-    feed.book.prune(needs, sheets, this.#sheetFloor(feed));
+    for (const change of feed.changes) need([change.entry], change.after);
+    feed.book.prune(needs);
   }
 }

@@ -21,6 +21,7 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { sheetOfSrc, type HostEntry } from '@shared/ipc/schema/channel';
+import { isSheetSession } from '@shared/sheet/model';
 import { readPrivateText, writeAtomic } from './state/files';
 
 /**
@@ -36,8 +37,15 @@ const FORM = 'c2';
 const ID_DIGITS = 20;
 const NONCE = 12;
 const TAG = 16;
-/** A cursor's plaintext is at most a journal id, a lane, a session id (512) and a pair's session: one longer is none sealed here. */
-const CURSOR_MAX = 1024;
+/** The longest session id a cursor carries whole (the endpoint's ids: `isId`), in UTF-16 units. */
+const SESSION_MAX = 512;
+/**
+ * The longest token `seal` makes, so `open` refuses only a longer one: FORM's plaintext at its longest (the form's line,
+ * the id, the lane, and a JSON array of a session id whose every unit escapes to six bytes, `\uXXXX`, and a sheet session's
+ * 36), past the legacy form's longest (a session id of three-byte units); sealed with its nonce and tag, in base64url.
+ */
+const PLAIN_MAX = Math.max(ID_DIGITS + 1 + 1 + 1 + 3 * SESSION_MAX, FORM.length + 1 + ID_DIGITS + 1 + 1 + 1 + `["","${'0'.repeat(36)}"]`.length + 6 * SESSION_MAX);
+const CURSOR_MAX = Math.ceil(((NONCE + PLAIN_MAX + TAG) * 4) / 3);
 
 export class ChannelCursors {
   readonly #dir: () => string;
@@ -51,7 +59,8 @@ export class ChannelCursors {
   /** `entry`'s cursor. */
   seal(entry: HostEntry): string {
     const session = (entry.lane === 'A' ? entry.engineSessionId : entry.appSessionId) ?? '';
-    const sheet = sheetOfSrc(entry.src)?.engineSessionId;
+    const pair = sheetOfSrc(entry.src)?.engineSessionId;
+    const sheet = pair !== undefined && isSheetSession(pair) ? pair : undefined; // any other's row is nobody's: no cursor of it is given
     const id = entry.id.padStart(ID_DIGITS, '0');
     const plain = Buffer.from(sheet === undefined && !session.includes('\n') ? `${id}\n${entry.lane}\n${session}` : `${FORM}\n${id}\n${entry.lane}\n${JSON.stringify(sheet === undefined ? [session] : [session, sheet])}`, 'utf8');
     const key = this.#keys();
