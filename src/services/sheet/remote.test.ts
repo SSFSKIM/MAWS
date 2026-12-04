@@ -524,6 +524,24 @@ describe('a page of the phone’s cut', () => {
     expect(await t.service.current(NONE)).toEqual({ keeper: NONE, keeperGen: 0 });
   });
 
+  // The C6 recomposition (A-F1): a record a newer sminos wrote still names its keeper in its state. Both its addresses
+  // resolve to it, on that keeper; its answers name that keeper and hold nothing of it but that it cannot be read
+  it('names the keeper a record it cannot read still names, under either address, and its answers hold nothing else of it', async () => {
+    const t = start();
+    const [X, Y] = ['5eed0000-0000-4000-8000-0000000c63bc', '5eed0000-0000-4000-8000-0000000c63bd'];
+    seedRecord(t.home, 'two-surfaces', 'before', X);
+    // moved to Y, then rewritten with a closing of a kind this build does not read
+    rewriteState(t.home, X, (state) => ({ ...state, keeper: Y, keeperGen: 1, closed: { ...state.closed, q9: { how: 'expired', at: AT, revision: 1, asker: 'main' } } }));
+    await t.service.read(X);
+    expect(t.service.summary(X)).toMatchObject({ session: X, unreadable: true, open: 0, keeper: Y });
+    for (const address of [X, Y]) {
+      expect(t.service.resolve(address), address).toEqual({ storage: X, keeper: Y, keeperGen: 1, role: address === Y ? 'keeper' : 'predecessor' });
+      expect(await t.service.current(address), address).toEqual({ keeper: Y, keeperGen: 1 });
+      expect(await cardsPage(t.service, address, 0), address).toMatchObject({ unreadable: true, keeper: Y, keeperGen: 1, page: { session: address, exists: false, items: [], pages: 1 } });
+      expect(await viewPage(t.service, address, 0), address).toMatchObject({ exists: false, items: [], keeper: Y, keeperGen: 1 });
+    }
+  });
+
   it('says the door only for a sheet that can be answered, as the view does (N23)', async () => {
     const t = start();
     seedRecord(t.home, 'two-surfaces');

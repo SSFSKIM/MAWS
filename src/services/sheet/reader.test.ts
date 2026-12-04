@@ -90,12 +90,15 @@ describe('readRecord', () => {
     const session = sessionOf('references');
     const path = join(sheetRoot(home), session, 'state.json');
     const state = readJson(path) as Record<string, unknown>;
+    // the C6 recomposition (A-F1): a state that is a JSON object naming this record's session still names its keeper
+    // (here none, so its own session, at generation 0), whatever its version
+    const own = { keeper: session, keeperGen: 0 };
     writeFileSync(path, JSON.stringify({ ...state, v: 2 }));
-    expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String) });
+    expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String), kept: own });
     writeFileSync(path, '{"v": 1, "session"');
     expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String) });
     writeFileSync(path, JSON.stringify({ ...state, questions: 'none' }));
-    expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String) });
+    expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String), kept: own });
     rmSync(path);
     expect(await readRecord(home, session)).toBeNull();
     expect(await readRecord(tempDir(), session)).toBeNull();
@@ -126,10 +129,33 @@ describe('readRecord', () => {
     for (const [content, reason] of cases) {
       writeFileSync(path, content);
       const read = await readRecord(home, session);
-      expect(read, reason).toEqual({ unreadable: reason });
+      // A-F1: a state that is a JSON object naming this record's session still names its keeper
+      const named = reason === UNREADABLE.version || reason === UNREADABLE.schema;
+      expect(read, reason).toEqual({ unreadable: reason, ...(named ? { kept: { keeper: session, keeperGen: 0 } } : {}) });
       expect(JSON.stringify(read)).not.toContain('private-plan');
     }
     expect(Object.values(UNREADABLE).every((reason) => !reason.includes('/'))).toBe(true);
+  });
+
+  // The C6 recomposition (A-F1): the endpoint judges a record it cannot read on the keeper its state still names
+  it('names the keeper a state it cannot read still names, and none where the state names no keeper of this record', async () => {
+    const home = homeOf('references', 'before');
+    const session = sessionOf('references');
+    const path = join(sheetRoot(home), session, 'state.json');
+    const state = readJson(path) as Record<string, unknown>;
+    // a closing of a kind this build does not read, as a newer sminos may write one
+    const newer = { closed: { q9: { how: 'expired', at: '2026-12-03T10:00:00.000Z', revision: 1, asker: 'main' } } };
+    const write = (value: unknown) => writeFileSync(path, JSON.stringify(value));
+    write({ ...state, ...newer });
+    expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.schema, kept: { keeper: session, keeperGen: 0 } });
+    write({ ...state, ...newer, keeper: A, keeperGen: 2, fallback: { successor: B, at: '2026-12-03T10:00:00.000Z', why: 'later' } });
+    expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.schema, kept: { keeper: A, keeperGen: 2, fellBack: true } });
+    for (const named of [{ keeper: 'not-a-session' }, { keeper: A, keeperGen: -1 }, { keeper: A, keeperGen: 1.5 }, { session: A }]) {
+      write({ ...state, ...newer, ...named });
+      expect(await readRecord(home, session), JSON.stringify(named)).toEqual({ unreadable: UNREADABLE.schema });
+    }
+    write([state]);
+    expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.version });
   });
 
   it('reads a record whose directory cannot be looked at as unreadable, never as gone', async () => {
@@ -196,7 +222,8 @@ describe('readRecord', () => {
     cpSync(join(record, 'inbox.jsonl'), inbox);
     rmSync(join(record, 'inbox.jsonl'));
     symlinkSync(inbox, join(record, 'inbox.jsonl'));
-    expect(await readRecord(elsewhere, session)).toEqual({ unreadable: UNREADABLE.notFile });
+    // the C6 recomposition (A-F1): the state itself was read, so the keeper it names is known
+    expect(await readRecord(elsewhere, session)).toEqual({ unreadable: UNREADABLE.notFile, kept: { keeper: session, keeperGen: 0 } });
   });
 
   it('marks a reference changed by its file’s size and modification time, to the millisecond', async () => {
