@@ -66,7 +66,7 @@ describe('inTurn', () => {
 
   it('sends nothing of a staging no longer admitted when its turn comes, or when a busy wait ends, and hands each try its admission', async () => {
     const answers: ((answer: StageAnswer) => void)[] = [];
-    const once = vi.fn((_file: Blob, _admitted: () => boolean) => new Promise<StageAnswer>((resolve) => answers.push(resolve)));
+    const once = vi.fn<(file: Blob, admitted: () => boolean) => Promise<StageAnswer>>(() => new Promise<StageAnswer>((resolve) => answers.push(resolve)));
     const stage = inTurn(once);
     let admitted = true;
     const still = () => admitted;

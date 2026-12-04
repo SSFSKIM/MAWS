@@ -221,8 +221,8 @@ describe('the page’s board host’s files', () => {
   const STAGED = { ok: true as const, file: { id: '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7', kind: 'image/png' as const, bytes: 8 } };
   const WITH_FILE = commentLine({ key: KEY, task: 't1', text: '', wake: null, files: [{ id: STAGED.file.id, name: 'shot.png' }] });
 
-  function staging(takesFiles: () => boolean, answers: StageAnswer[], at = { pairing: 0, link: 0 as number | null }, wait = (_ms: number) => Promise.resolve()) {
-    const stage = vi.fn((_file: Blob) => Promise.resolve(answers.shift() ?? STAGED));
+  function staging(takesFiles: () => boolean, answers: StageAnswer[], at = { pairing: 0, link: 0 as number | null }, wait: (ms: number) => Promise<void> = () => Promise.resolve()) {
+    const stage = vi.fn<(file: Blob) => Promise<StageAnswer>>(() => Promise.resolve(answers.shift() ?? STAGED));
     const waits: number[] = [];
     const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn(), stage }, current: () => true, pairing: () => at.pairing, link: () => at.link, wakesMaws: () => false, takesReopen: () => true, takesFiles, wait: (ms) => (waits.push(ms), wait(ms)) });
     return { host, stage, waits };

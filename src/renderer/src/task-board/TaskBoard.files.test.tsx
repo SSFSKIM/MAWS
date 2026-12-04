@@ -246,7 +246,7 @@ describe('attaching on an open card (K38; Y23)', () => {
 });
 
 // A file whose first bytes are read only when the test says, or never (`fail`)
-function slowFile(name: string, bytes: Uint8Array = PNG) {
+function slowFile(name: string, bytes: Uint8Array<ArrayBuffer> = PNG) {
   let release!: () => void;
   let refuse!: () => void;
   const read = new Promise<ArrayBuffer>((resolve, reject) => {
