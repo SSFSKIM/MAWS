@@ -289,10 +289,9 @@ export class StoreGate {
     return state !== undefined && listedDevice(state, a.member, a.device)?.channelPub === a.channel;
   }
 
-  /** Whether what admitted a feed socket still holds, as the head stands now: the one judgement before every frame. */
-  private feedHolds(a: FeedAttachment): boolean {
-    const state = this.chain.head()?.state;
-    return a.session !== undefined ? typeof this.sessionHeld(a.session, a.member, state, Date.now()) !== 'string' : this.deviceLasts(a, state);
+  /** Whether what admitted a feed socket still holds under `state` at `now`: the one judgement before every frame. */
+  private feedHolds(a: FeedAttachment, state: OrgState | undefined, now: number): boolean {
+    return a.session !== undefined ? typeof this.sessionHeld(a.session, a.member, state, now) !== 'string' : this.deviceLasts(a, state);
   }
 
   /**
@@ -409,7 +408,9 @@ export class StoreGate {
 
   /** A feed socket's text (`StoreFeeds.message`), judged as a frame is. */
   feedMessage(socket: WebSocket, message: string | ArrayBuffer): void {
-    this.feeds.message(socket, message, (a) => this.feedHolds(a));
+    const state = this.chain.head()?.state;
+    const now = Date.now();
+    this.feeds.message(socket, message, (a) => this.feedHolds(a, state, now));
   }
 
   /** Whether `socket` is a feed's. */
@@ -424,18 +425,22 @@ export class StoreGate {
    */
   async storeChanged(ref: string, report: StoreReport): Promise<void> {
     if (!this.feeds.any() || report.changed.length === 0) return;
-    const holds = (a: FeedAttachment) => this.feedHolds(a);
+    // The head is read once a fan-out: the one the judgement found unmoved, or as it stands for a fan-out that sends nothing.
+    const holdsUnder = (state: OrgState | undefined) => {
+      const now = Date.now();
+      return (a: FeedAttachment) => this.feedHolds(a, state, now);
+    };
     const sent = await this.underHead(
       async (state, certificates) => {
         const left = await leftUnder(state, certificates, ref);
         return left ? null : ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []);
       },
-      (owners) => {
-        this.feeds.changed(ref, report.changed, owners, holds);
+      (owners, state) => {
+        this.feeds.changed(ref, report.changed, owners, holdsUnder(state));
         return true;
       },
     );
-    if (sent !== true) this.feeds.changed(ref, report.changed, null, holds);
+    if (sent !== true) this.feeds.changed(ref, report.changed, null, holdsUnder(this.chain.head()?.state));
   }
 
   /** The pass over the machines the store has served (see the header), after any pass already running. */

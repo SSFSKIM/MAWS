@@ -224,14 +224,17 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
   const signIn = (pathname === STORE_MEMBER_PATHS.challenge || pathname === STORE_MEMBER_PATHS.session) && method === 'POST';
   const upgrade = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
   const proofHeader = request.headers.get(STORE_REQUEST_HEADER);
-  const reads = method === 'POST' || method === 'PUT';
+  // The app signs in to nothing: a sign-in's routes are a browser's, whatever the request carries.
+  if (proofHeader !== null && signIn) return refuseMember('not-found');
+  // Every route with a body reads it, and hashes the bytes read, before any proof is checked; the challenge has none.
+  const reads = (method === 'POST' || method === 'PUT') && pathname !== STORE_MEMBER_PATHS.challenge;
   const body = reads ? await memberBody(request) : { json: false, value: undefined, sha256: null };
   if (body instanceof Response) return body;
   let way: StoreWay | null;
   if (proofHeader !== null) {
-    // The app's way. The app signs in to nothing: a sign-in's routes are a browser's.
-    if (signIn) return refuseMember('not-found');
-    way = { proof: decodeStoreRequest(proofHeader), method, path: `${pathname}${url.search}`, body: body.sha256 };
+    // The app's way. A proof that cannot be read is `null`, never absent, so the way stays the app's wherever it is
+    // carried (the feed's hop drops a key whose value is undefined), and the check refuses it `malformed`.
+    way = { proof: decodeStoreRequest(proofHeader) ?? null, method, path: `${pathname}${url.search}`, body: body.sha256 };
   } else {
     const sites = storeConfig(env)!.sites;
     const fromSite = upgrade
