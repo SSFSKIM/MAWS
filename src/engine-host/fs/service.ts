@@ -69,6 +69,11 @@ export const READ_LISTS_CAP = 256;
 // or on screen) before it is stopped and its history let go: a followed transcript holds 0.25 to 1 MB of heap per MB of
 // JSONL (158 MB for 625 MB), and before this a follow lived as long as the host. Long enough that switching away and
 // back keeps it; reopening after it costs one read-through again (about 3.5 s for 600 MB, never blocking the host).
+// perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-52): a quiet follow (the older
+// pages of a session MAWS's own engine writes, which sends nothing) is held only while some client shows its session
+// (`host.interest`'s `shown`), so a tab left in the strip lets its history go after the same time. A follow that sends
+// events is held for the whole interest as before: the attention service's turn errors and the owner channel's marks
+// of a session written elsewhere reach the app only through its batches.
 export const FOLLOW_RELEASE_MS = 2 * 60_000;
 // The least time between two passes a session's agent-file changes drive: a change after a quiet spell is read at once
 // (a followed transcript's next `Agent` tool result looks its child's meta up), and what changes while a pass runs or
@@ -80,8 +85,10 @@ export const AGENT_SETTLE_MS = 100;
 export const AGENT_RETRY_MS = 5_000;
 
 // The sessions some client holds open (process-table.ts `interest`), and a hook that fires when that may have changed.
+// perf-under-load M12: `shown`, those some client draws now (process-table.ts `shown`); absent, the whole set is shown.
 export interface InterestSource {
   set(): ReadonlySet<AppSessionId>;
+  shown?(): ReadonlySet<AppSessionId>;
   onChange(listener: () => void): () => void;
 }
 
@@ -129,7 +136,8 @@ interface FollowEntry {
   workflows: Map<string, string>; // per run: the progress key last delivered (session follows)
   workflowIds: Map<string, number>; // deliveries per workflow.progress id in this follow, for the occurrence suffix
   workflowWork: Promise<unknown>; // workflow deliveries run one at a time, in change order
-  usedAt: number; // its last read, or the last moment its session was in some client's interest
+  usedAt: number; // its last read, or the last moment it was wanted (its session in interest; a quiet one's, shown)
+  quiet: boolean; // perf-under-load M12: it sends nothing (a live session's older pages), so it is held while shown alone
   // P5 O7 M8: an agent's follow, by each client that started it (`fs.agentEvents`), with that client's end's unsubscribe;
   // stopped when the last of them unfollows or ends (`release`), never by a client that holds none of it
   holds: Map<ClientId, () => void>;
@@ -223,6 +231,7 @@ export class FsService {
   private readonly agentRetryMs: number;
   private interest: InterestSource | null = null; // absent (tests, diagnostics), follows are never released for it
   private interested: ReadonlySet<AppSessionId> = new Set();
+  private shown: ReadonlySet<AppSessionId> = new Set(); // perf-under-load M12: what some client draws now
   private offInterest: (() => void) | null = null;
   private readonly follows = new Map<string, FollowEntry>(); // by followKey(appSessionId, agentId)
   private readonly starting = new Map<string, Promise<FollowEntry>>();
@@ -556,7 +565,8 @@ export class FsService {
   }
 
   // Main's interest (process-table.ts): a follow whose session no client has held open for FOLLOW_RELEASE_MS is stopped
-  // at the next reconcile tick, its history let go; the next read follows it again from the start.
+  // at the next reconcile tick, its history let go; the next read follows it again from the start. perf-under-load M12:
+  // a quiet follow, whose session no client has shown for that long.
   watchInterest(interest: InterestSource): void {
     this.offInterest?.();
     this.interest = interest;
@@ -567,18 +577,26 @@ export class FsService {
   private noteInterest(): void {
     if (this.interest === null) return;
     const now = Date.now();
-    const next = this.interest.set();
-    // A session in the union now, or leaving it now, was wanted until this moment.
-    for (const entry of this.follows.values()) if (next.has(entry.follow.appSessionId) || this.interested.has(entry.follow.appSessionId)) entry.usedAt = now;
-    this.interested = new Set(next);
+    const next = new Set(this.interest.set());
+    const shown = new Set(this.interest.shown?.() ?? next);
+    // A follow wanted now, or wanted until now, was wanted until this moment.
+    for (const entry of this.follows.values()) if (this.wanted(entry, next, shown) || this.wanted(entry)) entry.usedAt = now;
+    this.interested = next;
+    this.shown = shown;
     // A session some client holds open again has its list read from now on: the changes gathered meanwhile are read.
     for (const [sessionId, sync] of this.agentSyncs) if ((sync.changed.size > 0 || sync.stale) && this.agentsRead(sessionId)) this.scheduleAgentPass(sessionId, sync);
+  }
+
+  // perf-under-load M12 (DL-52): a follow that sends events is wanted while its session is in interest; a quiet one, while
+  // some client shows it
+  private wanted(entry: FollowEntry, interested = this.interested, shown = this.shown): boolean {
+    return (entry.quiet ? shown : interested).has(entry.follow.appSessionId);
   }
 
   private releaseUnwanted(now = Date.now()): void {
     if (this.interest === null) return;
     for (const [key, entry] of this.follows) {
-      if (this.interested.has(entry.follow.appSessionId)) {
+      if (this.wanted(entry)) {
         entry.usedAt = now;
         continue;
       }
@@ -933,7 +951,7 @@ export class FsService {
       isOwnRecord: (record) => this.holders.ownsTranscriptRecord(sessionId, record),
       emit: this.send,
     });
-    return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), usedAt: Date.now(), holds: new Map() };
+    return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), usedAt: Date.now(), quiet, holds: new Map() };
   }
 
   // The session's agents from a walk that begins after this call (one asked for and not yet begun is shared). Board 940:

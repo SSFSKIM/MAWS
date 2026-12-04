@@ -257,9 +257,10 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   gauge('sessions.live', () => probed.all().filter((s) => s.lifecycle !== 'exited').length);
   gauge('follows', () => fs.state().followed.length);
   lineField('engines', () => engineEntries(probed.all()));
-  // A follow lives while some client holds its session open, and FOLLOW_RELEASE_MS after (fs/service.ts)
+  // A follow lives while some client holds its session open, and FOLLOW_RELEASE_MS after (fs/service.ts); perf-under-load
+  // M12: a quiet one, while some client shows it
   const interested = table;
-  fs.watchInterest({ set: () => interested.interest(), onChange: (listener) => interested.onHoldChanged(listener) });
+  fs.watchInterest({ set: () => interested.interest(), shown: () => interested.shown(), onChange: (listener) => interested.onHoldChanged(listener) });
   // C3 end
   // P3-H H3b: route E's engine leg and the grant store's commands, main's alone; ended when the app goes (P5 O3-D M3), or,
   // for a client listing `host.connectors`, at its connection's end (P5 O4 M2, Interfaces §D)

@@ -369,6 +369,73 @@ describe('a long transcript is read in windows', () => {
     expect(lastState()).toMatchObject({ state: 'stopped', message: null });
   });
 
+  // perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-52): a quiet follow (the older
+  // pages of a session MAWS's own engine writes) is let go once its session has been unshown for the release time, though
+  // a tab keeps it in interest; a follow that sends events is kept while its session is in interest, shown or not.
+  describe('the release keyed on what is shown (perf-under-load M12)', () => {
+    const source = (interest: AppSessionId[], shown: AppSessionId[] | null) => {
+      const now = { interest: new Set(interest), shown: shown === null ? null : new Set(shown) };
+      const listeners = new Set<() => void>();
+      const value: InterestSource = { set: () => now.interest, onChange: (listener) => (listeners.add(listener), () => listeners.delete(listener)), ...(shown !== null && { shown: () => now.shown! }) };
+      const set = (next: { interest?: AppSessionId[]; shown?: AppSessionId[] }) => {
+        if (next.interest) now.interest = new Set(next.interest);
+        if (next.shown) now.shown = new Set(next.shown);
+        for (const listener of listeners) listener();
+      };
+      return { value, set };
+    };
+    const FOLLOWED = [{ appSessionId: APP, agentId: null }];
+
+    it('lets a quiet follow go once its session has been unshown for the release time, in interest or not; shown again, its first page follows it again', async () => {
+      await fixture.addTranscript(DIR, SESSION, transcript(4));
+      const fs = await start({ reconcileMs: 20, releaseMs: 150 });
+      const interest = source([APP], [APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true); // a live session's older pages
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(fs.state().followed).toEqual(FOLLOWED); // shown: kept
+      interest.set({ shown: [] }); // its tab stays open, another tab is in front
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(fs.state().followed).toEqual(FOLLOWED); // within the release time
+      await expect.poll(() => fs.state().followed, { timeout: 2000, interval: 20 }).toEqual([]);
+      expect(emitted.filter((e) => (e.name === 'session.eventBatch' || e.name === 'fs.followState') && e.payload.appSessionId === APP)).toEqual([]); // quiet to the end
+      interest.set({ shown: [APP] }); // switched back: the first page follows it again, as a first page does
+      expect((await fs.eventsSnapshot(APP, null, {}, true)).events.length).toBeGreaterThan(0);
+      expect(fs.state().followed).toEqual(FOLLOWED);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(fs.state().followed).toEqual(FOLLOWED);
+    });
+
+    it('keeps a follow that sends events while its session is in interest, however long it is unshown', async () => {
+      await fixture.addTranscript(DIR, SESSION, transcript(4));
+      const fs = await start({ reconcileMs: 20, releaseMs: 150 });
+      const interest = source([APP], []);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null); // a session no engine of MAWS's writes: its follow sends what is appended
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(fs.state().followed).toEqual(FOLLOWED);
+      interest.set({ interest: [] }); // its tab closed: let go after the release time, as before
+      await expect.poll(() => fs.state().followed, { timeout: 2000, interval: 20 }).toEqual([]);
+    });
+
+    it('keeps every follow in interest for a client that names nothing shown, as before', async () => {
+      await fixture.addTranscript(DIR, SESSION, transcript(4));
+      const fs = await start({ reconcileMs: 20, releaseMs: 150 });
+      const interest = source([APP], null);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(fs.state().followed).toEqual(FOLLOWED);
+    });
+
+    it('keeps reading a tabbed session\'s agent list while it is unshown', async () => {
+      await fixture.addTranscript(DIR, SESSION, transcript(2));
+      const fs = await start({ reconcileMs: 20, releaseMs: 150 });
+      fs.watchInterest(source([APP], []).value);
+      expect((fs as unknown as { agentsRead(sessionId: string): boolean }).agentsRead(SESSION)).toBe(true); // keyed on interest, not on shown
+    });
+  });
+
   it('never parses the records it drops, and parses a line that only mentions them later on', async () => {
     const lines = transcript(3);
     const mention = JSON.stringify({ type: 'user', uuid: 'm1', parentUuid: 'd3', sessionId: SESSION, cwd: DIR, message: { role: 'user', content: 'the line {"type":"api-request" and {"type":"file-history-snapshot" in a prompt' } });
