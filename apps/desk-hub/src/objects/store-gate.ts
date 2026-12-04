@@ -385,19 +385,14 @@ export class StoreGate {
   }
 
   private closeFeeds(which: (a: FeedAttachment) => boolean, reason: string): void {
-    const all = this.ctx.getWebSockets(FEED_TAG);
-    let matched = 0;
-    for (const socket of all) {
+    for (const socket of this.ctx.getWebSockets(FEED_TAG)) {
       if (!which(socket.deserializeAttachment() as FeedAttachment)) continue;
-      matched++;
       try {
         socket.close(4403, reason);
-        console.log(JSON.stringify({ debug: 'feed-close', reason, state: socket.readyState }));
-      } catch (error) {
-        console.log(JSON.stringify({ debug: 'feed-close-failed', reason, error: String(error) }));
+      } catch {
+        // already closing
       }
     }
-    console.log(JSON.stringify({ debug: 'feed-close-pass', reason, all: all.length, matched }));
   }
 
   /**
