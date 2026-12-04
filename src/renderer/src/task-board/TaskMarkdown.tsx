@@ -73,9 +73,12 @@ function TaskLink({ href, children }: ComponentProps<'a'>): ReactNode {
   );
 }
 
+/** The most frames a body draws; a further block is drawn as its source (Y31, K37). */
+export const FRAMES_MAX = 12;
+
 export interface TaskMarkdownProps {
   markdown: string;
-  host: Pick<TaskBoardHost, 'openLink' | 'file'>;
+  host: Pick<TaskBoardHost, 'openLink' | 'file' | 'frame' | 'open'>;
   files?: readonly BoardFile[]; // the task's files, where the read it is drawn from allows them (Y23); none otherwise
   onRead?(reading: BodyReading): void; // the reading of the body, once the pass has read it, where there are files
 }

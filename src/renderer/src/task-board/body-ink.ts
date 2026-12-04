@@ -68,7 +68,7 @@ function makeInk(files: readonly BoardFile[], n: number): BodyInk {
     const reading = readBody(tree, files);
     (file.data as { bodyReading?: BodyReading }).bodyReading = reading;
     keep(String(file.value), reading);
-    const marked = new Set(reading.marks.map((mark) => mark.node));
+    const marked = new Set(reading.marks.flatMap((mark) => (mark.kind === 'file' ? [mark.node] : [])));
     visit(tree, 'image', (node, index, parent) => {
       if (!marked.has(node) || parent === undefined || index === undefined) return;
       const place: AttachedFilePlace = { type: 'attachedFilePlace', position: node.position, data: { hName: 'span', hChildren: [{ type: 'text', value: node.alt ?? '' }] } };
@@ -80,6 +80,7 @@ function makeInk(files: readonly BoardFile[], n: number): BodyInk {
     const reading = (file.data as { bodyReading?: BodyReading }).bodyReading;
     if (reading === undefined || reading.marks.length === 0) return;
     const at = new Map(reading.marks.flatMap((mark) => {
+      if (mark.kind !== 'file') return [];
       const range = rangeOf(mark.node.position);
       return range === null ? [] : [[range, mark] as const];
     }));

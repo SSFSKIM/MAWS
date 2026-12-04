@@ -132,6 +132,10 @@ export const BOARD_WORDS = {
     play: (name: string) => `Play ${name}`, // own: a video's tile, its accessible name
     size: (bytes: number) => sizeOf(bytes), // own: as `sminos task show` prints a file's size
   },
+  // The Task Board's B7 (§36, "The look" K37): a block of HTML that is not run, its source under this
+  frames: {
+    notRun: 'Not run here.', // own (K37)
+  },
 } as const;
 
 // A file's size as `sminos task show` prints it (the Task Board's B7, §29 as built): bytes under 1 KB, whole KB under

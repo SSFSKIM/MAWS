@@ -338,7 +338,7 @@ const recordsOf = (files: readonly BoardFile[]) => [...new Set(files.map((file) 
 function Body({ task, host, files }: { task: BoardTask; host: TaskBoardHost; files: readonly BoardFile[] }) {
   const [read, setRead] = useState<BodyReading | null>(null);
   const reading = files.length === 0 ? null : task.body === '' ? readBody(NO_BODY, files) : read;
-  const covers = reading !== null && recordsOf([...reading.marks.map((mark) => mark.file), ...reading.unplaced]) === recordsOf(files);
+  const covers = reading !== null && recordsOf([...reading.marks.flatMap((mark) => (mark.kind === 'file' ? [mark.file] : [])), ...reading.unplaced]) === recordsOf(files);
   return (
     <>
       {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} files={files} onRead={setRead} />}

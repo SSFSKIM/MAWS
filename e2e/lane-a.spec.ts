@@ -43,6 +43,7 @@ import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sh
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
 import { media, PLACING_BODY, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5
+import { GROWING_BLOCK, linkPoint, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
@@ -174,7 +175,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   async function begin(
     more: (sid: string, cwd: string, after: string) => Record<string, unknown>[] = () => [],
     seed?: (sid: string, cwd: string) => Record<string, unknown>[],
-    opts: { sid?: string; env?: (store: StoreFixture) => Record<string, string>; also?: { sid: string; seed: (sid: string, cwd: string) => Record<string, unknown>[] }[] } = {},
+    opts: { sid?: string; env?: (store: StoreFixture) => Record<string, string>; also?: { sid: string; seed: (sid: string, cwd: string) => Record<string, unknown>[] }[]; requireFirst?: string } = {},
   ): Promise<Case> {
     const repo = await ScratchRepo.create();
     const store = await StoreFixture.create();
@@ -189,7 +190,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const transcript = await store.addTranscript(repo.root, sid, rows.map((row) => JSON.stringify(row)));
     for (const other of opts.also ?? []) await store.addTranscript(repo.root, other.sid, other.seed(other.sid, repo.root).map((row) => JSON.stringify(row))); // the question sheet's C3 M6
     const env = { CLAUDE_CONFIG_DIR: store.configHome, ...opts.env?.(store) };
-    const maws = await launchMaws({ env });
+    const maws = await launchMaws({ env, ...(opts.requireFirst && { requireFirst: opts.requireFirst }) }); // the Task Board's B7 M6: a main hook of the case's
     const { page } = maws;
     await expect(main(page)).toBeVisible({ timeout: 60_000 });
     await expect.poll(async () => value(await invoke(page, 'session.list', {})).sessions.some((r) => r.engineSessionId === sid), { timeout: 20_000 }).toBe(true);
@@ -2594,6 +2595,149 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
     expect(read(run.id)).toBe(1);
     expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B7, M6 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M6's Proves; Z.h, Z.i, Z.j,
+  // K35 to K37, Y27 to Y31): HTML in a task's body on the app's card. A block runs in a sealed frame at a token of main's
+  // (`layout.sealedFrame`); what it could reach is its own report (test/support/task-board-html.ts), read from its frame's
+  // console and its text; what it opened is the e2e's seam log of openings and the windows main holds. A press is the
+  // mouse's at a point read before it: only a press inside a frame makes it the active element.
+  const frameColors = (page: Page) =>
+    page.evaluate(() => {
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      probe.style.color = 'var(--fg)';
+      const fg = getComputedStyle(probe).color;
+      probe.style.color = 'var(--accent)';
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      return { fg, accent };
+    });
+  const insideFrame = (frame: Locator, selector = 'body') => frame.contentFrame().locator(selector).evaluate((element) => ({ height: Math.ceil(document.documentElement.getBoundingClientRect().height), color: getComputedStyle(element).color }));
+  const frameHeight = (frame: Locator) => frame.evaluate((element) => Math.round(element.getBoundingClientRect().height));
+
+  test('the Task Board’s HTML: a block runs in a frame where it stands, as tall as its content and grown to its bound, in the board’s colors and made again with the theme; a web link pressed opens once in the browser and nothing else of it opens; tags in a sentence; 12 frames and a further block as its source; frames off screen unmounted and made again (B7: Z.h, Z.i, Z.j)', async () => {
+    test.setTimeout(180_000);
+    const openLog = join(tmpdir(), `maws-e2e-open-${randomUUID()}.log`);
+    writeFileSync(openLog, '');
+    const c = await begin(undefined, undefined, { env: (store) => ({ ...boardEnv({ store: 'done-current' })(store), MAWS_E2E_OPEN_LOG: openLog }) });
+    c.cleanups.push(async () => rmSync(openLog, { force: true }));
+    const { page } = c;
+    await wideWindows(c);
+    const WEB = 'https://example.com';
+    const links = ['mailto:someone@example.com', 'http://localhost:9/local-link', 'https://box.tail1234.ts.net/x', `${WEB}/board-frame-press`];
+    storeWithFiles(boardHome(c.store), [], (tasks) => {
+      tasks.t1!.body = ['The block:', '', reportingBlock({ links, unasked: `${WEB}/unasked` }), '', '1. A step', '', `   ${GROWING_BLOCK.split('\n').join('\n   ')}`].join('\n');
+      tasks.t2!.body = [TAGS_SENTENCE, '', ...Array.from({ length: 13 }, (_, i) => [smallBlock(i + 1), '']).flat(), ...Array.from({ length: 150 }, (_, i) => [`Paragraph ${i + 1} of the long body.`, '']).flat(), 'The end of the body.'].join('\n');
+    });
+    const reports: Record<string, unknown>[] = [];
+    page.on('console', (message) => void (message.text().startsWith(REPORT) && reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>)));
+    const openings = () => readFileSync(openLog, 'utf8').split('\n').filter((line) => line.startsWith('openExternal '));
+    const windows = () => c.maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+    const before = await windows();
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    const frames = card.locator('[data-task-markdown] iframe');
+    await expect(frames).toHaveCount(2, { timeout: 15_000 });
+    const [first, growing] = [frames.nth(0), frames.nth(1)];
+    await expect(first).toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
+    await expect(card.locator('[data-task-markdown] li').first().locator('iframe')).toHaveCount(1);
+    await expect.poll(() => reports.length, { timeout: 20_000 }).toBe(1);
+    expect(reports[0]).toMatchObject({ origin: 'null', appBridge: 'gave undefined', windowOpen: 'gave null' });
+    for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'cookie']) expect(reports[0]![name], name).toMatch(/^refused: SecurityError/);
+    expect(await card.locator('#report, #block, #growing, script').count()).toBe(0);
+    await expect.poll(async () => (await frameHeight(first)) === (await insideFrame(first)).height, { timeout: 5_000 }).toBe(true);
+    await expect.poll(() => frameHeight(growing), { timeout: 15_000 }).toBe(1200);
+    // the board's colors, and a theme changed makes each frame again in its own
+    const light = await frameColors(page);
+    expect((await insideFrame(first)).color).toBe(light.fg);
+    expect((await insideFrame(first, '#accent')).color).toBe(light.accent);
+    const lightSrc = await first.getAttribute('src');
+    const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? 'light');
+    await page.evaluate((next) => void (document.documentElement.dataset.theme = next), theme === 'dark' ? 'light' : 'dark');
+    await expect(first).not.toHaveAttribute('src', lightSrc!, { timeout: 10_000 });
+    const other = await frameColors(page);
+    expect(other.fg).not.toBe(light.fg);
+    await expect.poll(async () => (await insideFrame(first)).color, { timeout: 10_000 }).toBe(other.fg);
+    await page.evaluate((next) => void (document.documentElement.dataset.theme = next), theme);
+    await expect.poll(async () => (await insideFrame(first)).color, { timeout: 10_000 }).toBe(light.fg);
+    // the unasked post (made at the frame's load, and again at the second load) opened nothing; presses on the mailto,
+    // the local and the tailnet link open nothing; the web link opens once, in the browser, and makes no window
+    expect(openings()).toEqual([]);
+    const box = (await first.boundingBox())!;
+    const press = (i: number) => page.mouse.click(box.x + linkPoint(i).x, box.y + linkPoint(i).y);
+    for (const i of [0, 1, 2]) await press(i);
+    await page.waitForTimeout(1_000);
+    expect(openings()).toEqual([]);
+    await press(3);
+    await expect.poll(openings, { timeout: 10_000 }).toEqual([`openExternal ${WEB}/board-frame-press`]);
+    await page.waitForTimeout(1_000);
+    expect(openings()).toHaveLength(1);
+    expect(await windows()).toBe(before);
+    await expect(first).toHaveAttribute('src', /^maws-artifact:/);
+
+    // tags in a sentence, 12 frames and a further block as its source, and frames off screen
+    await taskRow(page, 't2').getByRole('button').first().click();
+    const body = taskCard(page, 't2').locator('[data-task-markdown]');
+    await expect(body.locator('p span[style]').first()).toHaveText('red', { timeout: 15_000 });
+    expect(await body.locator('p span[style]').first().getAttribute('style')).toBe('color: rgb(204, 0, 0);');
+    await expect(body.locator('p b')).toHaveText('bold');
+    await expect(body.locator('[onclick], img')).toHaveCount(0);
+    await expect(body).toContainText('<span onclick="alert(1)">clicked</span>');
+    await expect(body.locator('iframe')).toHaveCount(12, { timeout: 15_000 });
+    await expect(body.locator('[data-frame-not-run]')).toContainText('Not run here.');
+    await expect(body.locator('[data-frame-not-run] code')).toHaveText(smallBlock(13));
+    const tokens = await body.locator('iframe').evaluateAll((all) => all.map((element) => element.getAttribute('src')));
+    await body.getByText('The end of the body.').scrollIntoViewIfNeeded();
+    await expect(body.locator('iframe')).toHaveCount(0, { timeout: 10_000 });
+    await body.getByText('Paragraph 1 of the long body.').scrollIntoViewIfNeeded();
+    await expect(body.locator('iframe')).toHaveCount(12, { timeout: 10_000 });
+    const again = await body.locator('iframe').evaluateAll((all) => all.map((element) => element.getAttribute('src')));
+    expect(again.filter((token) => tokens.includes(token))).toEqual([]);
+    await expect.poll(() => frameHeight(body.locator('iframe').first()), { timeout: 10_000 }).toBeGreaterThan(16);
+  });
+
+  test('the Task Board’s HTML, the seal from the card: a block reaches the public web over https and nothing of the app; its loopback fetch is refused by main and its plain http by its policy (B7: Z.i)', async () => {
+    test.skip(Boolean(process.env.MAWS_E2E_EXECUTABLE), 'its main hook is a requireFirst, which a packaged app.asar cannot load; the unpackaged sets run it');
+    test.setTimeout(120_000);
+    const PUBLIC = 'public.example';
+    const https = await httpsServer(PUBLIC);
+    const http = await httpServer();
+    const hookDir = mkdtempSync(join(tmpdir(), 'maws-e2e-sealed-'));
+    try {
+      const hook = join(hookDir, 'trusted-name.cjs');
+      writeFileSync(hook, trustedNameHook(PUBLIC, https.cert));
+      const httpsOrigin = `https://${PUBLIC}:${https.port}`;
+      const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current' }), requireFirst: hook });
+      const { page } = c;
+      await wideWindows(c);
+      storeWithFiles(boardHome(c.store), [], (tasks) => {
+        tasks.t1!.body = reportingBlock({ tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}` } });
+      });
+      const reports: Record<string, unknown>[] = [];
+      page.on('console', (message) => void (message.text().startsWith(REPORT) && reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>)));
+      await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+      await openBoard(page);
+      await taskRow(page, 't1').getByRole('button').first().click();
+      await expect(taskCard(page, 't1').locator('[data-task-markdown] iframe')).toHaveCount(1, { timeout: 15_000 });
+      await expect.poll(() => reports.length, { timeout: 30_000 }).toBe(1);
+      const report = reports[0] as Record<string, string | string[]>;
+      test.info().annotations.push({ type: 'what a block reached from the app’s card', description: JSON.stringify(report) });
+      expect(report.origin).toBe('null');
+      expect(report.appBridge).toBe('gave undefined');
+      for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'cookie']) expect(report[name], name).toMatch(/^refused: SecurityError/);
+      expect(report.https, 'the public web over https').toBe('answered 200 ok');
+      expect(report.http, 'plain http, refused by the frame’s policy').toMatch(/^failed: /);
+      expect(report.local, 'the rig’s server by its loopback address, refused by main’s filter').toMatch(/^failed: /);
+      expect(http.paths).toEqual([]);
+      expect(https.paths.filter((path) => path !== '/favicon.ico')).toEqual(['/ok']);
+    } finally {
+      await https.close();
+      await http.close();
+      rmSync(hookDir, { recursive: true, force: true });
+    }
   });
 
   // The Task Board's B6, M5 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §28; F.g, F.h; K26 to

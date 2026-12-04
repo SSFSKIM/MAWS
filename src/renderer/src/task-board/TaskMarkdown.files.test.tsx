@@ -44,7 +44,7 @@ describe('a body with files (Y8, §35)', () => {
     ]);
     expect(asked).toEqual([CONSOLE.id, CONSOLE.id]); // no scope here: each place its own read (the card shares one, TaskCard's suite)
     expect(readings.at(-1)!.unplaced).toEqual([RUN]);
-    expect(readings.at(-1)!.marks.map((mark) => mark.file)).toEqual([CONSOLE, CONSOLE]);
+    expect(readings.at(-1)!.marks.flatMap((mark) => (mark.kind === 'file' ? [mark.file] : []))).toEqual([CONSOLE, CONSOLE]);
   });
 
   it('draws a placed video as its tile, which reads nothing before its press', async () => {

@@ -6,9 +6,11 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
-import type { Page, Route } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 import { storeOf } from '../../../test/support/task-board-records';
 import { media, PLACING_BODY, recordOf, storeWithFiles } from '../../../test/support/task-board-files';
+import { GROWING_BLOCK, linkPoint, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE, TO_HUMAN } from '../../../test/support/task-board-html';
+import { httpServer, httpsServer } from './sealed-frame';
 import { drawnToolbar, toolbarRowsProblems } from '../../../test/support/task-toolbar';
 import { BAR } from './fixtures';
 import { ASKER, boardRead, expect, test } from './board';
@@ -570,7 +572,7 @@ test.describe('a board that is empty, cannot be read, or is away (K16)', () => {
 
   test('a body’s links: a web link with its host beside it, every other link refused, raw HTML as text, no remote image', async ({ page, board }) => {
     seedChanged(board, (tasks) => {
-      tasks.t1!.body = 'Open [the console](https://console.harbour-office.example/login). [mail](mailto:someone@example.com) [script](javascript:alert(1)) [file](docs/notes.md) <b>bold</b> ![shot](https://images.example.com/x.png)';
+      tasks.t1!.body = 'Open [the console](https://console.harbour-office.example/login). [mail](mailto:someone@example.com) [script](javascript:alert(1)) [file](docs/notes.md) <b class="x">bold</b> ![shot](https://images.example.com/x.png)';
     });
     const remote: string[] = [];
     page.on('request', (request) => void (new URL(request.url()).hostname.endsWith('example.com') && remote.push(request.url())));
@@ -586,8 +588,8 @@ test.describe('a board that is empty, cannot be read, or is away (K16)', () => {
     }
     await expect(body.getByText('script')).toBeVisible(); // a `javascript:` link is not even a link: the transcript's gate leaves its words
     expect(await body.locator('[href]').evaluateAll((all) => all.map((element) => element.getAttribute('href')))).toEqual(['https://console.harbour-office.example/login']);
-    await expect(body.locator('b')).toHaveCount(0);
-    await expect(body).toContainText('<b>bold</b>');
+    await expect(body.locator('b')).toHaveCount(0); // B7's M6 draws a listed pair with no attribute but `style`; this one has a class
+    await expect(body).toContainText('<b class="x">bold</b>');
     expect(remote).toEqual([]);
   });
 });
@@ -1372,5 +1374,238 @@ test.describe('files on a card (B7 M5)', () => {
     await expect(card(page, 't1').locator('[data-task-event="agent"]')).toContainText('the page after step 2');
     await page.waitForTimeout(1_000); // a read the page would make for a file it drew
     expect(asked).toEqual([]);
+  });
+});
+
+// The Task Board's B7, M6 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M6's Proves; Z.h, Z.i, Z.j,
+// K35 to K37, Y27 to Y31): HTML in a task's body on the page, over the stand-in. A block runs in a sealed frame the page
+// mints a ticket for (`POST /api/frames`) and frames from `sealed-frame.localhost`; what a block could reach is its own
+// report, read from its frame's console and its text (test/support/task-board-html.ts); what it opened is the browser's
+// tabs and the rig's servers' requests. A press is the mouse's, at a point read before it: a press inside a frame makes
+// it the active element, and nothing else this suite does would.
+test.describe('HTML on a card (B7 M6)', () => {
+  const blockReport = (page: Page) => {
+    const reports: Record<string, unknown>[] = [];
+    page.on('console', (message) => {
+      if (message.text().startsWith(REPORT)) reports.push(JSON.parse(message.text().slice(REPORT.length)) as Record<string, unknown>);
+    });
+    return reports;
+  };
+  const mints = (page: Page) => {
+    const minted: string[] = [];
+    page.on('request', (request) => void (new URL(request.url()).pathname === '/api/frames' && request.method() === 'POST' && minted.push(request.url())));
+    return minted;
+  };
+  const framesOf = (page: Page, id: string) => card(page, id).locator('[data-task-markdown] iframe');
+  const heightOf = (frame: Locator) => frame.evaluate((element) => Math.round(element.getBoundingClientRect().height));
+  // what a frame's own document says of itself: its content's height, and its text's color and font
+  const inside = (frame: Locator, selector = 'body') =>
+    frame.contentFrame().locator(selector).evaluate((element) => ({ height: Math.ceil(document.documentElement.getBoundingClientRect().height), color: getComputedStyle(element).color, font: getComputedStyle(element).fontFamily }));
+
+  test('a block runs in a frame where it stands, its script’s writing in it, as tall as its content within two seconds; one that grows grows its frame to 1,200 px and no further; its colors and font are the board’s, and made again with the theme', async ({ page, board }) => {
+    test.setTimeout(60_000);
+    seedChanged(board, (tasks) => {
+      tasks.t1!.body = ['Before the block.', '', reportingBlock({}), '', '1. A step', '', `   ${GROWING_BLOCK.split('\n').join('\n   ')}`, '', 'After the blocks.'].join('\n');
+    });
+    const minted = mints(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const frames = framesOf(page, 't1');
+    await expect(frames).toHaveCount(2, { timeout: 15_000 });
+    const [first, growing] = [frames.nth(0), frames.nth(1)];
+    await expect(first).toHaveAttribute('src', new RegExp(`^http://sealed-frame\\.localhost:${board.port}/[A-Za-z0-9_-]{43}$`));
+    await expect(first).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(await first.evaluate((element) => element.hasAttribute('srcdoc'))).toBe(false);
+    await expect(card(page, 't1').locator('[data-task-markdown] li').first().locator('iframe')).toHaveCount(1); // the growing block, inside its item
+    // the script's writing is in the frame, and the board's document holds none of the block
+    await expect(first.contentFrame().locator('#report')).toContainText('"done":true', { timeout: 15_000 });
+    expect(await card(page, 't1').locator('#report, #block, #growing, script').count()).toBe(0);
+    // as tall as its content within two seconds of its writing
+    const started = Date.now();
+    await expect.poll(async () => (await heightOf(first)) === (await inside(first)).height, { timeout: 2_000 }).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2_500);
+    // the growing one grows, to 1,200 px and no further
+    await expect.poll(() => heightOf(growing), { timeout: 10_000 }).toBeGreaterThan(200);
+    await expect.poll(() => heightOf(growing), { timeout: 10_000 }).toBe(1200);
+    await page.waitForTimeout(1_000);
+    expect(await heightOf(growing)).toBe(1200);
+    // the board's colors and font: its text in --fg, `var(--accent)` the board's accent
+    const tokens = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      probe.style.color = 'var(--fg)';
+      const fg = getComputedStyle(probe).color;
+      probe.style.color = 'var(--accent)';
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      return { fg, accent, font: getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() };
+    });
+    expect((await inside(first)).color).toBe(tokens.fg);
+    expect((await inside(first, '#accent')).color).toBe(tokens.accent);
+    expect((await inside(first)).font.replaceAll(' ', '')).toBe(tokens.font.replaceAll(' ', ''));
+    // the theme changed: each frame is made again, under a new ticket, in the new colors
+    const before = await first.getAttribute('src');
+    const mintedBefore = minted.length;
+    await page.evaluate(() => void (document.documentElement.dataset.theme = 'dark'));
+    await expect(first).not.toHaveAttribute('src', before!, { timeout: 10_000 });
+    expect(minted.length).toBeGreaterThanOrEqual(mintedBefore + 2);
+    const dark = await page.evaluate(() => {
+      const probe = document.createElement('span');
+      document.body.append(probe);
+      probe.style.color = 'var(--fg)';
+      const fg = getComputedStyle(probe).color;
+      probe.remove();
+      return fg;
+    });
+    expect(dark).not.toBe(tokens.fg);
+    await expect.poll(async () => (await inside(first)).color, { timeout: 10_000 }).toBe(dark);
+  });
+
+  test('the seal from the card: the frame reaches the web over https alone and nothing of the board; a web link pressed opens as a new tab with no opener, and a mailto, a local link and an unasked post open nothing', async ({ board, playwright }) => {
+    test.setTimeout(90_000);
+    const PUBLIC = 'public.example';
+    const browser = await playwright.chromium.launch({ ...(process.env.SHEET_E2E_CHANNEL && { channel: process.env.SHEET_E2E_CHANNEL }), args: [`--host-resolver-rules=MAP ${PUBLIC} 127.0.0.1`] });
+    const https = await httpsServer(PUBLIC);
+    const http = await httpServer();
+    try {
+      const httpsOrigin = `https://${PUBLIC}:${https.port}`;
+      const links = ['mailto:someone@example.com', `http://localhost:${http.port}/local-link`, 'https://box.tail1234.ts.net/x', `${httpsOrigin}/opened`];
+      seedChanged(board, (tasks) => {
+        tasks.t1!.body = ['The block:', '', reportingBlock({ links, tries: { page: board.url, https: httpsOrigin, http: `http://${PUBLIC}:${http.port}` }, unasked: `${httpsOrigin}/unasked` })].join('\n');
+      });
+      const context = await browser.newContext({ ignoreHTTPSErrors: true });
+      const page = await context.newPage();
+      const reports = blockReport(page);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      const pageUrl = page.url();
+      const frame = framesOf(page, 't1');
+      await expect(frame).toHaveCount(1, { timeout: 15_000 });
+      await expect.poll(() => reports.length, { timeout: 20_000 }).toBe(1);
+      const report = reports[0] as Record<string, string | string[]>;
+      expect(report.origin).toBe('null');
+      for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'cookie']) expect(report[name], name).toMatch(/^refused: SecurityError/);
+      expect(report.windowOpen).toBe('gave null');
+      expect(report.pageTasks).toMatch(/^failed: /);
+      expect(report.https).toBe('answered 200 ok');
+      expect(report.http).toMatch(/^failed: /);
+      expect(report.violations).toEqual(expect.arrayContaining([expect.stringMatching(/^connect-src http:\/\/public\.example/), expect.stringMatching(/^connect-src http:\/\/sheet\.localhost/)]));
+      // the board's own document holds no element, attribute or script of the block's
+      expect(await page.locator('#block, #report, #link-0, [onclick]').count()).toBe(0);
+      expect(await page.evaluate(() => [...document.scripts].filter((script) => script.textContent?.includes('sealedFrame')).length)).toBe(0);
+
+      // the unasked post, made right after the frame loaded, opened nothing
+      await page.waitForTimeout(1_000);
+      expect(context.pages()).toHaveLength(1);
+      expect(https.paths).not.toContain('/unasked');
+
+      // presses on the mailto, the local and the tailnet link open nothing; the web link opens one tab, with no opener
+      const box = (await frame.boundingBox())!;
+      const press = (i: number) => page.mouse.click(box.x + linkPoint(i).x, box.y + linkPoint(i).y);
+      for (const i of [0, 1, 2]) await press(i);
+      await page.waitForTimeout(1_000);
+      expect(context.pages()).toHaveLength(1);
+      const opening = context.waitForEvent('page');
+      await press(3);
+      const tab = await opening;
+      await tab.waitForLoadState();
+      expect(tab.url()).toBe(`${httpsOrigin}/opened`);
+      expect(await tab.evaluate(() => ({ opener: window.opener as unknown, referrer: document.referrer }))).toEqual({ opener: null, referrer: '' });
+      await tab.close();
+      expect(page.url()).toBe(pageUrl);
+      await expect(frame).toHaveAttribute('src', /^http:\/\/sealed-frame\.localhost:/);
+      expect(page.frames().some((each) => each.url().startsWith(`${httpsOrigin}`))).toBe(false); // the frame did not follow it
+      expect(https.paths.filter((path) => path !== '/favicon.ico').sort()).toEqual(['/ok', '/opened']);
+      expect(http.paths).toEqual([]);
+      await context.close();
+    } finally {
+      await browser.close();
+      await https.close();
+      await http.close();
+    }
+  });
+
+  test('tags in a sentence draw as their elements and nothing else of a tag does; a placeholder and the transcript’s case are text; 13 blocks draw 12 frames and the last as its source', async ({ page, board }) => {
+    test.setTimeout(60_000);
+    seedChanged(board, (tasks) => {
+      tasks.t1!.body = [TAGS_SENTENCE, '', '<your-token>', '', TO_HUMAN, '', ...Array.from({ length: 13 }, (_, i) => [smallBlock(i + 1), '']).flat()].join('\n');
+    });
+    const remote: string[] = [];
+    page.on('request', (request) => void (new URL(request.url()).hostname.endsWith('example.com') && remote.push(request.url())));
+    const minted = mints(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const body = card(page, 't1').locator('[data-task-markdown]');
+    const span = body.locator('p span[style]').first();
+    await expect(span).toHaveText('red', { timeout: 15_000 });
+    expect(await span.evaluate((element) => [getComputedStyle(element).color, (element as HTMLElement).style.position, element.getAttribute('style')])).toEqual(['rgb(204, 0, 0)', '', 'color: rgb(204, 0, 0);']);
+    await expect(body.locator('p b')).toHaveText('bold');
+    for (const text of ['<span onclick="alert(1)">clicked</span>', '<img src="https://images.example.com/x.png">', '<a href="https://example.com/a">a link</a>', '<your-token>', '<to-human>', '</to-human>']) await expect(body).toContainText(text);
+    await expect(body.locator('[onclick], img, a[href^="https://example.com"]')).toHaveCount(0);
+    await expect(body.locator('strong')).toHaveText('bold');
+    await expect(body.locator('iframe')).toHaveCount(12, { timeout: 15_000 });
+    const notRun = body.locator('[data-frame-not-run]');
+    await expect(notRun).toHaveCount(1);
+    await expect(notRun).toContainText('Not run here.');
+    await expect(notRun.locator('code')).toHaveText(smallBlock(13));
+    expect(minted).toHaveLength(12);
+    await page.waitForTimeout(1_000);
+    expect(remote).toEqual([]);
+  });
+
+  test('a frame scrolled well out of view is unmounted and made again on its return, under a new ticket, and reports its height', async ({ page, board }) => {
+    test.setTimeout(60_000);
+    seedChanged(board, (tasks) => {
+      tasks.t1!.body = [reportingBlock({}), '', ...Array.from({ length: 150 }, (_, i) => [`Paragraph ${i + 1} of the long body.`, '']).flat(), 'The end of the body.'].join('\n');
+    });
+    const minted = mints(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const frame = framesOf(page, 't1');
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect.poll(() => heightOf(frame), { timeout: 10_000 }).toBeGreaterThan(16);
+    const first = await frame.getAttribute('src');
+    await card(page, 't1').getByText('The end of the body.').scrollIntoViewIfNeeded();
+    await expect(frame).toHaveCount(0, { timeout: 10_000 });
+    await card(page, 't1').getByText('Paragraph 1 of the long body.').scrollIntoViewIfNeeded();
+    await expect(frame).toHaveCount(1, { timeout: 10_000 });
+    await expect(frame).not.toHaveAttribute('src', first!);
+    expect(minted).toHaveLength(2);
+    await expect(frame.contentFrame().locator('#report')).toContainText('"done":true', { timeout: 15_000 });
+    await expect.poll(async () => (await heightOf(frame)) === (await inside(frame)).height, { timeout: 5_000 }).toBe(true);
+  });
+
+  test('a frame whose ticket answers 404 is minted again once and then reports; one whose host never serves it is drawn as its source after its second wait', async ({ page, board }) => {
+    test.setTimeout(90_000);
+    seedChanged(board, (tasks) => {
+      tasks.t1!.body = reportingBlock({});
+    });
+    let served = 0;
+    let refuseAll = false;
+    await page.route(
+      (url) => url.hostname === 'sealed-frame.localhost',
+      (route) => {
+        served += 1;
+        return refuseAll || served === 1 ? route.fulfill({ status: 404, body: '' }) : route.continue();
+      },
+    );
+    const minted = mints(page);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const frame = framesOf(page, 't1');
+    await expect(frame).toHaveCount(1, { timeout: 15_000 });
+    await expect(frame.contentFrame().locator('#report')).toContainText('"done":true', { timeout: 30_000 });
+    expect(minted).toHaveLength(2);
+    expect(await frame.evaluate((element) => [element.hasAttribute('srcdoc'), element.getAttribute('src')!.startsWith('http://sealed-frame.localhost:')])).toEqual([false, true]);
+
+    refuseAll = true;
+    await row(page, 't2').click();
+    await expect(card(page, 't2')).toBeVisible();
+    await row(page, 't1').click();
+    const notRun = card(page, 't1').locator('[data-frame-not-run]');
+    await expect(notRun).toHaveCount(1, { timeout: 30_000 });
+    await expect(notRun.locator('code')).toContainText('<div id="block"');
+    await expect(framesOf(page, 't1')).toHaveCount(0);
+    expect(minted).toHaveLength(4);
   });
 });
