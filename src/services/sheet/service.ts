@@ -144,6 +144,7 @@ const BUSY: SheetRecordRead = { status: 'busy' };
 const sameFacts = (a: Facts, b: Facts): boolean => a.appSessionId === b.appSessionId && a.title === b.title && a.live === b.live;
 const refused = (message: string): SheetPutResult => ({ ok: false, why: 'refused', message });
 const NO_SHEET: SheetPutResult = { ok: false, why: 'no-sheet', message: 'This session has no question sheet on this Mac.' };
+const UNREADABLE_PUT = 'This sheet was written by a newer sminos, so it can’t be answered from another device.';
 const OUT_OF_TIME: SheetPutResult = { ok: false, why: 'failed', message: 'The sminos command did not answer in time; send again.' };
 const sameDoor = (a: DoorState, b: DoorState): boolean => JSON.stringify(a) === JSON.stringify(b); // each built here, keys in one order
 // Something a person could act on: an open question, or a dismissal they could take back.
@@ -189,7 +190,8 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     const keeper = keeperOf(model);
     return { storage: model.session, keeper, keeperGen: model.keeperGen ?? 0, role: model.fallback === undefined && session === keeper ? 'keeper' : 'predecessor', ...(model.fallback === undefined ? {} : { fellBack: true as const }) };
   };
-  // A-F1: the role of `session` on a record this build cannot read, whose state names `kept` (`storage` names it, or its keeper)
+  // A-F1: the role of `session` on a record this build cannot read, whose state names `kept` (its storage session, its
+  // keeper or a former keeper asked)
   const unreadableRole = (session: string, storage: string, kept: RecordKept): SheetResolved => ({
     storage,
     keeper: kept.keeper,
@@ -207,7 +209,10 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     for (const [storage, entry] of entries) {
       if (storage === session) continue;
       if (entry.model === null) {
-        if (entry.kept?.keeper === session) return unreadableRole(session, storage, entry.kept);
+        // A-F1: as a readable record: named its keeper first, else a former keeper
+        if (entry.kept === undefined) continue;
+        if (entry.kept.keeper === session) return unreadableRole(session, storage, entry.kept);
+        if (entry.kept.formerKeepers?.includes(session) === true) former ??= unreadableRole(session, storage, entry.kept);
         continue;
       }
       const found = roleOf(session, entry.model);
@@ -721,6 +726,9 @@ export function registerSheet(service: SheetService, register: Register): void {
     if (!context.remote) return service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const }))); // a local caller's `bound` and `judged` are not read
     const op = context.op;
     if (op === undefined) return refused('A remote put is a claimed act.');
+    // The C6 recomposition (the branch review): a record this build cannot read is shown to another device as that alone,
+    // so it takes no line from one either; the inventory's word, as the page's `unreadable` is
+    if (service.summary(service.resolve(session)?.storage ?? session)?.unreadable === true) return refused(UNREADABLE_PUT);
     // C6.3 (V8): the phone's lines checked against a model this act's own read verified, before the door
     const refusal = await admitPut(op.clientClass, () => service.readVerified(session), lines, bound);
     if (refusal !== null) return refusal;

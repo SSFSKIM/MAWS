@@ -441,8 +441,8 @@ export class AttentionFeeds {
 
   /**
    * Whether the queued output still stands under the rights now: `unknown` while the ranks or a placement are read. The
-   * question sheet's C6.1: a sheet item in it stands while the sheet's check admits it now; any other item while its
-   * session's placements do.
+   * question sheet's C6.1: a sheet item in it stands while the sheet's check admits it now, on the keeper it names
+   * (`admitsItem`); any other item while its session's placements do.
    */
   #stands(feed: Feed, pending: Pending): 'stands' | 'withdrawn' | 'unknown' {
     if (pending.kind === 'change' && pending.items === null) return 'stands'; // emptying a session tells nothing
@@ -462,7 +462,9 @@ export class AttentionFeeds {
         }
         const verdict = feed.standing(session, 'view');
         if (verdict.is === 'moved') return 'unknown';
-        if (!admits(verdict)) stands = false;
+        // the branch review: on the keeper the item names, as a cut judges it, so an item queued under the old keeper's
+        // group is taken back at a keeper change
+        if (!admitsItem(admits, verdict, item)) stands = false;
       }
     }
     return stands ? 'stands' : 'withdrawn';

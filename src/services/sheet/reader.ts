@@ -189,8 +189,8 @@ export const recordIo: RecordIo = {
   },
 };
 
-/** The keeper and generation a record names (the question sheet's C8), and whether it fell back. */
-export type RecordKept = { keeper: string; keeperGen: number; fellBack?: true };
+/** The keeper and generation a record names (the question sheet's C8), the keepers before it, and whether it fell back. */
+export type RecordKept = { keeper: string; keeperGen: number; formerKeepers?: string[]; fellBack?: true };
 /**
  * A record this build cannot read. `kept`: the keeper its state still names, where it names one (`keptOfState`); the
  * endpoint judges standing on that keeper and hands over only that the record is unreadable.
@@ -202,21 +202,23 @@ type Read = { state: SheetState } | Unreadable | null;
 const reasonOf = (error: unknown, otherwise: UnreadableReason): UnreadableReason => (error instanceof UnreadableFile ? error.reason : otherwise);
 
 /**
- * The C6 recomposition (A-F1): the keeper a state this build cannot read still names, read from a JSON object whose
- * `session` is the directory's, of any version (a newer sminos's record is the case this is for), as the model reads it:
- * `keeper` (a session id) else the storage session, `keeperGen` else 0, and whether it holds a `fallback`. Null where
- * one of them is malformed, or the state names no session or another: nothing names a keeper then.
+ * The C6 recomposition (A-F1): the keeper a state this build cannot read still names. It is read only from a JSON object
+ * of version 1, the one grammar this build knows (a newer sminos adds fields to it and keeps the version: X1), whose
+ * `session` is the directory's. Under that grammar a keeper and its generation come as a pair (C8, §T1): neither, a
+ * record no move touched, which its storage session keeps at generation 0; or a keeper (a session id) with a generation
+ * of 1 or more, and the keepers before it where there are any. Null for anything else: nothing names a keeper then.
  */
 export function keptOfState(raw: unknown, session: string): RecordKept | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
-  const state = raw as Record<string, unknown>;
-  if (state.session !== session) return null;
-  const keeper = state.keeper === undefined ? session : state.keeper;
-  const keeperGen = state.keeperGen === undefined ? 0 : state.keeperGen;
+  const { v, session: named, keeper, keeperGen, formerKeepers, fallback } = raw as Record<string, unknown>;
+  if (v !== 1 || named !== session) return null;
+  const fellBack = typeof fallback === 'object' && fallback !== null ? { fellBack: true as const } : {};
+  if (keeper === undefined) return keeperGen === undefined && formerKeepers === undefined ? { keeper: session, keeperGen: 0, ...fellBack } : null;
   if (typeof keeper !== 'string' || !isSheetSession(keeper)) return null;
-  if (typeof keeperGen !== 'number' || !Number.isSafeInteger(keeperGen) || keeperGen < 0) return null;
-  const fellBack = typeof state.fallback === 'object' && state.fallback !== null;
-  return { keeper, keeperGen, ...(fellBack ? { fellBack: true as const } : {}) };
+  if (typeof keeperGen !== 'number' || !Number.isSafeInteger(keeperGen) || keeperGen < 1) return null;
+  if (formerKeepers === undefined) return { keeper, keeperGen, ...fellBack };
+  if (!Array.isArray(formerKeepers) || !formerKeepers.every((former): former is string => typeof former === 'string')) return null;
+  return { keeper, keeperGen, formerKeepers, ...fellBack };
 }
 
 /** An unreadable read, with the keeper `raw` still names where it names one. */
