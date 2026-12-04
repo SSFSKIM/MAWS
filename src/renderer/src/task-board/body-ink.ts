@@ -6,8 +6,9 @@
 // transcript's own stages run, and puts in each marked image's place a plain span of its alternative text that keeps the
 // image's source position, so the transcript's stage that makes every other image a chip never sees it. The sanitizer and
 // the URL gate then run as they do. After them, the rehype stage finds each such span by its exact source range among
-// the reading's marks and makes it an `img` (one inside a link moved to just after the link) that carries the file's name in `data-attached-name` (names are distinct among
-// a task's files, Y5) and its alternative text, and no address: the board's `image` component (TaskMarkdown.tsx) draws the file from that, through the surface's host.
+// the reading's marks and makes it an `img` (one inside a link moved to just after the link) that carries the file's name
+// in `data-attached-name` (names are distinct among a task's files, Y5) and its alternative text, and no address: the
+// board's `image` component (TaskMarkdown.tsx) draws the file from that, through the surface's host.
 // Nothing of the agent's markup reaches an element but what the reading marked, and it decorates from the marks alone.
 //
 // The reading is handed up, so the card draws its row of unplaced files from the same reading (`readingOf`). A pair is
@@ -39,6 +40,8 @@ declare module 'mdast' {
 }
 
 export interface BodyInk {
+  /** The pair's own name, never another's: Streamdown's memo compares no plugin, so a surface keys Markdown by it. */
+  name: string;
   decorate: { source: Plugin; decorate: Plugin<[], HastRoot> };
   /** The reading of the pass over `text`, once it has run. */
   readingOf(text: string): BodyReading | undefined;
@@ -105,6 +108,7 @@ function makeInk(files: readonly BoardFile[], n: number): BodyInk {
     });
   };
   return {
+    name: `taskBodyInk${n}`,
     decorate: { source: named(`taskBodySource${n}`, source), decorate: named(`taskBodyInk${n}`, decorate) },
     readingOf: (text) => readings.get(text),
   };

@@ -94,7 +94,9 @@ export function TaskMarkdown({ markdown, host, files = NO_FILES, onRead }: TaskM
       <HostContext.Provider value={host}>
         <FilesContext.Provider value={placed}>
           <OwnTranscriptActionsProvider>
-            <Markdown markdown={markdown} live={false} link={TaskLink} image={ink === null ? undefined : TaskImage} decorate={ink?.decorate} />
+            {/* keyed by the pair: Streamdown's own memo compares the text and not the plugins, so a new list of files
+                under the same body would otherwise keep the last pass and hand no reading up */}
+            <Markdown key={ink?.name ?? ''} markdown={markdown} live={false} link={TaskLink} image={ink === null ? undefined : TaskImage} decorate={ink?.decorate} />
           </OwnTranscriptActionsProvider>
         </FilesContext.Provider>
       </HostContext.Provider>
