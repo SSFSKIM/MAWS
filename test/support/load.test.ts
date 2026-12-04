@@ -16,6 +16,9 @@ import {
   countReadings,
   countEdge,
   gitPassCheck,
+  gitStatusCheck,
+  MISSED_STATUS_PER_MINUTE,
+  SHOWN_STATUS_PER_MINUTE,
   h0Unmatched,
   longTasksIn,
   loadConfig,
@@ -256,6 +259,8 @@ describe('the counted readings and their budget', () => {
     expect(r.readings).not.toHaveProperty('git.time-share'); // dropped (DL-47): a pass's status and stash overlap, so summed wall time counts twice
     expect(r.readings.seconds).toBe(60); // the span the window's counts cover: gitPassCheck turns rates back into counts
     expect(r.readings['files.list']).toBe(6);
+    expect(r.readings['git.missed']).toBe(0); // perf-under-load M19: no missed file event counted
+    expect(countReadings({ counters: { ...counters, 'mawsd:git.missed': 2 }, bytes: {}, renderer: null, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['git.missed']).toBe(2); // a count, not a rate
   });
   // perf-under-load M3 (Acceptance 4, H4): the page's counts by session and by declared kind
   test('H4: what the unshown streams’ batches of deltas alone cost past their pre-scan, and the prompt asks heard other than once', () => {
@@ -365,9 +370,9 @@ describe('the counted readings and their budget', () => {
     const first = budgetCheck({ ...read, stream: { ...read.stream, 'h4.unwanted.validations': null }, 'idle.panel-hidden': { ...read['idle.panel-hidden'], 'holds.panel': null } });
     expect(first.misses).toEqual(['h4.unwanted.validations in stream: not read', 'holds.panel in idle.panel-hidden: not read']);
   });
-  test('spawn.git.other has no per-minute entry: M9 was cut, so the git work is held per pass (DL-49)', () => {
+  test('neither git rate has a budget entry: the passes are held by gitPassCheck (DL-49), git status by gitStatusCheck (DL-53)', () => {
     expect(LOAD_COUNT_BUDGET['spawn.git.other']).toBeUndefined();
-    expect(LOAD_COUNT_BUDGET['spawn.git.status']).toMatchObject({ window: 'idle.panel-hidden', target: 12, max: 12 }); // the 5 s floor stays
+    expect(LOAD_COUNT_BUDGET['spawn.git.status']).toBeUndefined();
   });
   test('the budget names a window and a target for every counted bound, and records no ceiling it has not read', () => {
     for (const [key, entry] of Object.entries(LOAD_COUNT_BUDGET)) {
@@ -375,6 +380,35 @@ describe('the counted readings and their budget', () => {
       expect(Number.isFinite(entry.target), key).toBe(true);
       expect('pending' in entry || ('max' in entry && /^[0-9a-f]{7,40}$/.test(entry.since)), key).toBe(true);
     }
+  });
+});
+
+// perf-under-load M19 (Acceptance 5, Design §7a, DL-53)
+describe('the git status rate follows what is shown and whether a file event was missed', () => {
+  const idle = (rate: number, missed = 0, run = missed) => ({ 'spawn.git.status': rate, 'git.missed': missed, 'git.missed.run': run, seconds: 60 });
+  test('with no miss logged, at most 1.2 a minute per shown root; a root only listed would push the rate past it', () => {
+    expect(SHOWN_STATUS_PER_MINUTE).toBe(1.2);
+    const check = gitStatusCheck({ idle: idle(1), 'idle.panel-hidden': idle(0.99) });
+    expect(check.misses).toEqual([]);
+    expect(check.report).toEqual([
+      'git status in idle: 1 a minute per shown root, at most 1.2: no missed file event logged, so the bound is one read a minute per shown root',
+      'git status in idle.panel-hidden: 0.99 a minute per shown root, at most 1.2: no missed file event logged, so the bound is one read a minute per shown root',
+    ]);
+    // #908's rate on a reliable Mac (Landing 2's 4.06 to 8.13 a minute) now fails, and so would a listed root's reads
+    expect(gitStatusCheck({ idle: idle(4.06) }, ['idle']).misses).toEqual(['git status in idle: 4.06 a minute per shown root, at most 1.2: no missed file event logged, so the bound is one read a minute per shown root']);
+    expect(gitStatusCheck({ idle: idle(2) }, ['idle']).misses).toHaveLength(1);
+  });
+  test('with a miss logged by the window’s end, the bound is #908’s one read per 5 s, and the report says so', () => {
+    expect(MISSED_STATUS_PER_MINUTE).toBe(12);
+    const check = gitStatusCheck({ idle: idle(11.9, 0, 1) }, ['idle']); // the miss came before this window, in settle
+    expect(check.misses).toEqual([]);
+    expect(check.report).toEqual(['git status in idle: 11.9 a minute per shown root, at most 12: mawsd logged 1 missed file event by this window’s end (0 in it), so the bound is #908’s, one read per 5 s']);
+    expect(gitStatusCheck({ idle: idle(12.5, 2, 3) }, ['idle']).misses).toEqual(['git status in idle: 12.5 a minute per shown root, at most 12: mawsd logged 3 missed file events by this window’s end (2 in it), so the bound is #908’s, one read per 5 s']);
+  });
+  test('a window with no git status or no miss count is a miss, never a pass', () => {
+    expect(gitStatusCheck({ idle: { 'spawn.git.status': null, 'git.missed.run': 0 } }, ['idle']).misses).toEqual(['git status in idle: not read']);
+    expect(gitStatusCheck({ idle: { 'spawn.git.status': 1 } }, ['idle']).misses).toEqual(['git status in idle: not read']);
+    expect(gitStatusCheck({}, ['idle']).misses).toEqual(['git status in idle: not read']);
   });
 });
 
