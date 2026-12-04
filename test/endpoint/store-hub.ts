@@ -349,7 +349,7 @@ export class StoreHub {
       const entry = named.get(streamKey(at));
       if (entry === undefined || at.seq < entry.from || at.seq > entry.to || whoseDigest(held.envelope.whose) !== entry.whose) copy.records.delete(id);
     }
-    for (const [place, held] of copy.pending) if (!copy.records.has(place)) copy.pending.delete(place);
+    for (const place of copy.pending.keys()) if (!copy.records.has(place)) copy.pending.delete(place);
     const wants: StoreStreamWant[] = [];
     for (const entry of streams) {
       const held = [...copy.records.values()].filter((h) => streamKey(h.envelope.stream!) === streamKey(entry));

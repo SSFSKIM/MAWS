@@ -184,6 +184,7 @@ export class StoreEngine {
     if (state.at === 'named' && state.link === frame.link) {
       state.sites = frame.sites;
       if (frame.lists) this.#each((sync) => sync.request({ forced: true, lists: true }));
+      if (frame.presses && state.fresh) this.#road.request();
       return;
     }
     if (state.at === 'named') this.#end('ready');
@@ -274,6 +275,7 @@ export class StoreEngine {
         if (epoch !== this.#epoch || state.at !== 'named') return;
         if (!caughtUp) return again();
         state.fresh = true;
+        this.#road.request();
       },
       () => again(),
     );

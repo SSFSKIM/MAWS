@@ -507,7 +507,7 @@ describe('a press’s bytes (acceptance 10)', () => {
   });
 
   for (const [name, setUp] of [
-    ['a file the hub does not have', (_w: Awaited<ReturnType<typeof world>>) => 'd'.repeat(64)],
+    ['a file the hub does not have', () => 'd'.repeat(64)],
     [
       'a file whose bytes are not its name’s',
       (w: Awaited<ReturnType<typeof world>>) => {

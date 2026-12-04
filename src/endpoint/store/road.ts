@@ -230,7 +230,7 @@ export class PressRoad {
         if (!this.#live(epoch)) return;
         const answer = result.ok ? result.answer : null;
         // held to its call: every press handed after the place asked from, in the hub's order
-        const from = after === null ? '' : `${after.recorded}\n${after.key}`;
+        const from: string = after === null ? '' : `${after.recorded}\n${after.key}`;
         if (!isStorePressesAnswer(answer) || !answer.presses.every((handed, i) => placeOf(handed) > (i === 0 ? from : placeOf(answer.presses[i - 1])))) {
           this.#deps.log(`endpoint: the store's presses were not answered (${result.ok ? 'an answer out of shape or out of its call' : 'refused' in result ? result.refused : result.failed}); tried again`);
           return this.#armPresses();
@@ -242,7 +242,7 @@ export class PressRoad {
         }
         await this.#sendAnswers();
         if (!answer.more) break;
-        const last = answer.presses.at(-1)!;
+        const last: HandedPress = answer.presses.at(-1)!;
         after = { recorded: last.recorded, key: last.press.key };
       }
       await this.verdicts();

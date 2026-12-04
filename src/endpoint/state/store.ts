@@ -585,7 +585,7 @@ export class EndpointState {
     if (this.#storeAnswered !== undefined) return this.#storeAnswered;
     const path = join(this.dir, FILES.storeAnswered);
     let parsed: StoreAnsweredFile | null = null;
-    let present = false;
+    let present: boolean;
     try {
       present = checkPrivateFile(path, this.#uid);
       if (present) parsed = StoreAnsweredSchema.safeParse(parseJson(fs.readFileSync(path, 'utf8'))).data ?? null;
