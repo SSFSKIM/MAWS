@@ -29,14 +29,16 @@
 //
 // The person's files (the Task Board's B7, §32, §37, Y20, Y23, Y35): a file is staged over the wire's `taskBoard.stage`,
 // an upload begun, its bytes appended in pieces of ATTACHED_PAGE_BYTES in order, and committed; an upload a failure
-// leaves open is dropped. One file at a time, a `busy` waited out and the file staged again from its start; and only while
-// the store says the link takes files (`takesFiles`), so nothing of a file is asked of a service that did not say it
-// takes them. A line with files, new or let go before, goes out only while that holds too: one held stays as it was.
+// leaves open, or whose commit's answer the wire did not carry, is dropped. One file at a time, a `busy` waited out and
+// the file staged again from its start; and only under what admitted it, the link's generation it was handed under while
+// the store says that link takes files (`takesFiles`): asked before each step, so no piece and no commit of a file goes
+// over a link it was not chosen for, and an upload stopped so is dropped. A line with files, new or let go before, goes
+// out only while the link takes files: one held stays as it was.
 //
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
 import type { AttachedFileHost, AttachedFileLoad, AttachedStageHost } from '@shared/attached-files/host';
 import type { SealedFrameHost, SealedFrameLoad } from '@shared/sealed-frame/host';
-import { inTurn, type StageAnswer } from '@shared/attached-files/stage';
+import { inTurn, STAGE_LET_GO, type StageAnswer } from '@shared/attached-files/stage';
 import { ATTACHED_PAGE_BYTES, boundOf, type AttachedKind } from '@shared/attached-files/kinds';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { BoardStageStep } from '@shared/ipc/schema/task-board';
@@ -53,13 +55,14 @@ export interface AppTaskBoardStore {
   wakesMaws(): boolean; // the board's state's `wakesMaws`, false while off or unknown (Q7)
   takesReopen(): boolean; // the store's word that the door takes a reopen (B6's W19)
   takesFiles(): boolean; // the store's word that the link takes files (B7's Y23)
+  link(): number | null; // the store's generation of the link (its `live`), which a staging is admitted under
 }
 
-const theStore: AppTaskBoardStore = { current: taskBoard.current, wakesMaws: () => wakesMawsOf(useTaskBoard.getState()), takesReopen: taskBoard.takesReopen, takesFiles: taskBoard.takesFiles };
+const theStore: AppTaskBoardStore = { current: taskBoard.current, wakesMaws: () => wakesMawsOf(useTaskBoard.getState()), takesReopen: taskBoard.takesReopen, takesFiles: taskBoard.takesFiles, link: () => useTaskBoard.getState().live };
 
-// The door is done with a line once it gave its act a verdict, a reopen's among them, or refused the call whole (it
-// never will take it)
-const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined : result.why === 'refused');
+// The door is done with a line once it gave its act a verdict, a reopen's among them or a `file-missing` (B7's K39), or
+// refused the call whole (it never will take it)
+const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined || (result.fileMissing?.includes(key) ?? false) : result.why === 'refused');
 
 const web = (url: string): boolean => {
   try {
@@ -137,27 +140,35 @@ function base64(bytes: Uint8Array): string {
 
 const STAGE_FAILED = 'MAWS could not attach the file.';
 
-// A step of a staging over the wire, its answer or a failure as the service's own refusal would read
-async function stageStep(client: MawsBridge, step: BoardStageStep): Promise<BoardStage> {
+// A step of a staging over the wire: the service's answer, or `unheard` with why where the wire carried none (the step
+// may or may not have been taken)
+async function stageStep(client: MawsBridge, step: BoardStageStep): Promise<BoardStage | { unheard: string }> {
   const result = await client.invoke('taskBoard.stage', step);
-  return result.ok ? result.value : { ok: false, why: 'failed', message: result.error.message };
+  return result.ok ? result.value : { unheard: result.error.message };
 }
 
-// One staging of a file: an upload begun, its bytes appended in pieces in order, and committed. A commit takes the
-// upload whatever it answers; an upload left open by anything else is dropped.
-async function stageOnce(client: MawsBridge, file: Blob): Promise<StageAnswer> {
+// One staging of a file: an upload begun, its bytes appended in pieces in order, and committed, each step only while
+// `admitted` holds. A commit the service answered took the upload whatever it said; an upload left open by anything
+// else, a commit unheard among them, is dropped.
+async function stageOnce(client: MawsBridge, file: Blob, admitted: () => boolean): Promise<StageAnswer> {
   let upload: string | null = null;
+  const letGo: StageAnswer = { ok: false, why: 'failed', message: STAGE_LET_GO };
   try {
     const begun = await stageStep(client, { step: 'begin' });
+    if ('unheard' in begun) return { ok: false, why: 'failed', message: begun.unheard };
     if (!begun.ok) return refusalOf(begun);
     if (!('upload' in begun)) return { ok: false, why: 'failed', message: STAGE_FAILED };
     upload = begun.upload;
     for (let at = 0; at < file.size; at += ATTACHED_PAGE_BYTES) {
       const piece = new Uint8Array(await file.slice(at, at + ATTACHED_PAGE_BYTES).arrayBuffer());
+      if (!admitted()) return letGo;
       const appended = await stageStep(client, { step: 'append', upload, content: base64(piece) });
+      if ('unheard' in appended) return { ok: false, why: 'failed', message: appended.unheard };
       if (!appended.ok) return refusalOf(appended);
     }
+    if (!admitted()) return letGo;
     const committed = await stageStep(client, { step: 'commit', upload });
+    if ('unheard' in committed) return { ok: false, why: 'failed', message: committed.unheard };
     upload = null;
     if (!committed.ok) return refusalOf(committed);
     return 'file' in committed ? { ok: true, file: committed.file } : { ok: false, why: 'failed', message: STAGE_FAILED };
@@ -200,6 +211,7 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     if (!web(url)) return;
     void client.invoke('layout.openExternal', { url }).catch(() => {});
   };
+  const staging = inTurn((file, admitted) => stageOnce(client, file, admitted), wait);
   // Each key let go and not yet answered: the line it carried, the calls carrying it still out, and whether one may have
   // reached the door
   const unanswered = new Map<string, { line: BoardActLine; out: number; reached: boolean }>();
@@ -248,7 +260,11 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     openLink: opening,
     open: opening,
     file: (id, kind, signal) => readFile(client, id, kind, signal),
-    stage: inTurn((file) => (store.takesFiles() ? stageOnce(client, file) : Promise.resolve<StageAnswer>({ ok: false, why: 'failed', message: BOARD_WORDS.filesWait })), wait),
+    // a file staged under the link's generation it was handed under, and only while that link takes files
+    stage: (file) => {
+      const link = store.link();
+      return staging(file, () => store.takesFiles() && store.link() === link);
+    },
     frame: (document) => sealedFrame(client, document),
   };
 }

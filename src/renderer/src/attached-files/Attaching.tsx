@@ -6,7 +6,8 @@
 // @shared/attached-files alone, nothing of the board or the question sheet.
 //
 // `offer` false draws no Attach and takes no paste (a surface whose connection takes no files, a list already full); the
-// tiles chosen before still stand, each with its Remove. `disabled`: nothing is added or taken out (an act is out).
+// tiles chosen before still stand, each with its Remove. `disabled`: nothing is added, and nothing taken out unless
+// `removable` says so (an act out takes nothing out; one waiting for its files is let go by a Remove).
 import { useRef, type ClipboardEvent, type ReactNode } from 'react';
 import { ATTACHED_KINDS } from '@shared/attached-files/kinds';
 import { middleCut } from './words';
@@ -32,6 +33,7 @@ export interface AttachingProps {
   words: AttachingWords;
   offer: boolean;
   disabled?: boolean;
+  removable?: boolean; // a tile's Remove can be pressed; by default, while not disabled
   children: ReactNode; // the field a paste is taken from
 }
 
@@ -46,7 +48,7 @@ function pastedFiles(data: DataTransfer): File[] {
   });
 }
 
-export function Attaching({ files, onAdd, onRemove, words, offer, disabled = false, children }: AttachingProps) {
+export function Attaching({ files, onAdd, onRemove, words, offer, disabled = false, removable = !disabled, children }: AttachingProps) {
   const picker = useRef<HTMLInputElement | null>(null);
   const paste = (event: ClipboardEvent<HTMLDivElement>) => {
     if (!offer || disabled) return;
@@ -89,7 +91,7 @@ export function Attaching({ files, onAdd, onRemove, words, offer, disabled = fal
                   {file.state === 'attaching' ? words.attaching : (file.note ?? '')}
                 </span>
               </span>
-              <button type="button" disabled={disabled} aria-label={words.removeName(file.name)} onClick={() => onRemove(file.ref)} className="flex-none rounded-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 disabled:text-fg-faint">
+              <button type="button" disabled={!removable} aria-label={words.removeName(file.name)} onClick={() => onRemove(file.ref)} className="flex-none rounded-sm text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 disabled:text-fg-faint">
                 {words.remove}
               </button>
             </li>

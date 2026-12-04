@@ -23,25 +23,30 @@ export type StageAnswer = AttachedStageResult | { ok: false; why: 'busy'; messag
 
 export const STAGE_BUSY_MS = 500; // how long a `busy` staging waits before it is sent again
 export const STAGE_TRIES = 60; // how many times a staging is sent while it is answered `busy`: half a minute
+export const STAGE_LET_GO = 'Not attached: the connection it was chosen on is gone.'; // a staging no longer admitted
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /**
- * A surface's `stage`: each file staged by `once` after the one before it has been answered, and sent again while it is
- * answered `busy`, STAGE_TRIES times at most, after which it is `failed` with the busy answer's message.
+ * A surface's staging: each file staged by `once` after the one before it has been answered, and sent again while it is
+ * answered `busy`, STAGE_TRIES times at most, after which it is `failed` with the busy answer's message. `admitted` says
+ * whether what the file was handed under (a pairing, a connection that takes files) still holds: it is asked before each
+ * try, its turn come or a busy wait ended, and handed to `once` to ask again within one; a staging it no longer admits
+ * sends nothing more and is `failed`.
  */
-export function inTurn(once: (file: Blob) => Promise<StageAnswer>, wait: (ms: number) => Promise<void> = sleep): (file: Blob) => Promise<AttachedStageResult> {
+export function inTurn(once: (file: Blob, admitted: () => boolean) => Promise<StageAnswer>, wait: (ms: number) => Promise<void> = sleep): (file: Blob, admitted?: () => boolean) => Promise<AttachedStageResult> {
   let last: Promise<unknown> = Promise.resolve();
-  const staged = async (file: Blob): Promise<AttachedStageResult> => {
+  const staged = async (file: Blob, admitted: () => boolean): Promise<AttachedStageResult> => {
     for (let tries = 1; ; tries += 1) {
-      const answer = await once(file);
+      if (!admitted()) return { ok: false, why: 'failed', message: STAGE_LET_GO };
+      const answer = await once(file, admitted);
       if (answer.ok || answer.why !== 'busy') return answer;
       if (tries >= STAGE_TRIES) return { ok: false, why: 'failed', message: answer.message };
       await wait(STAGE_BUSY_MS);
     }
   };
-  return (file) => {
-    const turn = last.then(() => staged(file));
+  return (file, admitted = () => true) => {
+    const turn = last.then(() => staged(file, admitted));
     last = turn.catch(() => {});
     return turn;
   };

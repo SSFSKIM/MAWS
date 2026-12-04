@@ -23,12 +23,14 @@
 //
 // The person's files (the Task Board's B7, §33, §37, Y23, Y35): a file is staged with the credential as the body of
 // `POST /api/tasks/files`, one at a time, since the page server reads one such body a browser and answers a second
-// `busy`, which is waited out and sent again; and only while the board's store says the connection takes files
-// (`takesFiles`), so nothing of a file is asked of a service that did not say it takes them. A line with files, new or
-// let go before, goes out only while that holds too: one held stays as it was under its key.
+// `busy`, which is waited out and sent again; and only under what admitted it: the pairing and the connection it was
+// handed under, while the board's store says that connection takes files (`takesFiles`). A staging waiting its turn or
+// a busy wait when either moves is sent no more, so no byte of a file goes under a pairing or to a service it was not
+// chosen for: the credential is read at each request. A line with files, new or let go before, goes out only while the
+// connection takes files: one held stays as it was under its key.
 import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
-import { inTurn, type StageAnswer } from '@shared/attached-files/stage';
+import { inTurn } from '@shared/attached-files/stage';
 import { boundOf } from '@shared/attached-files/kinds';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import { BOARD_WORDS, carriesFiles, verdictFor, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
@@ -47,14 +49,15 @@ function newKey(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-// The door is done with a line once it gave its act a verdict, a reopen's among them, or refused the call whole (it
-// never will take it)
-const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined : result.why === 'refused');
+// The door is done with a line once it gave its act a verdict, a reopen's among them or a `file-missing` (B7's K39), or
+// refused the call whole (it never will take it)
+const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined || (result.fileMissing?.includes(key) ?? false) : result.why === 'refused');
 
 export function pageBoardHost(deps: {
   api: Pick<BoardApi, 'act' | 'file' | 'frame' | 'stage'>;
   current(task: string): boolean; // the board's store's P21
   pairing(): number; // the board's store's pairing, which a line is kept under
+  link(): number | null; // the board's store's connection generation (its `live`), which a staging is admitted under
   wakesMaws(): boolean; // the board's last snapshot read's word, false where absent (P12)
   takesReopen(): boolean; // the board's store's word that the door takes a reopen (B6's W19)
   takesFiles(): boolean; // the board's store's word that the connection takes files (B7's Y23)
@@ -64,7 +67,13 @@ export function pageBoardHost(deps: {
   const opening = (url: string) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer'));
   const unanswered = new Map<string, BoardActLine>(); // each key let go and not yet answered, with the line it carried
   let under = deps.pairing();
-  const stage = inTurn((file) => (deps.takesFiles() ? deps.api.stage(file) : Promise.resolve<StageAnswer>({ ok: false, why: 'failed', message: BOARD_WORDS.filesWait })), deps.wait);
+  const staging = inTurn((file) => deps.api.stage(file), deps.wait);
+  // a file staged under the pairing and the connection it was handed under, and only while that connection takes files
+  const stage = (file: Blob) => {
+    const pairing = deps.pairing();
+    const link = deps.link();
+    return staging(file, () => deps.takesFiles() && deps.pairing() === pairing && deps.link() === link);
+  };
   return {
     newKey,
     async act(line): Promise<BoardActResult> {

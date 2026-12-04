@@ -20,8 +20,8 @@ function within(stem: string, extension: string): string {
   return points(stem).slice(0, Math.max(room, 1)).join('') + extension;
 }
 
-// The given name's last part with what Y5 refuses taken out, or null where nothing usable is left
-function held(given: string): string | null {
+/** A given name's last part with what Y5 refuses taken out, cut to NAME_MAX, or null where nothing usable is left. */
+export function heldName(given: string): string | null {
   const last = given.split(/[/\\]/).pop() ?? '';
   const clean = last.replace(CONTROL, '').replace(LONE_SURROGATE, '�');
   if (clean === '' || clean === '.' || clean === '..') return null;
@@ -38,7 +38,7 @@ function held(given: string): string | null {
 export function nameFor(given: string | null, kind: AttachedKind | null, taken: readonly string[]): string {
   const used = new Set(taken);
   const extension = kind === null ? '' : `.${extensionOf(kind)}`;
-  const name = given === null ? null : held(given);
+  const name = given === null ? null : heldName(given);
   if (name === null) {
     const stem = given === null ? 'pasted' : 'file';
     for (let n = 1; ; n += 1) if (!used.has(`${stem}-${n}${extension}`)) return `${stem}-${n}${extension}`;

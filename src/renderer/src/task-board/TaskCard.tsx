@@ -238,7 +238,7 @@ function Waiting() {
 
 // A draft's file as its tile says it (K38): attaching; staged, with its size; refused, with why
 function tileOf(file: DraftFile): AttachingFile {
-  if (file.state === 'attaching') return { ref: file.ref, name: file.name, state: 'attaching' };
+  if (file.state === 'checking' || file.state === 'attaching') return { ref: file.ref, name: file.name, state: 'attaching' };
   if (file.state === 'staged') return { ref: file.ref, name: file.name, state: 'attached', note: W.files.size(file.file.bytes) };
   const words = W.attaching;
   const note = file.why === 'too-large' ? (file.kind?.startsWith('video/') ? words.videoTooLarge : words.imageTooLarge) : file.why === 'kind' ? words.kind : file.why === 'full' ? words.full : words.failed;
@@ -280,7 +280,8 @@ function Reopen({ task, memory, cannot, trouble, onNote, onAct }: Pick<TaskCardP
 function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, canAttach = false, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {} }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen'>) {
   const choice = wakeChoice(task, memory, host.wakesMawsSessions);
   const pending = memory.pending;
-  // an act out, or one pressed and waiting for its files' stagings: nothing of the draft moves
+  // an act out, or one pressed and waiting for its files: nothing is added to the draft or changed in it, but a file
+  // may be taken out of a waiting one's draft, which lets that press go (§37)
   const locked = pending !== null || memory.queued !== null;
   const busy = locked || !current;
   const hasText = memory.note.length > 0; // whitespace is text, as the door reads it
@@ -288,7 +289,7 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
   const sentence = askerSentence(task, choice.box);
   return (
     <div className="flex flex-col gap-2.5 border-t border-border pt-3" data-task-acts="">
-      <Attaching files={memory.files.map(tileOf)} onAdd={onAttach} onRemove={onDetach} words={W.attaching} offer={canAttach && chosen < DRAFT_FILES_MAX} disabled={locked}>
+      <Attaching files={memory.files.map(tileOf)} onAdd={onAttach} onRemove={onDetach} words={W.attaching} offer={canAttach && chosen < DRAFT_FILES_MAX} disabled={locked} removable={pending === null}>
         <textarea
           aria-label={W.fieldName(task.id)}
           placeholder={W.field}
@@ -306,7 +307,7 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
               <Checkbox.Root
                 aria-label={W.wake(askerName(task))}
                 checked={choice.box}
-                disabled={pending !== null}
+                disabled={locked}
                 onCheckedChange={(checked) => onWake(checked === true)}
                 className="inline-flex size-3.5 flex-none items-center justify-center rounded-[4px] border border-border-strong bg-bg text-bg outline-accent focus-visible:outline-2 data-[state=checked]:border-fg data-[state=checked]:bg-fg"
               >

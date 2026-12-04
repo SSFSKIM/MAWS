@@ -23,7 +23,9 @@ const T2 = pinTask({ updated: false }, 't2');
 const applied = (line: BoardActLine): BoardActResult =>
   line.act === 'seen' || line.act === 'reopen' ? { ok: true, verdicts: [] } : { ok: true, verdicts: [{ v: 1, key: line.key, act: line.act, verdict: 'applied', task: line.task, revision: 2, state: line.act === 'comment' ? 'open' : line.act === 'done' ? 'done' : 'declined', outcome: `${line.task}.1`, told: 'now' }] };
 
-// A host that stages where told: each staging waits for the test's answer; `takes` is its connection's word
+// A host that stages where told: each staging waits for the test's answer; `takes` is its connection's word. The last
+// one made is the test's (`pick` reads its stagings)
+let theHost: ReturnType<typeof filesHost> | null = null;
 function filesHost() {
   const lines: BoardActLine[] = [];
   const stagings: { file: Blob; answer(result: AttachedStageResult): void }[] = [];
@@ -51,6 +53,7 @@ function filesHost() {
     openLink: () => {},
     stage: (file) => new Promise<AttachedStageResult>((resolve) => stagings.push({ file, answer: resolve })),
   };
+  theHost = host;
   return host;
 }
 
@@ -79,11 +82,13 @@ const button = (name: string, id = 't1') => [...cardOf(id).querySelectorAll('but
 const tiles = (id = 't1') => [...cardOf(id).querySelectorAll('[data-attaching-file]')].map((tile) => [tile.getAttribute('data-attaching-file'), tile.getAttribute('data-attaching-state'), tile.querySelector('[data-attaching-note]')!.textContent]);
 const picker = (id = 't1') => cardOf(id).querySelector('input[type="file"]') as HTMLInputElement | null;
 
-// A file picked under the card: drawn as its tile once it is checked
+// A file picked under the card: drawn as its tile at once, then checked, and staged or refused
 async function pick(file: File, id = 't1'): Promise<void> {
   const before = tiles(id).length;
+  const staged = theHost!.stagings.length;
   fireEvent.change(picker(id)!, { target: { files: [file] } });
-  await vi.waitFor(() => expect(tiles(id)).toHaveLength(before + 1));
+  expect(tiles(id)).toHaveLength(before + 1);
+  await vi.waitFor(() => expect(theHost!.stagings.length > staged || tiles(id)[before]![1] === 'refused').toBe(true));
 }
 async function answerStaging(host: ReturnType<typeof filesHost>, n: number, result: AttachedStageResult): Promise<void> {
   host.stagings[n]!.answer(result);
