@@ -16,7 +16,7 @@ function harness(answer: () => Promise<Response> = async () => new Response(null
     calls.push({ url: String(url), init: init ?? {} });
     return answer();
   });
-  const api = createApi({ proven: () => proven, fetch });
+  const api = createApi({ proven: () => proven, fetch, port: '4123' });
   return { api, calls, prove: (value: typeof PAIRING | null) => void (proven = value) };
 }
 
@@ -387,11 +387,11 @@ describe('a sealed frame’s ticket', () => {
     expect(calls.map((call) => [call.url, call.init.method, headersOf(call.init).get('authorization'), call.init.body, call.init.credentials])).toEqual([['/api/frames', 'POST', `Bearer ${CREDENTIAL}`, DOCUMENT, 'omit']]);
   });
 
-  it('answers failed unproven (asking nothing), for a refusal, and for an address that is not the frame host’s', async () => {
+  it('answers failed unproven (asking nothing), for a refusal, and for an address not under the frame host’s origin at the page’s own port', async () => {
     const unproven = harness(json(200, { url: URL_OF_FRAME }));
     expect(await unproven.api.frame(DOCUMENT)).toEqual({ ok: false, why: 'failed' });
     expect(unproven.calls).toEqual([]);
-    for (const answer of [json(413, { why: 'too-large' }), json(503, {}), json(200, { url: 'http://sheet.localhost:4123/x' }), json(200, { url: 'https://example.com/x' }), json(200, { url: 'not an address' }), json(200, {}), async () => Promise.reject(new TypeError('failed'))]) {
+    for (const answer of [json(413, { why: 'too-large' }), json(503, {}), json(200, { url: 'http://sheet.localhost:4123/x' }), json(200, { url: 'https://example.com/x' }), json(200, { url: `http://sealed-frame.localhost:4124/${'A'.repeat(43)}` }), json(200, { url: `http://sealed-frame.localhost/${'A'.repeat(43)}` }), json(200, { url: `https://sealed-frame.localhost:4123/${'A'.repeat(43)}` }), json(200, { url: `blob:http://sealed-frame.localhost:4123/${'A'.repeat(43)}` }), json(200, { url: `http://user@sealed-frame.localhost:4123/${'A'.repeat(43)}` }), json(200, { url: 'not an address' }), json(200, {}), async () => Promise.reject(new TypeError('failed'))]) {
       const { api, prove } = harness(answer);
       prove(PAIRING);
       expect(await api.frame(DOCUMENT)).toEqual({ ok: false, why: 'failed' });

@@ -4,7 +4,7 @@
 // address only on a live press of its own, once a press; mints again once where a frame does not report, then draws its
 // fallback; releases what it minted when it unmounts, when its document changes and when its place leaves the view.
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sealedDocument, type FrameTheme } from '@shared/sealed-frame/document';
 import type { SealedFrameHost, SealedFrameLoad } from '@shared/sealed-frame/host';
 import { LOCAL_ADDRESS_CASES } from '@shared/sealed-frame/local-address';
@@ -21,22 +21,40 @@ interface Minted {
   released: boolean;
 }
 
-function hostOf(answers: ('ok' | 'no')[] = []): SealedFrameHost & { minted: Minted[]; opened: string[] } {
+// What the host answers a mint, in turn: an address of its own (`ok`), none (`no`), the address given, or no answer
+// until the test gives one (`hang`, answered by `answer()`)
+type Answer = 'ok' | 'no' | 'hang' | { url: string };
+
+function hostOf(answers: Answer[] = []): SealedFrameHost & { minted: Minted[]; opened: string[]; asked: number; answer(): void } {
   const minted: Minted[] = [];
   const opened: string[] = [];
-  return {
+  const hanging: (() => void)[] = [];
+  const host = {
     minted,
     opened,
-    frame(document) {
+    asked: 0,
+    answer: () => hanging.shift()?.(),
+    frame(document: string) {
+      host.asked += 1;
       const answer = answers.shift() ?? 'ok';
       if (answer === 'no') return Promise.resolve<SealedFrameLoad>({ ok: false });
-      const entry: Minted = { document, url: `about:blank#ticket-${minted.length + 1}` /* an address the test's DOM loads without the network */, released: false };
-      minted.push(entry);
-      return Promise.resolve<SealedFrameLoad>({ ok: true, url: entry.url, release: () => void (entry.released = true) });
+      const load = (): SealedFrameLoad => {
+        const entry: Minted = { document, url: typeof answer === 'object' ? answer.url : `https://frame.test/ticket-${minted.length + 1}`, released: false };
+        minted.push(entry);
+        return { ok: true, url: entry.url, release: () => void (entry.released = true) };
+      };
+      if (answer === 'hang') return new Promise<SealedFrameLoad>((resolve) => void hanging.push(() => resolve(load())));
+      return Promise.resolve(load());
     },
-    open: (href) => void opened.push(href),
+    open: (href: string) => void opened.push(href),
   };
+  return host;
 }
+
+// A frame's address is taken, never loaded: happy-dom's child frames do not navigate (no network, no other scheme)
+beforeAll(() => {
+  (window as unknown as { happyDOM: { settings: { navigation: { disableChildFrameNavigation: boolean } } } }).happyDOM.settings.navigation.disableChildFrameNavigation = true;
+});
 
 let active = true;
 beforeEach(() => {
@@ -309,5 +327,66 @@ describe('its life (Y30, Y31; J2 c)', () => {
     await settle();
     expect(host.minted.map((entry) => entry.released)).toEqual([true, false]);
     expect(frameIn(view.container)!.getAttribute('src')).toBe(host.minted[1]!.url);
+  });
+
+  it('frames no address that would take its parent’s origin or is of another scheme: each is released and counts as a failed mint', async () => {
+    const inheriting = ['data:text/html,<p>x</p>', 'blob:http://localhost:3000/0b5e', 'about:blank', 'about:srcdoc', 'javascript:void 0', 'file:///tmp/x.html', 'not an address'];
+    for (const url of inheriting) {
+      const host = hostOf([{ url }, { url }]);
+      const view = await draw(host);
+      await settle();
+      expect(view.container.querySelector('iframe'), url).toBeNull();
+      expect(view.container.querySelector('[data-fallback]'), url).not.toBeNull();
+      expect(host.minted.map((entry) => entry.released), url).toEqual([true, true]);
+      cleanup();
+    }
+    // one refused, then an address of the host's own: framed
+    const host = hostOf([{ url: 'data:text/html,x' }, { url: 'maws-artifact://0123456789abcdef0123456789abcdef/frame.html' }]);
+    const view = await draw(host);
+    await settle();
+    expect(frameIn(view.container)!.getAttribute('src')).toBe('maws-artifact://0123456789abcdef0123456789abcdef/frame.html');
+    expect(host.minted.map((entry) => entry.released)).toEqual([true, false]);
+  });
+
+  it('retires its first frame when it mints again: the new address in a new element, and a late height from the first window marks nothing', async () => {
+    vi.useFakeTimers();
+    const host = hostOf(['ok', 'hang']);
+    const view = await draw(host);
+    const first = frameIn(view.container)!;
+    const retired = first.contentWindow;
+    await advance(FRAME_REPORT_MS);
+    expect(host.asked).toBe(2);
+    expect(frameIn(view.container)).toBeNull(); // the first is gone while the second is minted
+    expect(host.minted.map((entry) => entry.released)).toEqual([true]);
+    await act(async () => host.answer());
+    await settle();
+    const second = frameIn(view.container)!;
+    expect(second).not.toBe(first);
+    expect(second.getAttribute('src')).toBe(host.minted[1]!.url);
+    post(retired, { sealedFrame: 1, height: 300 });
+    expect(view.container.querySelector<HTMLElement>('[data-sealed-frame]')!.style.height).toBe('16px');
+    await advance(FRAME_REPORT_MS);
+    expect(frameIn(view.container)).toBeNull();
+    expect(view.container.querySelector('[data-fallback]')).not.toBeNull();
+  });
+
+  it('counts a mint not answered within FRAME_REPORT_MS as a failed try, and releases its late answer', async () => {
+    vi.useFakeTimers();
+    const host = hostOf(['hang', 'hang']);
+    const view = await draw(host);
+    expect(host.asked).toBe(1);
+    await advance(FRAME_REPORT_MS - 1);
+    expect(host.asked).toBe(1);
+    await advance(1);
+    expect(host.asked).toBe(2);
+    await advance(FRAME_REPORT_MS);
+    expect(view.container.querySelector('[data-fallback]')).not.toBeNull();
+    await act(async () => {
+      host.answer();
+      host.answer();
+    });
+    await settle();
+    expect(host.minted.map((entry) => entry.released)).toEqual([true, true]);
+    expect(frameIn(view.container)).toBeNull();
   });
 });

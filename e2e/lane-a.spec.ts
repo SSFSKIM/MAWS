@@ -2611,9 +2611,10 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       probe.style.color = 'var(--accent)';
       const accent = getComputedStyle(probe).color;
       probe.remove();
-      return { fg, accent };
+      return { fg, accent, font: getComputedStyle(document.documentElement).getPropertyValue('--font-ui').trim() };
     });
-  const insideFrame = (frame: Locator, selector = 'body') => frame.contentFrame().locator(selector).evaluate((element) => ({ height: Math.ceil(document.documentElement.getBoundingClientRect().height), color: getComputedStyle(element).color }));
+  const insideFrame = (frame: Locator, selector = 'body') =>
+    frame.contentFrame().locator(selector).evaluate((element) => ({ height: Math.ceil(document.documentElement.getBoundingClientRect().height), color: getComputedStyle(element).color, font: getComputedStyle(element).fontFamily }));
   const frameHeight = (frame: Locator) => frame.evaluate((element) => Math.round(element.getBoundingClientRect().height));
 
   test('the Task Board’s HTML: a block runs in a frame where it stands, as tall as its content and grown to its bound, in the board’s colors and made again with the theme; a web link pressed opens once in the browser and nothing else of it opens; tags in a sentence; 12 frames and a further block as its source; frames off screen unmounted and made again (B7: Z.h, Z.i, Z.j)', async () => {
@@ -2648,12 +2649,17 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(reports[0]).toMatchObject({ origin: 'null', appBridge: 'gave undefined', windowOpen: 'gave null' });
     for (const name of ['parentDocument', 'topLocationRead', 'localStorage', 'cookie']) expect(reports[0]![name], name).toMatch(/^refused: SecurityError/);
     expect(await card.locator('#report, #block, #growing, script').count()).toBe(0);
-    await expect.poll(async () => (await frameHeight(first)) === (await insideFrame(first)).height, { timeout: 5_000 }).toBe(true);
+    // as tall as its content within two seconds of a change of it: the block's writing of its report
+    await expect(first.contentFrame().locator('#report')).toContainText('"done":true', { timeout: 15_000 });
+    const written = Date.now();
+    await expect.poll(async () => (await frameHeight(first)) === (await insideFrame(first)).height, { timeout: 2_000 }).toBe(true);
+    expect(Date.now() - written).toBeLessThan(2_500);
     await expect.poll(() => frameHeight(growing), { timeout: 15_000 }).toBe(1200);
     // the board's colors, and a theme changed makes each frame again in its own
     const light = await frameColors(page);
     expect((await insideFrame(first)).color).toBe(light.fg);
     expect((await insideFrame(first, '#accent')).color).toBe(light.accent);
+    expect((await insideFrame(first)).font.replaceAll(' ', '')).toBe(light.font.replaceAll(' ', ''));
     const lightSrc = await first.getAttribute('src');
     const theme = await page.evaluate(() => document.documentElement.dataset.theme ?? 'light');
     await page.evaluate((next) => void (document.documentElement.dataset.theme = next), theme === 'dark' ? 'light' : 'dark');

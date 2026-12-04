@@ -5,7 +5,7 @@
 // board does not take is given back to Markdown, as the transcript draws it.
 import { act, cleanup, render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachedFileHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import type { BodyReading } from '@shared/task-board/body';
@@ -17,6 +17,10 @@ const CONSOLE: BoardFile = { id: '1'.repeat(64), name: 'console.png', kind: 'ima
 const RUN: BoardFile = { id: '2'.repeat(64), name: 'run.webm', kind: 'video/webm', bytes: 6786 };
 const LATER: BoardFile = { id: '3'.repeat(64), name: 'later.png', kind: 'image/png', bytes: 900 };
 
+// A frame's address is taken, never loaded: happy-dom's child frames do not navigate (no network, no other scheme)
+beforeAll(() => {
+  (window as unknown as { happyDOM: { settings: { navigation: { disableChildFrameNavigation: boolean } } } }).happyDOM.settings.navigation.disableChildFrameNavigation = true;
+});
 beforeEach(() => vi.stubGlobal('IntersectionObserver', undefined)); // every place near the view at once
 afterEach(() => {
   cleanup();
@@ -29,7 +33,7 @@ function hostOf(frames = true) {
   const asked: string[] = [];
   const frame: SealedFrameHost['frame'] = (document) => {
     minted.push(document);
-    const url = `about:blank#frame-${minted.length}`;
+    const url = `https://frame.test/ticket-${minted.length}`;
     return Promise.resolve({ ok: true as const, url, release: () => void released.push(url) });
   };
   const file: AttachedFileHost['file'] = (id) => (asked.push(id), Promise.resolve({ ok: true as const, url: `blob:test/${id.slice(0, 1)}`, release: () => {} }));
@@ -55,7 +59,7 @@ describe('a block of HTML (Y28, Y29, K35)', () => {
     expect(frames(view.container)).toHaveLength(1);
     const frame = frames(view.container)[0]!;
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
-    expect(frame.getAttribute('src')).toBe('about:blank#frame-1');
+    expect(frame.getAttribute('src')).toBe('https://frame.test/ticket-1');
     expect(frame.hasAttribute('srcdoc')).toBe(false);
     expect(minted).toHaveLength(1);
     expect(minted[0]!.endsWith(block)).toBe(true);
@@ -124,6 +128,13 @@ describe('what is not a frame (Y28)', () => {
     expect(paragraphs[0]).toContain('Para1');
     expect(paragraphs[1]).toContain('Para2');
     expect(paragraphs[1]).toContain('</to-human>');
+  });
+
+  it('resolves a reference in a block it gives back to its definition elsewhere in the body, as the transcript does', async () => {
+    const { view } = await draw('<your-token>\nsee [the docs][docs]\n\n[docs]: https://example.com/docs');
+    expect(view.container.querySelector('a[href="https://example.com/docs"]')!.textContent).toBe('the docs');
+    expect(view.container.textContent).not.toContain('[the docs]');
+    expect(view.container.textContent).toContain('<your-token>');
   });
 
   it('gives back a placeholder followed by a list item and a picture: the tag as text, the item a list, the picture placed and not in the row', async () => {

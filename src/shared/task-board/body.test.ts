@@ -233,6 +233,29 @@ describe('readBody’s frames and tags (Y28, §36)', () => {
     const tags = tagMarks(read('<b>bold <i>both</i></b> [<mark>m</mark>](https://example.com)\n\n| a |\n| --- |\n| <sub>2</sub> |'));
     expect(tags.map((mark) => mark.element).sort()).toEqual(['b', 'i', 'mark', 'sub']);
   });
+
+  it('reads an unquoted style through the same list: a listed property kept, any other dropped', () => {
+    const tags = tagMarks(read('a <span style=color:red>red</span> and <span style=position:fixed>still</span>'));
+    expect(tags.map((mark) => [mark.element, mark.style])).toEqual([
+      ['span', { color: 'red' }],
+      ['span', {}],
+    ]);
+  });
+
+  it('marks a block whose first tag is a listed inline element alone on its line as a frame, as any element of the standard (Y28)', () => {
+    const reading = read('<b>
+bold words
+</b>
+
+<span>
+a span
+</span>');
+    expect(frameMarks(reading).map((mark) => [mark.n, mark.html])).toEqual([
+      [1, '<b>\nbold words\n</b>'],
+      [2, '<span>\na span\n</span>'],
+    ]);
+    expect(tagMarks(reading)).toEqual([]);
+  });
 });
 
 describe('giveBack (Y28)', () => {
@@ -292,6 +315,28 @@ describe('giveBack (Y28)', () => {
     };
     expect(at('strong')).toEqual([body.indexOf('**b**')]);
     expect(at('emphasis')).toEqual([body.indexOf('*c*')]);
+  });
+
+  it('resolves a reference in a given-back block whose definition stands elsewhere in the body, as the whole body’s parse does', () => {
+    const body = '<your-token>\nsee [the docs][docs], [docs] and the note[^1]\n\n[docs]: https://example.com/docs\n\n[^1]: a note';
+    const tree = given(body);
+    expect(htmlNodes(tree)).toEqual([]);
+    const references: string[] = [];
+    visit(tree, (node) => void ((node.type === 'linkReference' || node.type === 'footnoteReference') && references.push(`${node.type} ${node.identifier}`)));
+    expect(references).toEqual(['linkReference docs', 'linkReference docs', 'footnoteReference 1']);
+    const at: number[] = [];
+    visit(tree, 'linkReference', (node) => void at.push(node.position!.start.offset!));
+    expect(at).toEqual([body.indexOf('[the docs]'), body.indexOf('[docs] and')]);
+    expect(tree.children.map((node) => node.type)).toEqual(['paragraph', 'definition', 'footnoteDefinition']);
+  });
+
+  it('keeps in the row a file whose image has no place in the body’s source (a position the give-back could not map)', () => {
+    const tree = parse('A picture: ![the console](console.png) and ![](run.webm)');
+    visit(tree, 'image', (node) => void (node.url === 'console.png' && delete node.position));
+    const reading = readBody(tree, FILES);
+    expect(placed(reading)).toEqual(['run.webm']);
+    expect(reading.unplaced).toEqual([CONSOLE, SPACED]);
+    partitions(reading);
   });
 
   it('leaves a body with no block it does not take as it was', () => {

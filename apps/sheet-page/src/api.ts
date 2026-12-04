@@ -75,6 +75,7 @@ export interface ApiDeps {
   proven(): StoredPairing | null; // the pairing the live connection proved, read at each request
   leaving?(): boolean; // the page is going (a reload, a close): a Send cut off by it settles nothing
   fetch?: typeof fetch;
+  port?: string; // the page's own port, which a frame ticket's origin shares (`location.port` where not named)
 }
 
 const REFUSED_CODE = new Set(['expired', 'none']);
