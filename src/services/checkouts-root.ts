@@ -9,6 +9,7 @@ import type { ClientPort } from '@shared/client/port';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { Home } from '@shared/machine/home-folders';
 import type { ServicesBus } from '@shared/spine/bus';
+import type { SessionDigest } from '@shared/ipc/schema';
 import type { SpineView } from '@shared/spine/view';
 import { fileAdmission } from './files/admission';
 import { allowlistOf } from './files/allowlist';
@@ -148,17 +149,25 @@ export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRo
   };
 }
 
-// perf-under-load M19 (Design §7a): a session that ends a turn (its digest's `lastTurnEndedAt` moves) has the held roots
-// of its folders read once (#908's first proposal): its working folder and the agent's folder. A digest first heard
-// (the view's start, a new session) is no turn's end.
-export function followTurnEnds(view: Pick<SpineView, 'on' | 'record'>, git: Pick<GitService, 'turnEnded'>): () => void {
-  const ended = new Map<string, string | null>();
+// perf-under-load M19 (Design §7a): a session that ends a turn has the held roots of its folders read once (#908's first
+// proposal): its working folder and the agent's folder. A session MAWS runs (holder `self`) ends a turn when its digest's
+// `lastTurnEndedAt` moves. One another process runs carries its transcript's last record there, which any record moves
+// (src/services/index/source.ts), so only its phase coming to rest from running is a turn's end (a bridged session's).
+// The digests the view holds when it starts are the baseline, so the first end after a restart is read.
+const RUNNING: ReadonlySet<SessionDigest['phase']> = new Set(['starting', 'working', 'waiting']);
+export function followTurnEnds(view: Pick<SpineView, 'on' | 'record' | 'digests'>, git: Pick<GitService, 'turnEnded'>): () => void {
+  const seen = new Map<string, Pick<SessionDigest, 'phase' | 'lastTurnEndedAt'>>();
+  for (const digest of view.digests()) seen.set(digest.appSessionId, digest);
   return view.on('digest', (digest) => {
-    const before = ended.get(digest.appSessionId);
-    ended.set(digest.appSessionId, digest.lastTurnEndedAt);
-    if (before === undefined || digest.lastTurnEndedAt === null || digest.lastTurnEndedAt === before) return;
+    const before = seen.get(digest.appSessionId);
+    seen.set(digest.appSessionId, digest);
+    if (before === undefined) return;
     const record = view.record(digest.appSessionId);
     if (record === null) return;
+    const ended = record.holder.kind === 'self'
+      ? digest.lastTurnEndedAt !== null && digest.lastTurnEndedAt !== before.lastTurnEndedAt
+      : RUNNING.has(before.phase) && !RUNNING.has(digest.phase);
+    if (!ended) return;
     const folder = workingFolder(record);
     const folders = [...new Set([folder.path, folder.cwd])].filter((path) => path !== '');
     if (folders.length > 0) git.turnEnded(folders);
