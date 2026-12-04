@@ -1,6 +1,6 @@
-// UX wave U3b, landing 2 (acceptance 26): the measured find scenes' split of a window's tasks at the jump (e2e/support/task-split.ts)
+// UX wave U3b, landing 2 (acceptance 26): the measured find scenes' split of a window's tasks at the jump (test/support/task-split.ts)
 import { describe, expect, it } from 'vitest';
-import { splitAtJump } from '../../e2e/support/task-split';
+import { splitAtJump } from './task-split';
 
 describe('a window’s tasks split at find’s jump', () => {
   it('gives the jump a task that starts after its edge: the big turn’s 29.5 ms of Proof 14 run 10', () => {

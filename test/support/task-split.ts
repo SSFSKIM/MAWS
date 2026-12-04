@@ -23,22 +23,23 @@ const rounded = (value: number) => Math.round(value * 10) / 10;
  * - a gap that holds the jump's edge, or starts after it, is the jump's;
  * - a gap that ends before the jump's gap is find's (gaps do not overlap, so it starts before the jump's gap);
  * - the window is `mixed` when one gap holds both the count (`ready`) and the jump, and only then.
+ * A reference (the same jump with find closed) has no count: given only `jump`, its side is read the same way.
  * `gaps` are the window's gaps, `edges` the gaps in which the count and the jump were marked (a gap under a millisecond,
  * which the watch keeps only for an edge, is read here too).
  */
-export function splitAtJump(gaps: readonly Gap[], edges: { ready: Gap; jump: Gap }): JumpSplit {
-  const all = [...new Map([...gaps, edges.ready, edges.jump].map((gap) => [gap.at, gap])).values()].sort((a, b) => a.at - b.at);
+export function splitAtJump(gaps: readonly Gap[], edges: { ready?: Gap; jump: Gap }): JumpSplit {
+  const all = [...new Map([...gaps, ...(edges.ready === undefined ? [] : [edges.ready]), edges.jump].map((gap) => [gap.at, gap])).values()].sort((a, b) => a.at - b.at);
   const sided = all.map((gap) => ({ ...gap, side: (gap.at < edges.jump.at ? 'find' : 'jump') as Side }));
   const longest = (of: readonly Gap[]) => of.reduce<Gap | null>((top, gap) => (top === null || gap.ms > top.ms ? gap : top), null);
   const findTop = longest(sided.filter((gap) => gap.side === 'find'));
   const jumpTop = longest(sided.filter((gap) => gap.side === 'jump'));
-  const countTop = longest(all.filter((gap) => gap.at <= edges.ready.at));
-  const listed = sided.filter((gap) => gap.ms >= LISTED_MS || gap.at === edges.ready.at || gap.at === edges.jump.at || gap === findTop || gap === jumpTop);
+  const countTop = edges.ready === undefined ? null : longest(all.filter((gap) => gap.at <= edges.ready!.at));
+  const listed = sided.filter((gap) => gap.ms >= LISTED_MS || gap.at === edges.ready?.at || gap.at === edges.jump.at || gap === findTop || gap === jumpTop);
   return {
     find: rounded(findTop?.ms ?? 0),
     toCount: rounded(countTop?.ms ?? 0),
     jump: rounded(jumpTop?.ms ?? 0),
-    mixed: edges.ready.at === edges.jump.at,
+    mixed: edges.ready?.at === edges.jump.at,
     gaps: listed.map((gap) => ({ at: rounded(gap.at), ms: rounded(gap.ms), side: gap.side })),
   };
 }
