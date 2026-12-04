@@ -318,6 +318,26 @@ describe('a sheet pair’s rank', () => {
     expect(n).toBe(SHEET_ATTEMPTS);
   });
 
+  // The fourth high review's second finding: an attempt's verdicts carry the epoch they were taken in, to be compared
+  // where they are used
+  it('gives its verdicts with the epoch they were taken in', async () => {
+    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
+    const epoch = new Epoch();
+    epoch.move();
+    const taken = await judgeSheets(rows, member(['B:eng-x'], ['B:eng-x']), s.dispatch, epoch);
+    expect(taken).toMatchObject({ kind: 'verdicts', epoch: 1 });
+    epoch.move();
+    expect(taken).toMatchObject({ epoch: 1 }); // moved since: the reader compares, and has none
+  });
+
+  // The fourth high review's fifth finding: ranks no longer current are no moved epoch, and no attempt with them is retried
+  it('tells ranks no longer current from an epoch moved, trying no more with them', async () => {
+    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
+    const stale = member(['B:eng-x'], ['B:eng-x'], true, () => false);
+    expect(await judgeSheetsWithin(rows, stale, s.dispatch, new Epoch())).toEqual({ kind: 'stale' });
+    expect(s.reads('sheet.session')).toBe(1);
+  });
+
   it('shows nobody a pair whose session is no sheet session’s, asking no binding; nor one no lane applies to; nor by ranks that can’t say where a lane applies', async () => {
     const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
     const odd = [row(1, 'A', 'question', { src: sheetSrc(PROJECT, 'not-a-session', 'q1', 'question'), engineSessionId: 'not-a-session' as never })];

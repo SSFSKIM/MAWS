@@ -12,7 +12,7 @@ import type { Subscription } from '../../src/endpoint/subscriptions';
 
 const PROJECT = 'proj-1';
 const JOURNAL_HOLDS = 2_000; // CHANNEL_BOUNDS.perProject
-type Out = { t: string; seq?: number; body?: unknown; key?: string };
+type Out = { t: string; seq?: number; body?: unknown; key?: string; stands?: () => boolean };
 
 /** A subscription that sends only what the device takes (`take`), as one without credit holds its stream. */
 class Sub {
@@ -40,12 +40,12 @@ class Sub {
   subbed(_mode: string, at: { seq: number }): void {
     this.queue.push({ t: 'subbed', seq: at.seq });
   }
-  snap(at: { seq: number }, body: unknown, key: string): void {
+  snap(at: { seq: number }, body: unknown, key: string, stands?: () => boolean): void {
     this.dropSnapshot(key);
-    this.queue.push({ t: 'snap', seq: at.seq, body, key });
+    this.queue.push({ t: 'snap', seq: at.seq, body, key, ...(stands === undefined ? {} : { stands }) });
   }
-  ev(at: { seq: number }, body: unknown): void {
-    this.queue.push({ t: 'ev', seq: at.seq, body });
+  ev(at: { seq: number }, body: unknown, stands?: () => boolean): void {
+    this.queue.push({ t: 'ev', seq: at.seq, body, ...(stands === undefined ? {} : { stands }) });
   }
   dropSnapshot(key: string): void {
     this.queue = this.queue.filter((out) => out.key !== key);
@@ -57,10 +57,18 @@ class Sub {
     this.endedWith ??= reason;
     this.queue = [];
   }
-  /** The device takes what is queued, unless it is held. */
+  /** The device takes what is queued, unless it is held: each message with a condition only while it holds, as the real one sends. */
   take(): void {
-    if (this.held) return;
-    this.sent.push(...this.queue.splice(0));
+    while (!this.held && this.queue.length > 0) {
+      const head = this.queue[0]!;
+      const stands = head.stands?.();
+      if (this.held) break;
+      if (stands === false) {
+        this.end('behind');
+        break;
+      }
+      this.sent.push(this.queue.shift()!);
+    }
     queueMicrotask(() => this.onRoom?.());
   }
   evs(): Array<{ seq: number; text: string }> {
@@ -145,7 +153,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 function start(m: ReturnType<typeof machine>, who: Pick<ReturnType<typeof member>, 'ranks'>, settleMs?: number) {
   const feeds = new ChannelFeeds({
-    dispatch: m.dispatch,
+    dispatch: (owner, name, input) => m.dispatch(owner, name, input), // as the spine stands when asked (a case may stand another in)
     ranks: async () => who.ranks(),
     cursors: { seal: (entry) => `c${entry.id}` },
     log: () => {},
@@ -639,7 +647,11 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
       holding.clear();
       for (const go of held.splice(0)) go();
     };
-    return { ...m, dispatch, records, bound, asked: (name: string) => asked.filter((n) => n === name).length, hold: (name: string) => void holding.add(name), release };
+    const both = () => {
+      release();
+      m.release();
+    };
+    return { ...m, dispatch, records, bound, asked: (name: string) => asked.filter((n) => n === name).length, hold: (name: string, after?: number) => (name === 'sheet.session' || name === 'session.get' ? void holding.add(name) : m.hold(name, after)), release: both };
   }
   type PairSpine = ReturnType<typeof pairSpine>;
 
@@ -843,6 +855,70 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
       await settle();
     }
     expect(sub.evs().map((out) => out.text)).toEqual(['ahead']);
+  });
+
+  // The fourth high review's first finding: a snapshot's publication judges every sheet row it carries afresh
+  it('publishes a snapshot by a fresh verdict on each sheet row it carries, not one taken as its page was read', async () => {
+    const m = pairSpine();
+    const who = pairMember();
+    m.journal.push(...Array.from({ length: 250 }, (_, i) => laneB('app-2', `other ${i}`)));
+    m.journal.push(row());
+    m.hold('channel.history', 1); // the snapshot's second page waits
+    const { sub } = start(m, who);
+    await settle(); // the first page read, its sheet row judged viewable
+    m.records[X] = 'eng-private'; // no event of its own, while the second page is read
+    m.release();
+    for (let i = 0; i < 4; i++) {
+      await settle();
+      sub.take();
+    }
+    expect(sub.snaps().flatMap((snap) => snap.entries.map((entry) => entry.text))).not.toContain(TEXT);
+  });
+
+  // ... and a sheet row's `ev` held for the device's credit goes by a verdict at its sending
+  it('sends a sheet row held for the device’s credit by a fresh verdict at its sending', async () => {
+    const m = pairSpine();
+    const who = pairMember();
+    const { sub, record } = start(m, who);
+    await settle();
+    sub.take();
+    await settle();
+    record(row());
+    await settle();
+    expect(sub.queue.map((out) => out.t)).toEqual(['ev']); // judged viewable, queued, not taken
+    m.records[X] = 'eng-private'; // no event of its own before the device's credit comes
+    for (let i = 0; i < 4; i++) {
+      sub.take();
+      await settle();
+    }
+    expect(sub.evs().map((out) => out.text)).not.toContain(TEXT);
+  });
+
+  // The fourth high review's fourth finding: past its budget a row is held and judged again after a backoff, which
+  // makes one real attempt
+  it('judges a row again after its backoff once the events that spoiled its attempts stop, and sends it', async () => {
+    const m = pairSpine();
+    const who = pairMember();
+    const { sub, record, event } = start(m, who);
+    await settle();
+    sub.take();
+    await settle();
+    let churning = true;
+    const dispatch = m.dispatch;
+    m.dispatch = async (owner, name, input) => {
+      const answer = dispatch(owner, name, input);
+      if (churning && name === 'sheet.session') event('session.changed', { record: { appId: 'app-1', engineSessionId: 'eng-1' }, revision: 9 }); // under every attempt
+      return answer;
+    };
+    record(row());
+    for (let i = 0; i < 6; i++) await settle();
+    expect(sub.queue.map((out) => out.t)).toEqual([]); // spoiled past its budget: held
+    churning = false;
+    for (let i = 0; i < 8 && !sub.evs().some((out) => out.text === TEXT); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      sub.take();
+    }
+    expect(sub.evs().map((out) => out.text)).toContain(TEXT);
   });
 
   it('goes when nothing moves it, whatever its step', async () => {
