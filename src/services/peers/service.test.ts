@@ -37,7 +37,7 @@ const settle = async () => {
 
 const LOCAL = '6d000000-0000-4000-8000-000000000001';
 const row = (session: string, extra: Record<string, unknown> = {}): RawRow => ({ session, local: true, alias: 'a', machine: 'm', state: 'idle', kind: 'seat', origin: null, ...extra });
-const ok = (rows: RawRow[]): ListingRead => ({ ok: true, readAt: 'now', sminos: '1.81.0', rows });
+const ok = (rows: RawRow[]): ListingRead => ({ ok: true, readAt: 'now', sminos: '1.82.0', rows });
 
 interface Run {
   at: number;

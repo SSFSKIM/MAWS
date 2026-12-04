@@ -1,7 +1,8 @@
 // The sminos Peers reads (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §5, M1's Decisions): the version S1's
 // first pull request releases, below which `sminos list --org` gives a local row's spawner unredacted, so the listing is
-// not read at all. S1's number is settled when it lands; the landing session's rebase of S1 moves this constant with it.
-export const PEERS_SMINOS_FLOOR = '1.81.0';
+// not read at all. 1.81.0 went to another change on sminos's main, so S1 releases 1.82.0. The fixtures beside
+// src/shared/peers/ were recorded from S1's branch while it still called itself 1.81.0; they record what it printed.
+export const PEERS_SMINOS_FLOOR = '1.82.0';
 
 const parts = (version: string): number[] | null => {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(version.trim());

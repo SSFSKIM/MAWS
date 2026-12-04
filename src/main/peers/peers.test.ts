@@ -74,8 +74,8 @@ function scene() {
       calls.push({ name, input });
       if (unreachable) return { ok: false, error: { code: 'unavailable', message: 'mawsd at /Users/someone/.maws/mawsd.sock is gone' } };
       if (name === 'peers.listing' && listingGate !== null) await listingGate;
-      if (name === 'peers.listing') return { ok: true, value: listingAnswer ?? { ok: true, readAt: 'now', sminos: '1.81.0', rows: live } };
-      if (name === 'peers.history') return { ok: true, value: { ok: true, readAt: 'now', sminos: '1.81.0', rows: history } };
+      if (name === 'peers.listing') return { ok: true, value: listingAnswer ?? { ok: true, readAt: 'now', sminos: '1.82.0', rows: live } };
+      if (name === 'peers.history') return { ok: true, value: { ok: true, readAt: 'now', sminos: '1.82.0', rows: history } };
       return { ok: true, value: undefined };
     }) as PeersDeps['invoke'],
     onListingChanged: (l) => (listingListeners.add(l), () => void listingListeners.delete(l)),
@@ -314,9 +314,9 @@ describe('the projection', () => {
 
   it('answers the listing’s failure in its words', async () => {
     const s = scene();
-    s.setListing({ ok: false, why: 'too-old', detail: 'Peers needs sminos 1.81.0 or newer.' });
+    s.setListing({ ok: false, why: 'too-old', detail: 'Peers needs sminos 1.82.0 or newer.' });
     s.addRecord(record('app-lead', LEAD));
-    expect(await s.list(LOCAL, 'app-lead')).toEqual({ ok: false, revision: expect.any(Number), why: 'too-old', detail: 'Peers needs sminos 1.81.0 or newer.' });
+    expect(await s.list(LOCAL, 'app-lead')).toEqual({ ok: false, revision: expect.any(Number), why: 'too-old', detail: 'Peers needs sminos 1.82.0 or newer.' });
   });
 
   it('answers a fixed reason, never the route’s own words, when `mawsd` does not answer', async () => {
