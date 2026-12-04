@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DAY_MS, PURGE_WAIT_MS, SILENCE_MS } from '../src/objects/store-times';
 import { ADMIN, ORG, startLocalHub, type LocalHub } from './support/local';
 import { TestOrg } from './support/rl1';
-import { sha, StoreMachine, wholeRecord } from './support/store-machine';
+import { entryOf, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
 
 const SITES = ['site.test'];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -135,6 +135,22 @@ describe('lapsed with no machine connected', () => {
     expect(await states(m)).toEqual([['t-lapse', 'erased']]);
   });
 
+  it('leaves one record at a stream’s number when a replacement under another id lapses waiting for its file', async () => {
+    const m = await machine();
+    const one = streamRecord('message', 'p-lapse', 'mini/s-6', 1, { text: 'one' });
+    const two = streamRecord('message', 'p-lapse', 'mini/s-6', 2, { text: 'two' });
+    await m.sync('message', [one, two], new Map(), { form: 'streams' });
+    const file = bytesOf(14, 256);
+    const base = streamRecord('message', 'p-lapse', 'mini/s-6', 2, { text: 'two, again' }, { bytes: [fileOf(file)], lapses: await fromNow(m, HOUR_MS) });
+    const replacement = { ...base, envelope: { ...base.envelope, id: 'p-lapse/mini/s-6/2-again' } };
+    const list = m.list('message', [one, replacement], { form: 'streams' });
+    expect((await m.sendList(list)).status).toBe(200);
+    expect((await m.sendRecords(list, [replacement])).body.records).toMatchObject([{ taken: true, lacks: [sha(file)] }]);
+    await hub.storeClock(m.ref, HOUR_MS + 1000);
+    const atTwo = (await hub.storeView(m.ref)).records.filter((r) => r.seq === 2).map((r) => [r.id, r.state, r.digest]);
+    expect(atTwo).toEqual([[replacement.envelope.id, 'erased', entryOf(replacement).digest]]);
+  });
+
   it('takes a record that arrives already lapsed as erased', async () => {
     const m = await machine();
     const r = wholeRecord('task', 't-late', { title: 'late' }, { lapses: await fromNow(m, -1000) });
@@ -158,6 +174,14 @@ describe('a machine that goes', () => {
     await hub.storeAlarm(m.ref);
     expect(await hub.bucketKeys(prefix(m))).toEqual([]);
     expect(await m.ready()).toMatchObject({ lists: true });
+  });
+
+  it('is answered as for a moment, and served nothing, while whether it left cannot be settled', async () => {
+    const m = await machine();
+    await hub.storeUnsettled();
+    expect(await m.sendList(m.list('task', [wholeRecord('task', 't-unsettled', { n: 1 })]))).toMatchObject({ status: 503, body: { error: 'hub-unavailable' } });
+    expect((await hub.storeView(m.ref)).lists).toEqual([]);
+    expect((await m.sendList(m.list('task', []))).status).toBe(200);
   });
 
   it('is refused its store calls from the state that drops it, and purged a day later', async () => {
@@ -332,6 +356,28 @@ describe('the bucket’s three orders', () => {
     expect(await refused).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
     expect(await states(m)).toEqual([['t-again', 'shown']]);
     expect(await hub.bucketBytes(`${prefix(m)}${sha(file)}`)).toEqual(file);
+  });
+
+  it('deletes a refused upload’s bytes at the next alarm when its first deletion failed', async () => {
+    const m = await machine();
+    const file = bytesOf(15, 1024);
+    await m.sync('task', [wholeRecord('task', 't-stray', { title: 'stray' }, { bytes: [fileOf(file)] })]);
+    // An upload is admitted, and its row is collected before it writes; the deletion of what it then writes fails once.
+    await hub.storeHold(m.ref, 'admit');
+    const late = m.put(file);
+    await hub.storeHeld(m.ref, 'admit');
+    await m.sync('task', []);
+    await hub.storeClock(m.ref, DAY_MS + 1000);
+    await hub.storeAlarm(m.ref);
+    expect((await hub.storeView(m.ref)).files).toEqual([]);
+    await hub.storeFault(m.ref, 'bucket');
+    await hub.storeRelease(m.ref, 'admit');
+    expect(await late).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
+    expect(await hub.bucketKeys(prefix(m))).toEqual([`${prefix(m)}${sha(file)}`]);
+    expect((await hub.storeView(m.ref)).files).toEqual([expect.objectContaining({ sha256: sha(file), state: 'leaving' })]);
+    await hub.storeAlarm(m.ref);
+    expect(await hub.bucketKeys(prefix(m))).toEqual([]);
+    expect((await hub.storeView(m.ref)).files).toEqual([]);
   });
 
   it('shows no record without its file when a records call meets a file being deleted', async () => {

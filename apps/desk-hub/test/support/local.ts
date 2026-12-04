@@ -693,6 +693,11 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     async storePurge(ref: string): Promise<StoreView> {
       return JSON.parse(await seam('STORE', ref, STORE_PURGE_PATH, {})) as StoreView;
     },
+    /** Makes the Registry's next judgement of whether a machine left the org come out unsettled (the state moving under
+     * every attempt). */
+    async storeUnsettled() {
+      await seam('REGISTRY', ORG, STORE_OWED_PATH, { unsettled: true });
+    },
     /** The machines the store served, and the purges the Registry owes; with `backdate`, each owed purge's times moved
      * that many ms back first. */
     async storeOwed(backdate?: number): Promise<{ machines: string[]; owed: Array<{ ref: string; since: number; due: number }> }> {

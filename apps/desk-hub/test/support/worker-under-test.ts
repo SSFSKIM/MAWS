@@ -150,6 +150,14 @@ export class Registry extends DeployedRegistry {
   /** Set once an armed reset of the projects pushes began (`pushProjects`). */
   private resetting = false;
 
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Armed (STORE_OWED_PATH, `unsettled`), the store's next judgement of a machine finds the org state moving under
+    // every attempt, as a state accepted during each would.
+    const gone = this.storeGate.gone.bind(this.storeGate);
+    this.storeGate.gone = async (ref) => (this.ctx.storage.kv.delete('store-unsettled') ? null : gone(ref));
+  }
+
   /** Armed, the org-state head a `Project` reads to check a v2 event fails, as an unreachable Registry's would. */
   head(): ReturnType<DeployedRegistry['head']> {
     if (this.ctx.storage.kv.get<boolean>('head-fault')) throw new Error('a failure the suite injected into head');
@@ -473,7 +481,11 @@ export class Registry extends DeployedRegistry {
       return Response.json({ id });
     }
     if (url.pathname === STORE_OWED_PATH) {
-      const { backdate } = request.method === 'POST' ? ((await request.json()) as { backdate?: number }) : {};
+      const { backdate, unsettled } = request.method === 'POST' ? ((await request.json()) as { backdate?: number; unsettled?: boolean }) : {};
+      if (unsettled) {
+        this.ctx.storage.kv.put('store-unsettled', true);
+        return new Response('armed');
+      }
       const sql = this.ctx.storage.sql;
       if (backdate !== undefined) sql.exec('UPDATE store_owed SET since = since - ?, due = due - ?', backdate, backdate);
       return Response.json({

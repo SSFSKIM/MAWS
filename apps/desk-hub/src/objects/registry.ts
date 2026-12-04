@@ -230,7 +230,7 @@ export class Registry extends DurableObject<Env> {
   /** The session policy registry (P5 O18 D5, policies.ts). */
   private readonly sessionPolicies: Policies;
   /** The hosted store's part (store-gate.ts): which machine a store call is, and the purge of a machine that left. */
-  private readonly storeGate: StoreGate;
+  protected readonly storeGate: StoreGate;
   /** The fill of `sessionPolicies` in flight in this object's life (an object restart starts it again). */
   private filling: Promise<void> | undefined;
   /** Per enrollment, an offline revocation the sweep began and has not seen complete, and when it last began: its fence

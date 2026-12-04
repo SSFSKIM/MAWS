@@ -275,11 +275,36 @@ describe('what a list does', () => {
       [2, 'shown', entryOf(two).digest],
       [2, 'arriving', entryOf(changed).digest],
     ]);
+    // The upload is lost, and the next list drops the arriving copy: the number is asked for again, not taken as held.
+    const again = m.list('message', [one, changed], { form: 'streams' });
+    expect((await m.sendList(again)).body.want).toEqual([{ project, writer, after: 1, held: 1 }]);
+    expect(await digests()).toEqual([
+      [1, 'shown', entryOf(one).digest],
+      [2, 'shown', entryOf(two).digest],
+    ]);
+    expect((await m.sendRecords(again, [changed])).body.records).toEqual([{ id: changed.envelope.id, taken: true, digest: entryOf(changed).digest, lacks: [sha(file)] }]);
     expect((await m.put(file)).status).toBe(200);
     expect(await digests()).toEqual([
       [1, 'shown', entryOf(one).digest],
       [2, 'shown', entryOf(changed).digest],
     ]);
+  });
+
+  it('drops a replaced number that the next sparse list no longer names, and shows nothing for it', async () => {
+    const m = await machine();
+    const project = 'p-sparse-again';
+    const writer = 'mini/s-5';
+    const at = (seq: number, body: Record<string, unknown>, more = {}) => streamRecord('message', project, writer, seq, body, more);
+    await m.sync('message', [at(1, { n: 1 }), at(2, { n: 2 }), at(3, { n: 3 })], new Map(), { form: 'streams' });
+    const file = bytesOf(14, 128);
+    const changed = at(2, { n: 2, again: true }, { bytes: [fileOf(file)] });
+    const list = m.list('message', [at(1, { n: 1 }), changed, at(3, { n: 3 })], { form: 'streams' });
+    expect((await m.sendList(list)).status).toBe(200);
+    expect((await m.sendRecords(list, [changed])).body.records).toMatchObject([{ taken: true, lacks: [sha(file)] }]);
+    // The machine drops number 2 before the file is sent: the stream is 1 and 3 now, which the hub holds.
+    expect((await m.sendList(m.list('message', [at(1, { n: 1 }), at(3, { n: 3 })], { form: 'streams' }))).body.want).toEqual([]);
+    expect((await recordsOf(m)).map((r) => [r.seq, r.state])).toEqual([[1, 'shown'], [3, 'shown']]);
+    expect(await m.put(file)).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
   });
 
   it('changes nothing for a stream’s record sent again as it was', async () => {
