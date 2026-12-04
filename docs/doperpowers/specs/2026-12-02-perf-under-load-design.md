@@ -99,10 +99,15 @@ Landing 2: the instrument's scene and the renderer.
 
 Landing 3: the services and the daemons.
 - [ ] M9: git, files and the usage reader follow signals.
+  - [x] (2026-12-03) Entry readings at `8a2b626b1` (#940 in), each under Design §2's floor of 0.6 CPU s/min in one process. Git: `e2e:load-counts` spawns times `e2e:load-diag`'s prices. In `idle`, 4.1 status a minute at 181.5 ms CPU each (0.74 s/min) and 12.2 of the other three commands at about 4 ms each (0.05 s/min). In `stream`, 7.1 status (1.29 s/min) and 21.3 others (0.09 s/min). M9 keeps every status (#908's bound) and removes only the others: at most 0.09 s/min. Files: `ls-files` and `check-ignore` 0 in `idle` and `idle.panel-hidden`; `git.diff` 0. Usage reader: the *usage* contrast in main, −0.045 s/min (spread 0.224). Verdict pending the spec author (Acceptance 5's git count rests on M9).
 - [ ] M11: stream cadence follows what is shown.
+  - [x] (2026-12-03) Entry reading at `8a2b626b1`: the *cadence* contrast, what two unshown streams cost, in CPU s/min per process (spread in brackets): engine host 0.321 (0.069), renderer 0.267 (0.456), gpu 0.265 (0.176), mawsd 0.105 (0.195), main −0.011 (0.286). None reaches 0.6. Verdict pending the spec author (Acceptance 4's H1 to H3 rest on M11).
 - [ ] M13: the daemons' memory.
+  - [x] (2026-12-03) Entry reading on the seeded profile, the *owners* diagnostic at `037356305`, `05e6c0d68` and `8a2b626b1` (the same to 0.3 MiB each time). M13's suspects: the event rings (`SessionStream`) 2.2 MiB, mawsd's read model 5.8 MiB with its `Set`s 2.4 MiB; exited rows and the `git.lsFiles` cache do not appear among the owners. All under 30 MiB. The real-profile half waits for M17's first take.
 - [ ] #940 (`ux-wave/continued-session`) on master, and master merged into this branch. Only M12 waits for this line.
 - [ ] M12: the engine host's per-frame work, the append chain and the follow.
+  - [x] (2026-12-03) #940 checked: its merge `0ce3bfb2d` is on master and in this branch.
+  - [x] (2026-12-03) Entry readings at `8a2b626b1`, after #940. Under the floor: `time.status.sign` 0.61 to 0.66 ms/s, `time.journal.write` 0.54 to 0.62, `time.catalogue.clone` 0.07 to 0.11 (replays of `stream`); the *appends* contrast at most 0.087 s/min outside the renderer (renderer 0.401, spread 0.705); the daemons' loop delay p99 13 to 18 ms while the scene runs (the last `e2e:load`, `5d187f46f`). Over it: the follows, 380.2 MiB of the engine host's 433.4 MiB heap (`Follow`, 5 objects), the same in all three *owners* runs. So the follow item is taken; it consumes `host.interest`'s `shown`, which M14 adds and M14 is held (DL-43). Pending the spec author.
 - [ ] M15: acceptance, with the real-day reading's second take.
 - [ ] Landing 3: its visible changes shown to the owner, the sampled comparison, the xhigh review panel, the whole Mac set, merge.
 
