@@ -39,6 +39,7 @@ let locating: Promise<void>; // the service finding the command, before its door
 let held: Map<string, { kind: AttachedKind; bytes: Buffer }>; // B7: the files the service holds, by id
 let filePages: { id: string; offset: number; length: number }[]; // B7: each page of a file the service was asked for
 let changeAt: number | null; // B7: the offset from which the held copy reads as another kind
+let throwAt: { offset: number; error: Error } | null; // B7: the offset from which the service's read throws
 let staged: Buffer[]; // B7: each body handed to stageBytes
 let stagingGate: Promise<void>; // B7: a staging waits on it before it answers, which a test may hold
 
@@ -65,6 +66,7 @@ const service: TaskBoardService & TaskBoardFiles = {
   file: async (id, offset, length): Promise<BoardFileRead> => {
     calls.push(`file ${id.slice(0, 4)}`);
     filePages.push({ id, offset, length });
+    if (throwAt !== null && offset >= throwAt.offset) throw throwAt.error;
     const file = held.get(id);
     if (file === undefined) return { ok: false, why: id === 'f'.repeat(64) ? 'failed' : 'gone' };
     const kind = changeAt !== null && offset >= changeAt ? 'image/gif' : file.kind;
@@ -107,6 +109,7 @@ beforeEach(() => {
   held = new Map();
   filePages = [];
   changeAt = null;
+  throwAt = null;
   staged = [];
   stagingGate = Promise.resolve();
 });
@@ -686,6 +689,27 @@ describe('a file’s read (J1 a)', () => {
     expect(filePages.map(({ offset }) => offset)).toEqual([0, ATTACHED_PAGE_BYTES]);
     expect(unreleased()).toBe(0);
   });
+
+  // The sheet holder's finding: a later page's read that throws once the 200 and its length went out ends the connection
+  // at once, whether the spine went (SheetsUnavailable) or the read failed otherwise (the handler's 500 path); an answer
+  // left open would hang until the connection's own deadline.
+  for (const [name, error] of [['the spine went', new SheetsUnavailable('refused')], ['the read failed otherwise', new Error('a read that failed')]] as const) {
+    it(`ends its answer with its connection when a later page's read throws after the headers went out: ${name}`, async () => {
+      const big = Buffer.alloc(ATTACHED_PAGE_BYTES + 10, 1);
+      held.set(ID, { kind: 'video/mp4', bytes: big });
+      throwAt = { offset: ATTACHED_PAGE_BYTES, error };
+      const made = page();
+      const port = await listening(made);
+      const browser = await paired(made, port);
+      const answer = await Promise.race([fileRead(port, ID, [bearer(browser.credential)]), pause(2_000).then(() => null)]);
+      expect(answer, 'the answer ended with its connection, not left open').not.toBeNull();
+      expect(answer!.status).toBe(200);
+      expect(answer!.headers['content-length']).toEqual([String(big.length)]);
+      expect(answer!.body.length).toBeLessThan(big.length);
+      expect(filePages.map(({ offset }) => offset)).toEqual([0, ATTACHED_PAGE_BYTES]);
+      expect(unreleased()).toBe(0);
+    });
+  }
 
   it('holds to the checks: no credential 401, another’s Origin 403, another method 405, the board off 404, asking nothing', async () => {
     held.set(ID, { kind: 'image/png', bytes: PNG });
