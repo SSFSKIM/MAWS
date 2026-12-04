@@ -207,6 +207,8 @@ describe('lane A’s host messages, handed to the journal', () => {
       ['question', 'la-1', `${PROJECT}/mini%2Fla-1/6`],
     ]);
     expect(sheetSrc(PROJECT, engine, 'q2/x', 'answered')).toBe(`${PROJECT}/sheet/${engine}/q2%2Fx/answered`);
+    // the question sheet's C7: a closing's kind, as sminos names it, is handed as the outcome's structure; an answer's is not
+    expect(f.services.recorded.map((entry) => entry.outcome)).toEqual([undefined, undefined, { how: 'dismissed' }, undefined, undefined, undefined]);
   });
 
   it('journals a message the durable host mark already holds, and the journal keeps a resend once', async () => {
@@ -340,6 +342,84 @@ describe('a sheet question and its outcome, told by both lanes', () => {
       expect(lanes.lines).toEqual([]);
     });
   }
+
+  // The question sheet's C7 (one wording): an outcome reads the same whichever lane tells it first, in MAWS's words, made at
+  // the journal's boundary from its structure: lane B's from the record it reads; lane A's from the closing sminos's event
+  // names, or, for an answer, from the record sminos projected it from (here as the person left it, sminos's line beside).
+  describe('one wording', () => {
+    const OPTIONS = ['Postgres', 'SQLite'];
+    const asked = { multiSelect: false, askedAt: at(1), asker: 'main', question: QUESTION, options: OPTIONS };
+    const base = { key: 'k1', id: 'q1', revision: 1, by: 'maws', at: at(3), acceptedAt: at(3), recipient: 'main', taken: false, acrossStop: false, question: asked };
+    const answer = (picks: string[], text: string) => ({ ...base, kind: 'answer', images: [], picks, text, places: picks.map((pick) => OPTIONS.indexOf(pick) + 1) });
+    const closedAs = (how: string, more: Record<string, unknown> = {}) => ({ at: at(3), revision: 1, asker: 'main', how, ...more });
+    const recordOf = (pending: unknown[], closed: unknown) => ({ v: 1, session: ENGINE, seq: 4, open: [], hidden: [], sent: [], pending, closed: { q1: closed } }) as unknown as SheetModel;
+    const said = (body: string) => `"${QUESTION}" → ${body}`; // sminos's line for an answer (sminos_sheet_step.py, `said`)
+    const outcomes: { name: string; record: SheetModel; laneA: Record<string, unknown>; words: string }[] = [
+      { name: 'answered by its labels', record: recordOf([answer(['SQLite'], '')], closedAs('answered', { receipt: 'SQLite', places: [2] })), laneA: { text: said('SQLite.') }, words: 'SQLite' },
+      { name: 'answered by the person’s text', record: recordOf([answer([], 'A flat file, for now.')], closedAs('answered', { receipt: 'A flat file, for now.', places: [] })), laneA: { text: said('their text: "A flat file, for now."') }, words: 'A flat file, for now.' },
+      { name: 'answered by both', record: recordOf([answer(['SQLite'], 'until the board outgrows it')], closedAs('answered', { receipt: 'SQLite', places: [2] })), laneA: { text: said('SQLite. Their text: "until the board outgrows it"') }, words: 'SQLite; until the board outgrows it' },
+      // delivered since: the record keeps the closed question's receipt alone, which either lane then reads
+      { name: 'answered by both and delivered', record: recordOf([], closedAs('answered', { receipt: 'SQLite', places: [2], deliveredAt: at(4) })), laneA: { text: said('SQLite. Their text: "until the board outgrows it"') }, words: 'SQLite' },
+      { name: 'dismissed', record: recordOf([{ ...base, kind: 'dismiss' }], closedAs('dismissed')), laneA: { text: 'dismissed', closed: 'dismissed' }, words: 'Dismissed' },
+      { name: 'withdrawn', record: recordOf([], closedAs('withdrawn')), laneA: { text: 'withdrawn', closed: 'withdrawn' }, words: 'Withdrawn' },
+      { name: 'withdrawn, the conversation moved', record: recordOf([], closedAs('withdrawn', { reason: 'moved' })), laneA: { text: 'withdrawn', closed: 'withdrawn' }, words: 'Withdrawn' },
+    ];
+    const told = (outcome: (typeof outcomes)[number]): Record<string, Step> => ({
+      ...steps,
+      'B outcome': async (lanes) => {
+        lanes.sheetChanged(outcome.record);
+        await settled();
+      },
+      // sminos projects an outcome once its record holds it: the record as the person left it, no change announced
+      'the person answers': (lanes) => lanes.keep(outcome.record),
+      'A outcome': (lanes, s) => fromSminos(lanes, s, { kind: 'answered', ...outcome.laneA, src: `sheet:${ENGINE}:q1`, ts: at(3) }),
+    });
+    const wordings: { name: string; steps: string[]; kept: 'A' | 'B' }[] = [
+      { name: 'lane B first', steps: ['B question', 'B outcome', 'A question', 'A outcome'], kept: 'B' },
+      { name: 'lane A first', steps: ['A question', 'the person answers', 'A outcome', 'B question', 'B outcome'], kept: 'A' },
+    ];
+    for (const outcome of outcomes) {
+      for (const order of wordings) {
+        it(`reads "${outcome.words}", ${outcome.name}, ${order.name}`, async () => {
+          const f = await startEndpoint(org, started);
+          const lanes = bothLanes(f, ENGINE);
+          const s = await sminos(f);
+          const of = told(outcome);
+          for (const step of order.steps) await of[step]!(lanes, s);
+          await settled();
+          expect(lanes.entries().map(({ kind, lane, text, src }) => [kind, lane, text, src])).toEqual([
+            ['answered', order.kept, outcome.words, sheetSrc(PROJECT, ENGINE, 'q1', 'answered')],
+            ['question', order.kept, QUESTION, sheetSrc(PROJECT, ENGINE, 'q1', 'question')],
+          ]);
+          expect(lanes.lines).toEqual([]);
+        });
+      }
+    }
+
+    // sminos's removal closes a question still open once its record is gone: lane A alone tells it
+    it('reads "Removed with its sheet" for a question removed with its sheet, which lane A alone tells', async () => {
+      const f = await startEndpoint(org, started);
+      const lanes = bothLanes(f, ENGINE);
+      const s = await sminos(f);
+      await steps['A question']!(lanes, s);
+      await fromSminos(lanes, s, { kind: 'answered', text: 'removed with its sheet', closed: 'removed', src: `sheet:${ENGINE}:q1`, ts: at(3) });
+      await settled();
+      expect(lanes.entries().map(({ kind, lane, text }) => [kind, lane, text])).toEqual([['answered', 'A', 'Removed with its sheet'], ['question', 'A', QUESTION]]);
+    });
+
+    // The residue: an answer no read here can find in its record (removed before it was read) has no structure in MAWS,
+    // and lane B, which reads the same record, cannot tell it either
+    it('keeps sminos’s line for an answer whose record shows it to no read', async () => {
+      const f = await startEndpoint(org, started);
+      const lanes = bothLanes(f, ENGINE);
+      const s = await sminos(f);
+      await steps['A question']!(lanes, s);
+      await fromSminos(lanes, s, { kind: 'answered', text: said('SQLite.'), src: `sheet:${ENGINE}:q1`, ts: at(3) });
+      await settled();
+      expect(lanes.entries().map(({ kind, lane, text }) => [kind, lane, text])).toEqual([['answered', 'A', said('SQLite.')], ['question', 'A', QUESTION]]);
+      expect(lanes.lines).toEqual([]);
+    });
+  });
 
   // The control: a MAWS ask of one question, which lane B keys by the ask (`…/lane-b/<app>/ask/<askId>/<question>`) and
   // sminos by its own src (the ask's id), recorded by the endpoint under its host event's `<project>/<writer>/<seq>`.

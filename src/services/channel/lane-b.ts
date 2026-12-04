@@ -25,9 +25,10 @@
 //   live call of the sheet's form added (`isSheetCall`, `callEntries`: the result's first line, the grammar's sentences),
 //   a subagent's too, is a `question` with its options' labels; a revise, a refused entry and a call whose first line is
 //   not the sentences are none. Its outcome is the record's (`SheetService`): an `answered`, the answer pending (its picks
-//   and its text), else the closed question's receipt, "Dismissed" or "Withdrawn", once the question's entry is recorded,
-//   by either lane, looked for at each change of the record and by one read right after a question's entry is recorded
-//   (`questionRecorded`, which the journal's boundary calls for either lane's). Both are keyed by the sheet's own identity
+//   and its text), else the closed question's receipt, a dismissal or a withdrawal, handed as structure (`outcome`) for the
+//   journal's boundary to word as it words lane A's (the question sheet's C7, ./register.ts), once the question's entry is
+//   recorded, by either lane, looked for at each change of the record and by one read right after a question's entry is
+//   recorded (`questionRecorded`, which the journal's boundary calls for either lane's). Both are keyed by the sheet's own identity
 //   (`sheetSrc`), the one lane A's entry of the same question or outcome takes from sminos's `sheet:<session>:<id>`
 //   (src/endpoint/rl10/link.ts), on the project the question was first recorded under (`sheetPlace`; the journal's
 //   boundary moves either lane's entry there, ./register.ts), so the first arrival of each is the one kept.
@@ -43,7 +44,7 @@
 import { createHash } from 'node:crypto';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
-import { sheetSrc, type NewHostEntry } from '@shared/ipc/schema/channel';
+import { sheetSrc, type NewHostEntry, type SheetOutcomeFacts } from '@shared/ipc/schema/channel';
 import { askQuestionId, type AskAnswer } from '@shared/maws/tools';
 import { answersOf } from '@shared/owner/answer';
 import type { OwnerChannelState } from '@shared/owner/state';
@@ -302,9 +303,10 @@ export class LaneBSource {
     for (const id of ids) {
       const place = this.deps.sheetPlace(session, id);
       if (place === null || place.answered) continue; // no lane recorded its question, or its outcome is recorded
-      const said = sheetOutcomeOf(model, id);
-      if (said === null) continue;
-      this.deps.record({ project: place.project, appSessionId, engineSessionId: session as SessionId, lane: 'B', kind: 'answered', ...said, src: sheetSrc(place.project, session, id, 'answered') });
+      const found = sheetOutcomeOf(model, id);
+      if (found === null) continue;
+      // its words are the journal's boundary's, from `outcome`
+      this.deps.record({ project: place.project, appSessionId, engineSessionId: session as SessionId, lane: 'B', kind: 'answered', text: '', outcome: found.outcome, at: found.at, src: sheetSrc(place.project, session, id, 'answered') });
     }
   }
 
@@ -377,18 +379,18 @@ function resultTextOf(content: ToolResult['content']): string {
   return content.flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])).join('\n');
 }
 
-// What became of a sheet question, as the record shows it: the outcome pending (an answer as an ask's reads, its picked
-// labels and then its text; a dismissal), at the time it was accepted; else how it closed, at that time (an answer's
-// receipt, the record's own cut). Null while it is open.
-function sheetOutcomeOf(model: SheetModel, id: string): Pick<Said, 'text' | 'at'> | null {
+/**
+ * What became of a sheet question, as the record shows it: the outcome pending (an answer whole, its picked labels and its
+ * text; a dismissal), at the time it was accepted; else how it closed, at that time (an answer by its receipt, the
+ * record's own cut). Null while it is open, or where the record holds no question of that id. Lane B's outcomes, and the
+ * journal's boundary for an answer lane A tells (./register.ts), read it.
+ */
+export function sheetOutcomeOf(model: SheetModel, id: string): { outcome: SheetOutcomeFacts; at: string } | null {
   const pending = model.pending.find((outcome) => outcome.id === id);
-  if (pending !== undefined) {
-    const text = pending.kind === 'dismiss' ? 'Dismissed' : [pending.picks.join(', '), pending.text].filter((part) => part !== '').join('; ');
-    return { text, at: pending.acceptedAt };
-  }
+  if (pending !== undefined) return { outcome: pending.kind === 'dismiss' ? { how: 'dismissed' } : { how: 'answered', picks: pending.picks, text: pending.text }, at: pending.acceptedAt };
   const closed = model.closed[id];
   if (closed === undefined) return null;
-  return { text: closed.how === 'answered' ? closed.receipt : closed.how === 'dismissed' ? 'Dismissed' : 'Withdrawn', at: closed.at };
+  return { outcome: closed.how === 'answered' ? { how: 'answered', receipt: closed.receipt } : { how: closed.how }, at: closed.at };
 }
 
 // What a MAWS ask's answer says, read by the person rather than the model: the two non-answers as the steer names them
