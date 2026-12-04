@@ -7,10 +7,13 @@
 // - Asking. A key is asked for when a tool starts to show it, and again at each raise while one does. One ask of a key
 //   is in flight at a time; a raise heard meanwhile asks once more when it answers.
 // - The revision. The store holds the highest revision it has heard, from `peers.changed` and from answers. An answer
-//   stamped lower is never drawn: it is dropped and, while the key is shown, asked again. A raise already heard is not
-//   acted on (an answer stamped with it was worked out after it). A raise with `reader` set (what the reader may see
-//   could have shrunk) empties every answer at once, shown or not, before the new answers arrive; any other leaves them
-//   drawn until they are replaced, so the list does not blink at each read.
+//   stamped lower is never drawn: it is dropped and, while the key is shown, asked again. Every answer keeps its stamp,
+//   and a raise is judged against each answer's own stamp, never against the highest heard: an event and a command's
+//   answer travel apart, so one key's answer stamped with a raise can arrive before the event that says it, while
+//   another key's answer is still older. A raise with `reader` set (what the reader may see could have shrunk) drops
+//   at once every answer stamped below it, shown or not, before the new answers arrive; any other leaves them drawn
+//   until they are replaced, so the list does not blink at each read. Either asks again each shown key whose answer is
+//   older than it, or that has none.
 // - Keeping. A shown session's answer is kept while no tool shows it, drawn when one shows it again until the next
 //   answer; a level's answer is kept while its disclosure is open (`keepLevel`) and forgotten when it closes.
 // - An answer that says no watch is held (main lost it) watches again and asks once more; a second one is drawn as the
@@ -35,6 +38,7 @@ export const usePeers = create<PeersAnswers>()(() => ({ answers: new Map() }));
 let client: MawsBridge | null = null;
 let offChanged: (() => void) | null = null;
 let heard = 0;
+let purged = 0; // the highest `reader` raise whose older answers were dropped
 const shown = new Map<AppSessionId, number>(); // the keys a tool shows now, by how many
 const watched = new Map<AppSessionId, number>(); // the shown sessions, by how many tools hold their watch
 const watching = new Map<AppSessionId, Promise<unknown>>(); // a watch on its way, which the first ask waits for
@@ -75,16 +79,22 @@ function reset(): void {
   offChanged = null;
   client = null;
   heard = 0;
+  purged = 0;
   for (const set of [shown, watched, watching, kept]) set.clear();
   for (const set of [sessions, asking, again, rewatched]) set.clear();
   usePeers.setState({ answers: new Map() });
 }
 
 function raised(revision: number, reader: boolean): void {
-  if (revision <= heard) return;
-  heard = revision;
-  if (reader) usePeers.setState({ answers: new Map() });
-  for (const key of shown.keys()) void ask(key);
+  if (reader && revision > purged) {
+    purged = revision;
+    const held = usePeers.getState().answers;
+    const kept = new Map([...held].filter(([, read]) => read.revision >= revision));
+    if (kept.size !== held.size) usePeers.setState({ answers: kept });
+  }
+  heard = Math.max(heard, revision);
+  const answers = usePeers.getState().answers;
+  for (const key of shown.keys()) if ((answers.get(key)?.revision ?? -1) < revision) void ask(key);
 }
 
 const watch = (key: AppSessionId, on: boolean) => {

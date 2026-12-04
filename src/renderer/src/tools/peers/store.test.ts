@@ -111,6 +111,41 @@ describe('the revision', () => {
   });
 });
 
+describe('a raise that says the view could have shrunk', () => {
+  it('purges every answer older than it, though an answer of another key stamped with it came first, and asks them again', async () => {
+    await shown();
+    await fake.reply('peers.list', read(3, [peer(P, { spawned: 1 })]));
+    const keep = keepLevel(P);
+    showLevel(P);
+    await fake.reply('peers.list', read(3, [peer(R)]));
+    retryPeers(S, S);
+    await settle();
+    await fake.reply('peers.list', read(4, [])); // worked out after the withdrawal, and here before the event that says it
+    fake.event('peers.changed', { revision: 4, reader: true });
+    expect(answer(P)).toBeUndefined(); // R, withdrawn, is drawn no more
+    expect(answer(S)).toEqual(read(4, []));
+    expect(fake.invoked('peers.list').slice(-1)).toEqual([{ appSessionId: P }]);
+    await fake.reply('peers.list', read(4, []));
+    expect(answer(P)).toEqual(read(4, []));
+    keep();
+  });
+
+  it('a raise that does not shrink asks again a key whose answer is older than it, though a newer answer of another key came first', async () => {
+    await shown();
+    await fake.reply('peers.list', read(3, []));
+    showLevel(P);
+    const keep = keepLevel(P);
+    await fake.reply('peers.list', read(3, []));
+    retryPeers(S, S);
+    await settle();
+    await fake.reply('peers.list', read(4, []));
+    fake.event('peers.changed', { revision: 4, reader: false });
+    expect(answer(P)).toEqual(read(3, [])); // drawn until it is replaced
+    expect(fake.invoked('peers.list').slice(-1)).toEqual([{ appSessionId: P }]);
+    keep();
+  });
+});
+
 describe('a level', () => {
   it('is asked for by the peer’s own target while shown, and forgotten when its disclosure closes', async () => {
     await shown();
