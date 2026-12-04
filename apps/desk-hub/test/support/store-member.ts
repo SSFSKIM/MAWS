@@ -211,10 +211,20 @@ export class StoreMember {
     return { ...signed, cookie };
   }
 
-  /** The feed by either way in: the browser's upgrade carries the site's `Origin` and no Fetch Metadata. Answers the
-   * feed, or the refusal's status. */
-  async feed(way: Way, options: { origin?: string } = {}): Promise<Feed | number> {
-    if (way === 'browser') {
+  /**
+   * The feed by either way in; answers the feed, or the refusal's status.
+   *   - The browser's, on the site's road (`road: 'site'`): dispatched in Miniflare under the site's URL with the site's
+   *     `Origin` and no Fetch Metadata, Chromium's handshake, which the store's Origin rule is for. A server's close of a
+   *     socket on that road is not seen by its client within a test's time (Miniflare's client waits for the TCP end),
+   *     so a suite that watches a feed close takes the next road.
+   *   - The browser's, through the stand-in's proxy (the default): the same `Origin` and cookie, with
+   *     `Sec-Fetch-Site: same-origin`, which the Worker's own guard reads before the store's rule (the proxy readdresses
+   *     the request, so without it the guard would compare the site's origin with a loopback one); the store admits an
+   *     upgrade by its `Origin` alone either way.
+   *   - The app's, through the proxy with its proof.
+   */
+  async feed(way: Way, options: { origin?: string; road?: 'site' | 'proxy' } = {}): Promise<Feed | number> {
+    if (way === 'browser' && options.road === 'site') {
       const response = (await this.hub.mf().dispatchFetch(`${SITE_ORIGIN}/api/store/socket`, {
         headers: {
           Upgrade: 'websocket',
@@ -231,10 +241,16 @@ export class StoreMember {
       response.webSocket.accept();
       return feed;
     }
-    const proof = await this.proof({ path: '/api/store/socket' });
-    const socket = new WebSocket(`${this.hub.url.replace('http', 'ws')}/api/store/socket`, {
-      headers: { 'x-desk-standin-user': this.email, 'X-Store-Request': encodeStoreRequest(proof) },
-    } as unknown as string[]);
+    const headers: Record<string, string> =
+      way === 'app'
+        ? { 'x-desk-standin-user': this.email, 'X-Store-Request': encodeStoreRequest(await this.proof({ path: '/api/store/socket' })) }
+        : {
+            'x-desk-standin-user': this.email,
+            Origin: options.origin ?? SITE_ORIGIN,
+            'Sec-Fetch-Site': 'same-origin',
+            ...(this.token ? { Cookie: `__Host-store-session=${this.token}` } : {}),
+          };
+    const socket = new WebSocket(`${this.hub.url.replace('http', 'ws')}/api/store/socket`, { headers } as unknown as string[]);
     const feed = new Feed(socket as unknown as SocketLike);
     const opened = await new Promise<boolean>((resolve) => {
       socket.addEventListener('open', () => resolve(true));

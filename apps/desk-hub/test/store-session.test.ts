@@ -143,7 +143,7 @@ describe('the app’s proof', () => {
 describe('the feed', () => {
   it('refuses an upgrade without the site’s Origin, by either way of guarding it', async () => {
     await owner.signIn();
-    expect(await owner.feed('browser', { origin: 'https://elsewhere.test' })).toBe(403);
+    expect(await owner.feed('browser', { origin: 'https://elsewhere.test', road: 'site' })).toBe(403);
     const hubOrigin = await hub.mf().dispatchFetch('https://hub.test/api/store/socket', {
       headers: { Upgrade: 'websocket', Origin: 'https://hub.test', 'Cf-Access-Jwt-Assertion': await hub.standin.person(owner.email), Cookie: `__Host-store-session=${owner.token}` },
     });
@@ -153,7 +153,7 @@ describe('the feed', () => {
 
   it('answers ping with pong, and is sent nothing of the grid’s or the app’s', async () => {
     await owner.signIn();
-    const browser = kept(await owner.feed('browser'));
+    const browser = kept(await owner.feed('browser', { road: 'site' }));
     const app = kept(await owner.feed('app'));
     browser.send('ping');
     for (let i = 0; i < 100 && !browser.texts.includes('pong'); i++) await sleep(20);
