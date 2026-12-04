@@ -124,7 +124,9 @@ import { endableClientRef, type ClientRef, type Reader } from '@shared/ipc/clien
 import { ipcError } from '@shared/ipc/errors';
 import { HostCommandError } from '@shared/host/runtime';
 import type { HostResponse } from '@shared/ipc/host-protocol';
-import { commands as hostCommands, INTEREST_SHOWN_MINOR, MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host'; // perf-under-load M12: INTEREST_SHOWN_MINOR, the interest's schema
+import { INTEREST_SHOWN_MINOR, MAX_IDLE_EXIT_MS, type SupervisorStatus } from '@shared/ipc/schema/host'; // perf-under-load M12: INTEREST_SHOWN_MINOR
+import { REGISTRY } from '@shared/ipc/registry'; // perf-under-load M12: host.interest read as the cross-build contract reads it
+import { codecOf } from '@shared/ipc/validate';
 import type { DaemonHost, DaemonStatus } from '@shared/ipc/schema/daemon';
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import { WIRE_MINOR } from '@shared/ipc/wire';
@@ -193,6 +195,7 @@ export const SUCCESSOR_READY_MS = 30_000;
 export const ADOPTIONS_WAIT_MS = 60_000;
 const ADOPTIONS_POLL_MS = 250;
 const MAX_INTEREST = 10_000; // host.interest's bound
+const interestCodec = codecOf(REGISTRY); // perf-under-load M12: the tolerant reader (unknown keys dropped, known ones checked)
 
 export interface DaemonOptions {
   kind: 'unit' | 'private';
@@ -889,12 +892,13 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     const input = (request.input ?? {}) as Record<string, unknown>;
     switch (request.name) {
       case 'host.interest': {
-        // perf-under-load M12 (its review): checked against the command's own schema and refused here when it fails. Not
-        // forwarded as it came: an older engine host would read its `sessions` alone and replace the union, dropping the
-        // readers' holds. The last accepted report stands.
-        const parsed = hostCommands['host.interest'].input.safeParse(request.input);
-        if (!parsed.success) return Promise.resolve({ t: 'res', id: request.id, ok: false, error: ipcError('invalid_input', 'host.interest: malformed input', parsed.error.issues) });
-        setInterest('app', parsed.data.sessions as AppSessionId[], parsed.data.shown as AppSessionId[] | undefined);
+        // perf-under-load M12 (its reviews): read as the cross-build contract reads any command (a key this build does not
+        // know is dropped; a known key with a bad value is refused) and refused here when it fails. Never forwarded as it
+        // came: an older engine host would read its `sessions` alone and replace the union, dropping the readers' holds.
+        // The last accepted report stands.
+        const read = interestCodec.readCommandInput('host.interest', request.input);
+        if (!read.ok) return Promise.resolve({ t: 'res', id: request.id, ok: false, error: read.error });
+        setInterest('app', read.value.sessions as AppSessionId[], read.value.shown as AppSessionId[] | undefined);
         return sendInterest();
       }
       case 'host.stopAll':

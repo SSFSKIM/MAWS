@@ -561,6 +561,18 @@ describe('the interceptions', () => {
     await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'y'], shown: ['a', 'y'] }));
   });
 
+  // M12's confirming review: mawsd reads the report as the cross-build contract does: a key it does not know (a newer
+  // app of the same major) is dropped and the rest taken; a known key with a bad value is still refused
+  it('host.interest: an unknown optional key from a newer app is dropped, and the report taken', async () => {
+    await scene.start();
+    const app = await scene.app();
+    expect(await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'], later: ['b'] })).toMatchObject({ ok: true });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the report, without the unknown key');
+    expect(await app.request('host.interest', { sessions: ['c'], shown: [1], later: true })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'], shown: ['a'] });
+  });
+
   it('host.interest: an engine host of an earlier minor is sent the set alone', async () => {
     scene.engineSpawn = { minor: INTEREST_SHOWN_MINOR - 1 };
     const daemon = await scene.start();
