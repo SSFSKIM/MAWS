@@ -200,7 +200,7 @@ export interface EngineIpcDeps {
   // UX wave, ticket 777: the cursor before a launch's seam in the session's transcript (FsService.historySeam), given the
   // launch's message uuids in order; null when the transcript holds nothing before it; perf-under-load M12's review:
   // SEAM_READING while the transcript is still being read. Absent, a live answer has none.
-  diskSeam?: (appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>) => Promise<EventId | null>;
+  diskSeam?: (appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, page?: 'first' | 'older') => Promise<EventId | null>; // page: perf-under-load M12's probe
   // perf-under-load M12's confirming review: the transcript the session is bound to now (FsService.transcriptOf), which a
   // still-reading cursor names. Absent, no transcript is named, and a rebind is not seen.
   diskTranscript?: (appSessionId: AppSessionId) => string | null;
@@ -585,7 +585,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const record = readings.get(cursor);
     const stream = record?.appSessionId === id ? stillIssuing(id, record) : null;
     if (!record || !stream || !deps.diskSeam || !deps.diskEvents) throw lost();
-    const seam = await deps.diskSeam(id, journalOf(stream, record.held, record.complete)).catch(() => null);
+    const seam = await deps.diskSeam(id, journalOf(stream, record.held, record.complete), 'older').catch(() => null);
     if (stillIssuing(id, record) === null) throw lost();
     if (seam === SEAM_READING) return { events: [], lastSeq: 0, complete: false, earlier: cursor };
     if (seam === null) return { events: [], lastSeq: 0, complete: true };
@@ -597,7 +597,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     if (!deps.diskSeam || page.historyUnavailable === true) return page;
     const stream = streamOf(id);
     const held = uuidsOf(page.events);
-    const seam = await deps.diskSeam(id, journalOf(stream, held, page.complete)).catch(() => null);
+    const seam = await deps.diskSeam(id, journalOf(stream, held, page.complete), 'first').catch(() => null);
     if (seam === null) return page;
     const earlier = seam === SEAM_READING ? issueReading({ appSessionId: id, launchId: stream.launchId, transcript: deps.diskTranscript?.(id) ?? null, held, complete: page.complete }) : seam;
     const answer = { ...page, earlier };

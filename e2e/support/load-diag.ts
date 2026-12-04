@@ -31,25 +31,42 @@
 //               closed (its tab gone), the heap every ten: retained bytes per delta and per session as least-squares
 //               slopes (M4)
 //   prices      each spawned form timed in three loops of 20 runs under /usr/bin/time -l, keyed as the probe counts it (M9)
+//   mainIdle    in a launch of the scene with the probe off (its loop histogram wakes every process it runs in): main's
+//               CPU and wakeups per minute from outside over the 60 s settle after the load is built (nothing streams; the
+//               diagnostics label no windows, so this is their idle stretch), then 30 s of main's CPU profile through its
+//               own inspector, its functions by self time with their bundle file (M12)
+//   probeCost   the same settle with the probe on (the main launch) against off (mainIdle's launch), by role: CPU and
+//               wakeups per minute from outside, one reading each, so readings taken with the probe on name its cost
+//   followRelease  the 300 MiB resumed session's quiet follow let go and its tab switched back to, three times (M12), in
+//               a launch of the scene of its own, the only one whose grace is shortened (DIAG_FOLLOW_RELEASE_MS), so every
+//               reading above is taken at the product's two minutes: each release confirmed from the engine host's own
+//               probe entries, never assumed; from the tab's click to the transcript store's `phase: 'live'`, with the
+//               engine host's reads that served it by name (`historySeam`, `eventsSnapshot`) and the follow's read-through;
+//               the engine host's physical footprint before the first release and 30 s after it, in a cycle with no heap
+//               snapshot; and the engine host's heap owners before and after the second, `QuietFollow` and `Follow` as rows
+//               of their own
 //
 // Only summaries leave: names of classes, functions, counters, phases and processes with sizes, times and counts, never
 // strings, paths or contents (DL-12). Snapshots are deleted as they are read.
 import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, type Page } from '@playwright/test';
-import { heapSummary } from '../../test/support/heap-summary';
+import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { declaredNames } from '../../scripts/heap-owners.mjs';
+import { heapSummary, type HeapSummary } from '../../test/support/heap-summary';
 import { longTasksIn, probeDelta, windowMetrics, type LoadConfig, type StubCounts } from '../../test/support/load';
-import { contrastOf, countsMoved, deliveredDeltas, replayMismatch, replayState, roundTripSummary, slope, type DiagCounts, type Moved } from '../../test/support/load-diag-math';
+import { contrastOf, countsMoved, deliveredDeltas, idleReading, probeCost, replayMismatch, replayState, roundTripSummary, slope, type DiagCounts, type IdleReading, type Moved } from '../../test/support/load-diag-math';
 import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/support/load-profile.mjs';
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
+import { FOLLOW_CLASSES, followRows, footprintAround, readThroughAfter, releasedAfter, servingReads, switchBackSummary, type ReadEntry, type ReleaseLine } from '../../test/support/load-release';
+import { selfTimeTop, type CpuProfile } from '../../test/support/profile-summary';
 import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
 import { addressed } from './address';
 import { invoke, value } from './c7-replay';
 import { REPO_ROOT } from './launch';
 import type { LoadPages } from './load-pages';
-import { RETENTION, buildLoad, engineIdOf, launchScene, retentionSession, type Scene, type SceneSession } from './load-scene';
-import { probeLines } from './load-scratch';
+import { DIAG_FOLLOW_RELEASE_MS, RETENTION, buildLoad, engineIdOf, launchScene, retentionSession, type Scene, type SceneSession } from './load-scene';
+import { probeLines, resetCheckout } from './load-scratch';
 import { menu } from './menu';
 import { mainTabById } from './shell';
 import { sidebarRow } from './sidebar';
@@ -215,10 +232,218 @@ const roundTrip = (page: Page, appSessionId: string): Promise<{ ok: boolean; ms:
     return { ok: result.ok === true, ms: performance.now() - started }; // the bridge answers a refusal as a value
   }, appSessionId);
 
+/** The first `<role>-<pid>-<n>.<extension>` artifact the probe published (never a `.partial`), within `timeoutMs`. */
+async function artifactOf(scene: Scene, r: 'mawsd' | 'engine-host' | 'main', extension: 'heapsnapshot', timeoutMs: number): Promise<string> {
+  const found: { path: string | null } = { path: null };
+  await expect
+    .poll(() => {
+      found.path = readdirSync(scene.probeDir).filter((name) => name.startsWith(`${r}-`) && name.endsWith(`.${extension}`)).map((name) => join(scene.probeDir, name))[0] ?? null;
+      return found.path;
+    }, { timeout: timeoutMs, message: `${r}'s ${extension}` })
+    .not.toBeNull();
+  return found.path!;
+}
+
+const IDLE_ROLES = ['main', 'engine-host', 'mawsd', 'renderer'];
+
+/** A 60 s idle stretch read from outside (the sampler's readings at its edges and between), by role. */
+async function idleStretch(scene: Scene): Promise<IdleReading> {
+  const sampler = samplerOf(scene);
+  await sampler.now();
+  const from = Date.now();
+  await sleep(60 * SEC);
+  await sampler.now();
+  const samples = sampler.samples.filter((x) => x.at >= from && x.at <= Date.now());
+  if (samples.length < 2) throw new Error('an idle stretch has fewer than two outside readings');
+  return idleReading(samples, IDLE_ROLES);
+}
+
+/**
+ * perf-under-load M12: `ms` of CPU profile of main, through an inspector session main opens on itself (Node's own
+ * Profiler, as the probe's request uses), so a launch with the probe off is profiled with no probe in it.
+ */
+async function mainProfile(app: ElectronApplication, ms: number): Promise<CpuProfile> {
+  const text = await app.evaluate(async (_electron, length) => {
+    const { Session } = process.getBuiltinModule('node:inspector') as typeof import('node:inspector');
+    const session = new Session();
+    session.connect();
+    const post = (method: string) => new Promise<unknown>((resolve, reject) => session.post(method, (error, result) => (error ? reject(error) : resolve(result))));
+    try {
+      await post('Profiler.enable');
+      await post('Profiler.start');
+      await new Promise((resolve) => setTimeout(resolve, length));
+      return JSON.stringify(((await post('Profiler.stop')) as { profile: unknown }).profile);
+    } finally {
+      session.disconnect();
+    }
+  }, ms);
+  return JSON.parse(text) as CpuProfile;
+}
+
+/** The built main bundles, whose declared class and function names label the heap owners. */
+const mainBundles = (): string[] => readdirSync(join(REPO_ROOT, 'out', 'main')).filter((name) => name.endsWith('.js')).map((name) => join(REPO_ROOT, 'out', 'main', name));
+
+/** A role's heap by owning class, from a snapshot it writes on request (deleted once read). */
+async function ownersOf(scene: Scene, r: 'mawsd' | 'engine-host' | 'main', bundles: readonly string[]): Promise<HeapSummary> {
+  writeFileSync(join(scene.probeDir, `snapshot-request-${r}`), '');
+  return heapSummary(await artifactOf(scene, r, 'heapsnapshot', 180 * SEC), { bundles, top: 30 });
+}
+
+/**
+ * perf-under-load M12: a click on `target` timed to the transcript store's `phase: 'live'` for `key` (the session's
+ * address), after the hydration the click starts. The clock starts at the target's own pointerdown, heard on the window
+ * in its capture phase, so before React handles it; a pointerdown elsewhere starts nothing. Answers the click's and the
+ * live moment's wall times too, to place the engine host's reads inside it. A page without the probe's phase reading
+ * refuses, and so does a failed hydration.
+ */
+async function clickToLive(page: Page, target: Locator, key: string): Promise<{ ms: number; clickAt: number; liveAt: number }> {
+  type Phase = 'hydrating' | 'live' | 'failed';
+  type Probe = { onTranscriptPhase?: (key: string, listener: (phase: Phase) => void) => () => void };
+  const element = await target.elementHandle();
+  if (element === null) throw new Error('the switch back has no tab to click');
+  try {
+    await page.evaluate(({ el, k }) => {
+      const w = window as unknown as { __maws_loadProbe?: Probe; __loadLive?: Promise<{ ms: number; clickAt: number; liveAt: number }> };
+      const probe = w.__maws_loadProbe;
+      if (typeof probe?.onTranscriptPhase !== 'function') throw new Error('the page has no transcript phase reading');
+      const watch = probe.onTranscriptPhase;
+      w.__loadLive = new Promise((resolve, reject) => {
+        const t = { start: 0, clickAt: 0, hydrating: false };
+        const down = (event: Event) => {
+          if (!(event.target instanceof Node) || !el.contains(event.target)) return;
+          removeEventListener('pointerdown', down, true);
+          t.start = performance.now();
+          t.clickAt = Date.now();
+        };
+        addEventListener('pointerdown', down, true);
+        const end = () => {
+          clearTimeout(timer);
+          removeEventListener('pointerdown', down, true);
+          off();
+        };
+        const timer = setTimeout(() => {
+          end();
+          reject(new Error('the switch back did not reach live in 120 s'));
+        }, 120_000);
+        const off = watch(k, (phase) => {
+          if (t.start === 0) return;
+          if (phase === 'hydrating') t.hydrating = true;
+          else if (phase === 'failed') {
+            end();
+            reject(new Error('the switch back failed to hydrate'));
+          } else if (t.hydrating) {
+            end();
+            resolve({ ms: performance.now() - t.start, clickAt: t.clickAt, liveAt: Date.now() });
+          }
+        });
+      });
+    }, { el: element, k: key });
+    await target.click();
+    return await page.evaluate(() => (window as unknown as { __loadLive: Promise<{ ms: number; clickAt: number; liveAt: number }> }).__loadLive);
+  } finally {
+    await element.dispose();
+  }
+}
+
+/**
+ * followRelease (perf-under-load M12), in a launch of its own whose grace is DIAG_FOLLOW_RELEASE_MS, so the shortened
+ * grace reaches none of the other diagnostics: the scene's longest transcript, its quiet follow let go while its tab
+ * stays open, then switched back to, over three release cycles (see the header). The first cycle reads the footprint and
+ * takes no heap snapshot, so an ordinary release is read with no diagnostic GC in the process; the second takes the heap
+ * owners before and after its release; the third only times its switch back.
+ */
+async function followRelease(scene: Scene, write: (name: string, body: unknown) => void): Promise<void> {
+  const longest = scene.sessions.find((s) => s.role === 'resumed' && s.transcriptMiB === 300);
+  if (longest === undefined) throw new Error('followRelease: the scene has no session resumed from the 300 MiB transcript');
+  const bundles = mainBundles();
+  const shownOne = role(scene, 'shown');
+  const sampler = samplerOf(scene);
+  const declared = new Set(bundles.flatMap((bundle) => [...declaredNames(bundle)]));
+  const bundleNames = Object.fromEntries(FOLLOW_CLASSES.map((name) => [name, declared.has(name)])); // the owners' rows can name it
+  const hostLines = () => probeLines(scene.probeDir) as unknown as ReleaseLine[];
+  const longTab = mainTabById(scene.page, `session:${longest.address}`);
+  const select = async (s: SceneSession) => {
+    await expect(async () => {
+      await mainTabById(scene.page, `session:${s.address}`).click({ timeout: 2 * SEC });
+      await expect(mainTabById(scene.page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 2 * SEC });
+    }).toPass({ timeout: 30 * SEC });
+    await scene.page.mouse.move(700, 20);
+  };
+  const until = async <T>(read: () => T | null, timeoutMs: number, what: string): Promise<T> => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const value = read();
+      if (value !== null) return value;
+      if (Date.now() > deadline) throw new Error(`followRelease: ${what}`);
+      await sleep(SEC);
+    }
+  };
+  const readThrough = (since: number) => until(() => readThroughAfter(hostLines(), longest.id, since - SEC), 180 * SEC, 'the quiet follow was not read through within 180 s of its tab being shown');
+  // shown, its quiet follow held and read through (the switch's history read starts one; any it had before was let go
+  // while the load was built with other tabs in front), then a settle with nothing asked of the engine host
+  const stepFrom = Date.now();
+  await select(longest);
+  await readThrough(stepFrom);
+  await sleep(30 * SEC);
+
+  const releases: { cycle: number; afterUnshownS: number }[] = [];
+  const perSwitch: { cycle: number; after: string; clickToLiveMs: number; serving: ReadEntry[]; other: ReadEntry[]; readThroughMs: number }[] = [];
+  let footprint: ReturnType<typeof footprintAround> | null = null;
+  let ownersBefore: HeapSummary | null = null;
+  let ownersAfter: HeapSummary | null = null;
+  for (const cycle of [1, 2, 3]) {
+    if (cycle === 2) ownersBefore = await ownersOf(scene, 'engine-host', bundles); // held and read through again by now
+    const unshownAt = Date.now();
+    await select(shownOne);
+    const releasedAt = await until(() => releasedAfter(hostLines(), longest.id, unshownAt), 150 * SEC, `the quiet follow was not let go within 150 s of its tab leaving the front (cycle ${cycle})`);
+    releases.push({ cycle, afterUnshownS: round((releasedAt - unshownAt) / SEC, 1) });
+    if (cycle === 1) {
+      // the footprint: a reading within 10 s before the release (the sampler reads every 5 s) and one at least 30 s after
+      // it, each waited for within a bound; a side the sampler did not read refuses the step, never passes as null
+      await sleep(releasedAt + 30 * SEC - Date.now());
+      const deadline = Date.now() + 60 * SEC;
+      for (;;) {
+        await sampler.now();
+        footprint = footprintAround(sampler.samples, 'engine-host', releasedAt, 30 * SEC, { beforeWithinMs: 10 * SEC });
+        if (footprint.after !== null || Date.now() > deadline) break;
+        await sleep(SEC);
+      }
+      if (footprint.before === null) throw new Error("followRelease: no reading of the engine host's footprint in the 10 s before the release");
+      if (footprint.after === null) throw new Error("followRelease: no reading of the engine host's footprint from 30 s to 90 s after the release");
+    }
+    if (cycle === 2) ownersAfter = await ownersOf(scene, 'engine-host', bundles);
+    const { ms, clickAt, liveAt } = await clickToLive(scene.page, longTab, longest.address);
+    await scene.page.mouse.move(700, 20);
+    const through = await readThrough(clickAt); // a follow still reading would make the next cycle's release another one
+    await sleep(1_500); // a probe period past the read-through, so the engine host's lines hold the switch's reads
+    const { serving, other } = servingReads(hostLines(), longest.id, clickAt, liveAt);
+    perSwitch.push({ cycle, after: cycle === 1 ? 'the footprint read' : cycle === 2 ? 'the owners snapshot' : 'the release', clickToLiveMs: round(ms, 1), serving, other, readThroughMs: through.ms });
+  }
+  // the engine host's own counters over the step, beside its entries: each read by name and each quiet release
+  const stepCounts = probeDelta(probeLines(scene.probeDir), stepFrom, Date.now()).counters;
+  const counted = Object.fromEntries(['fs.historySeam', 'fs.historySeam.ms', 'fs.eventsSnapshot', 'fs.eventsSnapshot.ms', 'fs.release.quiet', 'fs.release.follow'].map((name) => [name, round(stepCounts[`engine-host:${name}`] ?? 0, 1)]));
+  const ownersView = (o: HeapSummary) => ({ totalMiB: round(o.totalKiB / 1_024, 1), follows: followRows(o.owners) });
+  const named = (r: ReadEntry) => ({ read: r.read, page: r.page, ms: r.ms, outcome: r.outcome });
+  write('followRelease', {
+    unit: 'ms; MiB',
+    session: 'resumed, 300 MiB transcript, live',
+    graceMs: DIAG_FOLLOW_RELEASE_MS,
+    bundleNames,
+    releases,
+    counted, // every session's, over the whole step
+    // the switch back to live and the follow's read-through, reported apart; `reads` are the first-page reads that served
+    // the switch, each switch's other reads of the session listed apart
+    switchBack: { ...switchBackSummary(perSwitch.map((s) => ({ clickToLiveMs: s.clickToLiveMs, reads: s.serving, readThroughMs: s.readThroughMs }))), perSwitch: perSwitch.map((s) => ({ ...s, serving: s.serving.map(named), other: s.other.map(named) })) },
+    footprint: { role: 'engine-host', cycle: 1, afterMs: 30 * SEC, ...footprint! },
+    owners: { cycle: 2, before: ownersView(ownersBefore!), after: ownersView(ownersAfter!) },
+  });
+}
+
 export async function runDiagnostics(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; out: string; driver: string }): Promise<void> {
   const scene = await launchScene({ config: o.config, root: o.root, label: 'diag', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples.jsonl'), arm: 0, retention: true });
   const write = (name: string, body: unknown) => writeFileSync(join(o.out, `${name}.json`), `${JSON.stringify({ driver: o.driver, ...((body as object) ?? {}) }, null, 2)}\n`);
   let leftover: unknown;
+  let probeOn: IdleReading | undefined;
   try {
     await buildLoad(scene, o);
     const engineOf = new Map<string, string>();
@@ -226,7 +451,8 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     const streamers = new Map((['shown', 'background', 'untabbed'] as const).map((r) => [r, engineOf.get(role(scene, r).id)!] as const));
     const engines = [...streamers.values()];
     const all = ['shown', 'background', 'untabbed'] as const;
-    await sleep(60 * SEC); // a settle before the first replay
+    // a settle before the first replay, nothing streaming; its outside readings are probeCost's probe-on side (M12)
+    probeOn = await idleStretch(scene);
 
     // cadence: the shown session alone, then with the two unshown ones
     write('cadence', await contrast(
@@ -335,19 +561,9 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     });
 
     // owners: each daemon's heap by owning class, from a snapshot each process writes on request
-    const bundles = readdirSync(join(REPO_ROOT, 'out', 'main')).filter((name) => name.endsWith('.js')).map((name) => join(REPO_ROOT, 'out', 'main', name));
+    const bundles = mainBundles();
     const owners: Record<string, unknown> = {};
-    for (const r of ['mawsd', 'engine-host', 'main'] as const) {
-      writeFileSync(join(scene.probeDir, `snapshot-request-${r}`), '');
-      const found: { path: string | null } = { path: null };
-      await expect
-        .poll(() => {
-          found.path = readdirSync(scene.probeDir).filter((name) => name.startsWith(`${r}-`) && name.endsWith('.heapsnapshot')).map((name) => join(scene.probeDir, name))[0] ?? null;
-          return found.path;
-        }, { timeout: 180 * SEC, message: `${r}'s heap snapshot` })
-        .not.toBeNull();
-      owners[r] = await heapSummary(found.path!, { bundles, top: 30 });
-    }
+    for (const r of ['mawsd', 'engine-host', 'main'] as const) owners[r] = await ownersOf(scene, r, bundles);
     write('owners', { unit: 'KiB', owners });
 
     // retention: five minutes of deltas at burst rate into the shown session, as fifteen 20 s burst turns, the heap read
@@ -405,9 +621,48 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     // prices: each counted form in the checkout, three loops of 20 runs
     const prices = Object.fromEntries(Object.entries(PRICE_FORMS).map(([name, forms]) => [name, priceName(scene.checkout, forms)]));
     write('prices', { unit: 'ms of CPU per run', prices: { ...prices, 'spawn.sminos': { cpuMsPerRun: SMINOS_PRICE_S * 1_000, forms: {} } } });
+
   } finally {
     leftover = await scene.close();
   }
   if (leftover !== null) throw leftover;
   if (!existsSync(join(o.out, 'prices.json'))) throw new Error('the diagnostics did not finish');
+
+  // mainIdle and probeCost in a launch with the probe off: the probe's loop histogram wakes each process it runs in,
+  // so main's idle CPU is read from outside with no probe in the tree; the profile is taken through main's own
+  // inspector, after the stretch, so it costs the stretch nothing
+  resetCheckout(o.checkout);
+  const idle = await launchScene({ config: o.config, root: o.root, label: 'diag-idle', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples-idle.jsonl'), arm: 2, retention: true, probe: false });
+  try {
+    await buildLoad(idle, o);
+    const probeOff = await idleStretch(idle);
+    const profile = await mainProfile(idle.app, 30 * SEC);
+    write('mainIdle', {
+      unit: 'CPU s/min and wakeups/min from outside; profile: ms of self time, share of its length',
+      window: 'the 60 s settle after the load is built, nothing streaming, in a launch with the probe off',
+      main: probeOff.main,
+      profile: { window: 'the 30 s after that stretch', ...selfTimeTop(profile) },
+    });
+    write('probeCost', {
+      unit: 'CPU s/min and wakeups/min, from outside',
+      window: 'the 60 s settle after the load is built, nothing streaming: the main launch (probe on) against a launch with the probe off, one reading each, same build',
+      roles: probeCost(probeOn!, probeOff),
+    });
+  } finally {
+    leftover = await idle.close();
+  }
+  if (leftover !== null) throw leftover;
+
+  // followRelease in a launch of its own, the only one with the shortened grace, over the same checkout put back as it was
+  resetCheckout(o.checkout);
+  const release = await launchScene({ config: o.config, root: o.root, label: 'diag-release', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples-followRelease.jsonl'), arm: 1, followReleaseMs: DIAG_FOLLOW_RELEASE_MS });
+  try {
+    await buildLoad(release, o);
+    await sleep(60 * SEC); // a settle, as the main launch's
+    await followRelease(release, write);
+  } finally {
+    leftover = await release.close();
+  }
+  if (leftover !== null) throw leftover;
+  if (!existsSync(join(o.out, 'followRelease.json'))) throw new Error('the follow-release diagnostic did not finish');
 }
