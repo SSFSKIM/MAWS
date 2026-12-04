@@ -257,10 +257,10 @@ describe('the service, asked', () => {
     expect(s.runs.filter((run) => run.args.includes('retired'))).toHaveLength(2);
   });
 
-  it('answers a fixed reason for a read that threw, and keeps what it said in the daemon’s log', async () => {
+  it('answers a fixed reason for a read that threw, and logs its kind alone', async () => {
     const s = scene({ throws: new Error('spawn /Users/someone/plugin/bin/sminos EACCES') });
     const read = await s.service.listing();
     expect(read).toEqual({ ok: false, why: 'failed', detail: 'MAWS could not run sminos.' });
-    expect(s.logged.join('\n')).toContain('EACCES');
+    expect(s.logged).toEqual(['peers: `sminos list --org --json` could not be run (Error)']); // the kind, never its words
   });
 });

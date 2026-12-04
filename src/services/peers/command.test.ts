@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPeersListingService, type PeersListingService } from './service';
+import { RECORDED } from '@shared/peers/fixtures';
 import { PEERS_SMINOS_FLOOR } from './version';
 
 let root: string;
@@ -94,10 +95,43 @@ describe('one read of the listing', () => {
     expect(() => heard()).toThrow(); // nothing ran
   });
 
-  it('answers failed with a fixed reason for a non-zero exit, and keeps sminos’s last word in the daemon’s log', async () => {
+  it('answers failed with a fixed reason for a non-zero exit, and logs only its exit code and how much it said', async () => {
     knobs({ code: 2, stderr: 'line one\nsminos: no project at /somewhere/private\n' });
     expect(await make().listing()).toEqual({ ok: false, why: 'failed', detail: 'sminos could not list the sessions (exit 2).' });
-    expect(logged).toEqual(['peers: `sminos list --org --json` exited 2: sminos: no project at /somewhere/private']);
+    expect(logged).toEqual(['peers: `sminos list --org --json` failed: exit 2, 50 bytes on stderr']);
+  });
+
+  it('reads the rows a real S1 sminos printed, every one with its `by_machine`', async () => {
+    knobs({ stdout: JSON.stringify(RECORDED.live) });
+    const read = await make().listing();
+    expect(read.ok && read.rows.length).toBe(RECORDED.live.length);
+  });
+
+  it('answers too-old for a sminos of S1’s version whose rows lack `by_machine`: it is not S1’s listing', async () => {
+    const unredacted: Record<string, unknown> = { ...SEAT };
+    delete unredacted.by_machine;
+    knobs({ stdout: JSON.stringify([SEAT, unredacted]) });
+    expect(await make().listing()).toEqual({ ok: false, why: 'too-old', detail: `This sminos does not print the listing Peers reads; Peers needs sminos ${PEERS_SMINOS_FLOOR} or newer as released.` });
+    expect(await make().history()).toMatchObject({ ok: false, why: 'too-old' });
+  });
+
+  it('starts no command for a signalled read whose last hold was let go before the spawn, and still runs a fresh read with none', async () => {
+    const service = make();
+    const release = service.hold('window');
+    service.dirty('asked'); // a read admitted while held, its command not yet started
+    release();
+    expect(await service.fresh()).toMatchObject({ ok: true }); // behind the signalled one: it has ended
+    expect(heard()).toHaveLength(1);
+  });
+
+  it('still runs a signalled read an ask has joined, after the last hold is let go', async () => {
+    const service = make();
+    const release = service.hold('window');
+    service.dirty('asked');
+    const asked = service.listing(); // joins the read the signal started
+    release();
+    expect(await asked).toMatchObject({ ok: true, rows: [] });
+    expect(heard()).toHaveLength(1);
   });
 
   it('answers unreadable for a listing that is not a JSON array', async () => {

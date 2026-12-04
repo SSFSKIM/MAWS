@@ -5,13 +5,15 @@
 // - What it reads: the live listing, `sminos list --org --json`; and, when asked, the history, `--state retired`, at most
 //   once in `historyEveryMs`. Under `--org` an S1 sminos gives each row's spawner as its `joined` would publish it now, so
 //   a sminos below S1's version (`PEERS_SMINOS_FLOOR`, read from the installed plugin's manifest beside the command, never
-//   by running it) is not read at all: an older one hands out unredacted local edges.
+//   by running it) is not read at all: an older one hands out unredacted local edges. Nor is a listing any of whose rows
+//   lacks the `by_machine` key S1 prints on every row: another build can carry S1's number without its audience check.
 // - How it runs: the command `locateCommand` finds (MAWS_SMINOS_CLI or the enabled user plugin, never the PATH), with
 //   no shell, the parent session's variables removed and SMINOS_HOME set, its output bound at 32 MiB and the whole call,
 //   finding the command included, at `readMs` (../task-board/cli.ts). The five failures are `not-installed`, `too-old`,
 //   `failed` (a non-zero exit, a command that would not start), `timeout` and `unreadable` (not a JSON array, or past the
-//   output bound). Each failure's `detail` is a fixed sentence, since it reaches a window before anything is projected:
-//   what the command said on stderr, or what a run that threw said, goes to the daemon's log alone. A row is read as it arrives: one with no session (a vacant seat), or a field Peers reads not of its
+//   output bound). Each failure's `detail` is a fixed sentence, since it reaches a window before anything is projected;
+//   the daemon's log, whose tail the repair window shows, gets only the exit code, the failure's kind and byte counts,
+//   never what sminos said or an error's text. A row is read as it arrives: one with no session (a vacant seat), or a field Peers reads not of its
 //   type, is skipped; every field of the rest is kept for an in-process reader (`RawRow`).
 // - When it reads (§5's table, and nothing else): an ask answers from the kept listing while it is younger than
 //   `freshMs` and not dirty, else reads; a dirty signal (an arrival, the stamp, a turn's end) reads whatever the kept
@@ -21,7 +23,9 @@
 //   due every `withheldEveryMs` until it is published or `withheldForMs` from when it was first seen so; and a hold that
 //   asks for it reads `timeMs` after the last read ended. A fresh read starts after it is asked, at once or behind the
 //   one running, needs no hold and leaves nothing running.
-// - Holding: nothing runs while nobody holds it (no stamp, no timer, no command but an ask's own). Reads are serialised,
+// - Holding: nothing runs while nobody holds it (no stamp, no timer, no command but an ask's own). A read nobody awaits
+//   (a signal's, a timer's) looks at the hold again just before its command starts, and starts none once it is let go;
+//   the listing stays dirty for the next ask. Reads are serialised,
 //   so a later read never lands before an earlier one, and each is numbered.
 // - Telling: a read whose rows or outcome differ from the kept one's (a change, a failure, a recovery) is said to the
 //   `onChanged` listeners.
@@ -83,6 +87,7 @@ const DETAIL = {
   notInstalled: 'No sminos is installed and enabled for this user, and MAWS_SMINOS_CLI names none.',
   notStarted: 'The sminos command could not be started.',
   tooOld: `Peers needs sminos ${PEERS_SMINOS_FLOOR} or newer.`,
+  notS1: `This sminos does not print the listing Peers reads; Peers needs sminos ${PEERS_SMINOS_FLOOR} or newer as released.`,
   noVersion: 'MAWS could not read the installed sminos’s version.',
   noHome: 'MAWS could not find the sminos home or the login shell’s environment.',
   timeout: 'sminos did not answer in time.',
@@ -107,12 +112,6 @@ export async function recordsStamp(home: string): Promise<string> {
   const st = await stat(join(home, 'session-records'), { bigint: true }).catch(() => null);
   return st === null ? '-' : `${st.ino}:${st.mtimeNs}:${st.ctimeNs}`;
 }
-
-/** The last non-empty line of what the command said on stderr, short, for the daemon's log. */
-const saidOf = (stderr: string): string => {
-  const line = stderr.trim().split('\n').at(-1)?.trim() ?? '';
-  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
-};
 
 /** The version the installed plugin's manifest states, beside the launcher (`<plugin>/bin/sminos`); null where none reads. */
 async function pluginVersion(command: string): Promise<string | null> {
@@ -140,7 +139,8 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
 
   // ---- one run of the command ----
 
-  async function runCommand(args: readonly string[]): Promise<ListingRead> {
+  /** One run; null where `mayRun` said no just before the command would have started. */
+  async function runCommand(args: readonly string[], mayRun: () => boolean): Promise<ListingRead | null> {
     const deadline = Date.now() + timing.readMs;
     const inputs = await Promise.all([deps.shell, deps.configHome, deps.home]).catch(() => null);
     if (inputs === null) return { ok: false, why: 'failed', detail: DETAIL.noHome };
@@ -153,13 +153,13 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     if (!atLeast(version, PEERS_SMINOS_FLOOR)) return { ok: false, why: 'too-old', detail: DETAIL.tooOld };
     const left = deadline - Date.now();
     if (left <= 0) return { ok: false, why: 'timeout', detail: DETAIL.timeout };
+    if (!mayRun()) return null;
     const ran = await runBoard({ path: found.path, env: { ...env, SMINOS_HOME: home } }, args, '', left);
     if (!ran.started) return { ok: false, why: 'failed', detail: DETAIL.notStarted };
     if (ran.timedOut) return { ok: false, why: 'timeout', detail: DETAIL.timeout };
     if (ran.overflowed) return { ok: false, why: 'unreadable', detail: DETAIL.tooLarge };
     if (ran.code !== 0) {
-      const said = saidOf(ran.stderr);
-      log(`peers: \`sminos ${args.join(' ')}\` exited ${ran.code ?? 'by a signal'}${said === '' ? '' : `: ${said}`}`);
+      log(`peers: \`sminos ${args.join(' ')}\` failed: ${ran.code === null ? 'no exit code' : `exit ${ran.code}`}, ${Buffer.byteLength(ran.stderr)} bytes on stderr`);
       return { ok: false, why: 'failed', detail: DETAIL.failed(ran.code) };
     }
     let printed: unknown;
@@ -170,15 +170,17 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     }
     if (!Array.isArray(printed)) return { ok: false, why: 'unreadable', detail: DETAIL.notArray };
     const rows = printed.filter((row): row is RawRow => cutRow(row) !== null);
+    if (rows.some((row) => !('by_machine' in row))) return { ok: false, why: 'too-old', detail: DETAIL.notS1 };
     return { ok: true, readAt: new Date().toISOString(), sminos: version, rows };
   }
 
-  const read = async (args: readonly string[]): Promise<ListingRead> => {
+  const read = async (args: readonly string[], mayRun: () => boolean): Promise<ListingRead | null> => {
     if (stopped) return { ok: false, why: 'failed', detail: DETAIL.stopped };
     try {
-      return await (deps.read ?? runCommand)(args);
+      if (deps.read === undefined) return await runCommand(args, mayRun);
+      return mayRun() ? await deps.read(args) : null;
     } catch (error) {
-      log(`peers: \`sminos ${args.join(' ')}\` could not be run: ${error instanceof Error ? error.message : String(error)}`);
+      log(`peers: \`sminos ${args.join(' ')}\` could not be run (${error instanceof Error ? error.name : typeof error})`);
       return { ok: false, why: 'failed', detail: DETAIL.threw };
     }
   };
@@ -188,7 +190,7 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
   let kept: { read: ListingRead; at: number; signature: string } | null = null;
   let dirtyMark = false;
   let nextId = 0;
-  let running: { id: number; promise: Promise<ListingRead> } | null = null;
+  let running: { id: number; promise: Promise<ListingRead>; causes: Set<Cause> } | null = null;
   let queued: Queued | null = null;
   const holds = new Map<string, { interval: boolean }>();
   const changedListeners = new Set<() => void>();
@@ -210,11 +212,17 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
   function start(causes: Set<Cause>): Promise<ListingRead> {
     const id = ++nextId;
     dirtyMark = false;
-    const promise = read(LIVE).then((answer) => {
+    // an ask or a fresh read runs for whoever awaits it; any other only while the service is held
+    const mayRun = () => held() || causes.has('ask') || causes.has('fresh');
+    const promise = read(LIVE, mayRun).then((answer): ListingRead => {
+      if (answer === null) {
+        dropped();
+        return kept?.read ?? { ok: false, why: 'failed', detail: DETAIL.stopped }; // nobody awaits it
+      }
       finished(id, causes, answer);
       return answer;
     });
-    running = { id, promise };
+    running = { id, promise, causes };
     return promise;
   }
 
@@ -246,13 +254,23 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     const changed = kept === null || kept.signature !== signature;
     kept = { read: answer, at: clock.now(), signature };
     if (held()) followUps(id, causes, answer);
-    const next = queued;
-    queued = null;
-    if (next !== null) {
-      if (held() || next.awaited) void start(next.causes).then(next.settle);
-      else dirtyMark = true; // nobody holds it and nobody waits: the next ask reads
-    }
+    next();
     if (changed && !stopped) for (const listener of [...changedListeners]) listener();
+  }
+
+  /** A read whose command was not started: the kept listing stays, and is dirty for the next ask. */
+  function dropped(): void {
+    running = null;
+    dirtyMark = true;
+    next();
+  }
+
+  function next(): void {
+    const waiting = queued;
+    queued = null;
+    if (waiting === null) return;
+    if (held() || waiting.awaited) void start(waiting.causes).then(waiting.settle);
+    else dirtyMark = true; // nobody holds it and nobody waits: the next ask reads
   }
 
   function followUps(id: number, causes: Set<Cause>, answer: ListingRead): void {
@@ -342,7 +360,10 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     listing() {
       if (kept !== null && !dirtyMark && clock.now() - kept.at < timing.freshMs) return Promise.resolve(kept.read);
       if (queued !== null) return enqueue('ask', true);
-      if (running !== null && !dirtyMark) return running.promise;
+      if (running !== null && !dirtyMark) {
+        running.causes.add('ask'); // it runs now whatever becomes of the hold
+        return running.promise;
+      }
       return request('ask', true);
     },
 
@@ -353,10 +374,11 @@ export function createPeersListingService(deps: PeersListingDeps): PeersListingS
     history() {
       if (history !== null && clock.now() - history.at < timing.historyEveryMs) return Promise.resolve(history.read);
       if (historyRunning !== null) return historyRunning;
-      const current = read(HISTORY).then((answer) => {
+      const current = read(HISTORY, () => true).then((answer) => {
         historyRunning = null;
-        history = { read: answer, at: clock.now() }; // a failure too: a failing history read is not run again per ask
-        return answer;
+        const settled = answer ?? { ok: false as const, why: 'failed' as const, detail: DETAIL.stopped }; // an ask's own read always runs
+        history = { read: settled, at: clock.now() }; // a failure too: a failing history read is not run again per ask
+        return settled;
       });
       historyRunning = current;
       return current;

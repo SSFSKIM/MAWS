@@ -30,7 +30,7 @@ const fs = require('node:fs');
 fs.appendFileSync(process.env.PEERS_HEARD, JSON.stringify(process.argv.slice(2)) + '\\n');
 process.stdout.write(fs.readFileSync(process.env.PEERS_LISTING, 'utf8'));
 `;
-const ROW = { alias: 'lead', session: LEAD, kind: 'interactive', machine: 'testhost', local: true, state: 'idle', charge: 'work', former: [], thread: null, opened: 'human', origin: { kind: 'human' }, seat: null };
+const ROW = { alias: 'lead', session: LEAD, kind: 'interactive', machine: 'testhost', local: true, state: 'idle', charge: 'work', former: [], thread: null, opened: 'human', origin: { kind: 'human' }, by_machine: null, seat: null }; // as S1 prints it: `by_machine` on every row
 const LISTING = [ROW, { ...ROW, alias: 'helper', session: HELPER, kind: 'seat', opened: 'spawned', thread: 'th', origin: { kind: 'sminos-spawn', spawnerSession: LEAD } }];
 
 let scene: MawsdScene;

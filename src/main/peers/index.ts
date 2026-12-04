@@ -181,7 +181,7 @@ export function startPeers(deps: PeersDeps): Peers {
     if (!held) return { ok: false, revision: at, why: 'not-watching', detail: 'Peers are read only for a session a window watches.' };
     const answer = await deps.invoke('peers.listing', undefined);
     if (!answer.ok) {
-      deps.log(`peers: the listing was not answered: ${answer.error.code}: ${answer.error.message}`);
+      deps.log(`peers: the listing was not answered: ${answer.error.code}`); // the code alone: the message may name a path
       return failure(at, 'MAWS could not reach the listing.');
     }
     const listing = answer.value;
