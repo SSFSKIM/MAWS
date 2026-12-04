@@ -18,12 +18,12 @@ afterEach(async () => {
 });
 
 /** A machine enrolled, its kind's directory, and the hub's double; `start` is one daemon over that state. */
-async function world(options: { form?: 'whole' | 'streams' } = {}) {
+async function world(options: { form?: 'whole' | 'streams'; load?: () => Promise<unknown> } = {}) {
   const root = scratch(cleanups as Array<() => void>);
   const stateDir = join(root, 'endpoint');
   await enrolledState(stateDir, ENROLLED);
   const hub = new StoreHub();
-  const kind = new TestKind(join(root, 'kind'), { form: options.form });
+  const kind = new TestKind(join(root, 'kind'), { form: options.form, load: options.load });
   const start = (opts: Parameters<typeof daemon>[3] = {}) => {
     const d = daemon(stateDir, hub, [kind], opts);
     cleanups.push(() => d.stop());
@@ -678,16 +678,46 @@ describe('the review’s findings (M1)', () => {
     expect(d.lines.some((l) => l.includes('could not be sent'))).toBe(false);
   });
 
-  it('logs a read that threw by its error’s name, never its message', async () => {
+  it('logs a read that threw by the engine’s own reason, with nothing of the error: not its message, not its name', async () => {
     const { hub, kind, start } = await world();
     kind.write('t1', task());
-    Object.assign(kind.failing, { as: 'throw', times: 1, message: 'unexpected token in "Lighthouse keeper rota"' });
+    Object.assign(kind.failing, { as: 'throw', times: 1, message: 'unexpected token in "Lighthouse keeper rota"', name: 'ParseError at "Harbour night shift"' });
     const d = start();
     d.connect();
     await until(() => mirrors(hub, kind), 'the sync after the failed read');
-    expect(d.lines.some((l) => l.includes('its read failed (Error)'))).toBe(true);
+    expect(d.lines.some((l) => l.includes('its read failed;'))).toBe(true);
     expect(d.lines.join('\n')).not.toContain('Lighthouse');
+    expect(d.lines.join('\n')).not.toContain('Harbour');
   });
+
+  for (const [form, how] of [['streams', 'a reconnect'], ['streams', 'a restart'], ['whole', 'a reconnect'], ['whole', 'a restart']] as const) {
+    it(`a hole of a ${form} kind kept across ${how} is sent on the new link once its file can be opened, with no read and no spine load`, async () => {
+      let loads = 0;
+      const { hub, kind, start } = await world({ form, load: async () => void (loads += 1) });
+      kind.file('late.png', 'a picture not there yet');
+      kind.unopenable.add('late.png');
+      kind.write('w1-1', task({ title: 'Message 1', files: ['late.png'], ...(form === 'streams' ? { stream: { project: 'p1', writer: 'w1', seq: 1 } } : {}) }));
+      let d = start();
+      d.connect();
+      await until(() => d.lines.some((l) => l.includes('could not be sent')), 'the record, its file a hole');
+      await d.idle();
+      expect(allWhole(hub, kind)).toBe(false);
+      d.drop();
+      if (how === 'a restart') {
+        await d.stop();
+        d = start();
+      }
+      kind.unopenable.delete('late.png');
+      d.connect();
+      await until(() => lists(hub) === 2, 'the list on the new link');
+      await until(() => allWhole(hub, kind), 'the file sent on the new link');
+      // a stream's digest is of numbers alone, so its list is answered with nothing wanted; a whole list wants the record
+      // that is not whole, and only its hole's file is missing
+      expect((hub.calls('list').at(-1)?.answer as { want: unknown[] }).want).toEqual(form === 'streams' ? [] : ['w1-1']);
+      expect(kind.reads).toBe(1);
+      expect(loads).toBe(1);
+    });
+  }
 
   it('a stream’s want is held to the entry it answers: an `after` outside its range is a failed call, and nothing is read or sent for it', async () => {
     const { hub, kind, start } = await world({ form: 'streams' });

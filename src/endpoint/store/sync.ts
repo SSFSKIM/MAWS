@@ -35,8 +35,8 @@
 // one, and the wait grows with each read.
 //
 // Every call captures the link's epoch, and its result is dropped once the epoch has moved: nothing is sent again under
-// a link that ended. Every answer is held to its guard and to its call. Nothing logs content: an error a kind threw is
-// logged by its name alone, since its message may quote a record.
+// a link that ended. Every answer is held to its guard and to its call. Nothing logs content: of an error a kind threw,
+// the log says only that it was thrown, since its name and message are the kind's and may quote a record.
 import {
   canonicalize,
   isStoreBytesAnswer,
@@ -95,8 +95,6 @@ type Outcome = 'done' | 'again' | 'yield' | 'ended';
 type Work = { pass: PassFlags | null; holes: boolean };
 
 const merged = (a: PassFlags | null, b: PassFlags | null): PassFlags | null => (a === null && b === null ? null : { forced: a?.forced === true || b?.forced === true, lists: a?.lists === true || b?.lists === true });
-/** An error's name, which the code that threw it chose: never its message, which may carry what a record says. */
-const nameOf = (error: unknown): string => (error instanceof Error ? error.name : typeof error);
 
 const same = (a: ListBody, b: ListBody): boolean => canonicalize(a) === canonicalize(b);
 
@@ -216,8 +214,9 @@ export class KindSync {
             if (waiting?.pass) waiting.holes = true;
             else await this.#tryHoles();
           }
-        } catch (error) {
-          this.#ctx.log(`endpoint: the store's ${this.#kind.name} pass failed (${nameOf(error)})`);
+        } catch {
+          // nothing of what was thrown is logged: a kind sets its error's name and message, and either may quote a record
+          this.#ctx.log(`endpoint: the store's ${this.#kind.name} pass failed`);
         }
         if (this.#active !== run) return;
         this.#armHoles();
@@ -298,9 +297,9 @@ export class KindSync {
     let read;
     try {
       read = await this.#kind.read();
-    } catch (error) {
+    } catch {
       if (!this.#live(epoch)) return null;
-      this.#fail(stamp, `its read failed (${nameOf(error)})`);
+      this.#fail(stamp, 'its read failed');
       return null;
     }
     if (!this.#live(epoch)) return null;
@@ -598,9 +597,15 @@ export class KindSync {
     if (closed) this.#ctx.saved();
   }
 
-  /** Step (8): the finished list is the held one. A wait for a read stays only while a hole stands for this stamp. */
+  /**
+   * Step (8): the finished list is the held one. A wait for a read stays only while a hole stands for this stamp. The
+   * holes kept with it are this link's from now on, and are tried on it: a stream's list is answered with nothing wanted
+   * while a file of its records is missing (its digest is of numbers alone), and a hole kept across a reconnect or a
+   * restart would otherwise never be tried again.
+   */
   #finish(epoch: number, stamp: string | null, body: ListBody): void {
     if (this.#sent?.epoch === epoch && this.#sent.body === body) this.#sent.finished = true;
+    for (const hole of this.#holes.values()) hole.epoch = epoch;
     this.#held = stamp === null ? null : { stamp, body };
     this.#cache = null;
     const retry = this.#retry;

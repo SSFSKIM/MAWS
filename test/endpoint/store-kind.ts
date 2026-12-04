@@ -51,8 +51,8 @@ export class TestKind implements StoreKind {
   /** Each read, counted; each stamp asked. */
   reads = 0;
   stamps = 0;
-  /** The next reads throw (`throw`, with `message` where it is given) or answer null (`null`), as many times as `failing.times` says. */
-  readonly failing: { as: 'throw' | 'null'; times: number; message?: string } = { as: 'throw', times: 0 };
+  /** The next reads throw (`throw`, an error with `name` and `message` where they are given) or answer null (`null`), as many times as `failing.times` says. */
+  readonly failing: { as: 'throw' | 'null'; times: number; message?: string; name?: string } = { as: 'throw', times: 0 };
   /** Files (by name) `open` answers null for, as a file the kind cannot open now; and the hashes it was asked to open. */
   readonly unopenable = new Set<string>();
   readonly opened: Hex64[] = [];
@@ -137,7 +137,11 @@ export class TestKind implements StoreKind {
     await this.#options.load?.();
     if (this.failing.times > 0) {
       this.failing.times -= 1;
-      if (this.failing.as === 'throw') throw new Error(this.failing.message ?? 'the test kind failed to read');
+      if (this.failing.as === 'throw') {
+        const error = new Error(this.failing.message ?? 'the test kind failed to read');
+        if (this.failing.name !== undefined) error.name = this.failing.name;
+        throw error;
+      }
       return null;
     }
     return this.peek();

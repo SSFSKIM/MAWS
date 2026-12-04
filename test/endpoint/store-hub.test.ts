@@ -83,7 +83,7 @@ describe('the double’s own fences, beyond the transcripts', () => {
     expect(answer).toEqual({ v: 1, presses: [first], more: false });
   });
 
-  it('keeps a stream’s record once by its number, whatever id it is sent under', async () => {
+  it('keeps a stream’s record once by its number: the same record again is confirmed, another at that number is not taken', async () => {
     const hub = new StoreHub();
     hub.connect();
     const whose = { of: 'machine' } as const;
@@ -93,8 +93,10 @@ describe('the double’s own fences, beyond the transcripts', () => {
     const first = at('p1/w1/1', 'the first');
     const again = at('p1/w1/one', 'the same number again');
     expect((await hub.step('records', { v: 1, link: 1, list: 1, kind: 'message', records: [first] })).status).toBe(200);
-    const { answer } = await hub.step('records', { v: 1, link: 1, list: 1, kind: 'message', records: [again] });
-    expect(answer).toMatchObject({ records: [{ id: 'p1/w1/one', taken: true, digest: recordDigest(first.envelope, first.body), lacks: [] }] });
+    const same = await hub.step('records', { v: 1, link: 1, list: 1, kind: 'message', records: [first] });
+    expect(same.answer).toMatchObject({ records: [{ id: 'p1/w1/1', taken: true, digest: recordDigest(first.envelope, first.body), lacks: [] }] });
+    const other = await hub.step('records', { v: 1, link: 1, list: 1, kind: 'message', records: [again] });
+    expect(other.answer).toMatchObject({ records: [{ id: 'p1/w1/one', taken: false, why: 'other-digest' }] });
     expect(hub.records('message').map((r) => r.id)).toEqual(['p1/w1/1']);
   });
 
