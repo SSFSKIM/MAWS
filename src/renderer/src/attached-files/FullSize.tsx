@@ -1,7 +1,10 @@
 // A picture at full size (the Task Board's B7, §35, K30): a dialog over the surface holding the image at its own size up
 // to the window's, its name and its size in the dialog's head. Escape, the close button and a press outside close it,
-// and the keyboard returns where it was, the picture that opened it.
+// and the keyboard returns where it was, the picture that opened it: the picture's press is the dialog's own trigger, which
+// Radix hands the keyboard back to. Opening puts the keyboard on the dialog itself, not on its first control: the close
+// button's tooltip opens on focus and is a layer above the dialog, so Escape would close the tooltip and leave the dialog.
 import { Dialog } from 'radix-ui';
+import type { ReactElement } from 'react';
 import type { AttachedFile } from '@shared/attached-files/kinds';
 import { NamedGlyph } from '../ui/glyph';
 import type { AttachedFileWords } from './words';
@@ -10,30 +13,36 @@ export interface FullSizeProps {
   file: AttachedFile;
   url: string; // the picture's object URL, the surface's
   alt: string; // the picture's name for a reader that cannot see it
-  open: boolean;
-  onClose(): void;
   words: AttachedFileWords;
+  children: ReactElement; // the press that opens it, a button
 }
 
 const CLOSE = 'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 
-export function FullSize({ file, url, alt, open, onClose, words }: FullSizeProps) {
+export function FullSize({ file, url, alt, words, children }: FullSizeProps) {
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
+    <Dialog.Root>
+      <Dialog.Trigger asChild>{children}</Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay data-attached-full-size-scrim="" className="fixed inset-0 z-50 bg-bg-active" />
         <Dialog.Content
           data-attached-full-size={file.id}
-          className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-32px)] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-md border border-border-strong bg-bg-overlay text-ui text-fg shadow-float"
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true });
+          }}
+          className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-32px)] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-md border border-border-strong bg-bg-overlay text-ui text-fg shadow-float outline-none"
         >
           <div className="flex min-w-0 flex-none items-center gap-2 border-b border-border py-1.5 pr-1.5 pl-3">
             <Dialog.Title className="m-0 min-w-0 truncate text-ui font-semibold">{file.name}</Dialog.Title>
             <Dialog.Description className="m-0 flex-none text-ui-sm text-fg-muted tabular-nums">{words.size(file.bytes)}</Dialog.Description>
-            <NamedGlyph label={words.close} onClick={onClose} className={`${CLOSE} ml-auto`}>
-              <svg viewBox="0 0 12 12" className="size-3" aria-hidden="true">
-                <path d="m3 3 6 6M9 3 3 9" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-              </svg>
-            </NamedGlyph>
+            <Dialog.Close asChild>
+              <NamedGlyph label={words.close} className={`${CLOSE} ml-auto`}>
+                <svg viewBox="0 0 12 12" className="size-3" aria-hidden="true">
+                  <path d="m3 3 6 6M9 3 3 9" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+                </svg>
+              </NamedGlyph>
+            </Dialog.Close>
           </div>
           <div className="min-h-0 overflow-auto">
             <img src={url} alt={alt} className="block max-h-[calc(100vh-80px)] max-w-[calc(100vw-34px)] object-contain" />

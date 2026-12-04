@@ -214,16 +214,17 @@ describe('appTaskBoardHost’s files', () => {
   };
   const host = (file: unknown) => appTaskBoardHost(fakeClient({ 'taskBoard.file': file }).client, { current: () => true, wakesMaws: () => false, takesReopen: () => false });
 
-  it('reads the file in pages until its size, each of ATTACHED_PAGE_BYTES, and answers an object URL of the bytes in order', async () => {
-    const { whole, answer } = served(PAGE * 2 + 5);
-    const fake = fakeClient({ 'taskBoard.file': answer });
+  it('reads the file in pages until its size, each asked as ATTACHED_PAGE_BYTES, and answers an object URL of the bytes in order', async () => {
+    // pages of four bytes, shorter than asked, as a last page is: the host reads on from where each ended
+    const { whole, answer } = served(10);
+    const fake = fakeClient({ 'taskBoard.file': (input: { offset: number; length: number }) => answer({ offset: input.offset, length: Math.min(input.length, 4) }) });
     const made: Blob[] = [];
     const create = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => (made.push(blob as Blob), 'blob:test/1'));
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     try {
       const load = await appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false }).file(ID, 'image/png', new AbortController().signal);
       expect(load).toMatchObject({ ok: true, url: 'blob:test/1' });
-      expect(fake.invoked('taskBoard.file')).toEqual([0, PAGE, PAGE * 2].map((offset) => ({ id: ID, offset, length: PAGE })));
+      expect(fake.invoked('taskBoard.file')).toEqual([0, 4, 8].map((offset) => ({ id: ID, offset, length: PAGE })));
       expect(made[0]!.type).toBe('image/png');
       expect(new Uint8Array(await made[0]!.arrayBuffer())).toEqual(whole);
       if (load.ok) load.release();

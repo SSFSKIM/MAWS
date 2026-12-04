@@ -64,7 +64,6 @@ export function AttachedFile({ file, host, as, alt, words }: AttachedFileProps) 
   const loads = useFileLoads();
   const load = useFileLoad(loads, file.id);
   const video = isVideo(file.kind);
-  const [full, setFull] = useState(false); // a picture shown at full size
   const [playing, setPlaying] = useState(false); // a video pressed
   const [unplayable, setUnplayable] = useState(false); // a video the engine could not play
   const place = useRef<HTMLSpanElement>(null);
@@ -130,14 +129,15 @@ export function AttachedFile({ file, host, as, alt, words }: AttachedFileProps) 
   return (
     <span {...kept} ref={place} className={as === 'placed' ? 'my-1 inline-block max-w-full align-top' : 'inline-flex flex-col gap-1'}>
       {ready ? (
-        <button type="button" aria-haspopup="dialog" onClick={() => setFull(true)} className={`${PRESS} block max-w-full cursor-zoom-in`}>
-          <img src={load.url} alt={name} className={as === 'placed' ? 'block max-h-[480px] max-w-full' : 'block h-24 w-auto max-w-[240px] rounded-sm object-contain'} />
-        </button>
+        <FullSize file={file} url={load.url} alt={name} words={words}>
+          <button type="button" className={`${PRESS} block max-w-full cursor-zoom-in`}>
+            <img src={load.url} alt={name} className={as === 'placed' ? 'block max-h-[480px] max-w-full' : 'block h-24 w-auto max-w-[240px] rounded-sm object-contain'} />
+          </button>
+        </FullSize>
       ) : (
         <span role="img" aria-label={name} aria-busy="true" className={`block rounded-sm bg-bg-hover ${as === 'placed' ? 'h-24 w-40 max-w-full' : 'h-24 w-24'}`} />
       )}
       {as === 'tile' && <NameBeneath name={file.name} />}
-      {ready && <FullSize file={file} url={load.url} alt={name} open={full} onClose={() => setFull(false)} words={words} />}
     </span>
   );
 }

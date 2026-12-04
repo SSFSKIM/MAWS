@@ -42,7 +42,7 @@ import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutc
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
-import { media, PLACING_BODY, recordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5
+import { media, PLACING_BODY, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
@@ -2559,8 +2559,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     storeWithFiles(boardHome(c.store), [picture, run], (tasks) => {
       Object.assign(tasks.t1!, {
         body: PLACING_BODY,
-        files: [recordOf(picture), recordOf(run)],
-        comments: [{ at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: 'importer', session: BOARD_ASKER }, files: [recordOf(picture)], n: 1, outcome: null, seq: 2, text: 'the page after step 2' }],
+        files: [fileRecordOf(picture), fileRecordOf(run)],
+        comments: [{ at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: 'importer', session: BOARD_ASKER }, files: [fileRecordOf(picture)], n: 1, outcome: null, seq: 2, text: 'the page after step 2' }],
       });
     });
     const read = (id: string) => board.heard().filter((call) => call.argv.join(' ') === `task file ${id}`).length;
