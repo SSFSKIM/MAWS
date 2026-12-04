@@ -13,10 +13,10 @@ import { readRecord } from '../../services/sheet/reader';
 import { cardsPage, lookup, viewPage } from '../../services/sheet/remote';
 import { FAKE_SMINOS, seedRecord } from '../../../test/support/sheet-records';
 import { boundQuestion, questionDigest } from './bind';
-import { SheetCardsBodySchema, sentOfPut } from './cards';
+import { SheetCardsBodySchema, cardsOutcome, sentOfPut } from './cards';
 import { SheetModelSchema, SheetPutEntrySchema, SheetStateSchema, type SheetLine, type SheetModel } from './model';
 import { modelOf } from './read';
-import { NEUTRAL_DOOR, modelOfView, takePage, type HeldPages, type SheetViewWhole } from './view';
+import { NEUTRAL_DOOR, modelOfView, takePage, type HeldPages, type SheetViewItem, type SheetViewWhole } from './view';
 
 const SET = join(__dirname, '../../../test/fixtures/sheet/set');
 const FIXTURES = join(SET, 'fixtures');
@@ -97,37 +97,62 @@ describe('the remote client of before C10, through the view and the cards', () =
 
   for (const name of EARLIER) {
     for (const side of SIDES) {
-      it(`${name}, ${side}: every page of its view and of its cards, and its lookup, parse; the view makes back a model`, async () => {
+      it(`${name}, ${side}: its view, lookup and cards parse, and carry the local reader's questions, outcomes and keys`, async () => {
         const model = earlierOf(name, side)!;
         const service = serviceOf(model);
         const session = model.session;
+        // What the local reader shows, by the names a remote client sees them by
+        const openOf = (m: Pick<SheetModel, 'open'>) => m.open.map((question) => [question.id, question.revision]);
+        const pendingOf = (m: Pick<SheetModel, 'pending'>) => m.pending.map((outcome) => [outcome.key, outcome.id, outcome.kind]);
+        const hiddenOf = (m: Pick<SheetModel, 'hidden'>) => m.hidden.map((hidden) => hidden.id);
+        const sentOf = (m: Pick<SheetModel, 'sent'>) => m.sent.map((entry) => [entry.key, entry.state]).sort();
 
+        // The view, each page as it crosses the wire: validated, then serialized and read back
         let held: HeldPages = null;
         let whole: SheetViewWhole | null = null;
         const first = await viewPage(service, session, 0);
         for (let page = 0; page < first.pages; page += 1) {
           const view = page === 0 ? first : await viewPage(service, session, page);
           expect(validateCommandOutput('sheet.view', view).ok, `view page ${page}`).toBe(true);
-          ({ held, whole } = takePage(held, view));
+          ({ held, whole } = takePage(held, JSON.parse(JSON.stringify(view)) as typeof view));
         }
         expect(whole).not.toBeNull();
 
-        const keys = model.sent.map((entry) => entry.key);
+        // A client looks up the keys with a verdict; the queued lines are the view's own items
+        const keys = model.sent.filter((entry) => entry.state !== 'queued').map((entry) => entry.key);
         const ids = Object.keys(model.closed);
-        const known = await lookup(service, session, keys, ids);
+        const known = JSON.parse(JSON.stringify(await lookup(service, session, keys, ids))) as Awaited<ReturnType<typeof lookup>>;
         expect(validateCommandOutput('sheet.lookup', known).ok).toBe(true);
         expect(known.sent.map((entry) => entry.key).sort()).toEqual([...keys].sort());
         const remade = modelOfView(whole!, known);
         expect(SheetModelSchema.safeParse(remade?.model).error).toBeUndefined();
+        // §W10's row 8: the view makes back what the local reader shows, no item dropped and none too large
+        expect(remade!.tooLarge).toEqual({ questions: new Set(), outcomes: new Set() });
+        expect(openOf(remade!.model)).toEqual(openOf(model));
+        expect(remade!.model.open).toEqual(model.open);
+        expect(pendingOf(remade!.model)).toEqual(pendingOf(model));
+        expect(remade!.model.pending).toEqual(model.pending);
+        expect(hiddenOf(remade!.model)).toEqual(hiddenOf(model));
+        expect(sentOf(remade!.model)).toEqual(sentOf(model));
 
+        // The cards, each page's body as desk-web's part parses it (apps/desk-web/src/cards/sheet-part.ts)
+        const items: SheetViewItem[] = [];
         const cards = await cardsPage(service, session, 0);
         for (let page = 0; page < cards.page.pages; page += 1) {
           const answer = page === 0 ? cards : await cardsPage(service, session, page);
           expect(validateCommandOutput('sheet.cards', answer).ok, `cards page ${page}`).toBe(true);
-          // desk-web's part parses each message's body so (apps/desk-web/src/cards/sheet-part.ts)
-          const body = JSON.parse(JSON.stringify({ sheet: { state: 'page', page: answer.page, unreadable: answer.unreadable, fresh: answer.fresh } })) as unknown;
-          expect(SheetCardsBodySchema.safeParse(body).error, `cards body ${page}`).toBeUndefined();
+          const body = SheetCardsBodySchema.safeParse(JSON.parse(JSON.stringify({ sheet: { state: 'page', page: answer.page, unreadable: answer.unreadable, fresh: answer.fresh } })));
+          expect(body.error, `cards body ${page}`).toBeUndefined();
+          if (body.data!.sheet.state === 'page') items.push(...body.data!.sheet.page.items);
         }
+        // The same questions, hidden ones and outcomes; an outcome as the cards project it, its receipt for its text
+        const part = <P extends SheetViewItem['part']>(which: P) => items.filter((item): item is Extract<SheetViewItem, { part: P }> => item.part === which);
+        expect(part('stub')).toEqual([]);
+        expect(part('open').map((item) => item.question)).toEqual(model.open);
+        expect(part('hidden').map((item) => item.hidden.id)).toEqual(hiddenOf(model));
+        expect(pendingOf({ pending: part('pending').map((item) => item.outcome) })).toEqual(pendingOf(model));
+        expect(part('pending').map((item) => item.outcome)).toEqual(model.pending.map(cardsOutcome));
+        expect(part('sent').map((item) => item.sent)).toEqual(model.sent.filter((entry) => entry.state === 'queued'));
       });
     }
   }
