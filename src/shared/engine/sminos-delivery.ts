@@ -112,6 +112,45 @@ export function deliveredFrameLine(row: Json): string | null {
   return line && sminosFrameSender(line) !== null ? line : null;
 }
 
+const MESSAGE_FRAME = /^\[sminos message from .+ id=([^\s\]]+)\]$/;
+
+/** The id a sminos message frame line names (`[sminos message from <from> id=<id>]`, `compose_frame`), else null. */
+export function sminosMessageId(line: string): string | null {
+  return MESSAGE_FRAME.exec(line)?.[1] ?? null;
+}
+
+/** The id of the message a text opens with: its first line a whole message frame, with the words after it. */
+const openingId = (text: string): string[] => {
+  const id = text.includes('\n') ? sminosMessageId(firstLine(text)) : null;
+  return id === null ? [] : [id];
+};
+const textsOf = (content: unknown): string[] =>
+  typeof content === 'string' ? [content] : Array.isArray(content) ? content.flatMap((part) => (typeof part === 'string' ? [part] : isText(part) ? [part.text] : [])) : [];
+
+/**
+ * The ids of the sminos messages a transcript row carries into the session, each a message the session was given to
+ * read (the Peers spec's §9, the receipt: a sender that keeps the id `send` printed knows its message arrived by it).
+ * Every row the delivery reader knows (`deliveredPrompts`), and the two M0's fourth question found it does not: a woken
+ * thread's prompt, a user row of origin `human` whose text opens with the frame (sminos resumes it with the message as
+ * its prompt), and, in a turn that runs, the `plugin_note` attachment the bridge's plugin hands the model at its next
+ * tool round. The bridge's mirror line beside that note (`isMirrorLine`) is the terminal's notice of it, not the
+ * message, and is not read.
+ */
+export function deliveredMessageIds(row: Json): string[] {
+  const prompts = deliveredPrompts(row);
+  if (prompts !== null) {
+    if (prompts.kind === 'enveloped') {
+      const id = sminosMessageId(prompts.frame);
+      return id === null ? [] : [id];
+    }
+    return textsOf(prompts.kind === 'queued' ? prompts.prompt : prompts.content).flatMap(openingId);
+  }
+  if (row.type === 'user' && object(row.origin)?.kind === 'human') return textsOf(object(row.message)?.content).flatMap(openingId);
+  const attachment = object(row.attachment);
+  if (row.type === 'attachment' && attachment?.type === 'plugin_note' && isBridgePlugin(attachment.plugin)) return textsOf(attachment.content).flatMap(openingId);
+  return [];
+}
+
 /** The frame a delivered row opens with — who sent it, and whether that is the owner — or null for any other row. */
 export function deliveryFrame(row: Json): { from: string; own: boolean } | null {
   const line = deliveredFrameLine(row);
