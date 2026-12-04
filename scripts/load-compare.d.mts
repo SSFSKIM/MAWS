@@ -12,7 +12,7 @@ export interface CompareRow {
   a1: number | null;
   a2: number | null;
   b: number | null;
-  verdict?: 'win' | 'same' | 'flagged' | 'void' | 'unavailable';
+  verdict?: 'win' | 'same' | 'flagged' | 'void' | 'unavailable' | 'missing' | 'probe';
   tolerance?: number;
   repeat?: string;
   reasons?: string[];

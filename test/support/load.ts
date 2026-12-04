@@ -131,21 +131,21 @@ export interface Arm {
   product: string; // the commit whose src/ this arm ran
   driver: string; // the commit whose scene drove it
   order: number;
-  probe: boolean; // false: outside readings only (a base build before the probe, or a head launched without it)
+  probe: boolean; // false: outside readings only (every arm of an A/B/A, launched without it, or a build before the probe)
   probeOff?: string; // present: the arm launched with the probe switched off, and why (probeOffReason)
   validity: Validity[];
   windows: Record<string, WindowSummary>;
 }
 /**
  * Why an arm launches with the probe switched off, or null when it launches with it on (DL-54). The probe costs each
- * process it runs in (its loop-delay histogram wakes it about 100 times a second), so it runs in both arms or in
- * neither: when the A/B's first base arm (`arms`, those run so far) carried no probe, the head runs without it too, and
- * the comparison stands on outside readings, the footing Design §1 gives such a base. The second base is the first's
- * build, so it launches as the first did; a single run, or a base that carries the probe, launches every arm with it.
+ * process it runs in (its loop-delay histogram wakes it about 100 times a second, and it adds work of its own), so a
+ * comparison that judges CPU runs with it in no arm: every arm of an A/B/A launches without it, whatever either build
+ * carries, and the comparison stands on outside readings, which every primary metric is (the sampler's CPU and memory,
+ * the page's heap, long tasks, frames and switches). A single run (counted, measured, stress) keeps it on: the readings
+ * and bounds that need it (the counted budget, `gitStatusCheck`'s `git.missed.run`) are judged there.
  */
-export function probeOffReason(build: Arm['build'], arms: readonly Pick<Arm, 'build' | 'probe'>[]): string | null {
-  const base = arms.find((a) => a.build === 'base');
-  return build === 'head' && base !== undefined && !base.probe ? 'the base build carries no probe, so the head ran without it and the comparison stands on outside readings (DL-54)' : null;
+export function probeOffReason(config: Pick<LoadConfig, 'ab'>): string | null {
+  return config.ab ? 'an A/B/A runs every arm without the probe, so the comparison stands on outside readings that no arm’s probe costs (DL-54)' : null;
 }
 export interface LoadSummary {
   variant: { sessions: number; tabs: number; profile: number; build: 'harness' };
@@ -522,11 +522,7 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   'status.out.unchanged': { window: 'idle', target: 0, max: 0, since: LANDING2_READ },
   // Acceptance 4, H0: each streaming session's frames reach the engine host as its stub emitted them
   'h0.unmatched': { window: 'stream', target: 0, max: 0, since: FIRST_READ }, // at its target from the first reading
-  // H1 to H3: an unshown session's batches as a share of the shown session's, reported and not bounded (M11 was cut,
-  // DL-50); the ceiling is the share as read, so the reading stays in the budget's view
-  'h1.unshown-share': { window: 'stream', target: 100, max: 100, since: FIRST_READ },
-  'h2.unshown-share': { window: 'stream', target: 100, max: 100, since: FIRST_READ },
-  'h3.unshown-share': { window: 'stream', target: 100, max: 100, since: FIRST_READ },
+  // H1 to H3 are reported, not bounded (LOAD_COUNT_REPORTED)
   // Acceptance 4, H4: a batch of deltas alone with no mounted reader costs one pre-scan and no validation or listener run;
   // a prompt ask batch reaches its declared listener exactly once; every batch that arrives is pre-scanned (counts over
   // the window). M3 added the counters; the first counted run that read them (8a2b626b1) read each at its target.
@@ -544,11 +540,21 @@ export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   // `git status` itself is held by gitStatusCheck (M19, DL-53): its bound depends on whether mawsd missed a file event
 };
 
-/** The budget held against a run's readings by window: misses fail the run; pending entries assert nothing. */
-export function budgetCheck(readings: Record<string, Record<string, number | null>>, budget: Record<string, CountBudgetEntry> = LOAD_COUNT_BUDGET): { misses: string[]; pending: string[]; reached: string[] } {
+// Counted readings reported and never bounded, by reading: the window each is read in and why it has no bound. H1 to H3,
+// an unshown session's batches as a share of the shown session's (Acceptance 4): M11, which would have bounded them, was
+// cut (DL-50), and equal frame totals do not make equal batch counts in a sampled window, so a share can pass 100%.
+export const LOAD_COUNT_REPORTED: Record<string, { window: string; why: string }> = {
+  'h1.unshown-share': { window: 'stream', why: 'DL-50' },
+  'h2.unshown-share': { window: 'stream', why: 'DL-50' },
+  'h3.unshown-share': { window: 'stream', why: 'DL-50' },
+};
+
+/** The budget held against a run's readings by window: misses fail the run; pending entries assert nothing; reported readings are said and fail nothing. */
+export function budgetCheck(readings: Record<string, Record<string, number | null>>, budget: Record<string, CountBudgetEntry> = LOAD_COUNT_BUDGET): { misses: string[]; pending: string[]; reached: string[]; reported: string[] } {
   const misses: string[] = [];
   const pending: string[] = [];
   const reached: string[] = [];
+  const reported = Object.entries(LOAD_COUNT_REPORTED).map(([key, { window, why }]) => `${key} in ${window}: ${readings[window]?.[key] ?? 'not read'} (reported, not bounded: ${why})`);
   for (const [key, entry] of Object.entries(budget)) {
     const at = `${key} in ${entry.window}`;
     if ('pending' in entry) {
@@ -560,7 +566,7 @@ export function budgetCheck(readings: Record<string, Record<string, number | nul
     else if (value > entry.max + (entry.allowance ?? 0)) misses.push(`${at}: ${value} over its ceiling ${entry.max}${entry.allowance === undefined ? '' : ` and its tick of window phase (${entry.allowance})`} (read at ${entry.since})`);
     else if (value <= entry.target && entry.max > entry.target) reached.push(`${at}: ${value} reaches its target ${entry.target}; record the target`);
   }
-  return { misses, pending, reached };
+  return { misses, pending, reached, reported };
 }
 
 // ---- the git status pass -------------------------------------------------------------------------------------------

@@ -9,8 +9,8 @@
 //   e2e:load-stress   the same at 20 sessions and 10 tabs (Landing 3).
 //   e2e:load-ab       base, tested, base over the whole measured scene, the base the peer build (MAWS_E2E_PEER_ROOT,
 //                     built from the commit `--peer-exact` names), the tested arm this checkout, or the pinned product's
-//                     own build when MAWS_LOAD_HEAD_PRODUCT names one, and the tested arm runs the probe only when the
-//                     first base carried it (probeOffReason, DL-54); -idle and -stream record `settle` and the idle or the stream windows,
+//                     own build when MAWS_LOAD_HEAD_PRODUCT names one, every arm without the probe, so the comparison
+//                     stands on outside readings (probeOffReason, DL-54); -idle and -stream record `settle` and the idle or the stream windows,
 //                     to repeat a flagged window, playing the windows before them unrecorded so the scene has aged as it
 //                     had in the whole scene.
 //   e2e:load-diag     the diagnostics, replays outside every compared window (e2e/support/load-diag.ts).
@@ -72,8 +72,8 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     const builds: { build: Arm['build']; root?: string; product: string }[] = config.ab ? [base(), head, base()] : [head];
     for (const [order, b] of builds.entries()) {
       if (order > 0) resetCheckout(checkout);
-      // the first base arm decides whether the head runs the probe: in both arms or in neither (DL-54)
-      const probeOff = probeOffReason(b.build, arms);
+      // an A/B/A runs no arm with the probe; a single run keeps it (DL-54)
+      const probeOff = probeOffReason(config);
       const result = await runArm({ config, order, build: b.build, product: b.product, driver, buildRoot: b.root, ...(probeOff === null ? {} : { probeOff }), root, checkout, pages, out });
       arms.push(result.arm);
       host.push(...result.host);
@@ -100,7 +100,7 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
   for (const arm of arms) expect(arm.validity.filter((v) => !v.ok), `arm ${arm.order} (${arm.build}) ran the workload`).toEqual([]);
   if (counted) {
     const check = budgetCheck(counts[0]!);
-    for (const line of [...check.pending, ...check.reached]) console.log(`load-counts: ${line}`);
+    for (const line of [...check.pending, ...check.reached, ...check.reported]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);
     expect(gitPassCheck(counts[0]!), 'git runs only as whole status passes').toEqual([]);
     // perf-under-load M19 (DL-53): git status at most once a minute per shown root, or #908's once per 5 s once mawsd
