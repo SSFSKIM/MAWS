@@ -826,4 +826,25 @@ describe('the review’s findings, fourth round (M3)', () => {
     await until(() => mirrors(hub, kind), 'synced again on the same socket');
     expect(d.engine.syncs(kind.name)).toBe(true);
   });
+
+  it('a hub that asks for its lists while the link is paused gets them once it is listed again, the kind unchanged', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    const d = start({ timing: { pollMs: 100 } }); // the slow pass: the look that sees the relisting
+    d.connect();
+    await until(() => mirrors(hub, kind), 'the first sync');
+    await d.idle();
+    const state = d.state.current;
+    const listed = state.enrollment!;
+    state.setEnrollment({ ...listed, state: 'hub-confirmed' });
+    // the hub lost its copy and says so while the enrollment is not listed: its forced pass meets the pause
+    hub.wipe();
+    const seen = hub.seen.length;
+    d.engine.asked(hub.ask({ lists: true }));
+    await sleep(300);
+    expect(hub.seen.length).toBe(seen);
+    expect(hub.records(kind.name)).toEqual([]);
+    state.setEnrollment({ ...listed, state: 'org-listed' });
+    await until(() => mirrors(hub, kind), 'the list sent again, though nothing of the kind moved');
+  });
 });
