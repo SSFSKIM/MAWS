@@ -1,7 +1,7 @@
 // Every route of the hosted store, asked once each as its callers ask it: the machine's (H0's `STORE_PATHS`) under its
 // credential, and a member's (Z4's) by the app's way and the browser's. With the store's switch off each is a path the
 // hub does not serve, `404 not-found` (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, acceptance 11 and 14).
-import { STORE_MEMBER_PATHS, STORE_PATHS, storeBytesPath, storeCancelPath, storeFilePath, storeIndexPath, storeMarksPath, storePressesPath, storePressPath, storeRecordsPath, storeStreamPath, storeUploadPath } from 'org-protocol';
+import { encodeStoreRequest, STORE_MEMBER_PATHS, STORE_PATHS, storeBytesPath, storeCancelPath, storeFilePath, storeIndexPath, storeMarksPath, storePressesPath, storePressPath, storeRecordsPath, storeStreamPath, storeUploadPath } from 'org-protocol';
 import { machineFetch } from '../../fake-machine/org';
 import type { StoreMachine } from './store-machine';
 import { SITE_ORIGIN, type StoreMember } from './store-member';
@@ -9,6 +9,14 @@ import { SITE_ORIGIN, type StoreMember } from './store-member';
 export type RouteAnswer = { status: number; error: unknown };
 
 const errorOf = (body: unknown) => (typeof body === 'object' && body !== null ? (body as { error?: unknown }).error : body);
+/** A body as JSON where it is JSON, as its text otherwise. */
+function parse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
 
 /** Each store route with how the hub answered it, named `<who> <method> <path>`. */
 export async function storeRouteAnswers(m: StoreMachine, member: StoreMember): Promise<Array<[string, RouteAnswer]>> {
@@ -26,14 +34,7 @@ export async function storeRouteAnswers(m: StoreMachine, member: StoreMember): P
   ];
   for (const [method, path, body] of machineCalls) {
     const response = await machineFetch(m.hub.url, m.rl1.creds, path, body, method);
-    const text = await response.text();
-    let parsed: unknown = text;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      // not JSON: compared as it came
-    }
-    answers.push([`machine ${method} ${path}`, { status: response.status, error: errorOf(parsed) }]);
+    answers.push([`machine ${method} ${path}`, { status: response.status, error: errorOf(parse(await response.text())) }]);
   }
   const put = await m.put(bytes);
   answers.push([`machine PUT ${STORE_PATHS.bytes}…`, { status: put.status, error: put.body.error }]);
@@ -67,5 +68,12 @@ export async function storeRouteAnswers(m: StoreMachine, member: StoreMember): P
   }
   const upgrade = await member.browserFetch(STORE_MEMBER_PATHS.socket, { headers: { Upgrade: 'websocket', Origin: SITE_ORIGIN, 'Sec-Fetch-Site': null } });
   answers.push([`browser upgrade ${STORE_MEMBER_PATHS.socket}`, { status: upgrade.status, error: errorOf(upgrade.body) }]);
+  // The app's upgrade, dispatched to the Worker as the proxy hands it on (Node's fetch sends no Upgrade header).
+  const proof = encodeStoreRequest(await member.proof({ path: STORE_MEMBER_PATHS.socket }));
+  const app = (await member.hub.mf().dispatchFetch(`https://hub.test${STORE_MEMBER_PATHS.socket}`, {
+    headers: { Upgrade: 'websocket', 'Cf-Access-Jwt-Assertion': await member.hub.standin.person(member.email), 'X-Store-Request': proof },
+  })) as unknown as Response;
+  const text = await app.text();
+  answers.push([`app upgrade ${STORE_MEMBER_PATHS.socket}`, { status: app.status, error: errorOf(parse(text)) }]);
   return answers;
 }

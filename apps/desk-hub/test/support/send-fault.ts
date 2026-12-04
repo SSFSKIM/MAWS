@@ -188,7 +188,7 @@ export type StoreHold = 'link' | 'holds' | 'admit' | 'confirm' | 'delete' | 'pur
  * (`{held}`), disarms a gate not yet reached (`{disarm}`), or releases the one held (`{release}`; answers `released`,
  * or `none` while none is held). */
 export const STORE_HOLD_PATH = '/__test/store-hold';
-/** A request header the suites' Worker reads on a store route: `put` fails its bucket write midway. */
+/** A request header the suites' Worker reads on a store route: `put` fails its bucket write midway, `get` its read. */
 export const BUCKET_FAULT_HEADER = 'x-desk-test-bucket-fault';
 /** Where the suites' `Store` is armed to fail its next `bytesHeld` (`held`, as a Worker that died after the bucket's
  * write never sends it) or its next deletion from the bucket (`bucket`). */

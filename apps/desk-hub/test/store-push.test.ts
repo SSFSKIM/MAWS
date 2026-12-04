@@ -140,6 +140,12 @@ describe('a notice', () => {
     // The other owns no part of the machine: none of their subscriptions hears of it, though one reads tasks.
     const pushed = await pushesOf(() => m.sync('task', [a, b, task('c', 'notice-c-0001')], new Map([[sha(file), file]])), 2);
     expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'task', 'c', 'notice-c-0001'), noticeTo(ownerTasks, m, 'task', 'c', 'notice-c-0001')]));
+    // A notice whose record waits for its file: nothing while it arrives, one push to each subscription once it is whole.
+    const later = Uint8Array.from({ length: 1500 }, (_, i) => (i * 7) % 251);
+    const d = task('d', 'notice-d-0002', { title: 'd' }, { bytes: [{ sha256: sha(later), size: later.length, type: 'image/png' }] });
+    expect(await pushesOf(() => m.sync('task', [a, b, task('c', 'notice-c-0001'), d]), 0)).toEqual([]);
+    expect((await hub.storeView(m.ref)).records.find((r) => r.id === 'd')).toMatchObject({ state: 'arriving' });
+    expect(await pushesOf(() => m.put(later), 2)).toEqual(byEndpoint([noticeTo(ownerAll, m, 'task', 'd', 'notice-d-0002'), noticeTo(ownerTasks, m, 'task', 'd', 'notice-d-0002')]));
   });
 
   it('is not pushed again for the same list, records and notice: on the same link, a new link, after a restart, and with the Store evicted', async () => {
@@ -277,15 +283,19 @@ describe('a notice', () => {
   it('is pushed by no one, then or later, when the Registry fails the one call that would send it', async () => {
     const m = await machine();
     await m.sync('task', []);
-    await hub.registryLacks('storeChanged');
     const failed = () => hub.runtimeLogs.some((l) => /"event":"changed-failed","notices":1,/.test(l.message));
     expect(failed()).toBe(false);
-    await m.sync('task', [task('h', 'notice-h-0001')]);
-    const deadline = Date.now() + 5000;
-    while (!failed() && Date.now() < deadline) await sleep(10);
-    expect(failed()).toBe(true);
-    await hub.registryLacks(null);
+    // Every push from before the failed call on: none for its notice then, none later, and the next notice's alone.
     const pushed = await pushesOf(async () => {
+      await hub.registryLacks('storeChanged');
+      try {
+        await m.sync('task', [task('h', 'notice-h-0001')]);
+        const deadline = Date.now() + 5000;
+        while (!failed() && Date.now() < deadline) await sleep(10);
+        expect(failed()).toBe(true);
+      } finally {
+        await hub.registryLacks(null);
+      }
       await m.sync('task', [task('h', 'notice-h-0001')]);
       await m.sync('task', [task('h', 'notice-h-0001'), task('i', 'notice-i-0001')]);
     }, 2);
@@ -318,17 +328,18 @@ describe('one road', () => {
     m.rl1.endpoint.listing(await listing(m.rl1.machine, session, 1, { owners: [...owners].sort(), project: PROJECT, lane: 'B', state: 'waiting', title: 't' }));
 
   it('leaves a question or a message from a connection that said store-ready unsent to an owner the store notifies of it, and sends any other notify as before, to no store subscription', async () => {
+    // Three owners of one session, on one ready connection: the owner's store subscriptions read questions and messages,
+    // the other's questions alone, and the third has none, only an older one.
+    const third = await StoreMember.join(org, 'third@example.com');
+    const thirdPhone = await agent('third-phone');
+    await olderSubscribe(third, thirdPhone);
     const m = await machine();
-    await listed(m, SESSION, [owner.id, other.id]);
-    // A question: both owners read questions at the store. A message: the other reads none there, and is sent the older
-    // notice. Sent in order, the message's push is the one that comes.
-    expect(
-      await pushesOf(async () => {
-        notify(m, 'question');
-        notify(m, 'message');
-      }, 1),
-    ).toEqual([older(otherPhone, m)]);
-    for (const cause of ['request', undefined]) expect(await pushesOf(async () => notify(m, cause), 2), String(cause)).toEqual(byEndpoint([older(ownerPhone, m), older(otherPhone, m)]));
+    await listed(m, SESSION, [owner.id, other.id, third.id]);
+    expect(await pushesOf(async () => notify(m, 'question'), 1), 'question').toEqual([older(thirdPhone, m)]);
+    expect(await pushesOf(async () => notify(m, 'message'), 2), 'message').toEqual(byEndpoint([older(otherPhone, m), older(thirdPhone, m)]));
+    for (const cause of [undefined, 'request']) {
+      expect(await pushesOf(async () => notify(m, cause), 3), String(cause)).toEqual(byEndpoint([older(ownerPhone, m), older(otherPhone, m), older(thirdPhone, m)]));
+    }
     // A connection that never said store-ready: its machine syncs nothing to the store, and the older road is the one.
     const unready = await machine({ ready: false });
     const LATE = '2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d';

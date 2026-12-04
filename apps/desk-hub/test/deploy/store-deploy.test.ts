@@ -9,9 +9,10 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { Readable } from 'node:stream';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DeployConfig } from '../../deploy/config.ts';
-import { deployHub, type WranglerRun } from '../../deploy/deploy.ts';
+import { deployHub, main, type WranglerRun } from '../../deploy/deploy.ts';
 
 process.env.DESK_HUB_APP ??= join(import.meta.dirname, '../..');
 
@@ -133,8 +134,8 @@ describe('the configuration a deploy writes', () => {
 describe('a deploy with the store on', () => {
   it('refuses before Access or the Worker is touched when it is given no sites, or sites the hub would not take', async () => {
     const cases: Array<[string | undefined, RegExp]> = [
-      [undefined, /DESK_STORE_SITES is not given/],
-      ['', /DESK_STORE_SITES is not given/],
+      [undefined, /DESK_STORE_SITES is not given, or given empty/],
+      ['', /DESK_STORE_SITES is not given, or given empty/],
       ['Site.test', /"Site\.test", not a host/],
       ['https://site.test', /not a host/],
       ['site.test:443', /not a host/],
@@ -184,5 +185,44 @@ describe('two runs at once, for two deployments', () => {
       expect(config.vars).toEqual(sourceVars);
     }
     expect([...leftOf('hub-first'), ...leftOf('hub-second')]).toEqual([]);
+  });
+});
+
+describe('the sites as the command reads them', () => {
+  // `deployment deploy` itself (`main`): its inputs read from the environment and stdin as the deploy scripts hand them
+  // over, the configuration a file of the run's own. Nothing reaches the account: a refusal comes before Access, and a
+  // deploy let through meets the suites' network guard at its first Access call.
+  const stdin = Object.getOwnPropertyDescriptor(process, 'stdin')!;
+  const fed = (text: string) => Object.defineProperty(process, 'stdin', { value: Readable.from([Buffer.from(text)]), configurable: true });
+  afterEach(() => {
+    Object.defineProperty(process, 'stdin', stdin);
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  const configFile = () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'desk-store-deploy-config-')), 'config.json');
+    writeFileSync(path, JSON.stringify(deployment('hub-stdin', 'on')));
+    return path;
+  };
+  const tokens = 'CF_ACCESS_SETUP_TOKEN=setup-token\nCF_DESK_HUB_SERVICE_TOKENS=service-tokens\n';
+
+  it('takes a DESK_STORE_SITES line given empty as empty, never the environment’s value, and refuses it', async () => {
+    vi.stubEnv('DESK_STORE_SITES', 'elsewhere.test');
+    const fetched = vi.spyOn(globalThis, 'fetch');
+    fed(`${tokens}DESK_STORE_SITES=\n`);
+    await expect(main(['--config', configFile()])).rejects.toThrow(/DESK_STORE_SITES is not given, or given empty/);
+    expect(fetched).not.toHaveBeenCalled();
+    expect(leftOf('hub-stdin')).toEqual([]);
+  });
+
+  it('falls back to the environment only when stdin gives no line for it', async () => {
+    vi.stubEnv('DESK_STORE_SITES', 'site.test');
+    fed(tokens);
+    // Past the store's check: the run reaches Access, which the suites' guard refuses.
+    await expect(main(['--config', configFile()])).rejects.toThrow(/no network in tests/);
+    vi.stubEnv('DESK_STORE_SITES', '');
+    fed(tokens);
+    await expect(main(['--config', configFile()])).rejects.toThrow(/DESK_STORE_SITES is not given, or given empty/);
+    expect(leftOf('hub-stdin')).toEqual([]);
   });
 });

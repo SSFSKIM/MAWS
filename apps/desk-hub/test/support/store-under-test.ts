@@ -8,7 +8,7 @@
 //     gate armed and not yet reached can be disarmed.
 //   - It fails its next `bytesHeld` or bucket deletion.
 //   - The Worker's bucket write fails, retryable, with its stream unread, for a request that carries
-//     `BUCKET_FAULT_HEADER: put`, as the bucket failing mid-stream would.
+//     `BUCKET_FAULT_HEADER: put`, as the bucket failing mid-stream would; its read fails likewise for `get`.
 import { Store as DeployedStore } from '../../src/objects/store';
 import type { Env } from '../../src/env';
 import {
@@ -144,18 +144,23 @@ export class Store extends DeployedStore {
   }
 }
 
-/** The Worker, its bucket's write failing midway on a store route whose request carries `BUCKET_FAULT_HEADER: put`. */
+/** The Worker, its bucket's write failing midway on a store route whose request carries `BUCKET_FAULT_HEADER: put`, and
+ * its read failing on one that carries `BUCKET_FAULT_HEADER: get`. */
 export function withStoreBucket(worker: ExportedHandler<Env>): ExportedHandler<Env> {
   return {
     ...worker,
     fetch(request, env, ctx) {
       const real = env.STORE_BYTES;
-      if (!real || request.headers.get(BUCKET_FAULT_HEADER) !== 'put') return worker.fetch!(request, env, ctx);
+      const fault = request.headers.get(BUCKET_FAULT_HEADER);
+      if (!real || (fault !== 'put' && fault !== 'get')) return worker.fetch!(request, env, ctx);
       const bucket = {
         // Fails with the pipe still open: nothing reads the stream, so the body's last bytes wait unwritten.
         put: async () => {
           await new Promise((resolve) => setTimeout(resolve, 10));
           throw Object.assign(new Error('a failure the suite injected into a bucket write'), { retryable: true });
+        },
+        get: async () => {
+          throw Object.assign(new Error('a failure the suite injected into a bucket read'), { retryable: true });
         },
       } as unknown as R2Bucket;
       return worker.fetch!(request, { ...env, STORE_BYTES: bucket }, ctx);

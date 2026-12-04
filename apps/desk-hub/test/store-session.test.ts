@@ -238,6 +238,8 @@ describe('the feed', () => {
     });
     expect(hubOrigin.status).toBe(403);
     expect(await hubOrigin.json()).toMatchObject({ error: 'foreign-site' });
+    // Signed in, and no Origin at all: no browser's upgrade lacks one, so it is no browser's.
+    expect(await owner.browserFetch('/api/store/socket', { headers: { Upgrade: 'websocket', 'Sec-Fetch-Site': null } })).toMatchObject({ status: 403, body: { error: 'foreign-site' } });
   });
 
   it('answers ping with pong, and is sent nothing of the grid’s or the app’s: a summary, a state, a listing', async () => {

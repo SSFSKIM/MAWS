@@ -285,6 +285,9 @@ exit 0
     expect(args[args.indexOf('--web') + 1]).toBe(label);
     writeFileSync(join(secrets, 'STORE_SITES'), 'none\n');
     expect(deployed()).toBe(`${tokens}DESK_STORE_SITES=none\n`);
+    // An empty file is handed over empty, which the command refuses rather than read the environment's value.
+    writeFileSync(join(secrets, 'STORE_SITES'), '');
+    expect(deployed()).toBe(`${tokens}DESK_STORE_SITES=\n`);
   });
 });
 

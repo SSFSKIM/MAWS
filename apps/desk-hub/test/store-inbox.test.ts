@@ -62,12 +62,15 @@ describe('a press', () => {
   it('signed by a certified key, and one by a native device’s key, is recorded waiting, handed in order, and answered in the door’s words', async () => {
     const m = await machine();
     const from = m.rl1.frames.length;
+    const asked = m.asks.length;
     const certified = await owner.press('browser', m.ref);
     const native = await owner.press('mac', m.ref);
     const first = await owner.send('browser', certified);
     expect(first).toMatchObject({ status: 201, body: waiting(certified.key) });
-    // The machine is nudged for its presses, and asked for no list.
+    // The machine is nudged for its presses, once, and asked for no list.
     expect(await m.rl1.next((f) => (f.t as string) === 'store-ask', 'the nudge', from)).toMatchObject({ link: m.link, lists: false, presses: true });
+    await sleep(300);
+    expect(m.asks.length - asked).toBe(1);
     const second = await owner.send('app', native);
     expect(second).toMatchObject({ status: 201, body: waiting(native.key) });
     for (const [way, press] of [['browser', certified], ['app', native]] as const) {
@@ -79,6 +82,7 @@ describe('a press', () => {
     ]);
     expect(await m.presses()).toEqual({ status: 200, body: { v: 1, presses: recorded, more: false } });
     expect((await owner.fate('app', m.ref, native.key)).body.fate).toEqual({ key: native.key, state: 'handed' });
+    expect((await owner.fate('browser', m.ref, certified.key)).body.fate).toEqual({ key: certified.key, state: 'handed' });
     const answered = await m.answers([receiptOf(certified.key, { verdict: 'applied', revision: 4 }), { v: 1, key: native.key, at: iso(Date.now()), part: 'refusal', refusal: 'not-theirs', detail: 'standing' }]);
     expect(answered).toEqual({ status: 200, body: { v: 1, confirmed: [{ key: certified.key, part: 'receipt' }, { key: native.key, part: 'refusal' }], gone: [] } });
     expect((await owner.fate('browser', m.ref, certified.key)).body.fate).toEqual({ key: certified.key, state: 'answered', at: expect.any(String), receipt: { verdict: 'applied', revision: 4 }, verdicts: {} });

@@ -198,6 +198,8 @@ describe('a machine that goes', () => {
     expect(alarm!).toBeLessThanOrEqual(Date.now() + DAY_MS);
     await remove(m);
     expect(await m.sendList(m.list('task', []))).toMatchObject({ status: 409, body: { error: 'not-listed' } });
+    expect(await m.sendRecordsCall({ v: 1, link: m.link, list: 1, kind: 'task', records: [wholeRecord('task', 't-left', { title: 'left' }, { bytes: [fileOf(file)] })] })).toMatchObject({ status: 409, body: { error: 'not-listed' } });
+    expect(await m.put(file)).toMatchObject({ status: 409, body: { error: 'not-listed' } });
     const owed = await hub.storeOwed();
     expect(owed.owed.map((o) => o.ref)).toContain(m.ref);
     // Within the day, nothing is removed.
@@ -458,6 +460,7 @@ describe('off, and still deleting', () => {
     await hub.restart({ store: null });
     try {
       await m.rl1.connect();
+      expect(await hub.bucketKeys(prefix(m))).toEqual([`${prefix(m)}${sha(file)}`]);
       for (const [route, answer] of await storeRouteAnswers(m, member)) expect(answer, route).toEqual({ status: 404, error: 'not-found' });
       await hub.storeClock(m.ref, HOUR_MS + 1000);
       expect(await states(m)).toEqual([['t-off', 'erased']]);

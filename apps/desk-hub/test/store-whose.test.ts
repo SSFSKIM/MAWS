@@ -7,7 +7,8 @@
 import { generateSigningKey, keyId, STORE_CALL_MAX_BYTES, STORE_PATHS, storeBytesPath, streamDigest, type StoreRecord } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SILENCE_MS } from '../src/objects/store-times';
-import { startLocalHub, type LocalHub } from './support/local';
+import { ORG, startLocalHub, type LocalHub } from './support/local';
+import { BUCKET_FAULT_HEADER } from './support/send-fault';
 import { TestOrg } from './support/rl1';
 import { ON, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
 import { Feed, SITE, StoreMember, type Way } from './support/store-member';
@@ -34,6 +35,17 @@ const bytesOf = (seed: number, length: number) => Uint8Array.from({ length }, (_
 const files = (...all: Uint8Array[]) => new Map(all.map((b) => [sha(b), b]));
 const base = (m: StoreMachine) => `/api/store/machines/${m.ref}`;
 const fileOf = (m: StoreMachine, kind: string, record: string, bytes: Uint8Array) => `${base(m)}/bytes/${sha(bytes)}?kind=${kind}&record=${encodeURIComponent(record)}`;
+/** A file of a record: its hash, size and an image's type. */
+const pngOf = (bytes: Uint8Array) => ({ sha256: sha(bytes), size: bytes.length, type: 'image/png' });
+const NOT_FOUND = { status: 404, body: { error: 'not-found' } };
+/** The numbers a member's read of a stream answers, from the start. */
+async function streamRead(member: StoreMember, m: StoreMachine, project: string, writer: string): Promise<number[]> {
+  const read = await member.appFetch(`${base(m)}/stream?kind=message&project=${project}&writer=${encodeURIComponent(writer)}&after=0`);
+  if (read.status !== 200) throw new Error(`stream: ${read.status} ${JSON.stringify(read.body)}`);
+  return (read.body.records as Array<{ envelope: { stream: { seq: number } } }>).map((r) => r.envelope.stream.seq);
+}
+/** Whether the bucket still holds the file: an answer refused while its bytes are there is the record's, not the bucket's. */
+const inBucket = async (m: StoreMachine, bytes: Uint8Array) => (await hub.bucketKeys(`${ORG}/${m.ref}/`)).includes(`${ORG}/${m.ref}/${sha(bytes)}`);
 /** A session's record, owned by `owners`. */
 const sessionWhose = (session: string, owners: string[]) => ({ of: 'session' as const, session, project: null, owners: [...owners].sort() });
 /** A file's answer as the browser on the site's page is given it, its bytes whole. */
@@ -60,6 +72,7 @@ async function shown(member: StoreMember, m: StoreMachine, kind: string, way: Wa
 
 beforeAll(async () => {
   hub = await startLocalHub({ store: { sites: [SITE] } });
+  hub.expectRuntimeLog(/a failure the suite injected/);
   org = await TestOrg.root(hub);
   owner = await StoreMember.owner(org);
   other = await StoreMember.join(org, 'other@example.com');
@@ -117,30 +130,64 @@ describe('up, whole or not at all, as a member reads it', () => {
 });
 
 describe('dropped, lapsed, and gone, as a member reads it', () => {
-  it('drops a record a list omits from every answer at once', async () => {
+  it('drops a record a list omits from every answer at once, a stream’s number among them, its file refused while the bucket still holds it', async () => {
     const m = await machine();
-    await m.sync('task', [wholeRecord('task', 't-a', { n: 1 }), wholeRecord('task', 't-b', { n: 2 })]);
+    const [fa, fb, fm] = [bytesOf(21, 300), bytesOf(22, 300), bytesOf(23, 300)];
+    const a = wholeRecord('task', 't-a', { n: 1 }, { bytes: [pngOf(fa)] });
+    const b = wholeRecord('task', 't-b', { n: 2 }, { bytes: [pngOf(fb)] });
+    const messages = [1, 2].map((seq) => streamRecord('message', 'p-drop', 'mini/s-drop', seq, { text: `m${seq}` }, { whose: sessionWhose('s-drop', [owner.id]), ...(seq === 2 ? { bytes: [pngOf(fm)] } : {}) }));
+    await m.sync('task', [a, b], files(fa, fb));
+    await m.sync('message', messages, files(fm), { form: 'streams' });
     expect(await shown(owner, m, 'task')).toEqual(['t-a', 't-b']);
-    await m.sync('task', [wholeRecord('task', 't-a', { n: 1 })]);
+    expect((await owner.appFetch(fileOf(m, 'task', 't-b', fb))).status).toBe(200);
+    expect(await streamRead(owner, m, 'p-drop', 'mini/s-drop')).toEqual([1, 2]);
+    expect((await owner.appFetch(fileOf(m, 'message', messages[1].envelope.id, fm))).status).toBe(200);
+    await m.sync('task', [a]);
+    await m.sync('message', [messages[0]], new Map(), { form: 'streams' });
     expect(await shown(owner, m, 'task')).toEqual(['t-a']);
     expect((await owner.appFetch(`${base(m)}/records`, { body: { v: 1, kind: 'task', ids: ['t-b'] } })).body).toEqual({ v: 1, records: [], rest: [] });
+    expect(await owner.appFetch(fileOf(m, 'task', 't-b', fb))).toMatchObject(NOT_FOUND);
+    expect(await streamRead(owner, m, 'p-drop', 'mini/s-drop')).toEqual([1]);
+    expect(await owner.appFetch(fileOf(m, 'message', messages[1].envelope.id, fm))).toMatchObject(NOT_FOUND);
+    // The bytes are kept their day: what refuses them is the record's going.
+    expect(await inBucket(m, fb)).toBe(true);
+    expect(await inBucket(m, fm)).toBe(true);
   });
 
-  it('serves no record whose whose changed, from the moment the list arrives', async () => {
+  it('serves no record whose whose changed, from the moment the list arrives, its file refused while the bucket still holds it', async () => {
     const m = await machine();
-    await m.sync('question', [wholeRecord('question', 'q-1', { n: 1 }, { whose: sessionWhose('s-1', [owner.id]) })]);
+    const file = bytesOf(24, 300);
+    await m.sync('question', [wholeRecord('question', 'q-1', { n: 1 }, { whose: sessionWhose('s-1', [owner.id]), bytes: [pngOf(file)] })], files(file));
     expect(await shown(owner, m, 'question')).toEqual(['q-1']);
-    await m.sendList(m.list('question', [wholeRecord('question', 'q-1', { n: 1 }, { whose: sessionWhose('s-1', [other.id]) })]));
+    expect((await owner.appFetch(fileOf(m, 'question', 'q-1', file))).status).toBe(200);
+    await m.sendList(m.list('question', [wholeRecord('question', 'q-1', { n: 1 }, { whose: sessionWhose('s-1', [other.id]), bytes: [pngOf(file)] })]));
     expect(await shown(owner, m, 'question')).toEqual([]);
+    for (const member of [owner, other]) {
+      expect((await member.appFetch(`${base(m)}/records`, { body: { v: 1, kind: 'question', ids: ['q-1'] } })).body).toEqual({ v: 1, records: [], rest: [] });
+      expect(await member.appFetch(fileOf(m, 'question', 'q-1', file))).toMatchObject(NOT_FOUND);
+    }
+    expect(await inBucket(m, file)).toBe(true);
   });
 
-  it('serves no record past its lapses, the alarm not yet run', async () => {
+  it('serves no record past its lapses, the alarm not yet run, a stream’s number among them, its file refused while the bucket still holds it', async () => {
     const m = await machine();
     const view = await hub.storeView(m.ref);
-    await m.sync('task', [wholeRecord('task', 't-lapse', { n: 1 }, { lapses: new Date(view.now + HOUR_MS).toISOString() })]);
+    const lapses = new Date(view.now + HOUR_MS).toISOString();
+    const [ft, fm] = [bytesOf(25, 300), bytesOf(26, 300)];
+    const record = wholeRecord('task', 't-lapse', { n: 1 }, { lapses, bytes: [pngOf(ft)] });
+    const messages = [1, 2].map((seq) => streamRecord('message', 'p-lapse', 'mini/s-lapse', seq, { text: `m${seq}` }, { whose: sessionWhose('s-lapse', [owner.id]), ...(seq === 2 ? { lapses, bytes: [pngOf(fm)] } : {}) }));
+    await m.sync('task', [record], files(ft));
+    await m.sync('message', messages, files(fm), { form: 'streams' });
     expect(await shown(owner, m, 'task')).toEqual(['t-lapse']);
+    expect(await streamRead(owner, m, 'p-lapse', 'mini/s-lapse')).toEqual([1, 2]);
     await hub.storeClock(m.ref, HOUR_MS + 1000);
     expect(await shown(owner, m, 'task')).toEqual([]);
+    expect((await owner.appFetch(`${base(m)}/records`, { body: { v: 1, kind: 'task', ids: ['t-lapse'] } })).body).toEqual({ v: 1, records: [], rest: [] });
+    expect(await owner.appFetch(fileOf(m, 'task', 't-lapse', ft))).toMatchObject(NOT_FOUND);
+    expect(await streamRead(owner, m, 'p-lapse', 'mini/s-lapse')).toEqual([1]);
+    expect(await owner.appFetch(fileOf(m, 'message', messages[1].envelope.id, fm))).toMatchObject(NOT_FOUND);
+    expect(await inBucket(m, ft)).toBe(true);
+    expect(await inBucket(m, fm)).toBe(true);
   });
 
   it('says a machine thirty days silent is silent, and serves nothing of its copy', async () => {
@@ -162,8 +209,8 @@ describe('dropped, lapsed, and gone, as a member reads it', () => {
     });
     for (const way of ['app', 'browser'] as const) {
       expect(await owner.fetch(way, `${base(m)}/index`), way).toMatchObject({ status: 404, body: { error: 'not-found' } });
-      expect(await owner.fetch(way, `${base(m)}/records`, { body: { v: 1, kind: 'task', ids: ['t-left'] } }), way).toMatchObject({ status: 404 });
-      expect((await owner.fetch(way, fileOf(m, 'task', 't-left', file))).status, way).toBe(404);
+      expect(await owner.fetch(way, `${base(m)}/records`, { body: { v: 1, kind: 'task', ids: ['t-left'] } }), way).toMatchObject(NOT_FOUND);
+      expect(await owner.fetch(way, fileOf(m, 'task', 't-left', file)), way).toMatchObject(NOT_FOUND);
     }
     expect(await owner.appFetch(`/api/store/machines/mref-never-0000001/index`)).toMatchObject({ status: 404 });
     const relisted = await generateSigningKey();
@@ -188,7 +235,7 @@ describe('the other member', () => {
       expect(await other.fetch(way, `${base(m)}/stream?kind=message&project=p-1&writer=mini%2Fs-1&after=0`), way).toMatchObject({ status: 404, body: { error: 'not-found' } });
       expect(await other.fetch(way, `${base(m)}/stream?kind=message&project=p-1&writer=mini%2Fs-9&after=0`), way).toMatchObject({ status: 404, body: { error: 'not-found' } });
       const otherFile = await other.fetch(way, fileOf(m, 'task', 't-mine', file));
-      expect(otherFile.status, way).toBe(404);
+      expect(otherFile, way).toMatchObject(NOT_FOUND);
       expect(otherFile.headers.get('x-content-type-options')).toBe('nosniff');
       expect(await other.fetch(way, `${base(m)}/marks`, { method: 'PUT', body: { v: 1, kind: 'message', project: 'p-1', writer: 'mini/s-1', seq: 1 } }), way).toMatchObject({ status: 404 });
     }
@@ -242,6 +289,8 @@ describe('the other member', () => {
     ]);
     await m.sync('task', [wholeRecord('task', 't-sessioned', { n: 1 }, { whose: sessionWhose('s-guest', [guest.id]) })]);
     expect(await shown(guest, m, 'question')).toEqual(['q-theirs']);
+    const read = await guest.appFetch(`${base(m)}/records`, { body: { v: 1, kind: 'question', ids: ['q-theirs', 'q-owner'] } });
+    expect(read.body).toMatchObject({ v: 1, records: [{ envelope: { id: 'q-theirs' }, body: { n: 1 } }], rest: [] });
     expect(await shown(guest, m, 'task')).toBeNull();
     expect((await guest.appFetch(`${base(m)}/records`, { body: { v: 1, kind: 'task', ids: ['t-sessioned'] } })).body).toEqual({ v: 1, records: [], rest: [] });
     expect(await shown(owner, m, 'task')).toEqual(['t-sessioned']);
@@ -403,6 +452,12 @@ describe('a file is served safely', () => {
     const theirs = await other.browserFetch(path);
     expect(theirs.status).toBe(404);
     safe(theirs, 'a record not readable');
+    const ranged = await owner.browserFetch(path, { headers: { Range: 'bytes=0-9' } });
+    expect(ranged.status).toBe(206);
+    safe(ranged, 'a range');
+    const failed = await owner.browserFetch(path, { headers: { [BUCKET_FAULT_HEADER]: 'get' } });
+    expect(failed).toMatchObject({ status: 503, body: { error: 'hub-unavailable' } });
+    safe(failed, 'the bucket failing');
     const beyond = await owner.browserFetch(path, { headers: { Range: `bytes=${made[0].bytes.length}-` } });
     expect(beyond.status).toBe(416);
     safe(beyond, 'a range the file cannot satisfy');
