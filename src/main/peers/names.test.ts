@@ -1,15 +1,23 @@
 // A sminos machine name to its one ref (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §3): over the org
 // protocol's shared vectors, an enrolled machine, a renamed one, and a delegated VM named by its certificate, retired and
 // recreated under its name.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { importSigningKey, keyId, NO_CERTIFICATES, signRecord, SIGNING_DOMAINS, type Certificates, type SignedOrgState } from '../../../apps/org-protocol/src/index.ts';
-import { REF_MINI, REF_VM1, VECTOR_KEYS, VECTORS, ORG } from '../../../apps/org-protocol/vectors/index.ts';
 import { namesOf } from './names';
 
+// the shared vectors, read as files (main's project does not compile the vectors' module)
+const VECTORS_DIR = join(__dirname, '../../../apps/org-protocol/vectors');
+const VECTORS = JSON.parse(readFileSync(join(VECTORS_DIR, 'vectors.json'), 'utf8')) as { fixtures: Record<string, unknown> };
+const VECTOR_KEYS = (JSON.parse(readFileSync(join(VECTORS_DIR, 'keys.json'), 'utf8')) as { keys: Record<'delegation' | 'vm1Next', { pub: string; jwk: JsonWebKey }> }).keys;
 const NOW = new Date('2026-10-28T00:00:00.000Z');
 const fixture = <T>(name: string) => VECTORS.fixtures[name] as T;
 const V2 = fixture<SignedOrgState>('v2').state;
 const VM1 = fixture<Certificates['certs'][number]>('cert vm-1');
+const ORG = VM1.body.org;
+const REF_VM1 = VM1.body.machine;
+const REF_MINI = V2.machines.find((machine) => machine.name === 'mini')!.ref;
 
 /** vm-1's certificate issued again under its name, to another ref and key, by its delegation. */
 async function recreated(): Promise<Certificates['certs'][number]> {
