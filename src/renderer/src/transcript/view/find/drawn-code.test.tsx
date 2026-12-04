@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fold, matchesIn } from '../../model/find';
 import type { Row, RowId, TurnId } from '../../model/rows';
 import { code } from '../markdown/plugins';
+import { parseCacheSize, setParseCache } from '../markdown/parse-cache';
 import { renderRow } from '../rows/test-support';
 import { FIND_PART, rangesIn, wordsOfScope } from './scope';
 import { drawnText } from './test-support';
@@ -167,5 +168,16 @@ describe('findâ€™s off-screen drawing of code blocks and diagrams (decision 27â€
     highlight.mockClear();
     expect(drawnWordsOf(answer, null)).toEqual(detached);
     expect(highlight).not.toHaveBeenCalled();
+  });
+
+  // The merge with performance under load's landing 2 (M18's parse cache), on the review of 2026-12-04: find reads a
+  // finished reply's words off screen and keeps them itself, so its drawing neither reads nor fills the shared cache of
+  // parses that mounted rows rely on
+  it('neither reads nor fills the parse cache of finished replies', () => {
+    setParseCache(true);
+    const before = parseCacheSize();
+    drawnWordsOf(answer, null);
+    drawnWordsOf({ ...answer, id: 'a2' as RowId, markdown: `${MARKDOWN}\n\nOne more line.` } as Row, null);
+    expect(parseCacheSize()).toEqual(before);
   });
 });
