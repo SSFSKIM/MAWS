@@ -39,6 +39,7 @@ import { assertPrivateDirectory, PrivatePathError } from '@shared/host/private-p
 import { checkPrivateFile, removeFile, StateFileError, sweepTemporaries, syncDirectory, writeAtomic } from './files';
 import { moveAnsweredAside, moveRecordsAside, moveStoreAside, STALE_DIRECTORY, staleDirectories, unenrollDirectory } from './unenroll';
 import type { ListBody } from '../store/list';
+import { FleetPaceSchema } from '../fleet/kept';
 
 export const PERMISSION_MODES = ['plan', 'default', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'] as const;
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
@@ -229,6 +230,12 @@ const StoreSyncedSchema = z.strictObject({
 });
 
 /**
+ * Fleet View's reader (FV2, src/endpoint/fleet/kept.ts): the pace and the copies it keeps, made under one enrollment (`of`,
+ * as `store-synced.json`). Absent, or not holding its shape, it is nothing held: losing it costs one read.
+ */
+const FleetKeptSchema = FleetPaceSchema.extend({ of: StoreOfSchema });
+
+/**
  * The hosted store's record of answers (the H2 plan, M3; src/endpoint/store/answered.ts): each press this machine
  * answered, by its key, with the answer's parts as they were sent and when the hub confirmed each. A press in shape is
  * kept with its fingerprint, kind, record and signing time, and its lines whose verdict follows (null: not read yet); one
@@ -333,6 +340,7 @@ export type StoreSyncedFile = z.infer<typeof StoreSyncedSchema>;
 /** The enrollment a store file was made under: its authority and the machine's ref. */
 export type StoreOf = StoreSyncedFile['of'];
 export type StoreAnsweredFile = z.infer<typeof StoreAnsweredSchema>;
+export type FleetKeptFile = z.infer<typeof FleetKeptSchema>;
 export type WebAuthnFile = z.infer<typeof WebAuthnSchema>;
 export type LegacyFile = z.infer<typeof LegacySchema>;
 export type HostsFile = z.infer<typeof HostsSchema>;
@@ -360,6 +368,7 @@ export const FILES = {
   sheetCounted: 'sheet-counted.json', // the question sheet's C6.3: what the hub holds of each sheet
   storeSynced: 'store-synced.json', // the hosted store's H2: what the sync holds of each kind
   storeAnswered: 'store-answered.json', // the hosted store's H2: what this machine answered of each press
+  fleetKept: 'fleet-kept.json', // Fleet View's FV2: the reader's pace and copies
   webauthn: 'webauthn.json',
   hosts: 'hosts.json',
   delegation: 'delegation.json',
@@ -390,6 +399,8 @@ export class EndpointState {
   #storeSynced: StoreSyncedFile | null | undefined = undefined;
   /** The same for the record of answers. */
   #storeAnswered: StoreAnsweredFile | null | undefined = undefined;
+  /** The same for Fleet View's reader (read only where its kinds are on). */
+  #fleetKept: FleetKeptFile | null | undefined = undefined;
   #uid: number | undefined = undefined;
   #log: (line: string) => void = () => {};
   #now: () => number = Date.now;
@@ -583,6 +594,19 @@ export class EndpointState {
     }
     return this.#storeSynced;
   }
+  /** What Fleet View's reader kept, where it was made under `of`; null otherwise (or when nothing is, or it is out of shape). */
+  fleetKept(of: StoreOf): FleetKeptFile | null {
+    if (this.#fleetKept === undefined) {
+      const path = join(this.dir, FILES.fleetKept);
+      try {
+        this.#fleetKept = checkPrivateFile(path, this.#uid) ? (FleetKeptSchema.safeParse(parseJson(fs.readFileSync(path, 'utf8'))).data ?? null) : null;
+      } catch {
+        this.#fleetKept = null;
+      }
+    }
+    const held = this.#fleetKept;
+    return held !== null && sameStoreOf(held.of, of) ? held : null;
+  }
   /** What the hosted store answered of each press, where it was made under `of`; null otherwise (or when nothing is). */
   storeAnswered(of: StoreOf): StoreAnsweredFile['presses'] | null {
     const held = this.#readStoreAnswered();
@@ -668,6 +692,14 @@ export class EndpointState {
     this.#write(FILES.storeSynced, value);
     this.#storeSynced = value;
   }
+  /** Writes what Fleet View's reader keeps, made under its `of`, which must be the enrollment held now (`storeOf`). */
+  setFleetKept(value: FleetKeptFile): void {
+    const now = this.storeOf();
+    if (now === null || !sameStoreOf(now, value.of)) throw new Error('fleet-kept.json is not written: it was made under another enrollment than the one held');
+    const parsed = FleetKeptSchema.parse(value);
+    this.#write(FILES.fleetKept, parsed);
+    this.#fleetKept = parsed;
+  }
   /**
    * Writes what the hosted store answered, made under `of`, which must be the enrollment held now (`storeOf`). A file
    * that could not be read is never written over: it was moved aside when it was read, and if that failed nothing is
@@ -746,6 +778,7 @@ export class EndpointState {
     if (moveStoreAside(this.dir, now) !== null) {
       this.#storeSynced = null;
       this.#storeAnswered = null;
+      this.#fleetKept = null;
     }
     this.#setAuthority(authority);
     return moved;
@@ -791,6 +824,7 @@ export class EndpointState {
     this.#sheetCounted = null;
     this.#storeSynced = null;
     this.#storeAnswered = null;
+    this.#fleetKept = null;
     this.#projectsHeld = {};
     this.#delegation = null;
     this.#provisioning = null;

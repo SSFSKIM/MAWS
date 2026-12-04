@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { PeersListingService } from '../services/peers/service';
 import type { ChannelsService } from '../services/channels/service';
 import type { SpineRoot } from '../services/spine-root';
-import { fleetSource } from './fleet-seam';
+import { FLEET_STORE_DEFAULT_ON, fleetExtras, fleetSource } from './fleet-seam';
 
 const ROW = { session: 's1', machine: 'testhost.test', local: true, state: 'idle' };
 
@@ -68,5 +68,32 @@ describe('fleetSource', () => {
     expect(await source.channel('c1')).toEqual({ ok: false });
     expect(await source.act('{}')).toEqual({ started: false });
     expect(await source.doorSet()).toEqual({ is: 'unknown' });
+  });
+});
+
+// F2: the switch, read once where the daemon builds the endpoint's extras.
+describe('fleetExtras', () => {
+  const spine = () => spineOf({});
+
+  it('gives the endpoint nothing where MAWS_FLEET_STORE is unset, while the default is off, and loads nothing', () => {
+    expect(FLEET_STORE_DEFAULT_ON).toBe(false);
+    const s = spine();
+    const lines: string[] = [];
+    expect(fleetExtras(s, {}, (line) => void lines.push(line))).toEqual({});
+    expect(s.ensure).not.toHaveBeenCalled();
+    expect(lines).toEqual([]);
+  });
+
+  it('gives both kinds on at `1`, and built but off at `0`, loading nothing until a kind asks', () => {
+    const s = spine();
+    expect(fleetExtras(s, { MAWS_FLEET_STORE: '1' }, () => {}).fleet).toMatchObject({ on: true });
+    expect(fleetExtras(s, { MAWS_FLEET_STORE: '0' }, () => {}).fleet).toMatchObject({ on: false });
+    expect(s.ensure).not.toHaveBeenCalled();
+  });
+
+  it('takes any other value as unset, and says so once', () => {
+    const lines: string[] = [];
+    expect(fleetExtras(spine(), { MAWS_FLEET_STORE: 'yes' }, (line) => void lines.push(line))).toEqual({});
+    expect(lines).toHaveLength(1);
   });
 });
