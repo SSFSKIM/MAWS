@@ -727,8 +727,9 @@ export function registerSheet(service: SheetService, register: Register): void {
     const op = context.op;
     if (op === undefined) return refused('A remote put is a claimed act.');
     // The C6 recomposition (the branch review): a record this build cannot read is shown to another device as that alone,
-    // so it takes no line from one either; the inventory's word, as the page's `unreadable` is
-    if (service.summary(service.resolve(session)?.storage ?? session)?.unreadable === true) return refused(UNREADABLE_PUT);
+    // so it takes no line from one either; the inventory's word, as the page's `unreadable` is. The phone's put is refused
+    // already, in its own words, since its check finds no model (`admitPut`)
+    if (op.clientClass === 'native-mac' && service.summary(service.resolve(session)?.storage ?? session)?.unreadable === true) return refused(UNREADABLE_PUT);
     // C6.3 (V8): the phone's lines checked against a model this act's own read verified, before the door
     const refusal = await admitPut(op.clientClass, () => service.readVerified(session), lines, bound);
     if (refusal !== null) return refusal;
