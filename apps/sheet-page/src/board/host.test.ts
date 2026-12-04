@@ -297,4 +297,15 @@ describe('the page’s board host’s files', () => {
     expect(await host.act(WITH_FILE)).toMatchObject({ ok: false, why: 'failed' }); // a new line again, on a task not current
     expect(sent).toHaveLength(1);
   });
+
+  it('stages a file under the pairing and the connection it was admitted under, however late it is handed', async () => {
+    for (const move of [(at: { pairing: number; link: number | null }) => void (at.pairing += 1), (at: { pairing: number; link: number | null }) => void (at.link = 1)]) {
+      const at = { pairing: 0, link: 0 as number | null };
+      const { host, stage } = staging(() => true, [], at);
+      const admitted = host.admit();
+      move(at);
+      expect(await host.stage(FILE, admitted)).toMatchObject({ ok: false, why: 'failed' });
+      expect(stage).not.toHaveBeenCalled();
+    }
+  });
 });

@@ -11,7 +11,8 @@ import { lineText } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardRead, BoardTask } from '@shared/task-board/model';
 import { DEFAULT_BOARD_VIEW } from '@shared/task-board/view';
 import type { TaskBoardHost } from './host';
-import { DRAFT_FILES_MAX, EMPTY_BOARD_MEMORY, type BoardMemory } from './memory';
+import { detach, DRAFT_FILES_MAX, press, taskMemory } from './memory';
+import { keptMemory, useKeptMemory, type KeptMemory } from './test-support/kept-memory';
 import { TaskBoard } from './TaskBoard';
 import { pinTask } from './test-support/pin';
 
@@ -31,7 +32,7 @@ function filesHost() {
   const stagings: { file: Blob; answer(result: AttachedStageResult): void }[] = [];
   const answers: ((line: BoardActLine) => BoardActResult)[] = [];
   let keys = 0;
-  const state = { takes: true, current: true };
+  const state = { takes: true, current: true, link: 0 };
   const host: TaskBoardHost & { lines: BoardActLine[]; stagings: typeof stagings; state: typeof state; answer(next: (line: BoardActLine) => BoardActResult): void } = {
     lines,
     stagings,
@@ -51,7 +52,12 @@ function filesHost() {
       return state.takes;
     },
     openLink: () => {},
-    stage: (file) => new Promise<AttachedStageResult>((resolve) => stagings.push({ file, answer: resolve })),
+    // as the surfaces' hosts do: a staging goes only under the connection it was admitted under, while it takes files
+    admit: () => {
+      const at = state.link;
+      return () => state.takes && state.link === at;
+    },
+    stage: (file, admitted) => (admitted !== undefined && !admitted() ? Promise.resolve({ ok: false, why: 'failed', message: 'Let go.' }) : new Promise<AttachedStageResult>((resolve) => stagings.push({ file, answer: resolve }))),
   };
   theHost = host;
   return host;
@@ -61,18 +67,20 @@ function filesHost() {
 // surface's own read moves both at once
 const snapshot = (tasks: BoardTask[], files: boolean): BoardRead => ({ ok: true, board: { v: 1, seq: 3, tasks, set: 7 }, ...(files && { files: true as const }) });
 
-// A surface: the memory and the chosen task kept outside the board, the card drawn from the snapshot, which is read
-// again as the host's word moves
-// again as the host's word moves; `changing`, told of each change the board asks of the memory, before it is made
-function Surface({ host, chosen: initial = 't1', tasks = [T1, T2], changing }: { host: TaskBoardHost; chosen?: string; tasks?: BoardTask[]; changing?: () => void }) {
-  const [memory, setMemory] = useState<BoardMemory>(EMPTY_BOARD_MEMORY);
+// A surface: the memory (`kept`, where the test holds it) and the chosen task kept outside the board, the card drawn
+// from the snapshot, which is read again as the host's word moves; a new `mount` mounts the board anew over them, as the
+// app's page does at a navigation
+function Surface({ host, chosen: initial = 't1', tasks = [T1, T2], kept: given, mount = 0 }: { host: TaskBoardHost; chosen?: string; tasks?: BoardTask[]; kept?: KeptMemory; mount?: number }) {
+  const [own] = useState(() => keptMemory());
+  const kept = given ?? own;
+  const memory = useKeptMemory(kept);
   const [chosen, setChosen] = useState<string | null>(initial);
   const board = snapshot(tasks, host.takesFiles);
   const card = (id: string) => {
     const task = tasks.find((entry) => entry.id === id);
     return task === undefined ? null : { task, seq: 3, set: 7, files: true as const };
   };
-  return <TaskBoard board={board} closed={null} card={card} chosen={chosen} onChoose={setChosen} view={DEFAULT_BOARD_VIEW} onView={() => {}} host={host} memory={memory} onMemory={(update) => (changing?.(), setMemory(update))} />;
+  return <TaskBoard key={mount} board={board} closed={null} card={card} chosen={chosen} onChoose={setChosen} view={DEFAULT_BOARD_VIEW} onView={() => {}} host={host} memory={memory} onMemory={kept.apply} />;
 }
 
 const settle = () => act(async () => {});
@@ -412,27 +420,28 @@ describe('what the door answered an act with files (K39, K41; Y35)', () => {
   it('a held line whose resend finds files no longer taken is held again, and goes once they are taken again', async () => {
     const host = filesHost();
     let lose = false;
-    const changing = () => {
+    const kept = keptMemory();
+    kept.before = () => {
       if (!lose) return;
       lose = false;
       host.state.takes = false; // the grant gone between the render that saw it and the resend
     };
-    const { rerender } = render(<Surface host={host} changing={changing} />);
+    const { rerender } = render(<Surface host={host} kept={kept} />);
     await pick(new File([PNG], 'shot.png'));
     await answerStaging(host, 0, { ok: true, file: SHOT });
     host.state.takes = false;
-    rerender(<Surface host={host} changing={changing} />);
+    rerender(<Surface host={host} kept={kept} />);
     fireEvent.click(button('Done')!);
     await settle();
     expect(cardOf('t1').querySelector('[data-task-waiting]')).not.toBeNull();
     lose = true;
     host.state.takes = true;
-    rerender(<Surface host={host} changing={changing} />);
+    rerender(<Surface host={host} kept={kept} />);
     await settle();
     expect(host.lines).toEqual([]);
     expect(cardOf('t1').querySelector('[data-task-waiting]')).not.toBeNull();
     host.state.takes = true;
-    rerender(<Surface host={host} changing={changing} />);
+    rerender(<Surface host={host} kept={kept} />);
     await vi.waitFor(() => expect(host.lines).toHaveLength(1));
     expect(host.lines).toMatchObject([{ act: 'done', files: [{ id: SHOT.id, name: 'shot.png' }] }]);
   });
@@ -458,5 +467,71 @@ describe('what the door answered an act with files (K39, K41; Y35)', () => {
     fireEvent.click(button('Send again')!);
     await settle();
     expect(host.lines).toMatchObject([{ act: 'done', files: [{ id: SHOT.id, name: 'shot.png' }] }]);
+  });
+
+describe('what the board sends, as the memory it shares stands (round 2)', () => {
+  it('a file taken out on a board mounted anew is not staged when its check ends on the board it was chosen on', async () => {
+    const host = filesHost();
+    const kept = keptMemory();
+    const { rerender } = render(<Surface host={host} kept={kept} />);
+    const slow = slowFile('shot.png');
+    fireEvent.change(picker()!, { target: { files: [slow.file] } });
+    rerender(<Surface host={host} kept={kept} mount={1} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }));
+    expect(tiles()).toEqual([]);
+    slow.release();
+    await settle();
+    await settle();
+    expect(host.stagings).toEqual([]);
+  });
+
+  it('a file whose check ends after the connection moved is not staged, and its tile says so', async () => {
+    const host = filesHost();
+    render(<Surface host={host} />);
+    const slow = slowFile('shot.png');
+    fireEvent.change(picker()!, { target: { files: [slow.file] } });
+    host.state.link = 1; // a reconnect while its first bytes are read
+    slow.release();
+    await vi.waitFor(() => expect(tiles()).toEqual([['shot.png', 'refused', 'Could not be attached; try again.']]));
+    expect(host.stagings).toEqual([]);
+  });
+
+  it('a waiting press ready to go sends nothing where a Remove reached the memory before it was claimed', async () => {
+    const host = filesHost();
+    const kept = keptMemory();
+    render(<Surface host={host} kept={kept} />);
+    await pick(new File([PNG], 'shot.png'));
+    fireEvent.change(field(), { target: { value: 'this is what I see' } });
+    fireEvent.click(button('Comment')!);
+    await settle();
+    const ref = taskMemory(kept.get(), 't1').files[0]!.ref;
+    kept.before = (update) => {
+      const now = kept.get();
+      if (taskMemory(now, 't1').pending !== null || taskMemory(update(now), 't1').pending === null) return;
+      kept.before = null;
+      kept.apply((memory) => detach(memory, 't1', ref)); // the Remove, first
+    };
+    await answerStaging(host, 0, { ok: true, file: SHOT });
+    await settle();
+    expect(host.lines).toEqual([]);
+    expect(taskMemory(kept.get(), 't1').pending).toBeNull();
+  });
+
+  it('a press sends nothing where another act on the task reached the memory before it', async () => {
+    const host = filesHost();
+    const kept = keptMemory();
+    render(<Surface host={host} kept={kept} />);
+    fireEvent.change(field(), { target: { value: 'which account?' } });
+    const other = '00000000-0000-4000-8000-0000000000aa';
+    kept.before = (update) => {
+      const now = kept.get();
+      if (taskMemory(now, 't1').pending !== null || taskMemory(update(now), 't1').pending === null) return;
+      kept.before = null;
+      kept.apply((memory) => press(memory, T1, 'comment', other, null).memory); // a press on another board, first
+    };
+    fireEvent.click(button('Comment')!);
+    await settle();
+    expect(host.lines).toEqual([]);
+    expect(taskMemory(kept.get(), 't1').pending?.key).toBe(other);
   });
 });

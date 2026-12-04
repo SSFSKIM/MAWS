@@ -10,6 +10,7 @@ import type { BoardActLine, BoardActResult, BoardRead, BoardTask, BoardVerdict }
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import type { TaskBoardHost } from './host';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from './memory';
+import { keptMemory, useKeptMemory } from './test-support/kept-memory';
 import { TaskBoard, type TaskBoardProps } from './TaskBoard';
 import { PIN_LIST, pinTask } from './test-support/pin';
 
@@ -54,10 +55,11 @@ function recordingHost(changes: Partial<TaskBoardHost> = {}) {
 // A snapshot as a reader older than the set's version 6 prints it, with no `set`, unless one is named
 const snapshot = (tasks: BoardTask[], seq = 3, set?: number): BoardRead => ({ ok: true, board: { v: 1, seq, tasks, ...(set !== undefined && { set }) } });
 
-// A surface: the memory, the chosen task and the view kept outside the board, the card drawn from the snapshot (or the
+// A surface: the memory (kept as a surface's store keeps it), the chosen task and the view kept outside the board, the card drawn from the snapshot (or the
 // closed tasks), with that read's `set`
 function Surface(props: Partial<TaskBoardProps> & { host: TaskBoardHost; board: BoardRead | null; chosen?: string | null; memory?: BoardMemory; view?: BoardView }) {
-  const [memory, setMemory] = useState(props.memory ?? EMPTY_BOARD_MEMORY);
+  const [kept] = useState(() => keptMemory(props.memory ?? EMPTY_BOARD_MEMORY));
+  const memory = useKeptMemory(kept);
   const [chosen, setChosen] = useState<string | null>(props.chosen ?? null);
   const [view, setView] = useState<BoardView>(props.view ?? DEFAULT_BOARD_VIEW);
   const card = (id: string) => {
@@ -71,7 +73,7 @@ function Surface(props: Partial<TaskBoardProps> & { host: TaskBoardHost; board: 
     setView(next);
     props.onView?.(next);
   };
-  return <TaskBoard closed={null} card={card} onChoose={setChosen} onMemory={(update) => setMemory(update)} {...props} chosen={chosen} memory={memory} view={view} onView={onView} />;
+  return <TaskBoard closed={null} card={card} onChoose={setChosen} onMemory={kept.apply} {...props} chosen={chosen} memory={memory} view={view} onView={onView} />;
 }
 
 const wide = () => vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 1280, height: 800, top: 0, left: 0, right: 1280, bottom: 800, x: 0, y: 0, toJSON: () => ({}) });

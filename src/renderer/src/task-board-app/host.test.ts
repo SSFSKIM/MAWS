@@ -395,7 +395,7 @@ describe('appTaskBoardHost’s files', () => {
     expect((fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines)).toEqual([[lineText(withFile)], [lineText(withFile)]]);
   });
 
-  it('stops an upload once its link moves or no longer takes files: no further piece, no commit, and the upload dropped', async () => {
+  it('stops an upload once its link moves or no longer takes files: no further piece and no commit; dropped on the link it began on, and never on the next', async () => {
     for (const lose of ['link', 'files'] as const) {
       let link = 0;
       let takes = true;
@@ -407,8 +407,21 @@ describe('appTaskBoardHost’s files', () => {
         return step.step === 'begin' ? { ok: true, upload: 'u1' } : step.step === 'commit' ? { ok: true, file: STAGED } : { ok: true };
       });
       expect(await files(fake, () => takes, undefined, () => link).stage(new Blob([threeMiB()])), lose).toMatchObject({ ok: false, why: 'failed' });
-      await vi.waitFor(() => expect((fake.invoked('taskBoard.stage') as { step: string }[]).map((step) => step.step), lose).toEqual(['begin', 'append', 'drop']));
+      const expected = lose === 'link' ? ['begin', 'append'] : ['begin', 'append', 'drop'];
+      await vi.waitFor(() => expect((fake.invoked('taskBoard.stage') as { step: string }[]).map((step) => step.step), lose).toEqual(expected));
+      await new Promise((settled) => setTimeout(settled, 0));
+      expect((fake.invoked('taskBoard.stage') as { step: string }[]).map((step) => step.step), lose).toEqual(expected);
     }
+  });
+
+  it('stages a file under the link it was admitted under: admitted before the link moved, nothing of it is asked', async () => {
+    let link = 0;
+    const fake = steps(() => ({ ok: true }));
+    const host = files(fake, () => true, undefined, () => link);
+    const admitted = host.admit();
+    link = 1;
+    expect(await host.stage(new Blob([new Uint8Array(8)]), admitted)).toMatchObject({ ok: false, why: 'failed' });
+    expect(fake.invoked('taskBoard.stage')).toEqual([]);
   });
 
   it('drops an upload whose commit’s answer the wire did not carry, the commit perhaps never made', async () => {
