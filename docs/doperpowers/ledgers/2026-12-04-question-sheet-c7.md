@@ -17,10 +17,14 @@ Phase 1 only: the parts that change no default. Phase 2 (new launches served no 
 ## Progress
 
 - [x] (2026-12-04) Worktree `.claude/worktrees/qs-c7`, branch `question-sheet-c7` from `origin/master` `da1f9e54a`. The composite at the pin was read there (C7, §7, §9, §11, X6, Acceptance 12 and 13); it has not changed since the pin.
+- [x] (2026-12-04) Decision 9, the prestart: the engine host marks a hidden launch's engine `MAWS_PRESTART=1`, on its plan and outside the spec an adoption compares (`fd1dfdb3f`; `src/engine-host/prestart.test.ts`: the hidden plan is marked, its adoption still matches, a launch that is not a prestart is unmarked). sminos 1.80.0 (doperpowers branch `question-sheet-c7`) holds such an engine's sheet start until its first prompt, so one never adopted makes no record; the reason the route crosses into sminos is in sminos's ledger. With an earlier sminos the mark is inert.
+- [x] (2026-12-04) Decision 9, the keeper lookup: measured over 1,000 records seeded on disk (a tenth moved, some fallen back, some unreadable with and without a named keeper). Every caller runs on mawsd's one loop, and the endpoint's sheet count resolves every held record at each inventory and at every `session.changed`: one such pass cost a median 20.2 ms with the scan on the second Mac under load about 6, past a 16 ms frame and growing with the square of the records. Taken: a reverse map of keepers and former keepers kept by the held records' own map (`src/services/sheet/keepers.ts`), its answers held equal to the old scan's by a property test (60 seeds × 200 steps over every case the resolve comments name) and through the disk; the same pass now 0.233 ms on the second Mac and 0.629 ms on a CI shard, the measuring test asserting under 16 ms (`c0fe40a79`, `62cf31eaf`; tracker row removed). The service's 2 s poll also checked held records against the listing with an array search; it reads a set now (`27645bf64`).
 
 ## Decisions
 
 ## Gate runs
+
+- `62cf31eaf` (the keeper lookup), static, unit, probes: GREEN, https://github.com/SSFSKIM/MAWS/actions/runs/47390225936.
 
 ## Reviews
 
