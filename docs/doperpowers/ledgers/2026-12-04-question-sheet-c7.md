@@ -65,6 +65,8 @@ Approved by the dispatcher on 2026-12-04 as written below, with the reading "eit
 ## Gate runs
 
 - `62cf31eaf` (the keeper lookup), static, unit, probes: GREEN, https://github.com/SSFSKIM/MAWS/actions/runs/47390225936.
+- `3d12b5646` (one wording), static, unit, probes: GREEN, https://github.com/SSFSKIM/MAWS/actions/runs/47390201236.
+- `b44875dac` (the branch with the prestart's mark, the keeper lookup and the wording merged), static, unit, probes: success, https://github.com/SSFSKIM/MAWS/actions/runs/47392929364.
 
 ## Reviews
 
