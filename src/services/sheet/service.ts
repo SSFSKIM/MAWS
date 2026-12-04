@@ -270,7 +270,8 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
         const entry = entries.get(session);
         if (entry === undefined || entry.stamp === null || entry.stamp !== (await stampOf(session))) reads.push(refresh(session));
       }
-      for (const session of entries.keys()) if (!listed.includes(session)) reads.push(refresh(session));
+      const isListed = new Set(listed); // the question sheet's C7: a machine's worth of records, not a few
+      for (const session of entries.keys()) if (!isListed.has(session)) reads.push(refresh(session));
       await Promise.all(reads);
       if (stopped) return;
       const was = inventory;
