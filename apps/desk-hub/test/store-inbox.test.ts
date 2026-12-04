@@ -31,6 +31,9 @@ const bytesOf = (seed: number, length: number) => Uint8Array.from({ length }, (_
 const index = (member: StoreMember, m: StoreMachine, way: Way = 'app') => member.fetch(way, `/api/store/machines/${m.ref}/index`);
 const receiptOf = (key: string, receipt: Record<string, unknown> = { verdict: 'applied' }): PressAnswer => ({ v: 1, key, at: iso(Date.now()), part: 'receipt', receipt });
 const verdictOf = (key: string, line: string, verdict: Record<string, unknown>): PressAnswer => ({ v: 1, key, at: iso(Date.now()), part: 'verdict', line, verdict });
+/** A page of the machine's presses, as its body reads. */
+const handed = async (m: StoreMachine, after: { recorded: string; key: string } | null = null) =>
+  (await m.presses(after)).body as unknown as { presses: Array<{ press: { key: string }; recorded: string }>; more: boolean };
 /** Presses in the order a machine is handed them: by the store's time of recording, then by key. */
 const inOrder = <T extends { press: { key: string }; recorded: string }>(presses: T[]) =>
   [...presses].sort((a, b) => (a.recorded === b.recorded ? (a.press.key < b.press.key ? -1 : 1) : a.recorded < b.recorded ? -1 : 1));
@@ -87,7 +90,7 @@ describe('a press', () => {
     expect(await owner.cancel('browser', m.ref, kept.key)).toMatchObject({ status: 409, body: { error: 'answered' } });
     const given = await owner.press('mac', m.ref);
     await owner.send('app', given);
-    expect((await m.presses()).body.presses.map((p: { press: { key: string } }) => p.press.key)).toEqual([given.key]);
+    expect((await handed(m)).presses.map((p) => p.press.key)).toEqual([given.key]);
     expect(await owner.cancel('app', m.ref, given.key)).toMatchObject({ status: 409, body: { error: 'handed' } });
     await m.answers([receiptOf(given.key)]);
     for (const first of ['cancel', 'presses'] as const) {
@@ -96,11 +99,11 @@ describe('a press', () => {
       const cancel = () => owner.cancel('app', m.ref, raced.key);
       const hand = () => m.presses();
       const [cancelled, page] = first === 'cancel' ? await Promise.all([cancel(), hand()]) : await Promise.all([hand(), cancel()]).then(([p, c]) => [c, p] as const);
-      const handed = (page.body.presses as Array<{ press: { key: string } }>).some((p) => p.press.key === raced.key);
-      if (handed) expect(cancelled, first).toMatchObject({ status: 409, body: { error: 'handed' } });
+      const wasGiven = (page.body.presses as Array<{ press: { key: string } }>).some((p) => p.press.key === raced.key);
+      if (wasGiven) expect(cancelled, first).toMatchObject({ status: 409, body: { error: 'handed' } });
       else expect(cancelled, first).toMatchObject({ status: 200, body: { fate: { end: 'cancelled' } } });
-      expect((await owner.fate('app', m.ref, raced.key)).body.fate.state, first).toBe(handed ? 'handed' : 'answered');
-      if (handed) await m.answers([receiptOf(raced.key)]);
+      expect((await owner.fate('app', m.ref, raced.key)).body.fate.state, first).toBe(wasGiven ? 'handed' : 'answered');
+      if (wasGiven) await m.answers([receiptOf(raced.key)]);
     }
   });
 
@@ -242,13 +245,12 @@ describe('a page of presses', () => {
       sent.push({ press, recorded: (await owner.send('app', press)).body.recorded });
     }
     const big = inOrder(sent);
-    const first = (await m.presses()).body;
+    const first = await handed(m);
     expect(first.more).toBe(true);
     expect(first.presses).toHaveLength(4);
     expect(first.presses).toEqual(big.slice(0, 4));
-    const last = first.presses.at(-1);
-    const rest = (await m.presses({ recorded: last.recorded, key: last.press.key })).body;
-    expect(rest).toEqual({ v: 1, presses: big.slice(4), more: false });
+    const last = first.presses.at(-1)!;
+    expect(await handed(m, { recorded: last.recorded, key: last.press.key })).toEqual({ v: 1, presses: big.slice(4), more: false });
   });
 });
 
