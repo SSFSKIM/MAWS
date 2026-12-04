@@ -66,7 +66,7 @@ function scene() {
   const emitted: { revision: number; reader: boolean }[] = [];
   const calls: { name: string; input: unknown }[] = [];
   const handlers = new Map<string, (input: never, context: never) => unknown>();
-  const head = { state: { machines: [{ name: 'vm-b', ref: VM }, { name: 'mac-c', ref: MAC2 }], machineNames: [{ name: 'vm-b', ref: VM }, { name: 'mac-c', ref: MAC2 }] } };
+  const head = { state: { machines: [{ name: 'vm-b', ref: VM }, { name: 'mac-c', ref: MAC2 }], machineNames: [{ name: 'vm-b', ref: VM }, { name: 'mac-c', ref: MAC2 }], revoked: [], retired: [] } };
   const certificates = { certs: [], retirements: [] };
   const deps: PeersDeps = {
     local: LOCAL,
