@@ -9,8 +9,8 @@
 //   it is read ("Loading…" on it) and plays in its place with the engine's own controls, at a placed picture's width
 //   (K31, K32). One the engine cannot play says so.
 // - A picture in a row: a thumbnail 96 px tall, its name beneath, cut in the middle where it is long (K32).
-// - A file that cannot be shown (its bytes gone, of another kind, past its bound, or a surface with no host): a tile with
-//   its name and the sentence (K34).
+// - A file that cannot be shown (its bytes gone, of another kind, past its bound, a picture the engine cannot decode, or a
+//   surface with no host): a tile with its name and the sentence (K34).
 import { useEffect, useRef, useState } from 'react';
 import type { AttachedFileHost } from '@shared/attached-files/host';
 import { isVideo, type AttachedFile as AttachedFileRecord } from '@shared/attached-files/kinds';
@@ -60,12 +60,21 @@ function CannotShow({ file, as, words, sentence = words.cannotShow }: Pick<Attac
   );
 }
 
-export function AttachedFile({ file, host, as, alt, words }: AttachedFileProps) {
+/**
+ * One file drawn: a placed one in the text or a row's tile. Its state (a press, a failure) belongs to the file it was
+ * drawn for, by its id and its name, so a file replaced under the same name (Y9) starts afresh, wherever a surface draws it.
+ */
+export function AttachedFile(props: AttachedFileProps) {
+  return <OneFile key={`${props.file.id}/${props.file.name}`} {...props} />;
+}
+
+function OneFile({ file, host, as, alt, words }: AttachedFileProps) {
   const loads = useFileLoads();
   const load = useFileLoad(loads, file.id);
   const video = isVideo(file.kind);
   const [playing, setPlaying] = useState(false); // a video pressed
   const [unplayable, setUnplayable] = useState(false); // a video the engine could not play
+  const [undrawable, setUndrawable] = useState(false); // a picture the engine could not decode
   const place = useRef<HTMLSpanElement>(null);
   const name = alt || file.name;
 
@@ -76,7 +85,7 @@ export function AttachedFile({ file, host, as, alt, words }: AttachedFileProps) 
   }, [video, host, loads, file]);
 
   const kept = { 'data-attached-file': file.id, 'data-attached-as': as, 'data-attached-kind': file.kind } as const;
-  if (host === null || load.state === 'failed') {
+  if (host === null || load.state === 'failed' || undrawable) {
     return (
       <span {...kept} ref={place} className={as === 'placed' ? 'my-1 block max-w-full' : 'inline-flex'}>
         <CannotShow file={file} as={as} words={words} />
@@ -131,7 +140,7 @@ export function AttachedFile({ file, host, as, alt, words }: AttachedFileProps) 
       {ready ? (
         <FullSize file={file} url={load.url} alt={name} words={words}>
           <button type="button" className={`${PRESS} block max-w-full cursor-zoom-in`}>
-            <img src={load.url} alt={name} className={as === 'placed' ? 'block max-h-[480px] max-w-full' : 'block h-24 w-auto max-w-[240px] rounded-sm object-contain'} />
+            <img src={load.url} alt={name} onError={() => setUndrawable(true)} className={as === 'placed' ? 'block max-h-[480px] max-w-full' : 'block h-24 w-auto max-w-[240px] rounded-sm object-contain'} />
           </button>
         </FullSize>
       ) : (

@@ -23,7 +23,7 @@ export function AttachedFiles({ files, host, label, words }: AttachedFilesProps)
       )}
       <div className="flex min-w-0 flex-wrap items-start gap-2">
         {files.map((file) => (
-          <AttachedFile key={file.name} file={file} host={host} as="tile" words={words} />
+          <AttachedFile key={`${file.id}/${file.name}`} file={file} host={host} as="tile" words={words} />
         ))}
       </div>
     </div>

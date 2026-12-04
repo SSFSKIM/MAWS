@@ -159,4 +159,43 @@ describe('the board’s page and a task’s files', () => {
     expect(card('t1')!.querySelector(`[data-attached-as="placed"][data-attached-file="${FILE.id}"]`)).not.toBeNull();
     expect(fake.invoked('taskBoard.file')).toEqual([{ id: FILE.id, offset: 0, length: 1024 * 1024 }]);
   });
+
+  // A picture read and drawn, its URL recorded; and a video beside it, not yet pressed
+  const RUN = { id: 'cd'.repeat(32), name: 'run.webm', kind: 'video/webm' as const, bytes: 6786 };
+  const PAGE = { ok: true, kind: 'image/png', bytes: 8, content: btoa('\x89PNG\r\n\x1a\n') };
+  const both = (files?: true): BoardRead => ({ ok: true, board: { v: 1, set: 7, seq: 3, tasks: [pinTask({ body: '![the console](console.png) ![](run.webm)', files: [FILE, RUN] }), pinTask({ files: [] }, 't2')] }, ...(files && { files }) });
+  async function drawn() {
+    const urls = { made: [] as string[], revoked: [] as string[] };
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const url = `blob:test/${urls.made.length + 1}`;
+      urls.made.push(url);
+      return url;
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => void urls.revoked.push(url));
+    await opened('t1', ON(), both(true));
+    await answer('taskBoard.file', PAGE);
+    expect(card('t1')!.querySelector('img[src="blob:test/1"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Play run.webm' })).not.toBeNull();
+    return urls;
+  }
+
+  it('lets go of a card’s files when the link is lost, and asks the daemon found again for none until a read of it says it reads files (Y23)', async () => {
+    const urls = await drawn();
+    act(() => fake.event('machines.changed', daemonLink(false)));
+    act(() => fake.event('machines.changed', daemonLink(true)));
+    expect(urls.revoked, 'the picture’s URL, with the grant it was read under').toEqual(['blob:test/1']);
+    expect(card('t1')!.querySelector('[data-attached-file]'), 'the card held from before draws no file').toBeNull();
+    await answer('taskBoard.state', ON());
+    await answer('taskBoard.board', both()); // a daemon of before B7 in its place
+    expect(card('t1')!.querySelector('[data-attached-file]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Play run.webm' })).toBeNull();
+    expect(fake.invoked('taskBoard.file')).toHaveLength(1);
+  });
+
+  it('revokes the URLs a card made when another task is chosen (Y31)', async () => {
+    const urls = await drawn();
+    act(() => openTaskBoard('t2'));
+    expect(card('t2')).not.toBeNull();
+    expect(urls.revoked).toEqual(['blob:test/1']);
+  });
 });

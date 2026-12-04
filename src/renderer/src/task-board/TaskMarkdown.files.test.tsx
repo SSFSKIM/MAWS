@@ -3,6 +3,7 @@
 // file component and by nothing of the agent's markup, every other image as before, and the one reading of the body is
 // handed up, its unplaced files the ones no image names.
 import { act, cleanup, render } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachedFileHost } from '@shared/attached-files/host';
 import type { BodyReading } from '@shared/task-board/body';
@@ -78,6 +79,23 @@ describe('a body with files (Y8, §35)', () => {
     const view = render(<TaskMarkdown markdown="![the console](console.png)" host={{ openLink: () => {} }} files={FILES} onRead={(reading) => readings.push(reading)} />);
     expect(view.container.querySelector('[data-attached-cannot]')!.textContent).toBe('console.pngThis file can’t be shown here.');
     expect(readings.at(-1)!.unplaced).toEqual([RUN]);
+  });
+
+  it('draws a file placed inside a link just after the link, which keeps its words: a press on the picture opens it at full size and follows nothing', async () => {
+    const opened: string[] = [];
+    const host = { openLink: (url: string) => void opened.push(url), file: (id: string) => Promise.resolve({ ok: true as const, url: `blob:test/${id.slice(0, 1)}`, release: () => {} }) };
+    const view = render(<TaskMarkdown markdown="See [![the console](console.png)](https://example.com/run) now." host={host} files={FILES} />);
+    await act(async () => {});
+    const link = view.getByRole('link', { name: 'the console' });
+    const picture = view.getByRole('button', { name: 'the console' });
+    expect(link.contains(picture)).toBe(false);
+    expect(picture.closest('a')).toBeNull();
+    await userEvent.click(picture);
+    expect(view.getByRole('dialog')).not.toBeNull();
+    expect(opened).toEqual([]);
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(link);
+    expect(opened).toEqual(['https://example.com/run']);
   });
 
   it('builds the placed element from the reading alone: the agent’s alternative text is text, and no address reaches it', async () => {

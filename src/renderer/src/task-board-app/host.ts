@@ -19,7 +19,8 @@
 //
 // A task's file (the Task Board's B7, §35, Y18) is read over the wire's `taskBoard.file` in pages of ATTACHED_PAGE_BYTES
 // until its size is read, each page's size and kind equal to the first's, and drawn from an object URL of the bytes,
-// which the card releases. Bytes of another kind than the record's, or past the kind's bound, are `gone`; a page that
+// which the card releases. A card left ends the read at once on this side; a page already asked of main may finish there
+// (the bridge has no cancel), and its answer is let go. Bytes of another kind than the record's, or past the kind's bound, are `gone`; a page that
 // does not match the first, a call the wire did not carry, or a read the card ended, `failed`.
 //
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
@@ -63,7 +64,28 @@ function bytesOf(content: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-// A file's bytes read in pages over the wire, as an object URL typed `kind`
+// The wire's answer to a call, or `ended` as soon as `signal` ends the read: the bridge has no cancel, so a page already
+// asked of main may still be read there, and its answer, arriving late, is let go
+function untilEnded<T>(call: Promise<T>, signal: AbortSignal): Promise<T | 'ended'> {
+  if (signal.aborted) return Promise.resolve('ended');
+  return new Promise((resolve, reject) => {
+    const end = () => resolve('ended');
+    signal.addEventListener('abort', end, { once: true });
+    call.then(
+      (value) => {
+        signal.removeEventListener('abort', end);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', end);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}
+
+// A file's bytes read in pages over the wire, as an object URL typed `kind`; a read its signal ends answers `failed` at
+// once, makes no URL and asks for no further page
 async function readFile(client: MawsBridge, id: string, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad> {
   const pages: Uint8Array<ArrayBuffer>[] = [];
   let size: number | null = null;
@@ -71,8 +93,8 @@ async function readFile(client: MawsBridge, id: string, kind: AttachedKind, sign
   try {
     while (size === null || offset < size) {
       if (signal.aborted) return { ok: false, why: 'failed' };
-      const result = await client.invoke('taskBoard.file', { id, offset, length: ATTACHED_PAGE_BYTES });
-      if (!result.ok) return { ok: false, why: 'failed' };
+      const result = await untilEnded(client.invoke('taskBoard.file', { id, offset, length: ATTACHED_PAGE_BYTES }), signal);
+      if (result === 'ended' || !result.ok) return { ok: false, why: 'failed' };
       const page = result.value;
       if (!page.ok) return { ok: false, why: page.why };
       if (size === null) {

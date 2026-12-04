@@ -99,6 +99,31 @@ describe('a placed picture (K29, K30)', () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it('closes at full size with one Escape after the keyboard Tabs to its close button, the keyboard back on the picture', async () => {
+    const { host, reads, ready } = recordingHost();
+    render(<AttachedFile file={PICTURE} host={host} as="placed" alt="the console" words={WORDS} />);
+    act(() => Observer.near());
+    await reads[0]!.answer(ready());
+    const opener = screen.getByRole('button', { name: 'the console' });
+    await userEvent.click(opener);
+    await userEvent.tab();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }));
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('says a picture the engine cannot decode by its name (K34), and offers no full size', async () => {
+    const { host, reads, ready } = recordingHost();
+    const { container } = render(<AttachedFile file={PICTURE} host={host} as="placed" alt="the console" words={WORDS} />);
+    act(() => Observer.near());
+    await reads[0]!.answer(ready());
+    act(() => void screen.getByRole('img', { name: 'the console' }).dispatchEvent(new Event('error')));
+    expect(container.querySelector('[data-attached-cannot]')!.textContent).toContain(PICTURE.name);
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
   it('closes at full size by its close button', async () => {
     const { host, reads, ready } = recordingHost();
     render(<AttachedFile file={PICTURE} host={host} as="placed" words={WORDS} />);

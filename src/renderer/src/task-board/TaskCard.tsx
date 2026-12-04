@@ -21,7 +21,8 @@
 // row of the others after it under "Attached", drawn from the body's one reading (TaskMarkdown's `onRead`) and from no
 // second look at the body, and nothing until that reading has come; a comment's files, and a done's or a decline's, are
 // a row under its text, a comment the store marks wordless its row alone. Every file the card drew is read through the
-// host within one scope, keyed by the task, so a card left for another releases what it read.
+// host within one scope, keyed by the task, so a card left for another releases what it read, and ended when the read
+// the card is drawn from no longer allows files (a connection gone, B7's Y23), so no read of a file outlives its grant.
 import { Checkbox } from 'radix-ui';
 import { useState } from 'react';
 import type { Root } from 'mdast';
@@ -348,7 +349,7 @@ function Body({ task, host, files }: { task: BoardTask; host: TaskBoardHost; fil
 
 export function TaskCard(props: TaskCardProps) {
   return (
-    <AttachedFileScope key={props.task.id}>
+    <AttachedFileScope key={props.task.id} grant={props.files === true}>
       <Card {...props} />
     </AttachedFileScope>
   );

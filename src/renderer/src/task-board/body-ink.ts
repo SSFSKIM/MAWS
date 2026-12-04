@@ -6,7 +6,7 @@
 // transcript's own stages run, and puts in each marked image's place a plain span of its alternative text that keeps the
 // image's source position, so the transcript's stage that makes every other image a chip never sees it. The sanitizer and
 // the URL gate then run as they do. After them, the rehype stage finds each such span by its exact source range among
-// the reading's marks and makes it an `img` that carries the file's name in `data-attached-name` (names are distinct among
+// the reading's marks and makes it an `img` (one inside a link moved to just after the link) that carries the file's name in `data-attached-name` (names are distinct among
 // a task's files, Y5) and its alternative text, and no address: the board's `image` component (TaskMarkdown.tsx) draws the file from that, through the surface's host.
 // Nothing of the agent's markup reaches an element but what the reading marked, and it decorates from the marks alone.
 //
@@ -20,7 +20,7 @@ import type { Element, Root as HastRoot } from 'hast';
 import type { Node, Root } from 'mdast';
 import type { Plugin } from 'unified';
 import { SKIP, visit } from 'unist-util-visit';
-import { readBody, type BodyReading } from '@shared/task-board/body';
+import { readBody, type BodyReading, type FileMark } from '@shared/task-board/body';
 import type { BoardFile } from '@shared/task-board/model';
 
 /** The prop of a placed image's element (`dataAttachedName` in hast) that names the file it draws, by its name. */
@@ -80,11 +80,27 @@ function makeInk(files: readonly BoardFile[], n: number): BodyInk {
       const range = rangeOf(mark.node.position);
       return range === null ? [] : [[range, mark] as const];
     }));
+    const markOf = (node: Element) => (node.tagName === 'span' ? at.get(rangeOf(node.position) ?? '') : undefined);
+    const imageOf = (mark: FileMark, place: Element): Element => ({ type: 'element', tagName: 'img', properties: { dataAttachedName: mark.file.name, alt: mark.node.alt ?? '' }, children: [], position: place.position });
     visit(tree, 'element', (node, index, parent) => {
-      const mark = node.tagName === 'span' ? at.get(rangeOf(node.position) ?? '') : undefined;
-      if (mark === undefined || parent === undefined || index === undefined) return;
-      const image: Element = { type: 'element', tagName: 'img', properties: { dataAttachedName: mark.file.name, alt: mark.node.alt ?? '' }, children: [], position: node.position };
-      (parent.children as unknown[])[index] = image;
+      if (parent === undefined || index === undefined) return;
+      if (node.tagName === 'a') {
+        // A file placed inside a link stands after it, its alternative text (or its name) the link's words: a press on
+        // the picture opens it and follows nothing, and the link stays its own action
+        const images: Element[] = [];
+        visit(node, 'element', (inner, i, holder) => {
+          const mark = markOf(inner);
+          if (mark === undefined || holder === undefined || i === undefined) return;
+          (holder.children as unknown[])[i] = { type: 'text', value: mark.node.alt || mark.file.name };
+          images.push(imageOf(mark, inner));
+          return SKIP;
+        });
+        parent.children.splice(index + 1, 0, ...images);
+        return [SKIP, index + 1 + images.length];
+      }
+      const mark = markOf(node);
+      if (mark === undefined) return;
+      (parent.children as unknown[])[index] = imageOf(mark, node);
       return SKIP;
     });
   };

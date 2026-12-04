@@ -61,6 +61,7 @@ describe('the row after the body (K32, §35)', () => {
     ['places some', 'Step 2:\n\n![the console](console.png)', [CONSOLE], [SPACED, RUN]],
     ['places all', '![a](console.png) ![b](<the run.png>) ![c](run.webm)', [CONSOLE, SPACED, RUN], []],
     ['places one twice', '![a](console.png)\n\n![b](shots/console.png)', [CONSOLE, CONSOLE], [SPACED, RUN]],
+    ['places one in a table cell', '| step | shot |\n|---|---|\n| 2 | ![a](console.png) |', [CONSOLE], [SPACED, RUN]],
     ['writes one in code', '`![a](console.png)`', [], FILES],
     ['is empty', '', [], FILES],
   ])('holds exactly the reading’s unplaced where the body %s', async (_, body, inText, unplaced) => {
@@ -87,6 +88,25 @@ describe('the row after the body (K32, §35)', () => {
     await act(async () => {});
     expect(view.container.querySelectorAll('img[src="blob:test/1"]')).toHaveLength(2);
     expect(asked).toEqual([CONSOLE.id]);
+  });
+});
+
+describe('a file replaced under the same name (Y9)', () => {
+  it.each([
+    ['in the row', 'Rotate the key.'],
+    ['placed in the body', 'The run: ![](run.webm)'],
+  ])('starts afresh %s: the new video waits for its own press, and its press reads it', async (_, body) => {
+    const { host, asked } = fileHost();
+    const { view, redraw } = draw(pinTask({ body, files: [RUN] }), true, host);
+    await act(async () => {});
+    act(() => view.getByRole('button', { name: 'Play run.webm' }).click());
+    expect(asked).toEqual([RUN.id]);
+    const again: BoardFile = { ...RUN, id: '6'.repeat(64), bytes: 7000 };
+    redraw(pinTask({ body, files: [again] }));
+    await act(async () => {});
+    expect(view.queryByText('Loading…')).toBeNull();
+    act(() => view.getByRole('button', { name: 'Play run.webm' }).click());
+    expect(asked).toEqual([RUN.id, again.id]);
   });
 });
 

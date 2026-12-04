@@ -255,6 +255,24 @@ describe('appTaskBoardHost’s files', () => {
     expect(fake.invoked('taskBoard.file')).toEqual([]);
   });
 
+  it('ends a read its signal ends at once, a page still out on the wire, and lets the page’s late answer go: no URL, no next page', async () => {
+    const { fake, host: wired } = setup();
+    const create = vi.spyOn(URL, 'createObjectURL');
+    try {
+      const ended = new AbortController();
+      const load = wired.file(ID, 'image/png', ended.signal);
+      expect(fake.pending('taskBoard.file'), 'the first page, held').toBe(1);
+      ended.abort();
+      expect(await Promise.race([load, new Promise((resolve) => setTimeout(() => resolve('still waiting'), 0))])).toEqual({ ok: false, why: 'failed' });
+      await fake.reply('taskBoard.file', { ok: true, kind: 'image/png', bytes: 20, content: b64(served(20).whole.subarray(0, 10)) });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(fake.invoked('taskBoard.file')).toHaveLength(1);
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      create.mockRestore();
+    }
+  });
+
   it('answers failed for a call the wire did not carry', async () => {
     const { fake, host: wired } = setup();
     const load = wired.file(ID, 'image/png', new AbortController().signal);

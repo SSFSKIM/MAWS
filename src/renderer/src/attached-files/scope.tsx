@@ -13,10 +13,16 @@ function useOwnLoads(): FileLoads {
   return loads;
 }
 
-/** The files drawn inside share their reads, all released when it unmounts. */
-export function AttachedFileScope({ children }: { children: ReactNode }) {
-  const loads = useOwnLoads();
-  return <ScopeContext.Provider value={loads}>{children}</ScopeContext.Provider>;
+/**
+ * The files drawn inside share their reads, all released when it unmounts, or when `grant` changes: a surface passes what
+ * allows it to read files now (the board, whether the card's read allows them), so a read the surface may no longer make
+ * is ended and its bytes let go, and a grant come back reads afresh.
+ */
+export function AttachedFileScope({ grant, children }: { grant?: unknown; children: ReactNode }) {
+  const [scope, setScope] = useState(() => ({ grant, loads: new FileLoads() }));
+  if (!Object.is(scope.grant, grant)) setScope({ grant, loads: new FileLoads() }); // a new grant, a new scope
+  useEffect(() => () => scope.loads.release(), [scope]);
+  return <ScopeContext.Provider value={scope.loads}>{children}</ScopeContext.Provider>;
 }
 
 /** The scope's loads, or the caller's own where it stands in none. */

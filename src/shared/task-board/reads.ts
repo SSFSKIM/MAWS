@@ -32,7 +32,9 @@ export interface CardReads {
  * that read's, which a `seen` names; `current` is that same read's (B2's P21): started and applied in the open
  * connection's generation. A task drawn from the closed list is never current: it offers no act. `set` is that same
  * read's too, where its reader printed one (B6's §27): what of the task the card may draw (W18). `files` is true where that
- * same read allows the task's files (B7's Y23: its `set` 7 or more, and its service said it reads and stages files).
+ * same read allows the task's files (B7's Y23: its `set` 7 or more, and its service said it reads and stages files) and
+ * is of the open connection's generation, a closed task's read too: a read held from a connection gone says nothing of the
+ * daemon that answers now, which a file's call would reach.
  */
 export function cardOf(reads: CardReads, id: string): { task: BoardTask; seq: number; current: boolean; set?: number; files?: true } | null {
   const drawn: { seq: number; task: BoardTask | undefined; mark: ReadMark | null; acts: boolean; set: number | undefined; files: boolean }[] = [];
@@ -46,7 +48,8 @@ export function cardOf(reads: CardReads, id: string): { task: BoardTask; seq: nu
     if (best === null || read.seq > best.seq || (read.seq === best.seq && (read.mark?.at ?? 0) > (best.mark?.at ?? 0))) best = read;
   }
   if (best === null) return null;
-  return { task: best.task!, seq: best.seq, current: best.acts && reads.live !== null && best.mark?.fresh === reads.live, ...(best.set !== undefined && { set: best.set }), ...(best.files && { files: true as const }) };
+  const fresh = reads.live !== null && best.mark?.fresh === reads.live;
+  return { task: best.task!, seq: best.seq, current: best.acts && fresh, ...(best.set !== undefined && { set: best.set }), ...(best.files && fresh && { files: true as const }) };
 }
 
 /**
