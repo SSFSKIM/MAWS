@@ -25,7 +25,7 @@ afterEach(async () => {
 /** Fast clocks: a burst settles in 20 ms, a state-only change waits far longer than a test. */
 const TIMING = { settleMs: 20, churnMs: 60_000, channelMs: 3_600_000, arrivalMs: 80, linkWaitMs: 150, rowsMs: 60_000, steadyMs: 90_000 };
 
-type MachineOptions = { records?: FakeRecords; source?: FakeSource; owners?: string[]; hub?: StoreHub; stateDir?: string; ref?: string; on?: boolean; now?: () => number };
+type MachineOptions = { records?: FakeRecords; source?: FakeSource; owners?: string[]; hub?: StoreHub; stateDir?: string; ref?: string; on?: boolean; now?: () => number; timing?: Partial<typeof TIMING> };
 
 /** One machine: its state enrolled, the hub's double, the stand-ins; `start` is one daemon over that state (`stop` ends it). */
 async function machine(options: MachineOptions = {}) {
@@ -34,7 +34,8 @@ async function machine(options: MachineOptions = {}) {
   const hub = options.hub ?? new StoreHub();
   const records = options.records ?? new FakeRecords();
   const source = options.source ?? new FakeSource();
-  const owners = { value: options.owners ?? [OWNER] };
+  /** `gate`: where set, the owner lookup awaits it (a head read still pending). */
+  const owners: { value: string[]; gate: Promise<void> | null } = { value: options.owners ?? [OWNER], gate: null };
   const lines: string[] = [];
   const start = (on = options.on ?? true) => {
     let d: ReturnType<typeof daemon> | null = null;
@@ -42,11 +43,11 @@ async function machine(options: MachineOptions = {}) {
       ? new FleetReader({
           source,
           records,
-          machineOwners: () => ({ owners: Promise.resolve(owners.value), stands: () => true }),
+          machineOwners: () => ({ owners: (owners.gate ?? Promise.resolve()).then(() => owners.value), stands: () => true }),
           kept: keptIn(() => d?.state.current ?? null),
           now: options.now ?? Date.now,
           log: (line) => void lines.push(line),
-          timing: TIMING,
+          timing: { ...TIMING, ...options.timing },
         })
       : null;
     reader?.start();
@@ -68,8 +69,8 @@ const uploaded = (hub: StoreHub) => JSON.stringify(hub.seen.filter((s) => s.call
 
 /** A machine with a working session, a stopped thread, a released session MAWS runs, and two channels. */
 function standard(m: Awaited<ReturnType<typeof machine>>) {
-  m.records.put(member(1, { state: 'working' }));
-  m.records.put(member(2, { state: 'stopped' }));
+  m.records.put(member(1, { state: 'working', channels: [cid(1)] }));
+  m.records.put(member(2, { state: 'stopped', channels: [cid(1), cid(2)] }));
   m.records.put(member(3, { lane: 'B', state: 'idle' }));
   m.records.join(sid(3), app(3));
   m.source.rows = [
@@ -111,7 +112,7 @@ describe('acceptance 2: a session that ends or turns private leaves at the next 
     await until(() => sessionsHeld(m.hub).length === 3, 'the sessions held');
     m.source.rows = m.source.rows.filter((r) => (r as { session: string }).session !== sid(1));
     m.records.drop(sid(1));
-    m.records.put(member(2, { state: 'stopped', access: 'private' }));
+    m.records.put(member(2, { state: 'stopped', access: 'private', channels: [cid(1), cid(2)] }));
     await until(() => sessionsHeld(m.hub).length === 1, 'the two gone from the copy');
     expect(sessionsHeld(m.hub).map((r) => r.envelope.id)).toEqual([sid(3)]);
     expect(m.hub.list(SESSION_KIND)!.status.private).toEqual([{ owners: [OWNER], count: 1, notices: [] }]);
@@ -334,7 +335,7 @@ describe('what M2 proves beyond the acceptance', () => {
     m.source.rows = [row(1, { state: 'working', channels: [cid(1), cid(3)] }), row(2, { state: 'stopped', channels: [cid(1), cid(2)] }), row(3, { released: true, thread: null })];
     m.source.unshowable.add(cid(3));
     m.records.put(member(1, { state: 'working', channels: [cid(1), cid(3)] }));
-    m.records.put(member(2, { state: 'stopped', access: 'private' }));
+    m.records.put(member(2, { state: 'stopped', access: 'private', channels: [cid(1), cid(2)] }));
     await until(() => !JSON.stringify(channelsHeld(m.hub)).includes(tid(2)), 'the lost thread cut');
     expect(channelsHeld(m.hub).map((r) => r.envelope.id)).toEqual([cid(1)]);
   });
@@ -588,5 +589,128 @@ describe('fleet-kept.json, kept as store-synced.json is', () => {
     const { aside } = await state.unenroll(Date.now());
     expect(fs.existsSync(join(m.stateDir, 'fleet-kept.json'))).toBe(false);
     expect(fs.existsSync(join(aside, 'fleet-kept.json'))).toBe(true);
+  });
+});
+
+// M2's review (fix round 1): a read bound to the generation its stamp was taken under; N following the records before
+// any owner lookup; the threads' source never approving rows older than N; follow-ups that outlive a restart.
+describe('M2’s review', () => {
+  const holdsThread = (hub: StoreHub, thread: string) => JSON.stringify(channelsHeld(hub)).includes(thread);
+
+  it('a pass stamped while a session was private, held behind an older ask across two turns, sends nothing of its public moment under that stamp', async () => {
+    const m = await machine({ timing: { rowsMs: 1 } }); // no rows in hand serve a later ask
+    standard(m);
+    const { d, reader } = m.start();
+    m.records.link();
+    d.connect();
+    await until(() => holdsThread(m.hub, tid(2)), 'the thread open in the copy');
+    await d.idle();
+    // an older ask, held: the threads' source asks for rows at this N
+    const first = gate();
+    m.source.gate = first.promise;
+    const synced = m.source.freshCalls;
+    const asking = reader!.ask().catch(() => {});
+    await until(() => m.source.freshCalls === synced + 1, 'the older ask begun');
+    const before = m.source.freshCalls;
+    // private: the channel pass is stamped now and waits behind the older ask
+    m.records.put(member(2, { state: 'stopped', access: 'private', channels: [cid(1), cid(2)] }));
+    await sleep(60);
+    // public again; the older ask answers, and the next ask (at the public moment) is held in its turn
+    m.records.put(member(2, { state: 'stopped', channels: [cid(1), cid(2)] }));
+    m.source.rows = m.source.rows.map((r) => ((r as { session: string }).session === sid(2) ? { ...(r as object), alias: 'back-again' } : r)); // a list unlike the last sent
+    const second = gate();
+    m.source.gate = second.promise;
+    const opened = m.hub.seen.length;
+    first.open();
+    await until(() => m.source.freshCalls > before, 'the next ask begun');
+    m.source.gate = null;
+    // a session list made from that public moment would be held at the hub while the session turns private again, so the
+    // pass the turn asks for comes only after it: the public moment equals what is held, so only a read moved on to it
+    // from a stamp taken while private would make one
+    const list = m.hub.hold('list');
+    second.open();
+    await asking;
+    const reached = await Promise.race([list.reached.then(() => true), sleep(300).then(() => false)]);
+    const from = m.hub.seen.length;
+    m.records.put(member(2, { state: 'stopped', access: 'private', channels: [cid(1), cid(2)] }));
+    await sleep(60);
+    list.release();
+    await sleep(100);
+    await d.idle();
+    expect(sessionsHeld(m.hub).map((r) => r.envelope.id)).not.toContain(sid(2));
+    expect(holdsThread(m.hub, tid(2))).toBe(false);
+    expect(reached).toBe(false);
+    expect(JSON.stringify(m.hub.seen.slice(opened).map((s) => s.body))).not.toContain('back-again');
+    expect(JSON.stringify(m.hub.seen.slice(from).map((s) => s.body))).not.toContain(sid(2));
+  });
+
+  for (const held of ['listing', 'owner lookup'] as const) {
+    it(`a first read sees a change of the records made while its ${held} is held, before any owner was read`, async () => {
+      const m = await machine();
+      m.records.put(member(1, { channels: [cid(1)] }));
+      m.source.rows = [row(1, { channels: [cid(1)] })];
+      m.source.shows.set(cid(1), shown(cid(1), 'parser', [tid(1)]));
+      const { reader } = m.start();
+      m.records.link();
+      await sleep(40);
+      const hold = gate();
+      if (held === 'listing') m.source.gate = hold.promise;
+      else m.owners.gate = hold.promise;
+      const read = reader!.readChannels();
+      await until(() => m.source.freshCalls === 1, 'the listing begun');
+      await sleep(10);
+      // the thread leaves the channel: its frame first, the listing in hand from before
+      m.records.put(member(1, { channels: [] }));
+      m.source.rows = [row(1, { channels: [] })];
+      m.source.gate = null;
+      m.owners.gate = null;
+      hold.open();
+      const answer = await read;
+      expect(answer === null || (answer.form === 'whole' && answer.records.length === 0)).toBe(true);
+    });
+  }
+
+  it('the threads’ source answers only from rows begun after the last change, and names no session for a thread two rows hold', async () => {
+    const m = await machine();
+    m.records.put(member(1));
+    m.source.rows = [row(1)];
+    const { reader } = m.start();
+    m.records.link();
+    await sleep(40);
+    const hold = gate();
+    m.source.gate = hold.promise;
+    const asked = reader!.ask();
+    await until(() => m.source.freshCalls === 1, 'the ask begun');
+    // the thread's seat refilled: its frame first, the listing in flight from before
+    m.records.put(member(5));
+    m.source.rows = [row(5, { thread: tid(1) })];
+    m.source.gate = null;
+    hold.open();
+    await asked;
+    expect(m.source.freshCalls).toBe(2);
+    expect(reader!.of(tid(1))).toEqual({ session: sid(5) });
+    expect(reader!.mark()).toMatch(/:2$/);
+    m.source.rows = [row(5, { thread: tid(1) }), row(5, { thread: tid(1), alias: 'again' })];
+    reader!.acted();
+    await reader!.ask();
+    expect(reader!.of(tid(1))).toBeNull();
+  });
+
+  it('a follow-up owed when the daemon stopped is read for after a restart, with no frame moving', async () => {
+    const m = await machine();
+    standard(m);
+    m.source.unshowable.add(cid(2)); // no copy: read for again later
+    m.records.put(member(4)); // held, with no row yet: read for again later
+    const first = m.start();
+    m.records.link();
+    first.d.connect();
+    await until(() => channelsHeld(m.hub).length === 1 && sessionsHeld(m.hub).length === 3, 'the first read');
+    await first.stop(); // before either follow-up is due
+    m.source.unshowable.delete(cid(2));
+    m.source.rows = [...m.source.rows, row(4)];
+    const second = m.start();
+    m.records.link();
+    second.d.connect();
+    await until(() => channelsHeld(m.hub).length === 2 && sessionsHeld(m.hub).length === 4, 'both follow-ups read after the restart');
   });
 });

@@ -27,6 +27,17 @@ export const FleetPaceSchema = z.strictObject({
   ),
   /** Each channel's copy, cut with every thread kept (the cut of the read is applied again at every read), and when it was shown. */
   channels: z.record(z.string().min(1), z.strictObject({ shownAt: z.number().nonnegative(), shown: ChannelBodySchema })),
+  /**
+   * The follow-ups owed (M2's review): when a session read is owed for a held session with no row, or whose row's channels
+   * lag its record, and when a channel read is owed for a channel that could not be shown and has no copy; each session's
+   * tries (twice at most) and the shows' tries (the wait doubles). Kept, since a restart with nothing moved reads nothing.
+   */
+  follow: z.strictObject({
+    session: z.number().nullable(),
+    channel: z.number().nullable(),
+    arrivals: z.record(z.string().min(1), z.number().int().positive()),
+    shows: z.number().int().nonnegative(),
+  }),
 });
 export type FleetPace = z.infer<typeof FleetPaceSchema>;
 
@@ -39,7 +50,7 @@ export function keptIn(state: () => EndpointState | null): { read(): { of: Store
       if (held === null || of === null) return null;
       const file = held.fleetKept(of);
       if (file === null) return { of, pace: null };
-      return { of, pace: { v: file.v, churn: file.churn, owed: file.owed, basis: file.basis, sessions: file.sessions, channels: file.channels } };
+      return { of, pace: { v: file.v, churn: file.churn, owed: file.owed, basis: file.basis, sessions: file.sessions, channels: file.channels, follow: file.follow } };
     },
     write: (of, pace) => state()?.setFleetKept({ ...pace, of }),
   };

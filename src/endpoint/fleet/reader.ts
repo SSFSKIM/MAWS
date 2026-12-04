@@ -59,6 +59,9 @@ type Rows = { tag: number; at: number; listing: number; readAt: string; rows: re
 type RowsRead = { ok: true; rows: Rows } | { ok: false; why: string };
 type Timer = ReturnType<typeof setTimeout>;
 
+/** How many listings `ask` reads before it gives up on a generation that keeps moving under it. */
+const ASKS = 3;
+
 const ENDED: ReadonlySet<string> = new Set(['retired', 'gone']);
 
 export class FleetReader implements ThreadSource {
@@ -82,10 +85,10 @@ export class FleetReader implements ThreadSource {
   #settle: Timer | null = null;
   #churnTimer: Timer | null = null;
   #trailTimer: Timer | null = null;
-  readonly #arrivals = new Map<string, Timer>();
-  readonly #arrived = new Map<string, number>();
-  #showTimer: Timer | null = null;
-  #showTries = 0;
+  /** Each kind's last stamp: the N and the enrollment it was taken under, which its read is bound to (null: none taken). */
+  readonly #stamped: Record<Kind, { n: number; epoch: number } | null> = { session: null, channel: null };
+  /** The follow-ups' timers, armed from what is kept (`follow`), so a restart before one is due still reads for it. */
+  #followTimers: Record<Kind, Timer | null> = { session: null, channel: null };
   readonly #logged = new Set<string>();
   #unseen: (() => void) | null = null;
   #stopped = false;
@@ -99,6 +102,7 @@ export class FleetReader implements ThreadSource {
   start(): void {
     if (this.#unseen !== null || this.#stopped) return;
     this.#unseen = this.#deps.records.onSeen((what) => this.#told(what));
+    this.#observe(); // N follows the records from now, before any owner has been read; what is kept loads with it
   }
 
   stop(): void {
@@ -137,8 +141,7 @@ export class FleetReader implements ThreadSource {
     this.#loaded = false;
     this.#of = null;
     this.#pace = null;
-    this.#arrived.clear();
-    this.#showTries = 0;
+    this.#seen = null;
     this.#clearTimers();
     this.#wake();
   }
@@ -162,6 +165,7 @@ export class FleetReader implements ThreadSource {
 
   /** `session`'s stamp: U, the churn mark as last let through, and its counter; null while not linked. */
   async sessionStamp(): Promise<string | null> {
+    this.#stamped.session = { n: this.#n, epoch: this.#epoch };
     if (this.#link !== 'linked') return null;
     const owners = this.#setMachine(await this.#deps.machineOwners().owners);
     if (this.#link !== 'linked' || this.#stopped) return null;
@@ -180,15 +184,17 @@ export class FleetReader implements ThreadSource {
       moved = true;
     }
     if (moved) {
-      this.#rows = null; // what this read is for (a state, a summary written after its turn) is not in the rows in hand
+      this.#n += 1; // what this read is for (a state, a summary written after its turn) is in no listing begun before now
       this.#save();
     }
     this.#armChurn(c);
+    this.#stamped.session = { n: this.#n, epoch: this.#epoch };
     return digest([SESSION_KIND, u, pace.churn.value, pace.owed.session]);
   }
 
   /** `channel`'s stamp: O and its counter; null while not linked. */
   async channelStamp(): Promise<string | null> {
+    this.#stamped.channel = { n: this.#n, epoch: this.#epoch };
     if (this.#link !== 'linked') return null;
     const { o, c } = this.#digests(this.#machine ?? []);
     const pace = this.#paceNow(c);
@@ -199,12 +205,12 @@ export class FleetReader implements ThreadSource {
 
   /** `session`'s whole read (F4, F3), or null: not linked, the listing not read, or something moved while it awaited. */
   async readSessions(): Promise<KindRead | null> {
-    const epoch = this.#epoch;
-    const prepared = await this.#prepare(epoch);
+    const { n, epoch } = this.#bound('session');
+    const prepared = await this.#prepare(epoch, n);
     if (prepared === null) return null;
     const { rows, stands } = prepared;
     // the synchronous step (F8)
-    if (!this.#current(epoch, rows, stands)) return null;
+    if (!this.#current(epoch, n, rows, stands)) return null;
     const sel = this.#select(rows);
     const pace = this.#paceNow();
     const now = this.#deps.now();
@@ -227,23 +233,23 @@ export class FleetReader implements ThreadSource {
       sessions[s.row.session] = { digest: rowSum, ...ages, appSessionId };
     }
     pace.sessions = sessions;
+    this.#arrivalsFor(pace, [...sel.unrowed, ...sel.drifted]);
     // the pace's table, "a session read ends"
     if (sel.basis !== pace.basis || Object.values(pace.channels).some((copy) => now - copy.shownAt > this.#timing.channelMs)) {
       pace.owed.channel += 1;
       this.#save();
       this.#tell('channel');
     } else this.#save();
-    this.#arrivalsFor([...sel.unrowed, ...sel.drifted]);
     return { form: 'whole', status: { on: true, set: null, private: sel.private }, records };
   }
 
   /** `channel`'s whole read (F5, F8), or null as `readSessions`. A channel that cannot be shown does not fail it. */
   async readChannels(): Promise<KindRead | null> {
-    const epoch = this.#epoch;
-    const prepared = await this.#prepare(epoch);
+    const { n, epoch } = this.#bound('channel');
+    const prepared = await this.#prepare(epoch, n);
     if (prepared === null) return null;
     const { rows, stands } = prepared;
-    if (!this.#current(epoch, rows, stands)) return null;
+    if (!this.#current(epoch, n, rows, stands)) return null;
     const before = this.#select(rows);
     const door: FleetDoorSet = await this.#deps.source.doorSet().catch((): FleetDoorSet => ({ is: 'unknown' }));
     // each channel new to the set, acted on, or older than `channelMs`, shown one at a time
@@ -257,7 +263,7 @@ export class FleetReader implements ThreadSource {
       fresh.set(id, cut !== null && cut.id === id ? cut : null);
     }
     // the synchronous step (F8)
-    if (!this.#current(epoch, rows, stands)) return null;
+    if (!this.#current(epoch, n, rows, stands)) return null;
     const sel = this.#select(rows);
     const pace = this.#paceNow();
     const now = this.#deps.now();
@@ -279,41 +285,56 @@ export class FleetReader implements ThreadSource {
     }
     for (const id of Object.keys(pace.channels)) if (!sel.channels.includes(id)) delete pace.channels[id];
     pace.basis = sel.basis;
+    this.#retryShows(pace, missing);
     this.#save();
-    this.#retryShows(missing);
     return { form: 'whole', status: { on: true, set: door.is === 'set' ? door.set : null, private: [] }, records };
   }
 
   // ---- the threads' source (M3's standing) ---------------------------------------------------------------------------
 
+  /**
+   * Rows of the present N in hand, or ChannelUnavailable. Where the link, the enrollment or N moved while the listing was
+   * read, it is asked again (at most `ASKS` times): the rows `of` answers from are never older than the last change.
+   */
   async ask(): Promise<void> {
-    if (this.#link !== 'linked') throw new ChannelUnavailable('not-linked');
-    const read = await this.#rowsNow(this.#epoch);
-    if (!read.ok) throw new ChannelUnavailable(read.why);
+    for (let tries = 0; tries < ASKS; tries++) {
+      if (!this.#isLinked()) throw new ChannelUnavailable('not-linked');
+      const epoch = this.#epoch;
+      const n = this.#n;
+      const read = await this.#rowsNow(epoch, n);
+      if (read.ok && this.#isLinked() && epoch === this.#epoch && n === this.#n && this.#rows === read.rows) return;
+      if (!read.ok && read.why !== 'moved' && read.why !== 'enrollment') throw new ChannelUnavailable(read.why);
+    }
+    throw new ChannelUnavailable('moved');
   }
 
+  /** Null while not linked; else N and the listing `of` answers from, which is none while the rows in hand are of an older N. */
   mark(): string | null {
-    return this.#link !== 'linked' ? null : `${this.#n}:${this.#rows?.listing ?? 'none'}`;
+    if (!this.#isLinked()) return null;
+    const rows = this.#rows;
+    return `${this.#n}:${rows !== null && rows.tag === this.#n ? rows.listing : 'none'}`;
   }
 
   of(thread: string): { session: string } | null {
-    const found = new Set<string>();
+    let found: string | null = null;
+    let count = 0;
     for (const raw of this.#rows?.rows ?? []) {
       const r = raw as Record<string, unknown> | null;
       if (r === null || typeof r !== 'object' || r.local !== true || r.thread !== thread || typeof r.session !== 'string' || typeof r.state !== 'string' || ENDED.has(r.state)) continue;
-      found.add(r.session);
+      found = r.session;
+      count += 1;
     }
-    return found.size === 1 ? { session: [...found][0]! } : null;
+    return count === 1 ? { session: found! } : null;
   }
 
   // ---- inside -------------------------------------------------------------------------------------------------------
 
   /** The link, the listing and the head's owners, awaited; null where a read is not to be made now. */
-  async #prepare(epoch: number): Promise<{ rows: Rows; stands: () => boolean } | null> {
-    if (!(await this.#linked())) return null;
-    const read = await this.#rowsNow(epoch);
+  async #prepare(epoch: number, n: number): Promise<{ rows: Rows; stands: () => boolean } | null> {
+    if (epoch !== this.#epoch || n !== this.#n || !(await this.#linked())) return null;
+    const read = await this.#rowsNow(epoch, n);
     if (!read.ok) {
-      if (epoch === this.#epoch && this.#once(`listing:${read.why}`)) this.#deps.log(`endpoint: the store's fleet kinds could not read the listing (${read.why}); nothing is sent until it reads`);
+      if (read.why !== 'moved' && read.why !== 'enrollment' && this.#once(`listing:${read.why}`)) this.#deps.log(`endpoint: the store's fleet kinds could not read the listing (${read.why}); nothing is sent until it reads`);
       return null;
     }
     const owners = this.#deps.machineOwners();
@@ -321,9 +342,18 @@ export class FleetReader implements ThreadSource {
     return { rows: read.rows, stands: owners.stands };
   }
 
-  /** In the synchronous step: the same enrollment, linked, the rows begun after the last change that must sync, the same head. */
-  #current(epoch: number, rows: Rows, stands: () => boolean): boolean {
-    return !this.#stopped && epoch === this.#epoch && this.#link === 'linked' && rows.tag === this.#n && stands();
+  /**
+   * In the synchronous step: the same enrollment, linked, N still the one the kind's stamp was taken under, the rows of
+   * that N, and the same head. A read never moves on to a later N than its stamp's: the engine keeps what a read made
+   * under the stamp it took before it, and a later stamp equal to that one would take it as its own.
+   */
+  #current(epoch: number, n: number, rows: Rows, stands: () => boolean): boolean {
+    return !this.#stopped && epoch === this.#epoch && this.#link === 'linked' && n === this.#n && rows.tag === n && stands();
+  }
+
+  /** The N and enrollment a kind's read is bound to: its last stamp's, else the present ones. */
+  #bound(kind: Kind): { n: number; epoch: number } {
+    return this.#stamped[kind] ?? { n: this.#n, epoch: this.#epoch };
   }
 
   #held(): Map<string, HeldSession> {
@@ -378,22 +408,25 @@ export class FleetReader implements ThreadSource {
   }
 
   /**
-   * The machine's owners as read now, sorted. The first read starts N's following of U (whose owners it resolves) with
-   * no rise; a later one that differs is a change of the head, which `#observe` sees.
+   * The machine's owners as read now, sorted. A later read that differs from an earlier one is a change of the head, and
+   * N rises; the first read moves nothing, since N follows U through the records' own owners (`#observe`).
    */
   #setMachine(owners: readonly string[]): readonly string[] {
     const sorted = [...owners].sort();
-    if (this.#machine === null) this.#seen = null;
+    if (this.#machine !== null && this.#machine.join() !== sorted.join()) this.#n += 1;
     this.#machine = sorted;
-    this.#observe();
     return sorted;
   }
 
-  /** N rises where U or O differs from what it was at the telling before (followed once the machine's owners are read). */
+  /**
+   * N rises where U or O differs from what it was at the telling before. Followed from the records as they say it (each
+   * session's own owners, `@machine` among them, not resolved), so it needs no owner lookup; the machine's owners, which
+   * resolve `@machine`, are followed by `#setMachine`.
+   */
   #observe(): void {
-    if (this.#machine === null) return;
-    const { u, o } = this.#digests(this.#machine);
-    const seen = digest([u, o]);
+    const held = [...this.#held().values()].sort((a, b) => (a.session < b.session ? -1 : 1));
+    const kept = this.#pace?.sessions ?? {};
+    const seen = digest(held.map((s) => [s.session, s.lane, s.access ?? null, [...s.owners].sort(), [...s.channels].sort(), s.lane === 'B' ? (s.appSessionId ?? kept[s.session]?.appSessionId ?? null) : null]));
     if (this.#seen !== null && this.#seen !== seen) this.#n += 1;
     this.#seen = seen;
   }
@@ -444,13 +477,14 @@ export class FleetReader implements ThreadSource {
   }
 
   /**
-   * Rows whose tag is N: the ones in hand where under `rowsMs` old, else the ask in flight where its tag is N, else a new
-   * ask once the one in flight (another N's) has settled. One ask at a time.
+   * Rows whose tag is `n`, while N is `n`: the ones in hand where under `rowsMs` old, else the ask in flight where its tag
+   * is `n`, else a new ask once the one in flight (an older N's) has settled. One ask at a time. Where N moves from `n`,
+   * `moved`: the caller's generation is gone, and it is not carried on to the next.
    */
-  async #rowsNow(epoch: number): Promise<RowsRead> {
+  async #rowsNow(epoch: number, n: number): Promise<RowsRead> {
     for (;;) {
       if (epoch !== this.#epoch) return { ok: false, why: 'enrollment' };
-      const n = this.#n;
+      if (n !== this.#n) return { ok: false, why: 'moved' };
       const held = this.#rows;
       if (held !== null && held.tag === n && this.#deps.now() - held.at < this.#timing.rowsMs) return { ok: true, rows: held };
       const ask = this.#ask;
@@ -489,7 +523,7 @@ export class FleetReader implements ThreadSource {
   #paceNow(c?: string): FleetPace {
     this.#load();
     if (this.#pace === null) {
-      this.#pace = { v: 1, churn: { value: c ?? this.#digests(this.#machine ?? []).c, at: this.#deps.now(), trail: null }, owed: { session: 0, channel: 0 }, basis: '', sessions: {}, channels: {} };
+      this.#pace = { v: 1, churn: { value: c ?? this.#digests(this.#machine ?? []).c, at: this.#deps.now(), trail: null }, owed: { session: 0, channel: 0 }, basis: '', sessions: {}, channels: {}, follow: { session: null, channel: null, arrivals: {}, shows: 0 } };
       this.#save();
     }
     return this.#pace;
@@ -508,6 +542,7 @@ export class FleetReader implements ThreadSource {
     this.#loaded = true;
     this.#of = read?.of ?? null;
     this.#pace = read?.pace ?? null;
+    this.#armFollows(); // what was owed when the daemon stopped (the enrollment may be known only after start)
   }
 
   #save(): void {
@@ -541,51 +576,66 @@ export class FleetReader implements ThreadSource {
     }
   }
 
-  /** A session held with no row yet, or whose row's channels lag its record: read for again `arrivalMs` later, twice at most. */
-  #arrivalsFor(sessions: readonly string[]): void {
+  /**
+   * A session held with no row yet, or whose row's channels lag its record: read for again `arrivalMs` later, twice at
+   * most for one session. What is owed is kept (`follow`), so a restart before it is due still reads for it.
+   */
+  #arrivalsFor(pace: FleetPace, sessions: readonly string[]): void {
     const now = new Set(sessions);
-    for (const session of [...this.#arrived.keys()]) if (!now.has(session) && !this.#arrivals.has(session)) this.#arrived.delete(session);
+    const tries = pace.follow.arrivals;
+    for (const session of Object.keys(tries)) if (!now.has(session)) delete tries[session];
+    if (pace.follow.session !== null) return; // one is owed already, and these are read for with it
+    let owe = false;
     for (const session of now) {
-      const tries = this.#arrived.get(session) ?? 0;
-      if (tries >= 2 || this.#arrivals.has(session)) continue;
-      this.#arrived.set(session, tries + 1);
-      const timer = setTimeout(() => {
-        this.#arrivals.delete(session);
-        const pace = this.#paceNow();
-        pace.owed.session += 1;
-        this.#rows = null; // the row it waits for is in no listing in hand
-        this.#save();
-        this.#tell('session');
-      }, this.#timing.arrivalMs);
-      timer.unref?.();
-      this.#arrivals.set(session, timer);
+      if ((tries[session] ?? 0) >= 2) continue;
+      tries[session] = (tries[session] ?? 0) + 1;
+      owe = true;
     }
+    if (!owe) return;
+    pace.follow.session = this.#deps.now() + this.#timing.arrivalMs;
+    this.#armFollows();
   }
 
-  /** A channel that could not be shown and has no copy: read for again, `arrivalMs` at first and doubling to `channelMs`. */
-  #retryShows(missing: boolean): void {
+  /** A channel that could not be shown and has no copy: read for again, `arrivalMs` at first and doubling to `channelMs`; kept as `follow`. */
+  #retryShows(pace: FleetPace, missing: boolean): void {
     if (!missing) {
-      this.#showTries = 0;
+      pace.follow.shows = 0;
       return;
     }
-    if (this.#showTimer !== null) return;
-    this.#showTries += 1;
-    this.#showTimer = setTimeout(
-      () => {
-        this.#showTimer = null;
-        this.#paceNow().owed.channel += 1;
+    if (pace.follow.channel !== null) return;
+    pace.follow.shows += 1;
+    pace.follow.channel = this.#deps.now() + Math.min(this.#timing.channelMs, this.#timing.arrivalMs * 2 ** Math.min(pace.follow.shows - 1, 20));
+    this.#armFollows();
+  }
+
+  /** A timer for each follow-up kept: when it is due, the kind's counter rises (a session's from a listing begun after it). */
+  #armFollows(): void {
+    const pace = this.#pace;
+    if (this.#stopped || pace === null) return;
+    for (const kind of ['session', 'channel'] as const) {
+      const due = pace.follow[kind];
+      if (due === null || this.#followTimers[kind] !== null) continue;
+      const timer = setTimeout(() => {
+        this.#followTimers[kind] = null;
+        const held = this.#paceNow();
+        if (held.follow[kind] === null) return;
+        held.follow[kind] = null;
+        if (kind === 'session') {
+          held.owed.session += 1;
+          this.#n += 1; // the row it waits for is in no listing begun before now
+        } else held.owed.channel += 1;
         this.#save();
-        this.#tell('channel');
-      },
-      Math.min(this.#timing.channelMs, this.#timing.arrivalMs * 2 ** Math.min(this.#showTries - 1, 20)),
-    );
-    this.#showTimer.unref?.();
+        this.#tell(kind);
+      }, Math.max(0, due - this.#deps.now()));
+      timer.unref?.();
+      this.#followTimers[kind] = timer;
+    }
   }
 
   #clearTimers(): void {
-    for (const timer of [this.#settle, this.#churnTimer, this.#trailTimer, this.#showTimer, ...this.#arrivals.values()]) if (timer !== null) clearTimeout(timer);
-    this.#settle = this.#churnTimer = this.#trailTimer = this.#showTimer = null;
-    this.#arrivals.clear();
+    for (const timer of [this.#settle, this.#churnTimer, this.#trailTimer, this.#followTimers.session, this.#followTimers.channel]) if (timer !== null) clearTimeout(timer);
+    this.#settle = this.#churnTimer = this.#trailTimer = null;
+    this.#followTimers = { session: null, channel: null };
   }
 
   #once(key: string): boolean {
