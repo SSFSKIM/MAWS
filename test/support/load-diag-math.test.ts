@@ -3,7 +3,7 @@
 // delivered, and a least-squares slope.
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
-import { contrastOf, countsMoved, deliveredDeltas, idleReading, probeCost, replayMismatch, replayState, roundTripSummary, slope, type DiagCounts } from './load-diag-math';
+import { contrastOf, countsMoved, deliveredDeltas, idleReading, probeCost, replayMismatch, replayState, roundTripSummary, slope, stretchValidity, type DiagCounts } from './load-diag-math';
 
 const c = (pid: number, frames: Record<string, number>, images = 0, toolWrites = 0): DiagCounts => ({ pid, frames, images, toolWrites });
 
@@ -106,5 +106,20 @@ describe("idleReading and probeCost (perf-under-load M12: the probe's own cost i
       'engine-host': { on: { cpu: 0.5, wakeups: 300 }, off: { cpu: 0.3, wakeups: 60 }, cost: { cpu: 0.2, wakeups: 240 } },
       mawsd: { on: { cpu: null, wakeups: null }, off: { cpu: null, wakeups: null }, cost: { cpu: null, wakeups: null } },
     });
+  });
+});
+
+describe('an idle stretch reads the processes it started with (perf-under-load M12)', () => {
+  const tree = [{ pid: 10, role: 'main' }, { pid: 11, role: 'engine-host' }, { pid: 12, role: 'mawsd' }];
+  test('the same processes at both ends: valid', () => {
+    expect(stretchValidity(tree, [...tree].reverse())).toEqual({ valid: true, reason: null });
+  });
+  test('a process that restarted (a new pid for its role) makes the stretch invalid, naming the role', () => {
+    const after = [tree[0]!, { pid: 21, role: 'engine-host' }, tree[2]!];
+    expect(stretchValidity(tree, after)).toEqual({ valid: false, reason: 'the processes changed during the stretch (engine-host left, engine-host came)' });
+  });
+  test('a process that only came, or only left, makes it invalid too', () => {
+    expect(stretchValidity(tree, [...tree, { pid: 30, role: 'tab' }]).valid).toBe(false);
+    expect(stretchValidity(tree, tree.slice(1)).valid).toBe(false);
   });
 });

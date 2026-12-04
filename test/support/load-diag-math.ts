@@ -135,6 +135,27 @@ export function idleReading(samples: readonly Sample[], roles: readonly string[]
   return Object.fromEntries(roles.map((role) => [role, { cpu: metrics[`cpu.${role}`]?.value ?? null, wakeups: metrics[`wakeups.${role}`]?.value ?? null }]));
 }
 
+/** An idle stretch's reading, and whether its processes were the same at both ends (perf-under-load M12). */
+export interface IdleStretch {
+  reading: IdleReading;
+  valid: boolean;
+  reason: string | null;
+}
+
+/**
+ * Whether an idle stretch read the same processes it started with: a stretch reads a process list fixed before it, so a
+ * process that left or came meanwhile (a restart) would be read as idle, or not at all. Compared by pid and role.
+ */
+export function stretchValidity(before: readonly { pid: number; role: string }[], after: readonly { pid: number; role: string }[]): { valid: boolean; reason: string | null } {
+  const key = (p: { pid: number; role: string }) => `${p.role}:${p.pid}`;
+  const was = new Set(before.map(key));
+  const now = new Set(after.map(key));
+  const gone = [...was].filter((k) => !now.has(k)).map((k) => k.split(':')[0]);
+  const came = [...now].filter((k) => !was.has(k)).map((k) => k.split(':')[0]);
+  if (gone.length === 0 && came.length === 0) return { valid: true, reason: null };
+  return { valid: false, reason: `the processes changed during the stretch (${[...gone.map((r) => `${r} left`), ...came.map((r) => `${r} came`)].join(', ')})` };
+}
+
 /**
  * The probe's cost by role: the same idle stretch with the probe on and off, each side and on less off. One reading a
  * side, from two launches of one build: a figure to name beside the readings taken with the probe on, not a verdict.

@@ -54,7 +54,7 @@ import { expect, type ElectronApplication, type Locator, type Page } from '@play
 import { declaredNames } from '../../scripts/heap-owners.mjs';
 import { heapSummary, type HeapSummary } from '../../test/support/heap-summary';
 import { longTasksIn, probeDelta, windowMetrics, type LoadConfig, type StubCounts } from '../../test/support/load';
-import { contrastOf, countsMoved, deliveredDeltas, idleReading, probeCost, replayMismatch, replayState, roundTripSummary, slope, type DiagCounts, type IdleReading, type Moved } from '../../test/support/load-diag-math';
+import { contrastOf, countsMoved, deliveredDeltas, idleReading, probeCost, stretchValidity, type IdleStretch, replayMismatch, replayState, roundTripSummary, slope, type DiagCounts, type Moved } from '../../test/support/load-diag-math';
 import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/support/load-profile.mjs';
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
@@ -245,17 +245,32 @@ async function artifactOf(scene: Scene, r: 'mawsd' | 'engine-host' | 'main', ext
 }
 
 const IDLE_ROLES = ['main', 'engine-host', 'mawsd', 'renderer'];
+// what stays in main through an idle stretch, in every launch and arm alike: how the test drives the app
+const STRETCH_INSTRUMENT = "Playwright's debugger connection to main stays open in every launch and arm; no profiler and no inspector session of the diagnostic's own is open during the stretch";
 
-/** A 60 s idle stretch read from outside (the sampler's readings at its edges and between), by role. */
-async function idleStretch(scene: Scene): Promise<IdleReading> {
+/**
+ * A 60 s idle stretch read from outside (the sampler's readings at its edges and between), by role. The tree's process
+ * list is read once before it and pinned, so no reading inside the stretch asks main anything (an `app.evaluate` is
+ * main's own work); it is read again after, and a stretch whose set of processes changed is not valid (a process that
+ * restarted would read as idle). Playwright's debugger connection to main stays open throughout, as in every launch.
+ */
+async function idleStretch(scene: Scene): Promise<IdleStretch> {
   const sampler = samplerOf(scene);
-  await sampler.now();
-  const from = Date.now();
-  await sleep(60 * SEC);
-  await sampler.now();
-  const samples = sampler.samples.filter((x) => x.at >= from && x.at <= Date.now());
+  const before = await sampler.processes();
+  sampler.pin(before);
+  let samples: typeof sampler.samples;
+  try {
+    await sampler.now();
+    const from = Date.now();
+    await sleep(60 * SEC);
+    await sampler.now();
+    samples = sampler.samples.filter((x) => x.at >= from && x.at <= Date.now());
+  } finally {
+    sampler.pin(null);
+  }
+  const after = await sampler.processes();
   if (samples.length < 2) throw new Error('an idle stretch has fewer than two outside readings');
-  return idleReading(samples, IDLE_ROLES);
+  return { reading: idleReading(samples, IDLE_ROLES), ...stretchValidity(before, after) };
 }
 
 /**
@@ -443,7 +458,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
   const scene = await launchScene({ config: o.config, root: o.root, label: 'diag', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples.jsonl'), arm: 0, retention: true });
   const write = (name: string, body: unknown) => writeFileSync(join(o.out, `${name}.json`), `${JSON.stringify({ driver: o.driver, ...((body as object) ?? {}) }, null, 2)}\n`);
   let leftover: unknown;
-  let probeOn: IdleReading | undefined;
+  let probeOn: IdleStretch | undefined;
   try {
     await buildLoad(scene, o);
     const engineOf = new Map<string, string>();
@@ -639,14 +654,20 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     const profile = await mainProfile(idle.app, 30 * SEC);
     write('mainIdle', {
       unit: 'CPU s/min and wakeups/min from outside; profile: ms of self time, share of its length',
-      window: 'the 60 s settle after the load is built, nothing streaming, in a launch with the probe off',
-      main: probeOff.main,
+      window: 'the 60 s settle after the load is built, nothing streaming, in a launch with the probe off; the process list read once before it, so nothing inside it asks main anything',
+      instrument: STRETCH_INSTRUMENT,
+      valid: probeOff.valid,
+      ...(probeOff.valid ? {} : { invalid: probeOff.reason }),
+      main: probeOff.reading.main,
       profile: { window: 'the 30 s after that stretch', ...selfTimeTop(profile) },
     });
     write('probeCost', {
       unit: 'CPU s/min and wakeups/min, from outside',
       window: 'the 60 s settle after the load is built, nothing streaming: the main launch (probe on) against a launch with the probe off, one reading each, same build',
-      roles: probeCost(probeOn!, probeOff),
+      instrument: STRETCH_INSTRUMENT,
+      valid: probeOn!.valid && probeOff.valid,
+      ...(probeOn!.valid && probeOff.valid ? {} : { invalid: [probeOn!.reason, probeOff.reason].filter(Boolean).join('; ') }),
+      roles: probeCost(probeOn!.reading, probeOff.reading),
     });
   } finally {
     leftover = await idle.close();
