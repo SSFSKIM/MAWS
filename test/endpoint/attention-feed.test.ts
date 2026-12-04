@@ -1018,4 +1018,29 @@ describe('a sheet item at a keeper change (the C6 recomposition)', () => {
     expect(s.bodies()).toEqual([{ appSessionId: 'app-y', items: [moved], silent: [] }]);
     expect(s.ended()).toEqual([]);
   });
+
+  // The branch review: an item queued for credit under the old keeper's group, when the keeper changes, is judged again
+  // on the keeper the item names, so it is taken back, and the moved item goes under the new group alone
+  it('takes back an item queued under the old session’s group when the keeper changes, and sends the moved item under the new one', async () => {
+    const s = sheetScene({ listed: true });
+    s.terminal(X, 'app-x');
+    s.terminal(Y, 'app-y');
+    s.state.views.add(`A:${X}`);
+    s.state.views.add(`A:${Y}`);
+    s.open(1);
+    await settle();
+    s.change('app-x', [sheetItem('app-x', X)]); // queued for credit, under X's group
+    await settle();
+    const kept = { storage: X, keeper: Y, keeperGen: 1 };
+    s.keepers.set(X, kept);
+    s.keepers.set(Y, kept);
+    s.feeds.accessChanged();
+    const moved = { ...sheetItem('app-y', X), sessionId: Y };
+    s.change('app-x', []);
+    s.change('app-y', [moved]);
+    s.credit(1 << 20);
+    await settle();
+    expect(s.bodies()).toEqual([{ appSessionId: 'app-y', items: [moved], silent: [] }]);
+    expect(s.ended()).toEqual([]);
+  });
 });

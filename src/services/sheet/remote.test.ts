@@ -542,6 +542,33 @@ describe('a page of the phone’s cut', () => {
     }
   });
 
+  // The branch review: a chain X to Y to Z names Y a former keeper; Y's address resolves to the record, on Z, as it does
+  // for a record this build can read
+  it('resolves a former keeper a record it cannot read still names to that record, on its keeper', async () => {
+    const t = start();
+    const [X, Y, Z] = ['5eed0000-0000-4000-8000-0000000c63be', '5eed0000-0000-4000-8000-0000000c63bf', '5eed0000-0000-4000-8000-0000000c63c0'];
+    seedRecord(t.home, 'two-surfaces', 'before', X);
+    rewriteState(t.home, X, (state) => ({ ...state, keeper: Z, keeperGen: 2, formerKeepers: [Y], closed: { ...state.closed, q9: { how: 'expired', at: AT, revision: 1, asker: 'main' } } }));
+    await t.service.read(X);
+    expect(t.service.summary(X)).toMatchObject({ unreadable: true, keeper: Z });
+    expect(t.service.resolve(Y)).toEqual({ storage: X, keeper: Z, keeperGen: 2, role: 'predecessor' });
+    expect(await t.service.current(Y)).toEqual({ keeper: Z, keeperGen: 2 });
+  });
+
+  // The branch review: a record this build cannot read takes no line from another device; it says so, and nothing is run
+  it('refuses a remote put to a record it cannot read, and runs no door', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces', 'before', TWO);
+    rewriteState(t.home, TWO, (state) => ({ ...state, closed: { ...state.closed, q9: { how: 'expired', at: AT, revision: 1, asker: 'main' } } }));
+    await t.service.read(TWO);
+    expect(t.service.summary(TWO)).toMatchObject({ unreadable: true });
+    const handlers = wire(t.service);
+    const line: SheetLine = { v: 1, key: 'maws-0000c63c', kind: 'answer', id: 'q1', revision: 1, picks: ['Yes'], by: 'maws' };
+    expect(await handlers.remote('sheet.put', { session: TWO, lines: [line] }, { clientClass: 'native-mac' })).toMatchObject({ ok: false, why: 'refused' });
+    expect(t.ran()).toEqual([]);
+    expect(t.inbox(TWO)).toEqual([]);
+  });
+
   it('says the door only for a sheet that can be answered, as the view does (N23)', async () => {
     const t = start();
     seedRecord(t.home, 'two-surfaces');

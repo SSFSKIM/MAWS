@@ -90,11 +90,11 @@ describe('readRecord', () => {
     const session = sessionOf('references');
     const path = join(sheetRoot(home), session, 'state.json');
     const state = readJson(path) as Record<string, unknown>;
-    // the C6 recomposition (A-F1): a state that is a JSON object naming this record's session still names its keeper
-    // (here none, so its own session, at generation 0), whatever its version
+    // the C6 recomposition (A-F1): a state of version 1 naming this record's session still names its keeper (here
+    // none, so its own session, at generation 0); a state of another version names none
     const own = { keeper: session, keeperGen: 0 };
     writeFileSync(path, JSON.stringify({ ...state, v: 2 }));
-    expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String), kept: own });
+    expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String) });
     writeFileSync(path, '{"v": 1, "session"');
     expect(await readRecord(home, session)).toEqual({ unreadable: expect.any(String) });
     writeFileSync(path, JSON.stringify({ ...state, questions: 'none' }));
@@ -129,8 +129,8 @@ describe('readRecord', () => {
     for (const [content, reason] of cases) {
       writeFileSync(path, content);
       const read = await readRecord(home, session);
-      // A-F1: a state that is a JSON object naming this record's session still names its keeper
-      const named = reason === UNREADABLE.version || reason === UNREADABLE.schema;
+      // A-F1: a state of version 1 naming this record's session still names its keeper
+      const named = reason === UNREADABLE.schema;
       expect(read, reason).toEqual({ unreadable: reason, ...(named ? { kept: { keeper: session, keeperGen: 0 } } : {}) });
       expect(JSON.stringify(read)).not.toContain('private-plan');
     }
@@ -148,9 +148,22 @@ describe('readRecord', () => {
     const write = (value: unknown) => writeFileSync(path, JSON.stringify(value));
     write({ ...state, ...newer });
     expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.schema, kept: { keeper: session, keeperGen: 0 } });
-    write({ ...state, ...newer, keeper: A, keeperGen: 2, fallback: { successor: B, at: '2026-12-03T10:00:00.000Z', why: 'later' } });
-    expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.schema, kept: { keeper: A, keeperGen: 2, fellBack: true } });
-    for (const named of [{ keeper: 'not-a-session' }, { keeper: A, keeperGen: -1 }, { keeper: A, keeperGen: 1.5 }, { session: A }]) {
+    write({ ...state, ...newer, keeper: A, keeperGen: 2, formerKeepers: [B], fallback: { successor: B, at: '2026-12-03T10:00:00.000Z', why: 'later' } });
+    expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.schema, kept: { keeper: A, keeperGen: 2, formerKeepers: [B], fellBack: true } });
+    // the branch review: a keeper and its generation come as a pair, of version 1, or nothing names a keeper
+    const malformed = [
+      { keeper: 'not-a-session', keeperGen: 1 },
+      { keeper: A, keeperGen: -1 },
+      { keeper: A, keeperGen: 1.5 },
+      { keeper: A, keeperGen: 0 },
+      { keeper: A }, // no generation
+      { keeperGen: 2 }, // a generation, and no keeper
+      { formerKeepers: [B] }, // former keepers, and no keeper
+      { keeper: A, keeperGen: 1, formerKeepers: 'none' },
+      { keeper: A, keeperGen: 1, v: 2 },
+      { session: A },
+    ];
+    for (const named of malformed) {
       write({ ...state, ...newer, ...named });
       expect(await readRecord(home, session), JSON.stringify(named)).toEqual({ unreadable: UNREADABLE.schema });
     }
