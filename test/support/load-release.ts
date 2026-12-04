@@ -120,3 +120,12 @@ export function followRows(owners: readonly HeapOwner[]) {
     return owner === undefined ? { name, listed: false, objects: null, retainedMiB: null, belowMiB: floor } : { name, listed: true, objects: owner.count, retainedMiB: mib(owner.retainedKiB) };
   });
 }
+
+/**
+ * The launch environment for a release grace: the test switch (read under MAWS_E2E=1, src/engine-host/fs/service.ts
+ * followReleaseMsOf) only in the launch the follow-release step runs in; any other launch sets nothing and keeps the
+ * product's two minutes, so its readings compare with runs before the switch existed.
+ */
+export function followReleaseEnv(graceMs: number | undefined): Record<string, string> {
+  return graceMs === undefined ? {} : { MAWS_E2E_FOLLOW_RELEASE_MS: String(graceMs) };
+}

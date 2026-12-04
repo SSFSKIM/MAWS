@@ -33,8 +33,9 @@
 //   prices      each spawned form timed in three loops of 20 runs under /usr/bin/time -l, keyed as the probe counts it (M9)
 //   mainIdle    a 30 s CPU profile of main in the settle before the first replay (nothing streams; the diagnostics label no
 //               windows, so this is their idle stretch): main's functions by self time, with their bundle file (M12)
-//   followRelease  the 300 MiB resumed session's quiet follow let go and its tab switched back to, three times (M12, the
-//               launch's grace shortened to DIAG_FOLLOW_RELEASE_MS): each release confirmed from the engine host's own
+//   followRelease  the 300 MiB resumed session's quiet follow let go and its tab switched back to, three times (M12), in
+//               a second launch of the scene, the only one whose grace is shortened (DIAG_FOLLOW_RELEASE_MS), so every
+//               reading above is taken at the product's two minutes: each release confirmed from the engine host's own
 //               probe entries, never assumed; from the tab's click to the transcript store's `phase: 'live'`, with the
 //               engine host's reads that served it by name (`historySeam`, `eventsSnapshot`) and the follow's read-through;
 //               the engine host's physical footprint before the first release and 30 s after it; and the engine host's
@@ -60,7 +61,7 @@ import { invoke, value } from './c7-replay';
 import { REPO_ROOT } from './launch';
 import type { LoadPages } from './load-pages';
 import { DIAG_FOLLOW_RELEASE_MS, RETENTION, buildLoad, engineIdOf, launchScene, retentionSession, type Scene, type SceneSession } from './load-scene';
-import { probeLines } from './load-scratch';
+import { probeLines, resetCheckout } from './load-scratch';
 import { menu } from './menu';
 import { mainTabById } from './shell';
 import { sidebarRow } from './sidebar';
@@ -238,6 +239,9 @@ async function artifactOf(scene: Scene, r: 'mawsd' | 'engine-host' | 'main', ext
   return found.path!;
 }
 
+/** The built main bundles, whose declared class and function names label the heap owners. */
+const mainBundles = (): string[] => readdirSync(join(REPO_ROOT, 'out', 'main')).filter((name) => name.endsWith('.js')).map((name) => join(REPO_ROOT, 'out', 'main', name));
+
 /** A role's heap by owning class, from a snapshot it writes on request (deleted once read). */
 async function ownersOf(scene: Scene, r: 'mawsd' | 'engine-host' | 'main', bundles: readonly string[]): Promise<HeapSummary> {
   writeFileSync(join(scene.probeDir, `snapshot-request-${r}`), '');
@@ -284,6 +288,87 @@ async function clickToLive(page: Page, target: Locator, key: string): Promise<{ 
   }, key);
   await target.click();
   return page.evaluate(() => (window as unknown as { __loadLive: Promise<{ ms: number; clickAt: number; liveAt: number }> }).__loadLive);
+}
+
+/**
+ * followRelease (perf-under-load M12), in a launch of its own whose grace is DIAG_FOLLOW_RELEASE_MS, so the shortened
+ * grace reaches none of the other diagnostics: the scene's longest transcript, its quiet follow let go while its tab
+ * stays open, then switched back to (see the header).
+ */
+async function followRelease(scene: Scene, write: (name: string, body: unknown) => void): Promise<void> {
+  const longest = scene.sessions.find((s) => s.role === 'resumed' && s.transcriptMiB === 300);
+  if (longest === undefined) throw new Error('followRelease: the scene has no session resumed from the 300 MiB transcript');
+  const bundles = mainBundles();
+  const shownOne = role(scene, 'shown');
+  const declared = new Set(bundles.flatMap((bundle) => [...declaredNames(bundle)]));
+  const bundleNames = Object.fromEntries(FOLLOW_CLASSES.map((name) => [name, declared.has(name)])); // the owners' rows can name it
+  const hostLines = () => probeLines(scene.probeDir) as unknown as ReleaseLine[];
+  const longTab = mainTabById(scene.page, `session:${longest.address}`);
+  const select = async (s: SceneSession) => {
+    await expect(async () => {
+      await mainTabById(scene.page, `session:${s.address}`).click({ timeout: 2 * SEC });
+      await expect(mainTabById(scene.page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 2 * SEC });
+    }).toPass({ timeout: 30 * SEC });
+    await scene.page.mouse.move(700, 20);
+  };
+  const until = async <T>(read: () => T | null, timeoutMs: number, what: string): Promise<T> => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const value = read();
+      if (value !== null) return value;
+      if (Date.now() > deadline) throw new Error(`followRelease: ${what}`);
+      await sleep(SEC);
+    }
+  };
+  // shown, its quiet follow held and read through (the switch's history read starts one; any it had before was let go
+  // while the load was built with other tabs in front)
+  const shownAt = Date.now();
+  const stepFrom = shownAt;
+  await select(longest);
+  await until(() => readThroughAfter(hostLines(), longest.id, shownAt - SEC), 180 * SEC, 'the quiet follow was not read through within 180 s of its tab being shown');
+  const ownersBefore = await ownersOf(scene, 'engine-host', bundles);
+  await sleep(30 * SEC); // the snapshot's own allocation settled before the footprint is read
+  const releases: { afterUnshownS: number }[] = [];
+  const perSwitch: { clickToLiveMs: number; reads: ReadEntry[]; readThroughMs: number | null }[] = [];
+  let footprint: ReturnType<typeof footprintAround> | null = null;
+  let ownersAfter: HeapSummary | null = null;
+  for (let i = 0; i < 3; i += 1) {
+    const unshownAt = Date.now();
+    await select(shownOne);
+    const releasedAt = await until(() => releasedAfter(hostLines(), longest.id, unshownAt), 150 * SEC, `the quiet follow was not let go within 150 s of its tab leaving the front (switch ${i + 1})`);
+    releases.push({ afterUnshownS: round((releasedAt - unshownAt) / SEC, 1) });
+    if (i === 0) {
+      await sleep(releasedAt + 35 * SEC - Date.now());
+      await samplerOf(scene).now();
+      footprint = footprintAround(samplerOf(scene).samples, 'engine-host', releasedAt, 30 * SEC);
+      ownersAfter = await ownersOf(scene, 'engine-host', bundles);
+    }
+    const { ms, clickAt, liveAt } = await clickToLive(scene.page, longTab, longest.address);
+    await scene.page.mouse.move(700, 20);
+    let through: number | null = null;
+    try {
+      through = (await until(() => readThroughAfter(hostLines(), longest.id, clickAt - SEC), 180 * SEC, 'no read-through')).ms;
+    } catch {
+      // recorded as null: the next release then lets go of a follow still reading
+    }
+    await sleep(1_500); // a probe period past the switch, so the engine host's line holds its reads
+    perSwitch.push({ clickToLiveMs: round(ms, 1), reads: servingReads(hostLines(), longest.id, clickAt - SEC, liveAt), readThroughMs: through });
+  }
+  // the engine host's own counters over the step, beside its entries: each read by name and each quiet release
+  const stepCounts = probeDelta(probeLines(scene.probeDir), stepFrom, Date.now()).counters;
+  const counted = Object.fromEntries(['fs.historySeam', 'fs.historySeam.ms', 'fs.eventsSnapshot', 'fs.eventsSnapshot.ms', 'fs.release.quiet', 'fs.release.follow'].map((name) => [name, round(stepCounts[`engine-host:${name}`] ?? 0, 1)]));
+  const ownersView = (o: HeapSummary) => ({ totalMiB: round(o.totalKiB / 1_024, 1), follows: followRows(o.owners) });
+  write('followRelease', {
+    unit: 'ms; MiB',
+    session: 'resumed, 300 MiB transcript, live',
+    graceMs: DIAG_FOLLOW_RELEASE_MS,
+    bundleNames,
+    releases,
+    counted, // every session's, over the whole step
+    switchBack: { ...switchBackSummary(perSwitch), perSwitch: perSwitch.map((s) => ({ ...s, reads: s.reads.map((r) => ({ read: r.read, ms: r.ms, outcome: r.outcome })) })) },
+    footprint: { role: 'engine-host', afterMs: 30 * SEC, ...footprint! },
+    owners: { before: ownersView(ownersBefore), after: ownersView(ownersAfter!) },
+  });
 }
 
 export async function runDiagnostics(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; out: string; driver: string }): Promise<void> {
@@ -413,7 +498,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     });
 
     // owners: each daemon's heap by owning class, from a snapshot each process writes on request
-    const bundles = readdirSync(join(REPO_ROOT, 'out', 'main')).filter((name) => name.endsWith('.js')).map((name) => join(REPO_ROOT, 'out', 'main', name));
+    const bundles = mainBundles();
     const owners: Record<string, unknown> = {};
     for (const r of ['mawsd', 'engine-host', 'main'] as const) owners[r] = await ownersOf(scene, r, bundles);
     write('owners', { unit: 'KiB', owners });
@@ -474,82 +559,22 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     const prices = Object.fromEntries(Object.entries(PRICE_FORMS).map(([name, forms]) => [name, priceName(scene.checkout, forms)]));
     write('prices', { unit: 'ms of CPU per run', prices: { ...prices, 'spawn.sminos': { cpuMsPerRun: SMINOS_PRICE_S * 1_000, forms: {} } } });
 
-    // followRelease (M12): the scene's longest transcript, its quiet follow let go while its tab stays open, then switched
-    // back to; last, since its waits change nothing the diagnostics above read
-    const longest = scene.sessions.find((s) => s.role === 'resumed' && s.transcriptMiB === 300);
-    if (longest === undefined) throw new Error('followRelease: the scene has no session resumed from the 300 MiB transcript');
-    const declared = new Set(bundles.flatMap((bundle) => [...declaredNames(bundle)]));
-    const bundleNames = Object.fromEntries(FOLLOW_CLASSES.map((name) => [name, declared.has(name)])); // the owners' rows can name it
-    const hostLines = () => probeLines(scene.probeDir) as unknown as ReleaseLine[];
-    const longTab = mainTabById(scene.page, `session:${longest.address}`);
-    const select = async (s: SceneSession) => {
-      await expect(async () => {
-        await mainTabById(scene.page, `session:${s.address}`).click({ timeout: 2 * SEC });
-        await expect(mainTabById(scene.page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 2 * SEC });
-      }).toPass({ timeout: 30 * SEC });
-      await scene.page.mouse.move(700, 20);
-    };
-    const until = async <T>(read: () => T | null, timeoutMs: number, what: string): Promise<T> => {
-      const deadline = Date.now() + timeoutMs;
-      for (;;) {
-        const value = read();
-        if (value !== null) return value;
-        if (Date.now() > deadline) throw new Error(`followRelease: ${what}`);
-        await sleep(SEC);
-      }
-    };
-    // shown, its quiet follow held and read through (the engine host follows it again as it is shown: it was let go
-    // while the steps above kept another tab in front)
-    const shownAt = Date.now();
-    const stepFrom = shownAt;
-    await select(longest);
-    await until(() => readThroughAfter(hostLines(), longest.id, shownAt - SEC), 180 * SEC, 'the quiet follow was not read through within 180 s of its tab being shown');
-    const ownersBefore = await ownersOf(scene, 'engine-host', bundles);
-    await sleep(30 * SEC); // the snapshot's own allocation settled before the footprint is read
-    const releases: { afterUnshownS: number }[] = [];
-    const perSwitch: { clickToLiveMs: number; reads: ReadEntry[]; readThroughMs: number | null }[] = [];
-    let footprint: ReturnType<typeof footprintAround> | null = null;
-    let ownersAfter: HeapSummary | null = null;
-    for (let i = 0; i < 3; i += 1) {
-      const unshownAt = Date.now();
-      await select(shownOne);
-      const releasedAt = await until(() => releasedAfter(hostLines(), longest.id, unshownAt), 150 * SEC, `the quiet follow was not let go within 150 s of its tab leaving the front (switch ${i + 1})`);
-      releases.push({ afterUnshownS: round((releasedAt - unshownAt) / SEC, 1) });
-      if (i === 0) {
-        await sleep(releasedAt + 35 * SEC - Date.now());
-        await samplerOf(scene).now();
-        footprint = footprintAround(samplerOf(scene).samples, 'engine-host', releasedAt, 30 * SEC);
-        ownersAfter = await ownersOf(scene, 'engine-host', bundles);
-      }
-      const { ms, clickAt, liveAt } = await clickToLive(scene.page, longTab, longest.address);
-      await scene.page.mouse.move(700, 20);
-      let through: number | null = null;
-      try {
-        through = (await until(() => readThroughAfter(hostLines(), longest.id, clickAt - SEC), 180 * SEC, 'no read-through')).ms;
-      } catch {
-        // recorded as null: the next release then lets go of a follow still reading
-      }
-      await sleep(1_500); // a probe period past the switch, so the engine host's line holds its reads
-      perSwitch.push({ clickToLiveMs: round(ms, 1), reads: servingReads(hostLines(), longest.id, clickAt - SEC, liveAt), readThroughMs: through });
-    }
-    // the engine host's own counters over the step, beside its entries: each read by name and each quiet release
-    const stepCounts = probeDelta(probeLines(scene.probeDir), stepFrom, Date.now()).counters;
-    const counted = Object.fromEntries(['fs.historySeam', 'fs.historySeam.ms', 'fs.eventsSnapshot', 'fs.eventsSnapshot.ms', 'fs.release.quiet', 'fs.release.follow'].map((name) => [name, round(stepCounts[`engine-host:${name}`] ?? 0, 1)]));
-    const ownersView = (o: HeapSummary) => ({ totalMiB: round(o.totalKiB / 1_024, 1), follows: followRows(o.owners) });
-    write('followRelease', {
-      unit: 'ms; MiB',
-      session: 'resumed, 300 MiB transcript, live',
-      graceMs: DIAG_FOLLOW_RELEASE_MS,
-      bundleNames,
-      releases,
-      counted, // every session's, over the whole step
-      switchBack: { ...switchBackSummary(perSwitch), perSwitch: perSwitch.map((s) => ({ ...s, reads: s.reads.map((r) => ({ read: r.read, ms: r.ms, outcome: r.outcome })) })) },
-      footprint: { role: 'engine-host', afterMs: 30 * SEC, ...footprint! },
-      owners: { before: ownersView(ownersBefore), after: ownersView(ownersAfter!) },
-    });
   } finally {
     leftover = await scene.close();
   }
   if (leftover !== null) throw leftover;
-  if (!existsSync(join(o.out, 'followRelease.json'))) throw new Error('the diagnostics did not finish');
+  if (!existsSync(join(o.out, 'prices.json'))) throw new Error('the diagnostics did not finish');
+
+  // followRelease in a second launch, the only one with the shortened grace, over the same checkout put back as it was
+  resetCheckout(o.checkout);
+  const release = await launchScene({ config: o.config, root: o.root, label: 'diag-release', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples-followRelease.jsonl'), arm: 1, followReleaseMs: DIAG_FOLLOW_RELEASE_MS });
+  try {
+    await buildLoad(release, o);
+    await sleep(60 * SEC); // a settle, as the main launch's
+    await followRelease(release, write);
+  } finally {
+    leftover = await release.close();
+  }
+  if (leftover !== null) throw leftover;
+  if (!existsSync(join(o.out, 'followRelease.json'))) throw new Error('the follow-release diagnostic did not finish');
 }

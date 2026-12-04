@@ -3,7 +3,7 @@
 // switch-back summary, the footprint around a release, and the follow rows of the heap owners.
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
-import { followRows, footprintAround, readThroughAfter, releasedAfter, servingReads, switchBackSummary, type ReleaseLine } from './load-release';
+import { followReleaseEnv, followRows, footprintAround, readThroughAfter, releasedAfter, servingReads, switchBackSummary, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', at, ...fields });
@@ -97,5 +97,14 @@ describe('followRows', () => {
       { name: 'QuietFollow', listed: false, objects: null, retainedMiB: null, belowMiB: 9 },
       { name: 'Follow', listed: true, objects: 3, retainedMiB: 300 },
     ]);
+  });
+});
+
+describe('followReleaseEnv', () => {
+  test("a launch given no grace sets nothing, so the diagnostics' main launch keeps the product's two minutes", () => {
+    expect(followReleaseEnv(undefined)).toEqual({});
+  });
+  test('the follow-release launch sets the test switch to its grace', () => {
+    expect(followReleaseEnv(20_000)).toEqual({ MAWS_E2E_FOLLOW_RELEASE_MS: '20000' });
   });
 });
