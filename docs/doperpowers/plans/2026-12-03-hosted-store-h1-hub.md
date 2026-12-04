@@ -25,7 +25,7 @@ It is the hub's whole half of the hosted store. H2 builds the Mac's half against
 - [x] (2026-12-03) Z4's shapes read by Fleet View's writer (the path signed with its query, the sign-in's `Origin`, the worker's tags, a mark a stream), and the hub's part by the hub's holder (one Registry call a request, `Content-Length`, the generated configuration, the test for a machine that left); the dispatching session ruled a day's grace before a purge.
 - [x] (2026-12-03) The rulings on what this document proposed, all as it already read: H4 sends `cause` for a question and H5 for a message; M4's two accepted limits and M2's inline types stand; Fleet View's writer confirmed that the sign-in's `Origin` check is enough and that the index's press summaries, the stream's digest, the retried press and the session bound to its passkey fit FV1. The Access question of the owner's step 4 is settled (below).
 - [x] (2026-12-04) M1 — the store object and the machine's side. Reviewed clean after three fix rounds (eleven findings and the design holder's stream ruling, all fixed); static,unit green on `30f698c3a` (run 47264303520).
-- [ ] M2 — who is asking, and what a member reads.
+- [x] (2026-12-04) M2 — who is asking, and what a member reads. Reviewed clean after two fix rounds (eleven findings fixed, one part dismissed: no frame for a member's own mark); static,unit green on `a20af57d7` (run 47392974509).
 - [ ] M3 — the inbox.
 - [ ] M4 — notices and push.
 - [ ] M5 — the deploy's part, and the acceptance.
