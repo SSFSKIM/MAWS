@@ -7,6 +7,23 @@ import { recordDigest, whoseDigest, type StoreEnvelope, type StoreRecord, type S
 import type { PressAnswer, StoreAnswersAnswer, StoreAnswersCall, StorePressesAnswer } from '../src/store-answer.ts';
 import type { StoredPress } from '../src/store-press.ts';
 import { STORE_PATHS, streamDigest, type StoreList, type StoreListAnswer, type StoreRecordsAnswer, type StoreRecordsCall, type StoreRefused, type StoreStatus } from '../src/store-sync.ts';
+import type {
+  StoreFeedFrame,
+  StoreIndex,
+  StoreMachines,
+  StoreMark,
+  StoreMarkCall,
+  StoreMemberRefused,
+  StorePressSummary,
+  StorePressView,
+  StorePush,
+  StorePushCall,
+  StoreRead,
+  StoreRecordsRead,
+  StoreRecordsReadAnswer,
+  StoreStreamRead,
+} from '../src/store-member.ts';
+import type { StoreChallenge, StoreSession, StoreSessionClaim } from '../src/store-session.ts';
 
 export const STORE_ORG = 'org-store';
 export const STORE_MACHINE = 'mref-store-0000001';
@@ -175,3 +192,69 @@ export function pressTranscripts(stored: StoredPress, receipt: Record<string, un
     },
   ];
 }
+
+// ---- Z4: what a member reads (store-member.ts, store-session.ts) -------------------------------------------------
+
+const read = (r: StoreRecord): StoreRead => ({ envelope: r.envelope, body: r.body, digest: recordDigest(r.envelope, r.body) });
+const CHALLENGE = 'A'.repeat(43);
+const KEY = '00000000-0000-4000-8000-000000000001';
+
+const machines: StoreMachines = { v: 1, machines: [{ ref: STORE_MACHINE, name: 'mini', store: true }] };
+const index: StoreIndex = {
+  v: 1,
+  machine: STORE_MACHINE,
+  heard: '2026-12-03T09:00:00.000Z',
+  silent: false,
+  kinds: [
+    { kind: 'task', listed: '2026-12-03T09:00:00.000Z', status: { on: true, readOnly: false, set: 7 }, private: 2, form: 'whole', records: [{ id: 't-0001', digest: recordDigest(task.envelope, task.body) }] },
+    {
+      kind: 'message',
+      listed: '2026-12-03T09:00:00.000Z',
+      status: { on: true, readOnly: false, set: null },
+      private: 0,
+      form: 'streams',
+      streams: [{ project: PROJECT, writer: WRITER, session: SESSION, from: 41, to: 41, count: 1, digest: streamDigest([41]), mark: 41 }],
+    },
+  ],
+  presses: [{ key: KEY, kind: 'task', record: 't-0001', recorded: '2026-12-03T09:00:01.000Z', state: 'answered', parts: 1 }],
+};
+const pressSummary: StorePressSummary = index.presses[0];
+const pressView: StorePressView = { fate: { key: KEY, state: 'waiting' }, kind: 'task', record: 't-0001', recorded: '2026-12-03T09:00:01.000Z' };
+const recordsRead: StoreRecordsRead = { v: 1, kind: 'task', ids: ['t-0001', 't-0002'] };
+const recordsReadAnswer: StoreRecordsReadAnswer = { v: 1, records: [read(task)], rest: ['t-0002'] };
+const streamRead: StoreStreamRead = { v: 1, records: [read(message)], more: false };
+const markCall: StoreMarkCall = { v: 1, kind: 'message', project: PROJECT, writer: WRITER, seq: 41 };
+const mark: StoreMark = { v: 1, seq: 41 };
+const pushCall: StorePushCall = { v: 1, endpoint: 'https://push.test/endpoint-1', keys: { p256dh: `B${'A'.repeat(86)}`, auth: 'A'.repeat(22) }, kinds: ['task', 'question'] };
+const feedStore: StoreFeedFrame = { t: 'store', machine: STORE_MACHINE, kinds: ['task'] };
+const feedPress: StoreFeedFrame = { t: 'press', machine: STORE_MACHINE, key: KEY };
+const pushNotice: StorePush = { v: 1, store: 'notice', machine: STORE_MACHINE, name: 'mini', kind: 'question', record: SESSION, notice: 'question-q3-r1', line: 'Which branch ships?', session: SESSION };
+const pushPrivate: StorePush = { v: 1, store: 'private', machine: STORE_MACHINE, name: 'mini', kind: 'question', count: 2 };
+const memberRefused: StoreMemberRefused = { error: 'press-refused', message: 'the press is not proven', refusal: 'not-proven', detail: 'expired' };
+const challenge: StoreChallenge = { v: 1, challenge: CHALLENGE, expires: '2026-12-03T09:02:00.000Z' };
+const sessionClaim: StoreSessionClaim = { v: 1, org: STORE_ORG, member: STORE_OWNER, challenge: CHALLENGE, origin: 'https://site.test' };
+const session: StoreSession = { v: 1, member: STORE_OWNER, device: 'dev-browser', until: '2027-01-02T09:00:00.000Z' };
+
+/** One taken value of each shape a member's routes carry (Z4). A sign-in's call, a request's proof and a press need a
+ * signature, so a suite makes them with `StoreSigner`. */
+export const STORE_MEMBER_FIXTURES = {
+  machines,
+  index,
+  pressSummary,
+  pressView,
+  read: read(task),
+  recordsRead,
+  recordsReadAnswer,
+  streamRead,
+  markCall,
+  mark,
+  pushCall,
+  feedStore,
+  feedPress,
+  pushNotice,
+  pushPrivate,
+  memberRefused,
+  challenge,
+  sessionClaim,
+  session,
+} as const;

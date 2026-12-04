@@ -12,6 +12,10 @@
 // A file's row says whether its bytes are arriving (admitted, not yet confirmed), held, or leaving (being deleted from
 // the bucket: a step marks it, the object deletes it, a step removes the row). Which copies name a file is `names`;
 // `unnamed` is when the last of them stopped naming it, from which it is kept a day.
+//
+// A member reads shown copies alone, each by its audience (`audienceOf`, kept on the row): the machine's owners, or the
+// members a session's envelope names. Every step notes what it changed for each audience (`takeChanges`), which the
+// object hands the Registry so a feed tells only those who could read the change.
 import {
   canonicalize,
   recordDigest,
@@ -29,6 +33,20 @@ import {
   type StoreRecordTaken,
   type StoreStream,
   type StoreStreamWant,
+  type MemberId,
+  type StoreIndex,
+  type StoreIndexKind,
+  type StoreIndexStream,
+  type StoreMark,
+  type StoreMarkCall,
+  type StoreRead,
+  type StoreRecordsRead,
+  type StoreRecordsReadAnswer,
+  type StoreStatus,
+  type StoreStreamRead,
+  type StoreWhose,
+  STORE_CALL_MAX_BYTES,
+  STORE_RECORDS_MAX,
 } from 'org-protocol';
 import { DAY_MS, SILENCE_MS } from './store-times';
 
@@ -38,6 +56,25 @@ export const storeObjectName = (org: string, ref: string) => `${org}:store:${ref
 /** Where a machine's file lives in the bucket: under the org and the ref, by its SHA-256. */
 export const storeBytesKey = (org: string, ref: string, sha256: Hex64) => `${org}/${ref}/${sha256}`;
 
+
+/** Who reads a record: its machine's owners, or the members a session's envelope names. */
+export type StoreAudience = 'machine' | MemberId[];
+
+/**
+ * The one rule of who may read a record, which every exit of the store reads (the index, a read, a file, the feed, a
+ * push): a record whose `whose` is the machine's is its owners'; a session's is the owners its envelope names. The one
+ * kind named here: a task is its machine's owners' whatever its envelope says (a machine's tasks are its owners' alone,
+ * and an envelope's mistake must not hand one to a session's owner).
+ */
+export function audienceOf(kind: string, whose: StoreWhose): StoreAudience {
+  return kind === 'task' || whose.of === 'machine' ? 'machine' : [...whose.owners];
+}
+
+/** The member asking, and whether they own the machine, as the Registry read it for this request. */
+export type StoreCaller = { member: MemberId; device: string; owns: boolean };
+
+/** Whether `caller` may read what `audience` names. */
+export const mayRead = (audience: StoreAudience, caller: StoreCaller): boolean => (audience === 'machine' ? caller.owns : audience.includes(caller.member));
 
 /** What a step answers: a value, or a refusal the Worker gives the status `STORE_REFUSALS` names. */
 export type Answer<T> = { ok: true; value: T } | { ok: false; error: string; message?: string; detail?: string };
@@ -56,7 +93,7 @@ CREATE TABLE IF NOT EXISTS streams (
 CREATE TABLE IF NOT EXISTS records (
   kind TEXT NOT NULL, id TEXT NOT NULL, slot INTEGER NOT NULL, erased INTEGER NOT NULL, digest TEXT NOT NULL,
   whose TEXT NOT NULL, project TEXT, writer TEXT, seq INTEGER, lapses INTEGER, envelope TEXT, body TEXT,
-  replaced INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, id, slot));
+  replaced INTEGER NOT NULL DEFAULT 0, audience TEXT, session TEXT, PRIMARY KEY (kind, id, slot));
 CREATE INDEX IF NOT EXISTS records_lapses ON records (lapses) WHERE erased = 0;
 CREATE INDEX IF NOT EXISTS records_seq ON records (kind, project, writer, seq);
 CREATE TABLE IF NOT EXISTS names (
@@ -64,6 +101,9 @@ CREATE TABLE IF NOT EXISTS names (
   PRIMARY KEY (sha256, kind, id, slot));
 CREATE INDEX IF NOT EXISTS names_copy ON names (kind, id, slot);
 CREATE TABLE IF NOT EXISTS files (sha256 TEXT PRIMARY KEY, state TEXT NOT NULL, size INTEGER, unnamed INTEGER, admission TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS marks (
+  member TEXT NOT NULL, kind TEXT NOT NULL, project TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL,
+  PRIMARY KEY (member, kind, project, writer));
 `;
 
 /** The held copy of a record (shown or erased), and the arriving one. */
@@ -76,6 +116,13 @@ type StreamRow = { project: string; writer: string; whose: string; low: number; 
 type FileState = 'arriving' | 'held' | 'leaving';
 
 const ROW = 'kind, id, slot, erased, digest, whose, project, writer, seq';
+/** A shown copy as a member's read sees it. */
+type ShownRow = { kind: string; id: string; digest: string; audience: string; project: string | null; writer: string | null; seq: number | null; session: string | null };
+const SHOWN = 'kind, id, digest, audience, project, writer, seq, session';
+/** The bytes a read's answer spends on one record beyond its envelope and body: the keys, the digest, the commas. */
+const READ_OVERHEAD = 128;
+const iso = (ms: number) => new Date(ms).toISOString();
+const utf8Length = (text: string) => new TextEncoder().encode(text).length;
 const streamKey = (s: { project: string | null; writer: string | null }) => `${s.project}\n${s.writer}`;
 
 /** What a seam reads of the copy (the suites' Store). */
@@ -90,8 +137,23 @@ export type CopyView = {
 };
 
 export class StoreCopy {
+  /** What the steps since the last `takeChanges` changed, for whom: a kind and an audience, each pair once. */
+  private changes = new Map<string, { kind: string; whose: StoreAudience }>();
+
   constructor(private readonly storage: DurableObjectStorage) {
     this.migrate();
+  }
+
+  /** Notes that what `whose` reads of `kind` changed. */
+  private changed(kind: string, whose: StoreAudience): void {
+    this.changes.set(`${kind}\n${JSON.stringify(whose)}`, { kind, whose });
+  }
+
+  /** What changed since the last call, each kind and audience once; the record is never named. */
+  takeChanges(): Array<{ kind: string; whose: StoreAudience }> {
+    const taken = [...this.changes.values()];
+    this.changes = new Map();
+    return taken;
   }
 
   /** The tables, made where they are missing: at construction, and again once a purge has emptied the object. */
@@ -144,7 +206,12 @@ export class StoreCopy {
 
   /** The silent machine's copy goes: its lists, records and names now, its files marked leaving. */
   private dropCopy(at: number): void {
+    for (const { kind } of this.sql.exec<{ kind: string }>('SELECT kind FROM lists').toArray()) this.kindChanged(kind, null);
+    for (const r of this.sql.exec<{ kind: string; audience: string }>('SELECT DISTINCT kind, audience FROM records WHERE slot = 0 AND erased = 0').toArray()) {
+      this.changed(r.kind, JSON.parse(r.audience) as StoreAudience);
+    }
     this.storage.transactionSync(() => {
+      this.sql.exec('DELETE FROM marks');
       for (const table of ['lists', 'entries', 'streams', 'records', 'names']) this.sql.exec(`DELETE FROM ${table}`);
       this.sql.exec("UPDATE files SET state = 'leaving'");
       this.kv.put('silent', at);
@@ -170,6 +237,24 @@ export class StoreCopy {
     return ok(this.storage.transactionSync(() => this.install(list, digest, now)));
   }
 
+  /**
+   * Notes what a kind's status says to whom, where it changes from what is held to `status` (null: the kind is gone):
+   * whether it is on, read-only and its set's version to the machine's owners, who see every kind; a private count to
+   * the owner set it is for. A status that says the same says nothing.
+   */
+  private kindChanged(kind: string, status: StoreStatus | null): void {
+    const row = this.listRow(kind);
+    const held = row ? (JSON.parse(row.status) as StoreStatus) : null;
+    const face = (s: StoreStatus | null) => (s === null ? null : JSON.stringify([s.on, s.readOnly, s.set]));
+    if (face(held) !== face(status)) this.changed(kind, 'machine');
+    const counts = (s: StoreStatus | null) => new Map((s?.private ?? []).map((p) => [JSON.stringify(p.owners), p.count]));
+    const before = counts(held);
+    const after = counts(status);
+    for (const owners of new Set([...before.keys(), ...after.keys()])) {
+      if (before.get(owners) !== after.get(owners)) this.changed(kind, JSON.parse(owners) as MemberId[]);
+    }
+  }
+
   private listRow(kind: string): ListRow | undefined {
     return this.sql.exec<ListRow>('SELECT kind, link, list, digest, form, status, listed FROM lists WHERE kind = ?', kind).toArray()[0];
   }
@@ -191,6 +276,7 @@ export class StoreCopy {
       }
       for (const id of before.keys()) if (!entries.has(id)) this.sql.exec('DELETE FROM entries WHERE kind = ? AND id = ?', kind, id);
       this.sql.exec('DELETE FROM streams WHERE kind = ?', kind);
+      this.sql.exec('DELETE FROM marks WHERE kind = ?', kind);
       for (const row of this.rows(kind)) {
         const e = entries.get(row.id);
         const drop =
@@ -212,7 +298,12 @@ export class StoreCopy {
           );
         }
       }
-      for (const [key, b] of before) if (!streams.has(key)) this.sql.exec('DELETE FROM streams WHERE kind = ? AND project = ? AND writer = ?', kind, b.project, b.writer);
+      for (const [key, b] of before) {
+        if (streams.has(key)) continue;
+        this.sql.exec('DELETE FROM streams WHERE kind = ? AND project = ? AND writer = ?', kind, b.project, b.writer);
+        // A read mark goes with its stream's copy: the machine keeps the stream no more.
+        this.sql.exec('DELETE FROM marks WHERE kind = ? AND project = ? AND writer = ?', kind, b.project, b.writer);
+      }
       this.sql.exec('DELETE FROM entries WHERE kind = ?', kind);
       // An arriving copy belongs to the list it was taken under: a stream listed again without its number never shows it.
       for (const row of this.rows(kind)) {
@@ -220,6 +311,7 @@ export class StoreCopy {
         if (row.slot === ARRIVING || !s || row.seq! < s.from || row.seq! > s.to) this.removeCopy(row.kind, row.id, row.slot, now);
       }
     }
+    this.kindChanged(kind, list.status);
     this.sql.exec(
       'INSERT OR REPLACE INTO lists (kind, link, list, digest, form, status, listed) VALUES (?, ?, ?, ?, ?, ?, ?)',
       kind, list.link, list.list, digest, list.form, JSON.stringify(list.status), now,
@@ -346,8 +438,9 @@ export class StoreCopy {
       return { id, taken: true, digest, lacks: [] };
     }
     this.sql.exec(
-      'INSERT INTO records (kind, id, slot, erased, digest, whose, project, writer, seq, lapses, envelope, body) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO records (kind, id, slot, erased, digest, whose, project, writer, seq, lapses, envelope, body, audience, session) VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       kind, id, ARRIVING, digest, whose, where.project, where.writer, where.seq, lapses, JSON.stringify(envelope), JSON.stringify(body),
+      JSON.stringify(audienceOf(kind, envelope.whose)), envelope.whose.of === 'session' ? envelope.whose.session : null,
     );
     for (const file of envelope.bytes) {
       this.sql.exec('INSERT OR REPLACE INTO names (sha256, kind, id, slot, size) VALUES (?, ?, ?, ?, ?)', file.sha256, kind, id, ARRIVING, file.size);
@@ -399,6 +492,8 @@ export class StoreCopy {
     if (at && at.seq !== null) this.removeHeldAt(kind, { project: at.project!, writer: at.writer!, seq: at.seq }, now);
     this.sql.exec('UPDATE records SET slot = ? WHERE kind = ? AND id = ? AND slot = ?', HELD, kind, id, ARRIVING);
     this.sql.exec('UPDATE names SET slot = ? WHERE kind = ? AND id = ? AND slot = ?', HELD, kind, id, ARRIVING);
+    const shown = this.sql.exec<{ audience: string }>('SELECT audience FROM records WHERE kind = ? AND id = ? AND slot = ?', kind, id, HELD).toArray()[0];
+    if (shown) this.changed(kind, JSON.parse(shown.audience) as StoreAudience);
   }
 
   /** Removes the held copy at a stream's number, whatever its id: a number holds one record. */
@@ -410,6 +505,9 @@ export class StoreCopy {
 
   /** Removes a copy and its names; a file it was the last to name is unnamed from `at`. */
   private removeCopy(kind: string, id: string, slot: number, at: number): void {
+    // A shown copy that goes is a change for those who could read it.
+    const shown = slot === HELD ? this.sql.exec<{ audience: string }>('SELECT audience FROM records WHERE kind = ? AND id = ? AND slot = ? AND erased = 0', kind, id, slot).toArray()[0] : undefined;
+    if (shown) this.changed(kind, JSON.parse(shown.audience) as StoreAudience);
     const shas = this.sql.exec<{ sha256: string }>('SELECT sha256 FROM names WHERE kind = ? AND id = ? AND slot = ?', kind, id, slot).toArray().map((r) => r.sha256);
     this.sql.exec('DELETE FROM names WHERE kind = ? AND id = ? AND slot = ?', kind, id, slot);
     this.sql.exec('DELETE FROM records WHERE kind = ? AND id = ? AND slot = ?', kind, id, slot);
@@ -507,6 +605,139 @@ export class StoreCopy {
     return due.length === 0 ? null : Math.min(...due);
   }
 
+  // ---- A member's reads ----------------------------------------------------------------------------------------
+  //
+  // Each answers from shown copies alone, and only those `caller` may read (`mayRead`): what a member may not read is
+  // answered exactly as what does not exist. The caller is the Registry's reading of this request.
+
+  private shownOf(kind: string): ShownRow[] {
+    return this.sql.exec<ShownRow>(`SELECT ${SHOWN} FROM records WHERE kind = ? AND slot = ? AND erased = 0`, kind, HELD).toArray();
+  }
+
+  private readable(row: { audience: string }, caller: StoreCaller): boolean {
+    return mayRead(JSON.parse(row.audience) as StoreAudience, caller);
+  }
+
+  /**
+   * The member's index of the machine: the kinds in which they may read a record or are named by a private count's
+   * owner set, or every kind the machine listed when they own it; within a kind, the records and streams they may read,
+   * by digest; and the private count summed over the owner sets that name them (a task's only for an owner of the
+   * machine, since a machine's tasks are its owners' alone). Presses are M3's.
+   */
+  index(caller: StoreCaller, machine: string): StoreIndex {
+    const kinds: StoreIndexKind[] = [];
+    for (const list of this.sql.exec<ListRow>('SELECT kind, link, list, digest, form, status, listed FROM lists ORDER BY kind').toArray()) {
+      const status = JSON.parse(list.status) as StoreStatus;
+      const counted = list.kind !== 'task' || caller.owns;
+      const named = counted ? status.private.filter((p) => p.owners.includes(caller.member)) : [];
+      const head = {
+        kind: list.kind,
+        listed: iso(list.listed),
+        status: { on: status.on, readOnly: status.readOnly, set: status.set },
+        private: named.reduce((sum, p) => sum + p.count, 0),
+      };
+      const shown = this.shownOf(list.kind).filter((row) => this.readable(row, caller));
+      if (!caller.owns && shown.length === 0 && named.length === 0) continue;
+      if (list.form === 'whole') {
+        const records = shown.filter((r) => r.seq === null).map((r) => ({ id: r.id, digest: r.digest })).sort((a, b) => (a.id < b.id ? -1 : 1));
+        kinds.push({ ...head, form: 'whole', records });
+        continue;
+      }
+      const streams = new Map<string, ShownRow[]>();
+      for (const row of shown) if (row.seq !== null) streams.set(streamKey(row), [...(streams.get(streamKey(row)) ?? []), row]);
+      const marks = new Map(
+        this.sql
+          .exec<{ project: string; writer: string; seq: number }>('SELECT project, writer, seq FROM marks WHERE member = ? AND kind = ?', caller.member, list.kind)
+          .toArray()
+          .map((m) => [streamKey(m), m.seq]),
+      );
+      const out: StoreIndexStream[] = [];
+      for (const [key, rows] of [...streams].sort(([a], [b]) => (a < b ? -1 : 1))) {
+        const seqs = rows.map((r) => r.seq!).sort((a, b) => a - b);
+        const { project, writer, session } = rows[0];
+        out.push({ project: project!, writer: writer!, session, from: seqs[0], to: seqs.at(-1)!, count: seqs.length, digest: streamDigest(seqs), mark: marks.get(key) ?? null });
+      }
+      kinds.push({ ...head, form: 'streams', streams: out });
+    }
+    const heard = this.kv.get<number>('heard');
+    return { v: 1, machine, heard: heard === undefined ? null : iso(heard), silent: this.kv.get('silent') !== undefined, kinds, presses: [] };
+  }
+
+  /** The text of a shown copy, as a member reads it. */
+  private readOf(kind: string, id: string): { read: StoreRead; bytes: number } | undefined {
+    const row = this.sql.exec<{ envelope: string; body: string; digest: string }>('SELECT envelope, body, digest FROM records WHERE kind = ? AND id = ? AND slot = ? AND erased = 0', kind, id, HELD).toArray()[0];
+    if (!row) return undefined;
+    const bytes = utf8Length(row.envelope) + utf8Length(row.body) + READ_OVERHEAD;
+    return { read: { envelope: JSON.parse(row.envelope) as StoreRead['envelope'], body: JSON.parse(row.body) as StoreRead['body'], digest: row.digest }, bytes };
+  }
+
+  /**
+   * Records by their ids: each the member may read is answered, as many as fit a call (at least one), and the rest of
+   * the readable ones are named in `rest`; an id the member may not read, or that names nothing shown, is in neither.
+   */
+  read(caller: StoreCaller, call: StoreRecordsRead): StoreRecordsReadAnswer {
+    const records: StoreRead[] = [];
+    const rest: string[] = [];
+    let spent = READ_OVERHEAD;
+    for (const id of call.ids) {
+      const row = this.sql.exec<{ audience: string }>('SELECT audience FROM records WHERE kind = ? AND id = ? AND slot = ? AND erased = 0', call.kind, id, HELD).toArray()[0];
+      if (!row || !this.readable(row, caller)) continue;
+      const found = this.readOf(call.kind, id)!;
+      if (records.length > 0 && (rest.length > 0 || spent + found.bytes > STORE_CALL_MAX_BYTES)) {
+        rest.push(id);
+        continue;
+      }
+      records.push(found.read);
+      spent += found.bytes;
+    }
+    return { v: 1, records, rest };
+  }
+
+  /** A stream's shown records above `after`, rising, at most `STORE_RECORDS_MAX` and a call's bytes; `not-found` for a
+   * stream of which the member may read nothing. */
+  readStream(caller: StoreCaller, at: { kind: string; project: string; writer: string; after: number }): Answer<StoreStreamRead> {
+    const rows = this.sql
+      .exec<ShownRow>(`SELECT ${SHOWN} FROM records WHERE kind = ? AND project = ? AND writer = ? AND slot = ? AND erased = 0 ORDER BY seq`, at.kind, at.project, at.writer, HELD)
+      .toArray()
+      .filter((row) => this.readable(row, caller));
+    if (rows.length === 0) return refused('not-found');
+    const records: StoreRead[] = [];
+    let spent = READ_OVERHEAD;
+    const above = rows.filter((row) => row.seq! > at.after);
+    for (const row of above) {
+      const found = this.readOf(at.kind, row.id)!;
+      if (records.length >= STORE_RECORDS_MAX || (records.length > 0 && spent + found.bytes > STORE_CALL_MAX_BYTES)) break;
+      records.push(found.read);
+      spent += found.bytes;
+    }
+    return ok({ v: 1, records, more: records.length < above.length });
+  }
+
+  /** A file the member may fetch: named by a shown copy of `record` they may read, and held at the size it gives;
+   * `not-found` otherwise, a hash alone opening nothing. */
+  file(caller: StoreCaller, at: { kind: string; record: string; sha256: Hex64 }): Answer<{ size: number; type: string }> {
+    const row = this.sql.exec<{ audience: string; envelope: string }>('SELECT audience, envelope FROM records WHERE kind = ? AND id = ? AND slot = ? AND erased = 0', at.kind, at.record, HELD).toArray()[0];
+    if (!row || !this.readable(row, caller)) return refused('not-found');
+    const named = (JSON.parse(row.envelope) as StoreRead['envelope']).bytes.find((b) => b.sha256 === at.sha256);
+    if (!named || !this.hasFile(at.sha256, named.size)) return refused('not-found');
+    return ok({ size: named.size, type: named.type });
+  }
+
+  /** Raises the member's read mark of a stream they may read a record of, never lowers it, and answers the mark held. */
+  mark(caller: StoreCaller, call: StoreMarkCall): Answer<StoreMark> {
+    const readable = this.sql
+      .exec<{ audience: string }>('SELECT audience FROM records WHERE kind = ? AND project = ? AND writer = ? AND slot = ? AND erased = 0', call.kind, call.project, call.writer, HELD)
+      .toArray()
+      .some((row) => this.readable(row, caller));
+    if (!readable) return refused('not-found');
+    this.sql.exec(
+      'INSERT INTO marks (member, kind, project, writer, seq) VALUES (?, ?, ?, ?, ?) ON CONFLICT (member, kind, project, writer) DO UPDATE SET seq = MAX(seq, excluded.seq)',
+      caller.member, call.kind, call.project, call.writer, call.seq,
+    );
+    const seq = this.sql.exec<{ seq: number }>('SELECT seq FROM marks WHERE member = ? AND kind = ? AND project = ? AND writer = ?', caller.member, call.kind, call.project, call.writer).one().seq;
+    return ok({ v: 1, seq });
+  }
+
   // ---- Reads ---------------------------------------------------------------------------------------------------
 
   /** What the copy holds and shows, for a seam. */
@@ -522,7 +753,7 @@ export class StoreCopy {
       maxLink: this.kv.get<number>('max-link') ?? null,
       heard: this.kv.get<number>('heard') ?? null,
       silent: this.kv.get<number>('silent') ?? null,
-      rows: ['lists', 'entries', 'streams', 'records', 'names', 'files'].reduce((sum, table) => sum + count(table), 0),
+      rows: ['lists', 'entries', 'streams', 'records', 'names', 'files', 'marks'].reduce((sum, table) => sum + count(table), 0),
     };
   }
 }
