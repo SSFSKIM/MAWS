@@ -511,17 +511,19 @@ export class Relay {
   }
 
   /** A session's state: its pending count kept for badges and told to the app sockets, and a push to its listed owners'
-   * devices when it is waiting or wrote. */
+   * devices when it is waiting or wrote. The Registry is handed the frame's `cause` and whether this connection said
+   * `store-ready`, from which it decides whether the store notifies an owner of it instead (store-push.ts); a Registry of
+   * the build before passes over both. */
   private async notify(ws: WebSocket, current: Current, frame: Record<string, unknown>): Promise<void> {
     if (!isNotify(frame)) return this.refuse(ws, { frame: 'notify', status: 400, error: 'bad-shape', message: 'notify is {session, project, kind: waiting | wrote | settled, pending}' });
-    const { session, project, kind, pending } = frame as NotifyFrame;
+    const { session, project, kind, pending, cause } = frame as NotifyFrame;
     if (pending === 0) this.ctx.storage.sql.exec('DELETE FROM relay_pending WHERE session = ?', session);
     else this.ctx.storage.sql.exec('INSERT OR REPLACE INTO relay_pending (session, project, kind, pending) VALUES (?, ?, ?, ?)', session, project, kind, pending);
     this.broadcastPresence();
     if (kind === 'settled') return;
     await this.inOrder('registry', () =>
       this.registry(current.org)
-        .notify(this.ref, { project, session, kind })
+        .notify(this.ref, { project, session, kind, ...(cause === undefined ? {} : { cause }), storeReady: current.storeReady === true })
         .catch((error: unknown) => note({ event: 'notify-failed', machine: current.name, session, error: described(error) })),
     );
   }

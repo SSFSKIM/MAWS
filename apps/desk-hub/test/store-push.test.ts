@@ -1,0 +1,298 @@
+// One notification (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, M4; acceptance 6 and 7, and the
+// notification's part of 8): a record that arrives whole with a notice the hub has not seen is pushed once to the store
+// subscriptions of the members who may read it, nothing a first sync brings up is announced, a notice is never pushed
+// twice (a resend, a new link, a restart, an eviction, a call that failed), and the older road is quiet exactly where
+// the store speaks. Pushes are read as the user agent decrypts them.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { listing } from '../fake-machine/org';
+import { ORG, startLocalHub, type LocalHub } from './support/local';
+import { revokedDevice } from './support/org';
+import { decrypt, userAgent, type UserAgent } from './support/push';
+import { TestOrg } from './support/rl1';
+import { ON, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
+import { SITE, StoreMember } from './support/store-member';
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const PROJECT = '7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
+let hub: LocalHub;
+let org: TestOrg;
+let owner: StoreMember;
+let other: StoreMember;
+const machines: StoreMachine[] = [];
+let named = 0;
+/** Each user agent by its endpoint, to read what it is pushed. */
+const agents = new Map<string, UserAgent>();
+/** The owner's store subscriptions (one reading tasks alone, one every kind) and older one; the other's likewise. */
+let ownerTasks: UserAgent;
+let ownerAll: UserAgent;
+let ownerPhone: UserAgent;
+let otherStore: UserAgent;
+let otherPhone: UserAgent;
+
+async function machine(options: { owners?: string[]; ready?: boolean } = {}): Promise<StoreMachine> {
+  const m = await StoreMachine.listed(org, `push-${++named}`, { owners: options.owners });
+  machines.push(m);
+  if (options.ready !== false) await m.ready();
+  return m;
+}
+
+async function agent(name: string): Promise<UserAgent> {
+  const ua = await userAgent(`https://push.test/${name}`);
+  agents.set(ua.endpoint, ua);
+  return ua;
+}
+
+/** A store subscription of the member's browser session reading `kinds`. */
+async function storeSubscribe(member: StoreMember, ua: UserAgent, kinds: string[]): Promise<void> {
+  const kept = await member.browserFetch('/api/store/push', { method: 'PUT', body: { v: 1, endpoint: ua.endpoint, keys: ua.keys, kinds } });
+  expect(kept, ua.endpoint).toMatchObject({ status: 200, body: { v: 1 } });
+}
+
+/** A subscription by the older route, with Access alone, as the old phone page makes one. */
+async function olderSubscribe(member: StoreMember, ua: UserAgent): Promise<void> {
+  expect((await hub.fetchAs(member.email, '/api/push/subscriptions', { method: 'PUT', body: { endpoint: ua.endpoint, keys: ua.keys } })).status).toBe(200);
+}
+
+type Pushed = { to: string; payload: Record<string, unknown> };
+/** The pushes `act` raises, by endpoint: waited for until `count` came (none: a beat in which none comes), then a beat
+ * more for any beyond them. */
+async function pushesOf(act: () => Promise<unknown>, count: number): Promise<Pushed[]> {
+  const from = hub.pushes.length;
+  await act();
+  const deadline = Date.now() + 5000;
+  while (hub.pushes.length < from + count && Date.now() < deadline) await sleep(10);
+  await sleep(count === 0 ? 800 : 300);
+  const pushed = await Promise.all(
+    hub.pushes.slice(from).map(async (p) => ({ to: p.endpoint, payload: JSON.parse(new TextDecoder().decode(await decrypt(agents.get(p.endpoint)!, p.body))) as Record<string, unknown> })),
+  );
+  return pushed.sort((a, b) => (a.to < b.to ? -1 : 1));
+}
+
+const task = (id: string, notice?: string, body: Record<string, unknown> = { title: id }, more = {}) =>
+  wholeRecord('task', id, body, { ...(notice ? { notice: { id: notice, line: `${id} line` } } : {}), ...more });
+const sessionOf = (session: string, owners: string[]) => ({ of: 'session' as const, session, project: null, owners: [...owners].sort() });
+/** A notice's push to `ua`, as the hosted site's worker reads it. */
+const noticeTo = (ua: UserAgent, m: StoreMachine, kind: string, record: string, notice: string, session: string | null = null): Pushed => ({
+  to: ua.endpoint,
+  payload: { v: 1, store: 'notice', machine: m.ref, name: m.rl1.name, kind, record, notice, line: `${record} line`, session },
+});
+const byEndpoint = (pushed: Pushed[]) => [...pushed].sort((a, b) => (a.to < b.to ? -1 : 1));
+
+beforeAll(async () => {
+  hub = await startLocalHub({ store: { sites: [SITE] } });
+  org = await TestOrg.root(hub);
+  owner = await StoreMember.owner(org);
+  other = await StoreMember.join(org, 'other@example.com');
+  for (const member of [owner, other]) await member.signIn();
+  [ownerTasks, ownerAll, ownerPhone, otherStore, otherPhone] = await Promise.all(['owner-tasks', 'owner-all', 'owner-phone', 'other-store', 'other-phone'].map(agent));
+  await storeSubscribe(owner, ownerTasks, ['task']);
+  await storeSubscribe(owner, ownerAll, ['task', 'question', 'message']);
+  await storeSubscribe(other, otherStore, ['task', 'question']);
+  await olderSubscribe(owner, ownerPhone);
+  await olderSubscribe(other, otherPhone);
+});
+afterAll(async () => {
+  for (const m of machines) m.close();
+  await hub?.close();
+});
+
+describe('a store subscription', () => {
+  it('is registered by a browser’s session alone, bound to its device, and dropped by its member', async () => {
+    const ua = await agent('registered');
+    const call = { v: 1, endpoint: ua.endpoint, keys: ua.keys, kinds: ['task'] };
+    expect(await owner.appFetch('/api/store/push', { method: 'PUT', body: call })).toMatchObject({ status: 401, body: { error: 'no-session', detail: 'browser-only' } });
+    expect(await owner.browserFetch('/api/store/push', { method: 'PUT', body: call, cookie: null })).toMatchObject({ status: 401, body: { error: 'no-session', detail: 'missing' } });
+    for (const bad of [{ ...call, kinds: [] }, { ...call, device: owner.mac.device.id }, { ...call, endpoint: 'http://push.test/plain' }, 'not json']) {
+      expect(await owner.browserFetch('/api/store/push', { method: 'PUT', body: bad }), JSON.stringify(bad)).toMatchObject({ status: 400, body: { error: 'bad-shape' } });
+    }
+    expect(await owner.browserFetch('/api/store/push', { method: 'PUT', body: call })).toMatchObject({ status: 200, body: { v: 1 } });
+    const listed = (await (await hub.fetchAs(owner.email, '/api/push/subscriptions')).json()) as { subscriptions: Array<{ endpoint: string; device?: string }> };
+    expect(listed.subscriptions.find((s) => s.endpoint === ua.endpoint)).toMatchObject({ device: owner.browser.device.id });
+    // Another member's drop names an endpoint that is none of theirs: nothing goes.
+    expect(await other.browserFetch('/api/store/push', { method: 'DELETE', body: { v: 1, endpoint: ua.endpoint } })).toMatchObject({ status: 200, body: { v: 1 } });
+    const m = await machine();
+    await m.sync('task', []);
+    expect((await pushesOf(() => m.sync('task', [task('t-reg', 'notice-reg-1')]), 3)).map((p) => p.to)).toEqual([ownerAll, ownerTasks, ua].map((u) => u.endpoint).sort());
+    expect(await owner.browserFetch('/api/store/push', { method: 'DELETE', body: { v: 1, endpoint: ua.endpoint } })).toMatchObject({ status: 200, body: { v: 1 } });
+    expect((await pushesOf(() => m.sync('task', [task('t-reg', 'notice-reg-1'), task('t-reg2', 'notice-reg-2')]), 2)).map((p) => p.to)).toEqual([ownerAll, ownerTasks].map((u) => u.endpoint).sort());
+  });
+});
+
+describe('a notice', () => {
+  it('is announced by no record of a first sync, the one that completes it included, and then once to each of the owner’s subscriptions that reads its kind', async () => {
+    const m = await machine();
+    const file = Uint8Array.from({ length: 2000 }, (_, i) => i % 251);
+    const a = task('a', 'notice-a-0001', { title: 'a' }, { bytes: [{ sha256: sha(file), size: file.length, type: 'image/png' }] });
+    const b = task('b', 'notice-b-0001');
+    const first = await pushesOf(async () => {
+      const list = m.list('task', [a, b]);
+      await m.sendList(list);
+      await m.sendRecords(list, [a, b]);
+      expect((await hub.storeView(m.ref)).baselines).toEqual([]);
+      // The file completes the first sync: its record is the backlog's.
+      expect((await m.put(file)).status).toBe(200);
+    }, 0);
+    expect(first).toEqual([]);
+    expect(await hub.storeView(m.ref)).toMatchObject({ baselines: ['task'], notices: [{ kind: 'task', notice: 'notice-a-0001', record: 'a' }, { kind: 'task', notice: 'notice-b-0001', record: 'b' }] });
+    // The other owns no part of the machine: none of their subscriptions hears of it, though one reads tasks.
+    const pushed = await pushesOf(() => m.sync('task', [a, b, task('c', 'notice-c-0001')], new Map([[sha(file), file]])), 2);
+    expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'task', 'c', 'notice-c-0001'), noticeTo(ownerTasks, m, 'task', 'c', 'notice-c-0001')]));
+  });
+
+  it('is not pushed again for the same list, records and notice: on the same link, a new link, after a restart, and with the Store evicted', async () => {
+    const m = await machine();
+    await m.sync('task', []);
+    const records = [task('d', 'notice-d-0001'), task('e')];
+    expect(await pushesOf(() => m.sync('task', records), 2)).toHaveLength(2);
+    const again = async () => {
+      const { list } = await m.sync('task', records);
+      expect((await m.sendList(list)).status).toBe(200);
+      expect((await m.sendRecords(list, records)).status).toBe(200);
+    };
+    const pushed = await pushesOf(async () => {
+      await again();
+      await m.reconnect();
+      await again();
+      await hub.restart();
+      await m.rl1.connect();
+      await m.ready();
+      await again();
+      await hub.evict('Store', `${ORG}:store:${m.ref}`);
+      await again();
+      // The one new notice, sent last, is the only push of all of it.
+      await m.sync('task', [...records, task('f', 'notice-f-0001')]);
+    }, 2);
+    expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'task', 'f', 'notice-f-0001'), noticeTo(ownerTasks, m, 'task', 'f', 'notice-f-0001')]));
+  });
+
+  it('is pushed again for a record replaced under a new id and not under the same one, and once more for a record that left and returned', async () => {
+    const m = await machine();
+    await m.sync('task', []);
+    expect(await pushesOf(() => m.sync('task', [task('g', 'notice-g-0001')]), 2)).toHaveLength(2);
+    expect(await pushesOf(() => m.sync('task', [task('g', 'notice-g-0001', { title: 'g, revised' })]), 0)).toEqual([]);
+    expect(await pushesOf(() => m.sync('task', [task('g', 'notice-g-0002', { title: 'g, reopened' })]), 2)).toEqual(
+      byEndpoint([noticeTo(ownerAll, m, 'task', 'g', 'notice-g-0002'), noticeTo(ownerTasks, m, 'task', 'g', 'notice-g-0002')]),
+    );
+    await m.sync('task', []);
+    expect((await hub.storeView(m.ref)).notices).toEqual([]);
+    expect(await pushesOf(() => m.sync('task', [task('g', 'notice-g-0002', { title: 'g, reopened' })]), 2)).toHaveLength(2);
+  });
+
+  it('of a session’s question goes to the members its envelope names, to their subscriptions that read questions, with the session', async () => {
+    const m = await machine();
+    await m.sync('question', []);
+    const question = wholeRecord('question', 'q-1', { header: 'q' }, { whose: sessionOf('sess-q', [owner.id, other.id]), notice: { id: 'notice-q-0001', line: 'q-1 line' } });
+    const pushed = await pushesOf(() => m.sync('question', [question]), 2);
+    // `ownerTasks` reads tasks alone.
+    expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'question', 'q-1', 'notice-q-0001', 'sess-q'), noticeTo(otherStore, m, 'question', 'q-1', 'notice-q-0001', 'sess-q')]));
+  });
+
+  it('of a private count pushes each member its owner set names their count, and nothing of a record; a task’s only to an owner of the machine', async () => {
+    const m = await machine();
+    const status = (...private_: Array<{ owners: string[]; count: number; notices: string[] }>) => ({ ...ON, private: private_.map((p) => ({ ...p, owners: [...p.owners].sort() })) });
+    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: status({ owners: [owner.id], count: 1, notices: ['private-q-0001'] }) })), 0)).toEqual([]);
+    const counted = status({ owners: [owner.id], count: 2, notices: ['private-q-0001', 'private-q-0002'] }, { owners: [owner.id, other.id], count: 1, notices: ['private-q-0003'] });
+    const head = { v: 1, store: 'private', machine: m.ref, name: m.rl1.name, kind: 'question' };
+    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: counted })), 2)).toEqual(
+      byEndpoint([
+        { to: ownerAll.endpoint, payload: { ...head, count: 3 } },
+        { to: otherStore.endpoint, payload: { ...head, count: 1 } },
+      ]),
+    );
+    expect(await pushesOf(() => m.sendList(m.list('question', [], { status: counted })), 0)).toEqual([]);
+    await m.sync('task', []);
+    const tasks = status({ owners: [other.id], count: 1, notices: ['private-t-0001'] }, { owners: [owner.id], count: 2, notices: ['private-t-0002'] });
+    const taskHead = { v: 1, store: 'private', machine: m.ref, name: m.rl1.name, kind: 'task', count: 2 };
+    expect(await pushesOf(() => m.sendList(m.list('task', [], { status: tasks })), 2)).toEqual(
+      byEndpoint([
+        { to: ownerAll.endpoint, payload: taskHead },
+        { to: ownerTasks.endpoint, payload: taskHead },
+      ]),
+    );
+  });
+
+  it('of a stream dropped and rebuilt by a sparse list is announced for none of the records it held', async () => {
+    const m = await machine();
+    const message = (seq: number) => streamRecord('message', 'p', 'w', seq, { text: `m${seq}` }, { whose: sessionOf('sess-m', [owner.id]), notice: { id: `notice-m-000${seq}`, line: `p/w/${seq} line` } });
+    expect(await pushesOf(() => m.sync('message', [message(1), message(2), message(3)], new Map(), { form: 'streams' }), 0)).toEqual([]);
+    // As many numbers held as the list counts, and another digest: the hub drops the stream's copy and wants it all.
+    const pushed = await pushesOf(async () => {
+      const { want } = await m.sync('message', [message(1), message(3), message(4)], new Map(), { form: 'streams' });
+      expect(want).toEqual([{ project: 'p', writer: 'w', after: null, held: 0 }]);
+    }, 1);
+    expect(pushed).toEqual([noticeTo(ownerAll, m, 'message', 'p/w/4', 'notice-m-0004', 'sess-m')]);
+    expect((await hub.storeView(m.ref)).notices.map((n) => n.notice)).toEqual(['notice-m-0001', 'notice-m-0003', 'notice-m-0004']);
+  });
+
+  it('is pushed by no one, then or later, when the Registry fails the one call that would send it', async () => {
+    const m = await machine();
+    await m.sync('task', []);
+    await hub.registryLacks('storeChanged');
+    const failed = () => hub.runtimeLogs.some((l) => /"event":"changed-failed","notices":1,/.test(l.message));
+    expect(failed()).toBe(false);
+    await m.sync('task', [task('h', 'notice-h-0001')]);
+    const deadline = Date.now() + 5000;
+    while (!failed() && Date.now() < deadline) await sleep(10);
+    expect(failed()).toBe(true);
+    await hub.registryLacks(null);
+    const pushed = await pushesOf(async () => {
+      await m.sync('task', [task('h', 'notice-h-0001')]);
+      await m.sync('task', [task('h', 'notice-h-0001'), task('i', 'notice-i-0001')]);
+    }, 2);
+    expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'task', 'i', 'notice-i-0001'), noticeTo(ownerTasks, m, 'task', 'i', 'notice-i-0001')]));
+  });
+});
+
+describe('one road', () => {
+  const SESSION = '1f2e3d4c-5b6a-4978-8a9b-0c1d2e3f4a5b';
+  const notify = (m: StoreMachine, cause?: string, session = SESSION) =>
+    m.rl1.send([{ t: 'notify', session, project: PROJECT, kind: 'waiting', pending: 1, ...(cause ? { cause } : {}) } as never]);
+  const older = (ua: UserAgent, m: StoreMachine, session = SESSION): Pushed => ({ to: ua.endpoint, payload: { project: PROJECT, machine: m.ref, session, kind: 'waiting' } });
+  const listed = async (m: StoreMachine, session: string, owners: string[]) =>
+    m.rl1.endpoint.listing(await listing(m.rl1.machine, session, 1, { owners: [...owners].sort(), project: PROJECT, lane: 'B', state: 'waiting', title: 't' }));
+
+  it('leaves a question or a message from a connection that said store-ready unsent to an owner the store notifies of it, and sends any other notify as before, to no store subscription', async () => {
+    const m = await machine();
+    await listed(m, SESSION, [owner.id, other.id]);
+    // A question: both owners read questions at the store. A message: the other reads none there, and is sent the older
+    // notice. Sent in order, the message's push is the one that comes.
+    expect(
+      await pushesOf(async () => {
+        notify(m, 'question');
+        notify(m, 'message');
+      }, 1),
+    ).toEqual([older(otherPhone, m)]);
+    for (const cause of ['request', undefined]) expect(await pushesOf(async () => notify(m, cause), 2), String(cause)).toEqual(byEndpoint([older(ownerPhone, m), older(otherPhone, m)]));
+    // A connection that never said store-ready: its machine syncs nothing to the store, and the older road is the one.
+    const unready = await machine({ ready: false });
+    const LATE = '2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d';
+    await listed(unready, LATE, [owner.id]);
+    expect(await pushesOf(async () => notify(unready, 'question', LATE), 1)).toEqual([older(ownerPhone, unready, LATE)]);
+  });
+
+  it('takes a store subscription’s endpoint for the older road’s once the older route keeps it: it reads no store notice', async () => {
+    const m = await machine();
+    await m.sync('task', []);
+    const moved = await agent('moved');
+    await storeSubscribe(owner, moved, ['task']);
+    await olderSubscribe(owner, moved);
+    expect((await pushesOf(() => m.sync('task', [task('j', 'notice-j-0001')]), 2)).map((p) => p.to)).toEqual([ownerAll, ownerTasks].map((u) => u.endpoint).sort());
+    await listed(m, SESSION, [owner.id]);
+    expect(await pushesOf(async () => notify(m, 'request'), 2)).toEqual(byEndpoint([older(moved, m), older(ownerPhone, m)]));
+  });
+});
+
+describe('a device', () => {
+  it('a new state drops is sent nothing', async () => {
+    const m = await machine({ owners: [org.admin, other.id] });
+    await m.sync('task', []);
+    expect((await pushesOf(() => m.sync('task', [task('k', 'notice-k-0001')]), 3)).map((p) => p.to)).toEqual([ownerAll, ownerTasks, otherStore].map((u) => u.endpoint).sort());
+    const revoked = await revokedDevice(org.admin, owner.browser.device);
+    await org.accept((s) => {
+      const admin = s.members.find((member) => member.id === org.admin)!;
+      admin.devices = admin.devices.filter((d) => d.id !== owner.browser.device.id);
+      s.revoked.push(...revoked);
+    });
+    expect(await pushesOf(() => m.sync('task', [task('k', 'notice-k-0001'), task('l', 'notice-l-0001')]), 1)).toEqual([noticeTo(otherStore, m, 'task', 'l', 'notice-l-0001')]);
+  });
+});

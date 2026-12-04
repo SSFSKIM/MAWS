@@ -24,6 +24,8 @@
 // hash in its path, which the bucket then holds the bytes to), a press (its way in and its proof judged in one Registry
 // call, `storeAdmitPress`), its fate and its cancel; and the machine's presses page, the file a press brings
 // (`GET storeBytesPath`), and its answers.
+//
+// M4 holds a browser's store subscription: `PUT` and `DELETE /api/store/push`, a session's alone (store-push.ts).
 import {
   decodeStoreRequest,
   isHex64,
@@ -307,7 +309,9 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
   // Every route with a body reads it, and hashes the bytes read, before any proof is checked; the challenge has none,
   // and an upload's body is the file, which the bucket holds to the hash in its path: that hash is what its proof signs.
   const uploading = method === 'PUT' ? UPLOAD_PATH.exec(pathname)?.[1] : undefined;
-  const reads = (method === 'POST' || method === 'PUT') && pathname !== STORE_MEMBER_PATHS.challenge && uploading === undefined;
+  const reads =
+    ((method === 'POST' || method === 'PUT') && pathname !== STORE_MEMBER_PATHS.challenge && uploading === undefined) ||
+    (method === 'DELETE' && pathname === STORE_MEMBER_PATHS.push);
   const body = reads ? await memberBody(request) : { json: false, value: undefined, sha256: null };
   if (body instanceof Response) return body;
   let way: StoreWay | null;
@@ -338,6 +342,9 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
   if (pathname === STORE_MEMBER_PATHS.session && method === 'GET') return result(await registry.storeSession(identity, asked));
   if (pathname === STORE_MEMBER_PATHS.session && method === 'DELETE') return result(await registry.storeSignOut(identity, asked), { 'Set-Cookie': endedCookie() });
   if (pathname === STORE_MEMBER_PATHS.machines && method === 'GET') return result(await registry.storeMachines(identity, asked));
+  // A body out of shape is refused after the way in, as on every route.
+  if (pathname === STORE_MEMBER_PATHS.push && method === 'PUT') return result(await registry.storeKeepPush(identity, asked, body.value));
+  if (pathname === STORE_MEMBER_PATHS.push && method === 'DELETE') return result(await registry.storeDropPush(identity, asked, body.value));
   if (pathname === STORE_MEMBER_PATHS.socket && method === 'GET') {
     if (!upgrade) return refuseMember('bad-shape', 'the feed is a WebSocket');
     const forwarded = new Request('https://registry/store-feed', request);

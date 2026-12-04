@@ -26,6 +26,11 @@
 //
 // The inbox (M3, store-inbox.ts): a member's upload and press, its fate and its cancel; the machine's presses page, the
 // file a press brings, and its answers. A press recorded nudges the machine (`relayStoreAsk`) and tells its member.
+//
+// Notices (M4, store-notices.ts): a step that shows a record with a notice the hub has not seen, or installs a list
+// whose private counts carry one, writes it down, and once its kind has a baseline hands it to the Registry in the same
+// `storeChanged` call, which pushes it. The call follows the step's writes (the output gate) and is never made again,
+// so a notice is pushed at most once, across a restart and a lost answer alike.
 import { DurableObject } from 'cloudflare:workers';
 import {
   answerRef,
@@ -150,17 +155,19 @@ export class Store extends DurableObject<Env> {
   }
 
   /**
-   * Tells the Registry what the steps since the last call changed, for whom, once: a call that fails is logged and not
-   * made again (a feed frame is a hint). Not awaited by the caller's answer.
+   * Tells the Registry what the steps since the last call changed, for whom, and what they announce, once: a call that
+   * fails is logged and not made again (a feed frame is a hint, and a notice whose call failed may have been pushed).
+   * Not awaited by the caller's answer.
    */
   private tell(): void {
     const changed = this.copy.takeChanges();
     const presses = this.inbox.takeChanges();
-    if (changed.length === 0 && presses.length === 0) return;
+    const { notices, privates } = this.copy.takeNotices();
+    if (changed.length === 0 && presses.length === 0 && notices.length === 0 && privates.length === 0) return;
     const { org, ref } = this.where();
     const registry = this.env.REGISTRY.get(this.env.REGISTRY.idFromName(org));
-    void registry.storeChanged(ref, { changed, presses, notices: [], privates: [] }).catch((error: unknown) => {
-      note({ event: 'changed-failed', error: lacksMethod(error, 'storeChanged') ? 'hub-updating' : described(error) });
+    void registry.storeChanged(ref, { changed, presses, notices, privates }).catch((error: unknown) => {
+      note({ event: 'changed-failed', notices: notices.length, privates: privates.length, error: lacksMethod(error, 'storeChanged') ? 'hub-updating' : described(error) });
     });
   }
 

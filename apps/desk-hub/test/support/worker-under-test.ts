@@ -50,8 +50,8 @@
 //     `Project` that says whether a retry of its report waits;
 //   - the hosted store's `Store` and the Worker's bucket with their seams (store-under-test.ts); and a `Registry` that
 //     answers the machines the store served and the purges it owes, moves an owed purge's time back, counts and holds
-//     the store's judgements under the head, and lacks `keepsStore` and the feed's path, as one on the code before the
-//     store.
+//     the store's judgements under the head, and lacks `keepsStore`, `storeChanged` and the feed's path, as one on the
+//     code before the store.
 import { Machine as DeployedMachine, type Timing } from '../../src/objects/machine';
 import { Project as DeployedProject } from '../../src/objects/project';
 import { Registry as DeployedRegistry, type SummaryReport } from '../../src/objects/registry';
@@ -257,6 +257,13 @@ export class Registry extends DeployedRegistry {
   keepsProjects(): ReturnType<DeployedRegistry['keepsProjects']> {
     if (this.ctx.storage.kv.get<string>('lacks') === 'projects') throw new TypeError('The RPC receiver does not implement the method "keepsProjects".');
     return super.keepsProjects();
+  }
+
+  /** Armed `storeChanged`, refused as a Registry on the code before the store would refuse it: the one call a Store's
+   * feed frames and notices ride, failed. */
+  storeChanged(...args: Parameters<DeployedRegistry['storeChanged']>): ReturnType<DeployedRegistry['storeChanged']> {
+    if (this.ctx.storage.kv.get<string>('lacks') === 'storeChanged') throw new TypeError('The RPC receiver does not implement the method "storeChanged".');
+    return super.storeChanged(...args);
   }
 
   /** Armed `keepsStore`, refused as a Registry on the code before the store would refuse it. */

@@ -1,0 +1,149 @@
+// The hosted store's push (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, M4; the composite's section 8):
+// the Registry's subscriptions registered for the store, and the one decision of which road a notification goes by.
+// The Registry holds the subscriptions and the push key, so this lives beside it: StoreGate plans a Store's notices
+// with it, and the older road's `notify` asks it whom to leave unsent.
+//
+// A subscription for the store is a row of `push_subscriptions` bound to the device of the browser's session that
+// registered it, with a row in `store_push`, keyed by its endpoint, holding the kinds it reads; the older route
+// (`keepPushSubscription`) rewrites a subscription's whole row at every app start, which is why the kinds are a side
+// table, and it forgets the endpoint's store row, so a subscription registered with Access alone reads no store notice.
+//
+// The one decision:
+//   - a store notice of kind K goes to each member who may read its record, to their store subscriptions whose kinds
+//     include K, each bound to a device the head still lists for its member (the `devices` table, as the older road
+//     reads it); a private count goes to the members its owner set names, a task's only to those who own the machine;
+//   - a `notify` whose cause is a question or a message, from a connection that said `store-ready`, is left unsent by
+//     the older road to an owner who has such a subscription reading that kind (the machine sends that cause only for a
+//     kind it syncs to the store on that link); any other `notify` goes as before;
+//   - the older road never sends to a store subscription, whose worker cannot draw its payload.
+import { isStorePushCall, STORE_KINDS, type MemberId, type NotifyCause, type StorePush } from 'org-protocol';
+import type { PushSubscriptionRecord } from '../protocol/identity';
+import type { Result } from './registry';
+import { ownersOnly } from './store-copy';
+import type { StoreReport } from './store-gate';
+
+/** How many subscriptions a member keeps, of either road: enough for a person's phones, tablets and browsers. */
+export const PUSH_SUBSCRIPTIONS_MAX = 20;
+
+/** What a push did, for the suites and the logs. */
+export type Pushed = { sent: number; gone: number; failed: number };
+/** Sends `payload` to each of `targets` (the Registry's, which holds the push key). */
+export type PushSend = (targets: PushSubscriptionRecord[], payload: StorePush) => Promise<Pushed>;
+/** A push a Store's report raises: its payload, and the subscriptions it goes to. */
+export type PlannedPush = { targets: PushSubscriptionRecord[]; payload: StorePush };
+
+/** RED: the milestone's test-first switch; the green commit removes it. No road is decided. */
+export const UNBUILT = true;
+
+const SCHEMA = 'CREATE TABLE IF NOT EXISTS store_push (endpoint TEXT PRIMARY KEY, kinds TEXT NOT NULL);';
+
+const fail = (status: number, error: string, message: string): Result<never> => ({ ok: false, status, error, message });
+
+/** The store kind a `notify`'s cause is a notice of, where its connection said `store-ready`; null for a cause the store
+ * does not carry (a live request, or none). */
+function storeKindOf(cause: NotifyCause | undefined, storeReady: boolean | undefined): string | null {
+  if (storeReady !== true) return null;
+  return cause === 'question' ? STORE_KINDS.question : cause === 'message' ? STORE_KINDS.message : null;
+}
+
+export class StorePushes {
+  constructor(
+    private readonly storage: DurableObjectStorage,
+    private readonly send: PushSend,
+  ) {
+    this.storage.sql.exec(SCHEMA);
+  }
+
+  private get sql() {
+    return this.storage.sql;
+  }
+
+  // ---- The route (PUT, DELETE /api/store/push) --------------------------------------------------------------------
+
+  /** Keeps a store subscription of `member`'s browser session, bound to the session's `device` (never the body's), reading
+   * the kinds `call` lists; the same endpoint again replaces its keys and kinds. */
+  keep(member: MemberId, device: string, call: unknown): Result<{ v: 1 }> {
+    if (!isStorePushCall(call)) return fail(400, 'bad-shape', 'the body is a StorePushCall: {v: 1, endpoint, keys: {p256dh, auth}, kinds: 1 to 16 store kinds}');
+    const kept = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM push_subscriptions WHERE member = ? AND endpoint != ?', member, call.endpoint).one().n;
+    if (kept >= PUSH_SUBSCRIPTIONS_MAX) return fail(409, 'too-many', `a member keeps at most ${PUSH_SUBSCRIPTIONS_MAX} subscriptions; drop one first`);
+    this.storage.transactionSync(() => {
+      this.sql.exec(
+        'INSERT OR REPLACE INTO push_subscriptions (endpoint, member, p256dh, auth, created, device) VALUES (?, ?, ?, ?, ?, ?)',
+        call.endpoint, member, call.keys.p256dh, call.keys.auth, new Date().toISOString(), device,
+      );
+      this.sql.exec('INSERT OR REPLACE INTO store_push (endpoint, kinds) VALUES (?, ?)', call.endpoint, JSON.stringify(call.kinds));
+      // A row whose subscription went another way (a device dropped with its subscriptions, a push service's 410).
+      this.sql.exec('DELETE FROM store_push WHERE endpoint NOT IN (SELECT endpoint FROM push_subscriptions)');
+    });
+    return { ok: true, value: { v: 1 } };
+  }
+
+  /** Drops one of `member`'s store subscriptions; one that is none is answered the same. */
+  drop(member: MemberId, call: unknown): Result<{ v: 1 }> {
+    const b = call as { v?: unknown; endpoint?: unknown } | null;
+    if (typeof b !== 'object' || b === null || Object.keys(b).length !== 2 || b.v !== 1 || typeof b.endpoint !== 'string') return fail(400, 'bad-shape', 'the body is {v: 1, endpoint}');
+    const endpoint = b.endpoint;
+    this.storage.transactionSync(() => {
+      const dropped = this.sql.exec('DELETE FROM push_subscriptions WHERE endpoint = ? AND member = ? AND endpoint IN (SELECT endpoint FROM store_push)', endpoint, member).rowsWritten;
+      if (dropped > 0) this.forget(endpoint);
+    });
+    return { ok: true, value: { v: 1 } };
+  }
+
+  /** The subscription at `endpoint` is the older road's now, or none: it reads no store notice. */
+  forget(endpoint: string): void {
+    this.sql.exec('DELETE FROM store_push WHERE endpoint = ?', endpoint);
+  }
+
+  // ---- The one decision ---------------------------------------------------------------------------------------------
+
+  /** The store subscriptions of `members` that read `kind`, each bound to a device the head lists for its member. */
+  private readers(members: readonly MemberId[], kind: string): PushSubscriptionRecord[] {
+    if (members.length === 0) return [];
+    const wanted = new Set(members);
+    return this.sql
+      .exec<{ endpoint: string; member: string; p256dh: string; auth: string; created: string; device: string; kinds: string }>(
+        'SELECT s.endpoint, s.member, s.p256dh, s.auth, s.created, s.device, p.kinds FROM push_subscriptions s JOIN store_push p ON p.endpoint = s.endpoint WHERE EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member) ORDER BY s.created, s.endpoint',
+      )
+      .toArray()
+      .filter((row) => wanted.has(row.member) && (JSON.parse(row.kinds) as string[]).includes(kind))
+      .map((row) => ({ member: row.member, endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth }, created: row.created, device: row.device }));
+  }
+
+  /** Whether the older road leaves `member` unsent for a `notify` of `cause`: it came from a connection that said
+   * `store-ready`, its cause is a kind the store carries, and the member has a store subscription that reads that kind. */
+  quiets(member: MemberId, cause: NotifyCause | undefined, storeReady: boolean | undefined): boolean {
+    const kind = storeKindOf(cause, storeReady);
+    return !UNBUILT && kind !== null && this.readers([member], kind).length > 0;
+  }
+
+  /**
+   * What a Store's report announces for machine `ref` (its `name` and `owners` as the head reads them, `members` the
+   * members the head lists): a push of each notice to the store subscriptions of the members who may read its record,
+   * and one of each member's private count. Planned in the step that judged the head; sent after (`push`).
+   */
+  plan(machine: { ref: string; name: string; owners: readonly MemberId[] }, members: ReadonlySet<MemberId>, report: Pick<StoreReport, 'notices' | 'privates'>): PlannedPush[] {
+    const planned: PlannedPush[] = [];
+    if (UNBUILT) return planned;
+    const add = (to: readonly MemberId[], kind: string, payload: StorePush) => {
+      const targets = this.readers(to.filter((m) => members.has(m)), kind);
+      if (targets.length > 0) planned.push({ targets, payload });
+    };
+    const head = { v: 1 as const, machine: machine.ref, name: machine.name };
+    for (const n of report.notices) {
+      add(n.whose === 'machine' ? machine.owners : n.whose, n.kind, { ...head, store: 'notice', kind: n.kind, record: n.record, notice: n.notice, line: n.line, session: n.session });
+    }
+    for (const p of report.privates) {
+      if (ownersOnly(p.kind) && !machine.owners.includes(p.member)) continue;
+      add([p.member], p.kind, { ...head, store: 'private', kind: p.kind, count: p.count });
+    }
+    return planned;
+  }
+
+  /** Sends what `plan` planned; never again, whatever came of it. */
+  async push(planned: readonly PlannedPush[], report: Pick<StoreReport, 'notices' | 'privates'>): Promise<void> {
+    const done = await Promise.all(planned.map((p) => this.send(p.targets, p.payload)));
+    const sum = (key: keyof Pushed) => done.reduce((n, d) => n + d[key], 0);
+    console.log(JSON.stringify({ desk: 'registry', event: 'store-push', notices: report.notices.length, privates: report.privates.length, sent: sum('sent'), gone: sum('gone'), failed: sum('failed') }));
+  }
+}

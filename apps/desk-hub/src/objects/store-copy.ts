@@ -17,6 +17,10 @@
 // A member reads shown copies alone, each by its audience (`audienceOf`, kept on the row): the machine's owners, or the
 // members a session's envelope names. Every step notes what it changed for whom (`takeChanges`), by the rule the index
 // follows (store-feed.ts), which the object hands the Registry so a feed tells only those whose index it changed.
+//
+// A copy that becomes shown with a notice, and a list's private ids, go to the notices' ledger (store-notices.ts),
+// which announces what is new once a kind has its baseline; every step that can change whether a kind's copy matches
+// its list (`matches`) settles each kind it touched at its end (`settle`).
 import {
   canonicalize,
   recordDigest,
@@ -43,6 +47,7 @@ import {
   type StoreRead,
   type StoreRecordsRead,
   type StoreRecordsReadAnswer,
+  type StoreEnvelope,
   type StoreStatus,
   type StoreStreamRead,
   type StoreWhose,
@@ -50,6 +55,7 @@ import {
   STORE_RECORDS_MAX,
 } from 'org-protocol';
 import type { FeedAudience } from './store-feed';
+import { StoreNotices } from './store-notices';
 import { DAY_MS, SILENCE_MS } from './store-times';
 
 /** The `Store` object of a machine: its ref under the org, beside the relay's (`<org>:ref:<ref>`). Here, and exported
@@ -63,7 +69,7 @@ export const storeBytesKey = (org: string, ref: string, sha256: Hex64) => `${org
 export type StoreAudience = 'machine' | MemberId[];
 
 /** Whether every record of `kind`, and its private count, is the machine's owners' alone: a task's. */
-const ownersOnly = (kind: string) => kind === 'task';
+export const ownersOnly = (kind: string) => kind === 'task';
 
 /**
  * The one rule of who may read a record, which every exit of the store reads (the index, a read, a file, the feed, a
@@ -140,13 +146,18 @@ export type CopyView = {
   heard: number | null;
   silent: number | null;
   rows: number;
-};
+} & ReturnType<StoreNotices['view']>;
 
 export class StoreCopy {
   /** What the steps since the last `takeChanges` changed, for whom: a kind and an audience, each pair once. */
   private changes = new Map<string, { kind: string; whose: FeedAudience }>();
+  /** The kinds the step under way touched, which its end settles (`settle`). */
+  private touched = new Set<string>();
+  /** The notices' ledger and each kind's baseline (store-notices.ts). */
+  private readonly notices: StoreNotices;
 
   constructor(private readonly storage: DurableObjectStorage) {
+    this.notices = new StoreNotices(storage);
     this.migrate();
   }
 
@@ -162,9 +173,15 @@ export class StoreCopy {
     return taken;
   }
 
+  /** What the steps since the last call announce: each notice once (store-notices.ts). */
+  takeNotices(): ReturnType<StoreNotices['take']> {
+    return this.notices.take();
+  }
+
   /** The tables, made where they are missing: at construction, and again once a purge has emptied the object. */
   migrate(): void {
     this.storage.sql.exec(SCHEMA);
+    this.notices.migrate();
   }
 
   private get sql() {
@@ -204,6 +221,7 @@ export class StoreCopy {
     }
     const heard = this.kv.get<number>('heard');
     if (heard !== undefined && heard + SILENCE_MS <= now && this.holdsAnything()) this.dropCopy(heard + SILENCE_MS);
+    this.settle();
   }
 
   private holdsAnything(): boolean {
@@ -220,6 +238,7 @@ export class StoreCopy {
       this.sql.exec('DELETE FROM marks');
       for (const table of ['lists', 'entries', 'streams', 'records', 'names']) this.sql.exec(`DELETE FROM ${table}`);
       this.sql.exec("UPDATE files SET state = 'leaving'");
+      this.notices.clear();
       this.kv.put('silent', at);
     });
   }
@@ -240,7 +259,50 @@ export class StoreCopy {
       if (list.list < held.list) return refused('stale-list', `the list taken last for ${list.kind} on this link is ${held.list}`);
       if (list.list === held.list) return digest === held.digest ? ok(this.answer(list, null)) : refused('list-reused', `list ${held.list} was taken with other content`);
     }
-    return ok(this.storage.transactionSync(() => this.install(list, digest, now)));
+    return ok(
+      this.storage.transactionSync(() => {
+        const answered = this.install(list, digest, now);
+        this.settle();
+        return answered;
+      }),
+    );
+  }
+
+  /**
+   * The end of a step: each kind it touched is settled against its held list (`StoreNotices.settle`): whether it is on,
+   * and whether its copy `matches` the list.
+   */
+  private settle(): void {
+    for (const kind of this.touched) {
+      const row = this.listRow(kind);
+      if (row) this.notices.settle(kind, (JSON.parse(row.status) as StoreStatus).on, () => this.matches(kind, row.form));
+    }
+    this.touched.clear();
+  }
+
+  /**
+   * Whether the copy of `kind` matches its held list, the test by which the list's answer wants nothing: a whole list's
+   * every entry held (whole or erased) under the entry's digest; a stream list's every stream held under the entry's
+   * `whose`, the digest of the numbers held (a replaced number not among them) the entry's.
+   */
+  private matches(kind: string, form: string): boolean {
+    if (form === 'whole') {
+      return (
+        this.sql
+          .exec('SELECT 1 FROM entries e WHERE e.kind = ? AND NOT EXISTS (SELECT 1 FROM records r WHERE r.kind = e.kind AND r.id = e.id AND r.slot = ? AND r.digest = e.digest) LIMIT 1', kind, HELD)
+          .toArray().length === 0
+      );
+    }
+    const held = new Map<string, Array<{ whose: string; seq: number; replaced: number }>>();
+    for (const row of this.sql
+      .exec<{ project: string; writer: string; whose: string; seq: number; replaced: number }>('SELECT project, writer, whose, seq, replaced FROM records WHERE kind = ? AND slot = ? AND seq IS NOT NULL', kind, HELD)
+      .toArray()) {
+      held.set(streamKey(row), [...(held.get(streamKey(row)) ?? []), row]);
+    }
+    return this.streamRows(kind).every((s) => {
+      const copies = held.get(streamKey(s)) ?? [];
+      return copies.every((c) => c.whose === s.whose) && streamDigest(copies.filter((c) => c.replaced === 0).map((c) => c.seq)) === s.digest;
+    });
   }
 
   /**
@@ -335,6 +397,8 @@ export class StoreCopy {
       }
     }
     this.kindChanged(kind, list.status);
+    this.notices.listed(kind, list.status);
+    this.touched.add(kind);
     this.sql.exec(
       'INSERT OR REPLACE INTO lists (kind, link, list, digest, form, status, listed) VALUES (?, ?, ?, ?, ?, ?, ?)',
       kind, list.link, list.list, digest, list.form, JSON.stringify(list.status), now,
@@ -401,7 +465,12 @@ export class StoreCopy {
   takeRecords(call: StoreRecordsCall, now: number): Answer<StoreRecordsAnswer> {
     const held = this.listRow(call.kind);
     if (!held || held.link !== call.link || held.list !== call.list) return refused('stale-list', `the records name a list that is not the latest taken for ${call.kind}`);
-    const records = this.storage.transactionSync(() => call.records.map((record) => this.takeRecord(held.form, call.kind, record, now)));
+    const records = this.storage.transactionSync(() => {
+      this.touched.add(call.kind);
+      const taken = call.records.map((record) => this.takeRecord(held.form, call.kind, record, now));
+      this.settle();
+      return taken;
+    });
     return ok({ v: 1, link: call.link, list: call.list, kind: call.kind, records });
   }
 
@@ -497,6 +566,7 @@ export class StoreCopy {
   private erase(row: Row, at: number): void {
     // A held record the machine replaced stays replaced as a tombstone, so its number is still asked for.
     const replaced = row.slot === HELD && this.sql.exec('SELECT 1 FROM records WHERE kind = ? AND id = ? AND slot = ? AND replaced = 1', row.kind, row.id, HELD).toArray().length > 0;
+    this.touched.add(row.kind);
     this.removeCopy(row.kind, row.id, HELD, at);
     if (row.slot === ARRIVING) {
       this.removeCopy(row.kind, row.id, ARRIVING, at);
@@ -508,15 +578,19 @@ export class StoreCopy {
   }
 
   /** The arriving copy, now whole, becomes the shown one, replacing the held copy before it: of its id, and of its number
-   * in its stream. */
+   * in its stream. Its notice goes to the ledger (`StoreNotices.shown`). */
   private promote(kind: string, id: string, now: number): void {
+    this.touched.add(kind);
     this.removeCopy(kind, id, HELD, now);
     const at = this.copy(kind, id, ARRIVING);
     if (at && at.seq !== null) this.removeHeldAt(kind, { project: at.project!, writer: at.writer!, seq: at.seq }, now);
     this.sql.exec('UPDATE records SET slot = ? WHERE kind = ? AND id = ? AND slot = ?', HELD, kind, id, ARRIVING);
     this.sql.exec('UPDATE names SET slot = ? WHERE kind = ? AND id = ? AND slot = ?', HELD, kind, id, ARRIVING);
-    const shown = this.sql.exec<{ audience: string }>('SELECT audience FROM records WHERE kind = ? AND id = ? AND slot = ?', kind, id, HELD).toArray()[0];
-    if (shown) this.changed(kind, JSON.parse(shown.audience) as StoreAudience);
+    const shown = this.sql.exec<{ audience: string; envelope: string; session: string | null }>('SELECT audience, envelope, session FROM records WHERE kind = ? AND id = ? AND slot = ?', kind, id, HELD).toArray()[0];
+    if (!shown) return;
+    const audience = JSON.parse(shown.audience) as StoreAudience;
+    this.changed(kind, audience);
+    this.notices.shown(kind, id, (JSON.parse(shown.envelope) as StoreEnvelope).notice, audience, shown.session);
   }
 
   /** Removes the held copy at a stream's number, whatever its id: a number holds one record. */
@@ -589,6 +663,7 @@ export class StoreCopy {
           .toArray().length > 0;
         if (!lacking) this.promote(kind, id, now);
       }
+      this.settle();
     });
     return true;
   }
@@ -786,6 +861,7 @@ export class StoreCopy {
       heard: this.kv.get<number>('heard') ?? null,
       silent: this.kv.get<number>('silent') ?? null,
       rows: ['lists', 'entries', 'streams', 'records', 'names', 'files', 'marks'].reduce((sum, table) => sum + count(table), 0),
+      ...this.notices.view(),
     };
   }
 }

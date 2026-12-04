@@ -26,6 +26,10 @@
 // answers a press it already holds whatever the verdict, and refuses a new one the verdict refused. A machine a member's
 // write was admitted for (an upload, a press) is written down too (`store_written`), for the pass alone and not for the
 // machines list: its Store may hold files and presses though the machine never made a store call, and is purged so.
+//
+// M4's part: a Store's notices are pushed (store-push.ts plans them and holds the subscriptions registered for the
+// store), to the members who may read the record as the head reads them in the step that sends; and a browser's
+// session registers and drops its store subscriptions (`storeKeepPush`, `storeDropPush`).
 import {
   base64urlEncode,
   certificateViews,
@@ -56,6 +60,7 @@ import { described } from './project';
 import type { Principal, Result } from './registry';
 import { storeObjectName, type StoreAudience, type StoreCaller } from './store-copy';
 import { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, StoreFeeds, type FeedAttachment, type FeedAudience } from './store-feed';
+import type { PlannedPush, StorePushes } from './store-push';
 import { DAY_MS } from './store-times';
 
 export type { StoreAudience, StoreCaller } from './store-copy';
@@ -122,6 +127,8 @@ export class StoreGate {
     private readonly resolve: (identity: AccessIdentity) => Principal | null,
     /** Called when the store serves a machine for the first time: the Registry's alarm then includes its recheck. */
     private readonly served: () => void,
+    /** The subscriptions registered for the store, and the pushes a notice raises (store-push.ts). */
+    private readonly pushes: StorePushes,
   ) {
     this.storage = ctx.storage;
     this.feeds = new StoreFeeds(ctx);
@@ -414,6 +421,19 @@ export class StoreGate {
     return { ok: true, value: { v: 1 } };
   }
 
+  /** A store subscription for the request's browser session (`StorePushes.keep`), bound to the session's device: a
+   * session's alone, as the app's proof names no browser that a service worker could draw a notice in. */
+  async storeKeepPush(identity: AccessIdentity, way: StoreWay, call: unknown): Promise<Result<{ v: 1 }>> {
+    if (!('session' in way)) return BROWSER_ONLY();
+    return this.ask(identity, way, null, nothing, (caller) => this.pushes.keep(caller.member, caller.device, call));
+  }
+
+  /** Drops one of the session's member's store subscriptions (`StorePushes.drop`). */
+  async storeDropPush(identity: AccessIdentity, way: StoreWay, call: unknown): Promise<Result<{ v: 1 }>> {
+    if (!('session' in way)) return BROWSER_ONLY();
+    return this.ask(identity, way, null, nothing, (caller) => this.pushes.drop(caller.member, call));
+  }
+
   /** Every machine the head lists or a live certificate names, with its name, and whether the store has answered it a
    * store call: what `/api/machines` already shows every member. Read under the head the caller is judged under. */
   storeMachines(identity: AccessIdentity, way: StoreWay): Promise<Result<StoreMachines>> {
@@ -465,28 +485,37 @@ export class StoreGate {
   }
 
   /**
-   * What a Store's step changed, by audience, and the presses it moved, for their members (`StoreFeeds.changed`), with
-   * the machine's owners as the head reads them in the step that sends. A machine that left the org, or a judgement the state kept moving under, sends nothing,
-   * and a socket that no longer holds is closed either way. Never retried: a frame is a hint.
+   * What a Store's step changed, by audience, and the presses it moved, for their members (`StoreFeeds.changed`), and
+   * the notices it announces, each pushed (`StorePushes.plan`): all with the machine's name and owners as the head reads
+   * them in the step that sends. A machine that left the org, or a judgement the state kept moving under, sends and
+   * pushes nothing, and a feed socket that no longer holds is closed either way. Never retried: a frame is a hint, and a
+   * notice is pushed at most once.
    */
   async storeChanged(ref: string, report: StoreReport): Promise<void> {
-    if (!this.feeds.any() || (report.changed.length === 0 && report.presses.length === 0)) return;
+    const feeding = this.feeds.any() && (report.changed.length > 0 || report.presses.length > 0);
+    const pushing = report.notices.length > 0 || report.privates.length > 0;
+    if (!feeding && !pushing) return;
     // The head is read once a fan-out: the one the judgement found unmoved, or as it stands for a fan-out that sends nothing.
     const holdsUnder = (state: OrgState | undefined) => {
       const now = Date.now();
       return (a: FeedAttachment) => this.feedHolds(a, state, now);
     };
-    const sent = await this.underHead(
+    const planned = await this.underHead(
       async (state, certificates) => {
-        const left = await leftUnder(state, certificates, ref);
-        return left ? null : ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []);
+        const name = await nameUnder(state, certificates, ref);
+        return name === null ? null : { name, owners: ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []) };
       },
-      (owners, state) => {
-        this.feeds.changed(ref, report, owners, holdsUnder(state));
-        return true;
+      (machine, state): PlannedPush[] => {
+        if (feeding) this.feeds.changed(ref, report, machine?.owners ?? null, holdsUnder(state));
+        return machine === null || !pushing ? [] : this.pushes.plan({ ref, ...machine }, new Set(state.members.map((m) => m.id)), report);
       },
     );
-    if (sent !== true) this.feeds.changed(ref, report, null, holdsUnder(this.chain.head()?.state));
+    if (planned === null || planned === undefined) {
+      if (feeding) this.feeds.changed(ref, report, null, holdsUnder(this.chain.head()?.state));
+      if (pushing) console.log(JSON.stringify({ desk: 'registry', event: 'store-push-unjudged', notices: report.notices.length, privates: report.privates.length }));
+      return;
+    }
+    if (pushing) await this.pushes.push(planned, report);
   }
 
   /** The pass over the machines the store has served (see the header), after any pass already running. */
@@ -543,9 +572,16 @@ export class StoreGate {
   }
 }
 
+/** The machine `ref`'s name under `state`: as the state lists it, else as a live certificate names it (`certificateViews`:
+ * a retired, revoked or refused one does not); null for a machine that has left the org. */
+async function nameUnder(state: OrgState, certificates: Certificates, ref: string): Promise<string | null> {
+  const listed = state.machines.find((m) => m.ref === ref);
+  if (listed) return listed.name;
+  return (await certificateViews(state, certificates, new Date())).find((v) => v.ref === ref && v.state === 'live')?.name ?? null;
+}
+
 /** Whether the machine `ref` has left the org under `state`: the state lists it no more and no certificate for it is
- * live (`certificateViews`: a retired, revoked or refused one is not). */
+ * live. */
 async function leftUnder(state: OrgState, certificates: Certificates, ref: string): Promise<boolean> {
-  if (state.machines.some((m) => m.ref === ref)) return false;
-  return !(await certificateViews(state, certificates, new Date())).some((v) => v.ref === ref && v.state === 'live');
+  return (await nameUnder(state, certificates, ref)) === null;
 }

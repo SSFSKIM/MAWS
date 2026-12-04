@@ -122,6 +122,10 @@ export type StoreView = {
   /** The inbox (store-inbox.ts): each press's row, its text while it is open, and each upload. */
   presses: Array<{ key: string; member: string; state: string; press: string | null; lines: string[]; answer: string | null; goes: number | null }>;
   uploads: Array<{ member: string; sha256: string; held: number }>;
+  /** The notices' ledger (store-notices.ts): each id with the record it was met on (null for a private count's), and
+   * the kinds that have their baseline. */
+  notices: Array<{ kind: string; notice: string; record: string | null }>;
+  baselines: string[];
   now: number;
   alarm: number | null;
 };
@@ -343,7 +347,7 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
      * Evicts an object, as Cloudflare does to an idle one: its memory is gone and the next request constructs it again.
      * With `hibernate`, its WebSockets stay open and wake it (a real hibernation); the default closes them.
      */
-    async evict(className: 'Project' | 'Machine' | 'Registry', name: string, webSockets: 'close' | 'hibernate' = 'close') {
+    async evict(className: 'Project' | 'Machine' | 'Registry' | 'Store', name: string, webSockets: 'close' | 'hibernate' = 'close') {
       await mf.unsafeEvictDurableObject('desk-hub', className, { name, webSockets });
     },
     /** Terminates a machine's object (`ctx.abort()`): its memory and its stream end, and nothing tells its projects.

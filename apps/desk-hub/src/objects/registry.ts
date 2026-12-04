@@ -49,7 +49,7 @@ import type { AccessIdentity } from '../identity/access';
 import { ServiceTokenApiError, serviceTokens } from '../identity/service-tokens';
 import { importVapidKey, pushRequest, type VapidKey } from '../push/web-push';
 import { base64urlEncode, isBase64urlOf } from '../protocol/base64url';
-import { isChannelId, isListingGone, LISTINGS_PAGE_BYTES, REGISTRY_APP_PARAM, type Delegation, type HistoryInventory, type Listing, type ProjectsRecord, type RegistryAppFrame, type Signed } from 'org-protocol';
+import { isChannelId, isListingGone, LISTINGS_PAGE_BYTES, REGISTRY_APP_PARAM, type Delegation, type HistoryInventory, type Listing, type NotifyCause, type ProjectsRecord, type RegistryAppFrame, type Signed, type StorePush } from 'org-protocol';
 import type { GridDown, ProjectSummary, PushNotice, RegistryDown } from '../protocol/browser';
 import { toWire } from '../protocol/parts';
 import {
@@ -95,6 +95,7 @@ import { relayObjectName } from './relay';
 import { checkRequest, ProvisioningKeys, type KeyRow } from './provisioning-keys';
 import { lacksMethod, RETRY_ATTEMPTS, RETRY_BASE_MS, RETRY_CAP_MS, retryDelay } from './retry';
 import { StoreGate, type StoreCaller, type StoreReport, type StoreWay } from './store-gate';
+import { PUSH_SUBSCRIPTIONS_MAX, StorePushes, UNBUILT, type Pushed } from './store-push';
 
 /** Who a request is. (O14 M5a marked a machine `v2` once its enrollment posted a machine key, to keep it off DX2; with
  * DX2 gone from the hub since M5b, nothing reads the mark.) */
@@ -157,15 +158,11 @@ const ADDED_COLUMNS: Record<string, string[]> = {
   summaries: ['report_seq INTEGER', 'live INTEGER NOT NULL DEFAULT 0'],
 };
 
-/** A member's devices: enough for a person's phones, tablets, and browsers, and a bound on what one member can store. */
-const MAX_PUSH_SUBSCRIPTIONS = 20;
 const MAX_ENDPOINT = 2048;
 /** A device id as the org state's pairing exchange bounds it (org-chain.ts). */
 const MAX_DEVICE_ID = 128;
 /** A registry socket's hibernation attachment: its member, and `app` when it was opened as an app's (O11 M7). */
 type RegistrySocketAttachment = { member: string; app?: true };
-/** What a push did, for the suites and the logs. */
-type Pushed = { sent: number; gone: number; failed: number };
 type Counts = Pick<ProjectSummary, 'machines' | 'machines_online' | 'working' | 'waiting' | 'live'>;
 
 /**
@@ -231,6 +228,8 @@ export class Registry extends DurableObject<Env> {
   private readonly sessionPolicies: Policies;
   /** The hosted store's part (store-gate.ts): which machine a store call is, and the purge of a machine that left. */
   protected readonly storeGate: StoreGate;
+  /** The subscriptions registered for the store, and the one decision of which road a notification goes by. */
+  private readonly storePushes: StorePushes;
   /** The fill of `sessionPolicies` in flight in this object's life (an object restart starts it again). */
   private filling: Promise<void> | undefined;
   /** Per enrollment, an offline revocation the sweep began and has not seen complete, and when it last began: its fence
@@ -252,6 +251,7 @@ export class Registry extends DurableObject<Env> {
     this.chain = new OrgChain(ctx.storage);
     this.records = new OrgRecords(ctx.storage, this.chain);
     this.sessionPolicies = new Policies(ctx.storage);
+    this.storePushes = new StorePushes(ctx.storage, (targets, payload) => this.sendTo(targets, payload));
     this.storeGate = new StoreGate(
       ctx,
       env,
@@ -259,6 +259,7 @@ export class Registry extends DurableObject<Env> {
       this.records,
       (identity) => this.resolve(identity),
       () => void this.scheduleAlarm().catch(() => {}),
+      this.storePushes,
     );
   }
 
@@ -960,7 +961,8 @@ export class Registry extends DurableObject<Env> {
   }
 
   /** Keeps a member device's subscription, keyed by its endpoint (a device subscribing again replaces its keys); with
-   * `device`, bound to that device of the member's in the head (O11 M4). */
+   * `device`, bound to that device of the member's in the head (O11 M4). An endpoint kept here reads no store notice
+   * (store-push.ts): this road's payloads are what its worker draws. */
   keepPushSubscription(member: MemberRecord, body: unknown): Result<{ subscription: PushSubscriptionRecord }> {
     const held = this.current(member);
     if (!held.ok) return held;
@@ -981,7 +983,7 @@ export class Registry extends DurableObject<Env> {
       return fail(409, 'unknown-device', `the org state lists no device "${device}" of yours`);
     }
     const kept = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM push_subscriptions WHERE member = ? AND endpoint != ?', member.id, endpoint as string).one().n;
-    if (kept >= MAX_PUSH_SUBSCRIPTIONS) return fail(409, 'too-many', `a member keeps at most ${MAX_PUSH_SUBSCRIPTIONS} devices; delete one first`);
+    if (kept >= PUSH_SUBSCRIPTIONS_MAX) return fail(409, 'too-many', `a member keeps at most ${PUSH_SUBSCRIPTIONS_MAX} devices; delete one first`);
     const record: PushSubscriptionRecord = {
       member: member.id,
       endpoint: endpoint as string,
@@ -998,6 +1000,7 @@ export class Registry extends DurableObject<Env> {
       record.created,
       device ?? null,
     );
+    this.storePushes.forget(record.endpoint);
     return ok({ subscription: record });
   }
 
@@ -1007,7 +1010,9 @@ export class Registry extends DurableObject<Env> {
     if (!held.ok) return held;
     const endpoint = typeof body === 'object' && body !== null ? (body as { endpoint?: unknown }).endpoint : undefined;
     if (typeof endpoint !== 'string') return fail(400, 'bad-shape', 'the body is {endpoint}');
-    return ok({ deleted: this.sql.exec('DELETE FROM push_subscriptions WHERE endpoint = ? AND member = ?', endpoint, member.id).rowsWritten > 0 });
+    const deleted = this.sql.exec('DELETE FROM push_subscriptions WHERE endpoint = ? AND member = ?', endpoint, member.id).rowsWritten > 0;
+    if (deleted) this.storePushes.forget(endpoint);
+    return ok({ deleted });
   }
 
   /** The member's subscriptions, unchecked: the contract a Worker on the code before `memberPushSubscriptions` calls. */
@@ -1050,9 +1055,15 @@ export class Registry extends DurableObject<Env> {
    * A v2 notice (RL1's `notify`, through M6's Machine DO): a session of the machine `machine` (its ref) is waiting or
    * wrote. It goes to the devices of the owners the session's listing names, members still and not `looking`, and
    * carries only `{project, machine, session, kind}`. A session the machine listed nothing for (a `private` one, whose
-   * owners the hub cannot know, RL §6.2) is pushed to no one.
+   * owners the hub cannot know, RL §6.2) is pushed to no one. The frame's `cause`, and whether its connection said
+   * `store-ready`, are the relay's to hand on (a relay of the build before passes neither): an owner the store notifies
+   * of that cause is left unsent here (`StorePushes.quiets`), and no store subscription is ever sent this payload.
    */
-  async notify(machine: string, notice: { project: string; session: string; kind: OwnerNotice['kind'] }, looking: string[] = []): Promise<Pushed> {
+  async notify(
+    machine: string,
+    notice: { project: string; session: string; kind: OwnerNotice['kind']; cause?: NotifyCause; storeReady?: boolean },
+    looking: string[] = [],
+  ): Promise<Pushed> {
     if (typeof machine !== 'string' || typeof notice?.project !== 'string' || typeof notice.session !== 'string' || !['waiting', 'wrote'].includes(notice.kind)) {
       throw new TypeError('notify takes a machine ref and {project, session, kind: waiting | wrote}');
     }
@@ -1060,7 +1071,7 @@ export class Registry extends DurableObject<Env> {
     if (owners === null) return { sent: 0, gone: 0, failed: 0 };
     const members = new Set(this.sql.exec<{ id: string }>('SELECT id FROM members').toArray().map((m) => m.id));
     const payload: OwnerNotice = { project: notice.project, machine, session: notice.session, kind: notice.kind };
-    return this.sendPush(owners.filter((id) => members.has(id) && !looking.includes(id)), payload);
+    return this.sendPush(owners.filter((id) => members.has(id) && !looking.includes(id) && !this.storePushes.quiets(id, notice.cause, notice.storeReady)), payload);
   }
 
   /** The owners a machine's listing of a session names, or null when it listed none (M6). */
@@ -1068,10 +1079,15 @@ export class Registry extends DurableObject<Env> {
     return this.records.ownersOf(machine, session);
   }
 
-  /** One push of `payload` to each deliverable subscription of `members`. A push service that answers 404 or 410 has
-   * dropped the subscription, so the hub does too. */
-  private async sendPush(members: string[], payload: PushNotice | OwnerNotice): Promise<Pushed> {
-    const targets = this.subscriptionsOf(members);
+  /** One push of `payload` to each deliverable subscription of `members` but those registered for the store, whose worker
+   * cannot draw it. */
+  private sendPush(members: string[], payload: PushNotice | OwnerNotice): Promise<Pushed> {
+    return this.sendTo(this.subscriptionsOf(members, true), payload);
+  }
+
+  /** One push of `payload` to each of `targets`. A push service that answers 404 or 410 has dropped the subscription,
+   * so the hub does too. */
+  private async sendTo(targets: PushSubscriptionRecord[], payload: PushNotice | OwnerNotice | StorePush): Promise<Pushed> {
     if (targets.length === 0) return { sent: 0, gone: 0, failed: 0 };
     const vapid = await this.vapidKey();
     const subject = `mailto:${this.config.org.adminEmail}`;
@@ -1082,6 +1098,7 @@ export class Registry extends DurableObject<Env> {
           await response.arrayBuffer().catch(() => {});
           if (response.status === 404 || response.status === 410) {
             this.sql.exec('DELETE FROM push_subscriptions WHERE endpoint = ?', target.endpoint);
+            this.storePushes.forget(target.endpoint);
             return 'gone';
           }
           return response.ok ? 'sent' : 'failed';
@@ -1093,12 +1110,14 @@ export class Registry extends DurableObject<Env> {
     return { sent: outcomes.filter((o) => o === 'sent').length, gone: outcomes.filter((o) => o === 'gone').length, failed: outcomes.filter((o) => o === 'failed').length };
   }
 
-  /** The subscriptions of `members`, but one bound to a device the head no longer lists for its member. */
-  private subscriptionsOf(members: string[]): PushSubscriptionRecord[] {
+  /** The subscriptions of `members`, but one bound to a device the head no longer lists for its member; with `older`,
+   * but one registered for the store too. */
+  private subscriptionsOf(members: string[], older = false): PushSubscriptionRecord[] {
     if (members.length === 0) return [];
+    const store = older && !UNBUILT ? ' AND NOT EXISTS (SELECT 1 FROM store_push p WHERE p.endpoint = s.endpoint)' : '';
     return this.sql
       .exec<{ endpoint: string; member: string; p256dh: string; auth: string; created: string; device: string | null }>(
-        `SELECT endpoint, member, p256dh, auth, created, device FROM push_subscriptions s WHERE member IN (${members.map(() => '?').join(', ')}) AND (device IS NULL OR EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member)) ORDER BY created, endpoint`,
+        `SELECT endpoint, member, p256dh, auth, created, device FROM push_subscriptions s WHERE member IN (${members.map(() => '?').join(', ')}) AND (device IS NULL OR EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member))${store} ORDER BY created, endpoint`,
         ...members,
       )
       .toArray()
@@ -1659,9 +1678,19 @@ export class Registry extends DurableObject<Env> {
     return this.storeGate.storeAdmitPress(identity, way, ref, press);
   }
 
-  /** What a Store's step changed, for its feeds (`StoreGate.storeChanged`). */
+  /** What a Store's step changed, for its feeds, and what it announces, for its pushes (`StoreGate.storeChanged`). */
   storeChanged(ref: string, report: StoreReport): Promise<void> {
     return this.storeGate.storeChanged(ref, report);
+  }
+
+  /** A store subscription for a browser's session (`StoreGate.storeKeepPush`). */
+  storeKeepPush(identity: AccessIdentity, way: StoreWay, call: unknown): Promise<Result<{ v: 1 }>> {
+    return this.storeGate.storeKeepPush(identity, way, call);
+  }
+
+  /** Drops a store subscription of the session's member (`StoreGate.storeDropPush`). */
+  storeDropPush(identity: AccessIdentity, way: StoreWay, call: unknown): Promise<Result<{ v: 1 }>> {
+    return this.storeGate.storeDropPush(identity, way, call);
   }
 
   /** The store's pass over the machines it served (`StoreGate.pass`); a failure is logged and the next pass tries again. */
