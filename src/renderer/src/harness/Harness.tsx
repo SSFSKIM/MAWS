@@ -203,6 +203,34 @@ export function Harness() {
         expandedTurnRows(state, session.turnId(n));
         return performance.now() - started;
       },
+      revealFound: async ({ target, turn, row, scope, nth, query }) => {
+        const [{ revealMatch }, { rangesIn, scopeIn }, { fold }] = await Promise.all([import('../transcript/view/find/reveal'), import('../transcript/view/find/scope'), import('../transcript/model/find')]);
+        api.jumpTo(target, turn);
+        const list = listRef.current;
+        if (list === null) throw new Error('no transcript list');
+        const folded = fold(query).folded;
+        const resolve = () => {
+          const element = list.scrollElement?.querySelector(`[data-row-id="${CSS.escape(row)}"]`) ?? null;
+          const part = element === null ? null : scopeIn(element, scope);
+          return part === null ? null : (rangesIn(part, folded)[nth] ?? null);
+        };
+        for (let frame = 0; resolve() === null; frame += 1) {
+          if (frame >= 12) return null;
+          await nextFrame();
+        }
+        const tops: number[] = [];
+        let done = false;
+        const record = () => {
+          if (done) return;
+          const range = resolve();
+          tops.push(range === null ? Number.NaN : Math.round(range.getBoundingClientRect().top * 10) / 10);
+          requestAnimationFrame(record);
+        };
+        requestAnimationFrame(record);
+        const revealed = await revealMatch(resolve, { list, disclosures: { isOpen: () => true, open: () => {} }, frame: nextFrame, settle: async () => false, stale: () => false });
+        done = true;
+        return revealed === null ? null : { ...revealed, tops };
+      },
       drawnWords: async (id) => {
         const { drawnWordsOf } = await import('../transcript/view/find/words'); // find's chunk, loaded as the bar loads it
         const row = current().rows().find((drawn) => drawn.id === id);

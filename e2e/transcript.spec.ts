@@ -19,7 +19,7 @@ import type { HarnessApi, HarnessMetrics, HarnessQuestion } from '../src/rendere
 import { thinkingTier } from '../src/renderer/src/transcript/model/copy'; // decision 17: the tiers' words live in the copy only
 import { FOLDS_SHAPE, foldsFileOf } from '../src/shared/owner/folds'; // UX wave U2b (M6): the labelled variant's folds file
 import { BIG_ANSWER_CHARS, BIG_TURN_CALLS, bigUnitAt, synthesise } from '../test/support/synth-transcript'; // the harness's `synthetic/<turns>` seed, for the folds file's runs and find's measured scenes
-import { splitAtJump, type JumpSplit } from './support/task-split'; // UX wave U3b, landing 2 (acceptance 26)
+import { splitAtJump, type JumpSplit } from '../test/support/task-split'; // UX wave U3b, landing 2 (acceptance 26)
 import { addressed } from './support/address';
 import { answerLines } from './support/answer-lines'; // board ticket 815
 import { withNativeClipboard } from './support/clipboard';
@@ -4099,7 +4099,7 @@ function releasedTextCount(options: Parameters<typeof synthesise>[0], phrase: st
 // unrelated task inside the window only makes a reading higher (conservative for a budget); an end the watch never saw
 // fails the read. Every gap of a frame or more is reported in `over` with its start, in ms from the window's start, so a
 // report shows which phase a long task sat in. Given `split`, the read also splits the window at find's jump (`phases`,
-// by `splitAtJump` in e2e/support/task-split.ts, where the rule is stated and tested): a gap that holds the `jump` edge,
+// by `splitAtJump` in test/support/task-split.ts, where the rule is stated and tested): a gap that holds the `jump` edge,
 // or starts after it, is the jump's; a gap that ends before it is find's; the window is `mixed` when one gap holds both
 // the count (`ready`) and the jump. `phases.gaps` lists each gap of a frame or more with its side.
 type WatchEdge = 'ready' | 'count' | 'drawn' | 'landed' | 'jump' | 'mounted' | 'now';
@@ -4113,11 +4113,11 @@ interface TaskRead {
   phases?: JumpSplit;
   jumpTarget?: JumpTarget;
 }
-interface JumpTarget { row: string; target: string; turn: string | null; mounted: boolean }
-interface WatchFor { total?: number; row?: { selector: string; tables: number } }
+interface JumpTarget { row: string; target: string; turn: string | null; scope: string; nth: number; mounted: boolean }
+interface WatchFor { total?: number; row?: { selector: string; tables: number }; command?: true }
 
 async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void> {
-  await page.evaluate(({ total, row }) => {
+  await page.evaluate(({ total, row, command }) => {
     type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; left: boolean; landed?: { placements: number; steady: boolean }; mountedAtJump?: string[]; stop(): void };
     const w = window as unknown as { __findWatch?: Watch };
     w.__findWatch?.stop();
@@ -4175,14 +4175,14 @@ async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void
     document.addEventListener('transcript-find-landed', landed, true);
     // `jump`: the first list command after the count, in the jump's own task
     function commanded() {
-      if (watch.edges.ready === undefined || watch.edges.jump !== undefined) return;
+      if ((watch.edges.ready === undefined && !command) || watch.edges.jump !== undefined) return;
       mark('jump', performance.now());
       watch.mountedAtJump = Array.from(document.querySelectorAll('[data-transcript-scroller] [data-row-id]'), (element) => element.getAttribute('data-row-id')!);
     }
     document.addEventListener('transcript-list-commanded', commanded, true);
     channel.port2.postMessage(0);
     w.__findWatch = watch;
-  }, { total: watchFor.total ?? null, row: watchFor.row ?? null });
+  }, { total: watchFor.total ?? null, row: watchFor.row ?? null, command: watchFor.command ?? false });
 }
 
 // The watch has heard find's jump finish (`landed`), polled since the jump runs after the count; then, read once, the
@@ -4195,8 +4195,8 @@ async function expectFindLanded(page: Page, query: string): Promise<void> {
   expect(match?.outside, 'the current match is in view once the jump is done').toEqual([]);
 }
 
-async function stopTaskWatch(page: Page, until: WatchEdge, split = false): Promise<TaskRead> {
-  const { read, gaps, closing } = await page.evaluate(async ([untilEdge, splitting]) => {
+async function stopTaskWatch(page: Page, until: WatchEdge, split?: 'count' | 'command'): Promise<TaskRead> {
+  const { read, gaps, closing } = await page.evaluate(async ([untilEdge, splitAt]) => {
     type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; landed?: { placements: number; steady: boolean }; mountedAtJump?: string[]; stop(): void };
     const w = window as unknown as { __findWatch?: Watch };
     const watch = w.__findWatch;
@@ -4207,7 +4207,8 @@ async function stopTaskWatch(page: Page, until: WatchEdge, split = false): Promi
     }
     const fromAt = watch.edges.start;
     const untilAt = watch.edges[untilEdge];
-    const missing = [untilEdge, ...(splitting ? ['ready', 'jump'] : [])].filter((edge) => watch.edges[edge] === undefined);
+    const needed = splitAt === 'count' ? ['ready', 'jump'] : splitAt === 'command' ? ['jump'] : [];
+    const missing = [untilEdge, ...needed].filter((edge) => watch.edges[edge] === undefined);
     if (missing.length > 0) {
       watch.stop();
       delete w.__findWatch;
@@ -4216,7 +4217,7 @@ async function stopTaskWatch(page: Page, until: WatchEdge, split = false): Promi
     // the ping that closes the gap the window's end falls in (and, for a split, the gaps of the count and the jump,
     // which come before it)
     const deadline = performance.now() + 2_000;
-    while (watch.closing[untilEdge] === undefined || (splitting && (watch.closing.ready === undefined || watch.closing.jump === undefined))) {
+    while (watch.closing[untilEdge] === undefined || needed.some((edge) => watch.closing[edge] === undefined)) {
       if (performance.now() > deadline) throw new Error(`no ping closed the window's end in 2 s: ${JSON.stringify(watch.edges)}`);
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
@@ -4229,11 +4230,18 @@ async function stopTaskWatch(page: Page, until: WatchEdge, split = false): Promi
     const unique = [...new Map(read).entries()].sort(([a], [b]) => a - b);
     const gap = ([start, length]: [number, number]) => ({ at: start - fromAt, ms: length });
     // what the jump went to: the current match's row, the cell whose line holds it (else the row), and its turn
-    let jumpTarget: { row: string; target: string; turn: string | null; mounted: boolean } | null = null;
-    const current = [...((CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights?.get('transcript-find-current') ?? [])][0];
+    // its searched part (`scope`) and its place among that part's matches (`nth`), as find counts them
+    let jumpTarget: { row: string; target: string; turn: string | null; scope: string; nth: number; mounted: boolean } | null = null;
+    const highlights = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights;
+    const current = [...(highlights?.get('transcript-find-current') ?? [])][0];
     const start = current === undefined ? null : current.startContainer instanceof Element ? current.startContainer : current.startContainer.parentElement;
     const row = start?.closest('[data-row-id]')?.getAttribute('data-row-id') ?? null;
-    if (watch.mountedAtJump !== undefined && start && row !== null) jumpTarget = { row, target: start.closest('[data-cell-id]')?.getAttribute('data-cell-id') ?? row, turn: start.closest('[data-turn-id]')?.getAttribute('data-turn-id') ?? null, mounted: watch.mountedAtJump.includes(row) };
+    const part = start?.closest('[data-find-part]') ?? null;
+    if (watch.mountedAtJump !== undefined && start && row !== null && part !== null) {
+      const own = ['transcript-find', 'transcript-find-current'].flatMap((name) => [...(highlights?.get(name) ?? [])]).filter((range) => part.contains(range.startContainer));
+      own.sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
+      jumpTarget = { row, target: start.closest('[data-cell-id]')?.getAttribute('data-cell-id') ?? row, turn: start.closest('[data-turn-id]')?.getAttribute('data-turn-id') ?? null, scope: part.getAttribute('data-find-part')!, nth: own.indexOf(current!), mounted: watch.mountedAtJump.includes(row) };
+    }
     return {
       read: {
         longestMs: rounded(Math.max(0, ...unique.map(([, length]) => length))),
@@ -4245,9 +4253,9 @@ async function stopTaskWatch(page: Page, until: WatchEdge, split = false): Promi
         ...(jumpTarget !== null && { jumpTarget }),
       },
       gaps: unique.map(gap),
-      closing: splitting ? { ready: gap(watch.closing.ready), jump: gap(watch.closing.jump) } : null,
+      closing: splitAt === null ? null : { ...(splitAt === 'count' && { ready: gap(watch.closing.ready) }), jump: gap(watch.closing.jump) },
     };
-  }, [until, split] as const);
+  }, [until, split ?? null] as const);
   return closing === null ? read : { ...read, phases: splitAtJump(gaps, closing) };
 }
 
@@ -4264,7 +4272,7 @@ async function firstPass(page: Page, query: string, total: number): Promise<Task
   await expect.poll(() => drawnCount(page), { message: `the count reaches ${total} for “${query}”`, timeout: 60_000 }).toMatch(total === 0 ? /^0$/ : new RegExp(`^\\d+ / ${total}$`));
   if (total === 0) return stopTaskWatch(page, 'ready');
   await expectFindLanded(page, query);
-  return stopTaskWatch(page, 'landed', true);
+  return stopTaskWatch(page, 'landed', 'count');
 }
 
 function reportMeasured(name: string, report: Record<string, unknown>): void {
@@ -4277,8 +4285,6 @@ const LONG_TASK_BUDGET_MS = 50; // decision 29: the line a browser calls a long 
 const FRAME_PHRASE = 'The frame budget, per interval'; // synthesise's every fifteenth answer, in no other text (no sentence holds a comma)
 const BATCH_PHRASE = 'How a batch reaches the list'; // its every twenty-fifth, the streamed 500th's included
 const SYNTH_500 = { turns: 500, seed: 1, streamLast: true } as const;
-const STILL_FRAMES = 3; // the reveal's own rule (`STILL_FRAMES` in view/find/reveal.ts): three frames in a row unmoved
-const STEADY_FRAMES = 12; // and its cap (`STEADY_FRAMES`)
 const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
 // A page as a measured try starts on: the harness page loaded again (no module state kept from a try before it: no
@@ -4305,51 +4311,35 @@ async function splitTries<T>(take: () => Promise<T>, read: (taken: T) => TaskRea
   return { taken, tries: reads.length };
 }
 
-// The jump's reference: the same jump with find closed, ending on the same condition as find's (acceptance 26). Each
-// sample starts a fresh page (`freshPage`), brings the list to where the scene's jump started (`place`), outside the
-// timed window, and checks the jump's row is mounted there or not as it was when find's jump began. Then it makes the
-// jump find makes (the store's `jumpTo` to the same target, centred, which opens what holds it), from before the call
-// until the target is mounted and has held still for three frames in a row by the reveal's rule (or the twelve-frame
-// cap ran out: `steady` false), the end marked in the same renderer call. The median of three, by their longest tasks.
-async function jumpReference(page: Page, fixture: string, jump: JumpTarget, place: () => Promise<void>): Promise<{ samples: { read: TaskRead; steady: boolean }[]; ms: number }> {
-  const samples: { read: TaskRead; steady: boolean }[] = [];
-  for (let n = 0; n < 3; n += 1) {
+// The jump's reference: the same jump with find closed, made and ended as find's is (acceptance 26). Each sample starts
+// a fresh page (`freshPage`), brings the list to where the scene's jump started (`place`), outside the timed window, and
+// checks the jump's row is mounted there or not as it was when find's jump began. Then the harness makes find's jump
+// without find (`revealFound`): the store's `jumpTo` to the same target, then find's own reveal of the same occurrence of
+// the query, through the list's handle, ending on three still frames by the reveal's rule. The read starts at the gap
+// that holds the jump's first list command, that gap whole, as find's jump side does (`splitAtJump`). A sample whose
+// reveal ran out its twelve frames without holding still is replaced, three times at most; the median of three settled
+// samples, by the jump side's longest task.
+async function jumpReference(page: Page, fixture: string, query: string, jump: JumpTarget, place: () => Promise<void>): Promise<{ samples: { read: TaskRead; placements: number; steady: boolean; tops: number[] }[]; ms: number }> {
+  const samples: { read: TaskRead; placements: number; steady: boolean; tops: number[] }[] = [];
+  const settled = () => samples.filter(({ steady }) => steady);
+  while (settled().length < 3 && samples.length < 6) {
     await freshPage(page, fixture);
     await place();
     await settle(page, 300);
     await expect(page.locator(`[data-transcript-scroller] [data-row-id="${jump.row}"]`), `the jump's row is ${jump.mounted ? '' : 'not '}mounted before the reference, as before find's jump`).toHaveCount(jump.mounted ? 1 : 0);
-    await startTaskWatch(page);
-    const steady = await page.evaluate(async ({ jump: { row, target, turn }, still, cap }) => {
-      (window as unknown as HarnessWindow).__maws_harness.jumpTo(target, turn);
-      const scroller = document.querySelector('[data-transcript-scroller]')!;
-      const element = () => scroller.querySelector(target === row ? `[data-row-id="${CSS.escape(row)}"]` : `[data-cell-id="${CSS.escape(target)}"]`);
-      const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      const close = (a: DOMRect, b: DOMRect) => Math.abs(a.top - b.top) < 0.5 && Math.abs(a.bottom - b.bottom) < 0.5 && Math.abs(a.left - b.left) < 0.5 && Math.abs(a.right - b.right) < 0.5;
-      let mountedIn = 0;
-      for (; element() === null; mountedIn += 1) {
-        if (mountedIn >= cap) throw new Error(`the jump's target ${target} was not mounted after ${cap} frames`);
-        await frame();
-      }
-      let last = element()!.getBoundingClientRect();
-      let held = 0;
-      let steadied = false;
-      for (let at = 0; at < cap && !steadied; at += 1) {
-        await frame();
-        const now = element()?.getBoundingClientRect() ?? null;
-        if (now !== null && close(now, last)) steadied = (held += 1) >= still;
-        else {
-          held = 0;
-          if (now !== null) last = now;
-        }
-      }
+    await startTaskWatch(page, { command: true });
+    const revealed = await page.evaluate(async (found) => {
+      const result = await (window as unknown as HarnessWindow).__maws_harness.revealFound(found);
       const watch = (window as unknown as { __findWatch?: { edges: Record<string, number>; pending: string[] } }).__findWatch!;
       watch.edges.mounted = performance.now();
       watch.pending.push('mounted');
-      return steadied;
-    }, { jump, still: STILL_FRAMES, cap: STEADY_FRAMES });
-    samples.push({ read: await stopTaskWatch(page, 'mounted'), steady });
+      return result;
+    }, { target: jump.target, turn: jump.turn, row: jump.row, scope: jump.scope, nth: jump.nth, query });
+    expect(revealed, `the reference's row ${jump.row} was mounted with the match (${jump.scope}, ${jump.nth})`).not.toBeNull();
+    samples.push({ read: await stopTaskWatch(page, 'mounted', 'command'), placements: revealed!.placements, steady: revealed!.steady, tops: revealed!.tops.slice(-6) });
   }
-  return { samples, ms: median(samples.map(({ read }) => read.longestMs)) };
+  expect(settled().length, `three reference samples held still: ${JSON.stringify(samples.map(({ steady, placements, tops }) => ({ steady, placements, lastTops: tops })))}`).toBe(3);
+  return { samples, ms: median(settled().map(({ read }) => read.phases!.jump)) };
 }
 
 // The jump's side of a split window (from its first list command to its landing) against the same jump with find
@@ -4371,7 +4361,7 @@ test('find, measured: the first open of the bar on 500 turns, its first pass wit
     return firstPass(page, FRAME_PHRASE, total);
   }, (read) => read);
   expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
-  const jump = await jumpReference(page, 'synthetic/500', pass.jumpTarget!, async () => {});
+  const jump = await jumpReference(page, 'synthetic/500', FRAME_PHRASE, pass.jumpTarget!, async () => {});
   reportMeasured('find, first open (500 turns)', { firstPass: pass, tries, budgetMs: LONG_TASK_BUDGET_MS, jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, total });
   if (MEASURED) {
     expect(pass.phases!.find, FIND_SIDE).toBeLessThanOrEqual(LONG_TASK_BUDGET_MS);
@@ -4400,13 +4390,13 @@ test('find, measured: a keystroke’s scan on 500 turns, over the words the firs
     await findFieldIn(page).fill(BATCH_PHRASE);
     await expect.poll(() => drawnCount(page), { message: `the count reaches ${total}`, timeout: 30_000 }).toMatch(new RegExp(`^\\d+ / ${total}$`));
     await expectFindLanded(page, BATCH_PHRASE);
-    const scan = await stopTaskWatch(page, 'landed', true);
+    const scan = await stopTaskWatch(page, 'landed', 'count');
     await expect(findFieldIn(page)).toBeFocused();
     return { pass, scan, startRow: startRow! };
   }, ({ scan }) => scan);
   const { pass, scan, startRow } = taken;
   expect(scan.jumpTarget, 'the watch read where the jump went').toBeDefined();
-  const jump = await jumpReference(page, 'synthetic/500', scan.jumpTarget!, () => page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.scrollToRow(id, 'center'), startRow));
+  const jump = await jumpReference(page, 'synthetic/500', BATCH_PHRASE, scan.jumpTarget!, () => page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.scrollToRow(id, 'center'), startRow));
   reportMeasured('find, keystroke scan (500 turns)', { scan, tries, firstPass: pass, budgetMs: FRAME_BUDGET_MS, jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, total });
   if (MEASURED) {
     expect(scan.phases!.toCount, 'the longest task from before the keystroke to its count').toBeLessThanOrEqual(FRAME_BUDGET_MS);
@@ -4438,7 +4428,7 @@ test('find, measured: one very large turn (2,000 calls) costs find no more than 
     return firstPass(page, 'Sweep gauge', total);
   }, (read) => read);
   expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
-  const jump = await jumpReference(page, fixture, pass.jumpTarget!, async () => {});
+  const jump = await jumpReference(page, fixture, 'Sweep gauge', pass.jumpTarget!, async () => {});
   reportMeasured('find, one very large turn', { firstPass: pass, tries, deriveMs, derivations, budgetMs: round(deriveMs + FRAME_BUDGET_MS), jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, total });
   if (MEASURED) {
     expect(pass.phases!.find, `${FIND_SIDE}, against the big turn’s own derivation and a frame`).toBeLessThanOrEqual(deriveMs + FRAME_BUDGET_MS);
@@ -4480,7 +4470,7 @@ test('find, measured: one very large answer (200,000 characters) costs find no m
     return { mount: drawn, pass: await firstPass(page, 'North gauge', total) };
   }, ({ pass: read }) => read);
   expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
-  const jump = await jumpReference(page, fixture, pass.jumpTarget!, async () => {
+  const jump = await jumpReference(page, fixture, 'North gauge', pass.jumpTarget!, async () => {
     await toTheAnswer();
     await settle(page, 500);
   });

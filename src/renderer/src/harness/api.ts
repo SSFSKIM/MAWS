@@ -36,6 +36,12 @@ export interface HarnessApi {
   // turn when known), with find closed: it opens what holds the target and the list brings it in. The reference for a find
   // jump's cost (UX wave U3b, landing 2, acceptance 26); not awaited, the scene watches the frames after it
   jumpTo(id: string, turn: string | null): void;
+  // Find's jump made with find closed: the store's `jumpTo` as above, then, once the row is mounted, find's own reveal
+  // (`revealMatch` through the list's handle) of the `nth` occurrence of `query` in the row's searched part `scope`, as
+  // find's jump reveals its match. Resolves as the reveal ends (three still frames, or the twelve-frame cap: `steady`
+  // false), with the range's top at each frame it was read; null when the row was never mounted with the range. Folds
+  // count as open: it opens none (UX wave U3b, landing 2, acceptance 26's reference for the jump)
+  revealFound(found: { target: string; turn: string | null; row: string; scope: string; nth: number; query: string }): Promise<{ placements: number; steady: boolean; tops: number[] } | null>;
   metrics(): HarnessMetrics;
   // The long-transcript window: the fixture as a long session's disk history, opened on its newest window, each older
   // page `delayMs` away (paged.ts); `turns` how many of its `total` turns the open drew
