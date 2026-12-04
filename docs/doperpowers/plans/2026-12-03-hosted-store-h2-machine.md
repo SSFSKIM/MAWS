@@ -27,7 +27,7 @@ The owner presses Done on the hosted page for a task whose Mac is asleep. Nothin
 - [x] (2026-12-03) The document's buildability review (`doperpowers:adversarial-reviewer`, two rounds; the second read only what the first changed and returned five more, all taken: a want is read for unless only holes stand and the hub did not ask; the step's clock; `known` cut as a door is; `caughtUp` on the forward read and by hash; a confirmed answer sent again to a press handed again). The first round: twelve findings, all taken, each in the section it bears on (a sheet judged on the machine's own record of its keeper, never on the pair a press names; a full judgment before each of `stage` and `door`; the org's state caught up, not merely answered; the kept files bound to their enrollment; a lookup at the door before a press's files; a stream listed again until the hub wants nothing; the list last sent on a link, not the last finished; an answer of the hub held to its call; the record of answers as a journal; a stamp taken on a read that changed nothing; a file that could not be sent kept as a hole; a press out of shape in the record of answers).
 - [x] (2026-12-03) M1 — the link and the sync. Reviewed clean after three fix rounds (`fc8c6073e..ae3c8fc38`); `static,unit` green on `ae3c8fc38`. The double's stream repeat follows the design holder's ruling (the double's decision above).
 - [x] (2026-12-03) M2 — the press check. Reviewed clean after one fix round (`1dee90268..b93b511d3`); `static,unit` green on `b93b511d3`.
-- [ ] M3 — the road, the answers, and the acceptance.
+- [x] (2026-12-04) M3 — the road, the answers, and the acceptance. Reviewed clean after five fix rounds (`cf51fed8f..6ea346819`); `static,unit` green on `6ea346819`; every acceptance item mapped to its suite in the executor's report.
 - [ ] The branch review (doperpowers:review-code, high).
 - [ ] The Mac-only groups on the pushed head, run by the dispatching session.
 - [ ] The pull request.
@@ -161,6 +161,16 @@ The composite's H2 acceptance, cut into clauses. Each is seen in a named suite, 
 - **The door is not run once its link ended.** The step's epoch check gives this; it costs a retry on the next link and keeps "on the present link" exact.
 - **A kind that awaits before its door runs** (a spine load, a process started) leaves a gap the engine's step cannot see. It is a gap of the door's own start, as from every surface; what a kind can hold to is that `door` does nothing but run the door, which is said under Z6.
 - **One way to a door** (acceptance 12): a source test in the pattern of `test/one-predicate.test.ts` reads `src/endpoint/` and fails on a second file that calls a kind's `door`, `stage` or `known`.
+- **As built (M3, reviewed clean after five fix rounds).** What H3 to H5 and a later reader rely on:
+  - *A named link carries the enrollment it was named under.* When `store-ask` names a link the engine keeps `enrollment()` (the written enrollment as a `HubTarget`, listed or not) with it; every call of the link uses the link's own target, and every look at the link compares the written enrollment with the link's in one synchronous step. Another enrollment ends the link at once, as `enrollmentChanged()` (dropping the record of answers in memory); the same enrollment no longer listed (`target()` null) pauses it: no call starts, the link stays named, and the resume runs a forced pass for every kind and a sweep where fresh, so a `lists` asked for during the pause is not lost.
+  - *Publishing an enrollment and `keyChanged` are one synchronous step.* `writeEnrollment` (`enroll.ts`) and provisioning's settle (`provision.ts`) import the signing key before their first write (the import has no side effect), so no continuation sees a new enrollment beside the old link, socket or book. The on-disk order and its crash reasoning are unchanged.
+  - *Late work is fenced by generation.* The record of answers carries an enrollment generation, apart from the link epoch: a door's answer that arrives after a reconnect of the same enrollment is kept, one that arrives after an enrollment change is dropped. Each press has a send generation in memory, so an answers reply from an earlier send never disposes of a part sent again.
+  - *What is kept is owned.* A receipt or verdict is checked and copied through org-protocol's `canonicalize` when taken (a non-finite number is refused, never coerced), and that copy is stored and resent. Answers are sent only while the link is named and fresh (H0: none is answered before), each batch held to `isStoreAnswersCall`. `store-answered.json` checks where each part belongs and moves aside a file that breaks it.
+  - *Waits.* A kind's `admit` wait is always `kind-wait`; a kind's refusal `detail` passes as a plain word only. A sweep checks the head's age before every presses call.
+  - *Bytes.* A press's file is fetched to its own scratch directory, with every write completed and a failed local write aborting the fetch; a press with files to a kind with no `stage` is `malformed` (`takes-no-file`).
+  - *Proof beyond the rig.* `test/endpoint/store-link.test.ts` drives a press with a file through a started `Endpoint` against the stand-in hub, with the real org read and check context.
+  - *Logged in `docs/tech-debt-tracker.md`, not fixed* (rare, and nothing crosses an enrollment): a write failing after `setEnrollment` skips `keyChanged`; a PUT or an org-read retry can start after a pause or an end, under the old link's own target; unenrolment's late verdict can touch the old book in memory before it is dropped.
+
 
 **What it does not touch.** `press-check.ts` beyond what its review left open; any kind; the hub; the sheet's files. No record is read: the bound is the door's to judge.
 
@@ -265,6 +275,7 @@ export type StoreEngineDeps = {
   synced: { read(): StoreSyncedFile | null; write(next: StoreSyncedFile): void };
   answered: { read(): StoreAnsweredFile | null; write(next: StoreAnsweredFile): void };   // from M3 on
   scratch(): string;                      // from M3 on: a private directory for a press's fetched files (EndpointState.subdirectory)
+  enrollment(): HubTarget | null;         // from M3 on: the enrollment written, listed or not; a link is named under it
   hold(reason: string): () => void;       // EndpointServices.hold, while a pass or a sweep runs
   now(): number;
   log(line: string): void;
