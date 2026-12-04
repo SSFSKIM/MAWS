@@ -95,7 +95,7 @@ import { relayObjectName } from './relay';
 import { checkRequest, ProvisioningKeys, type KeyRow } from './provisioning-keys';
 import { lacksMethod, RETRY_ATTEMPTS, RETRY_BASE_MS, RETRY_CAP_MS, retryDelay } from './retry';
 import { StoreGate, type StoreCaller, type StoreReport, type StoreWay } from './store-gate';
-import { PUSH_SUBSCRIPTIONS_MAX, StorePushes, UNBUILT, type Pushed } from './store-push';
+import { PUSH_SUBSCRIPTIONS_MAX, StorePushes, type Pushed } from './store-push';
 
 /** Who a request is. (O14 M5a marked a machine `v2` once its enrollment posted a machine key, to keep it off DX2; with
  * DX2 gone from the hub since M5b, nothing reads the mark.) */
@@ -1114,7 +1114,7 @@ export class Registry extends DurableObject<Env> {
    * but one registered for the store too. */
   private subscriptionsOf(members: string[], older = false): PushSubscriptionRecord[] {
     if (members.length === 0) return [];
-    const store = older && !UNBUILT ? ' AND NOT EXISTS (SELECT 1 FROM store_push p WHERE p.endpoint = s.endpoint)' : '';
+    const store = older ? ' AND NOT EXISTS (SELECT 1 FROM store_push p WHERE p.endpoint = s.endpoint)' : '';
     return this.sql
       .exec<{ endpoint: string; member: string; p256dh: string; auth: string; created: string; device: string | null }>(
         `SELECT endpoint, member, p256dh, auth, created, device FROM push_subscriptions s WHERE member IN (${members.map(() => '?').join(', ')}) AND (device IS NULL OR EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member))${store} ORDER BY created, endpoint`,

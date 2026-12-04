@@ -3,6 +3,7 @@
 // subscriptions of the members who may read it, nothing a first sync brings up is announced, a notice is never pushed
 // twice (a resend, a new link, a restart, an eviction, a call that failed), and the older road is quiet exactly where
 // the store speaks. Pushes are read as the user agent decrypts them.
+import { isStorePush } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { listing } from '../fake-machine/org';
 import { ORG, startLocalHub, type LocalHub } from './support/local';
@@ -55,7 +56,7 @@ async function olderSubscribe(member: StoreMember, ua: UserAgent): Promise<void>
 
 type Pushed = { to: string; payload: Record<string, unknown> };
 /** The pushes `act` raises, by endpoint: waited for until `count` came (none: a beat in which none comes), then a beat
- * more for any beyond them. */
+ * more for any beyond them. A store's push is held to Z4's guard, which the hosted site's worker reads it by. */
 async function pushesOf(act: () => Promise<unknown>, count: number): Promise<Pushed[]> {
   const from = hub.pushes.length;
   await act();
@@ -65,6 +66,7 @@ async function pushesOf(act: () => Promise<unknown>, count: number): Promise<Pus
   const pushed = await Promise.all(
     hub.pushes.slice(from).map(async (p) => ({ to: p.endpoint, payload: JSON.parse(new TextDecoder().decode(await decrypt(agents.get(p.endpoint)!, p.body))) as Record<string, unknown> })),
   );
+  for (const p of pushed) if ('store' in p.payload) expect(isStorePush(p.payload), JSON.stringify(p.payload)).toBe(true);
   return pushed.sort((a, b) => (a.to < b.to ? -1 : 1));
 }
 

@@ -27,8 +27,6 @@ CREATE TABLE IF NOT EXISTS baselines (kind TEXT PRIMARY KEY);
 
 /** The `record` of a ledger row a private count's id holds: no record id is empty (`isStoreId`). */
 const PRIVATE = '';
-/** RED: the milestone's test-first switch; the green commit removes it. Nothing is announced. */
-const UNBUILT = true;
 
 export class StoreNotices {
   /** What the steps since the last `take` announce. */
@@ -68,7 +66,7 @@ export class StoreNotices {
     if (notice === undefined) return;
     const known = this.holds(kind, notice.id);
     this.sql.exec('INSERT OR IGNORE INTO notices (kind, notice, record) VALUES (?, ?, ?)', kind, notice.id, record);
-    if (!UNBUILT && !known && this.had(kind)) this.outgoing.notices.push({ kind, record, notice: notice.id, line: notice.line, whose, session });
+    if (!known && this.had(kind)) this.outgoing.notices.push({ kind, record, notice: notice.id, line: notice.line, whose, session });
   }
 
   /**
@@ -84,7 +82,7 @@ export class StoreNotices {
     const fresh = new Set([...carried].filter((id) => !this.holds(kind, id)));
     for (const id of carried) this.sql.exec('INSERT OR IGNORE INTO notices (kind, notice, record) VALUES (?, ?, ?)', kind, id, PRIVATE);
     const told = new Set<MemberId>(status.private.filter((p) => p.notices.some((id) => fresh.has(id))).flatMap((p) => p.owners));
-    if (UNBUILT || !status.on || !this.had(kind)) return;
+    if (!status.on || !this.had(kind)) return;
     for (const member of [...told].sort()) {
       this.outgoing.privates.push({ kind, member, count: status.private.filter((p) => p.owners.includes(member)).reduce((sum, p) => sum + p.count, 0) });
     }

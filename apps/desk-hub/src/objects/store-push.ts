@@ -32,9 +32,6 @@ export type PushSend = (targets: PushSubscriptionRecord[], payload: StorePush) =
 /** A push a Store's report raises: its payload, and the subscriptions it goes to. */
 export type PlannedPush = { targets: PushSubscriptionRecord[]; payload: StorePush };
 
-/** RED: the milestone's test-first switch; the green commit removes it. No road is decided. */
-export const UNBUILT = true;
-
 const SCHEMA = 'CREATE TABLE IF NOT EXISTS store_push (endpoint TEXT PRIMARY KEY, kinds TEXT NOT NULL);';
 
 const fail = (status: number, error: string, message: string): Result<never> => ({ ok: false, status, error, message });
@@ -114,7 +111,7 @@ export class StorePushes {
    * `store-ready`, its cause is a kind the store carries, and the member has a store subscription that reads that kind. */
   quiets(member: MemberId, cause: NotifyCause | undefined, storeReady: boolean | undefined): boolean {
     const kind = storeKindOf(cause, storeReady);
-    return !UNBUILT && kind !== null && this.readers([member], kind).length > 0;
+    return kind !== null && this.readers([member], kind).length > 0;
   }
 
   /**
@@ -124,7 +121,6 @@ export class StorePushes {
    */
   plan(machine: { ref: string; name: string; owners: readonly MemberId[] }, members: ReadonlySet<MemberId>, report: Pick<StoreReport, 'notices' | 'privates'>): PlannedPush[] {
     const planned: PlannedPush[] = [];
-    if (UNBUILT) return planned;
     const add = (to: readonly MemberId[], kind: string, payload: StorePush) => {
       const targets = this.readers(to.filter((m) => members.has(m)), kind);
       if (targets.length > 0) planned.push({ targets, payload });
