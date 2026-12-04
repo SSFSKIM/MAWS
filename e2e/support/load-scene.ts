@@ -136,6 +136,7 @@ export interface SceneInput {
   arm: number;
   retention?: boolean; // the diagnostics' 40 sessions to open and close: five transcripts in each of eight more folders
   followReleaseMs?: number; // perf-under-load M12: the release grace of the follow-release step's own launch; absent, the product's
+  probe?: boolean; // perf-under-load M12: false launches with the load probe off (main's idle CPU, read from outside); default on
 }
 
 // The retention replay's sessions (Design §1): five discovered transcripts in each of eight folders of their own, so each
@@ -190,8 +191,8 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
       MAWS_HOST_MODE: 'daemon',
       MAWS_E2E_QUIET: '1',
       MAWS_E2E_ENGINE_BIN: bin,
-      MAWS_LOAD_PROBE_DIR: probeDir,
-      MAWS_LOAD_PROBE_MS: String(o.probeMs),
+      // perf-under-load M12: a launch with the probe off sets neither, so no process ticks or keeps its loop histogram
+      ...(o.probe !== false && { MAWS_LOAD_PROBE_DIR: probeDir, MAWS_LOAD_PROBE_MS: String(o.probeMs) }),
       MAWS_TASK_BOARD: '1',
       MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD,
       SMINOS_HOME: boardHome,
