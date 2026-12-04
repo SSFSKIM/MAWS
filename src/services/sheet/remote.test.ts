@@ -569,6 +569,19 @@ describe('a page of the phone’s cut', () => {
     expect(t.inbox(TWO)).toEqual([]);
   });
 
+  // The branch review's re-check: the refusal reads the record as the disk holds it, not as the watch last saw it
+  it('refuses a remote put to a record rewritten unreadable a moment before, the watch not caught up', async () => {
+    const t = start(undefined, { pollMs: 60_000, debounceMs: 60_000 }); // the watch does not read it again in this test
+    seedRecord(t.home, 'two-surfaces', 'before', TWO);
+    await t.service.read(TWO);
+    expect(t.service.summary(TWO)).toMatchObject({ unreadable: false });
+    rewriteState(t.home, TWO, (state) => ({ ...state, closed: { ...state.closed, q9: { how: 'expired', at: AT, revision: 1, asker: 'main' } } }));
+    const handlers = wire(t.service);
+    const line: SheetLine = { v: 1, key: 'maws-0000c63d', kind: 'answer', id: 'q1', revision: 1, picks: ['Yes'], by: 'maws' };
+    expect(await handlers.remote('sheet.put', { session: TWO, lines: [line] }, { clientClass: 'native-mac' })).toMatchObject({ ok: false, why: 'refused' });
+    expect(t.inbox(TWO)).toEqual([]);
+  });
+
   it('says the door only for a sheet that can be answered, as the view does (N23)', async () => {
     const t = start();
     seedRecord(t.home, 'two-surfaces');

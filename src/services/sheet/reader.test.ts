@@ -160,6 +160,9 @@ describe('readRecord', () => {
       { keeperGen: 2 }, // a generation, and no keeper
       { formerKeepers: [B] }, // former keepers, and no keeper
       { keeper: A, keeperGen: 1, formerKeepers: 'none' },
+      { keeper: A, keeperGen: 1, formerKeepers: [B] }, // history at generation 1, which has none (C8, §T1)
+      { keeper: A, keeperGen: 2, formerKeepers: [B, session] }, // more keepers before than generations
+      { keeper: A, keeperGen: 2, formerKeepers: ['not-a-session'] },
       { keeper: A, keeperGen: 1, v: 2 },
       { session: A },
     ];
