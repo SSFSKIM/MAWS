@@ -7,21 +7,22 @@ import { recordDigest, whoseDigest, type StoreEnvelope, type StoreRecord, type S
 import type { PressAnswer, StoreAnswersAnswer, StoreAnswersCall, StorePressesAnswer } from '../src/store-answer.ts';
 import type { StoredPress } from '../src/store-press.ts';
 import { STORE_PATHS, streamDigest, type StoreList, type StoreListAnswer, type StoreRecordsAnswer, type StoreRecordsCall, type StoreRefused, type StoreStatus } from '../src/store-sync.ts';
-import type {
-  StoreFeedFrame,
-  StoreIndex,
-  StoreMachines,
-  StoreMark,
-  StoreMarkCall,
-  StoreMemberRefused,
-  StorePressSummary,
-  StorePressView,
-  StorePush,
-  StorePushCall,
-  StoreRead,
-  StoreRecordsRead,
-  StoreRecordsReadAnswer,
-  StoreStreamRead,
+import {
+  shownStreamDigest,
+  type StoreFeedFrame,
+  type StoreIndex,
+  type StoreMachines,
+  type StoreMark,
+  type StoreMarkCall,
+  type StoreMemberRefused,
+  type StorePressSummary,
+  type StorePressView,
+  type StorePush,
+  type StorePushCall,
+  type StoreRead,
+  type StoreRecordsRead,
+  type StoreRecordsReadAnswer,
+  type StoreStreamRead,
 } from '../src/store-member.ts';
 import type { StoreChallenge, StoreSession, StoreSessionClaim } from '../src/store-session.ts';
 
@@ -213,7 +214,7 @@ const index: StoreIndex = {
       status: { on: true, readOnly: false, set: null },
       private: 0,
       form: 'streams',
-      streams: [{ project: PROJECT, writer: WRITER, session: SESSION, from: 41, to: 41, count: 1, digest: streamDigest([41]), mark: 41 }],
+      streams: [{ project: PROJECT, writer: WRITER, session: SESSION, from: 41, to: 41, count: 1, digest: shownStreamDigest([{ seq: 41, digest: recordDigest(message.envelope, message.body) }]), mark: 41 }],
     },
   ],
   presses: [{ key: KEY, kind: 'task', record: 't-0001', recorded: '2026-12-03T09:00:01.000Z', state: 'answered', parts: 1 }],

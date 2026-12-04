@@ -97,6 +97,10 @@ export async function storeRoute(request: Request, url: URL, env: Env, registry:
   const bytes = BYTES.exec(pathname);
   const call = method === 'POST' && MACHINE_CALLS.has(pathname);
   if (!call && !(bytes && (method === 'PUT' || method === 'GET'))) return refuse('not-found');
+  // A call's body is read, under its bound, before the machine is judged: the judgement is the last word on the
+  // credential, so a departure or a revocation while the caller held its body open is met. Its refusal is answered after
+  // the machine's own, as before.
+  const body = call ? await callBody(request) : undefined;
   const machine = await registry.storeMachine(identity);
   if (!machine.ok) return json(machine.status, { error: machine.error, ...(machine.message ? { message: machine.message } : {}) });
   const store = env.STORE.get(env.STORE.idFromName(storeObjectName(machine.value.org, machine.value.ref)));
@@ -109,7 +113,6 @@ export async function storeRoute(request: Request, url: URL, env: Env, registry:
       refuse: (error, message) => refuse(error as Refusal, message),
     }, sha256);
   }
-  const body = await callBody(request);
   if (body instanceof Response) return body;
   switch (pathname) {
     case STORE_PATHS.list:
@@ -417,6 +420,10 @@ function streamQuery(url: URL): { kind: string; project: string; writer: string;
  * it is served as `application/octet-stream` whatever its envelope says, so no stored file comes back under a type a
  * browser runs, however a page loads it (a `<script src>`, a worker's `register()`). */
 const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime', 'video/webm']);
+
+/** Whether `pathname` is a member's store route while the store is on: every answer to it is that member's alone, so the
+ * Worker marks each, a refusal's and a failure's included, for no cache to keep. */
+export const isStoreMember = (env: Env, pathname: string) => pathname.startsWith('/api/store/') && storeConfig(env) !== null;
 
 /** Whether `pathname` is a file's route: every answer to it is a file's, a refusal's and a failure's included. */
 export const isStoreFile = (pathname: string) => /^\/api\/store\/machines\/[^/]+\/bytes\/[^/]*$/.test(pathname);

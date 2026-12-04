@@ -4,14 +4,18 @@
 // with it, and the older road's `notify` asks it whom to leave unsent.
 //
 // A subscription for the store is a row of `push_subscriptions` bound to the device of the browser's session that
-// registered it, with a row in `store_push`, keyed by its endpoint, holding the kinds it reads; the older route
-// (`keepPushSubscription`) rewrites a subscription's whole row at every app start, which is why the kinds are a side
-// table, and it forgets the endpoint's store row, so a subscription registered with Access alone reads no store notice.
+// registered it, with a row in `store_push`, keyed by its endpoint, holding the kinds it reads and the passkey (its
+// credential id) that session was made under; the older route (`keepPushSubscription`) rewrites a subscription's whole
+// row at every app start, which is why these are a side table, and it forgets the endpoint's store row, so a
+// subscription registered with Access alone reads no store notice.
 //
 // The one decision:
 //   - a store notice of kind K goes to each member who may read its record, to their store subscriptions whose kinds
 //     include K, each bound to a device the head still lists for its member (the `devices` table, as the older road
-//     reads it); a private count goes to the members its owner set names, a task's only to those who own the machine;
+//     reads it) with the passkey that registered it: a device whose passkey was replaced keeps its id and its channel
+//     keys, so the older road's rule would keep the subscription, and the browser it reaches is no longer the one that
+//     proved itself (each accepted state drops such a subscription, `dropEnded`; a sign-out does not); a private count
+//     goes to the members its owner set names, a task's only to those who own the machine;
 //   - a `notify` whose cause is a question or a message, from a connection that said `store-ready`, while the store is
 //     on, is left unsent by the older road to an owner who has such a subscription reading that kind (the machine sends
 //     that cause only for a kind it syncs to the store on that link); any other `notify` goes as before;
@@ -44,7 +48,7 @@ export type PlannedPush = { targets: PushSubscriptionRecord[]; payload: StorePus
 /** How many members one query of their subscriptions names. */
 const READERS_CHUNK = 90;
 
-const SCHEMA = 'CREATE TABLE IF NOT EXISTS store_push (endpoint TEXT PRIMARY KEY, kinds TEXT NOT NULL);';
+const SCHEMA = 'CREATE TABLE IF NOT EXISTS store_push (endpoint TEXT PRIMARY KEY, kinds TEXT NOT NULL, credential TEXT NOT NULL);';
 
 const fail = (status: number, error: string, message: string): Result<never> => ({ ok: false, status, error, message });
 
@@ -61,6 +65,8 @@ export class StorePushes {
     private readonly wire: PushWire,
     /** Whether the store's switch is on now (env.ts's `storeConfig`). */
     private readonly on: () => boolean,
+    /** The credential id of the passkey the head lists for `member`'s `device`; undefined for none. */
+    private readonly passkey: (member: MemberId, device: string) => string | undefined,
   ) {
     this.storage.sql.exec(SCHEMA);
   }
@@ -71,9 +77,10 @@ export class StorePushes {
 
   // ---- The route (PUT, DELETE /api/store/push) --------------------------------------------------------------------
 
-  /** Keeps a store subscription of `member`'s browser session, bound to the session's `device` (never the body's), reading
-   * the kinds `call` lists; the same endpoint again replaces its keys and kinds. */
-  keep(member: MemberId, device: string, call: unknown): Result<{ v: 1 }> {
+  /** Keeps a store subscription of `member`'s browser session, bound to the session's `device` (never the body's) and the
+   * passkey `credential` the session was made under, reading the kinds `call` lists; the same endpoint again replaces
+   * its keys and kinds. */
+  keep(member: MemberId, device: string, credential: string, call: unknown): Result<{ v: 1 }> {
     if (!isStorePushCall(call)) return fail(400, 'bad-shape', 'the body is a StorePushCall: {v: 1, endpoint, keys: {p256dh, auth}, kinds: 1 to 16 store kinds}');
     const kept = this.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM push_subscriptions WHERE member = ? AND endpoint != ?', member, call.endpoint).one().n;
     if (kept >= PUSH_SUBSCRIPTIONS_MAX) return fail(409, 'too-many', `a member keeps at most ${PUSH_SUBSCRIPTIONS_MAX} subscriptions; drop one first`);
@@ -82,7 +89,7 @@ export class StorePushes {
         'INSERT OR REPLACE INTO push_subscriptions (endpoint, member, p256dh, auth, created, device) VALUES (?, ?, ?, ?, ?, ?)',
         call.endpoint, member, call.keys.p256dh, call.keys.auth, new Date().toISOString(), device,
       );
-      this.sql.exec('INSERT OR REPLACE INTO store_push (endpoint, kinds) VALUES (?, ?)', call.endpoint, JSON.stringify(call.kinds));
+      this.sql.exec('INSERT OR REPLACE INTO store_push (endpoint, kinds, credential) VALUES (?, ?, ?)', call.endpoint, JSON.stringify(call.kinds), credential);
       // A row whose subscription went another way (a device dropped with its subscriptions, a push service's 410).
       this.sql.exec('DELETE FROM store_push WHERE endpoint NOT IN (SELECT endpoint FROM push_subscriptions)');
     });
@@ -106,21 +113,34 @@ export class StorePushes {
     this.sql.exec('DELETE FROM store_push WHERE endpoint = ?', endpoint);
   }
 
+  /** Each accepted state: every store subscription whose device the head no longer lists with the passkey that
+   * registered it is dropped. */
+  dropEnded(): void {
+    for (const row of this.sql.exec<{ endpoint: string; member: string; device: string; credential: string }>(
+      'SELECT s.endpoint, s.member, s.device, p.credential FROM push_subscriptions s JOIN store_push p ON p.endpoint = s.endpoint',
+    ).toArray()) {
+      if (this.passkey(row.member, row.device) === row.credential) continue;
+      this.sql.exec('DELETE FROM push_subscriptions WHERE endpoint = ?', row.endpoint);
+      this.forget(row.endpoint);
+    }
+  }
+
   // ---- The one decision ---------------------------------------------------------------------------------------------
 
-  /** The store subscriptions of `members` that read `kind`, each bound to a device the head lists for its member. */
+  /** The store subscriptions of `members` that read `kind`, each bound to a device the head lists for its member with the
+   * passkey that registered it. */
   private readers(members: readonly MemberId[], kind: string): PushSubscriptionRecord[] {
     const found: PushSubscriptionRecord[] = [];
     // A query takes at most 100 bound parameters (the platform's limit).
     for (let at = 0; at < members.length; at += READERS_CHUNK) {
       const chunk = members.slice(at, at + READERS_CHUNK);
       for (const row of this.sql
-        .exec<{ endpoint: string; member: string; p256dh: string; auth: string; created: string; device: string; kinds: string }>(
-          `SELECT s.endpoint, s.member, s.p256dh, s.auth, s.created, s.device, p.kinds FROM push_subscriptions s JOIN store_push p ON p.endpoint = s.endpoint WHERE s.member IN (${chunk.map(() => '?').join(', ')}) AND EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member) ORDER BY s.created, s.endpoint`,
+        .exec<{ endpoint: string; member: string; p256dh: string; auth: string; created: string; device: string; kinds: string; credential: string }>(
+          `SELECT s.endpoint, s.member, s.p256dh, s.auth, s.created, s.device, p.kinds, p.credential FROM push_subscriptions s JOIN store_push p ON p.endpoint = s.endpoint WHERE s.member IN (${chunk.map(() => '?').join(', ')}) AND EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member) ORDER BY s.created, s.endpoint`,
           ...chunk,
         )
         .toArray()) {
-        if ((JSON.parse(row.kinds) as string[]).includes(kind)) found.push({ member: row.member, endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth }, created: row.created, device: row.device });
+        if (this.passkey(row.member, row.device) === row.credential && (JSON.parse(row.kinds) as string[]).includes(kind)) found.push({ member: row.member, endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth }, created: row.created, device: row.device });
       }
     }
     return found;
@@ -175,14 +195,14 @@ export class StorePushes {
   }
 
   /** Whether `p`'s subscription is still a store subscription of the same member, device and keys, reading its kind, its
-   * device listed for its member (as `readers` chose it). */
+   * device listed for its member with the passkey that registered it (as `readers` chose it). */
   private chosen({ target, kind }: ReadyPush): boolean {
     const row = this.sql
-      .exec<{ kinds: string }>(
-        'SELECT p.kinds FROM push_subscriptions s JOIN store_push p ON p.endpoint = s.endpoint WHERE s.endpoint = ? AND s.member = ? AND s.device = ? AND s.p256dh = ? AND s.auth = ? AND EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member)',
+      .exec<{ kinds: string; credential: string }>(
+        'SELECT p.kinds, p.credential FROM push_subscriptions s JOIN store_push p ON p.endpoint = s.endpoint WHERE s.endpoint = ? AND s.member = ? AND s.device = ? AND s.p256dh = ? AND s.auth = ? AND EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member)',
         target.endpoint, target.member, target.device ?? null, target.keys.p256dh, target.keys.auth,
       )
       .toArray()[0];
-    return row !== undefined && (JSON.parse(row.kinds) as string[]).includes(kind);
+    return row !== undefined && this.passkey(target.member, target.device!) === row.credential && (JSON.parse(row.kinds) as string[]).includes(kind);
   }
 }

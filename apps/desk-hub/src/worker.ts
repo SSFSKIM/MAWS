@@ -25,7 +25,7 @@ import { AccessError, certsKeySource, verifyAccessAssertion, type KeySource } fr
 import type { PostedKey, Principal, Registry, Result } from './objects/registry';
 import { relayObjectName } from './objects/relay';
 import { lacksMethod } from './objects/retry';
-import { isStoreFile, isStoreRoute, setFileHeaders, storeRoute } from './store-routes';
+import { isStoreFile, isStoreMember, isStoreRoute, setFileHeaders, storeRoute } from './store-routes';
 import {
   CERT_RETIREMENTS_PATH,
   ENROLLMENT_KEY_PATH,
@@ -166,12 +166,15 @@ export default {
       response = failure(error);
     }
     if (request.body && !request.bodyUsed) await drain(request.body);
-    // A WebSocket's upgrade is passed on untouched (its socket rides on the answer). Every other answer names the build,
-    // and every answer of a store file's route, a refusal or a failure among them, carries a file's safe headers.
+    // A WebSocket's upgrade is passed on untouched (its socket rides on the answer). Every other answer names the build;
+    // every answer of a member's store route, a refusal or a failure among them, is kept by no cache; and every answer of
+    // a store file's route carries a file's safe headers.
     if (response.status === 101) return response;
     const named = new Response(response.body, response);
     named.headers.set('X-Desk-Build', BUILD);
-    if (isStoreFile(new URL(request.url).pathname)) setFileHeaders(named.headers);
+    const { pathname } = new URL(request.url);
+    if (isStoreMember(env, pathname)) named.headers.set('Cache-Control', 'private, no-store');
+    if (isStoreFile(pathname)) setFileHeaders(named.headers);
     return named;
   },
 } satisfies ExportedHandler<Env>;

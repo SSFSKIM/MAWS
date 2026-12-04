@@ -26,6 +26,7 @@ import {
   recordDigest,
   recordFits,
   sha256Hex,
+  shownStreamDigest,
   STORE_FILE_MAX_BYTES,
   streamDigest,
   whoseDigest,
@@ -348,8 +349,8 @@ export class StoreCopy {
 
   /**
    * Installs `list` as its kind's: every copy the list does not name goes, and so does a copy that disagrees with its
-   * entry (a shown one of another `whose`, an erased or arriving one of another digest, any arriving copy of a stream
-   * kind). The list's entries are written where they differ from the ones held, so a list that changes nothing writes
+   * entry (a shown one of another `whose`, an erased one of another digest, an arriving one of another digest or
+   * `whose`, any arriving copy of a stream kind). The list's entries are written where they differ from the ones held, so a list that changes nothing writes
    * the list's own row alone.
    */
   private install(list: StoreList, digest: string, now: number): StoreListAnswer {
@@ -370,7 +371,7 @@ export class StoreCopy {
           !e ||
           row.seq !== null ||
           (row.slot === HELD && (row.erased === 1 ? row.digest !== e.digest : row.whose !== e.whose)) ||
-          (row.slot === ARRIVING && row.digest !== e.digest);
+          (row.slot === ARRIVING && (row.digest !== e.digest || row.whose !== e.whose));
         if (drop) this.removeCopy(row.kind, row.id, row.slot, now);
       }
     } else {
@@ -762,7 +763,9 @@ export class StoreCopy {
       for (const [key, rows] of [...streams].sort(([a], [b]) => (a < b ? -1 : 1))) {
         const seqs = rows.map((r) => r.seq!).sort((a, b) => a - b);
         const { project, writer, session } = rows[0];
-        out.push({ project: project!, writer: writer!, session, from: seqs[0], to: seqs.at(-1)!, count: seqs.length, digest: streamDigest(seqs), mark: marks.get(key) ?? null });
+        // The records' digests and not the numbers alone: a replacement at a number the hub holds changes no number.
+        const digest = shownStreamDigest(rows.map((r) => ({ seq: r.seq!, digest: r.digest })));
+        out.push({ project: project!, writer: writer!, session, from: seqs[0], to: seqs.at(-1)!, count: seqs.length, digest, mark: marks.get(key) ?? null });
       }
       kinds.push({ ...head, form: 'streams', streams: out });
     }

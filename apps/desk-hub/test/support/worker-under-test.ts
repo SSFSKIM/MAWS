@@ -163,7 +163,7 @@ export class Registry extends DeployedRegistry {
     // moving under every attempt, as a state accepted during each would; a judgement of another machine (the Registry's
     // own pass) leaves it armed.
     const gone = this.storeGate.gone.bind(this.storeGate);
-    this.storeGate.gone = async (ref) => (this.ctx.storage.kv.delete(`store-unsettled:${ref}`) ? null : gone(ref));
+    this.storeGate.gone = async (ref, name) => (this.ctx.storage.kv.delete(`store-unsettled:${ref}`) ? null : gone(ref, name));
     // Armed (STORE_PUSH_HOLD_PATH), the next store pushes made ready wait for the suite's release before they are judged
     // for sending: a state accepted meanwhile is one the pushes were not planned under.
     const prepare = this.storePushes.prepare.bind(this.storePushes);

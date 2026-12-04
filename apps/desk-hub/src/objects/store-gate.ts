@@ -16,10 +16,11 @@
 // M2). Two ways in: a browser's session, made at a sign-in (a challenge this gate gave, signed by the key the browser's
 // passkey certified), held as the SHA-256 of its cookie's token; or the MAWS app's proof of one request, signed by its
 // device's channel key. Either is good only with the member Access admitted. A session ends at its certificate's end,
-// at a sign-out, past the cap, and when the org's state no longer lists its device for its member with the passkey it
-// was made under, which is judged at every request, at each accepted state, and before each frame of its feed. The
-// owners of a machine are read here, from the state and the certificates, at the moment something leaves: for a
-// request, and for each frame of the feed, never kept as a copy a new state could make stale.
+// at a sign-out, past the cap, when the org's state no longer lists its device for its member with the passkey it was
+// made under, and when that passkey's relying party is no longer one of the store's sites, which is judged at every
+// request, at each accepted state, and before each frame of its feed. The owners of a machine are read here, from the
+// state and the certificates, at the moment something leaves: for a request, and for each frame of the feed, never
+// kept as a copy a new state could make stale.
 //
 // M3's part: a press's intake (`storeAdmitPress`), judged in the same call as its way in: the press names the caller's
 // member and device, and `checkPress` holds it to the present (`arriving`). The verdict is handed to the Store, which
@@ -37,6 +38,7 @@ import {
   checkStoreRequest,
   checkStoreSession,
   isPress,
+  machineNameKey,
   machineOwners,
   ownerMembers,
   sha256Hex,
@@ -141,34 +143,54 @@ export class StoreGate {
 
   /**
    * The machine a store call's credential is: its org and its bound ref, as RL1's socket resolves one (`409 no-ref`,
-   * `409 not-listed`), and `409 not-listed` too for a machine that left the org. A member's credential is `404
-   * not-found`, as the Worker answers a machine's path for one; no one is `403` as before. `503 hub-unavailable` where the
-   * org state or the certificates moved under every attempt to judge the machine.
+   * `409 not-listed`), and `409 not-listed` too for a machine that left the org or whose credential's name neither the
+   * head's entry nor a live certificate binds to that ref. A member's credential is `404 not-found`, as the Worker
+   * answers a machine's path for one; no one is `403` as before. `503 hub-unavailable` where the org state, the
+   * certificates or the credential's binding moved under every attempt to judge the machine.
    */
   async storeMachine(identity: AccessIdentity): Promise<Result<{ ref: string; org: string }>> {
+    const before = this.machineOf(identity);
+    if (!before.ok) return before;
+    const { ref, name } = before.value;
+    // A judgement the state kept moving under is no judgement: the call is refused as for a moment, and sent again. The
+    // credential's own name must still be bound to the ref, by the head's entry or a live certificate: `boundRef` falls
+    // back to the last certificate kept under a name, a retired one included, which after a rename is another
+    // machine's ref.
+    const gone = await this.gone(ref, name);
+    if (gone === null) return fail(503, 'hub-unavailable', 'the org state moved while this machine was judged: send it again');
+    // The enrollment is read again once the certificates are verified: one revoked, or a name bound elsewhere, meanwhile
+    // is refused as it would have been before.
+    const after = this.machineOf(identity);
+    if (!after.ok) return after;
+    if (after.value.ref !== ref || after.value.name !== name) return fail(503, 'hub-unavailable', 'the machine’s binding moved while it was judged: send it again');
+    if (gone) return fail(409, 'not-listed', 'the org state lists this machine no more');
+    if (this.sql.exec('INSERT OR IGNORE INTO store_machines (ref) VALUES (?)', ref).rowsWritten > 0) this.served();
+    return { ok: true, value: { ref, org: before.value.org } };
+  }
+
+  /** The machine a credential is, and the ref a signed record binds its name to (`OrgRecords.boundRef`). */
+  private machineOf(identity: AccessIdentity): Result<{ org: string; name: string; ref: string }> {
     const principal = this.resolve(identity);
     if (!principal) return fail(403, identity.kind === 'human' ? 'not-a-member' : 'not-enrolled');
     if (principal.kind !== 'machine') return fail(404, 'not-found');
-    const ref = this.records.boundRef(principal.machine.name);
+    const { name } = principal.machine;
+    const ref = this.records.boundRef(name);
     if (ref === null) return fail(409, this.records.machineKey(principal.machine.enrollment) ? 'not-listed' : 'no-ref', 'the store serves a machine the org state lists');
-    // A judgement the state kept moving under is no judgement: the call is refused as for a moment, and sent again.
-    const gone = await this.gone(ref);
-    if (gone === null) return fail(503, 'hub-unavailable', 'the org state moved while this machine was judged: send it again');
-    if (gone) return fail(409, 'not-listed', 'the org state lists this machine no more');
-    if (this.sql.exec('INSERT OR IGNORE INTO store_machines (ref) VALUES (?)', ref).rowsWritten > 0) this.served();
-    return { ok: true, value: { ref, org: principal.org.id } };
+    return { ok: true, value: { org: principal.org.id, name, ref } };
   }
 
   /**
-   * Whether the machine `ref` has left the org, judged under the head and the certificates as they stand when it
-   * answers (no await follows the last look); null where they moved under every attempt.
+   * Whether the machine `ref` has left the org (or, with `name`, whether that name is no longer bound to it), judged
+   * under the head and the certificates as they stand when it answers (no await follows the last look): false, or since
+   * when (`departureUnder`); null where they moved under every attempt.
    */
-  async gone(ref: string): Promise<boolean | null> {
+  async gone(ref: string, name?: string): Promise<Gone | null> {
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       const head = this.chain.head();
-      if (head === null) return true;
+      if (head === null) return { since: Date.now() };
       const version = this.records.certsVersion();
-      const left = await leftUnder(head.state, this.records.certificates(), ref);
+      const now = Date.now();
+      const left = await departureUnder(head.state, this.records.certificates(), ref, name, now, this.chain.accepted(head.state.version) ?? now);
       if (this.chain.head()?.state.version === head.state.version && this.records.certsVersion() === version) return left;
     }
     return null;
@@ -280,11 +302,12 @@ export class StoreGate {
     return 'ended';
   }
 
-  /** Whether a session still holds: before its end, its device listed for its member with the passkey it was made under. */
+  /** Whether a session still holds: before its end, its device listed for its member with the passkey it was made under,
+   * and that passkey's relying party still one of the store's sites (a deploy can take a site away). */
   private sessionLasts(row: SessionRow, state: OrgState | undefined, now: number): boolean {
     if (row.until <= now || state === undefined) return false;
     const passkey = listedDevice(state, row.member, row.device)?.passkey;
-    return passkey !== undefined && passkey.credentialId === row.credential && passkey.publicKey === row.passkey;
+    return passkey !== undefined && passkey.credentialId === row.credential && passkey.publicKey === row.passkey && this.sites.includes(passkey.rpId);
   }
 
   private endSession(hash: string): void {
@@ -292,7 +315,8 @@ export class StoreGate {
     this.feeds.close((a) => a.session === hash, 'session-ended');
   }
 
-  /** Each accepted state: every session it ends is ended, and every feed whose device it no longer lists is closed. */
+  /** Each accepted state: every session it ends is ended, every feed whose device it no longer lists is closed, and every
+   * store subscription whose passkey it no longer lists is dropped. */
   stateMoved(): void {
     const state = this.chain.head()?.state;
     const now = Date.now();
@@ -300,6 +324,7 @@ export class StoreGate {
       if (!this.sessionLasts(row, state, now)) this.endSession(row.hash);
     }
     this.feeds.close((a) => a.channel !== undefined && !this.deviceLasts(a, state), 'device-ended');
+    this.pushes.dropEnded();
   }
 
   /** Whether the app's device a feed was opened by is still listed for its member with the channel key that proved it. */
@@ -324,7 +349,9 @@ export class StoreGate {
     way: StoreWay,
     ref: string | null,
     more: (state: OrgState, certificates: Certificates) => Promise<M>,
-    then: (caller: StoreCaller, more: M, channel: string | undefined) => Result<T>,
+    /** `admitted`: the app's device's channel key that proved the request, or the passkey a browser's session was made
+     * under. */
+    then: (caller: StoreCaller, more: M, admitted: { channel: string } | { credential: string }) => Result<T>,
   ): Promise<Result<T>> {
     const early = this.member(identity);
     if (!early.ok) return early;
@@ -340,20 +367,21 @@ export class StoreGate {
         if (!member.ok) return member;
         const you = member.value.id;
         let device: string;
-        let channel: string | undefined;
+        let admitted: { channel: string } | { credential: string };
         if ('session' in way) {
           const row = this.sessionHeld(way.session, you, state, Date.now());
           if (typeof row === 'string') return noSession(SESSION_LOST[row], row);
           device = row.device;
+          admitted = { credential: row.credential };
         } else {
           const proof = judged.proof!;
           if (!proof.ok) return noSession('the request’s proof is not taken', proof.code);
           if ((way.proof as { member: string }).member !== you) return noSession('the request is proven for another member than the one signed in', 'not-yours');
           device = proof.device.id;
-          channel = proof.device.channelPub;
+          admitted = { channel: proof.device.channelPub };
         }
         if (judged.left) return fail(404, 'not-found');
-        return then({ member: you, device, owns: judged.owners.includes(you) }, judged.more, channel);
+        return then({ member: you, device, owns: judged.owners.includes(you) }, judged.more, admitted);
       },
     );
     if (answered === null) return noSession('the org has no state yet', 'not-listed');
@@ -421,11 +449,12 @@ export class StoreGate {
     return { ok: true, value: { v: 1 } };
   }
 
-  /** A store subscription for the request's browser session (`StorePushes.keep`), bound to the session's device: a
-   * session's alone, as the app's proof names no browser that a service worker could draw a notice in. */
+  /** A store subscription for the request's browser session (`StorePushes.keep`), bound to the session's device and the
+   * passkey it was made under: a session's alone, as the app's proof names no browser that a service worker could draw a
+   * notice in. */
   async storeKeepPush(identity: AccessIdentity, way: StoreWay, call: unknown): Promise<Result<{ v: 1 }>> {
     if (!('session' in way)) return BROWSER_ONLY();
-    return this.ask(identity, way, null, nothing, (caller) => this.pushes.keep(caller.member, caller.device, call));
+    return this.ask(identity, way, null, nothing, (caller, _more, admitted) => ('credential' in admitted ? this.pushes.keep(caller.member, caller.device, admitted.credential, call) : BROWSER_ONLY()));
   }
 
   /** Drops one of the session's member's store subscriptions (`StorePushes.drop`). */
@@ -464,9 +493,9 @@ export class StoreGate {
     if (request.headers.get('Upgrade') !== 'websocket') return Response.json({ error: 'bad-shape', message: 'the feed is a WebSocket' }, { status: 426 });
     const identity = JSON.parse(request.headers.get(FEED_IDENTITY_HEADER) ?? 'null') as AccessIdentity;
     const way = JSON.parse(request.headers.get(FEED_WAY_HEADER) ?? 'null') as StoreWay;
-    const accepted = await this.ask(identity, way, null, nothing, ({ member, device }, _more, channel) => ({
+    const accepted = await this.ask(identity, way, null, nothing, ({ member, device }, _more, admitted) => ({
       ok: true,
-      value: this.feeds.accept({ store: true, member, device, ...('session' in way ? { session: way.session } : { channel }) }),
+      value: this.feeds.accept({ store: true, member, device, ...('session' in way ? { session: way.session } : (admitted as { channel: string })) }),
     }));
     if (accepted.ok) return accepted.value;
     return Response.json({ error: accepted.error, ...(accepted.message ? { message: accepted.message } : {}), ...(accepted.detail ? { detail: accepted.detail } : {}) }, { status: accepted.status });
@@ -538,12 +567,13 @@ export class StoreGate {
   private async passOnce(org: string): Promise<void> {
     const refs = this.sql.exec<{ ref: string }>('SELECT ref FROM store_machines UNION SELECT ref FROM store_written').toArray().map((r) => r.ref);
     if (refs.length === 0) return;
-    const judged = new Map<string, boolean | null>();
+    const judged = new Map<string, Gone | null>();
     for (const ref of refs) judged.set(ref, await this.gone(ref));
     const now = Date.now();
     this.storage.transactionSync(() => {
       for (const [ref, gone] of judged) {
-        if (gone === true) this.sql.exec('INSERT OR IGNORE INTO store_owed (ref, since, due) VALUES (?, ?, ?)', ref, now, now + DAY_MS);
+        // The day is counted from the departure, which a certificate's end dates before the pass that meets it.
+        if (gone) this.sql.exec('INSERT OR IGNORE INTO store_owed (ref, since, due) VALUES (?, ?, ?)', ref, gone.since, gone.since + DAY_MS);
         else if (gone === false) this.sql.exec('DELETE FROM store_owed WHERE ref = ?', ref);
       }
     });
@@ -553,7 +583,7 @@ export class StoreGate {
       const gone = await this.gone(ref);
       if (gone === false) this.sql.exec('DELETE FROM store_owed WHERE ref = ?', ref);
       if (gone === null) this.sql.exec('UPDATE store_owed SET due = ? WHERE ref = ?', Date.now() + RETRY_MS, ref);
-      if (gone !== true) continue;
+      if (!gone) continue;
       try {
         await this.env.STORE.get(this.env.STORE.idFromName(storeObjectName(org, ref))).purge();
       } catch (error) {
@@ -594,4 +624,30 @@ async function nameUnder(state: OrgState, certificates: Certificates, ref: strin
  * live. */
 async function leftUnder(state: OrgState, certificates: Certificates, ref: string): Promise<boolean> {
   return (await nameUnder(state, certificates, ref)) === null;
+}
+
+/** A machine judged gone, and since when its one day before a purge is counted. */
+type Gone = false | { since: number };
+
+/**
+ * Whether the machine `ref` has left the org under `state` at `now` (with `name`: whether neither the head's entry of
+ * that name nor a live certificate of it binds it to `ref`), and if so since when. A machine gone by its certificates'
+ * dates alone left when the last of them ran out (its delegation's `expires`) or when the head that lists it no more
+ * was accepted (`accepted`), whichever is later: an end the pass meets up to a day late is still counted from there. A
+ * certificate that ended any other way (a retirement, a revocation, a refusal) left at a moment no record dates, so the
+ * moment it is judged is taken.
+ */
+async function departureUnder(state: OrgState, certificates: Certificates, ref: string, name: string | undefined, now: number, accepted: number): Promise<Gone> {
+  const named = (n: string) => name === undefined || machineNameKey(n) === machineNameKey(name);
+  if (state.machines.some((m) => m.ref === ref && named(m.name))) return false;
+  const views = (await certificateViews(state, certificates, new Date(now))).filter((v) => v.ref === ref);
+  if (views.some((v) => v.state === 'live' && named(v.name))) return false;
+  const ends: number[] = [accepted];
+  for (const v of views) {
+    if (v.state === 'live') continue;
+    const expires = typeof v.state === 'object' && v.state.refused === 'expired' ? state.delegations.find((d) => d.id === v.delegation)?.expires : undefined;
+    if (expires === undefined) return { since: now };
+    ends.push(Date.parse(expires));
+  }
+  return { since: Math.min(now, Math.max(...ends)) };
 }
