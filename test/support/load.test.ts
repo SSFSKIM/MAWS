@@ -30,6 +30,7 @@ import {
   probeCheck,
   probeGaps,
   probeRolesOf,
+  probeOffReason,
   productRefusal,
   promptAskCheck,
   shownCheck,
@@ -40,6 +41,7 @@ import {
   windowMetrics,
   windowPlan,
   windowStreamCheck,
+  type Arm,
   type ProbeLine,
   type Sample,
   type StubCounts,
@@ -596,5 +598,22 @@ describe('the pinned product', () => {
   });
   test('Landing 1’s product, which its look-back pins through MAWS_LOAD_HEAD_PRODUCT, is a full commit id, as the mini’s job reads it', () => {
     expect(LOAD_HEAD_PRODUCT).toMatch(/^[0-9a-f]{40}$/);
+  });
+});
+
+describe('the A/B’s probe (DL-54)', () => {
+  const arm = (build: Arm['build'], probe: boolean): Arm => ({ build, product: 'p', driver: 'd', order: 0, probe, validity: [], windows: {} });
+  test('a base without the probe runs its head without it too, and says why', () => {
+    expect(probeOffReason('head', [arm('base', false)])).toMatch(/base build carries no probe.*outside readings/);
+  });
+  test('a base with the probe, as Landing 2’s, leaves every arm launched with it, as before', () => {
+    expect(probeOffReason('head', [arm('base', true)])).toBeNull();
+    expect(probeOffReason('base', [arm('base', true), arm('head', true)])).toBeNull();
+  });
+  test('the first base decides, before any arm has run and in a single run of the head', () => {
+    expect(probeOffReason('base', [])).toBeNull();
+    expect(probeOffReason('head', [])).toBeNull();
+    // the second base is the same build as the first: its launch is the first's, the probe switched on and unread
+    expect(probeOffReason('base', [arm('base', false), arm('head', false)])).toBeNull();
   });
 });

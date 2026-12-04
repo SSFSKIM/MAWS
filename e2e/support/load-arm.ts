@@ -340,6 +340,7 @@ export interface ArmInput {
   product: string;
   driver: string;
   buildRoot?: string;
+  probeOff?: string; // set: launch with the probe switched off, for this reason (probeOffReason, DL-54)
   root: string;
   checkout: string;
   pages: LoadPages;
@@ -355,7 +356,7 @@ export interface ArmResult {
 /** One arm: the scene launched and built, its windows played, its validity and numbers assembled, its processes ended. */
 export async function runArm(o: ArmInput): Promise<ArmResult> {
   const probeMs = o.config.mode === 'counted' ? 1_000 : 5_000;
-  const scene = await launchScene({ config: o.config, root: o.root, label: `arm-${o.order}`, ...(o.buildRoot === undefined ? {} : { buildRoot: o.buildRoot }), checkout: o.checkout, pages: o.pages, probeMs, samples: join(o.out, 'samples.jsonl'), arm: o.order });
+  const scene = await launchScene({ config: o.config, root: o.root, label: `arm-${o.order}`, ...(o.buildRoot === undefined ? {} : { buildRoot: o.buildRoot }), checkout: o.checkout, pages: o.pages, probeMs, ...(o.probeOff !== undefined && { probe: false }), samples: join(o.out, 'samples.jsonl'), arm: o.order });
   let leftover: unknown;
   let result: ArmResult;
   try {
@@ -376,7 +377,8 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     const counts = await scene.stubs();
     const lines = probeLines(scene.probeDir);
     const linesAt = Date.now();
-    const probe = o.build === 'head' || lines.length > 0; // the tested build has the probe; a base before it has none
+    // the tested build has the probe unless launched without it (DL-54); a base before the probe has none
+    const probe = o.probeOff === undefined && (o.build === 'head' || lines.length > 0);
     const streaming = ['shown', 'background', 'untabbed'].map((role) => scene.sessions.find((x) => x.role === role)!);
     const sessions: SceneSessions = { shown: streaming[0]!.id, unshown: [streaming[1]!.id, streaming[2]!.id], streaming: streaming.map((x) => x.id), live: scene.sessions.map((x) => x.id) };
 
@@ -450,7 +452,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
       const drained = probeGaps(lines, hooks.streamFrom.at, linesAt - probeMs, ['engine-host'], probeMs).length === 0; // its lines from the first stream to past the last
       readings.stream = { ...readings.stream, 'h0.unmatched': drained ? h0Unmatched(received, written, sessions.streaming) : null };
     }
-    const arm: Arm = { build: o.build, product: o.product, driver: o.driver, order: o.order, probe, validity, windows: armWindows(windows, validity) };
+    const arm: Arm = { build: o.build, product: o.product, driver: o.driver, order: o.order, probe, ...(o.probeOff !== undefined && { probeOff: o.probeOff }), validity, windows: armWindows(windows, validity) };
     result = { arm, host: scene.sampler?.host ?? [], readings };
   } finally {
     leftover = await scene.close();

@@ -126,6 +126,7 @@ export interface SceneInput {
   checkout: string;
   pages: LoadPages;
   probeMs: number;
+  probe?: boolean; // false: launched with the probe switched off, neither of its variables set (DL-54); on by default
   samples: string; // the samples file the run uploads
   arm: number;
   retention?: boolean; // the diagnostics' 40 sessions to open and close: five transcripts in each of eight more folders
@@ -183,8 +184,7 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
       MAWS_HOST_MODE: 'daemon',
       MAWS_E2E_QUIET: '1',
       MAWS_E2E_ENGINE_BIN: bin,
-      MAWS_LOAD_PROBE_DIR: probeDir,
-      MAWS_LOAD_PROBE_MS: String(o.probeMs),
+      ...(o.probe !== false && { MAWS_LOAD_PROBE_DIR: probeDir, MAWS_LOAD_PROBE_MS: String(o.probeMs) }),
       MAWS_TASK_BOARD: '1',
       MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD,
       SMINOS_HOME: boardHome,

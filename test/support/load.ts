@@ -131,9 +131,21 @@ export interface Arm {
   product: string; // the commit whose src/ this arm ran
   driver: string; // the commit whose scene drove it
   order: number;
-  probe: boolean; // false: outside readings only (a base build before the probe)
+  probe: boolean; // false: outside readings only (a base build before the probe, or a head launched without it)
+  probeOff?: string; // present: the arm launched with the probe switched off, and why (probeOffReason)
   validity: Validity[];
   windows: Record<string, WindowSummary>;
+}
+/**
+ * Why an arm launches with the probe switched off, or null when it launches with it on (DL-54). The probe costs each
+ * process it runs in (its loop-delay histogram wakes it about 100 times a second), so it runs in both arms or in
+ * neither: when the A/B's first base arm (`arms`, those run so far) carried no probe, the head runs without it too, and
+ * the comparison stands on outside readings, the footing Design §1 gives such a base. The second base is the first's
+ * build, so it launches as the first did; a single run, or a base that carries the probe, launches every arm with it.
+ */
+export function probeOffReason(build: Arm['build'], arms: readonly Pick<Arm, 'build' | 'probe'>[]): string | null {
+  const base = arms.find((a) => a.build === 'base');
+  return build === 'head' && base !== undefined && !base.probe ? 'the base build carries no probe, so the head ran without it and the comparison stands on outside readings (DL-54)' : null;
 }
 export interface LoadSummary {
   variant: { sessions: number; tabs: number; profile: number; build: 'harness' };
