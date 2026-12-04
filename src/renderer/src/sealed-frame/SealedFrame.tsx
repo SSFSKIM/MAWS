@@ -106,17 +106,15 @@ function Frame({ frameDocument, n, host, onHeight, onFailed }: FrameProps) {
     };
   }, [host, frameDocument, mint]);
 
-  useFrameMessages(element, n, host, (height) => {
-    reported.current = true;
-    onHeight(height);
-  });
+  useFrameMessages(element, reported, n, host, onHeight);
 
   if (url === null) return null;
   return <iframe ref={element} src={url} sandbox="allow-scripts" referrerPolicy="no-referrer" className="block h-full w-full border-0 bg-transparent" />;
 }
 
-// The frame's two messages, from its own window alone: a height, and an address a press in it asked to open (Y27)
-function useFrameMessages(element: RefObject<HTMLIFrameElement | null>, n: number, host: SealedFrameHost, onHeight: (height: number) => void): void {
+// The frame's two messages, from its own window alone: a height (marked `reported`), and an address a press in it asked
+// to open (Y27)
+function useFrameMessages(element: RefObject<HTMLIFrameElement | null>, reported: RefObject<boolean>, n: number, host: SealedFrameHost, onHeight: (height: number) => void): void {
   const latest = useRef(onHeight);
   useEffect(() => {
     latest.current = onHeight;
@@ -144,8 +142,10 @@ function useFrameMessages(element: RefObject<HTMLIFrameElement | null>, n: numbe
       if (frame === null || event.source === null || event.source !== frame.contentWindow) return;
       const message = readMessage(event.data, n);
       if (message === null) return;
-      if ('height' in message) latest.current(message.height);
-      else open(message.open);
+      if ('height' in message) {
+        reported.current = true;
+        latest.current(message.height);
+      } else open(message.open);
     };
     const focusedElsewhere = (event: FocusEvent) => {
       if (event.target !== element.current) spent = false;
@@ -166,5 +166,5 @@ function useFrameMessages(element: RefObject<HTMLIFrameElement | null>, n: numbe
       removeEventListener('blur', windowBlurred);
       removeEventListener('focus', windowFocused);
     };
-  }, [element, n, host]);
+  }, [element, reported, n, host]);
 }
