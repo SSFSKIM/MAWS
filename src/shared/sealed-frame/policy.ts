@@ -9,7 +9,9 @@
 // live press, Y27). Its network is `https:` and `wss:` alone, with `data:`, `blob:` and inline script: a library from a
 // CDN loads, and every plain `http:` or `ws:` request is refused before it is sent (the owner's https-only ruling). No
 // nested frame, no plugin, no base and no form target.
-// A known limit (the composite's D9): in the app every request path but WebTransport is held to the public internet; WebTransport is not, since Chromium 152 has no switch that removes it, its local network check does not treat a `maws-artifact:` document as public, and `--disable-quic` does not reach it.
+// Known limits (the composite's D9), measured in lane-a's in-app cases:
+// - a page can reach a local https or wss service through a public name that points at this machine: every check judges the address as written, never what its name resolves to;
+// - in the app WebTransport is not held to the public internet at all: Chromium 152 has no switch that removes it, its local network check does not treat a `maws-artifact:` document as public, and `--disable-quic` does not reach it.
 
 export const SEALED_FRAME_POLICY = "sandbox allow-scripts; default-src https: wss: data: blob: 'unsafe-inline' 'unsafe-eval'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 

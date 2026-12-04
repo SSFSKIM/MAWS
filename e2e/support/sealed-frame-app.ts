@@ -106,3 +106,30 @@ export async function udpCounter(): Promise<{ port: number; count(): number; pok
   };
   return { port, count: () => received, poke, close: () => new Promise<void>((done) => socket.close(() => done())) };
 }
+
+/**
+ * A frame's document that, at load, fetches `<origin>/fetch` and opens a WebSocket to the same host at `/wss` over wss,
+ * then posts `{ sealedFrame: 1, report: { fetch, wss, done: true } }`: what each did, as the frame saw it.
+ */
+export function publicNameDocument(origin: string): string {
+  const wss = `${origin.replace(/^https:/, 'wss:')}/wss`;
+  return `<!doctype html>
+<meta charset="utf-8">
+<p>a sealed frame that reaches for a public name</p>
+<script>
+addEventListener('load', async () => {
+  const report = {};
+  try { const answer = await fetch(${JSON.stringify(`${origin}/fetch`)}); report.fetch = 'answered ' + answer.status; } catch (error) { report.fetch = 'failed: ' + error.name; }
+  report.wss = await new Promise((done) => {
+    let socket;
+    try { socket = new WebSocket(${JSON.stringify(wss)}); } catch (error) { return done('refused: ' + error.name); }
+    socket.onopen = () => done('open');
+    socket.onerror = () => done('error');
+    setTimeout(() => done('pending'), 3000);
+  });
+  report.done = true;
+  parent.postMessage({ sealedFrame: 1, report }, '*');
+});
+</script>
+`;
+}

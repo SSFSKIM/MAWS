@@ -47,7 +47,7 @@ import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
 import { TASKS } from '../src/renderer/src/task-board-app/copy'; // the Task Board's B3 M2
 import { frameDocument, httpServer, httpsServer, linkAt, listenForFrame, outsideAt, PLACE, recordsOf, SECOND_PLACE, textAt, type FrameRecord, type RigServer } from '../apps/sheet-page/e2e/sealed-frame'; // the Task Board's B7 M4
-import { framePlacement, sealAndFrame, spinningDocument, trustedNameHook, udpCounter } from './support/sealed-frame-app'; // the Task Board's B7 M4
+import { framePlacement, publicNameDocument, sealAndFrame, spinningDocument, trustedNameHook, udpCounter } from './support/sealed-frame-app'; // the Task Board's B7 M4
 import { latencyBudgets } from './support/latency'; // the Task Board's B7 M4: the load-aware bound
 
 function invoke<N extends CommandName>(page: Page, name: N, input: CommandInput<N>): Promise<CommandResult<N>> {
@@ -3666,6 +3666,43 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
       await https.close();
       await http.close();
       await frameQuic.close();
+    }
+  });
+
+  // ux-wave's finding: `isLocalAddress` judges the name as written, so a public name whose answer is this machine (as
+  // localtest.me or a *.nip.io name is, with no rebinding at all) reaches a local TLS service over https and wss. The app
+  // resolves probe.example to 127.0.0.1 (an e2e-only --host-resolver-rules, and the rig's certificate trusted by its
+  // bytes), the frame fetches it and opens a wss socket to it, and the listener counts what it accepted. A witness of a
+  // known limit (the composite's D9): the counts are recorded and the case does not fail on them.
+  test('in the app: a public name that points at this machine reaches a local https and wss service from a sealed frame (a known limit, D9)', async () => {
+    test.skip(Boolean(process.env.MAWS_E2E_EXECUTABLE), 'its main hook is a requireFirst, which a packaged app.asar cannot load; the unpackaged sets run it');
+    test.setTimeout(120_000);
+    const NAME = 'probe.example';
+    scratch = mkdtempSync(join(tmpdir(), 'maws-e2e-sealed-'));
+    const listener = await httpsServer(NAME);
+    try {
+      const hook = join(scratch, 'trusted-name.cjs');
+      writeFileSync(hook, trustedNameHook(NAME, listener.cert));
+      launched = await launchMaws({ requireFirst: hook });
+      const { page } = launched;
+      await expect(main(page)).toBeVisible({ timeout: 60_000 });
+      const records = recordsOf(page);
+      const html = publicNameDocument(`https://${NAME}:${listener.port}`);
+      const url = (await page.evaluate(`(async () => { (${listenForFrame.toString()})(false); return await (${sealAndFrame.toString()})(${JSON.stringify({ document: html, place: PLACE })}); })()`)) as string;
+      expect(url).toMatch(/^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
+      const { data } = await records.next((record) => record.frame === PLACE.id && record.data.report?.done === true, 30_000);
+      const report = data.report as Record<string, string>;
+      await page.waitForTimeout(500); // a connection still on its way to the listener is counted
+      const witness = {
+        limit: 'D9',
+        name: NAME,
+        fetch: { outcome: report.fetch, requests: listener.paths.filter((path) => path === '/fetch').length },
+        wss: { outcome: report.wss, upgrades: listener.upgrades.filter((path) => path === '/wss').length },
+        connectionsAccepted: listener.connections(),
+      };
+      test.info().annotations.push({ type: 'a public name that points at this machine (a known limit, D9)', description: JSON.stringify(witness) });
+    } finally {
+      await listener.close();
     }
   });
 
