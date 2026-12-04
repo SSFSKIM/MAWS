@@ -27,8 +27,12 @@
 //
 // A refusal reached after an await is the answer only where the link, the ref, the head and the certificates are still
 // those it began with; else it is a wait (`moved`), since a refusal ends the press and a state of before could refuse a
-// device paired since. `detail` is `checkPress`'s code or a word of this module's (below); never a session, a member,
-// or a kind's or a press's text.
+// device paired since. `detail` is `checkPress`'s code, a word of this module's (below), or a kind's own `detail` on an
+// `admit` refusal where it is a plain word (`PLAIN_WORD`); never a session, a member, or text from a press.
+//
+// The press that goes on is the one whose signature was checked: the handed press is copied and deeply frozen before
+// `checkPress` reads it, and that one value is what `admit` is given, what `PressJudged.press` is, and what the step
+// reads. A kind that changed a press in place could otherwise have a press reach its door that no signature covers.
 import { checkPress, STORE_CLOCK_MS, STORE_PRESS_MAX_AGE_MS, type Certificates, type HandedPress, type Press, type PressRefusal, type SignedOrgState } from 'org-protocol';
 import type { SessionRanks } from './authorize';
 import { judgedOnce, keptPair, prepareSheetStanding, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
@@ -56,7 +60,10 @@ export type PressJudged = { ok: true; press: Press; kind: StoreKind; step(): Pre
 // This module's own words. A refusal's `detail`: `not-given` (a kind the machine was not given), `no-session` (a sheet
 // target naming none), `machine` and `sheet` (the standing that was not held). A wait's reason: `no-link`, `not-fresh`,
 // `no-state`, `state-too-old`, `too-new`, `moved`, `admit-failed`, `sheet-unavailable`, or the kind's own from `admit`.
-// A kind's `detail` on a refusal is not passed on: it is no word of this list, and could name anything.
+// A kind's `detail` on an `admit` refusal is passed on only where it is a plain word, and dropped otherwise.
+
+/** A kind's `detail` that may be passed on: lower-case letters, digits, `.` and `-`, at most 64 characters. */
+const PLAIN_WORD = /^[a-z0-9.-]{1,64}$/;
 
 const wait = (why: string): PressJudged => ({ ok: false, wait: why });
 const refusing = (refusal: PressRefusal, detail?: string): PressJudged => (detail === undefined ? { ok: false, refusal } : { ok: false, refusal, detail });
@@ -66,6 +73,18 @@ const SHEET_WAIT: PressHeld = { is: 'wait', why: 'sheet-unavailable' };
 
 /** Records whose sheet could not be read, already logged, by the context that judged them: logged once a record. */
 const unreadLogged = new WeakMap<PressCheckContext, Set<string>>();
+
+/** A deep copy of `value` that nothing can change: what was checked is what goes on. */
+function frozen<T>(value: T): T {
+  const freeze = (v: unknown): void => {
+    if (typeof v !== 'object' || v === null || Object.isFrozen(v)) return;
+    Object.freeze(v);
+    for (const inner of Object.values(v)) freeze(inner);
+  };
+  const copy = structuredClone(value);
+  freeze(copy);
+  return copy;
+}
 
 /** What a judgment began with, which a refusal and a step hold it to. */
 type Basis = { epoch: number; sites: readonly string[]; ref: string; head: SignedOrgState; certificates: Certificates; at: number };
@@ -90,9 +109,15 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
   /** A refusal reached after an await, as the answer only where what it rests on has not moved. */
   const settled = (refusal: PressRefusal, detail?: string): PressJudged => (basisMoved(basis, ctx) ? wait('moved') : refusing(refusal, detail));
 
-  const checked = await checkPress(handed.press, { state: org.head.state, machine: ref, sites: link.sites, now: basis.at });
+  let proved: unknown;
+  try {
+    proved = frozen(handed.press);
+  } catch {
+    return settled('malformed'); // not JSON's: no press a signature can cover
+  }
+  const checked = await checkPress(proved, { state: org.head.state, machine: ref, sites: link.sites, now: basis.at });
   if (!checked.ok) return checked.refusal === 'too-new' ? wait('too-new') : settled(checked.refusal, checked.detail);
-  const press = handed.press as Press; // checkPress holds it to its shape
+  const press = proved as Press; // checkPress held this very value to its shape and its signature
   const kind = ctx.kind(press.kind);
   if (kind === null) return settled('switched-off', 'not-given');
   let admitted: KindAdmit;
@@ -102,8 +127,12 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
     ctx.log(`endpoint: the store's ${kind.name} kind could not admit press ${press.key}; it waits`);
     return wait('admit-failed');
   }
-  if (!admitted.ok) return 'wait' in admitted ? wait(admitted.wait) : settled(admitted.refusal);
-  const { target, stands } = admitted;
+  if (!admitted.ok) {
+    if ('wait' in admitted) return wait(admitted.wait);
+    return settled(admitted.refusal, typeof admitted.detail === 'string' && PLAIN_WORD.test(admitted.detail) ? admitted.detail : undefined);
+  }
+  const admission = admitted; // `stands` is called on it, as the kind gave it
+  const { target } = admission;
   if (target.of === 'sheet' && target.session === '') return settled('malformed', 'no-session');
   if (ctx.readOnly()) return settled('read-only');
 
@@ -116,7 +145,7 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
     if (now - signed > STORE_PRESS_MAX_AGE_MS) return refused('too-old');
     if (ctx.readOnly()) return refused('read-only');
     if (now - basis.at > STORE_TIMING.judgedMs) return MOVED;
-    return stands() ? null : MOVED;
+    return admission.stands() ? null : MOVED;
   };
 
   let step: () => PressHeld | Promise<() => PressHeld>;
