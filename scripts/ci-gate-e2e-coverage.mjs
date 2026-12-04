@@ -5,7 +5,7 @@
 // With --mini-copy, the same graph decides the run's mini copies instead (miniCopyAt, below).
 import { execFileSync } from 'node:child_process';
 import { Buffer } from 'node:buffer';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import process from 'node:process';
@@ -57,8 +57,10 @@ function atCommit({ gitDir, sha, wanted = () => true, check, none }) {
   if (changed.length === 0) return none;
   const ts = typescript(gitDir, git);
   if (!ts) return check({ root: '', ts, changed });
-  const root = mkdtempSync(join(tmpdir(), 'maws-e2e-coverage-'));
-  const tarball = `${root}.tar`;
+  // One private directory (absolute, as `git -C` resolves -o against the checkout) holds the archive and the tree.
+  const scratch = mkdtempSync(join(resolve(tmpdir()), 'maws-e2e-coverage-'));
+  const tarball = join(scratch, 'source.tar');
+  const root = join(scratch, 'tree');
   try {
     // Read the tested commit, never a worktree's dirty files (and support a bare sha). Only source/config files;
     // assets, fixtures and build output are not needed. A single archive avoids a git subprocess per graph edge.
@@ -67,11 +69,14 @@ function atCommit({ gitDir, sha, wanted = () => true, check, none }) {
     const files = git('ls-tree', '-r', '--name-only', '-z', sha).toString().split('\0');
     const extensions = ['ts', 'tsx', 'mts', 'cts', 'js', 'jsx', 'mjs', 'cjs', 'json'].filter((ext) => files.some((file) => file.endsWith(`.${ext}`)));
     git('archive', '--format=tar', '-o', tarball, sha, '--', ...extensions.map((ext) => `*.${ext}`), ...files.filter((file) => file === 'pnpm-workspace.yaml'));
+    mkdirSync(root);
     execFileSync('tar', ['-xf', tarball, '-C', root], { stdio: ['pipe', 'pipe', 'pipe'] });
+    rmSync(tarball);
     return check({ root, ts, changed });
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    // The archive first: removing the extracted tree can fail on a read-only directory in it, and must not keep the archive.
     rmSync(tarball, { force: true });
+    rmSync(scratch, { recursive: true, force: true });
   }
 }
 
