@@ -10,11 +10,13 @@
 // - Its size: as wide as its place, and as tall as its document reports, held to 16 to 1,200 px (past which it scrolls
 //   inside); 16 px until it reports (K35). A height is taken only from the frame's own window, and only in its shape.
 // - Its life: an address is minted at every mount and for every new document (a theme changed makes the document
-//   again), and released when the frame unmounts or its document changes; none is reused. A frame that has not
-//   reported within FRAME_REPORT_MS of its address is given a new one once (a ticket dropped as its credential's oldest
-//   answers 404, which runs no script), and one that still does not, or whose host gives no address twice, draws its
-//   fallback. A frame is mounted only while its place is near the view, and unmounted, its address released, when the
-//   place leaves; its place keeps the last height it reported, and the frame is made again, with a new mint, on return.
+//   again), and released when the frame unmounts or its document changes; none is reused. An address is framed only
+//   where its scheme is `http:`, `https:` or `maws-artifact:`, whatever the host gave. A mint that is not answered with
+//   one within FRAME_REPORT_MS, or whose frame has not reported within FRAME_REPORT_MS of its address (a ticket dropped as
+//   its credential's oldest answers 404, which runs no script), is followed by one more, in a new element (the first's
+//   window can report nothing for it), and where that fails too the fallback is drawn. A frame is mounted only while its
+//   place is near the view, and unmounted, its address released, when the place leaves; its place keeps the last height
+//   it reported, and the frame is made again, with a new mint, on return.
 // - Its links (Y27): the document's script posts the address of every link pressed in it. The component opens one only
 //   from its own frame's window, where the address parses as `http:` or `https:`, `isLocalAddress` does not call it
 //   local, the frame's element is the active element (which a press inside the frame makes it, and a press elsewhere,
@@ -22,7 +24,7 @@
 //   open spends the frame, and the mark clears only when focus is seen to leave the frame and come back (another
 //   element of the page focused, or the window blurred and then focused, as a link opened in the browser does). Anything
 //   else opens nothing, silently.
-import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FRAME_HEIGHT_MIN, readMessage, sealedDocument, type FrameTheme } from '@shared/sealed-frame/document';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { isLocalAddress } from '@shared/sealed-frame/local-address';
@@ -62,49 +64,87 @@ interface FrameProps {
   onFailed(): void;
 }
 
-// One frame of one document, for as long as it is mounted: its addresses, its messages and its opening of links
+// One document's frame, for as long as it is mounted: its attempts, each of its MINTS a mint of its own in an element of
+// its own, so nothing the retired one's window posts reaches the next
 function Frame({ frameDocument, n, host, onHeight, onFailed }: FrameProps) {
-  const element = useRef<HTMLIFrameElement>(null);
-  const [mint, setMint] = useState(1); // which of its MINTS this is
-  const [url, setUrl] = useState<string | null>(null);
-  const reported = useRef(false);
+  const [mint, setMint] = useState(1);
   const failed = useRef(onFailed); // the latest, so a render of the place's own (a height reported) mints nothing anew
   useEffect(() => {
     failed.current = onFailed;
   });
+  const expired = useCallback(() => {
+    if (mint < MINTS) setMint(mint + 1);
+    else failed.current();
+  }, [mint]);
+  return <Attempt key={mint} frameDocument={frameDocument} n={n} host={host} onHeight={onHeight} onExpired={expired} />;
+}
 
-  // The address of this mint, released when it is let go; one that does not report in time gives way to the next
+// The schemes a frame's address may have: its host's own, none of which takes its parent's origin or policy (a `blob:`,
+// a `data:`, an `about:` address and `srcdoc` do)
+const FRAMED_SCHEMES = new Set(['http:', 'https:', 'maws-artifact:']);
+function framable(url: string): boolean {
+  try {
+    return FRAMED_SCHEMES.has(new URL(url).protocol);
+  } catch {
+    return false;
+  }
+}
+
+interface AttemptProps {
+  frameDocument: string;
+  n: number;
+  host: SealedFrameHost;
+  onHeight(height: number): void;
+  onExpired(): void;
+}
+
+// One mint and its frame: asked once, released when let go, and over (`onExpired`) where the host gives no address it
+// may frame, or gives none, or none it reports at, within FRAME_REPORT_MS of the ask and of the address
+function Attempt({ frameDocument, n, host, onHeight, onExpired }: AttemptProps) {
+  const element = useRef<HTMLIFrameElement>(null);
+  const [url, setUrl] = useState<string | null>(null);
+  const reported = useRef(false);
+  const expired = useRef(onExpired);
+  useEffect(() => {
+    expired.current = onExpired;
+  });
+
   useEffect(() => {
     let live = true;
     let release: (() => void) | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const next = () => {
+    const over = () => {
       if (!live) return;
-      if (mint < MINTS) setMint(mint + 1);
-      else failed.current();
+      live = false;
+      clearTimeout(timer);
+      expired.current();
     };
-    reported.current = false;
+    const wait = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!reported.current) over();
+      }, FRAME_REPORT_MS);
+    };
+    wait(); // the mint's own bound
     host.frame(frameDocument).then(
       (minted) => {
-        if (!live) {
-          if (minted.ok) minted.release();
-          return;
+        if (!minted.ok) return over();
+        if (!live || !framable(minted.url)) {
+          minted.release();
+          return over();
         }
-        if (!minted.ok) return next();
         release = minted.release;
         setUrl(minted.url);
-        timer = setTimeout(() => {
-          if (!reported.current) next();
-        }, FRAME_REPORT_MS);
+        wait();
       },
-      () => next(),
+      () => over(),
     );
     return () => {
       live = false;
       clearTimeout(timer);
       release?.();
     };
-  }, [host, frameDocument, mint]);
+  }, [host, frameDocument]);
 
   useFrameMessages(element, reported, n, host, onHeight);
 

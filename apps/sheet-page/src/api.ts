@@ -61,6 +61,15 @@ export const PUT_WAIT_MS = 30_000; // a Send with no answer by then failed, and 
 export const UNPAIR_WAIT_MS = 10_000; // an Unpair with no answer by then is not confirmed (the pairing is forgotten already)
 export const ACT_WAIT_MS = 30_000; // an act with no answer by then failed, and is offered again under the same key (P11)
 const FRAME_HOST = 'sealed-frame.localhost'; // the page server's frame host (src/mawsd/sheet-page/headers.ts)
+function isTicketAddress(url: string, port: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' && parsed.host === (port === '' ? FRAME_HOST : `${FRAME_HOST}:${port}`) && parsed.username === '' && parsed.password === '';
+  } catch {
+    return false;
+  }
+}
+
 const sheetPath = (session: string) => `/api/sheets/${encodeURIComponent(session)}`;
 const bodyQuery = (of: SheetBodyRequest) => ('ref' in of ? `ref=${of.ref}` : 'text' in of ? `text=${of.text}` : `upload=${encodeURIComponent(of.upload.slice('uploads/'.length))}`);
 const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed', message });
@@ -231,8 +240,9 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
         const response = await authorized('/api/frames', { method: 'POST', headers: { 'Content-Type': 'text/html; charset=utf-8' }, body: document });
         if (response === 'unproven' || response.status !== 200) return { ok: false, why: 'failed' };
         const { url } = await read(response);
-        // an address of the frame host and of nothing else, which the page's own policy alone would let it frame
-        return typeof url === 'string' && new URL(url).hostname === FRAME_HOST ? { ok: true, url } : { ok: false, why: 'failed' };
+        // an address under the frame host's origin at the page's own port and nothing else: no other scheme (a `blob:`
+        // of that origin included), host, port or user
+        return typeof url === 'string' && isTicketAddress(url, deps.port ?? location.port) ? { ok: true, url } : { ok: false, why: 'failed' };
       } catch {
         return { ok: false, why: 'failed' };
       }

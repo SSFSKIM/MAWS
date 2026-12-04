@@ -113,7 +113,7 @@ export function inlineStyle(style: string): Record<string, string> {
 
 // A tag in a sentence as the pairing reads it: an opening tag with no attribute but one `style`, a closing tag, or `<br>`
 const OPENING = /^<([A-Za-z][A-Za-z0-9]*)((?:\s+[^>]*)?)>$/;
-const STYLE_ONLY = /^\s+style\s*=\s*(?:"([^"]*)"|'([^']*)')\s*$/i;
+const STYLE_ONLY = /^\s+style\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))\s*$/i;
 const CLOSING = /^<\/([A-Za-z][A-Za-z0-9]*)\s*>$/;
 const BREAK = /^<br\s*\/?>$/i;
 
@@ -137,7 +137,7 @@ function pairsIn(children: readonly unknown[], marks: BodyMark[]): void {
       const attributes = opening[2] ?? '';
       const style = attributes === '' ? {} : (() => {
         const only = STYLE_ONLY.exec(attributes);
-        return only === null ? null : inlineStyle(only[1] ?? only[2] ?? '');
+        return only === null ? null : inlineStyle(only[1] ?? only[2] ?? only[3] ?? '');
       })();
       open.push({ node, element: element as InlineElement, style });
       continue;
@@ -162,7 +162,8 @@ export function readBody(tree: Root, files: readonly BoardFile[]): BodyReading {
   if (files.length > 0)
     visit(tree, 'image', (node) => {
       const file = fileOfImage(node.url, files);
-      if (file !== null) marks.push({ kind: 'file', node, file });
+      // an image with no place in the body's source cannot be drawn by its range, so its file stays in the row
+      if (file !== null && node.position?.start.offset !== undefined && node.position.end.offset !== undefined) marks.push({ kind: 'file', node, file });
     });
   let frames = 0;
   visit(tree, (node, _index, parent) => {
@@ -215,16 +216,44 @@ function placeIn(given: Root, block: Html, source: string, body: { start: number
   });
 }
 
+// The body's definitions as a prefix a block given back is read after: the label of each link's and footnote's, so a
+// reference in the block forms as it does in the whole body's parse (where it formed, the later stages resolve it by
+// the definition the tree itself holds)
+function definitionsOf(tree: Root): string {
+  const lines: string[] = [];
+  visit(tree, (node) => {
+    if (node.type === 'definition' && typeof node.label === 'string') lines.push(`[${node.label}]: #`);
+    else if (node.type === 'footnoteDefinition' && typeof node.label === 'string') lines.push(`[^${node.label}]: #`);
+  });
+  return lines.length === 0 ? '' : `${lines.join('\n\n')}\n\n`;
+}
+
+// Takes `prefix`, read before a block's own source, off what was read: its nodes dropped, and every position moved back
+// to the block's own
+function dropPrefix(given: Root, prefix: string): void {
+  if (prefix === '') return;
+  const length = prefix.length;
+  const lines = linesOf(prefix).length - 1;
+  given.children = given.children.filter((node) => (node.position?.start.offset ?? -1) >= length);
+  visit(given, (node) => {
+    if (node.position === undefined) return;
+    const back = (point: Point): Point => ({ line: point.line - lines, column: point.column, offset: point.offset === undefined ? undefined : point.offset - length });
+    node.position = { start: back(node.position.start), end: back(node.position.end) };
+  });
+}
+
 /**
  * Gives back to Markdown every HTML block of `tree` that does not open a frame (Y28): each is replaced, in its place, by
- * the nodes `parse` reads from its own source with CommonMark's HTML constructs off, their positions those of `source`,
- * the whole body the tree was parsed from.
+ * the nodes `parse` reads from its own source with CommonMark's HTML constructs off, with the body's definitions in
+ * scope, their positions those of `source`, the whole body the tree was parsed from.
  */
 export function giveBack(tree: Root, source: string, parse: (text: string) => Root): void {
   const body = linesOf(source);
+  const prefix = definitionsOf(tree);
   visit(tree, 'html', (node, index, parent) => {
     if (parent === undefined || index === undefined || !FLOW_PARENTS.has(parent.type) || opensFrame(node.value)) return;
-    const given = parse(node.value);
+    const given = parse(prefix + node.value);
+    dropPrefix(given, prefix);
     placeIn(given, node, source, body);
     (parent.children as unknown[]).splice(index, 1, ...given.children);
     return index + given.children.length;
