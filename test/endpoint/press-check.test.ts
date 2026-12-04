@@ -20,17 +20,31 @@ const session = (n: number) => `5eed0000-0000-4000-8000-${n.toString(16).padStar
 /** A sheet's storage session, and two sessions that each kept it in turn: the owner owns KEPT, the other member CLAIMED. */
 const [STORAGE, KEPT, CLAIMED, ALSO] = [session(0x501), session(0x502), session(0x503), session(0x504)];
 
+/** An admission whose `stands` is an ordinary method reading `this`, as a kind may write it: called off its object, it throws. */
+class Admission {
+  readonly ok = true;
+  constructor(
+    readonly target: PressTarget,
+    private readonly kind: CheckKind,
+    private readonly version: number,
+  ) {}
+  stands(): boolean {
+    return this.kind.on && this.kind.version === this.version;
+  }
+}
+
 /** A kind made for the check: it names a target and counts what is called. Its door is never reached here. */
 class CheckKind implements StoreKind {
   readonly form = 'whole' as const;
   on = true;
-  oldDoor = false;
+  /** Its door is older than a press needs; `detail` the word its refusal gives. */
+  oldDoor: { detail?: string } | null = null;
   busy = false;
   throws = false;
   /** Bumped to make a kind's `stands()` turn false with the switch still on. */
   version = 1;
   readonly calls: string[] = [];
-  onAdmit: () => void = () => {};
+  onAdmit: (press: Press) => void = () => {};
 
   constructor(
     readonly name: string,
@@ -54,13 +68,12 @@ class CheckKind implements StoreKind {
   }
   async admit(press: Press): Promise<KindAdmit> {
     this.calls.push('admit');
-    this.onAdmit();
+    this.onAdmit(press);
     if (this.throws) throw new Error('a secret the log must not carry');
     if (!this.on) return { ok: false, refusal: 'switched-off' };
-    if (this.oldDoor) return { ok: false, refusal: 'old-door', detail: 'set-2' };
+    if (this.oldDoor !== null) return { ok: false, refusal: 'old-door', ...this.oldDoor };
     if (this.busy) return { ok: false, wait: 'busy' };
-    const version = this.version;
-    return { ok: true, target: this.aim(press), stands: () => this.on && this.version === version };
+    return new Admission(this.aim(press), this, this.version);
   }
   async stage(): Promise<{ ok: true }> {
     this.calls.push('stage');
@@ -273,10 +286,10 @@ describe('refused before the door, each with its reason (acceptance 6)', () => {
       [
         'a kind whose door is older than the press needs',
         async () => {
-          w.machine.oldDoor = true;
+          w.machine.oldDoor = { detail: 'set-2' };
           return press;
         },
-        { ok: false, refusal: 'old-door' }, // a kind's own detail is not sent: only checkPress's code or this module's word
+        { ok: false, refusal: 'old-door', detail: 'set-2' },
       ],
       ['a press out of shape', async () => ({ key: press.key }), { ok: false, refusal: 'malformed' }],
     ];
@@ -290,6 +303,23 @@ describe('refused before the door, each with its reason (acceptance 6)', () => {
   it('refuses a member who holds a grant on the machine and owns it not', async () => {
     w.rights[SIGNER_OTHER] = ['spawn', 'shell', 'machine-admin'];
     expect(await judge(await byOther())).toEqual({ ok: false, refusal: 'not-theirs', detail: 'machine' });
+  });
+
+  it('passes a kind’s detail on only where it is a plain word', async () => {
+    const press = await onMachine();
+    for (const [detail, sent] of [
+      ['set-2', 'set-2'],
+      ['v1.4.0', 'v1.4.0'],
+      ['x'.repeat(64), 'x'.repeat(64)],
+      ['x'.repeat(65), undefined],
+      ['Set-2', undefined],
+      ['needs set 2', undefined],
+      [`for ${KEPT}/answers`, undefined],
+      ['', undefined],
+    ] as const) {
+      w.machine.oldDoor = { detail };
+      expect(await judge(press), detail).toEqual(sent === undefined ? { ok: false, refusal: 'old-door' } : { ok: false, refusal: 'old-door', detail: sent });
+    }
   });
 
   it('refuses a sheet target naming no session as malformed', async () => {
@@ -433,6 +463,46 @@ describe('nothing before the org’s state is read afresh on the present link (a
       });
     });
   }
+
+  it('the head growing too old after a judgment, the press within its bounds: moved, and judged again it waits', async () => {
+    for (const make of [onMachine, onSheet]) {
+      w = world();
+      const press = await make();
+      const judged = await judge(press);
+      w.tooOld = true; // the head's age alone: the press is a second old
+      expect(await stepOf(judged)).toEqual({ is: 'moved' });
+      expect(await judge(press)).toEqual({ ok: false, wait: 'state-too-old' });
+    }
+  });
+
+  it('hands on the very press whose signature was checked: neither the hub’s object nor the kind can change it', async () => {
+    const signed = await onMachine();
+    const given = handed(structuredClone(signed));
+    const tried: string[] = [];
+    w.machine.onAdmit = (press) => {
+      // the handed object changed after its check, and the kind normalizing the press it was given in place
+      (given.press as unknown as Press).lines[0].text = 'other words';
+      for (const change of [() => (press.lines[0].text = 'other words'), () => (press.bytes as string[]).push('0'.repeat(64)), () => (press.member = SIGNER_OTHER)]) {
+        try {
+          change();
+        } catch (error) {
+          tried.push((error as Error).name);
+        }
+      }
+    };
+    const judged = await judgePress(given, w.ctx);
+    if (!judged.ok) throw new Error(`the judgment did not hold: ${JSON.stringify(judged)}`);
+    expect(tried).toEqual(['TypeError', 'TypeError', 'TypeError']);
+    expect(judged.press).toEqual(signed);
+    expect(Object.isFrozen(judged.press) && Object.isFrozen(judged.press.lines[0]) && Object.isFrozen(judged.press.sig)).toBe(true);
+    expect(judged.press).not.toBe(given.press);
+    expect(await stepOf(judged)).toEqual({ is: 'holds' });
+  });
+
+  it('refuses as malformed a handed press that cannot be copied as data', async () => {
+    const press = await onMachine();
+    expect(await judge({ ...press, lines: [{ ...press.lines[0], wake: () => null }] })).toEqual({ ok: false, refusal: 'malformed' });
+  });
 
   it('re-proves everything on the continuation of a standing prepared again: the ledger changed, then read-only', async () => {
     const judged = await judge(await onSheet());
