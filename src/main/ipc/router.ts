@@ -198,7 +198,7 @@ function routerOver<R extends WireRegistry>(registry: R): Omit<Router<R>, 'insta
   // The Peers spec's M1 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §3): a session's peers are main's
   // projection of this machine's listing for this app's reader, for a session of any machine, by main's handlers with that
   // session's machine as `ctx.target`; never offered remotely
-  const PEERS_HERE_FOR_ANY_MACHINE: ReadonlySet<string> = new Set(['peers.list', 'peers.watch', 'peers.touch']);
+  const PEERS_HERE_FOR_ANY_MACHINE: ReadonlySet<string> = new Set(['peers.list', 'peers.watch', 'peers.touch', 'peers.standing']);
   const mainOnlyRefusal = (name: string): CommandResult<CommandName> => ({ ok: false, error: ipcError('forbidden_sender', `${name} may only be invoked by main`) });
 
   async function route(event: IpcMainInvokeEvent, name: string, rawInput: unknown, rawMachine: unknown, options: RouterOptions): Promise<CommandResult<CommandName>> {

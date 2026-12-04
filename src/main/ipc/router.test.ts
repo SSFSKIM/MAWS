@@ -990,7 +990,9 @@ describe('the peers wall', () => {
     router.registerMainHandler('peers.touch', (_input, context) => void targets.push(context.target));
     await expect(invoke(appWindow(), 'peers.list', { appSessionId: 'app-1' }, OTHER)).resolves.toEqual({ ok: true, value: { ok: true, revision: 0, readAt: 'now', spawner: null, spawned: [] } });
     await expect(invoke(appWindow(), 'peers.touch', { appSessionId: 'app-1' }, OTHER)).resolves.toEqual({ ok: true, value: undefined });
-    expect(targets).toEqual([OTHER, OTHER]);
+    router.registerMainHandler('peers.standing', (_input, context) => (targets.push(context.target), { standing: 'stopped' as const })); // M3
+    await expect(invoke(appWindow(), 'peers.standing', { appSessionId: 'app-1' }, OTHER)).resolves.toEqual({ ok: true, value: { standing: 'stopped' } });
+    expect(targets).toEqual([OTHER, OTHER, OTHER]);
     expect(remote).not.toHaveBeenCalled();
   });
 });

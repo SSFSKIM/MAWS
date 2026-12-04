@@ -27,6 +27,9 @@ export const commands = {
   'peers.list': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: PeersReadSchema, owner: 'main' }, // the shown session's, or a peer's target for its own level
   'peers.watch': { input: z.strictObject({ on: z.boolean(), appSessionId: AppSessionIdSchema }), output: z.void(), owner: 'main' }, // a Peers tool in view for that session, or no longer
   'peers.touch': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.void(), owner: 'main' }, // that session's turn ended
+  // M3: where a thread Peers showed stands now, from a read made for the ask (never a kept listing), before a launching
+  // command starts an engine for it (the renderer's command client, src/renderer/src/sessions/thread-standing.ts)
+  'peers.standing': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.strictObject({ standing: z.enum(['live', 'stopped', 'ended', 'unknown']) }), owner: 'main' },
 } as const satisfies Record<`peers.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
