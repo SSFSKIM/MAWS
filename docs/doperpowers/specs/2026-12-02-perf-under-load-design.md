@@ -95,7 +95,7 @@ Landing 2: the instrument's scene and the renderer.
     - **DL-44 had nothing to judge in this run:** `e2e:load-diag` labels no windows. Over the whole run, the rest of the machine used 1.95 cores on average and 2.25 at most in any 2-minute stretch, under the 3.4 limit. The first real test of the rule is the first `e2e:load` or `e2e:load-ab`.
 - [x] (2026-12-03) M14 reverted on the Landing 2 branch (`86d036c0a`, DL-45): the branch inherited it from `ux-wave/perf-under-load`, and DL-43 holds it out. M14 stays whole at `a39c74594` and lands on its own.
 - [x] (2026-12-03) Landing 2's xhigh panel (`04a71b061..7a984b41a`): 22 confirmed findings. 20 were fixed in four groups (load harness, transcript eviction, M7's holds, rendering), including the counted scene's Files leak; DL-47 counts git by pass. 2 went to the tracker as code that predates Landing 2. The fix wave's one confirming round (reviewer-high, `7a984b41a..bb1f1c20d`) found 13 more: 12 fixed (the counted window starts at the first probe line after setup; the git time-share check dropped; the phase tick applied to whole counts; one mode switch; long tasks selected by time; Review keeps its saved turn's key; the drill-in names agents; a queued watch is sent only if still held; viewer reads follow tab and generation; a hidden Files and Review defer their reads) and 1 logged. The git store's serialized watch needed a `reset()` between tests. Merged at `2b123b288`.
-- [ ] Landing 2: its visible changes shown to the owner, the sampled comparison, the xhigh review panel, the whole Mac set, merge.
+- [ ] Landing 2: its visible changes shown to the owner, the sampled comparison, the xhigh review panel, the whole Mac set, merge. The owner looks at V4 and V5 after the merge, in their own app (their answer, 2026-12-03). The comparison, the panel and the Mac set are done (Outcomes, Landing 2).
 
 Landing 3: the services and the daemons.
 - [ ] M9: git, files and the usage reader follow signals.
@@ -1159,3 +1159,32 @@ Lessons:
 - A requirement on another system's behaviour is checked when the spec is written, not when the milestone that depends on it is built. DL-19 required four message sources to resume a released session; three did not, which surfaced only at M14's build and held M14 out of the landing.
 - Per-milestone reviews converged clean, and the landing's xhigh panel still found 30 items. A landing-level panel earns its cost; it is not a re-run of the milestone reviews.
 - A measurement read on a loaded laptop is not a measurement: every timing in this landing was read on the mini, and the resume time read on the owner's profile is labelled for what it times (`initializeMs`, a lower bound).
+
+**Landing 2 (2026-12-04).** What lands:
+- **The instrument (M1, M2).** The measured scene, the counted scene, the diagnostics and the render-count gate.
+- **Every subscriber declares what it reads (M3).** A stream nobody shows costs one pre-scan per batch.
+- **The transcript store keeps at most 16 detached sessions (M4).**
+- **A streaming reply redraws only its own row and highlights only its new lines (M5a).**
+- **The shell does no work for what is not shown (M7).**
+- **A tab switch reuses each finished block's parse (M18).**
+
+What the readings cut, each under the floor (the numbers are in Progress): M4's keyed notification and its per-delta retention, M7's sessions-store half, and M5b (highlighting in a worker). M6 became M18. M14 is not in this landing (DL-45).
+
+The numbers, all read on the mini:
+- **Switching to the shown session:** 102.7 ms → 73.1 ms; its markdown part 26.6 ms → 0.3 ms (`e2e:load-diag`, twenty switches each way).
+- **Highlighting during a burst:** 129–134 ms/s → 4.2–5.2 ms/s.
+- **Memory a closed session leaves behind:** 0.85 MiB → 0.54 MiB, so a day of 40 sessions leaves 21.5 MiB, under the 30 MiB floor.
+- **The landing's comparison** (Acceptance 8; `e2e:load-ab`, arms in run order: base, head, base). Nothing got worse. At the end of the run the renderer's heap fell from 172 and 173 MiB to 114 MiB, its memory from 289 and 311 MiB to 246 MiB, and the whole app's memory from 1141 and 1181 MiB to 1101 MiB. The renderer's CPU while three sessions stream fell from 4.55 and 4.77 to 4.28 s/min. A background indexer used about half a core of the mini during this run; the arms alternate, so it fell on both versions about equally, and the memory figures do not depend on it. The CPU figure is the one it could touch, so it holds for this run's conditions rather than as a firm number. No window was voided by the idle-CPU rule (DL-44), its first test on a real comparison.
+- **The counted scene:** with the panel hidden, no panel holds a watch, no folder is listed, and git runs whole passes only; no idle session sends an unchanged status; every H4 count is 0.
+- **Latency, in its quiet slot:** a streamed delta reaches the screen in 25.5 ms at the median and 37.1 ms at p95, inside the figures recorded before this work (25.1 and 37.2).
+- **The Mac groups:** 15 of 16 green; the one red is a flake that predates this work (MAWS #1022), green on two reruns.
+
+Against the purpose: Landing 2 gives every later decision a number to stand on, and takes the renderer's own waste out of the streams, tabs and panels the person is not looking at. Its largest effect is memory, a third of the renderer's heap.
+
+Lessons:
+- **Build a conditional milestone only after its reading.** M4 was sent out before its readings existed; two of its three halves were built and then reverted.
+- **A cache bounded by characters does not bound memory.** The parse tree's size depends on the text's shape, and a string cut from a longer one can keep the longer one alive. Both bounds came from review; no fixture had shown either.
+- **Check what a landing branch inherits.** Landing 2's branch was cut from the branch M14 waited on, and carried 27 of its commits until the merge showed them (DL-45).
+- **Void a window on outside CPU, not on the load average.** The load average voided 29 of 57 windows for work that was not the scene's (DL-44).
+- **A count can measure the scene's own setup.** The hidden-panel window first counted the listings of a release grace the scene itself started; the window now starts after it (DL-48).
+- **A commit is public once a gate runs on it.** One gate pushed a commit that held figures from the owner's machine that were meant to stay with them. It was folded out of the branch, but the pushed copy is GitHub's to purge. Every gate is now preceded by a scan of what it will push.
