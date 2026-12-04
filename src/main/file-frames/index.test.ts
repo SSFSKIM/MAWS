@@ -572,7 +572,7 @@ describe('layout.sealedFrame', () => {
     const served = await l.get(url);
     expect(served.status).toBe(200);
     expect(served.headers.get('content-type')).toBe('text/html; charset=utf-8');
-    expect(served.headers.get('content-security-policy')).toBe(SEALED_FRAME_POLICY);
+    expect(served.headers.get('content-security-policy')).toBe(`${SEALED_FRAME_POLICY}; treat-as-public-address`); // the shared policy, and the document counted public
     expect(served.headers.get('x-content-type-options')).toBe('nosniff');
     expect(Buffer.from(await served.arrayBuffer()).equals(Buffer.from(DOCUMENT, 'utf8'))).toBe(true);
     expect((await l.get(`maws-artifact://${token}/other.html`)).status).toBe(404); // its one name alone

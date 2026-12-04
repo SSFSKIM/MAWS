@@ -3541,6 +3541,7 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
     const https = await httpsServer(PUBLIC);
     const http: RigServer = await httpServer();
     const frameQuic = await udpCounter(); // where the sealed frame's WebTransport session's packets would land
+    const childQuic = await udpCounter(); // and those of a srcdoc frame it makes inside itself
     try {
       const hook = join(scratch, 'trusted-name.cjs');
       writeFileSync(hook, trustedNameHook(PUBLIC, https.cert));
@@ -3550,8 +3551,15 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
       const records = recordsOf(page);
       const windows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
       const before = await windows();
+      // what the app's window logs to its console from here on, its frames' included: how a refused request was refused
+      await app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.webContents.getURL().startsWith('file:'))!;
+        const held = globalThis as { b7Console?: string[] };
+        held.b7Console = [];
+        win.webContents.on('console-message', (event: unknown, ...legacy: unknown[]) => void held.b7Console!.push(String((event as { message?: unknown }).message ?? legacy[1])));
+      });
       const httpsOrigin = `https://${PUBLIC}:${https.port}`;
-      const html = frameDocument({ n: 1, link: `${httpsOrigin}/opened`, tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}`, transport: `https://127.0.0.1:${frameQuic.port}/` } });
+      const html = frameDocument({ n: 1, link: `${httpsOrigin}/opened`, tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}`, transport: `https://127.0.0.1:${frameQuic.port}/`, childTransport: `https://127.0.0.1:${childQuic.port}/` } });
       const url = (await page.evaluate(`(async () => { (${listenForFrame.toString()})(false); return await (${sealAndFrame.toString()})(${JSON.stringify({ document: html, place: PLACE })}); })()`)) as string;
       expect(url).toMatch(/^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
 
@@ -3569,15 +3577,26 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
       expect(report.violations).toEqual(expect.arrayContaining([expect.stringMatching(/^connect-src http:\/\/public\.example/)]));
       // A witness, not an assertion: a known limit (the composite's D9), a fact of Chromium 152. WebTransport never passes
       // main's request filter, and a sealed frame's session to 127.0.0.1 sent 6 datagrams with QUIC on (run 47284463562,
-      // d11b4bc59) and with --disable-quic (run 47290015546, 23fe4da21). The frame aims one at a UDP socket on 127.0.0.1,
-      // and after a wait for its late packets the test sends one datagram of its own, which must arrive, so the count is
-      // known to be live. The case does not fail on the frame's packets; if a future Chromium refuses WebTransport here,
-      // the annotation shows it (api, outcome and both counts).
+      // d11b4bc59) and with --disable-quic (run 47290015546, 23fe4da21). Main now serves the document with
+      // `treat-as-public-address` and the app's session denies Local Network Access's permissions; whether that refuses
+      // it is what this reads. The frame aims a session at a UDP socket on 127.0.0.1 and a srcdoc frame inside it (a fresh
+      // global, which `frame-src` does not govern) at a second; after a wait for late packets the test sends one datagram
+      // of its own to each, which must arrive, so each count is known to be live. The case does not fail on the frames'
+      // packets: the annotation carries each API, outcome and count, and the console's word on the refused loopback fetch.
       await page.waitForTimeout(1_000);
       const frameDatagrams = frameQuic.count();
+      const childDatagrams = childQuic.count();
       await frameQuic.poke();
-      await expect.poll(() => frameQuic.count(), { timeout: 5_000, message: 'the control’s datagram reached the socket' }).toBeGreaterThan(frameDatagrams);
-      const witness = { limit: 'D9', frame: { api: report.webTransportApi, outcome: report.webTransport, datagrams: frameDatagrams }, control: { datagrams: frameQuic.count() - frameDatagrams } };
+      await childQuic.poke();
+      await expect.poll(() => frameQuic.count(), { timeout: 5_000, message: 'the control’s datagram reached the frame’s socket' }).toBeGreaterThan(frameDatagrams);
+      await expect.poll(() => childQuic.count(), { timeout: 5_000, message: 'the control’s datagram reached the child’s socket' }).toBeGreaterThan(childDatagrams);
+      const logged = (await app.evaluate(() => (globalThis as { b7Console?: string[] }).b7Console ?? [])).filter((line) => /127\.0\.0\.1|ERR_|address space|local network|loopback/i.test(line));
+      const witness = {
+        limit: 'D9',
+        frame: { api: report.webTransportApi, outcome: report.webTransport, datagrams: frameDatagrams, control: frameQuic.count() - frameDatagrams },
+        srcdocChild: { origin: report.childOrigin, api: report.childWebTransportApi, outcome: report.childWebTransport, datagrams: childDatagrams, control: childQuic.count() - childDatagrams },
+        loopbackFetch: { outcome: report.local, console: logged },
+      };
       test.info().annotations.push({ type: 'WebTransport to a local address (a known limit, D9)', description: JSON.stringify(witness) });
 
       expect(http.paths, 'nothing reached the plain http server').toEqual([]);
@@ -3589,6 +3608,7 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
       await https.close();
       await http.close();
       await frameQuic.close();
+      await childQuic.close();
     }
   });
 

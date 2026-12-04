@@ -57,6 +57,11 @@ export const FRAME_COPIES_DIR = 'frame-copies';
 
 // The Task Board's B7: the one name a sealed token answers at, and the type it is served as.
 export const SEALED_FRAME_NAME = 'frame.html';
+// The Task Board's B7 (M4, ux-wave's try at WebTransport's cause): main serves a sealed document under the shared policy
+// with `treat-as-public-address` beside it, so Chromium's local network check counts the document as public, and a
+// request from it to a local address needs the local-network permissions the app's session denies (guardPermissions).
+// A `maws-artifact:` document has no remote address, which Chromium otherwise does not count as public.
+export const SEALED_FRAME_SERVED_POLICY = `${SEALED_FRAME_POLICY}; treat-as-public-address`;
 export const SEALED_FRAME_TYPE = 'text/html; charset=utf-8';
 
 type Copied = { ok: true; value: { written: number } | 'too-large' } | { ok: false; error: IpcError };
@@ -173,7 +178,7 @@ export function startFileFrames(deps: FileFramesDeps): { tokens: FrameTokens; re
   // The Task Board's B7: a sealed frame's document, held as the page handed it (the schema bounds it as UTF-8)
   deps.register('layout.sealedFrame', async ({ document: html }, { client }) => {
     const source = memorySource(new TextEncoder().encode(html));
-    const issued = await record('layout.sealedFrame', client, { name: SEALED_FRAME_NAME, framed: 'html', mime: SEALED_FRAME_TYPE, csp: SEALED_FRAME_POLICY, source, sealed: true });
+    const issued = await record('layout.sealedFrame', client, { name: SEALED_FRAME_NAME, framed: 'html', mime: SEALED_FRAME_TYPE, csp: SEALED_FRAME_SERVED_POLICY, source, sealed: true });
     return { token: issued.token, url: frameUrl(issued.token, SEALED_FRAME_NAME) };
   });
   deps.register('layout.releaseFrame', ({ token }, { client }) => {
