@@ -4,19 +4,18 @@
 //     the suite does acts on the moved times). It answers what it holds and shows, and purges on the suite's word.
 //   - It holds a call at a gate until released (`StoreHold`): its next relay check's answer (`link`), its next `holds`
 //     answer (`holds`), its next upload leave once given (`admit`), its next `bytesHeld` before it is judged
-//     (`confirm`), its next bucket deletion, its own or the Worker's (`delete`), and its next purge before it begins
-//     (`purge`). A gate armed and not yet reached can be disarmed.
+//     (`confirm`), its next bucket deletion (`delete`), and its next purge before it begins (`purge`). A gate armed and
+//     not yet reached can be disarmed.
 //   - It fails its next `bytesHeld` or bucket deletion.
-//   - The Worker's bucket write fails, retryable, once it has read the body's first chunk, for a request that carries
-//     `BUCKET_FAULT_HEADER: put`, as the bucket failing mid-stream would; its deletions pass the `Store`'s gate.
-import { Store as DeployedStore, storeObjectName } from '../../src/objects/store';
+//   - The Worker's bucket write fails, retryable, with its stream unread, for a request that carries
+//     `BUCKET_FAULT_HEADER: put`, as the bucket failing mid-stream would.
+import { Store as DeployedStore } from '../../src/objects/store';
 import type { Env } from '../../src/env';
 import {
   BUCKET_FAULT_HEADER,
   STORE_ALARM_PATH,
   STORE_CLOCK_PATH,
   STORE_FAULT_PATH,
-  STORE_GATE_PATH,
   STORE_HOLD_PATH,
   STORE_PURGE_PATH,
   STORE_VIEW_PATH,
@@ -127,10 +126,6 @@ export class Store extends DeployedStore {
       release?.();
       return new Response(release ? 'released' : 'none');
     }
-    if (url.pathname === STORE_GATE_PATH) {
-      await this.gate(body.gate as StoreHold);
-      return new Response('passed');
-    }
     if (url.pathname === STORE_FAULT_PATH) {
       this.ctx.storage.kv.put(`fault-${body.fault as string}`, true);
       return new Response('armed');
@@ -144,28 +139,18 @@ export class Store extends DeployedStore {
   }
 }
 
-/** The Worker, its bucket wrapped on the store's routes: a deletion of the Worker's passes the `Store`'s `delete` gate
- * first, and a request with `BUCKET_FAULT_HEADER: put` has its write fail midway. */
+/** The Worker, its bucket's write failing midway on a store route whose request carries `BUCKET_FAULT_HEADER: put`. */
 export function withStoreBucket(worker: ExportedHandler<Env>): ExportedHandler<Env> {
   return {
     ...worker,
     fetch(request, env, ctx) {
       const real = env.STORE_BYTES;
-      if (!real || !new URL(request.url).pathname.startsWith('/machine/store/')) return worker.fetch!(request, env, ctx);
-      const failPut = request.headers.get(BUCKET_FAULT_HEADER) === 'put';
+      if (!real || request.headers.get(BUCKET_FAULT_HEADER) !== 'put') return worker.fetch!(request, env, ctx);
       const bucket = {
-        put: async (key: string, value: ReadableStream | Uint8Array, options?: R2PutOptions) => {
-          if (!failPut) return real.put(key, value, options);
-          if (value instanceof ReadableStream) await value.getReader().read();
+        // Fails with the pipe still open: nothing reads the stream, so the body's last bytes wait unwritten.
+        put: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10));
           throw Object.assign(new Error('a failure the suite injected into a bucket write'), { retryable: true });
-        },
-        delete: async (keys: string | string[]) => {
-          for (const key of [keys].flat()) {
-            const [org, ref] = key.split('/');
-            const store = env.STORE.get(env.STORE.idFromName(storeObjectName(org, ref)));
-            await store.fetch(`http://seam${STORE_GATE_PATH}`, { method: 'POST', body: JSON.stringify({ gate: 'delete' }) });
-          }
-          return real.delete(keys);
         },
       } as unknown as R2Bucket;
       return worker.fetch!(request, { ...env, STORE_BYTES: bucket }, ctx);

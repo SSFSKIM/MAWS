@@ -64,7 +64,9 @@ describe('a file’s upload', () => {
 
   it('is answered as the hub unavailable when the bucket fails midway, not as a malformed upload', async () => {
     const m = await machine();
-    const file = bytesOf(12, 70_000);
+    // Small, so the body is read off the connection whole although the bucket fails: a bare workerd may reset a
+    // connection left with request bytes unread (drain.ts).
+    const file = bytesOf(12, 1000);
     await m.sync('task', [wholeRecord('task', 't-fail', { title: 'bucket fails' }, { bytes: [fileOf(file)] })]);
     expect(await m.put(file, { headers: { [BUCKET_FAULT_HEADER]: 'put' } })).toMatchObject({ status: 503, body: { error: 'hub-unavailable' } });
     expect((await m.put(file)).status).toBe(200);

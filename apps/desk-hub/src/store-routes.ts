@@ -10,8 +10,9 @@
 //
 // A file's upload asks the Store first (`admitBytes`), then streams the body to the bucket with its name as the
 // bucket's own SHA-256 checksum, so the bucket refuses bytes that do not hash to their name and keeps what it held, and
-// last tells the Store the bytes are held (`bytesHeld`); where the Store no longer wants them, what was written is
-// deleted. An upload is ended `UPLOAD_BOUND_MS` after its leave, which a purge's last look waits past (objects/store.ts).
+// last tells the Store the bytes are held (`bytesHeld`, with the admission it was given); where the Store no longer
+// wants them, the Store deletes what was written, under the same per-file wait as its own deletions. An upload is ended
+// `UPLOAD_BOUND_MS` after its leave, which a purge's last look waits past (objects/store.ts).
 import { isHex64, isStoreList, isStoreRecordsCall, STORE_CALL_MAX_BYTES, STORE_PATHS, STORE_REFUSALS, type StoreRefused } from 'org-protocol';
 import { readLimited } from './drain';
 import { storeConfig, type Env } from './env';
@@ -66,6 +67,11 @@ export async function storeRoute(request: Request, url: URL, env: Env, registry:
   return answered(await store.takeRecords(body));
 }
 
+/** True for the fixed-length stream's own failure of a body longer or shorter than its declared length: workerd's
+ * `TypeError`s "Attempt to write too many bytes through a FixedLengthStream." and "FixedLengthStream did not see all
+ * expected bytes before close()." */
+const lengthMismatch = (error: unknown) => error instanceof TypeError && error.message.includes('FixedLengthStream');
+
 /** True for the bucket's refusal of bytes whose SHA-256 is not the checksum given (its `BadDigest`). */
 const badDigest = (error: unknown) => error instanceof Error && /BadDigest|checksum you specified did not match/i.test(error.message);
 
@@ -76,9 +82,9 @@ async function upload(request: Request, env: Env, store: DurableObjectStub<Store
   const admitted = await store.admitBytes(sha256, length);
   if (!admitted.ok) return answered(admitted);
   const bucket = env.STORE_BYTES!;
-  const { key } = admitted.value;
+  const { key, admission } = admitted.value;
   const size = length!;
-  // The pipe is aborted at the bound, so an unfinished `put` writes nothing, and when the bucket refuses, so it settles.
+  // The pipe is aborted at the bound, so an unfinished `put` writes nothing.
   const bound = new AbortController();
   let late = false;
   const timer = setTimeout(() => {
@@ -98,12 +104,14 @@ async function upload(request: Request, env: Env, store: DurableObjectStub<Store
       try {
         await bucket.put(key, readable, { sha256 });
       } catch (error) {
+        // The pipe is stopped, and ends with its own error where it failed first: the fixed-length stream's where the
+        // body was not as long as its Content-Length. Any other failure is the bucket's, which the Worker's failure
+        // handler answers (503 where it is retryable).
         bound.abort(error);
         const pipe = await piped;
         if (badDigest(error)) return refuse('hash-mismatch', 'the bytes do not hash to the file’s name');
         if (late) return json(503, { error: 'hub-unavailable', message: 'the upload passed its bound: send it again' });
-        // A body shorter or longer than its Content-Length fails the fixed-length stream.
-        if (pipe !== null) return refuse('bad-shape', 'the body is not as long as its Content-Length');
+        if (pipe !== null && lengthMismatch(pipe.error)) return refuse('bad-shape', 'the body is not as long as its Content-Length');
         throw error;
       }
       await piped;
@@ -114,7 +122,5 @@ async function upload(request: Request, env: Env, store: DurableObjectStub<Store
   } finally {
     clearTimeout(timer);
   }
-  const held = await store.bytesHeld(sha256, size);
-  if (!held.ok) await bucket.delete(key);
-  return answered(held);
+  return answered(await store.bytesHeld(sha256, size, admission));
 }

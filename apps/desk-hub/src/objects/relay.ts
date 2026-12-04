@@ -98,7 +98,7 @@ export const relayObjectName = (org: string, ref: string) => `${org}:ref:${ref}`
  * `projects`: whether the Registry answered, at the upgrade, that it keeps projects records, so the welcome advertises
  * `projects` and the connection is sent them; absent from a connection installed by the build before. `store`: whether
  * the welcome advertises the hosted store (the switch on and the Registry's `keepsStore` answered), and `storeReady`
- * once the endpoint said `store-ready`; both absent from a connection installed by the build before. */
+ * once the endpoint's `store-ready` was answered by a `store-ask` on it; both absent from a connection installed by the build before. */
 type Current = { conn: number; generation: number; org: string; name: string; client: string; welcomed: boolean; capabilities?: string[]; projects?: boolean; store?: boolean; storeReady?: boolean };
 type EndpointAttachment = { kind: 'endpoint'; conn: number };
 type AppAttachment = { kind: 'app'; member: string; device?: string; channels: number[] };
@@ -526,12 +526,12 @@ export class Relay {
     );
   }
 
-  /** `store-ready`: the connection is the machine's present link for the store from now on, and is told so by a
-   * `store-ask` that says what to send. A failure of the Store's call sends no frame: the machine's own slow pass and
-   * its next link cover it. */
+  /** `store-ready`: once the Store says what it holds, the connection is the machine's present link for the store, and is
+   * told so by a `store-ask` that says what to send, in the same step, so no list names the link before its machine
+   * could know it. Where the connection changed meanwhile the answer is dropped: it was this connection's. A failure of
+   * the Store's call sends no frame: the machine's own slow pass and its next link cover it. */
   private async storeReady(ws: WebSocket, current: Current, frame: Record<string, unknown>): Promise<void> {
     if (!isStoreReady(frame)) return this.refuse(ws, { frame: 'store-ready', status: 400, error: 'bad-shape', message: 'store-ready is {t} alone' });
-    if (!current.storeReady) this.kv.put('endpoint', { ...current, storeReady: true } satisfies Current);
     let holds: { lists: boolean; presses: boolean };
     try {
       holds = await this.env.STORE.get(this.env.STORE.idFromName(storeObjectName(current.org, this.ref))).holds();
@@ -539,6 +539,9 @@ export class Relay {
       note({ event: 'store-holds-failed', machine: current.name, conn: current.conn, error: described(error) });
       return;
     }
+    const still = this.live();
+    if (!still || still.conn !== current.conn) return;
+    if (!still.storeReady) this.kv.put('endpoint', { ...still, storeReady: true } satisfies Current);
     this.storeAsk({ lists: !holds.lists, presses: holds.presses });
   }
 
@@ -765,7 +768,7 @@ export class Relay {
   }
 
   /** The link a list must name (the store's fence, its first half): the current connection's number when it is live,
-   * welcomed with `store` and said `store-ready`; null otherwise. */
+   * welcomed with `store`, and sent the `store-ask` that answered its `store-ready`; null otherwise. */
   relayStoreLink(): number | null {
     const current = this.live();
     return current?.welcomed && current.store === true && current.storeReady === true ? current.conn : null;

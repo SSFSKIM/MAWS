@@ -8,8 +8,9 @@
 // ref. A machine that left is served nothing from the state that drops it (every store call asks), and its copy goes a
 // day later: the Registry's pass (each accepted state, each stored certificate or retirement, each sweep) writes down
 // each machine it has answered a store call for that it finds gone (`store_owed`) and strikes one found back, and a day
-// after one was written down, judged gone once more, it calls `Store.purge()` until the Store takes it. A day covers a
-// certificate's renewal gap and a removal undone by mistake; a purge cannot be undone.
+// after one was written down, judged gone once more just before the call, it calls `Store.purge()` until the Store
+// takes it. A day covers a certificate's renewal gap and a removal undone by mistake; a purge cannot be undone, so a
+// judgement the head or the certificates kept moving under is no judgement: that machine waits for the next pass.
 import { certificateViews } from 'org-protocol';
 import type { Env } from '../env';
 import type { AccessIdentity } from '../identity/access';
@@ -62,21 +63,27 @@ export class StoreGate {
     if (principal.kind !== 'machine') return fail(404, 'not-found');
     const ref = this.records.boundRef(principal.machine.name);
     if (ref === null) return fail(409, this.records.machineKey(principal.machine.enrollment) ? 'not-listed' : 'no-ref', 'the store serves a machine the org state lists');
-    if (await this.gone(ref)) return fail(409, 'not-listed', 'the org state lists this machine no more');
+    // A judgement the state kept moving under serves the call, as before: a call is undone by the next refusal, a purge
+    // is not.
+    if ((await this.gone(ref)) === true) return fail(409, 'not-listed', 'the org state lists this machine no more');
     if (this.sql.exec('INSERT OR IGNORE INTO store_machines (ref) VALUES (?)', ref).rowsWritten > 0) this.served();
     return { ok: true, value: { ref, org: principal.org.id } };
   }
 
-  /** Whether the machine `ref` has left the org, judged under the head and the certificates as they stand. */
-  async gone(ref: string): Promise<boolean> {
-    for (let attempt = 0; ; attempt++) {
+  /**
+   * Whether the machine `ref` has left the org, judged under the head and the certificates as they stand when it
+   * answers (no await follows the last look); null where they moved under every attempt.
+   */
+  async gone(ref: string): Promise<boolean | null> {
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       const head = this.chain.head();
       if (head === null) return true;
       if (head.state.machines.some((m) => m.ref === ref)) return false;
       const version = this.records.certsVersion();
       const live = (await certificateViews(head.state, this.records.certificates(), new Date())).some((v) => v.ref === ref && v.state === 'live');
-      if (attempt + 1 >= ATTEMPTS || (this.chain.head()?.state.version === head.state.version && this.records.certsVersion() === version)) return !live;
+      if (this.chain.head()?.state.version === head.state.version && this.records.certsVersion() === version) return !live;
     }
+    return null;
   }
 
   /** The pass over the machines the store has served (see the header), after any pass already running. */
@@ -89,18 +96,22 @@ export class StoreGate {
   private async passOnce(org: string): Promise<void> {
     const refs = this.sql.exec<{ ref: string }>('SELECT ref FROM store_machines').toArray().map((r) => r.ref);
     if (refs.length === 0) return;
-    const judged = new Map<string, boolean>();
+    const judged = new Map<string, boolean | null>();
     for (const ref of refs) judged.set(ref, await this.gone(ref));
     const now = Date.now();
     this.storage.transactionSync(() => {
       for (const [ref, gone] of judged) {
-        if (gone) this.sql.exec('INSERT OR IGNORE INTO store_owed (ref, since, due) VALUES (?, ?, ?)', ref, now, now + DAY_MS);
-        else this.sql.exec('DELETE FROM store_owed WHERE ref = ?', ref);
+        if (gone === true) this.sql.exec('INSERT OR IGNORE INTO store_owed (ref, since, due) VALUES (?, ?, ?)', ref, now, now + DAY_MS);
+        else if (gone === false) this.sql.exec('DELETE FROM store_owed WHERE ref = ?', ref);
       }
     });
     const due = this.sql.exec<{ ref: string }>('SELECT ref FROM store_owed WHERE due <= ?', now).toArray().map((r) => r.ref);
     for (const ref of due) {
-      if (judged.get(ref) !== true) continue;
+      // Judged again just before the call: a purge an earlier call held may have let the machine come back meanwhile.
+      const gone = await this.gone(ref);
+      if (gone === false) this.sql.exec('DELETE FROM store_owed WHERE ref = ?', ref);
+      if (gone === null) this.sql.exec('UPDATE store_owed SET due = ? WHERE ref = ?', Date.now() + RETRY_MS, ref);
+      if (gone !== true) continue;
       try {
         await this.env.STORE.get(this.env.STORE.idFromName(storeObjectName(org, ref))).purge();
       } catch (error) {

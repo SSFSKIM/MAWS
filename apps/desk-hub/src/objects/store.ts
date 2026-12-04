@@ -12,9 +12,12 @@
 // Three orders are closed by rule, since the bucket is written and emptied outside this object's step:
 //   - an upload has a bound: the Worker ends one fifteen minutes after its leave (store-routes.ts);
 //   - a file being deleted is not held: a step marks it leaving, the bucket deletes it, a step removes its row, and
-//     anything that meets a leaving row sends the delete again first (`settle`);
-//   - a purge's last look comes after the last upload could end: from its first step nothing is admitted, and its
-//     objects are listed one last time no sooner than `PURGE_WAIT_MS` after it began.
+//     anything that meets a leaving row, or a deletion of the file still in flight, waits for it first (`settle`); the
+//     bytes of an upload the object refused to confirm are deleted here too, under the same wait (`discard`);
+//   - a purge's last look comes after the last upload could end: from its first step nothing is admitted or taken
+//     (each call checks in the step that commits it), its objects are listed one last time no sooner than
+//     `PURGE_WAIT_MS` after it began, and an upload admitted before it is never confirmed after it (its admission is
+//     the file row's, which the purge deleted).
 import { DurableObject } from 'cloudflare:workers';
 import type { Hex64, StoreBytesAnswer, StoreList, StoreListAnswer, StoreRecordsAnswer, StoreRecordsCall } from 'org-protocol';
 import type { Env } from '../env';
@@ -85,6 +88,9 @@ export class Store extends DurableObject<Env> {
     return this.ctx.storage.kv.get<number>('purging');
   }
 
+  /** The answer to a call a purge fences out: the machine's copy is being removed. */
+  private static readonly PURGING = { ok: false as const, error: 'not-found' };
+
   /** The start of a call of the machine's: what is due applied, then its silence restarted. */
   private enter(now: number): void {
     this.copy.due(now);
@@ -105,8 +111,9 @@ export class Store extends DurableObject<Env> {
 
   /** A list: its link checked against the relay's present connection first, then the step (`StoreCopy.takeList`). */
   async takeList(list: StoreList): Promise<Answer<StoreListAnswer>> {
-    if (this.purging !== undefined) return { ok: false, error: 'not-found' };
+    if (this.purging !== undefined) return Store.PURGING;
     const link = await this.relayLink();
+    if (this.purging !== undefined) return Store.PURGING;
     const now = this.now();
     this.enter(now);
     const answer = link === list.link ? this.copy.takeList(list, now) : { ok: false as const, error: 'stale-link', message: 'the list names no live link of this machine that said store-ready' };
@@ -117,8 +124,9 @@ export class Store extends DurableObject<Env> {
 
   /** A records call: a file it names that is being deleted is deleted first, so a record that names it lacks it. */
   async takeRecords(call: StoreRecordsCall): Promise<Answer<StoreRecordsAnswer>> {
-    if (this.purging !== undefined) return { ok: false, error: 'not-found' };
+    if (this.purging !== undefined) return Store.PURGING;
     await this.settle(call.records.flatMap((r) => r.envelope.bytes.map((b) => b.sha256)));
+    if (this.purging !== undefined) return Store.PURGING;
     const now = this.now();
     this.enter(now);
     const answer = this.copy.takeRecords(call, now);
@@ -126,22 +134,30 @@ export class Store extends DurableObject<Env> {
     return answer;
   }
 
-  /** An upload's leave (`StoreCopy.admit`), with the bucket's key the Worker writes the bytes under. */
-  async admitBytes(sha256: Hex64, length: number | null): Promise<Answer<{ key: string }>> {
-    if (this.purging !== undefined) return { ok: false, error: 'not-wanted', message: 'the machine’s copy is being removed' };
+  /** An upload's leave (`StoreCopy.admit`): the bucket's key the Worker writes the bytes under, and the admission it
+   * hands back to `bytesHeld`. */
+  async admitBytes(sha256: Hex64, length: number | null): Promise<Answer<{ key: string; admission: string }>> {
+    const removing = { ok: false as const, error: 'not-wanted', message: 'the machine’s copy is being removed' };
+    if (this.purging !== undefined) return removing;
     await this.settle([sha256]);
+    if (this.purging !== undefined) return removing;
     const now = this.now();
     this.enter(now);
     const admitted = this.copy.admit(sha256, length);
     await this.schedule();
-    return admitted.ok ? { ok: true, value: { key: this.key(sha256) } } : admitted;
+    return admitted.ok ? { ok: true, value: { key: this.key(sha256), admission: admitted.value.admission } } : admitted;
   }
 
-  /** The bucket holds the bytes the Worker wrote; `not-wanted` where they are being deleted, and the Worker deletes them. */
-  async bytesHeld(sha256: Hex64, size: number): Promise<Answer<StoreBytesAnswer>> {
+  /**
+   * The bucket holds the bytes the Worker wrote for `admission`. `not-wanted` where they are being deleted or were
+   * admitted under a file row that is gone (`StoreCopy.held`): this object then deletes what was written, before it
+   * answers, where nothing else names the key (`discard`).
+   */
+  async bytesHeld(sha256: Hex64, size: number, admission: string): Promise<Answer<StoreBytesAnswer>> {
     const now = this.now();
     this.enter(now);
-    const held = this.purging === undefined && this.copy.held(sha256, size, now);
+    const held = this.purging === undefined && this.copy.held(sha256, size, admission, now);
+    if (!held) await this.discard(sha256);
     await this.schedule();
     return held ? { ok: true, value: { v: 1, sha256, size } } : { ok: false, error: 'not-wanted', message: 'the file is being removed' };
   }
@@ -196,36 +212,52 @@ export class Store extends DurableObject<Env> {
   }
 
   /**
-   * Deletes from the bucket the bytes of every leaving file among `shas`, then their rows, and waits for a deletion of
-   * one already in flight rather than racing it: a delete that lands after a new upload's write would take the new
-   * bytes. Without a bucket bound the rows stay leaving: nothing can delete their bytes, and nothing admits them.
+   * Deletes from the bucket the bytes of every leaving file among `shas`, then their rows, and waits for any deletion
+   * of one of `shas` already in flight rather than racing it: a delete that lands after a new upload's write would take
+   * the new bytes. Without a bucket bound the rows stay leaving: nothing can delete their bytes, and nothing admits them.
    */
   private async settle(shas: readonly string[]): Promise<void> {
     const bucket = this.bucket();
     if (!bucket) return;
-    const waits: Promise<void>[] = [];
-    const fresh: string[] = [];
-    for (const sha of this.copy.leaving(shas)) {
-      const inFlight = this.deleting.get(sha);
-      if (inFlight) waits.push(inFlight);
-      else fresh.push(sha);
-    }
+    const unique = [...new Set(shas)];
+    const waits = unique.flatMap((sha) => this.deleting.get(sha) ?? []);
+    const fresh = this.copy.leaving(unique).filter((sha) => !this.deleting.has(sha));
     for (let at = 0; at < fresh.length; at += DELETE_MAX) {
       const chunk = fresh.slice(at, at + DELETE_MAX);
-      const deletion = (async () => {
-        try {
-          await bucket.delete(chunk.map((sha) => this.key(sha)));
-          this.copy.left(chunk);
-        } finally {
-          for (const sha of chunk) this.deleting.delete(sha);
-        }
-      })();
-      for (const sha of chunk) this.deleting.set(sha, deletion);
-      waits.push(deletion);
+      waits.push(this.deleteBytes(bucket, chunk, () => this.copy.left(chunk)));
     }
     if (waits.length === 0) return;
     await Promise.all(waits);
     if (fresh.length > 0) note({ event: 'files-deleted', count: fresh.length });
+  }
+
+  /**
+   * Deletes the bytes of an upload this object refused to confirm. A file whose row is leaving is `settle`'s. One with
+   * no row, or any during a purge, is deleted here, in flight as `settle` sees a deletion, so an admission of the same
+   * file waits for it. One whose row is arriving or held is left: the key is that row's, written or to be written by
+   * another upload of the same bytes, and the collector deletes it once no copy names the file.
+   */
+  private async discard(sha: Hex64): Promise<void> {
+    const bucket = this.bucket();
+    if (!bucket) return;
+    const state = this.copy.fileState(sha);
+    if (state === 'leaving') return this.settle([sha]);
+    if (state !== undefined && this.purging === undefined) return;
+    await (this.deleting.get(sha) ?? this.deleteBytes(bucket, [sha], () => {}));
+  }
+
+  /** One bucket deletion of `shas`, registered in flight until it ends; `then` runs once the bucket has deleted them. */
+  private deleteBytes(bucket: R2Bucket, shas: string[], then: () => void): Promise<void> {
+    const deletion = (async () => {
+      try {
+        await bucket.delete(shas.map((sha) => this.key(sha)));
+        then();
+      } finally {
+        for (const sha of shas) this.deleting.delete(sha);
+      }
+    })();
+    for (const sha of shas) this.deleting.set(sha, deletion);
+    return deletion;
   }
 
   /** The alarm at the soonest due time, or none. */

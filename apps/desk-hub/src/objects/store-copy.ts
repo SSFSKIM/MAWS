@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS names (
   sha256 TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, slot INTEGER NOT NULL, size INTEGER NOT NULL,
   PRIMARY KEY (sha256, kind, id, slot));
 CREATE INDEX IF NOT EXISTS names_copy ON names (kind, id, slot);
-CREATE TABLE IF NOT EXISTS files (sha256 TEXT PRIMARY KEY, state TEXT NOT NULL, size INTEGER, unnamed INTEGER);
+CREATE TABLE IF NOT EXISTS files (sha256 TEXT PRIMARY KEY, state TEXT NOT NULL, size INTEGER, unnamed INTEGER, admission TEXT NOT NULL);
 `;
 
 /** The held copy of a record (shown or erased), and the arriving one. */
@@ -283,9 +283,9 @@ export class StoreCopy {
 
   /**
    * One record: `too-large` over `STORE_RECORD_MAX_BYTES`; `not-listed` where the list does not name it; `other-digest`
-   * where it is not the record the list named. A record the copy holds already under its digest (or, in a stream, at its
-   * number) changes nothing. One already past its `lapses` is taken as erased. Any other becomes the arriving copy, with
-   * the files the copy lacks as `lacks`, and is shown at once when it lacks none.
+   * where it is not the record the list named. A record the copy holds already under its digest changes nothing. One
+   * already past its `lapses` is taken as erased. Any other becomes the arriving copy, with the files the copy lacks (or
+   * holds at another size than the record gives) as `lacks`, and is shown at once when it lacks none.
    */
   private takeRecord(form: string, kind: string, record: StoreRecord, now: number): StoreRecordTaken {
     const { envelope, body } = record;
@@ -307,9 +307,12 @@ export class StoreCopy {
       const s = this.sql.exec<StreamRow>('SELECT project, writer, whose, low, high, count, digest FROM streams WHERE kind = ? AND project = ? AND writer = ?', kind, at.project, at.writer).toArray()[0];
       if (!s || at.seq < s.low || at.seq > s.high) return { id, taken: false, why: 'not-listed' };
       if (whose !== s.whose) return { id, taken: false, why: 'other-digest' };
-      // A stream's record is kept once by its number.
+      // A stream's number holds one record. The same record again changes nothing; another at a number held replaces it
+      // as an updated record does (the machine is the copy's one writer), shown once whole. Within a ref a message
+      // should never change, so that is logged.
       const numbered = this.sql.exec<Row>(`SELECT ${ROW} FROM records WHERE kind = ? AND project = ? AND writer = ? AND seq = ? AND slot = ?`, kind, at.project, at.writer, at.seq, HELD).toArray()[0];
-      if (numbered) return { id, taken: true, digest: numbered.digest, lacks: [] };
+      if (numbered?.digest === digest) return { id, taken: true, digest, lacks: [] };
+      if (numbered) console.log(JSON.stringify({ desk: 'store', event: 'stream-record-replaced', kind, id, seq: at.seq }));
       for (const other of this.sql.exec<{ id: string }>('SELECT id FROM records WHERE kind = ? AND project = ? AND writer = ? AND seq = ? AND slot = ? AND id != ?', kind, at.project, at.writer, at.seq, ARRIVING, id).toArray()) {
         this.removeCopy(kind, other.id, ARRIVING, now);
       }
@@ -320,6 +323,7 @@ export class StoreCopy {
     const where = { project: at?.project ?? null, writer: at?.writer ?? null, seq: at?.seq ?? null };
     if (lapses !== null && lapses <= now) {
       this.removeCopy(kind, id, HELD, now);
+      if (at) this.removeHeldAt(kind, at, now);
       this.insertErased({ kind, id, slot: HELD, erased: 1, digest, whose, ...where });
       return { id, taken: true, digest, lacks: [] };
     }
@@ -331,7 +335,9 @@ export class StoreCopy {
       this.sql.exec('INSERT OR REPLACE INTO names (sha256, kind, id, slot, size) VALUES (?, ?, ?, ?, ?)', file.sha256, kind, id, ARRIVING, file.size);
       this.sql.exec('UPDATE files SET unnamed = NULL WHERE sha256 = ?', file.sha256);
     }
-    const lacks = envelope.bytes.map((b) => b.sha256).filter((sha) => this.fileState(sha) !== 'held');
+    // A file is had only when its bytes are held at the size this record gives it: a hash names its bytes, so another
+    // size is the record's own mistake, and the record waits.
+    const lacks = envelope.bytes.filter((b) => !this.hasFile(b.sha256, b.size)).map((b) => b.sha256);
     if (lacks.length === 0) this.promote(kind, id, now);
     return { id, taken: true, digest, lacks };
   }
@@ -359,11 +365,21 @@ export class StoreCopy {
     this.insertErased(row);
   }
 
-  /** The arriving copy, now whole, becomes the shown one, replacing the held copy before it. */
+  /** The arriving copy, now whole, becomes the shown one, replacing the held copy before it: of its id, and of its number
+   * in its stream. */
   private promote(kind: string, id: string, now: number): void {
     this.removeCopy(kind, id, HELD, now);
+    const at = this.copy(kind, id, ARRIVING);
+    if (at && at.seq !== null) this.removeHeldAt(kind, { project: at.project!, writer: at.writer!, seq: at.seq }, now);
     this.sql.exec('UPDATE records SET slot = ? WHERE kind = ? AND id = ? AND slot = ?', HELD, kind, id, ARRIVING);
     this.sql.exec('UPDATE names SET slot = ? WHERE kind = ? AND id = ? AND slot = ?', HELD, kind, id, ARRIVING);
+  }
+
+  /** Removes the held copy at a stream's number, whatever its id: a number holds one record. */
+  private removeHeldAt(kind: string, at: { project: string; writer: string; seq: number }, now: number): void {
+    for (const other of this.sql.exec<{ id: string }>('SELECT id FROM records WHERE kind = ? AND project = ? AND writer = ? AND seq = ? AND slot = ?', kind, at.project, at.writer, at.seq, HELD).toArray()) {
+      this.removeCopy(kind, other.id, HELD, now);
+    }
   }
 
   /** Removes a copy and its names; a file it was the last to name is unnamed from `at`. */
@@ -378,39 +394,47 @@ export class StoreCopy {
 
   // ---- Files ---------------------------------------------------------------------------------------------------
 
-  private fileState(sha: string): FileState | undefined {
+  /** A file's row's state, or undefined where the copy keeps no row for it. */
+  fileState(sha: string): FileState | undefined {
     return this.sql.exec<{ state: FileState }>('SELECT state FROM files WHERE sha256 = ?', sha).toArray()[0]?.state;
+  }
+
+  /** Whether the bucket holds the file's bytes at `size`, the size the bucket verified them at. */
+  private hasFile(sha: string, size: number): boolean {
+    return this.sql.exec("SELECT 1 FROM files WHERE sha256 = ? AND state = 'held' AND size = ?", sha, size).toArray().length > 0;
   }
 
   /**
    * An upload's leave, judged before the bucket is touched: `not-wanted` unless a shown or arriving copy names the file,
    * `too-large` over `STORE_FILE_MAX_BYTES`, `bad-shape` unless `length` (the request's `Content-Length`) is the size a
-   * copy gives it. The file's row is written as arriving before the answer (a held one stays held). A leaving row is
-   * the object's to settle before this step.
+   * copy gives it. The file's row is written as arriving before the answer (a held one stays held), and the answer is
+   * the row's admission: `held` takes the upload's bytes only for the row that admitted it, never for one written after
+   * the row it was admitted under was deleted. A leaving row is the object's to settle before this step.
    */
-  admit(sha: Hex64, length: number | null): Answer<true> {
+  admit(sha: Hex64, length: number | null): Answer<{ admission: string }> {
     const sizes = this.sql.exec<{ size: number }>('SELECT size FROM names WHERE sha256 = ?', sha).toArray().map((r) => r.size);
     if (sizes.length === 0 || this.fileState(sha) === 'leaving') return refused('not-wanted', 'no record the hub holds for this machine names the file');
     if (length !== null && length > STORE_FILE_MAX_BYTES) return refused('too-large', `a file is at most ${STORE_FILE_MAX_BYTES} bytes`);
     if (length === null || !sizes.includes(length)) return refused('bad-shape', 'Content-Length is required, and is the size the record gives the file');
-    this.sql.exec("INSERT INTO files (sha256, state, size, unnamed) VALUES (?, 'arriving', NULL, NULL) ON CONFLICT (sha256) DO NOTHING", sha);
-    return ok(true);
+    this.sql.exec("INSERT INTO files (sha256, state, size, unnamed, admission) VALUES (?, 'arriving', NULL, NULL, ?) ON CONFLICT (sha256) DO NOTHING", sha, crypto.randomUUID());
+    return ok({ admission: this.sql.exec<{ admission: string }>('SELECT admission FROM files WHERE sha256 = ?', sha).one().admission });
   }
 
   /**
-   * The bucket holds the file's bytes, as the Worker wrote them: its row is held, and every arriving copy that now lacks
-   * nothing is shown. False where the row is leaving (the bytes are being deleted) or gone (only a purge or the
-   * collector removes a row, and nothing tracks the bytes after either): the Worker then deletes what it wrote.
+   * The bucket holds the file's bytes at `size`, as the Worker wrote and the bucket verified them, for the upload `admit`
+   * answered `admission`: its row is held, and every arriving copy that now has each of its files at the size it gives
+   * is shown. False where the row is leaving (the bytes are being deleted), gone, or another than the one that admitted
+   * the upload (its bytes may have been deleted with the row before): the object then deletes what was written.
    */
-  held(sha: Hex64, size: number, now: number): boolean {
-    const state = this.fileState(sha);
-    if (state === undefined || state === 'leaving') return false;
+  held(sha: Hex64, size: number, admission: string, now: number): boolean {
+    const row = this.sql.exec<{ state: FileState; admission: string }>('SELECT state, admission FROM files WHERE sha256 = ?', sha).toArray()[0];
+    if (!row || row.state === 'leaving' || row.admission !== admission) return false;
     this.storage.transactionSync(() => {
       this.sql.exec("UPDATE files SET state = 'held', size = ? WHERE sha256 = ?", size, sha);
       const waiting = this.sql.exec<{ kind: string; id: string }>('SELECT DISTINCT kind, id FROM names WHERE sha256 = ? AND slot = ?', sha, ARRIVING).toArray();
       for (const { kind, id } of waiting) {
         const lacking = this.sql
-          .exec("SELECT 1 FROM names n LEFT JOIN files f ON f.sha256 = n.sha256 WHERE n.kind = ? AND n.id = ? AND n.slot = ? AND (f.state IS NULL OR f.state != 'held') LIMIT 1", kind, id, ARRIVING)
+          .exec("SELECT 1 FROM names n LEFT JOIN files f ON f.sha256 = n.sha256 WHERE n.kind = ? AND n.id = ? AND n.slot = ? AND (f.state IS NULL OR f.state != 'held' OR f.size IS NOT n.size) LIMIT 1", kind, id, ARRIVING)
           .toArray().length > 0;
         if (!lacking) this.promote(kind, id, now);
       }
