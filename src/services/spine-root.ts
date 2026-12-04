@@ -107,6 +107,7 @@ import { stopParts, type Part } from './stop-parts';
 import { allSettling, Work, type Settling } from './work';
 import { startYield } from './sessions/yield';
 import { startReleaseEnder } from './sessions/release-end'; // MAWS #974
+import { startHeldReader } from './sessions/held-reader'; // MAWS #974
 import { locateReleaseCli } from './sheet/release'; // MAWS #974
 
 /**
@@ -172,7 +173,7 @@ export async function openSpineData(profile: string, { build, lock: given, syste
 // P5: `need`, a command waits on the engine host (mawsd wakes a parked one for it; main's host is never parked).
 // The question sheet's C5 (M4, F38): `want`, the sheet's statement of need (mawsd's: the load becomes wanted, and a parked
 // host is woken; resolves once a welcome is current); absent (a stand-in root's hosts), it resolves at once.
-export type SpineHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot' | 'setResync'> & { replay?: HeldReplay; need?(): void; want?(reason: 'sheet' | 'board'): Promise<void>; handoverState?: HostSupervisor['handoverState'] /* O16 panel 1 */; peer?: HostSupervisor['peer'] /* P5 O7 M9: the engine host's welcome, for its capabilities */ };
+export type SpineHosts = Pick<HostSupervisor, 'dispatch' | 'onEvent' | 'onState' | 'onStreaming' | 'streaming' | 'snapshot' | 'setResync'> & { replay?: HeldReplay; need?(): void; want?(reason: 'sheet' | 'board' | 'held' /* MAWS #974 */): Promise<void>; handoverState?: HostSupervisor['handoverState'] /* O16 panel 1 */; peer?: HostSupervisor['peer'] /* P5 O7 M9: the engine host's welcome, for its capabilities */ };
 
 export interface SpineDeps {
   profile: string; // <userData>, the daemon's profile (O3 §1)
@@ -688,6 +689,25 @@ export function startSpine(deps: SpineDeps): SpineRoot {
         released = true;
         boardWaker?.stop();
       }]); // stopped before the index it reads closes
+    }
+    // MAWS #974 (sessions/held-reader.ts): a session MAWS released that sminos holds a message for is started, nothing
+    // sent; the listing is watched while the spine is loaded (mawsd's own watch loads it otherwise: held-watch.ts)
+    if (index.unavailable === null) {
+      const holding = new Work();
+      settling.push(holding);
+      const heldReader = startHeldReader({
+        home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)).catch(() => null), // a test runner's refusal of the real home: nothing watched
+        sessions: {
+          byEngineId: (engineSessionId) => index.sessions.getByEngineId(engineSessionId as SessionId),
+          onChange: (listener) => index.sessions.onChange((record) => listener(record.appId)),
+          acquire: (appSessionId, reason, options) => service.acquire(appSessionId, reason, options),
+        },
+        host: { want: () => hosts.want?.('held') ?? Promise.resolve() },
+        work: holding,
+        log: (line) => console.warn(line),
+      });
+      releasers.push(['held reader', () => heldReader.quiesce()]);
+      parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['held reader', () => heldReader.stop()]); // stopped before the index it reads closes
     }
     // The sweep keeps the machine's interest union (D11): on the embedded shape main's interest report's set
     const inactiveArchive = new InactiveArchive({

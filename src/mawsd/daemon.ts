@@ -147,6 +147,8 @@ import { engineRequests } from './engine-requests';
 import { createArtifactsEndpoint, loadEndpointChunk } from './artifacts-endpoint'; // P5 O5 M2
 import { ENDPOINT_CHANNEL_BASE, ENDPOINT_STOP_MS, loadEndpointModule, NO_ENDPOINT_MODULE, spineChannel, type CheckoutSource, type DaemonServices, type EndpointExtras, type EndpointModule } from './endpoint-seam';
 import { spineProjects } from './projects-seam'; // the project registry
+import { watchHeldForSpine } from './held-watch'; // MAWS #974
+import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: what the held watch saw
 import { sheetSeam, sheetWaitingSeam } from './sheet-seam'; // the question sheet's C6.1; C6.3: what waits, and the watch outside the spine
 import { remoteRegistrationName, sheetReachSink } from './sheet-reach'; // the question sheet's C6.4: the cards registration's file
 import { createServicesFront, ENDPOINT_EVENTS, spineTakes } from './front';
@@ -546,6 +548,31 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     // a provisional yield waits as long as a hello may wait for its upstream (the relay's hold)
     timing: { ...(options.helloHoldMs !== undefined && { provisionalYieldMs: options.helloHoldMs }), ...options.spine?.timing },
     ...(options.spine?.lockWaitMs !== undefined && { lockWaitMs: options.spine.lockWaitMs }),
+  });
+
+  // MAWS #974 (held-watch.ts): sminos's held listing watched while the spine is released, so a message to a session MAWS
+  // released loads it (as an event, waking no engine host) and its held reader starts the session. What the watch has
+  // seen is kept beside the log, so a daemon started again does not load for it once more.
+  const heldAskedPath = join(dir, 'held-asked.json');
+  let heldAsked: string[] = [];
+  try {
+    const kept = JSON.parse(fs.readFileSync(heldAskedPath, 'utf8')) as unknown;
+    if (Array.isArray(kept)) heldAsked = kept.filter((key): key is string => typeof key === 'string');
+  } catch {
+    // none kept yet, or unreadable: nothing seen
+  }
+  const stopHeldWatch = watchHeldForSpine({
+    home: sheetHome,
+    loaded: () => spine.state() === 'loaded' || spine.state() === 'loading',
+    load: () => void spine.ensure('event').catch((error: unknown) => log(`[held watch] the spine did not load: ${error instanceof Error ? error.message : String(error)}`)),
+    asked: {
+      get: () => heldAsked,
+      set: (keys) => {
+        heldAsked = keys;
+        void atomicWriteFile(heldAskedPath, JSON.stringify(keys)).catch((error: unknown) => log(`[held watch] what it saw was not kept: ${error instanceof Error ? error.message : String(error)}`));
+      },
+    },
+    log,
   });
 
   // --- the lock's daemon side (P5 O3-D M5a, Interfaces §L) -------------------------------------------------------------
@@ -1799,6 +1826,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       log(`exiting (${reason})`);
       for (const server of servers) server.close(); // no new client
       await sheetPage.stop(); // the question sheet's C4: its listeners and connections, bounded (STOP_MS), before the endpoint's
+      stopHeldWatch(); // MAWS #974
       clocks.stop();
       idle.stop(); // nothing collects through the bounded exit, an entry the last evaluation queued included
       if (endpoint) {
