@@ -59,9 +59,10 @@ export type PressJudged = { ok: true; press: Press; kind: StoreKind; step(): Pre
 
 // This module's own words. A refusal's `detail`: `not-given` (a kind the machine was not given), `no-session` (a sheet
 // target naming none), `machine` and `sheet` (the standing that was not held). A wait's reason: `no-link`, `not-fresh`,
-// `no-state`, `state-too-old`, `too-new`, `moved`, `admit-failed`, `sheet-unavailable`, `kind-wait`, or the kind's own from
-// `admit` where it is a plain word. A wait's reason is logged by the road, so a kind's that is not a plain word is
-// `kind-wait`. A kind's `detail` on an `admit` refusal is passed on only where it is a plain word, and dropped otherwise.
+// `no-state`, `state-too-old`, `too-new`, `moved`, `admit-failed`, `sheet-unavailable`, `kind-wait`. A kind's own wait on
+// `admit` is always `kind-wait`: the road logs a wait's reason and acts on `moved`, and a plain word can still carry a
+// record's content or pose as the check's own. A kind's `detail` on an `admit` refusal is passed on only where it is a
+// plain word, and dropped otherwise.
 
 /** A kind's `detail` that may be passed on: lower-case letters, digits, `.` and `-`, at most 64 characters. */
 const PLAIN_WORD = /^[a-z0-9.-]{1,64}$/;
@@ -129,7 +130,7 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
     return wait('admit-failed');
   }
   if (!admitted.ok) {
-    if ('wait' in admitted) return wait(typeof admitted.wait === 'string' && PLAIN_WORD.test(admitted.wait) ? admitted.wait : 'kind-wait');
+    if ('wait' in admitted) return wait('kind-wait');
     return settled(admitted.refusal, typeof admitted.detail === 'string' && PLAIN_WORD.test(admitted.detail) ? admitted.detail : undefined);
   }
   const admission = admitted; // `stands` is called on it, as the kind gave it

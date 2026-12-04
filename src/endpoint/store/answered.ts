@@ -12,8 +12,8 @@
 // shape is moved aside, never written over, and the verdicts it owed are lost (a stated limit, docs/tech-debt-tracker.md).
 // Two generations fence what arrives late. The record's own (`generation`) moves at every change of enrollment: an answer,
 // a verdict or a confirmation begun under one is not kept under another, whose file and hub are not the same. A press's
-// send generation moves each time it is handed again: the hub's reply to a send made before is not taken as the reply to
-// the parts queued anew (`sends`, `disposed`).
+// send round is new each time its entry is made or handed again, and lives as long as its entry: the hub's reply to a
+// send made before is not taken as the reply to the parts queued anew (`sends`, `disposed`).
 //
 // A part is kept `keepMs` after the hub confirmed it, and an entry no longer than `STORE_PRESS_MAX_AGE_MS` and `keepMs`
 // after its press was signed (or, out of shape, recorded), whatever the hub said, so the file is bounded with the hub away.
@@ -46,8 +46,9 @@ export class AnswerBook {
   #presses: Record<string, AnsweredEntry> = {};
   #writeFailed = false;
   #generation = 0;
-  /** Each press's send generation, by key (0 where never handed again in this process). */
+  /** Each entry's send round, by key, from one counter, so no round is ever given twice; none for an entry loaded and never handed again. */
   readonly #rounds = new Map<string, number>();
+  #round = 0;
 
   constructor(deps: AnswerBookDeps) {
     this.#deps = deps;
@@ -100,6 +101,7 @@ export class AnswerBook {
       return false;
     }
     this.#presses = next;
+    this.#rounds.set(key, ++this.#round);
     this.#writeFailed = false;
     return true;
   }
@@ -108,7 +110,7 @@ export class AnswerBook {
   again(key: string): void {
     const entry = this.get(key);
     if (entry === undefined) return;
-    this.#rounds.set(key, (this.#rounds.get(key) ?? 0) + 1);
+    this.#rounds.set(key, ++this.#round);
     const lines = 'shapeless' in entry ? null : Object.fromEntries(Object.entries(entry.lines).map(([line, part]) => [line, part === null ? null : { ...part, confirmed: null }]));
     this.#presses[key] = lines === null ? { ...entry, first: { ...entry.first, confirmed: null } } : { ...(entry as ShapedEntry), first: { ...entry.first, confirmed: null }, lines };
     this.#save();
@@ -158,23 +160,23 @@ export class AnswerBook {
     return held !== null && held !== undefined && held.answer === part && held.confirmed === null;
   }
 
-  /** The send generation of each press `parts` names, as the call that sends them goes: what `disposed` holds a reply to. */
-  sends(parts: readonly PressAnswer[]): ReadonlyMap<string, number> {
-    return new Map(parts.map((part) => [part.key, this.#rounds.get(part.key) ?? 0]));
+  /** The send round of each press `parts` names, as the call that sends them goes: what `disposed` holds a reply to. */
+  sends(parts: readonly PressAnswer[]): ReadonlyMap<string, number | undefined> {
+    return new Map(parts.map((part) => [part.key, this.#rounds.get(part.key)]));
   }
 
   /**
    * The hub's answer to a call that sent `sent`: each `confirmed` part kept as it was sent, now confirmed; each `gone`
    * forgotten (a first part with its whole entry: a verdict whose receipt is gone is never sent). A part named in neither
    * stays as it is, to be sent again. An answer that names a part this call did not send is no answer to it: nothing is
-   * done, and false is answered. A part of a press handed again since the call went (`sends`, its send generation then)
+   * done, and false is answered. A part of a press handed again since the call went (`sends`, its send round then)
    * is not disposed of: the reply is to the send before, and the part queued anew goes again.
    */
-  disposed(sent: readonly PressAnswer[], confirmed: readonly PressAnswerRef[], gone: readonly PressAnswerRef[], sends: ReadonlyMap<string, number>): boolean {
+  disposed(sent: readonly PressAnswer[], confirmed: readonly PressAnswerRef[], gone: readonly PressAnswerRef[], sends: ReadonlyMap<string, number | undefined>): boolean {
     const names = new Set(sent.map((answer) => refName(answerRef(answer))));
     if (![...confirmed, ...gone].every((ref) => names.has(refName(ref)))) return false;
     const now = this.#deps.now();
-    const current = (key: string) => (this.#rounds.get(key) ?? 0) === sends.get(key);
+    const current = (key: string) => sends.has(key) && this.#rounds.get(key) === sends.get(key);
     let moved = false;
     for (const ref of confirmed) {
       const entry = this.get(ref.key);
@@ -190,7 +192,7 @@ export class AnswerBook {
     for (const ref of gone) {
       const entry = this.get(ref.key);
       if (entry === undefined || !current(ref.key)) continue;
-      if (ref.part !== 'verdict') delete this.#presses[ref.key];
+      if (ref.part !== 'verdict') this.#forget(ref.key);
       else if (!('shapeless' in entry) && ref.line !== undefined) {
         const lines = { ...entry.lines };
         delete lines[ref.line];
@@ -212,11 +214,17 @@ export class AnswerBook {
       const parts: Array<Part | null> = [entry.first, ...('shapeless' in entry ? [] : Object.values(entry.lines))];
       const done = parts.every((part) => part !== null && part.confirmed !== null && now - part.confirmed > keep);
       if (done || !(now - from <= STORE_PRESS_MAX_AGE_MS + keep)) {
-        delete this.#presses[key];
+        this.#forget(key);
         moved = true;
       }
     }
     if (moved) this.#save();
+  }
+
+  /** An entry dropped, its send round with it. */
+  #forget(key: string): void {
+    delete this.#presses[key];
+    this.#rounds.delete(key);
   }
 
   /** Written whole; a write that fails keeps what is held in memory and is tried again at the next change. */

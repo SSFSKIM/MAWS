@@ -35,16 +35,19 @@
 // enrollment's change moves, and a press's answer, a verdict read and a confirmation are each kept only under the
 // generation they began in. A door that finishes after a reconnect of the same enrollment is still recorded (it applied
 // the press); one that finishes after the enrollment changed is dropped. Every hand-over is made only while the link the
-// sweep began on is the present one, checked in the step of the hand-over itself.
+// sweep began on is the present one and the enrollment it began under is the one written (`target()`, read with no
+// await), checked in the step of the hand-over itself: an enrollment is written before the engine is told of it.
 //
-// What is kept is owned: a receipt or a verdict is copied as JSON when it is taken, and that copy is what is held to its
-// guard, written and sent, so a kind that changes the object it returned changes nothing sent.
+// What is kept is owned: a receipt or a verdict is copied through its canonical form when it is taken, which refuses
+// what is not plain JSON (a non-finite number, an object not plain) rather than mending it, and that copy is what is
+// held to its guard, written and sent, so a kind that changes the object it returned changes nothing sent.
 //
 // Nothing logs content: a line names a kind, a press's key and a refusal's name, never a receipt, a line or a detail a
 // kind gave, and of an error a kind threw nothing at all.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import {
+  canonicalize,
   isPress,
   isPressAnswer,
   isStoreAnswersAnswer,
@@ -85,8 +88,10 @@ export type RoadDeps = {
   timing: StoreTiming;
 };
 
-/** What a press's attempt began under: the sweep's link and the record of answers' enrollment. */
-type Begun = { epoch: number; generation: number };
+/** What a sweep runs under: its link, and the enrollment's target as it was when it began. */
+type Sweep = { epoch: number; target: HubTarget };
+/** What a press's attempt began under: its sweep, and the record of answers' enrollment. */
+type Begun = Sweep & { generation: number };
 /** What one press came to: answered (or its answer queued again), left waiting, passed over, or cut off by the link's end. */
 type Outcome = 'answered' | 'wait' | 'passed' | 'ended';
 type Judged = Extract<PressJudged, { ok: true }>;
@@ -101,10 +106,17 @@ const refusalOf = (refusal: PressRefusal, detail?: string): Refused => (detail =
 /** A press's place in the hub's order, `(recorded, key)`. */
 const placeOf = (handed: HandedPress) => `${handed.recorded}\n${handed.press.key}`;
 
-/** An owned copy of a kind's JSON object, or null where it is not plain JSON (a cycle, a BigInt, not an object). */
+/** The same enrollment: its hub, its machine and its credentials. */
+const sameTarget = (a: HubTarget | null, b: HubTarget) =>
+  a !== null && a.hub === b.hub && a.ref === b.ref && a.credentials.clientId === b.credentials.clientId && a.credentials.clientSecret === b.credentials.clientSecret;
+
+/**
+ * An owned copy of a kind's JSON object, made through its canonical form, or null where it is not plain JSON: a
+ * non-finite number, an object not plain, a cycle, anything `canonicalize` refuses is refused here, never mended.
+ */
 function owned(value: unknown): Record<string, unknown> | null {
   try {
-    const copy: unknown = JSON.parse(JSON.stringify(value));
+    const copy: unknown = JSON.parse(canonicalize(value));
     return typeof copy === 'object' && copy !== null && !Array.isArray(copy) ? (copy as Record<string, unknown>) : null;
   } catch {
     return null;
@@ -234,6 +246,11 @@ export class PressRoad {
     return !this.#stopped && this.#deps.link()?.epoch === epoch;
   }
 
+  /** The sweep's link is the present one, and its enrollment the one written: read with no await. */
+  #on(sweep: Sweep): boolean {
+    return this.#live(sweep.epoch) && sameTarget(this.#deps.target(), sweep.target);
+  }
+
   #once(key: string, line: string): void {
     if (this.#logged.has(key)) return;
     this.#logged.add(key);
@@ -265,7 +282,9 @@ export class PressRoad {
     if (org === null) return;
     // a head too old holds every press back: none is asked for, and the sweep is tried again until a newer one is held
     if (org.tooOld) return this.#armPresses();
-    const { epoch } = at;
+    const target = this.#deps.target();
+    if (target === null) return;
+    const sweep: Sweep = { epoch: at.epoch, target };
     if (this.#pressTimer !== null) clearTimeout(this.#pressTimer);
     this.#pressTimer = null;
     const release = this.#deps.hold('the hosted store presses');
@@ -273,14 +292,13 @@ export class PressRoad {
       let after: { recorded: string; key: string } | null = null;
       let waited = false;
       for (;;) {
-        const target = this.#deps.target();
-        if (target === null || !this.#live(epoch)) return;
+        if (!this.#on(sweep)) return;
         // the head is looked at again before every page: a page asked for makes its presses handed, which cannot be
         // undone, so a head grown too old meanwhile stops the sweep, which starts again from the first page
         const head = this.#deps.check.org();
         if (head === null || head.tooOld) return this.#armPresses();
-        const result = await storeCall(this.#deps.http, target, STORE_PATHS.presses, { v: 1, after });
-        if (!this.#live(epoch)) return;
+        const result = await storeCall(this.#deps.http, sweep.target, STORE_PATHS.presses, { v: 1, after });
+        if (!this.#on(sweep)) return;
         const answer = result.ok ? result.answer : null;
         // held to its call: every press handed after the place asked from, in the hub's order
         const from: string = after === null ? '' : `${after.recorded}\n${after.key}`;
@@ -289,7 +307,7 @@ export class PressRoad {
           return this.#armPresses();
         }
         for (const handed of answer.presses) {
-          const outcome = await this.#press(handed, epoch);
+          const outcome = await this.#press(handed, sweep);
           if (outcome === 'ended') return;
           if (outcome === 'wait') waited = true;
         }
@@ -299,7 +317,7 @@ export class PressRoad {
         after = { recorded: last.recorded, key: last.press.key };
       }
       await this.verdicts();
-      if (!this.#live(epoch)) return;
+      if (!this.#on(sweep)) return;
       if (waited) this.#armPresses();
       else this.#pressTries = 0;
     } finally {
@@ -319,16 +337,16 @@ export class PressRoad {
   }
 
   /** One press along the road. */
-  async #press(handed: HandedPress, epoch: number): Promise<Outcome> {
+  async #press(handed: HandedPress, sweep: Sweep): Promise<Outcome> {
     const key = handed.press.key;
     const shaped = isPress(handed.press) ? handed.press : null;
     const fingerprint = shaped === null ? null : pressFingerprint(shaped);
-    const at: Begun = { epoch, generation: this.#deps.book.generation };
+    const at: Begun = { ...sweep, generation: this.#deps.book.generation };
     // (1) who
     let judged = await judgePress(handed, this.#deps.check);
-    if (!this.#live(epoch)) return 'ended';
+    if (!this.#on(sweep)) return 'ended';
     if (!judged.ok && 'wait' in judged && judged.wait === 'moved') judged = await judgePress(handed, this.#deps.check);
-    if (!this.#live(epoch)) return 'ended';
+    if (!this.#on(sweep)) return 'ended';
     if (!judged.ok && 'wait' in judged) return this.#waits(key, judged.wait);
     // (2) the key: first in the record of answers, where a refusal of (1) is dropped
     const held = this.#deps.book.get(key);
@@ -339,12 +357,12 @@ export class PressRoad {
     if (judged.press.bytes.length > 0 && kind.stage === undefined) return this.#answer(handed, shaped, fingerprint, at, refusalOf('malformed', 'takes-no-file'));
     if (kind.known === undefined) {
       // the door is the lookup: run in the step of the first judgment
-      const ran = await this.#handOver(handed, epoch, judged, (j, h) => kind.door(j.press, { recorded: handed.recorded, files: new Map(), ...pairOf(h) }));
+      const ran = await this.#handOver(handed, sweep, judged, (j, h) => kind.door(j.press, { recorded: handed.recorded, files: new Map(), ...pairOf(h) }));
       return this.#doorDone(handed, shaped, fingerprint, at, kind, ran);
     }
     // ...then at the door, by `known`, in the step of the first judgment, handed the same pair and step
-    const looked = await this.#handOver(handed, epoch, judged, (j, h) => kind.known!(j.press, pairOf(h)));
-    if ('ended' in looked || !this.#live(epoch)) return 'ended';
+    const looked = await this.#handOver(handed, sweep, judged, (j, h) => kind.known!(j.press, pairOf(h)));
+    if ('ended' in looked || !this.#on(sweep)) return 'ended';
     if ('refusal' in looked) return this.#answer(handed, shaped, fingerprint, at, looked);
     if ('wait' in looked) return this.#waits(key, looked.wait);
     let answer: DoorAnswer | null;
@@ -354,7 +372,7 @@ export class PressRoad {
       this.#deps.log(`endpoint: the store's ${kind.name} kind could not look up press ${key}; it waits`);
       return 'wait';
     }
-    if (!this.#live(epoch)) return 'ended';
+    if (!this.#on(sweep)) return 'ended';
     if (answer !== null) return this.#doorAnswered(handed, shaped, fingerprint, at, kind, answer);
     // (3) a key that is new: its files, then `stage`, then the door, each handed over in the step of a judgment of its own
     let dir: string | null = null;
@@ -363,11 +381,10 @@ export class PressRoad {
       if (judged.press.bytes.length > 0) {
         dir = this.#scratchDir();
         for (const sha256 of judged.press.bytes) {
-          const target = this.#deps.target();
-          if (target === null) return 'ended';
+          if (!this.#on(sweep)) return 'ended';
           const path = join(dir, sha256);
-          const got = await getFile(this.#deps.http, target, sha256, path, { stallMs: this.#deps.timing.stallMs, maxBytes: STORE_FILE_MAX_BYTES });
-          if (!this.#live(epoch)) return 'ended';
+          const got = await getFile(this.#deps.http, sweep.target, sha256, path, { stallMs: this.#deps.timing.stallMs, maxBytes: STORE_FILE_MAX_BYTES });
+          if (!this.#on(sweep)) return 'ended';
           if (!got.ok) {
             if ('missing' in got) return this.#answer(handed, shaped, fingerprint, at, refusalOf('file-missing', got.missing));
             this.#once(`fetch:${key}`, `endpoint: a file of the store's ${kind.name} press ${key} could not be fetched (${got.failed}); it waits`);
@@ -375,8 +392,8 @@ export class PressRoad {
           }
           files.set(sha256, path);
         }
-        const staged = await this.#handOver(handed, epoch, null, (j) => kind.stage!(j.press, files));
-        if ('ended' in staged || !this.#live(epoch)) return 'ended';
+        const staged = await this.#handOver(handed, sweep, null, (j) => kind.stage!(j.press, files));
+        if ('ended' in staged || !this.#on(sweep)) return 'ended';
         if ('refusal' in staged) return this.#answer(handed, shaped, fingerprint, at, staged);
         if ('wait' in staged) return this.#waits(key, staged.wait);
         let result: Awaited<ReturnType<NonNullable<StoreKind['stage']>>>;
@@ -386,13 +403,13 @@ export class PressRoad {
           this.#deps.log(`endpoint: the store's ${kind.name} kind could not stage the files of press ${key}; it waits`);
           return 'wait';
         }
-        if (!this.#live(epoch)) return 'ended';
+        if (!this.#on(sweep)) return 'ended';
         if (!result.ok) {
           if ('wait' in result) return this.#waits(key, 'stage');
           return this.#answer(handed, shaped, fingerprint, at, refusalOf(result.refusal, plain(result.detail)));
         }
       }
-      const ran = await this.#handOver(handed, epoch, null, (j, h) => kind.door(j.press, { recorded: handed.recorded, files, ...pairOf(h) }));
+      const ran = await this.#handOver(handed, sweep, null, (j, h) => kind.door(j.press, { recorded: handed.recorded, files, ...pairOf(h) }));
       return await this.#doorDone(handed, shaped, fingerprint, at, kind, ran);
     } finally {
       if (dir !== null) fs.rmSync(dir, { recursive: true, force: true });
@@ -402,13 +419,14 @@ export class PressRoad {
   /**
    * A judgment and its step, and in the step that answered `holds`, `give`: the hand-over. `first` is a judgment already
    * made, whose step is called afresh; null: one is made now. A step or a judgment that says `moved` is judged again from
-   * the top, once, and then waits. Nothing is handed over, and nothing judged again, once the link of `epoch` (the
-   * sweep's) is not the present one: a judgment made on a later link would hold there, and the sweep is not that link's.
+   * the top, once, and then waits. Nothing is handed over, and nothing judged again, once the sweep's link is not the
+   * present one or its enrollment not the one written: a judgment made on a later link would hold there, and the sweep
+   * is not that link's.
    */
-  async #handOver<T>(handed: HandedPress, epoch: number, first: Judged | null, give: (judged: Judged, held: Holds) => Promise<T>): Promise<Handed<T>> {
+  async #handOver<T>(handed: HandedPress, sweep: Sweep, first: Judged | null, give: (judged: Judged, held: Holds) => Promise<T>): Promise<Handed<T>> {
     let judged: PressJudged | null = first;
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      if (!this.#live(epoch)) return { ended: true };
+      if (!this.#on(sweep)) return { ended: true };
       judged ??= await judgePress(handed, this.#deps.check);
       if (!judged.ok) {
         if ('refusal' in judged) return refusalOf(judged.refusal, judged.detail);
@@ -419,8 +437,8 @@ export class PressRoad {
       const ok = judged;
       let step = ok.step();
       if (step instanceof Promise) step = (await step)();
-      // the hand-over, in the step that answered, and only on the sweep's own link: nothing awaits between the three
-      if (!this.#live(epoch)) return { ended: true };
+      // the hand-over, in the step that answered, and only on the sweep's own link and enrollment: nothing awaits between
+      if (!this.#on(sweep)) return { ended: true };
       if (step.is === 'holds') {
         try {
           return { gave: give(ok, step) };
@@ -444,7 +462,7 @@ export class PressRoad {
     const key = handed.press.key;
     if ('ended' in ran) return 'ended';
     if (!('gave' in ran)) {
-      if (!this.#live(at.epoch)) return 'ended';
+      if (!this.#on(at)) return 'ended';
       return 'refusal' in ran ? this.#answer(handed, shaped, fingerprint, at, ran) : this.#waits(key, ran.wait);
     }
     let answer: DoorAnswer;
@@ -452,10 +470,10 @@ export class PressRoad {
       answer = await ran.gave;
     } catch {
       this.#deps.log(`endpoint: the store's ${kind.name} door did not answer press ${key}; it waits`);
-      return this.#live(at.epoch) ? 'wait' : 'ended';
+      return this.#on(at) ? 'wait' : 'ended';
     }
     const outcome = this.#doorAnswered(handed, shaped, fingerprint, at, kind, answer);
-    return this.#live(at.epoch) ? outcome : 'ended';
+    return this.#on(at) ? outcome : 'ended';
   }
 
   /** A door's answer (or `known`'s, which is the door's first): a receipt or a refusal is the press's; a wait sends nothing. */
@@ -548,13 +566,13 @@ export class PressRoad {
     const target = this.#deps.target();
     // as the presses, the answers wait for the state read afresh on the link; a sweep sends them once it is
     if (at === null || !at.fresh || target === null) return;
-    const { epoch } = at;
+    const sweep: Sweep = { epoch: at.epoch, target };
     const book = this.#deps.book;
     book.prune();
     const tried = new Set<PressAnswer>();
     const release = this.#deps.hold('the hosted store answers');
     try {
-      await this.#sendParts(epoch, book.generation, target, tried);
+      await this.#sendParts(sweep, book.generation, tried);
     } finally {
       release();
     }
@@ -565,7 +583,7 @@ export class PressRoad {
    * is sent only under the enrollment it was made in, holds only parts still owed when it goes, and is held to its
    * call's guard; the hub's answer disposes of a part only as the send of it it answers (`AnswerBook.disposed`).
    */
-  async #sendParts(epoch: number, generation: number, target: HubTarget, tried: Set<PressAnswer>): Promise<void> {
+  async #sendParts(sweep: Sweep, generation: number, tried: Set<PressAnswer>): Promise<void> {
     const book = this.#deps.book;
     for (;;) {
       if (book.generation !== generation) return;
@@ -573,7 +591,7 @@ export class PressRoad {
       if (parts.length === 0) break;
       for (const made of answerBatches(parts)) {
         for (const part of made) tried.add(part);
-        if (book.generation !== generation) return;
+        if (book.generation !== generation || !this.#on(sweep)) return;
         const batch = made.filter((part) => book.owes(part));
         if (batch.length === 0) continue;
         const call = { v: 1, answers: batch } as const;
@@ -582,8 +600,8 @@ export class PressRoad {
           return this.#armAnswers();
         }
         const sends = book.sends(batch);
-        const result = await storeCall(this.#deps.http, target, STORE_PATHS.answers, call);
-        if (!this.#live(epoch) || book.generation !== generation) return;
+        const result = await storeCall(this.#deps.http, sweep.target, STORE_PATHS.answers, call);
+        if (!this.#on(sweep) || book.generation !== generation) return;
         // held to its call: each part it names is one this call sent
         if (!result.ok || !isStoreAnswersAnswer(result.answer) || !book.disposed(batch, result.answer.confirmed, result.answer.gone, sends)) {
           this.#deps.log(`endpoint: the store's answers were not answered (${result.ok ? 'an answer out of shape or out of its call' : 'refused' in result ? result.refused : result.failed}); sent again`);
