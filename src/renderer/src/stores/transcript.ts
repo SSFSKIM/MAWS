@@ -25,7 +25,17 @@ export interface JumpRequest {
   // Additive: the jump re-resolved when a staged restart installed its state (the reader asked for it before). The view
   // moves the reader to it only if they have not moved on since.
   reissued?: boolean;
+  // UX wave U3b, landing 2 (M7; decision 26, Interfaces §G), additive: `keepFocus`, the view scrolls and marks the jump
+  // handled without moving the keyboard (a jump asked with `focus: false`; one re-resolved at a staged restart counts as
+  // shown once it has scrolled); `gap`, the pixels kept above a row brought to `start`
+  keepFocus?: true;
+  gap?: number;
 }
+
+// `jumpTo`'s options: `turnId` names the owning turn when the caller knows it (the search then derives that turn alone);
+// UX wave U3b, landing 2 (M7; decision 26, Interfaces §G): `focus: false` leaves the keyboard where it is, `gap` keeps
+// pixels above a row brought to `start`.
+export interface JumpOptions { align?: JumpRequest['align']; turnId?: TurnId; focus?: false; gap?: number }
 
 export interface TranscriptEntry {
   state: TranscriptState;
@@ -106,7 +116,7 @@ export interface TranscriptStore {
   rows(key: string): Row[];
   lastAssistantLine(key: string): string | null;
   activity(key: string): TurnActivity[]; // what each turn did whatever the reader disclosed (C8's summary); stable while no turn changes
-  jumpTo(key: string, id: RowId | CellId, options?: { align?: JumpRequest['align']; turnId?: TurnId }): void; // expands what holds the row, then the view scrolls and focuses; `turnId` names the owning turn when the caller knows it (the search then derives that turn alone)
+  jumpTo(key: string, id: RowId | CellId, options?: JumpOptions): void; // expands what holds the row, then the view scrolls and focuses; `turnId` names the owning turn when the caller knows it (the search then derives that turn alone)
   jumpHandled(key: string, nonce: number): void;
   setFollowing(key: string, following: boolean): void; // a list's report, never a command to another mounted list
   requestSendFollow(key: string): void; // an accepted prompt explicitly returns mounted views to the live end
@@ -330,7 +340,7 @@ interface Attached {
   restartUi: TranscriptUi | null;
   // The last jump asked for while staging: it opened rows of the old state only, so it is resolved again on the
   // installed one, whether or not the view has handled it meanwhile.
-  stagedJump: Pick<JumpRequest, 'focus' | 'align'> | null;
+  stagedJump: Pick<JumpRequest, 'focus' | 'align' | 'keepFocus' | 'gap'> | null;
 }
 
 export function createTranscriptStore() {
@@ -404,7 +414,7 @@ export function createTranscriptStore() {
             const pending = attached.stagedJump ?? entry(key)?.jump ?? null;
             attached.stagedJump = null;
             put(key, { state, phase: 'live', clock: stagedAt > 0 ? { at: stagedAt, wall: Date.now() } : null, jump: null, cronHistory: cronHistoryOf(attached) });
-            if (pending) jump(key, pending.focus, { align: pending.align }, true);
+            if (pending) jump(key, pending.focus, { align: pending.align, ...(pending.keepFocus && { focus: false as const }), ...(pending.gap !== undefined && { gap: pending.gap }) }, true);
           } else put(key, { phase: 'live', cronHistory: cronHistoryOf(attached) });
         },
         (reason: unknown) => {
@@ -454,12 +464,13 @@ export function createTranscriptStore() {
     };
     const toggle = <T>(values: Set<T>, value: T) => (values.has(value) ? values.delete(value) : values.add(value));
     // `jumpTo`, and the re-resolution of a staged jump at install (`reissued`).
-    const jump = (key: string, id: RowId | CellId, options: { align?: JumpRequest['align']; turnId?: TurnId }, reissued: boolean) => {
+    const jump = (key: string, id: RowId | CellId, options: JumpOptions, reissued: boolean) => {
       const current = entry(key);
       if (!current) return;
-      const request = (rowId: RowId): JumpRequest => ({ rowId, focus: id, align: options.align ?? 'center', nonce: ++nonce, ...(reissued ? { reissued } : {}) });
+      const asked = { ...(options.focus === false && { keepFocus: true as const }), ...(options.gap !== undefined && { gap: options.gap }) }; // UX wave U3b, landing 2 (M7)
+      const request = (rowId: RowId): JumpRequest => ({ rowId, focus: id, align: options.align ?? 'center', nonce: ++nonce, ...(reissued ? { reissued } : {}), ...asked });
       const attached = attachments.get(key);
-      if (attached?.restartUi) attached.stagedJump = { focus: id, align: options.align ?? 'center' }; // staging: resolved again at install
+      if (attached?.restartUi) attached.stagedJump = { focus: id, align: options.align ?? 'center', ...asked }; // staging: resolved again at install
       const visible = locate(current.rows, id);
       // UX wave U3 (the U3a document, Interfaces F): the jump's target is the tab's revealed row, replacing the last; what
       // a turn's rows depend on bumps for the turns of the old target and the new (the old one's as it is shown)

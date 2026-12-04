@@ -9,7 +9,7 @@ import { useTranscriptStore } from '../../../stores/transcript';
 import type { SheetSessionKnown } from '../../../stores/sheet';
 import type { Row, RowId } from '../../model/rows';
 import type { TranscriptSource } from '../../source/types';
-import { Disclosures, NO_ACTIONS, TranscriptProvider, type AnswerActionsSource, type RewindInterface, type TranscriptActions } from '../context';
+import { Disclosures, NO_ACTIONS, TranscriptProvider, type AnswerActionsSource, type EditAboveSource, type RewindInterface, type TranscriptActions } from '../context';
 import { RowView } from './Row';
 
 let keys = 0;
@@ -60,6 +60,7 @@ export function renderRow(
     disclosures?: Disclosures; // shared across renders to stand for one transcript whose rows remount
     variant?: 'session' | 'child';
     answerActions?: AnswerActionsSource; // UX wave U3b: the mount's placement of the answers' action rows
+    editAbove?: EditAboveSource; // UX wave U3b, landing 2: the mount's Edit rule above a compaction
     keepInPlace?: (rowId: RowId, ms: number) => void; // board ticket 789: the mounted list's anchor
     sheetSession?: SheetSessionKnown; // the question sheet's C6.2: what the app's panes say of the session for its sheet
   } = {},
@@ -70,6 +71,7 @@ export function renderRow(
     disclosures: options.disclosures ?? new Disclosures(), idPrefix: 't', sessionDirectory: options.sessionDirectory ?? null,
     ...(options.sessionCwd !== undefined && { sessionCwd: options.sessionCwd }),
     ...(options.answerActions !== undefined && { answerActions: options.answerActions }),
+    ...(options.editAbove !== undefined && { editAbove: options.editAbove }),
     ...(options.keepInPlace !== undefined && { keepInPlace: options.keepInPlace }),
     ...(options.sheetSession !== undefined && { sheetSession: options.sheetSession }),
   };

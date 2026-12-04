@@ -12,33 +12,44 @@ export interface Anchored {
   start?: () => number | null; // the row's offset in the list's content, read where no element is mounted
   scrollTo?: (offset: number) => void; // how the list scrolls; the scroller's scrollTop by default
   frame?: (step: () => void) => unknown;
+  // UX wave U3b, landing 2 (Mac shake-out 1): where to keep the row, in px under the scroller's top (a jump's landing),
+  // instead of where it stands now; kept within what the list can scroll, so a row the list's end holds lower stays
+  place?: number;
+  yielded?: () => boolean; // another owner has the scroll (the reader's drag of the scroll bar): it ends at that frame
 }
 
-export function keepInPlace(scroller: HTMLElement, ms: number, { element, start = () => null, scrollTo = (offset) => { scroller.scrollTop = offset; }, frame = (step) => requestAnimationFrame(step) }: Anchored): () => void {
+export function keepInPlace(scroller: HTMLElement, ms: number, { element, start = () => null, scrollTo = (offset) => { scroller.scrollTop = offset; }, frame = (step) => requestAnimationFrame(step), place, yielded = () => false }: Anchored): () => void {
   const offsetOf = (row: HTMLElement) => row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   const mounted = element();
   const first = start();
-  let rendered = mounted === null ? null : offsetOf(mounted); // the row's place on screen, as the reader saw it
-  const placed = first === null ? null : first - scroller.scrollTop; // the same place, in the list's offsets
+  let rendered = place ?? (mounted === null ? null : offsetOf(mounted)); // the row's place on screen, as the reader saw it
+  const placed = place ?? (first === null ? null : first - scroller.scrollTop); // the same place, in the list's offsets
+  // a given place is kept within the list's range: a write the browser would clamp to where the list already is is none
+  const to = (offset: number) => {
+    if (place === undefined) return scrollTo(offset);
+    const within = Math.max(0, Math.min(offset, scroller.scrollHeight - scroller.clientHeight));
+    if (Math.abs(within - scroller.scrollTop) >= 0.5) scrollTo(within);
+  };
   if (rendered === null && placed === null) return () => undefined;
   const until = performance.now() + ms;
   let done = false;
   const stop = () => { done = true; };
   const step = () => {
-    if (done) return;
+    // past its time, or once another owner has the scroll, a frame reads and writes nothing (a frame delayed in a hidden
+    // window would put back a place the reader has long left)
+    if (done || performance.now() >= until || yielded()) return stop();
     const row = element();
     if (row !== null && rendered !== null) {
       const moved = offsetOf(row) - rendered;
-      if (moved !== 0) scrollTo(scroller.scrollTop + moved);
+      if (moved !== 0) to(scroller.scrollTop + moved);
     } else if (row !== null) {
       rendered = offsetOf(row); // mounted again after the list placed it: kept from here
     } else {
       const at = placed === null ? null : start();
       if (at === null || placed === null) return stop(); // gone from the list
-      if (at - placed !== scroller.scrollTop) scrollTo(at - placed);
+      if (at - placed !== scroller.scrollTop) to(at - placed);
     }
-    if (performance.now() < until) frame(step);
-    else stop();
+    frame(step);
   };
   frame(step);
   return stop;
