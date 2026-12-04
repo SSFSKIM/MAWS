@@ -20,11 +20,18 @@
 // are shared with the sheet's frames, the oldest dropped first) answers 404, and the frame mints again. Releasing a
 // ticket forgets it; the frame host drops it in its turn. A frame's link, checked by the frame component, opens as a
 // body's link does: a new tab with no opener and no referrer.
+//
+// The person's files (the Task Board's B7, §33, §37, Y23, Y35): a file is staged with the credential as the body of
+// `POST /api/tasks/files`, one at a time, since the page server reads one such body a browser and answers a second
+// `busy`, which is waited out and sent again; and only while the board's store says the connection takes files
+// (`takesFiles`), so nothing of a file is asked of a service that did not say it takes them. A line with files, new or
+// let go before, goes out only while that holds too: one held stays as it was under its key.
 import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
+import { inTurn, type StageAnswer } from '@shared/attached-files/stage';
 import { boundOf } from '@shared/attached-files/kinds';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
-import { BOARD_WORDS, verdictFor, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
+import { BOARD_WORDS, carriesFiles, verdictFor, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
 import type { BoardApi } from '../api';
 import { BOARD } from '../copy';
 
@@ -50,13 +57,14 @@ export function pageBoardHost(deps: {
   pairing(): number; // the board's store's pairing, which a line is kept under
   wakesMaws(): boolean; // the board's last snapshot read's word, false where absent (P12)
   takesReopen(): boolean; // the board's store's word that the door takes a reopen (B6's W19)
-  takesFiles(): boolean; // a stub in M7's red run
+  takesFiles(): boolean; // the board's store's word that the connection takes files (B7's Y23)
   open?: (url: string, target: string, features: string) => unknown;
-  wait?: (ms: number) => Promise<void>;
+  wait?: (ms: number) => Promise<void>; // a busy staging's wait; a timer by default
 }): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost {
   const opening = (url: string) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer'));
   const unanswered = new Map<string, BoardActLine>(); // each key let go and not yet answered, with the line it carried
   let under = deps.pairing();
+  const stage = inTurn((file) => (deps.takesFiles() ? deps.api.stage(file) : Promise.resolve<StageAnswer>({ ok: false, why: 'failed', message: BOARD_WORDS.filesWait })), deps.wait);
   return {
     newKey,
     async act(line): Promise<BoardActResult> {
@@ -69,6 +77,8 @@ export function pageBoardHost(deps: {
       // a reopen, new or let go before, goes only to a door known on this connection to take it (X2); held, a line let go
       // before stays under its key as it was, and goes again once the door is known to take it
       if (going.act === 'reopen' && !deps.takesReopen()) return { ok: false, why: 'failed', message: BOARD_WORDS.reopenNotRead };
+      // a line with files, new or let go before, goes only over a connection that takes them (Y35)
+      if (carriesFiles(going) && !deps.takesFiles()) return { ok: false, why: 'failed', message: BOARD_WORDS.filesWait };
       if (before === undefined && line.act !== 'reopen' && !deps.current(line.task)) return { ok: false, why: 'failed', message: BOARD.notRead };
       unanswered.set(going.key, going);
       const result = await deps.api.act([going]);
@@ -82,8 +92,10 @@ export function pageBoardHost(deps: {
     get takesReopen() {
       return deps.takesReopen();
     },
-    takesFiles: false,
-    stage: () => Promise.resolve({ ok: false, why: 'failed', message: 'a stub' }),
+    get takesFiles() {
+      return deps.takesFiles();
+    },
+    stage,
     openLink: opening,
     open: opening,
     async frame(document) {

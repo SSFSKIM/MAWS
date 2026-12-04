@@ -23,15 +23,21 @@
 // a row under its text, a comment the store marks wordless its row alone. Every file the card drew is read through the
 // host within one scope, keyed by the task, so a card left for another releases what it read, and ended when the read
 // the card is drawn from no longer allows files (a connection gone, B7's Y23), so no read of a file outlives its grant.
+//
+// The person's attaching (B7's §37, K38 to K41; Y23, Y32, Y35): around an open card's note field, where the surface stages
+// files and its connection takes them (`canAttach`), Attach and a paste into the field choose files, each a tile of the
+// draft with what became of its staging and a Remove; with a file chosen, Comment can be pressed with no words. The
+// door's `file-missing` is said on the card (K39). A line with files held for a connection that takes them says it
+// waits, in Send again's place, with no button (K41).
 import { Checkbox } from 'radix-ui';
 import { useState } from 'react';
 import type { Root } from 'mdast';
 import { readBody, type BodyReading } from '@shared/task-board/body';
 import { setTakesReopen, type BoardFile, type BoardTask } from '@shared/task-board/model';
-import { AttachedFiles, AttachedFileScope } from '../attached-files';
+import { Attaching, AttachedFiles, AttachedFileScope, type AttachingFile } from '../attached-files';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
-import { type TaskMemory, wakeChoice } from './memory';
+import { DRAFT_FILES_MAX, type DraftFile, type TaskMemory, wakeChoice } from './memory';
 import { fileHostOf, TaskMarkdown } from './TaskMarkdown';
 import { askerName, askerSentence, closingOf, dueOf, fullOf, historyOf, projectOf, sentLine, subagentOf, whenOf } from './words';
 
@@ -57,8 +63,8 @@ export interface TaskCardProps {
   onAct(act: TaskAct): void;
   onAgain(): void;
   onTag(tag: string): void;
-  onAttach?(file: Blob, name: string | null): void;
-  onDetach?(ref: string): void;
+  onAttach?(file: Blob, name: string | null): void; // B7: a file chosen for the next act, with its own name or none (a paste)
+  onDetach?(ref: string): void; // B7: a file taken out of the draft
 }
 
 const BUTTON = 'rounded-sm border px-2.5 py-1 whitespace-nowrap outline-accent focus-visible:outline-2';
@@ -216,8 +222,26 @@ function refusalOf(memory: TaskMemory): string | null {
   if (verdict === null) return null;
   if (verdict.verdict === 'stale') return W.stale[verdict.act];
   if (verdict.verdict === 'unknown') return W.unknownTask;
-  if (verdict.verdict === 'refused') return verdict.reason === 'too-many-open' ? W.tooManyOpen : W.keyReused;
+  if (verdict.verdict === 'refused') return verdict.reason === 'file-missing' ? W.fileMissing : verdict.reason === 'too-many-open' ? W.tooManyOpen : W.keyReused;
   return null;
+}
+
+// K41: a line with files held for a connection that takes them, in Send again's place, with no button
+function Waiting() {
+  return (
+    <p data-task-waiting="" className="m-0 text-ui-sm text-fg-muted">
+      {W.filesWait}
+    </p>
+  );
+}
+
+// A draft's file as its tile says it (K38): attaching; staged, with its size; refused, with why
+function tileOf(file: DraftFile): AttachingFile {
+  if (file.state === 'attaching') return { ref: file.ref, name: file.name, state: 'attaching' };
+  if (file.state === 'staged') return { ref: file.ref, name: file.name, state: 'attached', note: W.files.size(file.file.bytes) };
+  const words = W.attaching;
+  const note = file.why === 'too-large' ? (file.kind?.startsWith('video/') ? words.videoTooLarge : words.imageTooLarge) : file.why === 'kind' ? words.kind : file.why === 'full' ? words.full : words.failed;
+  return { ref: file.ref, name: file.name, state: 'refused', note };
 }
 
 // A closed card's Reopen (B6's K26): the one-line field for the reason, which is the memory's note, and Reopen drawn as
@@ -252,23 +276,29 @@ function Reopen({ task, memory, cannot, trouble, onNote, onAct }: Pick<TaskCardP
   );
 }
 
-function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, onNote, onWake, onAct, onAgain }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen'>) {
+function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {} }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen'>) {
   const choice = wakeChoice(task, memory, host.wakesMawsSessions);
   const pending = memory.pending;
-  const busy = pending !== null || !current;
+  // an act out, or one pressed and waiting for its files' stagings: nothing of the draft moves
+  const locked = pending !== null || memory.queued !== null;
+  const busy = locked || !current;
   const hasText = memory.note.length > 0; // whitespace is text, as the door reads it
+  const chosen = memory.files.filter((file) => file.state !== 'refused').length;
+  const canAttach = host.stage !== undefined && host.takesFiles; // B7's Y23, on the connection a line would go out on
   const sentence = askerSentence(task, choice.box);
   return (
     <div className="flex flex-col gap-2.5 border-t border-border pt-3" data-task-acts="">
-      <textarea
-        aria-label={W.fieldName(task.id)}
-        placeholder={W.field}
-        value={memory.note}
-        rows={2}
-        disabled={pending !== null}
-        onChange={(event) => onNote(event.target.value)}
-        className="w-full resize-y rounded-sm border border-border-strong bg-bg px-2 py-1.5 text-fg outline-accent placeholder:text-fg-faint focus-visible:outline-2"
-      />
+      <Attaching files={memory.files.map(tileOf)} onAdd={onAttach} onRemove={onDetach} words={W.attaching} offer={canAttach && chosen < DRAFT_FILES_MAX} disabled={locked}>
+        <textarea
+          aria-label={W.fieldName(task.id)}
+          placeholder={W.field}
+          value={memory.note}
+          rows={2}
+          disabled={locked}
+          onChange={(event) => onNote(event.target.value)}
+          className="w-full resize-y rounded-sm border border-border-strong bg-bg px-2 py-1.5 text-fg outline-accent placeholder:text-fg-faint focus-visible:outline-2"
+        />
+      </Attaching>
       <div className="flex flex-col gap-0.5" data-task-tell="">
         {choice.box !== null ? (
           <>
@@ -298,7 +328,9 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
           </p>
         )}
       </div>
-      {pending?.state === 'not-sent' ? (
+      {pending?.state === 'held' ? (
+        <Waiting />
+      ) : pending?.state === 'not-sent' ? (
         <NotSent lead={unanswered && cannot === null ? W.answerLost : W.notSent} why={cannot ?? trouble} onAgain={onAgain} />
       ) : cannot !== null ? (
         <p data-task-cannot="" className="m-0 text-ui-sm text-fg-muted">
@@ -316,7 +348,7 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
             <button type="button" disabled={busy || !hasText} onClick={() => onAct('decline')} className={QUIET}>
               {W.decline}
             </button>
-            <button type="button" disabled={busy || !hasText} onClick={() => onAct('comment')} className={SECONDARY}>
+            <button type="button" disabled={busy || (!hasText && chosen === 0)} onClick={() => onAct('comment')} className={SECONDARY}>
               {W.comment}
             </button>
             <button type="button" disabled={busy} onClick={() => onAct('done')} className={PRIMARY}>
@@ -389,6 +421,7 @@ function Card(props: TaskCardProps) {
         <>
           <Closing task={task} now={now} reopenable={reopens} files={files} host={host} />
           {reopenable && <Reopen {...props} />}
+          {pending?.state === 'held' && <Waiting />}
           {pending?.state === 'not-sent' && (
             <NotSent
               // a Reopen's says whether the door answered at all, as an open card's act does; any other act on a card

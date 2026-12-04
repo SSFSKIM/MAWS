@@ -64,6 +64,17 @@ export function takesReopenOf(reads: Pick<CardReads, 'live' | 'board' | 'marks'>
 }
 
 /**
+ * Whether the door and the service beside the reader take files (the Task Board's B7, §37, Y23), as `takesReopenOf`
+ * reads its own: the last snapshot read applied carries the set's version 7 or more and the service's word that it reads
+ * and stages files (`readTakesFiles`), and was started and applied in the open connection's present generation. It is
+ * the connection's, not a card's: a card's read held from a connection gone does not let a staging or a line with files
+ * go out (Y35).
+ */
+export function takesFilesOf(reads: Pick<CardReads, 'live' | 'board' | 'marks'>): boolean {
+  return reads.live !== null && reads.board?.ok === true && readTakesFiles(reads.board.board.set, reads.board.files) && reads.marks.board?.fresh === reads.live;
+}
+
+/**
  * What a card is handed: the task with its read's `seq`, `set` and `files`, 'none' where the store read that it holds no such task, why it could not be read
  * where the task's own last read was not had (the connection's trouble before sminos's word), null while it is not read.
  */
@@ -171,9 +182,4 @@ export function createReader(live: () => number | null): Reader {
     start,
     run,
   };
-}
-
-/** A stub (M7's red run). */
-export function takesFilesOf(_reads: Pick<CardReads, 'live' | 'board' | 'marks'>): boolean {
-  return false;
 }

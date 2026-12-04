@@ -13,12 +13,20 @@
 // a row, or a pointer press or a key inside a card; `opened` is called from those two places and from nowhere else, so
 // a surface that mounts the board at an address writes nothing by doing so. A viewing begins when the person chooses a
 // card, by a row or by an address, and writes nothing.
+//
+// The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §37, Y32, Y35): a file chosen on a
+// card is checked here before a byte of it is sent (its first bytes' kind, its size against that kind's bound), drawn
+// in the task's draft at once, and staged through the host while the connection takes files; what the staging answered
+// lands in that task's draft, whichever card shows by then. A press while files are attaching waits for them under the
+// key minted at the press. A line with files is sent only while the host says the connection takes files: otherwise it
+// is held unsent under its key, and goes as it was, by itself, once the host says so again.
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { checkAttached } from '@shared/attached-files/stage';
 import type { BoardActLine, BoardActResult, BoardRead, BoardTask } from '@shared/task-board/model';
 import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
-import { again, answered, opened, press, taskMemory, viewing, wakeChoice, type BoardMemory } from './memory';
+import { again, answered, attach, carriesFiles, detach, hold, opened, press, queue, queuedState, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
 import { NOTE_MAX, TaskCard, type TaskAct } from './TaskCard';
 import { ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead } from './TaskList';
 import { cutTo } from './words';
@@ -175,8 +183,12 @@ export function TaskBoard(props: TaskBoardProps) {
 
   async function send(line: BoardActLine): Promise<void> {
     const pairedAt = epoch();
+    // a line with files goes only over a connection that takes them (Y35): held, it waits under its key as it was
+    if (carriesFiles(line) && !host.takesFiles) return onMemory((current) => hold(current, line.key));
     const result = await host.act(line);
     if (epoch() !== pairedAt) return; // the memory the line was pressed in is let go
+    // not had while the connection stopped taking files: held, never let go as answered
+    if (carriesFiles(line) && !result.ok && result.why === 'failed' && !host.takesFiles) return onMemory((current) => hold(current, line.key));
     onMemory((current) => answered(current, line.key, result));
     setTroubles((current) => {
       if (result.ok) return without(current, line.task);
@@ -186,14 +198,21 @@ export function TaskBoard(props: TaskBoardProps) {
     if (result.ok) onActed?.(line.task);
   }
 
-  function act(task: BoardTask, kind: TaskAct): void {
+  function act(task: BoardTask, kind: TaskAct, minted?: string): void {
     // A Reopen asks the host again at the press whether the door takes one (B6's W19); a reopened task keeps the tab it
     // was chosen under, as a task that closes under its card does (P17), and the list shows it under Open
     if (kind === 'reopen') {
       if (taskMemory(memory, task.id).pending === null && !host.takesReopen) return;
       setPicked({ tab, chosen: task.id });
     }
-    const key = host.newKey();
+    const kept = taskMemory(memory, task.id);
+    // a press while files attach waits for them (§37), its key minted now
+    if (kind !== 'reopen' && kept.pending === null && kept.queued === null && kept.files.some((file) => file.state === 'attaching')) {
+      const pressed = kind;
+      const waiting = host.newKey();
+      return onMemory((current) => queue(current, task.id, pressed, waiting));
+    }
+    const key = minted ?? host.newKey();
     const { wake } = kind === 'reopen' ? { wake: null } : wakeChoice(task, taskMemory(memory, task.id), host.wakesMawsSessions);
     const { line } = press(memory, task, kind, key, wake);
     onMemory((current) => press(current, task, kind, key, wake).memory);
@@ -206,6 +225,47 @@ export function TaskBoard(props: TaskBoardProps) {
     onMemory((current) => again(current, task)?.memory ?? current);
     void send(offered.line);
   }
+
+  // A file chosen on a task's card (K38): checked, drawn in the task's draft, and staged where the connection takes
+  // files; one chosen where it does not attaches nothing
+  async function attachFile(id: string, file: Blob, name: string | null): Promise<void> {
+    if (host.stage === undefined || !host.takesFiles) return;
+    const pairedAt = epoch();
+    const ref = host.newKey();
+    const check = await checkAttached(file);
+    if (epoch() !== pairedAt) return; // the memory it was chosen in is let go
+    onMemory((current) => attach(current, id, ref, name, check));
+    if (!check.ok) return;
+    const result = await host.stage(file);
+    onMemory((current) => staged(current, id, ref, result));
+  }
+
+  // What waits on the memory as it now stands: a press whose files are staged goes, under its key, and one whose file was
+  // refused or taken out is let go; a held line with files goes as it was once the connection takes files again, and a
+  // line not sent while it does not is held (Y35)
+  const takesFiles = host.takesFiles;
+  const fired = useRef(new Set<string>()); // the waiting presses that went, by key
+  const resent = useRef(new Set<string>()); // the held lines sent again, by key, until seen in another state
+  useEffect(() => {
+    for (const [id, kept] of Object.entries(memory.tasks)) {
+      const ready = queuedState(kept);
+      if (ready === 'drop') onMemory((current) => unqueue(current, id));
+      if (ready === 'go' && !fired.current.has(kept.queued!.key)) {
+        fired.current.add(kept.queued!.key);
+        const drawn = card(id);
+        if (drawn !== null && drawn !== 'none' && 'task' in drawn && drawn.task.state === 'open') act(drawn.task, kept.queued!.act, kept.queued!.key);
+        else onMemory((current) => unqueue(current, id));
+      }
+      const pending = kept.pending;
+      if (pending === null || !carriesFiles(pending.line)) continue;
+      if (pending.state !== 'held') resent.current.delete(pending.key);
+      if (!takesFiles && pending.state === 'not-sent') onMemory((current) => hold(current, pending.key));
+      if (takesFiles && pending.state === 'held' && !resent.current.has(pending.key)) {
+        resent.current.add(pending.key);
+        resend(id);
+      }
+    }
+  });
 
   const boardCannot = board !== null && !board.ok && CANNOT.has(board.why) ? W.cannot[board.why as keyof typeof W.cannot] : null;
 
@@ -247,6 +307,8 @@ export function TaskBoard(props: TaskBoardProps) {
           onWake={(wake) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), wake } } }))}
           onAct={(kind) => act(task, kind)}
           onAgain={() => resend(task.id)}
+          onAttach={(file, name) => void attachFile(task.id, file, name)}
+          onDetach={(ref) => onMemory((current) => detach(current, task.id, ref))}
           onTag={(tag) => onView(withFilters(view, tab, { tag }))}
         />
       </div>

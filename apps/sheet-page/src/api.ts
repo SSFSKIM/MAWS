@@ -10,13 +10,15 @@
 // file (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33, §35, Y18): its bytes with
 // the kind the service read from them, which the page draws from memory. And a sealed frame's ticket (§33, §36, Y25): the
 // address the frame host serves a document at, which the page frames; never the board's own route, so the board on or off.
+// And a file staged (§33, §37, J1 b): its bytes as they were chosen, the body of `POST /api/tasks/files`, answered with
+// the id, kind and size the service staged it under, or why not: `busy` while another staging of this browser's is read.
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
 import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
 import type * as z from 'zod';
 import { lineText } from '@shared/task-board/lines';
-import { ATTACHED_KINDS, type AttachedKind } from '@shared/attached-files/kinds';
+import { ATTACHED_KINDS, VIDEO_MAX, type AttachedKind } from '@shared/attached-files/kinds';
 import type { StageAnswer } from '@shared/attached-files/stage';
-import { BoardActResultSchema, BoardReadSchema, isFileId, isTaskId, TaskReadSchema, type BoardActLine, type BoardActResult, type BoardRead, type TaskRead } from '@shared/task-board/model';
+import { BoardActResultSchema, BoardReadSchema, BoardStageSchema, isFileId, isTaskId, TaskReadSchema, type BoardActLine, type BoardActResult, type BoardRead, type TaskRead } from '@shared/task-board/model';
 import { isPairing, type StoredPairing } from './credential';
 import { BOARD, SEND } from './copy';
 
@@ -56,7 +58,7 @@ export interface BoardApi {
   act(lines: readonly BoardActLine[]): Promise<BoardActResult>; // not made, a failure, a 5xx or no answer in time: `failed`
   file(id: string, signal: AbortSignal): Promise<FileAnswer>; // a task's file's bytes; an id that is no file's id is `gone`, and nothing is asked
   frame(document: string): Promise<FrameAnswer>; // a ticket for a sealed frame's document; not made, refused or not answered: `failed`
-  stage(file: Blob): Promise<StageAnswer>; // a stub in M7's red run
+  stage(file: Blob): Promise<StageAnswer>; // a file's bytes staged; past VIDEO_MAX `too-large` and nothing is sent
 }
 
 export const PUT_WAIT_MS = 30_000; // a Send with no answer by then failed, and is offered again under the same keys
@@ -250,7 +252,25 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
       }
     },
 
-    stage: () => Promise.resolve({ ok: false, why: 'failed', message: 'a stub' }),
+    async stage(file) {
+      if (file.size > VIDEO_MAX) return { ok: false, why: 'too-large', message: BOARD.stageTooLarge };
+      try {
+        const response = await authorized('/api/tasks/files', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+        if (response === 'unproven') return { ok: false, why: 'failed', message: BOARD.notConnected };
+        if (response.status === 429) return { ok: false, why: 'busy', message: BOARD.stageBusy };
+        if (response.status === 413) return { ok: false, why: 'too-large', message: BOARD.stageTooLarge };
+        if (response.status !== 200) return { ok: false, why: 'failed', message: BOARD.noAnswer };
+        const answer = BoardStageSchema.safeParse(await read(response));
+        if (!answer.success) return { ok: false, why: 'failed', message: BOARD.noAnswer };
+        const staged = answer.data;
+        if (staged.ok) return 'file' in staged ? { ok: true, file: staged.file } : { ok: false, why: 'failed', message: BOARD.noAnswer };
+        // the service's own refusal: what a card can say of it, and the rest as a failure to try again
+        const why = staged.why === 'busy' || staged.why === 'kind' || staged.why === 'too-large' || staged.why === 'full' ? staged.why : 'failed';
+        return { ok: false, why, message: staged.message };
+      } catch {
+        return { ok: false, why: 'failed', message: BOARD.noAnswer };
+      }
+    },
 
     async act(lines) {
       // one deadline for the whole of it, the answer's body included
