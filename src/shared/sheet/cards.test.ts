@@ -94,7 +94,7 @@ describe('the ids the count counts (V15, V16)', () => {
   it('number the summary’s open for every model of the pinned set', () => {
     let models = 0;
     for (const name of readdirSync(FIXTURES)) {
-      for (const side of ['before', 'after']) {
+      for (const side of ['before', 'after'] as const) {
         const raw = readerModel(name, side); // C10 (§W11): the model this build's reader computes
         if (raw === null) continue; // a side with no readable record
         const sheet = SheetModelSchema.parse(raw);

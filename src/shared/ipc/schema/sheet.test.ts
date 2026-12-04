@@ -64,7 +64,7 @@ describe('the sheet namespace on the wire', () => {
     for (const door of doors) expect(validateCommandOutput('sheet.list', { sessions: [summary], door }).ok, JSON.stringify(door)).toBe(true);
     expect(validateCommandOutput('sheet.list', { sessions: [], door: { known: true } }).ok).toBe(false);
     for (const name of readdirSync(FIXTURES)) {
-      for (const side of ['before', 'after']) {
+      for (const side of ['before', 'after'] as const) {
         const model = readerModel(name, side); // C10 (§W11): the model this build's reader computes
         expect(validateCommandOutput('sheet.read', { model, door: { known: false } }).ok, `${name} ${side}`).toBe(true);
       }
