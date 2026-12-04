@@ -408,6 +408,28 @@ describe('a long transcript is read in windows', () => {
       expect(fs.state().followed).toEqual(FOLLOWED);
     });
 
+    // M12's review: a transcript that stays mounted while it is unshown (the board covering the main area, a minimised
+    // window) asks for no first page when it is shown again, so the follow comes back ahead of the reader's next page
+    it('starts a released quiet follow again as soon as its session is shown, with no page asked', async () => {
+      await fixture.addTranscript(DIR, SESSION, transcript(4));
+      const fs = await start({ reconcileMs: 20, releaseMs: 150 });
+      const interest = source([APP], [APP]);
+      fs.watchInterest(interest.value);
+      await fs.eventsSnapshot(APP, null, {}, true);
+      interest.set({ shown: [] });
+      await expect.poll(() => fs.state().followed, { timeout: 2000, interval: 20 }).toEqual([]);
+      interest.set({ shown: [APP] }); // shown again; no page is asked
+      await expect.poll(() => fs.state().followed, { timeout: 2000, interval: 20 }).toEqual(FOLLOWED);
+      const kinds = [...(fs as unknown as { follows: Map<string, { follow: object }> }).follows.values()].map(({ follow }) => follow.constructor.name);
+      expect(kinds).toEqual([QuietFollow.name]);
+      expect(emitted.filter((e) => (e.name === 'session.eventBatch' || e.name === 'fs.followState') && e.payload.appSessionId === APP)).toEqual([]);
+      // a session shown that never had a follow here gets none ahead of its first page
+      const OTHER = 'app-other' as AppSessionId;
+      interest.set({ interest: [APP, OTHER], shown: [APP, OTHER] });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(fs.state().followed).toEqual(FOLLOWED);
+    });
+
     it('keeps a follow that sends events while its session is in interest, however long it is unshown', async () => {
       await fixture.addTranscript(DIR, SESSION, transcript(4));
       const fs = await start({ reconcileMs: 20, releaseMs: 150 });

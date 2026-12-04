@@ -232,6 +232,9 @@ export class FsService {
   private interest: InterestSource | null = null; // absent (tests, diagnostics), follows are never released for it
   private interested: ReadonlySet<AppSessionId> = new Set();
   private shown: ReadonlySet<AppSessionId> = new Set(); // perf-under-load M12: what some client draws now
+  // perf-under-load M12 (its review): the sessions whose quiet follow was let go while they stayed in interest; shown
+  // again, each is followed again at once, since a transcript that stayed mounted asks for no first page
+  private readonly quietReleased = new Set<AppSessionId>();
   private offInterest: (() => void) | null = null;
   private readonly follows = new Map<string, FollowEntry>(); // by followKey(appSessionId, agentId)
   private readonly starting = new Map<string, Promise<FollowEntry>>();
@@ -582,6 +585,16 @@ export class FsService {
     for (const entry of this.follows.values()) if (this.wanted(entry, next, shown) || this.wanted(entry)) entry.usedAt = now;
     this.interested = next;
     this.shown = shown;
+    // M12's review: a session whose quiet follow was let go is followed again the moment it is shown, before its reader
+    // asks for an older page (a transcript that stayed mounted, under the board or in a minimised window, asks for no
+    // first page when it shows again). One that left interest is forgotten: its next mount asks a first page.
+    for (const id of [...this.quietReleased]) {
+      if (!next.has(id)) this.quietReleased.delete(id);
+      else if (shown.has(id)) {
+        this.quietReleased.delete(id);
+        this.historyFollow(id, true).catch((error: unknown) => this.log(`[fs] cannot follow ${id} again: ${error instanceof Error ? error.message : String(error)}`));
+      }
+    }
     // A session some client holds open again has its list read from now on: the changes gathered meanwhile are read.
     for (const [sessionId, sync] of this.agentSyncs) if ((sync.changed.size > 0 || sync.stale) && this.agentsRead(sessionId)) this.scheduleAgentPass(sessionId, sync);
   }
@@ -601,6 +614,7 @@ export class FsService {
       }
       if (now - entry.usedAt < this.releaseMs) continue;
       this.drop(key, entry, FOLLOW_RELEASED); // a source still attached knows to read the history again
+      if (entry.quiet && entry.agentId === null && this.interested.has(entry.follow.appSessionId)) this.quietReleased.add(entry.follow.appSessionId); // M12's review
     }
   }
 
