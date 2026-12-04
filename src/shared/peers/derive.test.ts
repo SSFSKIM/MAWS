@@ -1,7 +1,8 @@
 // The derivation of who spawned whom (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §1, §4, §6's order;
-// M1's "the derivation"). Rows of one machine are recorded from a real sminos with S1 (./fixtures/); a row of another
-// machine, a `by_machine`, and one id on two machines are shapes one machine's sminos cannot be made to print, so those
-// rows are written here by hand (`row`), each test saying so.
+// M1's "the derivation"). Rows of one machine are recorded from a real sminos with S1 (./fixtures/). A row of another
+// machine, a `by_machine`, one id on two machines, a hand-off's `former`, a `/clear` and a seat's own time are shapes one
+// scratch machine's sminos cannot be made to print without a real engine, so those rows are written here by hand
+// (`row`), under "hand-written rows".
 import { describe, expect, it } from 'vitest';
 import { deriveEdges } from './derive';
 import { cutRow, type SminosRow } from './model';
@@ -24,7 +25,7 @@ describe('the edge, over rows a real sminos printed', () => {
   const named = (alias: string) => rows.find((r) => r.alias === alias)!;
 
   it('reads every recorded row', () => {
-    expect(rows.length).toBe(RECORDED.live.length - RECORDED.vacant);
+    expect(rows.length).toBe(RECORDED.live.length);
   });
 
   it('draws a spawn through origin.spawnerSession: the spawner lists its seats, oldest first, and each seat names it', () => {

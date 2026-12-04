@@ -10,6 +10,8 @@ import type { SminosRow, WireListingRead } from '@shared/peers/model';
 import type { SessionRecord } from '@shared/graph/session';
 import { startPeers, type PeersDeps } from './index';
 import { joinsOf, targetOf, type RemoteRecord } from './projection';
+import { RECORDED } from '@shared/peers/fixtures';
+import { cutRow } from '@shared/peers/model';
 
 const LOCAL = 'local-machine-ref-0001' as MachineRef;
 const VM = 'vm-machine-ref-000002' as MachineRef;
@@ -190,6 +192,21 @@ describe('the projection', () => {
     ]);
     for (const n of [5, 6, 8]) s.addRecord(record(`app-${n}`, ids(n)));
     for (const n of [5, 6, 8]) expect(await s.list(LOCAL, `app-${n}`), String(n)).toEqual({ ok: true, revision: expect.any(Number), readAt: 'now', spawner: { kind: 'withheld' }, spawned: [] });
+  });
+
+  it('reads withheld for a recorded row whose spawner a real sminos made private after the spawn, and names it nowhere', async () => {
+    const s = scene();
+    const rows = RECORDED.private.map(cutRow).filter((r): r is SminosRow => r !== null);
+    const hidden = rows.find((r) => r.alias === 'hidden')!;
+    const orphan = rows.find((r) => r.alias === 'orphan')!;
+    expect(orphan.origin).toEqual({ kind: 'sminos-spawn', spawnerSession: null });
+    s.setLive(rows);
+    s.addRecord(record('app-hidden', hidden.session));
+    s.addRecord(record('app-orphan', orphan.session));
+    const read = await s.list(LOCAL, 'app-orphan');
+    expect(read).toMatchObject({ ok: true, spawner: { kind: 'withheld' }, spawned: [] });
+    expect(JSON.stringify(read)).not.toContain('hidden');
+    expect(aliasesOf(await s.list(LOCAL, 'app-hidden'))).toEqual([]);
   });
 
   it('shows another machine’s session MAWS runs there, found by its appSessionId through main’s remote record, with its spawned seats', async () => {
