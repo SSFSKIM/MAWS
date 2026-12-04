@@ -70,8 +70,9 @@ function useDrawsBesideTheBox(surface: RefObject<HTMLElement | null>): boolean {
 // The raised surface (B8; the owner's "A surface only while needed"): from 8 px above the topmost thing down to the box,
 // which it includes, with the box's radius and the float's edge; what it holds is inset 8 px, and the box lies on its
 // edge. The compact pane's own padding is taken out, and so is the composer column's side padding (`--measure-pad`,
-// which `.thread-column` reads), so SessionPane.tsx is not edited (B1).
-const SURFACE = 'pointer-events-auto min-w-0 flex-1 [&_:has(>.thread-column)]:py-0';
+// which `.thread-column` reads), so SessionPane.tsx is not edited (B1). perf-under-load M7 (board 951): the `:has()` names its
+// subject, a div (both of the pane's columns' holders are), so a change under the pill tests no other element.
+const SURFACE = 'pointer-events-auto min-w-0 flex-1 [&_div:has(>.thread-column)]:py-0';
 const RAISED = [
   'overflow-y-auto rounded-2xl border border-border-strong bg-bg p-2 shadow-float',
   '[&_[data-composer-box]]:-mx-2 [&_[data-composer-box]]:-mb-2 [&_[data-composer-box]]:border-x-transparent [&_[data-composer-box]]:border-b-transparent [&_[data-composer-box]]:shadow-none',

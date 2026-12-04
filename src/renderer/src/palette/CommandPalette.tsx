@@ -170,8 +170,9 @@ export function CommandPalette() {
     // for Radix to release the dialog and restore its opener, then navigate from that real shell focus stop. UX wave
     // U6b-3b: Go to file records where the keyboard is for Esc's second step, which is the opener, not the palette's field.
     // The branch panel's sweep#4: a surface's toggle moves the keyboard too (into the tool it shows, or back to the composer
-    // when it hides the column), and asks where the keyboard is as it runs.
-    const afterClose = id === 'sidebar.focus' || id === 'region.focusNext' || id === 'region.focusPrevious' || id === 'files.goToFile' || id.startsWith('surface.');
+    // when it hides the column), and asks where the keyboard is as it runs. UX wave U3b, landing 2 (M7's review): a
+    // transcript row acts on the focused session pane, which none is while the palette holds the keyboard.
+    const afterClose = id === 'sidebar.focus' || id === 'region.focusNext' || id === 'region.focusPrevious' || id === 'files.goToFile' || id.startsWith('surface.') || id.startsWith('transcript.');
     if (afterClose) {
       closeThen(() => runAction(id));
       return;

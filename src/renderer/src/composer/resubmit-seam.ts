@@ -414,8 +414,8 @@ function reconcileRewind(client: MawsBridge, appSessionId: AppSessionId, flight:
   }
   const { generation } = flight;
   flight.offs.push(
-    client.on('session.eventBatch', ({ appSessionId: id, events }) => {
-      if (id !== appSessionId || flights.get(appSessionId)?.generation !== generation) return;
+    client.onSessionEvents({ appSessionId, kinds: ['process.exited', 'boundary.rewind'] }, ({ events }) => {
+      if (flights.get(appSessionId)?.generation !== generation) return;
       for (const event of events) {
         if (event.kind === 'process.exited') return exited(appSessionId);
         if (event.kind === 'boundary.rewind' && event.targetMessageUuid === target) return rewoundTo(appSessionId, false);

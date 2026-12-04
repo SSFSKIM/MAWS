@@ -1,7 +1,7 @@
 // The phone's cut (the question sheet's C6.3, docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q1, V4,
 // V14 and V15): a pending outcome carries its receipt and nothing longer, the references a phone may fetch, the ids the
 // count counts and those it keeps counted, a door's word as the model's `sent` holds it, and the part's message.
-import { readFileSync, readdirSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cardsItems, cardsOutcome, cardsReferences, liveIds, sentOfPut, SheetCardsBodySchema, waitingIds } from './cards';
@@ -10,6 +10,7 @@ import { summaryOf } from './read';
 import { codePoints } from './text';
 import { cutPages, viewItems } from './view';
 import { receiptOf } from './words';
+import { readerModel } from '../../../test/support/sheet-records';
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/sheet/set/fixtures');
 const AT = '2026-11-30T10:00:00.000Z';
@@ -93,8 +94,8 @@ describe('the ids the count counts (V15, V16)', () => {
   it('number the summary’s open for every model of the pinned set', () => {
     let models = 0;
     for (const name of readdirSync(FIXTURES)) {
-      for (const side of ['before', 'after']) {
-        const raw: unknown = JSON.parse(readFileSync(join(FIXTURES, name, `show.${side}.json`), 'utf8'));
+      for (const side of ['before', 'after'] as const) {
+        const raw = readerModel(name, side); // C10 (§W11): the model this build's reader computes
         if (raw === null) continue; // a side with no readable record
         const sheet = SheetModelSchema.parse(raw);
         expect(waitingIds(sheet), `${name} ${side}`).toHaveLength(summaryOf(sheet, NO_FACTS).open);

@@ -90,6 +90,8 @@ export function isRequestDigest(value: unknown): value is RequestDigest {
 function isAssertion(value: unknown): value is WebAuthnAssertion {
   return exactly(value, ['credentialId', 'authenticatorData', 'clientDataJSON', 'signature']) && [value.credentialId, value.authenticatorData, value.clientDataJSON, value.signature].every(isB64);
 }
+/** An assertion in its exact shape, each part base64url: for what carries one outside an action (store-press.ts). */
+export const isWebAuthnAssertion: (value: unknown) => value is WebAuthnAssertion = isAssertion;
 
 function canonicalizable(value: unknown): boolean {
   try {

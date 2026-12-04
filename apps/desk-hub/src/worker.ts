@@ -7,6 +7,7 @@
 // Desk phase 1's routes are gone (P5 O14 M5b): DX2's `/machine/stream` and `/machine/frames` and the org key's
 // `POST /api/org/keys` and `DELETE /api/org/keys/<id>` get the Worker's own 404, as any path it does not serve. A
 // machine reaches the hub over RL1 alone; `GET /api/org/keys` stays, answering `410 retired` once the copies are purged.
+import { foreignBrowser } from './identity/foreign-site';
 import {
   HISTORY_ATTESTATIONS_ROUTE,
   HISTORY_INVENTORY_PATH,
@@ -171,11 +172,15 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
+
 async function route(request: Request, env: Env): Promise<Response> {
   const config = hubConfig(env);
   if (!config) return json(503, { error: 'not-configured' });
-  const registry = env.REGISTRY.get(env.REGISTRY.idFromName(config.org.id));
   const url = new URL(request.url);
+  if (url.pathname.startsWith('/api/') && foreignBrowser(request, url)) {
+    return json(403, { error: 'foreign-site', message: 'the hub’s API answers a browser only from the hub’s own pages' });
+  }
+  const registry = env.REGISTRY.get(env.REGISTRY.idFromName(config.org.id));
   if (url.pathname === REDEEM_PATH) {
     return request.method === 'POST' ? answer(await registry.redeem(await body(request))) : json(405, { error: 'method-not-allowed' });
   }

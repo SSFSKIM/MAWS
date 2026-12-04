@@ -13,6 +13,8 @@ import { useAttention, type Receipt } from '../../../stores/attention';
 import { PLAN, planBadge, QUESTION } from '../../model/copy';
 import { useDisclosure, useRowSession } from '../context';
 import { Markdown } from '../markdown/Markdown';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // A receipt's words for a plan: a settlement's own, or "Dismissed" for one its terminal dismissed (decision 10's word);
 // a question's answers are never a plan's.
@@ -25,7 +27,7 @@ export function PlanRow({ row }: { row: Extract<Row, { kind: 'plan' }> }) {
   const { ref: body } = useDisclosureMotion<HTMLDivElement>(open, { closedHeight: PREVIEW_PX });
   const [overflows, setOverflows] = useState(false);
   const session = useRowSession();
-  const receipt = useAttention((s) => (session === null || row.outcome !== null ? undefined : s.receipts.get(session)?.get(row.toolUseId)));
+  const receipt = useWhileShown(attentionStore, (s) => (session === null || row.outcome !== null ? undefined : s.receipts.get(session)?.get(row.toolUseId)));
 
   // Measured while collapsed only: an open body has no bound. Open stays in the transcript-wide disclosures while the
   // measurement is this mount's, so an open plan always offers Show less (a virtualiser remount resets the

@@ -144,7 +144,7 @@ export function installAgentsHarness(): void {
   onTranscriptLoading((appSessionId) => {
     if (appSessionId === fakeId('A') && view.session !== null) flushSync(() => setView({ session: null, agentTab: null })); // E7 (M7)
   });
-  fake.client.onEventBatch(({ appSessionId, events }) => seedAttention(appSessionId, events));
+  fake.client.onEventBatch(null, ({ appSessionId, events }) => seedAttention(appSessionId, events));
   const attach = useTranscriptStore.getState().attach;
   useTranscriptStore.setState({
     attach(key, source, options) {

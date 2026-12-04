@@ -28,7 +28,9 @@ function focus(element: HTMLElement): void {
   element.focus({ preventScroll: true });
 }
 
-function modalOwnsFocus(): boolean {
+// UX wave U3b, landing 2 (M7, Interfaces §I): exported, the transcript keys' dialog case (`transcript/keys.ts`); by role, never
+// by name (Settings' dialog has none)
+export function modalOwnsFocus(): boolean {
   return document.activeElement?.closest('[role="dialog"][data-state="open"]:not([data-hover-card]), [role="alertdialog"][data-state="open"], [aria-modal="true"]') !== null;
 }
 

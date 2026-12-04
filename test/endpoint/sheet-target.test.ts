@@ -10,7 +10,7 @@ import { SHEET_BINDING_UNREAD } from '@shared/sheet/model';
 import { Authorizer, type AuthorizeContext, type SessionRanks } from '../../src/endpoint/authorize';
 import { classFloor, judgedOnce, lostAs, NO_SESSION, prepareSheetStanding, type SheetStanding } from '../../src/endpoint/sheet-standing';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
-import { askSheetSession, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed } from '../../src/endpoint/targets';
+import { askSheetSession, resolveTarget, sheetPlacement, SheetUnavailable, type SheetIndexed, type SheetRecordOf } from '../../src/endpoint/targets';
 import { genesis, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
 
 const ORG = 'org-sheet-target';
@@ -228,8 +228,8 @@ describe('the standing check', () => {
       bindings: { ready: () => ready, of: (s) => (reads++, rows.get(s) ?? null) },
       records,
     });
-    expect(step(S, 'view')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s' }); // C6.3: the app session it placed it on
-    expect(step(session(0x302), 'view')).toEqual({ is: 'holds', lane: 'A' });
+    expect(step(S, 'view')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s', keeper: S, keeperGen: 0 }); // C6.3: the app session it placed it on; C8: the keeper judged
+    expect(step(session(0x302), 'view')).toEqual({ is: 'holds', lane: 'A', keeper: session(0x302), keeperGen: 0 });
     expect(step(session(0x3ff), 'view')).toEqual({ is: 'lost' });
     rows.delete(S); // read afresh at each call: nothing captured from before
     expect(step(S, 'view')).toEqual({ is: 'lost' });
@@ -258,7 +258,7 @@ describe('the standing check', () => {
       },
       records: recordsOf([]),
     });
-    expect(step(S, 'view')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s' }); // C6.3: the app session it placed it on
+    expect(step(S, 'view')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s', keeper: S, keeperGen: 0 }); // C6.3: the app session it placed it on
     fails = true;
     expect(step(S, 'view')).toEqual({ is: 'unavailable', unread: true }); // C6.3 (V1): this session's binding, not the bindings
     expect(step(NO_SESSION, 'view')).toEqual({ is: 'lost' }); // reads no binding, so meets no failure
@@ -270,16 +270,16 @@ describe('the standing check', () => {
     const ranks = (withOwns: boolean): SessionRanks => ({ ...fixed(() => true, () => true), ...(withOwns ? { owns: (p) => p !== null && owner.has(p.target.session) } : {}) });
     const ctx = { dispatch: spineOf(new Map(), { ready: true, asked: [] }), bindings: { ready: () => true, of: () => ({ appSessionId: 'app-s' }) }, records: recordsOf([]) };
     const step = await prepareSheetStanding(B, { ...ctx, ranks: async () => ranks(true) });
-    expect(step(S, 'own')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s' });
+    expect(step(S, 'own')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s', keeper: S, keeperGen: 0 });
     expect(step(session(0x303), 'own')).toEqual({ is: 'lost' });
-    expect(step(session(0x303), 'manage')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s' }); // a rank is not ownership
+    expect(step(session(0x303), 'manage')).toEqual({ is: 'holds', lane: 'B', appSessionId: 'app-s', keeper: session(0x303), keeperGen: 0 }); // a rank is not ownership
     expect((await prepareSheetStanding(B, { ...ctx, ranks: async () => ranks(false) }))(S, 'own')).toEqual({ is: 'lost' });
     expect([classFloor('web-cards', 'view'), classFloor('native-mac', 'converse'), lostAs('web-cards'), lostAs('native-mac')]).toEqual(['own', 'converse', 'class', 'grade']);
   });
 
   it('prepares again once for a hand-over judged `moved`, and answers unavailable for a second', async () => {
     const verdicts: Array<'moved' | 'holds'> = [];
-    const stepOf = (): SheetStanding => () => (verdicts.shift() === 'moved' ? { is: 'moved' } : { is: 'holds', lane: 'A' });
+    const stepOf = (): SheetStanding => () => (verdicts.shift() === 'moved' ? { is: 'moved' } : { is: 'holds', lane: 'A', keeper: S, keeperGen: 0 });
     const judge = (step: SheetStanding): string | null => (step(S, 'view').is === 'moved' ? null : 'sent');
     let prepared = 0;
     const prepare = async () => (prepared++, stepOf());
@@ -305,8 +305,46 @@ describe('the standing check', () => {
     const records = recordsOf([{ lane: 'A', session: S, owners: [B] }]);
     const unit = await authorizer(records, spineOf(new Map(), { ready: true, asked: [] }));
     const step = await prepareSheetStanding(B, { ranks: (m) => unit.authorizer.ranks(m, Date.now()), dispatch: spineOf(new Map(), { ready: true, asked: [] }), bindings: { ready: () => true, of: () => null }, records });
-    expect(step(S, 'converse')).toEqual({ is: 'holds', lane: 'A' });
+    expect(step(S, 'converse')).toEqual({ is: 'holds', lane: 'A', keeper: S, keeperGen: 0 });
     unit.setHead(await unit.next());
     expect(step(S, 'converse')).toEqual({ is: 'moved' });
+  });
+
+  // The question sheet's C8 (M4, N21): a sheet is judged on its record's keeper, and on the newer of that and an answer's
+  it('judges the record’s keeper for its storage session and a former keeper, and the newer of it and an answer’s pair', async () => {
+    const [X, Y, Z] = [session(0xc81), session(0xc82), session(0xc83)];
+    const held = new Set([X]); // the member holds X alone
+    let record: SheetRecordOf | null = { storage: X, keeper: Y, keeperGen: 1 };
+    let fails = false;
+    const step = await prepareSheetStanding(B, {
+      ranks: async () => fixed(() => true, (s) => held.has(s)),
+      dispatch: spineOf(new Map(), { ready: true, asked: [] }),
+      bindings: {
+        ready: () => true,
+        of: () => null,
+        record: (s) => {
+          if (fails) throw new Error('the inventory could not be read');
+          return s === X || s === Y || s === Z ? record : null;
+        },
+      },
+      records: recordsOf([X, Y, Z].map((s) => ({ lane: 'A' as const, session: s, owners: [] }))),
+    });
+    // a grant on the storage session alone admits nothing once another session keeps the record, under either address
+    expect([step(X, 'view'), step(Y, 'view')]).toEqual([{ is: 'lost' }, { is: 'lost' }]);
+    held.add(Y);
+    expect([step(X, 'view'), step(Y, 'view')]).toEqual([0, 1].map(() => ({ is: 'holds', lane: 'A', keeper: Y, keeperGen: 1 })));
+    // an answer read under a later keeper than the inventory holds is judged on that keeper; one read under an earlier, on the record's
+    expect(step(X, 'view', { keeper: Z, keeperGen: 2 })).toEqual({ is: 'lost' });
+    held.add(Z);
+    expect(step(X, 'view', { keeper: Z, keeperGen: 2 })).toEqual({ is: 'holds', lane: 'A', keeper: Z, keeperGen: 2 });
+    record = { storage: X, keeper: Z, keeperGen: 2 };
+    expect(step(X, 'view', { keeper: Y, keeperGen: 1 })).toEqual({ is: 'holds', lane: 'A', keeper: Z, keeperGen: 2 });
+    // one generation, two keepers: neither is known to be the newer
+    expect(step(X, 'view', { keeper: Y, keeperGen: 2 })).toEqual({ is: 'moved' });
+    // a session with no record keeps its own, at generation 0
+    expect(step(session(0xc84), 'view')).toEqual({ is: 'lost' });
+    // the inventory's read failing after the bindings said they were ready is this session's own failure
+    fails = true;
+    expect(step(X, 'view')).toEqual({ is: 'unavailable', unread: true });
   });
 });

@@ -21,6 +21,7 @@ import {
   selectSheetModel,
   selectSheetSession,
   selectSheetSessions,
+  selectShownSheet,
   selectSheetSummary,
   SHEET_READ_RESTARTS,
   SHEET_RETRY_MS,
@@ -134,6 +135,28 @@ describe('connectSheets', () => {
     expect(selectSheetSessions(state, APP, { terminal: false, engineSession: B, chain: [A] })).toEqual([B, A]);
     expect(selectSheetSessions(state, at('app-c') as AppSessionId)).toEqual([]);
     off();
+  });
+
+  // The question sheet's C8 (N20): a moved conversation's record is one, under its storage session's key, naming the
+  // session that keeps it; it comes first for the app session whose engine session keeps it, and two records stay two
+  it('finds a moved conversation’s sheet first by its keeper, and lists a record that fell back beside the successor’s own', async () => {
+    const fake = fakeClient();
+    const off = connectSheets(fake.client);
+    // A's record, kept by C (the app session's engine session now); B's own record, an earlier one's
+    await fake.reply('sheet.list', { sessions: [summary(B, { appSessionId: APP }), summary(A, { appSessionId: APP, keeper: C })], door: { known: false } });
+    const state = useSheets.getState();
+    expect(selectSheetSessions(state, APP, { terminal: false, engineSession: C, chain: [A, B] }), 'the record C keeps first').toEqual([A, B]);
+    expect(selectSheetSession(state, APP, { terminal: false, engineSession: C, chain: [A, B] })).toBe(A);
+    off();
+    // the fallback: A's record names no keeper, and C has a record of its own, which is the session's sheet
+    const fell = { ...state, summaries: new Map([[A, summary(A, { appSessionId: APP })], [C, summary(C, { appSessionId: APP })]]) };
+    expect(selectSheetSessions(fell, APP, { terminal: false, engineSession: C, chain: [A] })).toEqual([C, A]);
+    // each reopens: an open naming the record that fell back shows it, beside the successor's own and alone
+    const known = { terminal: false, engineSession: C, chain: [A] };
+    expect(selectShownSheet(fell, APP, known, A), 'beside the successor’s own').toBe(A);
+    expect(selectShownSheet(fell, APP, known, null), 'the session’s own, by default').toBe(C);
+    const alone = { ...state, summaries: new Map([[A, summary(A, { appSessionId: APP, movedTo: C })]]) };
+    expect(selectShownSheet(alone, APP, known, A), 'alone').toBe(A);
   });
 });
 
@@ -399,6 +422,21 @@ describe('another machine’s sheets', () => {
     // this Mac's sessions as before: by the summary alone
     expect(selectSheetSession(state, at('app-local') as AppSessionId)).toBe(A);
     expect(selectSheetSession(state, at(V) as AppSessionId, terminal)).toBeNull();
+  });
+
+  // The branch review: a terminal row that keeps another session's record finds it under that record's own key, which
+  // the machine's changes name; and a conversation that moved keeps both of its records on that machine, ranked as here
+  it('finds the record a terminal session keeps under the record’s own key, and keeps every record of a moved conversation', () => {
+    const run = elsewhere('app-run') as AppSessionId;
+    const state = {
+      local: TEST_MACHINE,
+      summaries: new Map<string, SheetSummary>(),
+      remote: new Map([[OTHER_MACHINE, new Map([[S, summary(S, { appSessionId: elsewhere('app-index') as AppSessionId, keeper: T })], [V, summary(V, { appSessionId: run, moved: true })], [A, summary(A, { appSessionId: run })]])]]),
+    };
+    expect(selectSheetSession(state, elsewhere(T) as AppSessionId, { terminal: true, engineSession: null }), 'the record T keeps').toBe(elsewhere(S));
+    expect(selectSheetSession(state, elsewhere('app-cold') as AppSessionId, { terminal: false, engineSession: T }), 'by its record’s engine session').toBe(elsewhere(S));
+    expect(selectSheetSessions(state, run, { terminal: false, engineSession: A, chain: [V] }), 'the current engine session’s first').toEqual([elsewhere(A), elsewhere(V)]);
+    expect(selectShownSheet(state, run, { terminal: false, engineSession: A, chain: [V] }, elsewhere(V)), 'the one an open names').toBe(elsewhere(V));
   });
 
   it('reads a session no summary was ever said for, its view and its lookup of the questions its watchers name', async () => {

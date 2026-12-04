@@ -30,6 +30,9 @@ import { EditorController, ipcDrafts, type ControllerInputs, type DraftPort, typ
 import { emptyDoc, type ComposerDoc } from './doc';
 import { composerExtensions } from './extensions';
 import type { Serialized } from './serialize';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export type { DraftPort, EditorHandle };
 
@@ -82,7 +85,7 @@ export function Editor(props: EditorProps) {
   const registered = useRegisteredWidgets();
   // P5 O9 M5: what the palette lists and opens is the session's port's (lane A: its bridge's catalog, and only the widgets
   // a lane A read or op backs), worked out again when the session's custody, lane A state or catalog moves
-  const holder = useSessions((s) => s.records.get(appSessionId)?.holder);
+  const holder = useWhileShown(sessionsStore, (s) => s.records.get(appSessionId)?.holder);
   const laneA = useLaneA((s) => s.states.get(appSessionId));
   const laneACatalog = useLaneA((s) => s.catalogs.get(appSessionId));
   const { catalog, widgets } = useMemo(
@@ -90,7 +93,7 @@ export function Editor(props: EditorProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- holder, laneA and laneACatalog are what the port reads
     [appSessionId, client, engineCatalog, registered, holder, laneA, laneACatalog],
   );
-  const hasTranscript = useTranscriptStore((s) => (s.entries[appSessionId]?.rows.length ?? 0) > 0); // the word cut (C2): an empty new chat's box says nothing
+  const hasTranscript = useWhileShown(transcriptStore, (s) => (s.entries[appSessionId]?.rows.length ?? 0) > 0); // the word cut (C2): an empty new chat's box says nothing
   const [mode, setMode] = useState<Serialized['mode']>('send');
   const [busy, setBusy] = useState(false);
   const [historyLine, setHistory] = useState<string | null>(null); // UX wave U4a M6

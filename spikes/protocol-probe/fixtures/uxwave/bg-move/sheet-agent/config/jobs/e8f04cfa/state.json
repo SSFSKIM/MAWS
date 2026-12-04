@@ -1,0 +1,61 @@
+{
+  "state": "working",
+  "detail": "ok",
+  "tempo": "idle",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": [],
+    "drainableMonitors": 0
+  },
+  "fan": [
+    {
+      "id": "a60c5755eb6be9572",
+      "kind": "agent",
+      "label": "probe sub",
+      "startedAt": 1796266575583,
+      "doneAt": 1796266629481
+    },
+    {
+      "id": "ad7a47b32b6a4382b",
+      "kind": "agent",
+      "label": "probe sub",
+      "startedAt": 1796266629493,
+      "doneAt": 1796266629946
+    }
+  ],
+  "tokens": 11,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 313987,
+  "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/e8f04cfa-f030-4f3a-8380-66ca01556f6d.jsonl",
+  "template": "bg",
+  "respawnFlags": [
+    "--plugin-dir",
+    "/scratch/run/probe-m",
+    "--plugin-dir",
+    "/scratch/sminos-plugin",
+    "--permission-mode",
+    "default",
+    "--model",
+    "claude-haiku-4-5"
+  ],
+  "intent": "RUN-AGENT start the agent",
+  "name": "ok",
+  "nameSource": "auto",
+  "sessionId": "e8f04cfa-f030-4f3a-8380-66ca01556f6d",
+  "resumeSessionId": "e8f04cfa-f030-4f3a-8380-66ca01556f6d",
+  "daemonShort": "e8f04cfa",
+  "cliVersion": "x.y.z",
+  "cwd": "/scratch/work",
+  "bgIsolation": "none",
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+  },
+  "interactiveLineage": true,
+  "backend": "daemon",
+  "createdAt": "2026-12-03T02:56:59.986Z",
+  "updatedAt": "2026-12-03T02:57:10.025Z",
+  "firstTerminalAt": null
+}

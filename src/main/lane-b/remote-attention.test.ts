@@ -609,6 +609,38 @@ describe('the listed shape', () => {
     expect(sessions(l)).toEqual([[TERMINAL, [rewritten(q1, TERMINAL)]], ['app-x', [q2]]]);
   });
 
+  // the question sheet's C8 (M4, N21): a moved conversation's item keeps its storage session's id and names its keeper
+  it('draws an item of a record another session keeps on the keeper’s row where it is listed, and never on its id’s session’s (the question sheet’s C8, M4)', () => {
+    const placed = (lanes: Record<string, 'A' | 'B'>, held: string[] = []) => ({ laneOf: (session: string) => lanes[session] ?? null, holds: (app: string) => held.includes(app) });
+    const KEEPER = '5eed0000-0000-4000-8000-0000000000c8';
+    const moved: AttentionItem = { ...sheet('app-t', TERMINAL, 'q1'), sessionId: KEEPER as never };
+    expect(moved.id).toBe(`sheet:${TERMINAL}:q1`);
+    expect(rowOfItem(moved, 'app-t', placed({ [TERMINAL]: 'A', [KEEPER]: 'A' }))).toBe(KEEPER);
+    expect(rowOfItem(moved, 'app-t', placed({ [KEEPER]: 'A' }))).toBe(KEEPER);
+    expect(rowOfItem(moved, 'app-t', placed({ 'app-t': 'B' }))).toBe('app-t'); // a MAWS-run keeper: the machine groups it under its app session
+    expect(rowOfItem(moved, 'app-t', placed({}, ['app-t']))).toBe('app-t');
+    // the keeper's row missing, the storage session's listed: held back, not drawn on the session that no longer keeps it
+    expect(rowOfItem(moved, 'app-t', placed({ [TERMINAL]: 'A' }))).toBeNull();
+    // and its own session's item, as before
+    expect(rowOfItem(sheet('app-t', TERMINAL, 'q2'), 'app-t', placed({ [TERMINAL]: 'A' }))).toBe(TERMINAL);
+  });
+
+  it('holds an item of a record another session keeps until the keeper’s row appears, under the key its id gives (the question sheet’s C8, M4)', () => {
+    const KEEPER = '5eed0000-0000-4000-8000-0000000000c8';
+    const moved: AttentionItem = { ...sheet('app-t', TERMINAL, 'q1'), sessionId: KEEPER as never };
+    const l = lab();
+    l.rosterIs(MINI);
+    l.rows.set(`${MINI}/${TERMINAL}`, 'A');
+    l.listed([moved]);
+    expect(sessions(l)).toEqual([]);
+    expect(l.attention.machine(MINI)!.unplaced).toEqual([moved]);
+    l.rows.set(`${MINI}/${KEEPER}`, 'A');
+    l.attention.rowsChanged();
+    expect(sessions(l)).toEqual([[KEEPER, [rewritten(moved, KEEPER)]]]);
+    expect(l.attention.machine(MINI)!.unplaced).toEqual([]);
+    expect(rewritten(moved, KEEPER).id).toBe(`sheet:${TERMINAL}:q1`);
+  });
+
   it('places nothing and holds no silence while the sessions’ streams speak for the machine', () => {
     const l = lab();
     l.rosterIs(MINI);

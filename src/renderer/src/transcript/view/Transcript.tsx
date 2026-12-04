@@ -9,7 +9,7 @@
 // only returning to the bottom or Jump to latest resumes it. While following, structural changes and measurements
 // keep the end pinned.
 import { elementScroll, measureElement, useVirtualizer } from '@tanstack/react-virtual';
-import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref } from 'react';
 import 'katex/dist/katex.min.css';
 import 'streamdown/styles.css';
 import type { AgentId } from '@shared/graph/ids';
@@ -19,15 +19,16 @@ import { QuietSpinner } from '../../ui/spinner'; // the word cut (T111)
 import { NamedGlyph } from '../../ui/glyph'; // ticket 815
 import { Tip } from '../../ui/tip'; // ticket 815
 import { TouchFact } from '../../ui/touch-fact'; // ticket 815
-import { restingRows, withPlacedRows, withQueueTail } from '../model/derive';
-import { answerActionsOf } from '../model/answer-actions'; // UX wave U3b
+import { queueOnly, restingRows, withPlacedRows, withQueueTail } from '../model/derive';
+import { answerActionsOf, compactionLaunchesOf, discardedBranchOf } from '../model/answer-actions'; // UX wave U3b
 import { compactingRow } from './compacting'; // UX wave U3b (M4)
 import type { CellId, Row, RowId, RowKind, TurnId } from '../model/rows';
 import type { TranscriptSource } from '../source/types';
 import { DEFAULT_ACTIONS } from './default-actions';
-import { AnswerActionsStore, listElementId, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
+import { AnswerActionsStore, EditAboveStore, FindMarks, listElementId, rowElementId, sessionOfStoreKey, TranscriptProvider, useDisclosures, type RewindInterface, type TranscriptActions, type TranscriptContextValue } from './context';
 import { WorkMotion } from './motion';
 import { keepInPlace } from './keep-in-place'; // board ticket 789
+import { LIST_COMMANDED } from '../../lane-a/view/reader-intent'; // UX wave U3b, landing 2's panel (scalpel-3#2)
 import { recordTranscriptScroll, scrollSignature, takeTranscriptCarry, type TranscriptScroll } from './scroll-carry'; // P4-B3
 import { RowView } from './rows/Row';
 import { useSourcePages } from './source-pages'; // the long-transcript window
@@ -37,7 +38,8 @@ import { useBrowserActivityAttachment } from './rows/BrowserActivity'; // E13
 import { listBrowserActivity } from '../../tools/browser/agent/activity'; // E13
 import { withBrowserActivityRows, type BrowserActivityAttachment } from '../model/browser-activity'; // E13
 import type { TranscriptState } from '../model/reduce';
-import type { AppSessionId } from '@shared/graph/ids'; // E13
+import type { AppSessionId, EventId } from '@shared/graph/ids'; // E13; UX wave U3b: EventId
+import type { SessionEvent } from '@shared/graph/events'; // UX wave U3b
 import { useSessions } from '../../stores/sessions'; // UX wave U6b-4c (the branch panel)
 import type { SheetSessionKnown } from '../../stores/sheet'; // the question sheet's C6.2
 import { holdsMessage, liveMarkedRowIds, liveMarksOf, mirrorRows, mirrorsView } from '../../owner/view/mirror'; // UX wave U2b
@@ -45,7 +47,13 @@ import { labelsOf } from '../../owner/view/label'; // UX wave U2b (M7)
 import { foldMoments, momentWatch, type FoldMoments } from '../../stores/folds'; // UX wave U2b (M7)
 import type { StoredRun } from '@shared/owner/folds'; // UX wave U2b (M7)
 import { followsOf, publishFollows } from '../surface/follow'; // UX wave U2b (M5)
+import { isMessageStop, isPromptStop, stepFrom } from '../model/navigation'; // UX wave U3b, landing 2 (M7)
+import { registerPaneControls } from './pane-controls'; // UX wave U3b, landing 2 (M7)
+import { useFindHost } from './find-host'; // UX wave U3b, landing 2 (M10): find, loaded at first use
+import type { FindPages } from './find/controller'; // UX wave U3b, landing 2 (M10)
 import './transcript.css';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // Leaving the end, and the logical end (the virtualiser's total against the committed sizer), are read within a pixel:
 // an animated key scroll's first frames move only 2-3px, and a wider band would pin them back to a grown end.
@@ -67,6 +75,8 @@ function placeRows(element: HTMLElement, startOf: (index: number) => number | un
   }
 }
 export const OVERSCAN = 6;
+// UX wave U3b, landing 2 (Mac shake-out 1): how long a jump to a row's start holds the row at its gap
+const JUMP_HOLD_MS = 1000;
 // Native key/scrollbar motion can finish after its input event; read that tail before retiring its short witness.
 const INPUT_SCROLL_SETTLE_MS = 250;
 
@@ -99,13 +109,25 @@ export function estimateRow(row: Row, answerActions = false): number {
 }
 
 export interface TranscriptListHandle {
-  scrollToIndex(index: number, align: 'start' | 'center' | 'end'): void;
+  // UX wave U3b, landing 2 (M7; Interfaces §G): `gap`, with 'start', lands the row's top that many pixels under the top
+  // inset; with no gap and no inset it does what it did
+  scrollToIndex(index: number, align: 'start' | 'center' | 'end', gap?: number): void;
   scrollToEnd(): void;
   readonly following: boolean;
   readonly scrollElement: HTMLDivElement | null;
   // board ticket 789: keep a row where it is on screen for the given time while rows above it open or close; mounted or
   // not, it is placed by the list's own offset for it (keep-in-place.ts)
   keepInPlace(rowId: string, ms: number): void;
+  // UX wave U3b, landing 2 (M7; Interfaces §G): the index in the drawn list of the first row whose box reaches below the
+  // pane's top inset, -1 for an empty list; the visible band in viewport coordinates (under the top inset, above the
+  // list's bottom edge); and the pixels at the pane's top that an overlay covers, under which a jump to `start` lands
+  firstVisibleIndex(): number;
+  band(): { top: number; bottom: number; left: number; right: number };
+  setTopInset(px: number): void;
+  // UX wave U3b, landing 2 (M10; Interfaces §G): the list's own step of a find reveal: a rectangle (viewport coordinates)
+  // not wholly inside the band is brought a third down it; one that `avoid` covers (a sticky box that stays where it is
+  // as the list moves) is brought a third down the band under it. It opens nothing and scrolls nothing nested
+  reveal(rect: { top: number; bottom: number }, avoid?: { top: number; bottom: number }): void;
 }
 
 export interface TranscriptListProps {
@@ -125,6 +147,10 @@ export interface TranscriptListProps {
   // UX wave U2b (M5, R6), additive: the ids of the rows the list has mounted (the virtual items, overscan included) and
   // the rows they are of, told whenever the mounted ids change
   onMounted?: (ids: readonly string[], rows: readonly Row[]) => void;
+  // UX wave U3b, landing 2 (M7's review), additive: the list was moved by the reader (a wheel or a touch it scrolls, a
+  // press on its scroll bar, a key whose scroll it saw) or by a command of its handle; never by the virtualiser re-aiming
+  // at its rows as they measure, nor by following its end
+  onMoved?: () => void;
 }
 
 // A nested tool/group scroller owns input it can consume. Containment blocks chaining even when its contents fit.
@@ -138,7 +164,7 @@ function nestedScrollerOwns(target: EventTarget | null, scroller: HTMLElement, u
   return false;
 }
 
-export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, estimate = estimateRow, onMounted }: TranscriptListProps) {
+export function TranscriptList({ rows, renderRow, onFollowChange, handle, className, id, takeCarried, onLeave, estimate = estimateRow, onMounted, onMoved }: TranscriptListProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
   const scrollbarPointer = useRef<number | null>(null);
@@ -146,10 +172,19 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // board ticket 789: the stop of the row kept in place while a turn's work opens or folds above it, until it ends; an
   // explicit jump ends it first, or the next frame would put the reader back at the row
   const anchor = useRef<(() => void) | null>(null);
+  // UX wave U3b, landing 2 (Mac shake-out 1): a jump's hold of its row at its gap, and that row; it yields to every
+  // other owner of the scroll: what ends an anchor, and any key, a focus moved in the list to anything but the row it
+  // holds, and the find bar's inset
+  const hold = useRef<{ stop: () => void; row: string } | null>(null);
+  const dropHold = useCallback(() => {
+    hold.current?.stop();
+    hold.current = null;
+  }, []);
   const dropAnchor = useCallback(() => {
     anchor.current?.();
     anchor.current = null;
-  }, []);
+    dropHold();
+  }, [dropHold]);
   useEffect(() => dropAnchor, [dropAnchor]);
   const changeFollow = useCallback((next: boolean) => {
     if (followingRef.current === next) return;
@@ -157,6 +192,28 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     onFollowChange?.(next);
   }, [onFollowChange]);
   const restoreAt = useRef<TranscriptScroll | null>(null); // P4-B3: the carried place, until the mount applies it
+  const movedBy = useRef(onMoved); // UX wave U3b, landing 2 (M7's review): told from listeners bound once
+  useLayoutEffect(() => {
+    movedBy.current = onMoved;
+  });
+  const moved = useCallback(() => movedBy.current?.(), []);
+  // A command of the handle that moves the list (a jump, a find reveal) tells its scroller, so what holds the reader's
+  // place through an older page gives way to it (`keep-place.ts`; the U3b landing 2 panel's scalpel-3#2)
+  const commanded = () => {
+    moved();
+    scrollRef.current?.dispatchEvent(new Event(LIST_COMMANDED));
+  };
+  // UX wave U3b, landing 2 (M7; Interfaces §G): what a jump to `start` keeps clear above its row, the virtualiser's
+  // `scrollPaddingStart`: the pane's top inset (an overlay over it) and the last such jump's own gap
+  const topInset = useRef(0);
+  const startGap = useRef(0);
+  const [paddingStart, setPaddingStart] = useState(0); // the same sum, for the options each render gives
+  // UX wave U3b, landing 2 (M10's fix wave): while an overlay covers the pane's top (the find bar), the list's start
+  // keeps that much room before its first row, so a match in the first rows can be brought out from under it; the
+  // offset moves with the room, so nothing the reader sees moves as the bar opens or closes. None while nothing covers it.
+  const [clearance, setClearance] = useState(0);
+  // the offset the room's change asks for, read before the list grows or shrinks (a shrink clamps the browser's offset)
+  const shifted = useRef<number | null>(null);
   // P2-C start (2026-10-09): the geometry as the follow rule last knew it. The end can move before a queued native
   // scroll event arrives; reaching the end observed before that movement still means the reader returned to latest.
   const known = useRef({ offset: 0, end: 0 });
@@ -233,6 +290,8 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     // End-follow deltas must not enter the virtualiser's iOS-deferred anchor accumulator: a later upward gesture
     // needs real above-reader compensation, but must never replay growth below the reader. The list owns end-follow.
     scrollEndThreshold: -1,
+    scrollPaddingStart: paddingStart, // UX wave U3b, landing 2 (M7): set at once by the handle below
+    paddingStart: clearance, // UX wave U3b, landing 2 (M10's fix wave)
     // Anchoring and explicit row jumps remain the virtualiser's; remember their clamped DOM offset immediately.
     scrollToFn: (offset, options, instance) => {
       readScroll(instance.getTotalSize());
@@ -257,7 +316,11 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     const element = scrollRef.current;
     if (!element) return;
     remember();
-    const scrolled = () => { readScroll(virtualizer.getTotalSize()); };
+    const scrolled = () => {
+      // a key's scroll the list saw: the virtualiser's own scrolls (`scrollToFn`) leave the offset remembered
+      if (movementWitness.current && element.scrollTop !== known.current.offset) moved();
+      readScroll(virtualizer.getTotalSize());
+    };
     // Growth before an input belongs to that input's current end, not an obsolete end from an earlier gesture.
     const observeEnd = () => { known.current.end = Math.max(0, element.scrollHeight - element.clientHeight); };
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -273,6 +336,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     const pointerDown = (event: PointerEvent) => {
       if (event.target === element && event.button === 0 && event.pointerType !== 'touch') {
         dropAnchor(); // board ticket 789: the reader's own scroll input on this transcript ends a turn line's anchor
+        moved();
         scrollbarPointer.current = event.pointerId;
         observeEnd();
         releaseFollow();
@@ -292,7 +356,10 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     };
     const wheel = (event: WheelEvent) => {
       observeEnd();
-      if (event.deltaY !== 0 && !nestedScrollerOwns(event.target, element, event.deltaY < 0)) dropAnchor();
+      if (event.deltaY !== 0 && !nestedScrollerOwns(event.target, element, event.deltaY < 0)) {
+        dropAnchor();
+        moved();
+      }
       if (event.deltaY < 0 && !nestedScrollerOwns(event.target, element)) releaseUpward();
     };
     let touchY: number | null = null;
@@ -300,11 +367,15 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     const touchMove = (event: TouchEvent) => {
       observeEnd();
       const next = event.touches.length === 1 ? event.touches[0].clientY : null;
-      if (next !== null && touchY !== null && next !== touchY && !nestedScrollerOwns(event.target, element, next > touchY)) dropAnchor();
+      if (next !== null && touchY !== null && next !== touchY && !nestedScrollerOwns(event.target, element, next > touchY)) {
+        dropAnchor();
+        moved();
+      }
       if (next !== null && touchY !== null && next > touchY && !nestedScrollerOwns(event.target, element)) releaseUpward();
       touchY = next;
     };
     const key = (event: KeyboardEvent) => {
+      dropHold(); // any key: a Tab may bring a row's action into view, a key may scroll another list
       const editor = event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]');
       const pageKey = ['PageUp', 'PageDown', 'Home', 'End'].includes(event.key);
       const navigation = !editor && (event.key.startsWith('Arrow') || event.key === ' ');
@@ -316,6 +387,13 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       observeEnd();
       armMovement(); // body/editor focus and nested containment do not tell us which list the browser will scroll
     };
+    // a focus moved to anything in the list but the row a jump holds (which the jump focuses itself) ends the hold
+    const focusIn = (event: FocusEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target !== null && target.hasAttribute('data-message') && target.closest('[data-row-id]')?.getAttribute('data-row-id') === hold.current?.row) return;
+      dropHold();
+    };
+    element.addEventListener('focusin', focusIn, true);
     const observer = new ResizeObserver(() => { readScroll(virtualizer.getTotalSize()); });
     observer.observe(element);
     element.addEventListener('scroll', scrolled, { passive: true, capture: true });
@@ -339,8 +417,9 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       element.removeEventListener('touchstart', touchStart, true);
       element.removeEventListener('touchmove', touchMove, true);
       window.removeEventListener('keydown', key, true);
+      element.removeEventListener('focusin', focusIn, true);
     };
-  }, [dropAnchor, readScroll, releaseFollow, remember, virtualizer]);
+  }, [dropAnchor, dropHold, moved, readScroll, releaseFollow, remember, virtualizer]);
 
   // Follow the committed DOM end with an absolute offset, not an index target that can chase later measurements.
   // This command accounts for current sizes, retiring any anchor compensation it already absorbed. Releasing follow
@@ -464,15 +543,52 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
     return () => observer.disconnect();
   }, [pinEnd, readScroll, virtualizer]);
 
+  // UX wave U3b, landing 2 (M10's fix wave): the room at the start drawn, the offset moves by what it changed
+  useLayoutEffect(() => {
+    const to = shifted.current;
+    shifted.current = null;
+    if (to !== null) virtualizer.scrollToOffset(to, { behavior: 'instant' });
+  }, [clearance, virtualizer]);
+
+  // UX wave U3b, landing 2 (M7): the padding takes effect at once, since the handle's callers scroll before a render
+  const padStart = () => {
+    const padding = topInset.current + startGap.current;
+    virtualizer.options.scrollPaddingStart = padding;
+    setPaddingStart(padding);
+  };
   useImperativeHandle(handle, () => ({
-    scrollToIndex: (index, align) => {
+    scrollToIndex: (index, align, gap) => {
       dropAnchor();
+      commanded();
       remember();
+      startGap.current = align === 'start' ? (gap ?? 0) : 0;
+      padStart();
       virtualizer.scrollToIndex(index, { align, behavior: 'instant' });
       leaveIfAway(virtualizer.getTotalSize()); // P2-C
+      // UX wave U3b, landing 2 (Mac shake-out 1): a jump to a row's start at its gap holds the row there while the rows
+      // around it settle. The virtualiser's own reconcile ends after one steady frame, and it leaves a row across the top
+      // edge that measures again (its growth is below its anchor point), which pushed a prompt off its 20 px. Held for
+      // the tint's time at most, and never against another owner of the scroll (`hold`): not armed while the list
+      // follows its end (a jump the end clamps) or the reader drags the scroll bar, which also ends it.
+      const element = scrollRef.current;
+      const id = rowsRef.current[index]?.id;
+      if (align === 'start' && gap !== undefined && element !== null && id !== undefined && !followingRef.current && scrollbarPointer.current === null) {
+        const stop = keepInPlace(element, JUMP_HOLD_MS, {
+          place: topInset.current + gap,
+          element: () => element.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`),
+          start: () => {
+            const at = rowsRef.current.findIndex((row) => row.id === id);
+            return at === -1 ? null : (virtualizer.measurementsCache[at]?.start ?? null);
+          },
+          scrollTo: (offset) => virtualizer.scrollToOffset(offset, { behavior: 'instant' }),
+          yielded: () => scrollbarPointer.current !== null,
+        });
+        hold.current = { stop, row: id };
+      }
     },
     scrollToEnd: () => {
       dropAnchor();
+      commanded();
       remember();
       changeFollow(true);
       pinEnd();
@@ -496,6 +612,40 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
         start,
         scrollTo: (offset) => virtualizer.scrollToOffset(offset, { behavior: 'instant' }),
       });
+    },
+    firstVisibleIndex: () => {
+      const element = scrollRef.current;
+      if (!element || rowsRef.current.length === 0) return -1;
+      return virtualizer.getVirtualItemForOffset(element.scrollTop + topInset.current)?.index ?? rowsRef.current.length - 1;
+    },
+    band: () => {
+      const rect = scrollRef.current?.getBoundingClientRect();
+      return rect ? { top: rect.top + topInset.current, bottom: rect.bottom, left: rect.left, right: rect.right } : { top: 0, bottom: 0, left: 0, right: 0 };
+    },
+    setTopInset: (px) => {
+      dropHold(); // the hold's place was under the old inset
+      const element = scrollRef.current;
+      if (element && px !== topInset.current) shifted.current = Math.max(0, (shifted.current ?? element.scrollTop) + px - topInset.current);
+      topInset.current = px;
+      padStart();
+      virtualizer.options.paddingStart = px;
+      setClearance(px);
+    },
+    reveal: (rect, avoid) => {
+      const element = scrollRef.current;
+      if (!element) return;
+      const view = element.getBoundingClientRect();
+      // the band, under what still covers the match where it covers it (it stays where it is as the list moves)
+      const covered = avoid !== undefined && avoid.top < rect.bottom && avoid.bottom > rect.top;
+      const top = Math.max(view.top + topInset.current, covered ? avoid.bottom : -Infinity);
+      if (!covered && rect.top >= top && rect.bottom <= view.bottom) return;
+      dropAnchor();
+      commanded();
+      remember();
+      // the rectangle's middle a third down the band
+      const offset = element.scrollTop + (rect.top + rect.bottom) / 2 - (top + (view.bottom - top) / 3);
+      virtualizer.scrollToOffset(Math.max(0, offset), { behavior: 'instant' });
+      leaveIfAway(virtualizer.getTotalSize());
     },
   }));
 
@@ -594,10 +744,18 @@ export interface TranscriptProps {
   // the question sheet's C6.2 (Z13), additive: what the session's sheet rows hand the sheet store's selector (the
   // context's `sheetSession`); absent, a row finds its sheet by its summary alone
   sheetSession?: SheetSessionKnown;
+  // UX wave U3b, landing 2 (M7; decisions 24 and 25, Interfaces §I), additive: the mount is a session pane's in MAWS, so
+  // its transcript offers the pane's keys their controls (`pane-controls.ts`) and takes ↑ and ↓ between messages; absent
+  // (the desk, a child's transcript, the harnesses), neither
+  navigationKeys?: boolean;
+  // UX wave U3b, landing 2 (M10; decision 33), additive: the pager find walks for earlier messages where the mount pages
+  // its history itself (lane A's plane transcript); absent, the source's own pager, if it has one
+  findPages?: FindPages;
 }
 
 const NO_ROWS: Row[] = [];
-const NO_TURNS: readonly TurnId[] = []; // UX wave U3b: no rewound branch
+const NO_EVENTS: SessionEvent[] = []; // UX wave U3b: no loose event, and no placement of one
+const NO_PLACEMENT: Map<EventId, TurnId | null> = new Map();
 const CHILD = 'child' as AgentId; // a child transcript's state treats its events as top-level (Derivation, *Child traffic*)
 
 // The store key of a source: its own (`ipcSource` names the app session and agent), else one per source object.
@@ -621,6 +779,29 @@ const focusIsHereOrNowhere = (root: HTMLElement | null) => {
   return active === null || active === document.body || (root?.contains(active) ?? false);
 };
 
+// UX wave U3b, landing 2 (M7; decisions 24 and 25): the pixels kept above a prompt or message the keyboard brought to
+// the top; how long after a pointer press on a message its focus counts as the pointer's (Desktop's test); how long the
+// prompt's tint lasts, past its 1.2 s fade, before it is taken off where no animation ended it
+const KEYED_GAP = 20;
+const POINTER_FOCUS_MS = 500;
+const TINT_MS = 1300;
+const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+const NO_POINTER = { row: null, at: -Infinity };
+// The tint on a row's bubble (`transcript.css`), taken off when its fade ends, or after it where no animation ran
+function tint(element: HTMLElement): void {
+  element.setAttribute('data-tint', '');
+  const ended = (event: AnimationEvent) => {
+    if (event.animationName === 'transcript-prompt-tint') off();
+  };
+  const timer = setTimeout(() => off(), TINT_MS);
+  element.addEventListener('animationend', ended);
+  function off() {
+    clearTimeout(timer);
+    element.removeEventListener('animationend', ended);
+    element.removeAttribute('data-tint');
+  }
+}
+
 const NO_TAIL: readonly Row[] = [];
 const NOTHING_WITHDRAWN: ReadonlySet<string> = new Set();
 
@@ -637,9 +818,20 @@ const queuedRows = (rows: Row[], { activity, withdrawn, tail, waiting }: Omit<Co
 const outsideMessages = new Map<string, Map<symbol, boolean>>();
 const outsideHolds = (key: string) => [...(outsideMessages.get(key)?.values() ?? [])].some(Boolean);
 
-export function Transcript({ source, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession }: TranscriptProps) {
+// UX wave U3b, landing 2 (decision 35, Interfaces §P): the mount's own reader of the session's running launch, through the
+// hook its actions give, told to the mount's Edit store as it changes. A component of its own, so that a mount whose
+// actions give no hook calls none, and a change of the launch or of its process re-renders the rows whose entry changed,
+// never the transcript.
+function RunningLaunch({ actions, appSessionId, store }: { actions: TranscriptActions; appSessionId: AppSessionId; store: EditAboveStore }) {
+  const launch = actions.useRunningLaunch!(appSessionId); // rendered only where the actions give the hook
+  useLayoutEffect(() => store.setRunningLaunch(launch), [store, launch]);
+  useLayoutEffect(() => () => store.setRunningLaunch(null), [store]);
+  return null;
+}
+
+export function Transcript({ source, variant, actions, rewind, renderRequest, onFollowChange, className, handle, sessionDirectory, sessionCwd, tail = NO_TAIL, withdrawn = NOTHING_WITHDRAWN, startAt, presentation, ownerLane, atRest = false, browserActivity = true, placed = NO_TAIL, promptAuthor, waiting, compacting = null, modDraws, summaries, sheetSession, navigationKeys = false, findPages }: TranscriptProps) {
   const storeKey = storeKeyOf(source);
-  const stored = useTranscriptStore((state) => state.entries[storeKey]?.rows ?? NO_ROWS);
+  const stored = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.rows ?? NO_ROWS);
   const derived = useMemo(() => {
     const state = atRest ? useTranscriptStore.getState().entries[storeKey]?.state : undefined; // read when the rows change, as the rows are
     return placedRows(state, stored, { atRest, placed });
@@ -674,7 +866,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // it, the rows are mirrored: a render that sees a first mark in the tail before the flag is written draws them as they
   // are, with the turn fold, and is replaced before paint.
   const outsideMessage = useMemo(() => holdsMessage(tail) || holdsMessage(placed), [tail, placed]);
-  const storedView = useTranscriptStore((state) => {
+  const storedView = useWhileShown(transcriptStore, (state) => {
     const ui = state.entries[storeKey]?.state.ui;
     return ui ? `${ui.ownerLane ?? false} ${ui.tailMessage ?? 'unset'} ${ui.modDraws ?? 'unset'}` : null;
   });
@@ -701,10 +893,10 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     },
     [storeKey, mount],
   );
-  const mirrored = useTranscriptStore((state) => mirrorsView(state.entries[storeKey]?.state.ui));
-  const openStretches = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.openStretches);
-  const storedMarks = useTranscriptStore((state) => (mirrored ? liveMarkedRowIds(state.entries[storeKey]?.state) : ''));
-  const working = useTranscriptStore((state) => state.entries[storeKey]?.working ?? false) && !atRest;
+  const mirrored = useWhileShown(transcriptStore, (state) => mirrorsView(state.entries[storeKey]?.state.ui));
+  const openStretches = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.openStretches);
+  const storedMarks = useWhileShown(transcriptStore, (state) => (mirrored ? liveMarkedRowIds(state.entries[storeKey]?.state) : ''));
+  const working = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.working ?? false) && !atRest;
   // UX wave U2b (M7; §M): each closed line's words, from the rows the mirror runs over and the session's turns (read when
   // the rows change, as the rows are), the stored runs and whether the turn runs
   const labels = useMemo(
@@ -716,7 +908,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     [queued, mirrored, openStretches, storedMarks, tail, labels],
   );
   // P2-E1: a mount that starts later in the session shows the rows from `startAt`'s index, none while it answers null
-  const loaded = useTranscriptStore((state) => state.entries[storeKey]?.phase === 'live');
+  const loaded = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.phase === 'live');
   // UX wave U2b (M7; §M, "The reads"; the review's finding 1): a round of reads of the mod's summaries at each close of
   // a stretch and each end of a turn, the two moments at which the mod asks, told by their own identities (a stretch
   // newly closed, a turn newly ended), so a batch that brings several, or ends a turn and starts the next, still starts
@@ -744,18 +936,29 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // change of the list and published to the rows through this mount's store; a rewound branch's rows are skipped, revealed
   // or not (the branch panel's finding 1); in the to-human view, told the rows before its fold, so a closed stretch's head
   // text carries its turn's folded answer (statement 13)
-  const discarded = useTranscriptStore((state) => state.entries[storeKey]?.state.hidden?.turns ?? NO_TURNS);
+  // (M7a's review, finding 1): and the boundaries that landed between a rewound branch's turns, drawn with no turn of
+  // their own, by the store's placement of them; read when the branch or the loose events change
+  const hidden = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.hidden ?? null);
+  const loose = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.loose ?? NO_EVENTS);
+  const discarded = useMemo(() => discardedBranchOf({ hidden, loose, placement: useTranscriptStore.getState().entries[storeKey]?.state.placement ?? NO_PLACEMENT }), [hidden, loose, storeKey]);
   const placement = useMemo(() => answerActionsOf(rows, discarded, mirrored ? queued : undefined), [rows, discarded, mirrored, queued]);
   const [answerActions] = useState(() => new AnswerActionsStore());
   useLayoutEffect(() => answerActions.publish(placement), [answerActions, placement]);
+  // UX wave U3b, landing 2 (decision 35, Interfaces §P): beside it, which processes made the compaction boundaries each
+  // message's rewind would cross, read over the rows before the view's own fold, so a closed stretch hides none; the
+  // mount's store weighs them against the session's running launch, which `RunningLaunch` follows
+  const crossed = useMemo(() => compactionLaunchesOf(queued, discarded), [queued, discarded]);
+  const [editAbove] = useState(() => new EditAboveStore());
+  const [findMarks] = useState(() => new FindMarks()); // UX wave U3b, landing 2 (M10): the rows' marks, once find has loaded
+  useLayoutEffect(() => editAbove.publish(crossed), [editAbove, crossed]);
   const estimate = useCallback((row: Row) => estimateRow(row, placement.has(row.id)), [placement]);
-  const jump = useTranscriptStore((state) => state.entries[storeKey]?.jump ?? null);
-  const failed = useTranscriptStore((state) => (state.entries[storeKey]?.phase === 'failed' ? (state.entries[storeKey].error ?? '') : null));
+  const jump = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.jump ?? null);
+  const failed = useWhileShown(transcriptStore, (state) => (state.entries[storeKey]?.phase === 'failed' ? (state.entries[storeKey].error ?? '') : null));
   // The UX wave, U9 (O-39, A3): a read with nothing to draw says so, on every route; the word cut (T111): by the quiet
   // spinner, which shows nothing for its first half second
-  const reading = useTranscriptStore((state) => state.entries[storeKey] === undefined || state.entries[storeKey].phase === 'hydrating');
+  const reading = useWhileShown(transcriptStore, (state) => state.entries[storeKey] === undefined || state.entries[storeKey].phase === 'hydrating');
   const waitingForHistory = reading && rows.length === 0;
-  const reach = useTranscriptStore((state) => state.entries[storeKey]?.reach ?? null);
+  const reach = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.reach ?? null);
   const [following, setFollowing] = useState(true);
   const listRef = useRef<TranscriptListHandle>(null);
   const keepRow = useCallback((rowId: RowId, ms: number) => listRef.current?.keepInPlace(rowId, ms), []); // board ticket 789
@@ -763,7 +966,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // reaches the top, the reader's place kept through each (lane A's rules, source-pages.ts)
   const pages = useSourcePages(source, storeKey, listRef, rows, atRest);
   // Reader movement is local to each list, even when two views share a key. Only an accepted send requests follow.
-  const sendFollowRequest = useTranscriptStore((state) => state.entries[storeKey]?.sendFollowRequest ?? 0);
+  const sendFollowRequest = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.sendFollowRequest ?? 0);
   const lastSendFollow = useRef({ storeKey, request: sendFollowRequest });
   useLayoutEffect(() => {
     const requested = lastSendFollow.current.storeKey === storeKey && sendFollowRequest > lastSendFollow.current.request;
@@ -774,7 +977,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   const [motion] = useState(() => new WorkMotion());
   // UX wave U2b (R5): no turn folds while the view is in force, so a fold the reader started is settled at once, before
   // paint, as the flag sets: the view draws no row that waits on its close, and the turn is folded once the flag clears
-  const noTurnFold = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.noTurnFold === true);
+  const noTurnFold = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.noTurnFold === true);
   useLayoutEffect(() => {
     if (noTurnFold) motion.settleFolds();
   }, [noTurnFold, motion]);
@@ -789,7 +992,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // UX wave U2b (R6; decision 15): a jump's reveal ends when the row that holds its target (looked up again among the
   // drawn rows at each change of them: a cell's is the run that holds it) has been in the list's mounted range since the
   // jump and no longer is; a jump whose row has not yet mounted keeps it. The next jump replaces it in the store.
-  const revealed = useTranscriptStore((state) => state.entries[storeKey]?.state.ui.revealed);
+  const revealed = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.revealed);
   const reveal = useRef<{ id: RowId | CellId | undefined; seen: boolean; mounted: ReadonlySet<string>; rows: readonly Row[] }>({ id: undefined, seen: false, mounted: new Set(), rows: NO_ROWS });
   const checkReveal = useCallback(() => {
     const at = reveal.current;
@@ -831,14 +1034,98 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     readerMoved.current = true;
   }, []);
 
+  // UX wave U3b, landing 2 (M7; decisions 24 and 25, Interfaces §I): the prompt chords and the message arrows, over the
+  // rows the list draws. A chord steps from the prompt it last jumped to while nothing has moved the list since (the
+  // reader's input on it, another jump, any other command of its handle: `listMoved`), else from the first row in view.
+  const drawn = useRef<readonly Row[]>(NO_ROWS);
+  useLayoutEffect(() => {
+    drawn.current = requests.rows; // UX wave U3b, landing 2 (M7): what the keys step over
+  }, [requests.rows]);
+  const lastPrompt = useRef<{ id: RowId; asked: boolean } | null>(null);
+  const tinted = useRef<RowId | null>(null);
+  const pointed = useRef<{ row: Element | null; at: number }>(NO_POINTER);
+  const pointerFocused = useRef<Element | null>(null);
+  const prompt = useCallback((direction: -1 | 1, from: 'transcript' | 'elsewhere') => {
+    const list = listRef.current;
+    if (!list) return;
+    const rows = drawn.current;
+    const last = lastPrompt.current;
+    const at = last === null || last.asked ? -1 : rows.findIndex((row) => row.id === last.id);
+    const to = stepFrom(rows, isPromptStop, at === -1 ? list.firstVisibleIndex() : at, direction);
+    if (to === -1) {
+      // past the last prompt, the list's end; at the first loaded one, the top of what is loaded
+      lastPrompt.current = null;
+      if (direction === 1) list.scrollToEnd();
+      else if (rows.length > 0) list.scrollToIndex(0, 'start');
+      return;
+    }
+    const id = rows[to]!.id;
+    lastPrompt.current = { id, asked: true };
+    tinted.current = id;
+    useTranscriptStore.getState().jumpTo(storeKey, id, { align: 'start', gap: KEYED_GAP, ...(from === 'elsewhere' && { focus: false as const }) });
+  }, [storeKey]);
+  const listMoved = useCallback(() => {
+    lastPrompt.current = null;
+  }, []);
+  const pointerDown = useCallback((event: ReactPointerEvent) => {
+    moved();
+    pointed.current = { row: event.target instanceof Element ? event.target.closest('[data-message]') : null, at: performance.now() };
+  }, [moved]);
+  // A message's focus is the pointer's when a pointer press on that message came in the 500 ms before it
+  const focused = useCallback((event: ReactFocusEvent) => {
+    const target = event.target;
+    if (!target.hasAttribute('data-message')) return;
+    const { row, at } = pointed.current;
+    pointerFocused.current = row === target && performance.now() - at <= POINTER_FOCUS_MS ? target : null;
+  }, []);
+  // UX wave U3b, landing 2 (M10; decisions 32 to 34): find, loaded at the pane's first ⌘F or ⌘G; it walks the mount's
+  // pager for earlier messages, or the source's own, and counts no row the mount leaves to the queue
+  const pager = findPages ?? pages.pager;
+  const pagerRef = useRef(pager);
+  useLayoutEffect(() => {
+    pagerRef.current = pager;
+  }, [pager]);
+  const queueOnlyRow = useCallback((row: Row) => queueOnly(row, withdrawn, waiting), [withdrawn, waiting]);
+  const find = useFindHost({ storeKey, disclosures, list: listRef, drawn, idPrefix, pages: () => pagerRef.current, queueOnly: queueOnlyRow, marks: findMarks, root: rootRef });
+  const findKeyDown = find.keyDown;
+  const keyDown = useCallback((event: ReactKeyboardEvent) => {
+    moved();
+    findKeyDown(event); // Esc for the open find bar, wherever in the pane the keyboard is
+    // ↑ and ↓ between messages: only on a message's own wrapper, focused from the keyboard (a jump), never the pointer
+    if (!navigationKeys || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
+    const target = event.target as Element;
+    if (target !== document.activeElement || !target.hasAttribute('data-message') || pointerFocused.current === target) return;
+    const rows = drawn.current;
+    const at = rows.findIndex((row) => rowElementId(idPrefix, row.id) === target.id);
+    if (at === -1) return;
+    event.preventDefault();
+    const to = stepFrom(rows, isMessageStop, at, event.key === 'ArrowUp' ? -1 : 1);
+    if (to !== -1) useTranscriptStore.getState().jumpTo(storeKey, rows[to]!.id, { align: 'start', gap: KEYED_GAP });
+  }, [moved, findKeyDown, navigationKeys, idPrefix, storeKey]);
+  // A MAWS session pane's transcript offers the pane's keys its controls while mounted
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!navigationKeys || root === null) return;
+    return registerPaneControls({ root, prompt, find: find.controls });
+  }, [navigationKeys, prompt, find.controls]);
+  // Where the keyboard was when a jump that leaves it alone was shown, to tell a later move of it from where it was kept
+  const keptFocus = useRef<Element | null>(null);
+
   // A jump (store.jumpTo): the store has already opened what holds the row; scroll it into place, then focus it once
   // the virtualiser has mounted it. A fold of its turn still running is called off (W8), or it would take the row away.
   useLayoutEffect(() => {
     if (!jump) return;
+    // UX wave U3b, landing 2 (M7): the chord's place is the prompt it asked for, and no other jump's
+    const chord = lastPrompt.current;
+    const place = chord !== null && chord.id === jump.rowId ? { id: chord.id, asked: false } : null;
+    lastPrompt.current = place;
+    // UX wave U3b, landing 2 (M7's review): a jump that left the keyboard where it was is moved on from once the keyboard
+    // went elsewhere since it was shown; the place it was kept is no move
+    const keyboardStayed = jump.keepFocus ? document.activeElement === keptFocus.current : focusIsHereOrNowhere(rootRef.current);
     if (!jump.reissued) {
       readerMoved.current = false;
       handledFocus.current = null;
-    } else if (handledFocus.current === jump.focus && (readerMoved.current || !focusIsHereOrNowhere(rootRef.current))) {
+    } else if (handledFocus.current === jump.focus && (readerMoved.current || !keyboardStayed)) {
       useTranscriptStore.getState().jumpHandled(storeKey, jump.nonce);
       return;
     }
@@ -846,15 +1133,33 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     const turn = index >= 0 ? rows[index].turnId : null;
     if (turn !== null) motion.unfold(turn);
     if (index >= 0) motion.unfoldRowsHolding(rows[index]); // board ticket 850: and a fold of the stretch or branch holding it
-    if (index >= 0) listRef.current?.scrollToIndex(index, jump.align);
+    if (index >= 0) listRef.current?.scrollToIndex(index, jump.align, jump.gap);
+    lastPrompt.current = place; // the list tells of its own command as a move; this one is the chord's
     const frame = requestAnimationFrame(() => {
       const element = document.getElementById(rowElementId(idPrefix, jump.rowId));
+      // UX wave U3b, landing 2 (M7; decision 24): a prompt a chord brought to the top is tinted, fading in 1.2 s
+      if (tinted.current === jump.rowId) {
+        tinted.current = null;
+        if (element && !reducedMotion()) tint(element);
+      }
+      // UX wave U3b, landing 2 (M7; Interfaces §G): a jump that leaves the keyboard where it is counts as shown once the
+      // list has scrolled to its target
+      if (jump.keepFocus) {
+        if (index >= 0 && element) {
+          handledFocus.current = jump.focus;
+          keptFocus.current = document.activeElement;
+        }
+        useTranscriptStore.getState().jumpHandled(storeKey, jump.nonce);
+        return;
+      }
       // A cell, standalone (its id is also the row id) or inside a group, takes focus itself when it is focusable
       // (M4's denied cell), else through its own disclosure button; any other row focuses its wrapper.
       const cell = element?.querySelector<HTMLElement>(`[data-cell-id="${CSS.escape(jump.focus)}"]`);
       const target = cell ? (cell.hasAttribute('tabindex') ? cell : cell.querySelector<HTMLElement>('button')) : element;
       const focused = target ?? element;
+      pointed.current = NO_POINTER; // UX wave U3b, landing 2 (M7's review): a focus a jump gives is the keyboard's
       focused?.focus({ preventScroll: true });
+      pointerFocused.current = null;
       if (focused && document.activeElement === focused) handledFocus.current = jump.focus;
       useTranscriptStore.getState().jumpHandled(storeKey, jump.nonce);
     });
@@ -887,19 +1192,24 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
     const merged: TranscriptActions = { ...DEFAULT_ACTIONS, ...actions };
     const acts: TranscriptActions =
       childAgent === null ? merged : { ...merged, openFile: (path, line, appSessionId, options) => merged.openFile(path, line, appSessionId, { ...options, agent: childAgent, ...(childConversation !== null && { conversation: childConversation }) }) };
-    return { storeKey, variant, actions: acts, rewind: rewind ?? null, renderRequest: renderRequest ?? null, disclosures, idPrefix, sessionDirectory: sessionDirectory ?? null, sessionCwd: sessionCwd ?? null, motion, answerActions, keepInPlace: keepRow, ...(presentation && { presentation }), ...(promptAuthor && { promptAuthor }), ...(sheetSession && { sheetSession }) };
-  }, [storeKey, variant, actions, childAgent, childConversation, rewind, renderRequest, disclosures, idPrefix, sessionDirectory, sessionCwd, motion, answerActions, presentation, promptAuthor, keepRow, sheetSession]);
+    return { storeKey, variant, actions: acts, rewind: rewind ?? null, renderRequest: renderRequest ?? null, disclosures, idPrefix, sessionDirectory: sessionDirectory ?? null, sessionCwd: sessionCwd ?? null, motion, answerActions, editAbove, findMarks, keepInPlace: keepRow, ...(presentation && { presentation }), ...(promptAuthor && { promptAuthor }), ...(sheetSession && { sheetSession }) };
+  }, [storeKey, variant, actions, childAgent, childConversation, rewind, renderRequest, disclosures, idPrefix, sessionDirectory, sessionCwd, motion, answerActions, editAbove, findMarks, presentation, promptAuthor, keepRow, sheetSession]);
+  const launchSession = sessionOfStoreKey(storeKey);
 
   return (
     <TranscriptProvider value={context}>
+      {context.actions.useRunningLaunch !== undefined && launchSession !== null && <RunningLaunch actions={context.actions} appSessionId={launchSession} store={editAbove} />}
       <WaitingViewProvider view={requests.view} settling={requests.settling}>
       {/* the history read's state, for a scene to settle on: `loading` from the read's start, not from the spinner's half second */}
-      <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={moved} onKeyDown={moved}>
-        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} estimate={estimate} onMounted={mountedChanged} />
+      <div ref={rootRef} className={`transcript relative min-h-0 ${className ?? ''}`} data-hydration={failed !== null ? 'failed' : reading ? 'loading' : 'ready'} onWheel={moved} onTouchMove={moved} onPointerDown={pointerDown} onKeyDown={keyDown} onFocus={focused}>
+        <TranscriptList id={listElementId(idPrefix)} rows={requests.rows} renderRow={renderRow} onFollowChange={followChange} handle={listRef} className="h-full" takeCarried={takeCarried} onLeave={leave} estimate={estimate} onMounted={mountedChanged} onMoved={listMoved} />
+        {/* UX wave U3b, landing 2 (M10; card 1, A): the pane's top, over the list: the pager's line across it, and the find
+            bar at its right, under that line when one shows; what it does not cover takes no press */}
+        <div className="transcript-top">
         {reach !== null ? (
           // A jump to a message older than what is loaded: its pages on their way, with the reader able to give up, or
           // how it ended when it did not land (the store's `reachMessage`)
-          <div role="status" data-testid="reach" data-phase={reach.phase} className="absolute inset-x-0 top-0 z-10 flex items-center gap-2 border-b border-border bg-bg px-4 py-1.5 text-ui-sm text-fg-muted">
+          <div role="status" data-testid="reach" data-phase={reach.phase} className="flex items-center gap-2 border-b border-border bg-bg px-4 py-1.5 text-ui-sm text-fg-muted">
             <span className="min-w-0 flex-1">{reach.phase === 'loading' ? REACH.loading(reach.progress) : reach.phase === 'missing' ? REACH.missing : REACH.failed(reach.error)}</span>
             {reach.phase === 'failed' && (
               <button type="button" onClick={() => void useTranscriptStore.getState().reachMessage(storeKey, reach.anchor)} className="shrink-0 rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2">
@@ -913,13 +1223,15 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
         ) : pages.state.olderFailed !== null && (
           // An older page that did not load: asked again here, since a pane too short to scroll has no other way to ask
           // (lane A's bar, RemoteTranscriptSlot.tsx)
-          <div role="status" data-testid="older-failed" className="absolute inset-x-0 top-0 z-10 flex items-center gap-2 border-b border-border bg-bg px-4 py-1.5 text-ui-sm text-fg-muted">
+          <div role="status" data-testid="older-failed" className="flex items-center gap-2 border-b border-border bg-bg px-4 py-1.5 text-ui-sm text-fg-muted">
             <span className="min-w-0 flex-1">{OLDER.failed(pages.state.olderFailed)}</span>
             <button type="button" onClick={pages.retry} className="shrink-0 rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2">
               {OLDER.retry}
             </button>
           </div>
         )}
+        {find.bar}
+        </div>
         {waitingForHistory && (
           // the word cut (T111): the quiet spinner, from half a second of the read on, its name the wait's words
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">

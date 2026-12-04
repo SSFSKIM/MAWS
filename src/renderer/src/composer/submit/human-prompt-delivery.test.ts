@@ -138,9 +138,9 @@ describe('delivered human prompt observation', () => {
   it('waits for the matching user row, not a different uuid, assistant row or another session’s batch, then unsubscribes', async () => {
     const fake = fakeClient({ 'session.events': { events: [], lastSeq: 0, complete: true } });
     const off = vi.fn();
-    const on = fake.client.on.bind(fake.client);
-    vi.spyOn(fake.client, 'on').mockImplementation((name, listener) => {
-      const unsubscribe = on(name, listener);
+    const subscribe = fake.client.onSessionEvents.bind(fake.client);
+    vi.spyOn(fake.client, 'onSessionEvents').mockImplementation((interest, listener) => {
+      const unsubscribe = subscribe(interest, listener);
       return () => { off(); unsubscribe(); };
     });
     const observed = waitForHumanPromptDelivery(APP, UUID, {}, fake.client);
@@ -179,11 +179,11 @@ describe('delivered human prompt observation', () => {
 
   it('cleans up when a stream adapter synchronously replays the row and started on subscribe', async () => {
     const fake = fakeClient();
-    const on = fake.client.on.bind(fake.client);
+    const subscribe = fake.client.onSessionEvents.bind(fake.client);
     const off = vi.fn();
     const row = optimisticMessage();
-    vi.spyOn(fake.client, 'on').mockImplementation((name, listener) => {
-      const unsubscribe = on(name, listener);
+    vi.spyOn(fake.client, 'onSessionEvents').mockImplementation((interest, listener) => {
+      const unsubscribe = subscribe(interest, listener);
       fake.event('session.eventBatch', { appSessionId: APP, events: [lifecycle(), row] });
       return () => { off(); unsubscribe(); };
     });

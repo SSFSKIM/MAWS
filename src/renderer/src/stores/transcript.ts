@@ -25,7 +25,17 @@ export interface JumpRequest {
   // Additive: the jump re-resolved when a staged restart installed its state (the reader asked for it before). The view
   // moves the reader to it only if they have not moved on since.
   reissued?: boolean;
+  // UX wave U3b, landing 2 (M7; decision 26, Interfaces §G), additive: `keepFocus`, the view scrolls and marks the jump
+  // handled without moving the keyboard (a jump asked with `focus: false`; one re-resolved at a staged restart counts as
+  // shown once it has scrolled); `gap`, the pixels kept above a row brought to `start`
+  keepFocus?: true;
+  gap?: number;
 }
+
+// `jumpTo`'s options: `turnId` names the owning turn when the caller knows it (the search then derives that turn alone);
+// UX wave U3b, landing 2 (M7; decision 26, Interfaces §G): `focus: false` leaves the keyboard where it is, `gap` keeps
+// pixels above a row brought to `start`.
+export interface JumpOptions { align?: JumpRequest['align']; turnId?: TurnId; focus?: false; gap?: number }
 
 export interface TranscriptEntry {
   state: TranscriptState;
@@ -90,7 +100,15 @@ export interface TranscriptStore {
   // follows it lives on when its last view detaches; nothing when no source is attached. The returned function lets go
   // once, and lets go of nothing when another source has replaced that attachment since.
   hold(key: string): () => void;
+  // Landing 2 review (board 951, sweep#5): keeps the key's state while it is detached, as one more keeper, so it is not
+  // evicted (Review's selected turn, which nothing else would load again). It holds no attachment, so the state stops
+  // following its source when the last view detaches. The returned function lets go once; let go, a detached key
+  // counts as the most recent detach.
+  keep(key: string): () => void;
   drop(key: string): void; // release every attachment and forget the state, and the key's agent lookup
+  // perf-under-load M4 (board 951): hears each key whose state the store lets go, a detached key it evicts or one
+  // dropped, after the notice that says so; the returned function stops it.
+  onForgotten(listener: (key: string) => void): () => void;
   // L197: the agents the host knows beyond the key's loaded turns (MAWS: the session's task graph, transcript/view/
   // agent-lookup.ts; the desk: its tree), naming a message to or from one no loaded turn launched. Kept for the key
   // across its restarts and resets, until set again; undefined clears it.
@@ -98,7 +116,7 @@ export interface TranscriptStore {
   rows(key: string): Row[];
   lastAssistantLine(key: string): string | null;
   activity(key: string): TurnActivity[]; // what each turn did whatever the reader disclosed (C8's summary); stable while no turn changes
-  jumpTo(key: string, id: RowId | CellId, options?: { align?: JumpRequest['align']; turnId?: TurnId }): void; // expands what holds the row, then the view scrolls and focuses; `turnId` names the owning turn when the caller knows it (the search then derives that turn alone)
+  jumpTo(key: string, id: RowId | CellId, options?: JumpOptions): void; // expands what holds the row, then the view scrolls and focuses; `turnId` names the owning turn when the caller knows it (the search then derives that turn alone)
   jumpHandled(key: string, nonce: number): void;
   setFollowing(key: string, following: boolean): void; // a list's report, never a command to another mounted list
   requestSendFollow(key: string): void; // an accepted prompt explicitly returns mounted views to the live end
@@ -152,6 +170,16 @@ export interface TranscriptStore {
 const NO_ROWS: Row[] = [];
 const NO_CALLS: ReadonlySet<ToolUseId> = new Set(); // UX wave U1b
 const NO_ACTIVITY: TurnActivity[] = [];
+
+// perf-under-load M4 (board 951; the spec's Design §6, "Retention is bounded"): how many detached keys keep their events
+// and rows. A key's last detach makes it the most recent; past this many, the least recent lets its events and rows go
+// and keeps only what the reader chose (`readerChoices`), which its next attach seeds into the key's new entry. T3 Code
+// remembers 16 threads; Claude Desktop keeps 50 scroll snapshots.
+export const DETACHED_KEPT = 16;
+
+// What an evicted key keeps of its ui: the disclosure ids, the view and the marks, and none of what the reader loaded. A
+// spill's text (up to 2 MiB a read) is let go and loads again when asked for.
+const readerChoices = (ui: TranscriptUi): TranscriptUi => ({ ...ui, spills: new Map() });
 
 // The buffer of a live text or thinking row: its block identity is the row id after the kind prefix (keys.ts).
 export function liveBuffer(entry: TranscriptEntry | undefined, row: Row): string | null {
@@ -302,6 +330,7 @@ interface Attached {
   agentId: AgentId | null;
   count: number;
   attachment: Attachment | null;
+  starting: boolean; // attached and published, its hydration not yet started (perf-under-load M4, round 2)
   settled: Promise<void>;
   offReset: (() => void) | null;
   offRebuild: (() => void) | null; // the long-transcript window: the source's rebuild subscription
@@ -311,7 +340,7 @@ interface Attached {
   restartUi: TranscriptUi | null;
   // The last jump asked for while staging: it opened rows of the old state only, so it is resolved again on the
   // installed one, whether or not the view has handled it meanwhile.
-  stagedJump: Pick<JumpRequest, 'focus' | 'align'> | null;
+  stagedJump: Pick<JumpRequest, 'focus' | 'align' | 'keepFocus' | 'gap'> | null;
 }
 
 export function createTranscriptStore() {
@@ -324,6 +353,14 @@ export function createTranscriptStore() {
   let nonce = 0;
   const reaching = new Map<string, number>(); // each key's jump into history in progress, by its run
   const views = new Map<string, Set<ComposeView>>(); // UX wave U2b: each key's mounted views (`mountView`)
+  // perf-under-load M4: the keys no holder attaches and nobody keeps, oldest detach first; and what each evicted key kept
+  const detached = new Set<string>();
+  const keepers = new Map<string, Set<symbol>>(); // board 951, sweep#5: each key's live `keep`s; `drop` forgets them
+  const evicted = new Map<string, { ui: TranscriptUi; following: boolean }>();
+  const forgetting = new Set<(key: string) => void>();
+  const forgotten = (keys: Iterable<string>) => {
+    for (const key of keys) for (const listener of [...forgetting]) listener(key);
+  };
   let reachRun = 0;
   return create<TranscriptStore>()((setState, get, api) => {
     // perf-under-load M0 (board 951; Interfaces §A): every write's notification of the store's subscribers, timed
@@ -363,7 +400,11 @@ export function createTranscriptStore() {
         () => {
           if (!current()) return;
           if (staged !== null) {
-            const state = withAgents(staged, lookups.get(key)); // a lookup set while staging applies too
+            // Installed under what the reader chose up to now, not under the choices staging began with: a choice made
+            // while the read was out (the report/transcript toggle, a turn opened) went to the published entry
+            // (Landing 2 review, board 951, scalpel-2#2). A lookup set while staging applies too.
+            const chosen = entry(key)?.state.ui;
+            const state = withAgents(chosen === undefined ? staged : withUi(staged, copyUi(chosen, 'all')), lookups.get(key));
             staged = null; // later batches apply to the installed state
             attached.restartUi = null;
             // A jump asked for during the round trip (C5 remounting a kept session at an attention item's row) was
@@ -373,7 +414,7 @@ export function createTranscriptStore() {
             const pending = attached.stagedJump ?? entry(key)?.jump ?? null;
             attached.stagedJump = null;
             put(key, { state, phase: 'live', clock: stagedAt > 0 ? { at: stagedAt, wall: Date.now() } : null, jump: null, cronHistory: cronHistoryOf(attached) });
-            if (pending) jump(key, pending.focus, { align: pending.align }, true);
+            if (pending) jump(key, pending.focus, { align: pending.align, ...(pending.keepFocus && { focus: false as const }), ...(pending.gap !== undefined && { gap: pending.gap }) }, true);
           } else put(key, { phase: 'live', cronHistory: cronHistoryOf(attached) });
         },
         (reason: unknown) => {
@@ -423,12 +464,13 @@ export function createTranscriptStore() {
     };
     const toggle = <T>(values: Set<T>, value: T) => (values.has(value) ? values.delete(value) : values.add(value));
     // `jumpTo`, and the re-resolution of a staged jump at install (`reissued`).
-    const jump = (key: string, id: RowId | CellId, options: { align?: JumpRequest['align']; turnId?: TurnId }, reissued: boolean) => {
+    const jump = (key: string, id: RowId | CellId, options: JumpOptions, reissued: boolean) => {
       const current = entry(key);
       if (!current) return;
-      const request = (rowId: RowId): JumpRequest => ({ rowId, focus: id, align: options.align ?? 'center', nonce: ++nonce, ...(reissued ? { reissued } : {}) });
+      const asked = { ...(options.focus === false && { keepFocus: true as const }), ...(options.gap !== undefined && { gap: options.gap }) }; // UX wave U3b, landing 2 (M7)
+      const request = (rowId: RowId): JumpRequest => ({ rowId, focus: id, align: options.align ?? 'center', nonce: ++nonce, ...(reissued ? { reissued } : {}), ...asked });
       const attached = attachments.get(key);
-      if (attached?.restartUi) attached.stagedJump = { focus: id, align: options.align ?? 'center' }; // staging: resolved again at install
+      if (attached?.restartUi) attached.stagedJump = { focus: id, align: options.align ?? 'center', ...asked }; // staging: resolved again at install
       const visible = locate(current.rows, id);
       // UX wave U3 (the U3a document, Interfaces F): the jump's target is the tab's revealed row, replacing the last; what
       // a turn's rows depend on bumps for the turns of the old target and the new (the old one's as it is shown)
@@ -468,6 +510,28 @@ export function createTranscriptStore() {
       const mounted = views.get(key);
       return mounted?.size ? [...mounted].map((compose) => compose(current)) : [{ rows: current.rows, liveMarked: liveMarkedRowIds(current.state) }];
     };
+    // perf-under-load M4: a key no holder attaches is now the most recent detached one, unless somebody keeps it (sweep#5);
+    // past `DETACHED_KEPT`, the oldest lets its events and rows go, keeping what the reader chose, and its agent lookup
+    // goes as `drop` lets it go (scalpel-2#3: the slot's `useAgentLookup` pushes it again on mount). All in one notice.
+    const settleDetached = (key: string) => {
+      detached.delete(key);
+      if (!keepers.has(key)) detached.add(key);
+      let entries: Record<string, TranscriptEntry> | null = null;
+      const gone: string[] = [];
+      for (const oldest of detached) {
+        if (detached.size <= DETACHED_KEPT) break;
+        detached.delete(oldest);
+        const left = entry(oldest);
+        if (!left) continue;
+        evicted.set(oldest, { ui: readerChoices(left.state.ui), following: left.following });
+        lookups.delete(oldest);
+        entries ??= { ...get().entries };
+        delete entries[oldest];
+        gone.push(oldest);
+      }
+      set(entries === null ? {} : { entries });
+      forgotten(gone);
+    };
     const scoped = (turn: TurnId | null): TurnId[] | 'all' => (turn === null ? 'all' : [turn]);
     // A jump to a cell wherever its turn has it (`jumpTo`'s search); false when the key holds no such cell.
     const jumpToCell = (key: string, cell: CellId, turnId?: TurnId): boolean => {
@@ -500,17 +564,33 @@ export function createTranscriptStore() {
           return existing.settled;
         }
         if (existing) release(existing);
+        detached.delete(key);
         const kept = entry(key);
-        if (!kept) {
-          const state = fresh(key, options.agentId ?? null);
-          set({ entries: { ...get().entries, [key]: { state, rows: rowsOf(state), phase: 'hydrating', error: null, following: true, sendFollowRequest: 0, working: false, clock: null, jump: null } } });
-        } else put(key, { phase: 'hydrating', error: null });
+        // perf-under-load M4: an evicted key's choices go into its new entry at once, so a return left before its read
+        // lands, or whose read fails, keeps them for the next
+        const chosen = kept ? undefined : evicted.get(key);
+        evicted.delete(key);
         // Starting a kept key over (no holder left): the snapshot is the whole history, and after an exit or a child's
         // finish nobody observed it may carry the other id form (disk uuids for live ids), which id deduplication
         // cannot recognise. The reducer state starts over in a staged state installed once the snapshot has applied;
-        // what the reader opened is kept, keyed by ids that resolve again when the history is in the same form.
-        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, settled: Promise.resolve(), offReset: null, offRebuild: null, restartUi: kept ? kept.state.ui : null, stagedJump: null };
+        // what the reader opened is kept, keyed by ids that resolve again when the history is in the same form. An
+        // evicted key starts over the same way, under the choices it kept.
+        // Counted, with a settlement still to come, before the key says it is hydrating (perf-under-load M4, rounds 1
+        // and 2): a subscriber of that notice (lane B's hold waiting to acquire) finds it attached, and one who joins
+        // there waits for the hydration as the first holder does.
+        let settle!: () => void;
+        const settled = new Promise<void>((resolve) => (settle = resolve));
+        const attached: Attached = { source, agentId: options.agentId ?? null, count: 1, attachment: null, starting: true, settled, offReset: null, offRebuild: null, restartUi: kept ? kept.state.ui : (chosen?.ui ?? null), stagedJump: null };
         attachments.set(key, attached);
+        if (!kept) {
+          const state = fresh(key, options.agentId ?? null, chosen?.ui);
+          set({ entries: { ...get().entries, [key]: { state, rows: rowsOf(state), phase: 'hydrating', error: null, following: chosen?.following ?? true, sendFollowRequest: 0, working: false, clock: null, jump: null } } });
+        } else put(key, { phase: 'hydrating', error: null });
+        // A subscriber of that notice let it go (a detach, a drop, another source): nothing is started for it.
+        if (attachments.get(key) !== attached) {
+          settle();
+          return settled;
+        }
         // A reset (a child source switching from its live stream to its disk transcript): the key starts over.
         attached.offReset = source.onReset?.(() => {
           if (attachments.get(key) !== attached) return;
@@ -528,12 +608,14 @@ export function createTranscriptStore() {
           put(key, { phase: 'hydrating', error: null });
           hydrate(key, attached);
         }) ?? null;
-        return hydrate(key, attached);
+        attached.starting = false;
+        void hydrate(key, attached).then(settle);
+        return settled;
       },
 
       retry(key) {
         const attached = attachments.get(key);
-        if (!attached || attached.attachment) return attached?.settled ?? Promise.resolve();
+        if (!attached || attached.attachment || attached.starting) return attached?.settled ?? Promise.resolve();
         put(key, { phase: 'hydrating', error: null });
         return hydrate(key, attached);
       },
@@ -543,7 +625,21 @@ export function createTranscriptStore() {
         if (!attached || --attached.count > 0) return;
         release(attached);
         attachments.delete(key);
-        set({}); // UX wave U5a (Decision Log 52): `attached(key)` changed, so a selector that reads it is asked again
+        // UX wave U5a (Decision Log 52): `attached(key)` changed, so a selector that reads it is asked again
+        settleDetached(key);
+      },
+
+      keep(key) {
+        const token = Symbol(key);
+        let mine = keepers.get(key);
+        if (!mine) keepers.set(key, (mine = new Set()));
+        mine.add(token);
+        detached.delete(key);
+        return () => {
+          if (!mine.delete(token) || mine.size > 0 || keepers.get(key) !== mine) return; // let go already, or dropped since
+          keepers.delete(key);
+          if (!attachments.has(key) && entry(key)) settleDetached(key);
+        };
       },
 
       hold(key) {
@@ -563,9 +659,18 @@ export function createTranscriptStore() {
         if (attached) release(attached);
         attachments.delete(key);
         lookups.delete(key);
+        detached.delete(key); // perf-under-load M4
+        evicted.delete(key);
+        keepers.delete(key); // sweep#5: forgotten whole
         const entries = { ...get().entries };
         delete entries[key];
         set({ entries });
+        forgotten([key]);
+      },
+
+      onForgotten(listener) {
+        forgetting.add(listener);
+        return () => forgetting.delete(listener);
       },
 
       setAgents(key, agents) {

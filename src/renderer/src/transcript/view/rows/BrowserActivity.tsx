@@ -10,13 +10,15 @@ import { attachmentOf, type BrowserActivityAttachment } from '../../model/browse
 import { browserActivityLine } from '../../model/copy';
 import type { Row } from '../../model/rows';
 import { BrowserIcon } from './icons';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // The attachment of the session's activity to the `js` calls of the transcript under `storeKey`: the same object
 // while nothing in it changed (attachmentOf keeps it so), and the empty one for a session with no activity, so an event
 // batch that changed nothing here re-renders nothing.
 export function useBrowserActivityAttachment(storeKey: string, appSessionId: AppSessionId | null): BrowserActivityAttachment {
   const activities = useBrowserActivity(appSessionId);
-  return useTranscriptStore((store) => attachmentOf(store.entries[storeKey]?.state ?? null, appSessionId, activities));
+  return useWhileShown(transcriptStore, (store) => attachmentOf(store.entries[storeKey]?.state ?? null, appSessionId, activities));
 }
 
 function ActivityLine({ activity }: { activity: BrowserActivity }) {

@@ -38,7 +38,7 @@ import { markPixels, minimalPdf } from './support/media-fixtures'; // UX wave U6
 import { created } from './support/nothing-created'; // UX wave U6b-2: B8
 import { sidebarOf, sidebarRow } from './support/sidebar';
 import { FINISHED_TURN_LINE } from './support/turn-line'; // the word cut (T1)
-import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutcome, withdrawn } from '../test/support/sheet-records'; // the question sheet's C3 M4
+import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutcome, stepToAfter, withdrawn } from '../test/support/sheet-records'; // the question sheet's C3 M4; C8: stepToAfter
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
@@ -2000,6 +2000,83 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await look.openLookSession(page, forms);
     await look.rowForms(page);
     await attachLook(page, '7-row-forms');
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M3): a moved
+  // conversation's record, on ticket 940's staged move. The record stays in the storage session X's directory; the
+  // session Y the conversation went on in keeps it. The pictures of the four sentences (N23) are the run's attachments,
+  // for the composite's writer.
+  const sheetPicture = async (page: Page, name: string) => test.info().attach(name, { body: await sheetOf(page).screenshot(), contentType: 'image/png' });
+  const sheetItemIds = async (page: Page) => value(await invoke(page, 'attention.list', undefined)).filter((item) => item.id.startsWith('sheet:')).map((item) => item.id).sort();
+
+  test('the question sheet, C8: a terminal session moved to the background shows its sheet under the session it went on in, by either address; the item and the count are as they were; the outcomes held at the keeper change say so', async () => {
+    test.setTimeout(180_000);
+    const x = fixtureSession('keeper-adopted');
+    const y = '5eed0000-0000-4000-8000-000000000222'; // the fixture's `as`: the session that keeps the record after
+    const c = await begin(undefined, undefined, { sid: x, env: sheetDoor() });
+    const { page } = c;
+    seedRecord(c.maws.sminosHome, 'keeper-adopted');
+    await expect.poll(() => sheetItems(page, x), { timeout: 15_000 }).toEqual(['q1']);
+    const items = await sheetItemIds(page);
+    await (await needsYouRow(page, c)).click();
+    const sheet = sheetOf(page);
+    await expect(sheet.locator('[data-sheet-question="q1"]')).toBeFocused({ timeout: 10_000 });
+    for (const id of ['q2', 'q3']) await expect(sheet.locator(`[data-sheet-outcome="${id}"]`), 'accepted, before the move').toContainText(SHEET_WORDS.accepted);
+
+    // ←, staged: the old transcript's `continued-in` row, then the successor's transcript at its first turn; the session's
+    // record names Y. Then the tool's step at Y's start: Y keeps X's record at generation 1, both outcomes held
+    const move = stagedMove(x, y, c.repo.root);
+    const xRows = textLines(c.transcript).map((line) => JSON.parse(line) as Record<string, unknown>);
+    await seam(c.store, move, '2026-11-23T09:59:30.000Z');
+    await writeSuccessor(c.store, move, successorRows(move, xRows, [userRecord(y, c.repo.root, randomUUID(), xRows.at(-1)!.uuid as string, 'Go on.', '2026-11-23T10:00:00.000Z')]));
+    await expect
+      .poll(async () => {
+        const r = value(await invoke(page, 'session.get', { appSessionId: c.appId as never }));
+        return r === null ? null : { engineSessionId: r.engineSessionId, continuedFrom: r.continuedFrom ?? null };
+      }, { message: 'the session’s record names Y, X before it', timeout: 30_000 })
+      .toEqual({ engineSessionId: y, continuedFrom: [x] });
+    stepToAfter(c.maws.sminosHome, 'keeper-adopted');
+    for (const id of ['q2', 'q3']) await expect(sheet.locator(`[data-sheet-outcome="${id}"]`), 'held at the keeper change').toHaveAttribute('data-sheet-moved', 'held', { timeout: 15_000 });
+    await expect(sheet.locator('[data-sheet-outcome="q2"]')).toContainText(SHEET_WORDS.moved.held);
+    await expect(sheet.locator('[data-sheet-outcome="q2"]')).not.toContainText(SHEET_WORDS.accepted);
+    await sheetPicture(page, 'c8-held');
+
+    // the item keeps the storage session's name and the count is one, as before the move; either address reads the record
+    expect(await sheetItemIds(page), 'the item as it was').toEqual(items);
+    await expect.poll(() => sheetItems(page, x)).toEqual(['q1']);
+    for (const session of [x, y]) {
+      const model = value(await invoke(page, 'sheet.read', { session })).model;
+      expect(model && { session: model.session, keeper: model.keeper, keeperGen: model.keeperGen, open: model.open.map((q) => q.id) }, session).toEqual({ session: x, keeper: y, keeperGen: 1, open: ['q1'] });
+    }
+    const summaries = value(await invoke(page, 'sheet.list', {})).sessions.filter((s) => s.session === x || s.session === y);
+    expect(summaries.map((s) => [s.session, s.keeper, s.appSessionId, s.open]), 'one record, kept by Y, of the session that went on').toEqual([[x, y, c.appId, 1]]);
+    await expect(sheet.locator('[data-sheet-question="q1"]'), 'the open question, under the session that went on').toBeVisible();
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  test('the question sheet, C8: a record the fallback closed: its open questions withdrawn because the conversation moved, and its answers not delivered, in a subagent’s words where one had been the recipient', async () => {
+    const x = fixtureSession('fallback-asked');
+    const c = await begin(undefined, undefined, { sid: x, env: sheetDoor() });
+    const { page } = c;
+    seedRecord(c.maws.sminosHome, 'fallback-asked');
+    await expect.poll(() => sheetItems(page, x), { timeout: 15_000 }).toEqual(['q1', 'q5']);
+    await (await needsYouRow(page, c)).click();
+    const sheet = sheetOf(page);
+    await expect(sheet.locator('[data-sheet-question="q1"]')).toBeVisible({ timeout: 10_000 });
+
+    // the fallback's step: q1 withdrawn with its reason, q5's answer applied and marked, q3 and q4 not delivered (q4 had
+    // been a subagent's), q2 delivered; the record names the session the conversation went on in
+    stepToAfter(c.maws.sminosHome, 'fallback-asked');
+    await expect(sheet.locator('[data-sheet-question]'), 'no question open').toHaveCount(0, { timeout: 15_000 });
+    const moved = async () => sheet.locator('[data-sheet-outcome]').evaluateAll((cards) => cards.map((card) => [card.getAttribute('data-sheet-outcome'), card.getAttribute('data-sheet-moved')]));
+    await expect.poll(moved, { timeout: 15_000 }).toEqual([['q3', 'not-delivered'], ['q4', 'not-delivered-sent'], ['q5', 'not-delivered']]);
+    await expect(sheet.locator('[data-sheet-outcome="q3"]')).toContainText(SHEET_WORDS.moved.notDelivered);
+    await expect(sheet.locator('[data-sheet-outcome="q4"]')).toContainText(SHEET_WORDS.moved.notDeliveredSent);
+    await expect(sheet.locator('[data-sheet-withdrawn="q1"]')).toContainText(SHEET_WORDS.moved.withdrawn);
+    await expect(sheet.getByText(SHEET_WORDS.accepted, { exact: true }), 'no card reads “not delivered yet”').toHaveCount(0);
+    await sheetPicture(page, 'c8-not-delivered-and-withdrawn');
+    await expect.poll(() => sheetItems(page, x)).toEqual([]);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
   // The Task Board's B3 M2 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md, M2's Proves; C.a, C.b, Q1, Q6, Q7,

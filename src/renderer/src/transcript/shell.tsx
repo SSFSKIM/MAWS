@@ -6,6 +6,7 @@
 import { useEffect } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionPhase } from '@shared/ipc/schema/session';
+import type { EngineSessionStatus } from '@shared/engine/status'; // UX wave U3b, landing 2
 import type { Slots } from '../app/slots';
 import { machineFor } from '../ipc/machine';
 import { registerSlot } from '../app/slots';
@@ -18,6 +19,7 @@ import { registerTranscriptActions } from './view/registry';
 import { useForkUnavailable } from '../lane-b/remote-unavailable'; // UX wave U3b
 import { forkInPlace } from '../sessions/record-ops'; // UX wave U3b
 import { connectCompacting } from '../stores/compacting'; // UX wave U3b (M4)
+import { connectTranscriptKeys } from './keys'; // UX wave U3b, landing 2 (M7)
 // P2-C start (2026-10-09)
 import { registerAction } from '../keymap/actions-runtime';
 // P2-C end
@@ -52,17 +54,29 @@ export const ShellTranscript: Slots['transcript'] = ({ appSessionId, agentId, wa
 export const openFileInTab = (path: string, line?: number, appSessionId: AppSessionId | null = null) =>
   useLayout.getState().openTab({ kind: 'file', path, line: line ?? null, appSessionId: null, machine: machineFor(appSessionId) });
 
+// UX wave U3b, landing 2 (decision 35, Interfaces §P): the launch of a session's engine process while it runs, from the
+// engine status this window holds for it; none for a process that is ending or ended, or a session with no status here
+// (a terminal session; another machine's session whose status this window does not hold). An adopted process keeps its
+// launch (the launcher's adoption rebuilds the plan under the roster entry's launch id), so a successor engine host
+// leaves an Edit above a compaction in place.
+export const runningLaunchOf = (status: EngineSessionStatus | undefined): string | null =>
+  !status || status.process === 'exiting' || status.process === 'exited' ? null : status.launchId;
+export const useRunningLaunch = (appSessionId: AppSessionId): string | null => useSessions((state) => runningLaunchOf(state.engine.get(appSessionId)));
+
 export function connectTranscript(): () => void {
   registerSlot('transcript', ShellTranscript);
   const offReport = registerAction('transcript.toggleReport', toggleView); // P2-C (2026-10-09); UX wave U2b: the view's switch
   const offMarkAll = registerAction('transcript.markAllRead', markAllRead); // UX wave U2b
-  // UX wave U3b (Interfaces §D): an answer's "Fork from here" is U9's own two names and decides nothing itself
-  const offActions = registerTranscriptActions({ openFile: openFileInTab, forkFrom: { useUnavailable: useForkUnavailable, run: forkInPlace } });
+  // UX wave U3b (Interfaces §D): an answer's "Fork from here" is U9's own two names and decides nothing itself; landing 2
+  // (Interfaces §P): Edit above a compaction reads the session's running launch from the sessions store
+  const offActions = registerTranscriptActions({ openFile: openFileInTab, forkFrom: { useUnavailable: useForkUnavailable, run: forkInPlace }, useRunningLaunch });
   const offCompacting = connectCompacting(); // UX wave U3b (M4): whether a session compacts, for its row and its hover card
+  const offKeys = connectTranscriptKeys(); // UX wave U3b, landing 2 (M7): the five keys' handlers
   return () => {
     offReport();
     offMarkAll();
     offActions();
     offCompacting();
+    offKeys();
   };
 }

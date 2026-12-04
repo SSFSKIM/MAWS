@@ -72,7 +72,10 @@ function scene(options: { listed?: boolean; backlogBytes?: number } = {}) {
   const sminos = new Map<string, SessionRecord>();
   // `refused`: the spine cannot load (another holds its lock, or it yielded); `loadsOnAsk`: it can, and the next
   // `sheet.session` loads it, the bindings ready from then (their own read loads nothing, as src/mawsd/sheet-seam.ts)
-  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, listFails: false, asked: [] as string[] };
+  // C8 (M4's fix round 2): `stale`, the records the disk moved past the service's read of; `onVerify`, what the machine's
+  // read of them again announces; (fix round 3) `verifyFails`, that read failing (the record unreadable or busy), and
+  // `verifies`, how many times it was asked
+  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, listFails: false, asked: [] as string[], stale: new Set<string>(), onVerify: (() => {}) as (session: string) => void, verifyFails: false, verifies: 0 };
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
   const feeds = new SheetFeeds({
     dispatch: async (owner, name, input) => {
@@ -82,7 +85,17 @@ function scene(options: { listed?: boolean; backlogBytes?: number } = {}) {
         if (state.refused) return { t: 'res', id: '0', ok: false, error: { code: 'host_unavailable', message: 'the spine is refused' } };
         if (state.loadsOnAsk) state.ready = true;
         if (!state.ready) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'the index is unavailable' } };
-        const session = (input as { session?: string }).session;
+        const { session, verify } = input as { session?: string; verify?: boolean };
+        if (verify === true && session !== undefined) {
+          state.verifies += 1;
+          if (state.verifyFails) {
+            await wait(1); // a read of the disk, which takes its time
+            return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'the record could not be verified now' } };
+          }
+          state.stale.delete(session);
+          state.onVerify(session);
+          return ok({ placement: index.get(session) ?? null, verified: { keeper: session, keeperGen: 0 } });
+        }
         return ok({ placement: (session === undefined ? undefined : index.get(session)) ?? null });
       }
       throw new Error(`unexpected ${owner} ${name}`);
@@ -92,7 +105,7 @@ function scene(options: { listed?: boolean; backlogBytes?: number } = {}) {
       const current = () => state.head === head;
       return { current, holds: (placement) => current() && placement !== null && state.views.has(`${placement.target.lane}:${placement.target.session}`), ownsMachine: () => false, holdsRight: () => false };
     },
-    bindings: { ready: () => state.ready, of: (session) => index.get(session) ?? null },
+    bindings: { ready: () => state.ready, of: (session) => index.get(session) ?? null, stale: (session) => state.stale.has(session) },
     records: { record: (target: SessionTarget) => sminos.get(`${target.lane}:${target.session}`) ?? null },
     sheetListed: (ch) => ch.capabilities.includes('rl2.sheet'),
     recheckRetryMs: [20, 20],
@@ -271,6 +284,120 @@ describe('what the sheet feed hands over is judged as it is taken (A6)', () => {
     s.credit(1 << 20);
     await settle();
     expect(s.bodies()).toEqual([{ session: S1, summary: null }]);
+    expect(JSON.stringify(s.ch.sent)).not.toContain(S2);
+  });
+
+  // The question sheet's C8 (M4's fix round 2): a change queued for credit is taken only while its record has not moved on
+  // the disk since the service read it; else the stream is held while it is read again, whose announcement goes instead
+  it('holds a change queued for credit whose record moved on the disk at its take, and tells what the record says then', async () => {
+    const s = scene();
+    s.run(S1);
+    s.machine.set(S1, summary(S1));
+    s.state.views = new Set([`B:${S1}`]);
+    s.open(1);
+    await settle();
+    s.announce(S1, summary(S1, { open: 2 }));
+    await settle();
+    expect(s.bodies()).toEqual([]);
+    s.state.stale.add(S1); // the record moved past what the service read, the watch not yet heard
+    s.state.onVerify = (session) => s.announce(session, summary(session, { open: 0, pending: 1 }));
+    s.credit(1 << 20);
+    await wait(20);
+    expect(s.bodies()).toEqual([{ session: S1, summary: summary(S1, { open: 0, pending: 1 }) }]);
+    expect(s.ended()).toEqual([]);
+  });
+
+  // M4's fix round 3: a snapshot is worked out again from what the record says then, never sent in its obsolete form
+  it('works a snapshot waiting for credit out again when its record moved on the disk at its take, and sends it as the record says then', async () => {
+    const s = scene();
+    s.run(S1);
+    s.machine.set(S1, summary(S1));
+    s.state.views = new Set([`B:${S1}`]);
+    s.open(0); // the snapshot waits for credit
+    await settle();
+    expect(s.snaps()).toEqual([]);
+    s.state.stale.add(S1);
+    s.state.onVerify = (session) => s.announce(session, summary(session, { open: 0, pending: 1 }));
+    s.credit(1 << 20);
+    await wait(20);
+    expect(s.snaps()).toEqual([{ sessions: [summary(S1, { open: 0, pending: 1 })] }]);
+    expect(s.bodies()).toEqual([]);
+    expect(s.ended()).toEqual([]);
+  });
+
+  // The branch review: a summary that names a successor whose record cannot be read waits for the retry too
+  it('withholds a change naming a successor whose record cannot be read at its take, and tells it once the successor reads', async () => {
+    const s = scene();
+    s.run(S1);
+    s.run(S2);
+    s.machine.set(S1, summary(S1));
+    s.state.views = new Set([`B:${S1}`, `B:${S2}`]);
+    s.open(1);
+    await settle();
+    s.announce(S1, summary(S1, { open: 2 }, { movedTo: S2 }));
+    await settle();
+    s.state.stale.add(S2); // the successor's record moved on the disk, and reads busy
+    s.state.verifyFails = true;
+    s.credit(1 << 20);
+    await wait(10);
+    expect(s.state.verifies).toBe(1); // not read again at once
+    expect(s.bodies()).toEqual([]);
+    s.state.verifyFails = false;
+    await wait(80);
+    expect(s.bodies()).toEqual([{ session: S1, summary: summary(S1, { open: 2 }, { movedTo: S2 }) }]);
+    expect(s.state.verifies).toBeLessThanOrEqual(3);
+    expect(s.ended()).toEqual([]);
+  });
+
+  // M4's fix round 3: a record that stays unreadable is read again on the backoff, not at once, and holds up nothing else
+  it('takes back a change whose record cannot be read at its take, reads it again on the backoff, and tells it once it can', async () => {
+    const s = scene();
+    s.run(S1);
+    s.run(S2);
+    s.machine.set(S1, summary(S1));
+    s.state.views = new Set([`B:${S1}`, `B:${S2}`]);
+    s.open(1);
+    await settle();
+    s.announce(S1, summary(S1, { open: 2 }));
+    await settle();
+    s.state.stale.add(S1);
+    s.state.verifyFails = true;
+    s.state.onVerify = (session) => s.announce(session, summary(session, { open: 3 }));
+    s.credit(1 << 20);
+    await wait(10);
+    expect(s.state.verifies).toBe(1); // not asked again at once
+    expect(s.bodies()).toEqual([]);
+    s.announce(S2, summary(S2)); // another sheet's change is not held behind it
+    await wait(5);
+    expect(s.bodies()).toEqual([{ session: S2, summary: summary(S2) }]);
+    s.state.verifyFails = false;
+    await wait(80);
+    expect(s.bodies()).toEqual([
+      { session: S2, summary: summary(S2) },
+      { session: S1, summary: summary(S1, { open: 3 }) },
+    ]);
+    expect(s.state.verifies).toBeLessThanOrEqual(4);
+    expect(s.ended()).toEqual([]);
+  });
+
+  // The question sheet's C8 (M4's fix round): a summary names the session the conversation moved to only while the member
+  // views that session's sheet; one queued while it did is judged on it again before it is taken
+  it('takes back a change queued for credit that names a successor the member no longer views, and tells it moved, naming nobody', async () => {
+    const s = scene();
+    s.run(S1);
+    s.run(S2);
+    s.machine.set(S1, summary(S1));
+    s.state.views = new Set([`B:${S1}`, `B:${S2}`]);
+    s.open(1);
+    await settle();
+    s.announce(S1, summary(S1, { open: 0 }, { movedTo: S2 }));
+    await settle();
+    expect(s.bodies()).toEqual([]);
+    s.state.views.delete(`B:${S2}`); // the successor's share removed: the endpoint hears a change of access
+    s.feeds.accessChanged();
+    s.credit(1 << 20);
+    await settle();
+    expect(s.bodies()).toEqual([{ session: S1, summary: summary(S1, { open: 0 }, { moved: true }) }]);
     expect(JSON.stringify(s.ch.sent)).not.toContain(S2);
   });
 

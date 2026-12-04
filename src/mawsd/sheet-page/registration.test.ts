@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as z from 'zod';
-import { registrationName, removeRegistration, surfacesDir, writeRegistration, type Registration } from './registration';
+import { markerName, registrationName, removeRegistration, surfacesDir, writeRegistration, type Registration } from './registration';
 
 const PIN = resolve(__dirname, '../../../test/fixtures/sheet/set');
 
@@ -41,7 +41,7 @@ describe('the schema written from the pin', () => {
     expect(writeRegistration(home, registration())).toBe('written');
     expect(SurfaceSchema.parse(JSON.parse(readFileSync(fileOf(), 'utf8')))).toEqual(registration());
     expect(writeRegistration(home, registration({ name: registrationName(false, '/Users/me/Library/Application Support/MAWS-scratch') }))).toBe('written');
-    for (const name of readdirSync(surfacesDir(home))) expect(SurfaceSchema.safeParse(JSON.parse(readFileSync(join(surfacesDir(home), name), 'utf8'))).success, name).toBe(true);
+    for (const name of readdirSync(surfacesDir(home)).filter((name) => name.endsWith('.json'))) expect(SurfaceSchema.safeParse(JSON.parse(readFileSync(join(surfacesDir(home), name), 'utf8'))).success, name).toBe(true);
   });
 
   it('refuses what the pin’s schema refuses, so the test’s schema is not looser than the pin', () => {
@@ -68,7 +68,7 @@ describe('the write', () => {
     expect(mode(join(home, 'sheet'))).toBe(0o700);
     expect(mode(surfacesDir(home))).toBe(0o700);
     expect(mode(fileOf())).toBe(0o600);
-    expect(readdirSync(surfacesDir(home))).toEqual(['mawsd.json']);
+    expect(readdirSync(surfacesDir(home)).sort()).toEqual(['mawsd.json', 'mawsd.keepers']);
   });
 
   // A reader on another thread, reading while the file is rewritten: a write in place (truncate, then write) shows it
@@ -181,5 +181,53 @@ describe('the removal', () => {
     removeRegistration(home, 'mawsd', process.pid);
     expect(existsSync(fileOf())).toBe(false);
     expect(() => removeRegistration(home, 'mawsd', process.pid)).not.toThrow(); // gone already
+  });
+});
+
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N27, §T1): the page
+// reads a record's keeper and says so with `<name>.keepers` beside its registration, holding its pid.
+describe('the marker that says this surface reads keepers (C8)', () => {
+  const markerOf = (name = 'mawsd') => join(surfacesDir(home), markerName(name));
+
+  it('holds the registration’s pid and a newline, at 0600, and is on disk before the registration’s first write', () => {
+    // the registration's write made to fail: the marker stands already
+    mkdirSync(fileOf(), { recursive: true }); // a directory at the registration's name: its rename fails
+    expect(() => writeRegistration(home, registration())).toThrow();
+    expect(readFileSync(markerOf(), 'utf8')).toBe(`${process.pid}\n`);
+    rmSync(fileOf(), { recursive: true });
+    expect(writeRegistration(home, registration())).toBe('written');
+    expect(readFileSync(markerOf(), 'utf8')).toBe(`${process.pid}\n`);
+    expect(mode(markerOf())).toBe(0o600);
+  });
+
+  it('replaces a marker another process left at the name before the registration, and is not rewritten at each heartbeat', () => {
+    mkdirSync(surfacesDir(home), { recursive: true, mode: 0o700 });
+    writeFileSync(markerOf(), `${process.pid + 1}\n`); // a dead daemon's
+    expect(writeRegistration(home, registration())).toBe('written');
+    expect(readFileSync(markerOf(), 'utf8')).toBe(`${process.pid}\n`);
+    const before = lstatSync(markerOf()).ino;
+    expect(writeRegistration(home, registration({ heartbeatAt: '2026-11-24T10:00:01.000Z' }))).toBe('written');
+    expect(lstatSync(markerOf()).ino).toBe(before);
+  });
+
+  it('is removed after the registration at a clean stop while it holds this pid, and left where it holds another’s', () => {
+    expect(writeRegistration(home, registration())).toBe('written');
+    removeRegistration(home, 'mawsd', process.pid);
+    expect(readdirSync(surfacesDir(home))).toEqual([]);
+    expect(writeRegistration(home, registration())).toBe('written');
+    writeFileSync(markerOf(), `${process.pid + 1}\n`); // another process took the name
+    removeRegistration(home, 'mawsd', process.pid);
+    expect(existsSync(fileOf())).toBe(false);
+    expect(readFileSync(markerOf(), 'utf8')).toBe(`${process.pid + 1}\n`);
+  });
+
+  it('holds to the write’s confinement: a marker that is a link stays, and so does what it names', () => {
+    mkdirSync(surfacesDir(home), { recursive: true, mode: 0o700 });
+    const target = join(scratch, 'target');
+    writeFileSync(target, `${process.pid}\n`);
+    symlinkSync(target, markerOf());
+    removeRegistration(home, 'mawsd', process.pid);
+    expect(lstatSync(markerOf()).isSymbolicLink()).toBe(true);
+    expect(readFileSync(target, 'utf8')).toBe(`${process.pid}\n`);
   });
 });

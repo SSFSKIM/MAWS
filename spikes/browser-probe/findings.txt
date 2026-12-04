@@ -4,7 +4,7 @@ Spec: docs/doperpowers/plans/2026-10-05-p1-extension.md §9 E0b (parent pin f11a
 
 ENVIRONMENT AND METHOD
   Electron 44.4.5 (MAWS's pin; Chromium 152.0.7977.130, Node 24.21.0), playwright-core 1.63.0, ws 8.22.0. macOS 26
-  (Darwin 25.6.0), arm64. The probe app is spikes/browser-probe/main.mjs: a BaseWindow holding a WebContentsView in the
+  (Darwin xx.x.x), arm64. The probe app is spikes/browser-probe/main.mjs: a BaseWindow holding a WebContentsView in the
   persistent partition "persist:maws-probe", a local HTTP server on 127.0.0.1:17333 serving page/index.html (a form, a
   list without ids, a login form) plus a cookie echo and a report sink, and a preload (preload.cjs) that names an
   alt-clicked element with shared/locator.cjs. Scenarios: cdp-port, cdp-bridge, cdp-pipe (raw and through Playwright's

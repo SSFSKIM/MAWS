@@ -28,7 +28,6 @@ import * as grants from '../../src/endpoint/grants';
 import { OFFERS, READ_OPENS } from '../../src/endpoint/offers';
 import type { SessionRecord } from '../../src/endpoint/sources';
 import type { SheetIndexed } from '../../src/endpoint/targets';
-import type { SheetService } from '../../src/services/sheet/service';
 import type { SheetDevice } from '../support/sheet-device';
 import { asked, closedAnswered, rewriteState, seedRecord } from '../support/sheet-records';
 import { sheetOrg, sheetWorld, stopSheetWorlds, type Org, type SheetWorld } from './sheet-world';
@@ -626,10 +625,17 @@ export const CONDITIONS: Array<{ what: string; apply(k: Walk): void; fires: stri
   { what: '`sheet.cards` rejecting', apply: (k) => void k.failing.add('sheet.cards'), fires: ['rejects sheet.cards'] },
   {
     what: '`sheet.cardsBody` unable to verify the record',
+    // C8 (M4's fix round): a body comes of its own verified read (`verifiedBody`), a page of `readVerified`
     apply: (k) =>
-      void ((k.w.service as { readVerified: SheetService['readVerified'] }).readVerified = async () => {
-        k.fire('not fresh');
-        return { fresh: false };
+      void Object.assign(k.w.service, {
+        readVerified: async () => {
+          k.fire('not fresh');
+          return { fresh: false };
+        },
+        verifiedBody: async () => {
+          k.fire('not fresh');
+          return { fresh: false };
+        },
       }),
     fires: ['not fresh'],
   },

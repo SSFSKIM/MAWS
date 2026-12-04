@@ -9,11 +9,11 @@
 // U6a (the UX wave's UC-6, "How the sheet and the menus are drawn"): each menu lists its placement's `menu`-sink rows in
 // the table's order; rows naming one `submenu` fold into that submenu where its first row stands; a separator stands
 // between two neighbours whose group of ids differs. A row a later child adds needs no edit here.
-import { Menu, webContents, type BaseWindow, type MenuItemConstructorOptions } from 'electron';
+import { BrowserWindow, Menu, webContents, type BaseWindow, type MenuItemConstructorOptions } from 'electron';
 import { appWindows } from './windows'; // E2
 import type { Settings, ThemeSetting } from '@shared/ipc/schema';
 import type { EditOp } from '@shared/ipc/schema/layout'; // P4-B2 K6
-import { ACTIONS, effectiveChord, idsOf, tabChords, type ActionId, type ActionSpec, type ActionTable, type KeymapOverrides } from '@shared/keymap/actions';
+import { ACTIONS, PICKED_FROM_MENU, effectiveChord, idsOf, tabChords, type ActionId, type ActionSpec, type ActionTable, type KeymapOverrides } from '@shared/keymap/actions';
 import { pageOf } from './ipc/clients';
 import type { emit as emitEvent } from './ipc/events';
 import { emitTo, onEmitted } from './ipc/events';
@@ -90,8 +90,33 @@ const SHELL_FOCUS_ACTIONS: ReadonlySet<ActionId> = new Set([
   'go.back', 'go.forward', // UX wave U6b-5a (M3): a step shows a tab, a page or the Overview, and a browser page keeps no keyboard over it
 ]);
 
-function dispatchAction(id: ActionId, arg: number | null, emit: Emit, menuWindow?: BaseWindow): void {
+// UX wave U3b, landing 2 (M7; the architect's key check of 2026-12-02, the controller's rulings on M7's review and the
+// architect's on a click): the transcript's five rows act on a session pane of one app page, so they go to that page
+// alone. From a key, the page that holds the keyboard: a browser page that holds it passes ⌘G, ⇧⌘G and the ⌥⌘ arrows to
+// the menu unhandled, and the window's page cannot tell (its document reads focused and its active element is whatever it
+// last held), so while other contents hold the keyboard, or nothing does, a key goes nowhere. A click on the item asks for
+// the session's own act in so many words: it goes to the focused window's app page, which takes the keyboard (find's
+// field must not leave the typing in a browser page), marked as picked, so that page acts on its focused session pane
+// wherever its own focus sat.
+const PAGE_KEYS: ReadonlySet<ActionId> = new Set(['transcript.find', 'transcript.findNext', 'transcript.findPrevious', 'transcript.previousPrompt', 'transcript.nextPrompt']);
+function keyboardPage() {
+  const focused = webContents.getFocusedWebContents();
+  return focused === null ? undefined : appWindows().find((win) => win.webContents === focused)?.webContents;
+}
+function focusedWindowPage() {
+  const focused = BrowserWindow.getFocusedWindow();
+  return focused === null ? undefined : appWindows().find((win) => win === focused)?.webContents;
+}
+
+function dispatchAction(id: ActionId, arg: number | null, emit: Emit, menuWindow?: BaseWindow, byKey = false): void {
   const payload = { action: id, arg };
+  if (PAGE_KEYS.has(id)) {
+    const page = byKey ? keyboardPage() : focusedWindowPage();
+    if (!page) return;
+    if (!byKey) page.focus();
+    emitTo(page, 'layout.action', byKey ? payload : { action: id, arg: PICKED_FROM_MENU });
+    return;
+  }
   if (!SHELL_FOCUS_ACTIONS.has(id)) {
     void emit('layout.action', payload);
     return;
@@ -117,7 +142,7 @@ export function menuTemplate(
     label,
     ...(accelerator ? { accelerator } : {}),
     enabled: enabled.has(id),
-    click: (_item, window) => dispatchAction(id, arg, emit, window),
+    click: (_item, window, event) => dispatchAction(id, arg, emit, window, event?.triggeredByAccelerator === true),
     ...extra,
   });
 
@@ -147,8 +172,8 @@ export function menuTemplate(
   const separated = (entries: { group: string; items: Item[] }[]): Item[] =>
     entries.flatMap((entry, i) => (i > 0 && entries[i - 1]!.group !== entry.group ? [{ type: 'separator' } as Item, ...entry.items] : entry.items));
 
-  const section = (placement: Placement): Item[] => {
-    const ids = idsOf(actions).filter((id) => actions[id].sink === 'menu' && actions[id].menu === placement);
+  const section = (placement: Placement, keep: (id: ActionId) => boolean = () => true): Item[] => {
+    const ids = idsOf(actions).filter((id) => actions[id].sink === 'menu' && actions[id].menu === placement && keep(id));
     // the rows in table order, those of one submenu gathered where its first row stands
     const entries: ({ id: ActionId } | { submenu: string; ids: ActionId[] })[] = [];
     for (const id of ids) {
@@ -164,7 +189,11 @@ export function menuTemplate(
 
   // The application menu spelled out (what `role: 'appMenu'` builds), so actions placed in it sit after About.
   const own = section('app');
-  const editRows = section('edit');
+  // UX wave U3b, landing 2: Find ▸ is one of the Edit menu's standard items, after Select All as macOS orders them; the
+  // app's own Edit rows (B13) stay after them and a separator
+  const isFind = (id: ActionId) => actions[id].submenu === 'Find';
+  const findRows = section('edit', isFind);
+  const editRows = section('edit', (id) => !isFind(id));
   const appMenu: Item[] = [
     { role: 'about' },
     { type: 'separator' },
@@ -189,6 +218,7 @@ export function menuTemplate(
         { type: 'separator' },
         { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'delete' },
         { id: 'edit.selectAll', label: 'Select All', accelerator: 'Cmd+A', click: () => selectAll(emit) },
+        ...(findRows.length > 0 ? [{ type: 'separator' } as Item, ...findRows] : []), // U3b landing 2: Find ▸
         ...(editRows.length > 0 ? [{ type: 'separator' } as Item, ...editRows] : []), // U6a: the table's Edit rows
       ],
     },

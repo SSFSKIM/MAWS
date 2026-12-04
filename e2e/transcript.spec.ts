@@ -18,7 +18,8 @@ import { expect, test as base, type Locator, type Page } from '@playwright/test'
 import type { HarnessApi, HarnessMetrics, HarnessQuestion } from '../src/renderer/src/harness/api';
 import { thinkingTier } from '../src/renderer/src/transcript/model/copy'; // decision 17: the tiers' words live in the copy only
 import { FOLDS_SHAPE, foldsFileOf } from '../src/shared/owner/folds'; // UX wave U2b (M6): the labelled variant's folds file
-import { synthesise } from '../test/support/synth-transcript'; // the harness's `synthetic/<turns>` seed, for the folds file's runs
+import { BIG_ANSWER_CHARS, BIG_TURN_CALLS, bigUnitAt, synthesise } from '../test/support/synth-transcript'; // the harness's `synthetic/<turns>` seed, for the folds file's runs and find's measured scenes
+import { splitAtJump, type JumpSplit } from '../test/support/task-split'; // UX wave U3b, landing 2 (acceptance 26)
 import { addressed } from './support/address';
 import { answerLines } from './support/answer-lines'; // board ticket 815
 import { withNativeClipboard } from './support/clipboard';
@@ -30,12 +31,14 @@ import { rowOf } from './support/request-keys';
 import { sidebarRow } from './support/sidebar';
 import { openSurface, unfoldSessionCard } from './support/shell';
 import { FINISHED_TURN_LINE } from './support/turn-line';
+import { currentMatch, expectCurrentAt, expectCurrentInView, expectFindAt, expectFindCount, findBar, findField, hiddenBefore, markedTexts, type CurrentMatch, type TranscriptKey } from './support/find'; // UX wave U3b, landing 2 (M11)
 import { addSurfaceSeedEchoes, ownerMarkedText, r3Output, r3Question, recordedSurfaceJournal, recordedSurfaceSessionId, sittingSeed, transcriptSeed } from '../test/support/r3-surface';
 
 const test = base.extend<{ harness: MawsLaunch }>({
   // eslint-disable-next-line no-empty-pattern -- Playwright requires the fixtures argument to be destructured
   harness: async ({}, use) => {
-    const maws = await launchMaws({ env: { MAWS_HARNESS: '1' } });
+    // precise heap readings for the warm-up's line (Proof 14); the harness alone, every other spec launches as before
+    const maws = await launchMaws({ env: { MAWS_HARNESS: '1' }, chromiumSwitches: ['--enable-precise-memory-info'] });
     try {
       await use(maws);
     } finally {
@@ -2405,6 +2408,550 @@ test('the last answer before the owner’s next prompt offers Copy, Fork from he
   expect(harness.consoleErrors()).toEqual([]);
 });
 
+// ---- UX wave U3b, landing 2 (M11): find and the prompt keys over the harness -------------------------------------------
+// docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, acceptance 16, 17, 18, 23 and 24, their halves in
+// the transcript (the composer's are in the product's scenes). A scene's keys never reach the macOS menu, so the five
+// transcript keys run through `__maws_harness.key`, which runs the app's own handler table (PANE_KEYS) on the harness's
+// one transcript, opted into the keys as a session pane's; the find field's Enter, ⇧Enter and Esc and the arrows are real
+// presses. `events/find-clips` (test/fixtures/transcript/events/find-clips.events.jsonl, invented) holds one phrase per
+// clipping case, each in no other drawn text, so a query's count is known: turn 2 a finished turn's commentary ("amber
+// lantern") and a run's call line ("copper flume"), "marker stone" four times over turns 2 and 3, "게이지" twice; turn 3 a
+// thirty-line bubble ("violet orchard" on line 26, past its nineteen-line fold); turn 4 a command's output ("cobalt
+// ridge" on line 5, below its two-line clamp); turn 5 a message's body ("silver heron"), a notice's detail ("granite
+// ledger") and a one-line message a narrow column cuts ("plum meridian" at its end); "pewter" in the bubble, the output
+// and the message's body; turn 6 a table twelve columns wide and forty rows tall ("teal compass" in row 2's last column,
+// "rust beacon" in row 36); turn 7 a seventy-line code block ("saffron kite" ending a long line 30, "ivory spindle" on
+// line 60); turn 8 a forty-line pasted block ("jade turbine" on its line 32); turn 9 a call whose line a narrow column
+// cuts ("hazel quarry" at its end); turn 10 eighty paragraphs, then a fence ("obsidian gate") far below its row's top.
+// Turn 1 holds "quillwork" on five grounds, for the highlights' paint scene.
+
+const harnessKey = (page: Page, id: TranscriptKey) => page.evaluate((key) => (window as unknown as HarnessWindow).__maws_harness.key(key), id);
+// The harness's transcript opted into the five keys, as a session pane's is; a scene that uses them asks first (off by
+// default, so the measured scenes read base against landing mount the transcript as base does)
+const harnessKeys = (page: Page, on = true) => page.evaluate((value) => (window as unknown as HarnessWindow).__maws_harness.transcriptKeys(value), on);
+const FIND_CLIPS = 'events/find-clips';
+
+// The list at its top, settled: a new query's current match is then its first (decision 30)
+// (a reader's wheel first: the list leaves its follow of the end only on the reader's intent, P2-C, so a bare write of
+// the offset is taken back by the follow), and checked held at 0
+async function listToTop(page: Page) {
+  await page.locator('[data-transcript-scroller]').evaluate((el) => {
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 }));
+    el.scrollTop = 0;
+  });
+  await settle(page, 300);
+  await expect.poll(async () => [await scrollerTop(page), await page.waitForTimeout(200).then(() => scrollerTop(page))], { message: 'the list holds at its first rows' }).toEqual([0, 0]);
+}
+// ⌘F, as its handler runs it: the bar opens with the caret in its field
+async function openFind(page: Page): Promise<Locator> {
+  await harnessKey(page, 'transcript.find');
+  const bar = findBar(page);
+  await expect(bar, 'the find bar opens').toBeVisible();
+  await expect(findField(bar), 'the caret is in its field').toBeFocused();
+  return bar;
+}
+// A query whose one match is a clipping case: counted 1 / 1, then brought into view through everything that clips it
+// (and, given `at`, the match is in that row and searched scope)
+async function findOne(page: Page, bar: Locator, query: string, what: string, at?: { row: string; part?: string }): Promise<CurrentMatch> {
+  await findField(bar).fill(query);
+  await expectFindAt(bar, 1, 1);
+  const message = `${what}: "${query}" lies inside every clipping ancestor and the list's band under the bar`;
+  return at === undefined ? expectCurrentInView(page, query, message) : expectCurrentAt(page, query, at, message);
+}
+// The count's total, whichever match is current
+async function expectFindTotal(bar: Locator, total: number) {
+  await expect(bar.getByRole('status').locator('[aria-hidden="true"]')).toHaveText(new RegExp(`^\\d+ / ${total}$`));
+  await expect(bar.getByRole('status').locator('.sr-only')).toHaveText(new RegExp(`^\\d+ of ${total} results$`));
+}
+const frameOf = (page: Page, kind: string, text: string) => page.locator(`.transcript-row[data-kind="${kind}"]`).filter({ hasText: text });
+const blurAll = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+
+test('find: ⌘F opens the bar with the caret in its field from the transcript; two letters count and mark nothing, a third counts and marks; no match reads 0; one Hangul character searches', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page); // no blockHumanInput: keys are pressed
+  await loadAll(page, FIND_CLIPS);
+  await harnessKeys(page);
+  await listToTop(page);
+
+  // From the page itself (a click on the transcript's bare area leaves the focus on the body: M7's key check)
+  await blurAll(page);
+  let bar = await openFind(page);
+  await findField(bar).press('Escape');
+  await expect(bar).toHaveCount(0);
+  // And from a row that holds the focus
+  const prompt = frameOf(page, 'user', 'Check the quillwork ledger.');
+  await prompt.focus();
+  bar = await openFind(page);
+  const field = findField(bar);
+
+  await field.press('p');
+  await field.press('e');
+  await page.waitForTimeout(600); // past the 250 ms quiet: still nothing
+  await expectFindCount(bar, '', '');
+  expect(await markedTexts(page, 'transcript-find'), 'two Latin letters mark nothing').toEqual([]);
+  expect(await markedTexts(page, 'transcript-find-current')).toEqual([]);
+  await field.press('w');
+  await expectFindAt(bar, 1, 3); // "pewter" in the bubble, the command's output and the message's body
+  await expect.poll(() => markedTexts(page, 'transcript-find-current'), { message: 'the current match is marked' }).toEqual(['pew']);
+  await expect(field, 'typing keeps the keyboard in the field').toBeFocused();
+
+  await field.fill('xylophone');
+  await expectFindAt(bar, 0, 0);
+  await expect.poll(() => markedTexts(page, 'transcript-find'), { message: 'no match marks nothing' }).toEqual([]);
+
+  await field.fill('게'); // one Hangul character is a query (decision 27's minimum)
+  await expectFindTotal(bar, 2);
+  await expect.poll(() => markedTexts(page, 'transcript-find-current')).toEqual(['게']);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find: Enter and ⌘G step on, ⇧Enter and ⇧⌘G back, the count follows and wraps, the field keeps the keyboard; Esc gives the focus back; ⌘G on a closed bar steps on from the match it left', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, FIND_CLIPS);
+  await listToTop(page);
+  await harnessKeys(page);
+  const row = frameOf(page, 'user', 'Check the quillwork ledger.');
+  await row.focus();
+  const bar = await openFind(page);
+  const field = findField(bar);
+  // four: turn 2's prompt, twice in its answer (its first and second ranges), turn 3's bubble on its line 28, past the fold
+  const MARKER = [{ row: 'user:u-find-2' }, { row: 'text:msg-find-4:0', nth: 0 }, { row: 'text:msg-find-4:0', nth: 1 }, { row: 'user:u-find-3' }];
+  await field.fill('marker stone');
+  await expectFindAt(bar, 1, 4);
+  await expectCurrentAt(page, 'marker stone', MARKER[0], 'the new query’s first match, the list at its top');
+  const steps: [string, () => Promise<unknown>, number][] = [
+    ['Enter', () => field.press('Enter'), 2],
+    ['⌘G', () => harnessKey(page, 'transcript.findNext'), 3],
+    ['Enter', () => field.press('Enter'), 4],
+    ['Enter past the last (wraps)', () => field.press('Enter'), 1],
+    ['⇧Enter before the first (wraps)', () => field.press('Shift+Enter'), 4],
+    ['⇧⌘G', () => harnessKey(page, 'transcript.findPrevious'), 3],
+  ];
+  for (const [name, step, at] of steps) {
+    await step();
+    await expectFindAt(bar, at, 4);
+    await expectCurrentAt(page, 'marker stone', MARKER[at - 1], `after ${name}, match ${at}`);
+    await expect(field, `after ${name} the field keeps the keyboard`).toBeFocused();
+  }
+
+  await field.press('Escape');
+  await expect(bar, 'Esc closes the bar').toHaveCount(0);
+  await expect(row, 'Esc gives the focus back to the row that had it before ⌘F').toBeFocused();
+
+  await harnessKey(page, 'transcript.findNext');
+  await expect(findBar(page), '⌘G with the bar closed opens it').toBeVisible();
+  await expect(findField(findBar(page))).toHaveValue('marker stone');
+  await expectFindAt(findBar(page), 4, 4); // on from the third, the one the bar was closed on
+  await expectCurrentAt(page, 'marker stone', MARKER[3], '⌘G on a closed bar, on from the third');
+  await expect(row, '⌘G leaves the keyboard where it was').toBeFocused();
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// Each case's starting state is read before its query: what folds or clips the words (closed, folded, cut, unscrolled),
+// and the words out of view (`hiddenBefore`); then find brings them in, and the current match is the one expected, in its
+// row and its searched scope.
+const toTurn = async (page: Page, n: number) => {
+  await page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(turn), n);
+  await settle(page, 300);
+};
+async function expectHidden(page: Page, target: string, what: string, how?: RegExp) {
+  const hidden = await hiddenBefore(page, target);
+  expect(hidden, `${what}: "${target}" is out of view before find runs`).not.toEqual([]);
+  if (how) expect(hidden, `${what}: what hides "${target}" before find runs`).toEqual(expect.arrayContaining([expect.stringMatching(how)]));
+}
+
+test('find: a match is brought into view through what folds it: a finished turn, a closed run, a message’s body, a notice’s detail, a bubble past its fold, a command past its clamp, a pasted block', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, FIND_CLIPS);
+  await harnessKeys(page);
+  await listToTop(page);
+  const bar = await openFind(page);
+  const turnLine = (turn: number) => page.locator(`[data-row-id="divider:turn:u-find-${turn}"] .transcript-disclosure`);
+
+  // a finished turn's commentary: the turn folded, its commentary not drawn
+  await expect(turnLine(2), 'turn 2 is folded').toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('[data-row-id="text:msg-find-3:0"]'), 'its commentary is not drawn').toHaveCount(0);
+  await expectHidden(page, 'amber lantern', 'a finished turn’s commentary');
+  await findOne(page, bar, 'amber lantern', 'a finished turn’s commentary (the turn opens)', { row: 'text:msg-find-3:0' });
+  await expect(turnLine(2), 'find opened the turn').toHaveAttribute('aria-expanded', 'true');
+
+  // a call's line in a closed run: the turn open, as a reader opens it, and its run drawn closed
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandTurn(2));
+  const run = page.locator('[data-row-id="group:cell:toolu_find_flume"] .transcript-run-line');
+  await expect(run, 'the run is drawn closed').toHaveAttribute('aria-expanded', 'false');
+  await expectHidden(page, 'copper flume', 'a call’s line in a closed run');
+  await findOne(page, bar, 'copper flume', 'a call’s line in a closed run (the run opens)');
+  await expect(run, 'the run is open').toHaveAttribute('aria-expanded', 'true');
+
+  // a message's body and a notice's detail: their lines closed, the body and the detail not drawn (a peer's messages
+  // are the finished turn's work, so the turn is opened first, as a reader opens it; a finished turn opening is the
+  // first case's)
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandTurn(5));
+  await toTurn(page, 5);
+  const message = page.locator('[data-row-id="agentmsg:f28"]');
+  const notice = page.locator('[data-row-id="notice:f29:0"]');
+  await expect(message.locator('.transcript-line-words'), 'the message’s line is closed').toHaveAttribute('aria-expanded', 'false');
+  await expect(message.locator('[data-find-part="body"]'), 'its body is not drawn').toHaveCount(0);
+  await expectHidden(page, 'silver heron', 'a message’s body');
+  await findOne(page, bar, 'silver heron', 'a message’s body (its line opens)', { row: 'agentmsg:f28', part: 'body' });
+  await expect(message.locator('.transcript-line-words')).toHaveAttribute('aria-expanded', 'true');
+  await toTurn(page, 5);
+  await expect(notice.locator('.transcript-line-words'), 'the notice’s line is closed').toHaveAttribute('aria-expanded', 'false');
+  await expect(notice.locator('[data-find-part="detail"]'), 'its detail is not drawn').toHaveCount(0);
+  await expectHidden(page, 'granite ledger', 'a notice’s detail');
+  await findOne(page, bar, 'granite ledger', 'a notice’s detail (its line opens)', { row: 'notice:f29:0', part: 'detail' });
+  await expect(notice.locator('.transcript-line-words')).toHaveAttribute('aria-expanded', 'true');
+
+  // a bubble past its fold: drawn to its nineteenth line, "Show more" under it
+  await toTurn(page, 3);
+  const bubble = page.locator('[data-row-id="user:u-find-3"]');
+  await expect(bubble.getByRole('button', { name: 'Show more' }), 'the bubble is folded').toBeVisible();
+  await expectHidden(page, 'violet orchard', 'a bubble’s line 26');
+  await findOne(page, bar, 'violet orchard', 'a bubble past its nineteen-line fold (the bubble opens)', { row: 'user:u-find-3' });
+  await expect(bubble.getByRole('button', { name: 'Show less' })).toBeVisible();
+
+  // a command's output past its two-line clamp: clamped, not open
+  await toTurn(page, 4);
+  const output = page.locator('[data-row-id="local:o-find-4"] .transcript-command-output');
+  await expect(output, 'the output is clamped').toHaveAttribute('data-collapsed', '');
+  await expect(output).not.toHaveAttribute('data-open', '');
+  await expectHidden(page, 'cobalt ridge', 'a command’s output line 5');
+  await findOne(page, bar, 'cobalt ridge', 'a command’s output below its two-line clamp (the line opens)', { row: 'local:o-find-4', part: 'output' });
+  await expect(output).toHaveAttribute('data-open', '');
+
+  // a pasted block's line 32: its chip closed, the block not drawn
+  await toTurn(page, 8);
+  const hall = page.locator('[data-row-id="user:u-find-8"]');
+  await expect(hall.locator('.transcript-pasted > .transcript-disclosure'), 'the pasted block’s chip is closed').toHaveAttribute('aria-expanded', 'false');
+  await expect(hall.locator('.transcript-pasted-text'), 'the pasted block is not drawn').toHaveCount(0);
+  await expectHidden(page, 'jade turbine', 'a pasted block’s line 32');
+  await findOne(page, bar, 'jade turbine', 'a pasted block’s line 32 (its chip opens, its own scroller moves)', { row: 'user:u-find-8' });
+  const pasted = hall.locator('.transcript-pasted-text');
+  await expect(pasted).toBeVisible();
+  expect(await pasted.evaluate((pre) => pre.scrollTop), 'the pasted block scrolled down to its line').toBeGreaterThan(0);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find: a match is brought into view inside a table’s and a code block’s own scrollers, clear of the code block’s copy control, and in a block not yet rendered far down its row', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, FIND_CLIPS);
+  await harnessKeys(page);
+  await listToTop(page);
+  const bar = await openFind(page);
+  const tableScroller = page.locator('[data-row-id="text:msg-find-7:0"] [data-streamdown="table-wrapper"] > :last-child');
+  const codeBlock = (text: string) => page.locator('[data-streamdown="code-block"]').filter({ hasText: text });
+  const scrolledIn = (block: Locator) => block.evaluate((element) => [element, ...Array.from(element.querySelectorAll('*'))].some((each) => each.scrollTop > 0 || each.scrollLeft > 0));
+
+  // a wide table's far right column: the table unscrolled, the column cut on its right
+  await toTurn(page, 6);
+  expect(await tableScroller.evaluate((element) => [element.scrollLeft, element.scrollTop]), 'the table is unscrolled').toEqual([0, 0]);
+  await expectHidden(page, 'teal compass', 'a wide table’s far right column', /sideways/);
+  await findOne(page, bar, 'teal compass', 'a wide table’s far right column (the table’s scroller moves sideways)', { row: 'text:msg-find-7:0' });
+  expect(await tableScroller.evaluate((element) => element.scrollLeft), 'the table scrolled sideways').toBeGreaterThan(0);
+  // a row below the table's 320 px bound: below the table's own viewport
+  await expectHidden(page, 'rust beacon', 'row 36 of the table', /downward/);
+  await findOne(page, bar, 'rust beacon', 'a row below the table’s 320 px bound (its scroller moves down)', { row: 'text:msg-find-7:0' });
+  expect(await tableScroller.evaluate((element) => element.scrollTop), 'the table scrolled down').toBeGreaterThan(0);
+
+  // line 60 of a code block: the block unscrolled, the line below its 480 px viewport
+  await toTurn(page, 7);
+  expect(await scrolledIn(codeBlock('ivory spindle')), 'the code block is unscrolled').toBe(false);
+  await expectHidden(page, 'ivory spindle', 'line 60 of a code block', /downward/);
+  await findOne(page, bar, 'ivory spindle', 'line 60 of a code block below its 480 px viewport (the block’s scroller moves)', { row: 'text:msg-find-8:0' });
+  expect(await scrolledIn(codeBlock('ivory spindle')), 'the code block’s own viewport scrolled').toBe(true);
+  // the end of line 30, now above the block's viewport, where the sticky copy control can stand
+  await expectHidden(page, 'saffron kite', 'the end of the code block’s line 30');
+  await findOne(page, bar, 'saffron kite', 'the end of a long wrapped line, where the sticky copy control can stand (R8)', { row: 'text:msg-find-8:0' });
+
+  // a fence eighty paragraphs down its row: its row's top in view, the fence far below the list's band
+  await toTurn(page, 10);
+  await expectHidden(page, 'obsidian gate', 'a fence eighty paragraphs down');
+  await findOne(page, bar, 'obsidian gate', 'a code block eighty paragraphs down its row (content-visibility: auto until reached)', { row: 'text:msg-find-12:0' });
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find: in a narrow column, a call’s cut line is drawn whole for its match, and a cut message line is counted once, in its opened body', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, FIND_CLIPS);
+  await harnessKeys(page);
+  await paneWidth(page, 420);
+  await listToTop(page);
+  const bar = await openFind(page);
+
+  // a call's line the column cuts: its turn and its run open, as a reader opens them, and its label cut at its end
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandTurn(9));
+  await toTurn(page, 9);
+  const run = page.locator('[data-row-id="group:cell:toolu_find_drift"] .transcript-run-line');
+  if ((await run.getAttribute('aria-expanded')) === 'false') await run.click();
+  const label = page.locator('[data-row-id="group:cell:toolu_find_drift"] .transcript-cell-label').filter({ hasText: 'hazel quarry' });
+  await expect(label, 'the call’s line is drawn').toBeVisible();
+  await expect(label, 'the label is drawn cut, not whole').not.toHaveAttribute('data-whole', '');
+  await expectHidden(page, 'hazel quarry', 'the end of a call’s line the column cuts', /sideways/);
+  await findOne(page, bar, 'hazel quarry', 'the end of a call’s line the column cuts');
+  await expect(label, 'the label holding the current match is drawn whole').toHaveAttribute('data-whole', '');
+
+  // a one-line message the column cuts: its turn open (a peer's messages are its work), its line closed, its body not
+  // drawn, its end cut
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandTurn(5));
+  await toTurn(page, 5);
+  const crew = page.locator('[data-row-id="agentmsg:f30"]');
+  await expect(crew.locator('.transcript-line-words'), 'the message’s line is closed').toHaveAttribute('aria-expanded', 'false');
+  await expect(crew.locator('[data-find-part="body"]'), 'its body is not drawn').toHaveCount(0);
+  await expectHidden(page, 'plum meridian', 'the end of a message whose line the column cuts', /sideways/);
+  // 1 / 1: the line's own words are not counted, and the match is marked in the opened body
+  await findOne(page, bar, 'plum meridian', 'the end of a message whose line the column cuts', { row: 'agentmsg:f30', part: 'body' });
+  await expect(crew.locator('.transcript-line-words'), 'the message opened').toHaveAttribute('aria-expanded', 'true');
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find: stepping on closes what the step before opened, leaves open what the reader toggled meanwhile, and Esc leaves the last open', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, FIND_CLIPS);
+  await harnessKeys(page);
+  await listToTop(page);
+  const bar = await openFind(page);
+  const field = findField(bar);
+  const bubble = frameOf(page, 'user', 'violet orchard');
+  const output = frameOf(page, 'local_command', 'Notes for this session').locator('.transcript-command-output');
+  const message = frameOf(page, 'agent_message', 'Survey note from the field team').locator('.transcript-line-words');
+  await expect(bubble.getByRole('button', { name: 'Show more' }), 'the bubble starts folded').toBeVisible();
+
+  await field.fill('pewter'); // in the bubble (line 24), the command's output (line 6), the message's body
+  await expectFindAt(bar, 1, 3);
+  await expectCurrentAt(page, 'pewter', { row: 'user:u-find-3' }, 'the first, past the bubble’s fold');
+  await expect(bubble.getByRole('button', { name: 'Show less' }), 'find opened the bubble').toBeVisible();
+  await expect(output, 'the output starts clamped').not.toHaveAttribute('data-open', '');
+  await expect(page.locator('[data-row-id="agentmsg:f28"] .transcript-line-words[aria-expanded="true"]'), 'the message starts closed (its finished turn folds it)').toHaveCount(0);
+  // the reader folds the bubble and opens it again: it is theirs now
+  await bubble.getByRole('button', { name: 'Show less' }).click();
+  await bubble.getByRole('button', { name: 'Show more' }).click();
+  await field.focus();
+
+  await field.press('Enter');
+  await expectFindAt(bar, 2, 3);
+  await expectCurrentAt(page, 'pewter', { row: 'local:o-find-4', part: 'output' }, 'the second, below the command’s clamp');
+  await expect(output, 'find opened the command’s output').toHaveAttribute('data-open', '');
+  await expect(bubble.getByRole('button', { name: 'Show less' }), 'the bubble the reader toggled stays open').toBeVisible();
+
+  await field.press('Enter');
+  await expectFindAt(bar, 3, 3);
+  await expectCurrentAt(page, 'pewter', { row: 'agentmsg:f28', part: 'body' }, 'the third, in the message’s body');
+  await expect(message, 'find opened the message').toHaveAttribute('aria-expanded', 'true');
+  await expect(output, 'the step on closed the output find had opened').not.toHaveAttribute('data-open', '');
+
+  await field.press('Escape');
+  await expect(bar).toHaveCount(0);
+  await expect(message, 'after Esc the last one stays open').toHaveAttribute('aria-expanded', 'true');
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// ---- the prompt keys (acceptance 23 and 24): over sixty synthetic turns, each prompt's row `user:u<n>`
+
+const PROMPTS = 'synthetic/60';
+const promptRow = (page: Page, n: number) => page.locator(`[data-row-id="user:u${n}"] .transcript-row`);
+// Where a row's frame stands under the list's top edge, in px
+const underTop = (row: Locator) =>
+  row.evaluate((frame) => frame.getBoundingClientRect().top - frame.closest('[data-transcript-scroller]')!.getBoundingClientRect().top);
+// The first prompt after the first row in view, as the list's offset gives it (decision 24's start with no place kept)
+const promptAfterView = (page: Page) =>
+  page.evaluate(() => {
+    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    const top = scroller.getBoundingClientRect().top;
+    const items = Array.from(scroller.querySelectorAll<HTMLElement>('[data-index]')).sort((a, b) => Number(a.dataset.index) - Number(b.dataset.index));
+    const first = items.findIndex((item) => item.getBoundingClientRect().bottom > top + 0.5);
+    return items.slice(first + 1).find((item) => item.querySelector('.transcript-row[data-kind="user"][data-message]') !== null)?.getAttribute('data-row-id') ?? null;
+  });
+const reducedMotion = (page: Page) => page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+// A prompt the chord brought to the top: 20 px under the list's top, tinted (its bubble's fade), and holding the keyboard
+// A prompt chord, as its handler runs it, with the list's offset before it kept for a landing's diagnosis
+let chordFrom: number | null = null;
+async function chord(page: Page, id: 'transcript.previousPrompt' | 'transcript.nextPrompt') {
+  chordFrom = await scrollerTop(page);
+  await harnessKey(page, id);
+}
+// Where a landing stands, for a failure to say whether the list or the scene is off: the prompt's item (the virtual
+// row) and its frame under the list's top, the list's offset before the chord and now, and the item's height against
+// a user row's first guess (`ESTIMATES.user` in Transcript.tsx)
+const landingOf = (page: Page, n: number) =>
+  page.evaluate(([turn, before]) => {
+    const scroller = document.querySelector<HTMLElement>('[data-transcript-scroller]')!;
+    const top = scroller.getBoundingClientRect().top;
+    const item = scroller.querySelector<HTMLElement>(`[data-row-id="user:u${turn}"]`);
+    const frame = item?.querySelector<HTMLElement>('.transcript-row') ?? null;
+    return {
+      itemTop: item ? Math.round(item.getBoundingClientRect().top - top) : null,
+      frameTop: frame ? Math.round(frame.getBoundingClientRect().top - top) : null,
+      itemStyleTop: item?.style.top ?? null,
+      scrollTopBefore: before,
+      scrollTopNow: scroller.scrollTop,
+      itemHeight: item ? Math.round(item.getBoundingClientRect().height) : null,
+      estimatedHeight: 96,
+    };
+  }, [n, chordFrom] as const);
+async function expectLanded(page: Page, n: number, message: string) {
+  const row = promptRow(page, n);
+  if (!(await reducedMotion(page))) {
+    // the tint comes off with its 1.2 s fade, so it is read first
+    await expect(row, `${message}: its bubble is tinted`).toHaveAttribute('data-tint', '');
+    expect(await row.locator('.transcript-user-bubble').evaluate((bubble) => getComputedStyle(bubble).animationName), `${message}: the tint fades`).toBe('transcript-prompt-tint');
+  }
+  try {
+    await expect.poll(async () => Math.abs((await underTop(row)) - 20), { message: `${message}: prompt ${n} lands 20 px under the pane's top (within a pixel)` }).toBeLessThanOrEqual(1);
+  } catch (error) {
+    const landing = await landingOf(page, n);
+    console.log(`prompt landing, ${message}: ${JSON.stringify(landing)}`);
+    test.info().annotations.push({ type: `prompt landing, ${message}`, description: JSON.stringify(landing) });
+    throw error;
+  }
+  await expect(row, `${message}: pressed in the transcript, the prompt takes the keyboard`).toBeFocused();
+}
+
+// The prompt the keyboard is on (a prompt row's frame focused), by its turn, or null
+const promptFocused = (page: Page) =>
+  page.evaluate(() => {
+    const id = document.activeElement?.closest('[data-row-id^="user:u"]')?.getAttribute('data-row-id');
+    return id ? Number(id.replace('user:u', '')) : null;
+  });
+// The transcript's pane made `height` px tall (its column's own height), so a turn's rows run past its bottom
+async function paneHeight(page: Page, height: number) {
+  await page.evaluate((h) => {
+    const pane = document.querySelector<HTMLElement>('[data-transcript-scroller]')!.closest<HTMLElement>('.transcript')!;
+    pane.style.height = `${h}px`;
+    pane.style.alignSelf = 'flex-start';
+  }, height);
+  await settle(page, 300);
+}
+
+test('prompt keys: ⌥⌘↑ brings the previous prompt to 20 px under the top and tints it, one prompt at a time; ⌥⌘↓ walks down and past the last to the end; ⌥⌘↑ at the first goes to the top; after a wheel the next press starts from the first row in view', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, PROMPTS);
+  await harnessKeys(page);
+  await toTurn(page, 30);
+  await blurAll(page); // a click on the bare area leaves the focus on the page itself
+
+  await chord(page, 'transcript.previousPrompt');
+  await expectLanded(page, 29, '⌥⌘↑ from turn 30 at the top');
+  await chord(page, 'transcript.previousPrompt');
+  await expectLanded(page, 28, '⌥⌘↑ again');
+  await chord(page, 'transcript.previousPrompt');
+  await expectLanded(page, 27, '⌥⌘↑ a third time');
+  await chord(page, 'transcript.nextPrompt');
+  await expectLanded(page, 28, '⌥⌘↓ from the prompt last jumped to');
+
+  // a wheel moves the list: the next press starts from the first row in view, not from the prompt last jumped to
+  await page.locator('[data-transcript-scroller]').hover();
+  await page.mouse.wheel(0, 1500);
+  await settle(page, 300);
+  const expected = await promptAfterView(page);
+  expect(expected, 'a prompt follows the first row in view').not.toBeNull();
+  await chord(page, 'transcript.nextPrompt');
+  await expectLanded(page, Number(expected!.replace('user:u', '')), '⌥⌘↓ after a wheel');
+
+  // The two ends, each from the end prompt the chord itself landed on, in a pane short enough that the list's offset there
+  // is not yet the end it goes to. The last prompt: walked down to from turn 58 (⌥⌘↓ steps from the first row in view)
+  await paneHeight(page, 360);
+  await toTurn(page, 58);
+  await blurAll(page);
+  for (let press = 0; press < 4 && (await promptFocused(page)) !== 60; press += 1) {
+    const was = await promptFocused(page);
+    await chord(page, 'transcript.nextPrompt');
+    await expect.poll(() => promptFocused(page), { message: `⌥⌘↓ from prompt ${was} lands on a later prompt` }).not.toBe(was);
+  }
+  await expectLanded(page, 60, '⌥⌘↓ onto the last prompt');
+  expect(await distanceFromEnd(page), 'the last prompt landed short of the list’s end (its answer runs past the pane)').toBeGreaterThan(40);
+  await chord(page, 'transcript.nextPrompt');
+  await expect.poll(() => distanceFromEnd(page), { message: '⌥⌘↓ past the last prompt goes to the list’s end' }).toBeLessThanOrEqual(2);
+
+  // the first prompt: from turn 2 at the top, ⌥⌘↑ lands on the first prompt, short of the list's top; then ⌥⌘↑ goes to the top
+  await toTurn(page, 2);
+  await blurAll(page);
+  await chord(page, 'transcript.previousPrompt');
+  await expectLanded(page, 1, '⌥⌘↑ from turn 2 onto the first prompt');
+  expect(await scrollerTop(page), 'the first prompt landed short of the list’s top (the rows above it are taller than 20 px)').toBeGreaterThan(0);
+  await chord(page, 'transcript.previousPrompt');
+  await expect.poll(() => scrollerTop(page), { message: '⌥⌘↑ at the first loaded prompt goes to the top of what is loaded' }).toBe(0);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('prompt keys: after a chord in the transcript ↓ and ↑ move between messages; after a click on a message each scrolls as before; with nothing focused they do what they did before the keys', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, PROMPTS);
+  // with nothing focused, ↓ and then ↑ from turn 30: the list's offset and the focus after each, read once with the keys
+  // off (the transcript mounted as before this landing) and once with them on, from the same place and the same history:
+  // a click on a message first, then nothing focused, since Chromium sends a scroll key with nothing focused to the
+  // scroller last clicked in (the first Mac run read 0 px without that click and a 40 px line with it). Whether any
+  // handler took the key (`prevented`) tells the browser's own scroll from the keys' step.
+  const unfocused = async () => {
+    await toTurn(page, 30);
+    const row = promptRow(page, 30);
+    await mounted(page, row);
+    await row.locator('.transcript-user-bubble').click();
+    await blurAll(page);
+    const start = await scrollerTop(page);
+    const after = async (key: string) => {
+      await page.evaluate(() => {
+        const seen = window as unknown as { __u3b2Prevented?: boolean };
+        seen.__u3b2Prevented = false;
+        window.addEventListener('keydown', (event) => { seen.__u3b2Prevented = event.defaultPrevented; }, { once: true });
+      });
+      await page.keyboard.press(key);
+      await settle(page, 300);
+      return {
+        moved: Math.round((await scrollerTop(page)) - start),
+        body: await page.evaluate(() => document.activeElement === document.body),
+        prevented: await page.evaluate(() => (window as unknown as { __u3b2Prevented?: boolean }).__u3b2Prevented === true),
+      };
+    };
+    return { down: await after('ArrowDown'), up: await after('ArrowUp') };
+  };
+  await harnessKeys(page, false);
+  const before = await unfocused();
+  await harnessKeys(page);
+  await toTurn(page, 30);
+  await blurAll(page);
+  const turn29 = await turnIdOf(page, 29);
+
+  await chord(page, 'transcript.previousPrompt');
+  await expectLanded(page, 29, 'the chord');
+  await page.keyboard.press('ArrowDown');
+  const answer = page.locator(`.transcript-row[data-kind="assistant_text"][data-message][data-turn-id="${turn29}"]`).last();
+  await expect(answer, '↓ moves the focus to the next message, the prompt’s answer').toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(promptRow(page, 29), '↑ moves it back to the prompt').toBeFocused();
+
+  // a message focused by the pointer: each arrow is the list's own scroll key, as today
+  const clicked = promptRow(page, 28);
+  await mounted(page, clicked);
+  await clicked.locator('.transcript-user-bubble').click();
+  await expect(clicked).toBeFocused();
+  const start = await scrollerTop(page);
+  await page.keyboard.press('ArrowDown');
+  await settle(page, 300);
+  await expect(clicked, 'after a click ↓ moves no message').toBeFocused();
+  const down = await scrollerTop(page);
+  expect(down, 'after a click ↓ scrolls the list down, as before').toBeGreaterThan(start);
+  await page.keyboard.press('ArrowUp');
+  await settle(page, 300);
+  await expect(clicked, 'after a click ↑ moves no message').toBeFocused();
+  expect(await scrollerTop(page), 'after a click ↑ scrolls the list up, as before').toBeLessThan(down);
+
+  // nothing focused: the arrows do what they did with the keys off, each one
+  const now = await unfocused();
+  expect(now.down, `with nothing focused ↓ does what it did before the keys (${JSON.stringify(before)})`).toEqual(before.down);
+  expect(now.up, `with nothing focused ↑ does what it did before the keys (${JSON.stringify(before)})`).toEqual(before.up);
+  expect(now.down.body && now.up.body, 'with nothing focused the arrows focus no message').toBe(true);
+  expect(now.down.prevented || now.up.prevented, 'with nothing focused no handler of the keys takes an arrow').toBe(false);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
 // The streaming caret sits after the last word of the answer, inside its paragraph, not on a line of its own below it.
 test('the streaming caret follows the last word of a one-paragraph answer', async ({ harness }) => {
   const { page } = harness;
@@ -3503,4 +4050,760 @@ test('zoom: at 110 % and 80 % a streaming transcript keeps following while a key
     }
     await zoomTo(s.maws.app, page, 1);
   });
+});
+
+// ---- UX wave U3b, landing 2 (M11): the find bar's own look, and find's measured cost ----------------------------------
+// docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decisions 29, 31 and 32, acceptance 26, Proof 10,
+// 11 and 14. Each scene here opts the harness's transcript into the transcript keys, as a session pane's is, and `key` runs a
+// key's row on it as the app's handler would (a scene's keys never reach the menu). The bar's box, its field's one width,
+// its place under the pager's line, the room it keeps over the list's first row and the two highlights' paint are read
+// once here on a Mac. The five measured scenes (`-g "find, measured"`) read the page's longest task over a window from
+// before its trigger to a completion the page acknowledges (the count drawn as ready, a row drawn whole, a batch applied),
+// against the budgets of decision 29, asserted only under MAWS_TRANSCRIPT_PERF=1; without it they assert the counts.
+// Each reports its reads, and each reports its whole first pass, from before the key to the count, as telemetry.
+
+const deriveTurn = (page: Page, n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.deriveTurn(turn), n);
+const findBarIn = (page: Page) => page.locator('[data-transcript-find]');
+const findFieldIn = (page: Page) => findBarIn(page).getByRole('textbox', { name: 'Find in session…' });
+// The count as drawn: its numbers, or "Searching…" and '' where the drawn and the spoken text are one
+const drawnCount = (page: Page) => page.evaluate(() => {
+  const status = document.querySelector('[data-transcript-find] [role="status"]');
+  return (status?.querySelector('[aria-hidden="true"]') ?? status)?.textContent ?? null;
+});
+
+// Occurrences of `phrase` (case folded) in the session's top-level text blocks as the harness releases them at load: the
+// synthetic session's last answer streams after the load, and a block still streaming is not counted.
+function releasedTextCount(options: Parameters<typeof synthesise>[0], phrase: string): number {
+  const texts = synthesise(options).flatMap((event) => (event.kind === 'assistant.block.complete' && event.agentId === null && event.block.type === 'text' ? [String((event.block as { text?: unknown }).text).toLowerCase()] : []));
+  return texts.slice(0, -1).reduce((sum, text) => sum + text.split(phrase.toLowerCase()).length - 1, 0);
+}
+
+// The page's tasks over a window that starts before its trigger and ends at an acknowledged completion: a message channel
+// pings itself, and each gap between two pings bounds the task (and rendering step) that ran between them. The window
+// starts at the watch's start, which a scene calls before it acts, and ends at an edge the page itself marks:
+// - `ready`: the bar's phase reads `ready` with a number drawn in its count, after it read anything else since the start;
+// - `count`: the count drawn with the given total;
+// - `drawn`: the given row has drawn the given number of tables, its markdown whole;
+// - `landed`: after `ready`, the page says find's jump is done: its reveal raised `transcript-find-landed` on the list's
+//   scroller (`FIND_LANDED` in `view/find/reveal.ts`). That comes once the match is placed, placed again after any fold
+//   the reveal opened has finished opening, and has held still for three frames in a row (or was still moving after twelve frames:
+//   `steady` false). Its detail says how many times the reveal placed the match (`placements`), which the read reports.
+//   The jump runs in a task of its own after the count (2a4209168), so a window that ends at the count would leave it
+//   out: a window whose query finds a match, and so jumps, ends here;
+// - `jump`: the first list command after `ready` (`transcript-list-commanded`, heard in its capture phase): the jump's
+//   task, in which find's store update draws the list and the list scrolls to the match. The read then says what the
+//   jump went to (`jumpTarget`): the current match's row, what find's jump is given for it (the cell whose line holds
+//   the match, else the row), its turn, and whether the row was mounted when the jump began;
+// - `mounted`: set by the scene itself, in the same renderer call as what it times, right after that resolves;
+// - `now`: the read's own call.
+// A gap is read when it overlaps the window, and the gap the end falls in is read whole, closed by the ping after it. An
+// unrelated task inside the window only makes a reading higher (conservative for a budget); an end the watch never saw
+// fails the read. Every gap of a frame or more is reported in `over` with its start, in ms from the window's start, so a
+// report shows which phase a long task sat in. Given `split`, the read also splits the window at find's jump (`phases`,
+// by `splitAtJump` in test/support/task-split.ts, where the rule is stated and tested): a gap that holds the `jump` edge,
+// or starts after it, is the jump's; a gap that ends before it is find's; the window is `mixed` when one gap holds both
+// the count (`ready`) and the jump. `phases.gaps` lists each gap of a frame or more with its side.
+type WatchEdge = 'ready' | 'count' | 'drawn' | 'landed' | 'jump' | 'mounted' | 'now';
+interface TaskRead {
+  longestMs: number;
+  samples: number;
+  over: { at: number; ms: number }[];
+  windowMs: number;
+  edges: Partial<Record<WatchEdge | 'start', number>>;
+  landed?: { placements: number; steady: boolean };
+  phases?: JumpSplit;
+  jumpTarget?: JumpTarget;
+}
+interface JumpTarget { row: string; target: string; turn: string | null; scope: string; nth: number; mounted: boolean; inset: number }
+interface WatchFor { total?: number; row?: { selector: string; tables: number }; command?: true }
+
+async function startTaskWatch(page: Page, watchFor: WatchFor = {}): Promise<void> {
+  await page.evaluate(({ total, row, command }) => {
+    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; left: boolean; landed?: { placements: number; steady: boolean }; mountedAtJump?: string[]; insetAtJump?: number; stop(): void };
+    const w = window as unknown as { __findWatch?: Watch };
+    w.__findWatch?.stop();
+    const channel = new MessageChannel();
+    let running = true;
+    const phaseNow = () => document.querySelector('[data-transcript-find]')?.getAttribute('data-phase') ?? 'closed';
+    const drawnCount = () => {
+      const status = document.querySelector('[data-transcript-find] [role="status"]');
+      return (status?.querySelector('[aria-hidden="true"]') ?? status)?.textContent ?? '';
+    };
+    const started = performance.now();
+    const watch: Watch = {
+      gaps: [], last: started, edges: { start: started }, closing: {}, pending: [], left: phaseNow() !== 'ready',
+      stop: () => {
+        running = false;
+        observer.disconnect();
+        document.removeEventListener('transcript-find-landed', landed, true);
+        document.removeEventListener('transcript-list-commanded', commanded, true);
+      },
+    };
+    const mark = (edge: string, at: number) => {
+      if (watch.edges[edge] !== undefined) return;
+      watch.edges[edge] = at;
+      watch.pending.push(edge);
+    };
+    channel.port1.onmessage = () => {
+      const now = performance.now();
+      const gap = now - watch.last;
+      if (gap >= 1) watch.gaps.push(watch.last, gap);
+      if (watch.pending.length > 0) {
+        for (const edge of watch.pending) watch.closing[edge] = [watch.last, gap];
+        watch.pending = [];
+      }
+      watch.last = now;
+      if (running) channel.port2.postMessage(0);
+    };
+    const observer = new MutationObserver(() => {
+      const now = performance.now();
+      const phase = phaseNow();
+      if (phase !== 'ready') watch.left = true;
+      else if (watch.left && /^(\d+ \/ \d+|0)$/.test(drawnCount())) mark('ready', now);
+      if (total !== null && new RegExp(`^\\d+ / ${total}$`).test(drawnCount())) mark('count', now);
+      if (row !== null) {
+        const element = document.querySelector(row.selector);
+        if (element !== null && element.getElementsByTagName('table').length >= row.tables) mark('drawn', now);
+      }
+    });
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-phase'] });
+    // `landed`: the reveal's own word that the jump is done; the event does not bubble, so it is heard in its capture phase
+    function landed(event: Event) {
+      if (watch.edges.ready === undefined || watch.edges.landed !== undefined) return;
+      watch.landed = (event as CustomEvent<{ placements: number; steady: boolean }>).detail;
+      mark('landed', performance.now());
+    }
+    document.addEventListener('transcript-find-landed', landed, true);
+    // `jump`: the first list command after the count, in the jump's own task
+    function commanded() {
+      if ((watch.edges.ready === undefined && !command) || watch.edges.jump !== undefined) return;
+      mark('jump', performance.now());
+      watch.mountedAtJump = Array.from(document.querySelectorAll('[data-transcript-scroller] [data-row-id]'), (element) => element.getAttribute('data-row-id')!);
+      // the list's top inset the open bar sets (FindBar: from the list's top to the bar's bottom), 0 with no bar
+      const bar = document.querySelector('[data-transcript-find]');
+      const scroller = document.querySelector('[data-transcript-scroller]');
+      watch.insetAtJump = bar === null || scroller === null ? 0 : Math.max(0, bar.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top);
+    }
+    document.addEventListener('transcript-list-commanded', commanded, true);
+    channel.port2.postMessage(0);
+    w.__findWatch = watch;
+  }, { total: watchFor.total ?? null, row: watchFor.row ?? null, command: watchFor.command ?? false });
+}
+
+// The watch has heard find's jump finish (`landed`), polled since the jump runs after the count; then, read once, the
+// current match is the query's words, in view: inside every clip above it and the list's band. Asserted with the
+// measurement switch off too: a jump that never finishes, or that finishes with the match out of view, fails the scene.
+async function expectFindLanded(page: Page, query: string): Promise<void> {
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __findWatch?: { edges: Record<string, number> } }).__findWatch?.edges.landed !== undefined), { message: 'find’s reveal says the jump is done', timeout: 10_000 }).toBe(true);
+  const match = await currentMatch(page);
+  expect(match?.text.toLowerCase(), 'the current match is the query’s words').toBe(query.toLowerCase());
+  expect(match?.outside, 'the current match is in view once the jump is done').toEqual([]);
+}
+
+async function stopTaskWatch(page: Page, until: WatchEdge, split?: 'count' | 'command'): Promise<TaskRead> {
+  const { read, gaps, closing } = await page.evaluate(async ([untilEdge, splitAt]) => {
+    type Watch = { gaps: number[]; last: number; edges: Record<string, number>; closing: Record<string, [number, number]>; pending: string[]; landed?: { placements: number; steady: boolean }; mountedAtJump?: string[]; insetAtJump?: number; stop(): void };
+    const w = window as unknown as { __findWatch?: Watch };
+    const watch = w.__findWatch;
+    if (!watch) throw new Error('no task watch runs');
+    if (untilEdge === 'now') {
+      watch.edges.now = performance.now();
+      watch.pending.push('now');
+    }
+    const fromAt = watch.edges.start;
+    const untilAt = watch.edges[untilEdge];
+    const needed = splitAt === 'count' ? ['ready', 'jump'] : splitAt === 'command' ? ['jump'] : [];
+    const missing = [untilEdge, ...needed].filter((edge) => watch.edges[edge] === undefined);
+    if (missing.length > 0) {
+      watch.stop();
+      delete w.__findWatch;
+      throw new Error(`the watch saw no ${missing.join(' or ')}: ${JSON.stringify(watch.edges)}`);
+    }
+    // the ping that closes the gap the window's end falls in (and, for a split, the gaps of the count and the jump,
+    // which come before it)
+    const deadline = performance.now() + 2_000;
+    while (watch.closing[untilEdge] === undefined || needed.some((edge) => watch.closing[edge] === undefined)) {
+      if (performance.now() > deadline) throw new Error(`no ping closed the window's end in 2 s: ${JSON.stringify(watch.edges)}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    watch.stop();
+    delete w.__findWatch;
+    const rounded = (value: number) => Math.round(value * 10) / 10;
+    // the window's gaps: each that overlaps it, and the gap its end falls in, whole
+    const read: [number, number][] = [watch.closing[untilEdge]];
+    for (let i = 0; i < watch.gaps.length; i += 2) if (watch.gaps[i] < untilAt && watch.gaps[i] + watch.gaps[i + 1] > fromAt) read.push([watch.gaps[i], watch.gaps[i + 1]]);
+    const unique = [...new Map(read).entries()].sort(([a], [b]) => a - b);
+    const gap = ([start, length]: [number, number]) => ({ at: start - fromAt, ms: length });
+    // what the jump went to: the current match's row, the cell whose line holds it (else the row), and its turn
+    // its searched part (`scope`) and its place among that part's matches (`nth`), as find counts them
+    let jumpTarget: { row: string; target: string; turn: string | null; scope: string; nth: number; mounted: boolean; inset: number } | null = null;
+    const highlights = (CSS as unknown as { highlights?: Map<string, Set<Range>> }).highlights;
+    const current = [...(highlights?.get('transcript-find-current') ?? [])][0];
+    const start = current === undefined ? null : current.startContainer instanceof Element ? current.startContainer : current.startContainer.parentElement;
+    const row = start?.closest('[data-row-id]')?.getAttribute('data-row-id') ?? null;
+    const part = start?.closest('[data-find-part]') ?? null;
+    if (watch.mountedAtJump !== undefined && start && row !== null && part !== null) {
+      const own = ['transcript-find', 'transcript-find-current'].flatMap((name) => [...(highlights?.get(name) ?? [])]).filter((range) => part.contains(range.startContainer));
+      own.sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
+      jumpTarget = { row, target: start.closest('[data-cell-id]')?.getAttribute('data-cell-id') ?? row, turn: start.closest('[data-turn-id]')?.getAttribute('data-turn-id') ?? null, scope: part.getAttribute('data-find-part')!, nth: own.indexOf(current!), mounted: watch.mountedAtJump.includes(row), inset: watch.insetAtJump ?? 0 };
+    }
+    return {
+      read: {
+        longestMs: rounded(Math.max(0, ...unique.map(([, length]) => length))),
+        samples: unique.length,
+        over: unique.filter(([, length]) => length >= 16).map(([start, length]) => ({ at: rounded(start - fromAt), ms: rounded(length) })),
+        windowMs: rounded(untilAt - fromAt),
+        edges: Object.fromEntries(Object.entries(watch.edges).map(([edge, at]) => [edge, rounded(at - fromAt)])),
+        ...(watch.landed !== undefined && { landed: watch.landed }),
+        ...(jumpTarget !== null && { jumpTarget }),
+      },
+      gaps: unique.map(gap),
+      closing: splitAt === null ? null : { ...(splitAt === 'count' && { ready: gap(watch.closing.ready) }), jump: gap(watch.closing.jump) },
+    };
+  }, [until, split ?? null] as const);
+  return closing === null ? read : { ...read, phases: splitAtJump(gaps, closing) };
+}
+
+// The bar's first open with its query, the whole first pass, from before the key to the jump: the key opens the bar and
+// its pass starts, the query is typed and Enter searches it at once (no 250 ms of quiet), and the window ends once the
+// phase reads ready with the count drawn and the jump to its first match has landed (with no match, at the count). A
+// window with a jump is split at it (`phases`): find's own budget runs to the jump's first list command.
+async function firstPass(page: Page, query: string, total: number): Promise<TaskRead> {
+  await startTaskWatch(page);
+  await harnessKey(page, 'transcript.find');
+  await expect(findFieldIn(page)).toBeFocused();
+  await findFieldIn(page).fill(query);
+  await findFieldIn(page).press('Enter');
+  await expect.poll(() => drawnCount(page), { message: `the count reaches ${total} for “${query}”`, timeout: 60_000 }).toMatch(total === 0 ? /^0$/ : new RegExp(`^\\d+ / ${total}$`));
+  if (total === 0) return stopTaskWatch(page, 'ready');
+  await expectFindLanded(page, query);
+  return stopTaskWatch(page, 'landed', 'count');
+}
+
+function reportMeasured(name: string, report: Record<string, unknown>): void {
+  console.log(`${name}: ${JSON.stringify(report)}`);
+  test.info().annotations.push({ type: name, description: JSON.stringify(report) });
+}
+
+const FRAME_BUDGET_MS = 16; // decision 29: one frame
+const LONG_TASK_BUDGET_MS = 50; // decision 29: the line a browser calls a long task
+const FRAME_PHRASE = 'The frame budget, per interval'; // synthesise's every fifteenth answer, in no other text (no sentence holds a comma)
+const BATCH_PHRASE = 'How a batch reaches the list'; // its every twenty-fifth, the streamed 500th's included
+const SYNTH_500 = { turns: 500, seed: 1, streamLast: true } as const;
+const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+
+// A page as a measured try starts on: the harness page loaded again (no module state kept from a try before it: no
+// highlighter built, no find chunk loaded), the fixture loaded, the transcript keys on, the list settled at its end
+async function freshPage(page: Page, fixture: string): Promise<void> {
+  await page.reload();
+  await harnessReady(page);
+  await load(page, fixture);
+  await harnessKeys(page);
+  await settle(page);
+  await highlightWarm(page);
+}
+
+// The code highlighter's idle warm-up after launch (the ruling of 2026-12-04), awaited before a scene measures, so find's
+// jump and its reference both run on a warm highlighter, as a reader past the app's first seconds does; its report
+const highlightWarm = (page: Page) => page.evaluate(async () => {
+  const report = await Promise.race([(window as unknown as HarnessWindow).__maws_harness.highlightWarm(), new Promise<null>((resolve) => setTimeout(() => resolve(null), 30_000))]);
+  if (report === null) throw new Error(`the code highlighter's warm-up did not finish in 30 s (the page is ${document.visibilityState})`);
+  return report;
+});
+
+// The jump of a scene's warm-up try, the first jump since the app launched, reported and not asserted: its longest task
+// and the gaps on its side. Proof 14's runs 11 and 12 at 668b360c1 showed that jump alone paying a cost the jumps after it,
+// and the reference's, never pay (acceptance 26)
+const coldFirstJump = (read: TaskRead) => ({ longestMs: read.phases!.jump, gaps: read.phases!.gaps.filter(({ side }) => side === 'jump'), read });
+
+// A measured try taken again while its count and its jump fell in one gap (`phases.mixed`), which the split cannot give
+// to either side; three tries at most, and the scene fails, saying so, if all three were mixed
+async function splitTries<T>(take: () => Promise<T>, read: (taken: T) => TaskRead): Promise<{ taken: T; tries: number }> {
+  const reads: TaskRead[] = [];
+  let taken = await take();
+  reads.push(read(taken));
+  while (read(taken).phases!.mixed && reads.length < 3) {
+    taken = await take();
+    reads.push(read(taken));
+  }
+  expect(read(taken).phases!.mixed, `every try's count and jump shared one gap, so the window cannot be split at the jump: ${JSON.stringify(reads)}`).toBe(false);
+  return { taken, tries: reads.length };
+}
+
+// The jump's reference: the same jump with find closed, made and ended as find's is (acceptance 26). Each sample starts
+// a fresh page (`freshPage`), gives the list the top inset the open bar gave find's jump (`topInset`; find itself is
+// not opened), brings the list to where the scene's jump started (`place`), outside the timed window, and checks the
+// jump's row is mounted there or not as it was when find's jump began. Then the harness makes find's jump
+// without find (`revealFound`): the store's `jumpTo` to the same target, then find's own reveal of the same occurrence of
+// the query, through the list's handle, ending on three still frames by the reveal's rule. The read starts at the gap
+// that holds the jump's first list command, that gap whole, as find's jump side does (`splitAtJump`). A sample whose
+// reveal ran out its twelve frames without holding still is replaced, three times at most; the median of three settled
+// samples, by the jump side's longest task.
+async function jumpReference(page: Page, fixture: string, query: string, jump: JumpTarget, place: () => Promise<void>): Promise<{ samples: { read: TaskRead; placements: number; steady: boolean; tops: number[] }[]; ms: number }> {
+  const samples: { read: TaskRead; placements: number; steady: boolean; tops: number[] }[] = [];
+  const settled = () => samples.filter(({ steady }) => steady);
+  while (settled().length < 3 && samples.length < 6) {
+    await freshPage(page, fixture);
+    await page.evaluate((px) => (window as unknown as HarnessWindow).__maws_harness.topInset(px), jump.inset);
+    await place();
+    await settle(page, 300);
+    await expect(page.locator(`[data-transcript-scroller] [data-row-id="${jump.row}"]`), `the jump's row is ${jump.mounted ? '' : 'not '}mounted before the reference, as before find's jump`).toHaveCount(jump.mounted ? 1 : 0);
+    await startTaskWatch(page, { command: true });
+    const revealed = await page.evaluate(async (found) => {
+      const result = await (window as unknown as HarnessWindow).__maws_harness.revealFound(found);
+      const watch = (window as unknown as { __findWatch?: { edges: Record<string, number>; pending: string[] } }).__findWatch!;
+      watch.edges.mounted = performance.now();
+      watch.pending.push('mounted');
+      return result;
+    }, { target: jump.target, turn: jump.turn, row: jump.row, scope: jump.scope, nth: jump.nth, query });
+    expect(revealed, `the reference's row ${jump.row} was mounted with the match (${jump.scope}, ${jump.nth})`).not.toBeNull();
+    samples.push({ read: await stopTaskWatch(page, 'mounted', 'command'), placements: revealed!.placements, steady: revealed!.steady, tops: revealed!.tops.slice(-6) });
+    await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.topInset(0));
+  }
+  expect(settled().length, `three reference samples held still: ${JSON.stringify(samples.map(({ steady, placements, tops }) => ({ steady, placements, lastTops: tops })))}`).toBe(3);
+  return { samples, ms: median(settled().map(({ read }) => read.phases!.jump)) };
+}
+
+// The jump's side of a split window (from its first list command to its landing) against the same jump with find
+// closed and a frame. A reference with no task as long as the jump's fails it: what the jump did beyond the list's own
+// work is find's.
+function expectJump(read: TaskRead, referenceMs: number): void {
+  expect(read.phases!.jump, 'the jump’s longest task, against the same jump’s with find closed and a frame').toBeLessThanOrEqual(referenceMs + FRAME_BUDGET_MS);
+}
+const FIND_SIDE = 'find’s own longest task, from before the key to the jump’s first list command';
+
+test('find, measured: the first open of the bar on 500 turns, its first pass within one long task', async ({ harness }) => {
+  test.setTimeout(360_000);
+  const { page } = harness;
+  await harnessReady(page);
+  const total = releasedTextCount(SYNTH_500, FRAME_PHRASE);
+  expect(total, 'the synthetic session holds the phrase in every fifteenth answer').toBe(33);
+  const take = async () => {
+    await freshPage(page, 'synthetic/500');
+    return firstPass(page, FRAME_PHRASE, total);
+  };
+  const warm = await take(); // the warm-up: the first jump since launch
+  const { taken: pass, tries } = await splitTries(take, (read) => read);
+  reportMeasured('shiki warm-up', await highlightWarm(page)); // the measured try's page's warm-up, unasserted
+  expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
+  const jump = await jumpReference(page, 'synthetic/500', FRAME_PHRASE, pass.jumpTarget!, async () => {});
+  reportMeasured('find, first open (500 turns)', { firstPass: pass, tries, budgetMs: LONG_TASK_BUDGET_MS, jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, 'cold first jump since launch': coldFirstJump(warm), total });
+  if (MEASURED) {
+    expect(warm.phases!.find, `${FIND_SIDE}, on the warm-up try`).toBeLessThanOrEqual(LONG_TASK_BUDGET_MS);
+    expect(pass.phases!.find, FIND_SIDE).toBeLessThanOrEqual(LONG_TASK_BUDGET_MS);
+    expectJump(pass, jump.ms);
+  }
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find, measured: a keystroke’s scan on 500 turns, over the words the first pass kept', async ({ harness }) => {
+  test.setTimeout(420_000);
+  const { page } = harness;
+  await harnessReady(page);
+  const total = releasedTextCount(SYNTH_500, BATCH_PHRASE);
+  expect(total, 'the synthetic session holds the phrase in every twenty-fifth answer but the streamed one').toBe(19);
+  // One try, on a fresh page: the first pass and its jump, then the keystroke's window, from before the change of the
+  // query, through the field's quiet and the scan, to its count, then on to the jump to the new query's first match,
+  // which a new query makes. Its frame is find's scan, up to the count (`phases.toCount`); the jump is held to its
+  // reference, as every scene's is.
+  const take = async () => {
+    await freshPage(page, 'synthetic/500');
+    const pass = await firstPass(page, FRAME_PHRASE, releasedTextCount(SYNTH_500, FRAME_PHRASE));
+    await settle(page, 500); // the jump to the first match, done
+    const startRow = (await currentMatch(page))?.row ?? null; // where the keystroke starts from: the first query's match
+    expect(startRow, 'the first query’s match is drawn').not.toBeNull();
+    await startTaskWatch(page);
+    await findFieldIn(page).fill(BATCH_PHRASE);
+    await expect.poll(() => drawnCount(page), { message: `the count reaches ${total}`, timeout: 30_000 }).toMatch(new RegExp(`^\\d+ / ${total}$`));
+    await expectFindLanded(page, BATCH_PHRASE);
+    const scan = await stopTaskWatch(page, 'landed', 'count');
+    await expect(findFieldIn(page)).toBeFocused();
+    return { pass, scan, startRow: startRow! };
+  };
+  const warm = await take(); // the warm-up: its first pass's jump is the first since launch
+  const { taken, tries } = await splitTries(take, ({ scan }) => scan);
+  const { pass, scan, startRow } = taken;
+  expect(scan.jumpTarget, 'the watch read where the jump went').toBeDefined();
+  const jump = await jumpReference(page, 'synthetic/500', BATCH_PHRASE, scan.jumpTarget!, () => page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.scrollToRow(id, 'center'), startRow));
+  reportMeasured('find, keystroke scan (500 turns)', { scan, tries, firstPass: pass, budgetMs: FRAME_BUDGET_MS, jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, warmScan: warm.scan, 'cold first jump since launch': coldFirstJump(warm.pass), total });
+  if (MEASURED) {
+    expect(warm.scan.phases!.toCount, 'the longest task from before the keystroke to its count, on the warm-up try').toBeLessThanOrEqual(FRAME_BUDGET_MS);
+    expect(scan.phases!.toCount, 'the longest task from before the keystroke to its count').toBeLessThanOrEqual(FRAME_BUDGET_MS);
+    expectJump(scan, jump.ms);
+  }
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find, measured: one very large turn (2,000 calls) costs find no more than that turn’s own derivation and a frame', async ({ harness }) => {
+  test.setTimeout(360_000);
+  const { page } = harness;
+  await harnessReady(page);
+  const fixture = 'synthetic/60/big-turn';
+  await freshPage(page, fixture);
+  const at = bigUnitAt(60);
+  // the turn's own derivation as the store makes it (with its work open, the unit find's pass derives), read as the pass
+  // is: the longest task of a window from before the call to its return; the median of three, each timed directly too
+  const derivations: { read: TaskRead; ms: number }[] = [];
+  for (let n = 0; n < 3; n += 1) {
+    await startTaskWatch(page);
+    const ms = await deriveTurn(page, at);
+    derivations.push({ read: await stopTaskWatch(page, 'now'), ms: round(ms) });
+    await settle(page, 300);
+  }
+  const deriveMs = median(derivations.map(({ read }) => read.longestMs));
+  const total = BIG_TURN_CALLS / 10; // "Sweep gauge <k>", every tenth call's line
+  const take = async () => {
+    await freshPage(page, fixture);
+    return firstPass(page, 'Sweep gauge', total);
+  };
+  const warm = await take(); // the warm-up: the first jump since launch
+  const { taken: pass, tries } = await splitTries(take, (read) => read);
+  expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
+  const jump = await jumpReference(page, fixture, 'Sweep gauge', pass.jumpTarget!, async () => {});
+  reportMeasured('find, one very large turn', { firstPass: pass, tries, deriveMs, derivations, budgetMs: round(deriveMs + FRAME_BUDGET_MS), jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, 'cold first jump since launch': coldFirstJump(warm), total });
+  if (MEASURED) {
+    expect(warm.phases!.find, `${FIND_SIDE}, on the warm-up try, against the big turn’s own derivation and a frame`).toBeLessThanOrEqual(deriveMs + FRAME_BUDGET_MS);
+    expect(pass.phases!.find, `${FIND_SIDE}, against the big turn’s own derivation and a frame`).toBeLessThanOrEqual(deriveMs + FRAME_BUDGET_MS);
+    expectJump(pass, jump.ms);
+  }
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+test('find, measured: one very large answer (200,000 characters) costs find no more than that row’s first mount and a frame', async ({ harness }) => {
+  test.setTimeout(420_000);
+  const { page } = harness;
+  await harnessReady(page);
+  const fixture = 'synthetic/60/big-answer';
+  const at = bigUnitAt(60);
+  const options = { ...SYNTH_500, turns: 60, bigAnswer: { turn: at, chars: BIG_ANSWER_CHARS } };
+  // the big answer's own row, by its id, and the tables it draws when whole (one per section)
+  const answer = synthesise(options).find((event) => event.kind === 'assistant.block.complete' && event.agentId === null && event.block.type === 'text' && String((event.block as { text?: unknown }).text).includes('North gauge reading 10.'));
+  expect(answer?.kind, 'the fixture holds the big answer').toBe('assistant.block.complete');
+  const text = String(((answer as { block: { text?: unknown } }).block).text);
+  const tables = text.match(/^\| Row \| Height \| Stable \|$/gm)!.length;
+  const row = `[data-row-id="text:${(answer as { apiMessageId: string }).apiMessageId}:0"]`;
+  const lastMarker = text.match(/North gauge reading \d+\./g)!.at(-1)!;
+  const total = releasedTextCount(options, 'North gauge');
+  expect(total, 'the big answer holds a marker every tenth section').toBeGreaterThanOrEqual(30);
+  // its turn brought into view, the answer drawn whole: where the scene's first pass, and its reference, start
+  const toTheAnswer = async () => {
+    await page.evaluate((n) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(n), at);
+    await expect(page.locator(row)).toContainText(lastMarker, { timeout: 30_000 });
+  };
+  // One try: its first mount, as the list makes it when its turn is brought into view, from before the scroll to the
+  // row drawn whole; then the first pass
+  const take = async () => {
+    await freshPage(page, fixture);
+    await expect(page.locator(row)).toHaveCount(0);
+    await startTaskWatch(page, { row: { selector: row, tables } });
+    await toTheAnswer();
+    const drawn = await stopTaskWatch(page, 'drawn');
+    await settle(page, 500);
+    return { mount: drawn, pass: await firstPass(page, 'North gauge', total) };
+  };
+  const warm = await take(); // the warm-up: the first jump since launch
+  const { taken: { mount, pass }, tries } = await splitTries(take, ({ pass: read }) => read);
+  expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
+  const jump = await jumpReference(page, fixture, 'North gauge', pass.jumpTarget!, async () => {
+    await toTheAnswer();
+    await settle(page, 500);
+  });
+  reportMeasured('find, one very large answer', { firstPass: pass, tries, mount, budgetMs: round(mount.longestMs + FRAME_BUDGET_MS), jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, warmMount: warm.mount, 'cold first jump since launch': coldFirstJump(warm.pass), total });
+  if (MEASURED) {
+    expect(warm.pass.phases!.find, `${FIND_SIDE}, on the warm-up try, against that try’s first mount of the big answer and a frame`).toBeLessThanOrEqual(warm.mount.longestMs + FRAME_BUDGET_MS);
+    expect(pass.phases!.find, `${FIND_SIDE}, against the big answer’s first mount and a frame`).toBeLessThanOrEqual(mount.longestMs + FRAME_BUDGET_MS);
+    expectJump(pass, jump.ms);
+  }
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// One batch, the streamed answer's completion, whose text holds the query, read with the bar open. Each run loads the
+// session afresh, pays the first pass (reported) and leaves the view where its jump left it, far above the streamed
+// answer, so the list does not draw it; then everything before the completion is released as one batch, and the
+// completion alone. The window runs from before the release to the count taking the completed answer (find's recount,
+// 250 ms on). Its budget is the completed part's own drawing by find, off screen (`drawnWordsOf`, timed alone after the
+// window), plus a frame (the owner's ruling of 2026-12-03). The median of three runs for each.
+test('find, measured: an update while the bar is open costs at most the completed part’s own drawing and a frame', async ({ harness }) => {
+  test.setTimeout(240_000);
+  const { page } = harness;
+  await harnessReady(page);
+  const events = synthesise(SYNTH_500);
+  const complete = events.findLast((event) => event.kind === 'assistant.block.complete')!;
+  expect(String((complete as { block?: { text?: unknown } }).block?.text), 'the streamed answer holds the query').toContain(BATCH_PHRASE);
+  const { apiMessageId, blockIndex } = complete as { apiMessageId: string; blockIndex: number };
+  const completedRow = `text:${apiMessageId}:${blockIndex}`;
+  const total = releasedTextCount(SYNTH_500, BATCH_PHRASE);
+  const run = async () => {
+    await load(page, 'synthetic/500');
+    await harnessKeys(page);
+    await settle(page);
+    await highlightWarm(page);
+    await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(250));
+    await settle(page, 500);
+    const pass = await firstPass(page, BATCH_PHRASE, total);
+    await settle(page, 500);
+    await page.evaluate((seq) => (window as unknown as HarnessWindow).__maws_harness.seek(seq), complete.seq!);
+    await settle(page, 1_000);
+    const batches = (await metrics(page)).batches;
+    // every list command from here to well after the count, past the window's end: a jump would run in a task after it
+    await page.evaluate(() => {
+      const w = window as unknown as { __listCommands?: number };
+      w.__listCommands = 0;
+      document.addEventListener('transcript-list-commanded', () => void (w.__listCommands = (w.__listCommands ?? 0) + 1), true);
+    });
+    await startTaskWatch(page, { total: total + 1 });
+    await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.step()); // applied in the store when it returns
+    await expect.poll(() => drawnCount(page), { message: 'the count takes the completed answer' }).toMatch(new RegExp(`^\\d+ / ${total + 1}$`));
+    const update = await stopTaskWatch(page, 'count');
+    // the recount keeps the current match on its words (`keepCurrent`), so find makes no jump and the window rightly
+    // ends at the count: no list command comes, in the window or in the half second after it
+    await settle(page, 500);
+    expect(await page.evaluate(() => (window as unknown as { __listCommands?: number }).__listCommands), 'no jump after the update’s count').toBe(0);
+    expect((await metrics(page)).batches, 'the step released one batch').toBe(batches + 1);
+    await expect(page.locator(`[data-transcript-scroller] [data-row-id="${completedRow}"]`), 'the completed answer is not mounted: find drew it off screen').toHaveCount(0);
+    const drawingMs = round(await page.evaluate((id) => (window as unknown as HarnessWindow).__maws_harness.drawnWords(id), completedRow));
+    return { pass, update, drawingMs };
+  };
+  const runs = [await run(), await run(), await run()];
+  const updateMs = median(runs.map(({ update }) => update.longestMs));
+  const drawingMs = median(runs.map((taken) => taken.drawingMs));
+  reportMeasured('find, update while open (500 turns, the streamed answer’s completion)', { updates: runs.map(({ update }) => update), updateMs, drawings: runs.map((taken) => taken.drawingMs), drawingMs, firstPasses: runs.map(({ pass }) => pass), budgetMs: round(drawingMs + FRAME_BUDGET_MS), total });
+  if (MEASURED) expect(updateMs, 'the completion’s longest task with the bar open, against the completed part’s own drawing and a frame').toBeLessThanOrEqual(drawingMs + FRAME_BUDGET_MS);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// The bar's box (card 1's place A as built: 320 by 44, 8 px from the transcript's top and right), its field one width in
+// every state of the count, and, with older pages unread, "Search earlier messages" a row of its own under it; then, with a
+// jump into history in flight, the pager's line across the top and the bar under it, its Stop still taking a press, and
+// the dock taking none where it draws nothing.
+test('find: the bar is 320 by 44 at the transcript’s top right, its field one width in every state, and it stands under the pager’s line', async ({ harness }) => {
+  test.setTimeout(120_000);
+  const { page } = harness;
+  await harnessReady(page);
+  await load(page, 'synthetic/500');
+  await harnessKeys(page);
+  await settle(page);
+  // every width the field has while the count changes, with the count's text at each change
+  await page.evaluate(() => {
+    const seen: { count: string; field: number }[] = [];
+    (window as unknown as { __fieldWidths: typeof seen }).__fieldWidths = seen;
+    new MutationObserver(() => {
+      const bar = document.querySelector('[data-transcript-find]');
+      const field = bar?.querySelector('input');
+      if (!field) return;
+      const status = bar!.querySelector('[role="status"]');
+      const count = (status?.querySelector('[aria-hidden="true"]') ?? status)?.textContent ?? '';
+      if (seen.at(-1)?.count !== count) seen.push({ count, field: Math.round(field.getBoundingClientRect().width * 10) / 10 });
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await harnessKey(page, 'transcript.find');
+  const bar = findBarIn(page);
+  await expect(findFieldIn(page)).toBeFocused();
+  const box = await bar.evaluate((element) => {
+    const root = element.closest('.transcript')!.getBoundingClientRect();
+    const own = element.getBoundingClientRect();
+    return { width: own.width, height: own.height, fromTop: own.top - root.top, fromRight: root.right - own.right };
+  });
+  console.log(`find bar box: ${JSON.stringify(box)}`);
+  expectNear(box.width, 320, 'the bar’s width');
+  expectNear(box.height, 44, 'the bar’s height');
+  expectNear(box.fromTop, 8, 'the bar’s distance from the transcript’s top');
+  expectNear(box.fromRight, 8, 'the bar’s distance from the transcript’s right');
+  // the session's first query, searched at once (Enter) while the first pass, begun at the open, still runs: "Searching…"
+  // is drawn until it ends
+  await findFieldIn(page).fill(FRAME_PHRASE);
+  await findFieldIn(page).press('Enter');
+  // the first pass over 500 turns: about 1.6 s on the Mac mini, 4.5 s on a hosted Mac (run 47289063862), past poll's 5 s default
+  await expect.poll(() => drawnCount(page), { timeout: 20_000 }).toMatch(/^\d+ \/ 33$/);
+  // a one-digit and a two-digit current: stepped until both were drawn (the list at its end starts on the last match)
+  const digits = new Set<number>();
+  for (let n = 0; n < 34 && digits.size < 2; n += 1) {
+    digits.add((await drawnCount(page))!.split(' ')[0].length);
+    if (digits.size < 2) await findFieldIn(page).press('Enter');
+  }
+  expect([...digits].sort(), 'a one-digit and a two-digit current were drawn').toEqual([1, 2]);
+  await findFieldIn(page).fill('zqxjv'); // no match: 0
+  await expect.poll(() => drawnCount(page)).toBe('0');
+  await findFieldIn(page).fill('ab'); // below the minimum: nothing shown
+  await expect.poll(() => drawnCount(page)).toBe('');
+  const widths = await page.evaluate(() => (window as unknown as { __fieldWidths: { count: string; field: number }[] }).__fieldWidths);
+  console.log(`find field widths: ${JSON.stringify(widths)}`);
+  expect(widths.map((seen) => seen.count), 'the states read: none, searching, a count, a two-digit count, no result').toEqual(expect.arrayContaining(['', 'Searching…', expect.stringMatching(/^\d \/ 33$/), expect.stringMatching(/^\d\d \/ 33$/), '0']));
+  expect(new Set(widths.map((seen) => seen.field)).size, `the field keeps one width in every state of the count (${JSON.stringify(widths)})`).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(bar).toHaveCount(0);
+
+  // older pages not loaded: "Search earlier messages" under the field's row; a jump into history in flight: the pager's
+  // line across the top and the bar under it
+  const opened = await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.loadPaged('synthetic/120', 3_000));
+  expect(opened.turns, 'the open draws the newest window only').toBeLessThan(opened.total);
+  await harnessKey(page, 'transcript.find');
+  await findFieldIn(page).fill(FRAME_PHRASE.slice(0, 12));
+  const earlier = bar.getByRole('button', { name: 'Search earlier messages' });
+  await expect(earlier).toBeVisible({ timeout: 15_000 });
+  const withEarlier = await boxOf(bar);
+  expectNear(withEarlier.height, 44 + 28 + 8, 'the bar with its row for earlier messages (28 px and 8 under it)');
+  void page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.reach(2));
+  const line = page.getByTestId('reach');
+  await expect(line).toHaveAttribute('data-phase', 'loading');
+  const lineBox = await boxOf(line);
+  const barBox = await boxOf(bar);
+  expect(barBox.top, `the bar stands under the pager’s line (${lineBox.bottom})`).toBeGreaterThanOrEqual(lineBox.bottom - 0.5);
+  const stop = line.getByRole('button', { name: 'Stop' });
+  const pressed = await stop.evaluate((button) => {
+    const rect = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+  });
+  expect(pressed, 'the pager line’s Stop takes a press with the bar open').toBe(true);
+  const through = await page.evaluate(() => {
+    const dock = document.querySelector('.transcript-top')!.getBoundingClientRect();
+    const bar = document.querySelector('[data-transcript-find]')!.getBoundingClientRect();
+    const hit = document.elementFromPoint(dock.left + 40, bar.top + bar.height / 2);
+    return hit !== null && hit.closest('.transcript-top') === null;
+  });
+  expect(through, 'the dock takes no press beside the bar').toBe(true);
+  await stop.click();
+  await expect(line).toBeHidden();
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// The architect's check of M10's room under the bar (Proof 10): on a list at its first rows, the bar's open keeps room
+// before the first row, so the first row's match is brought out from under the bar, whole.
+test('find: on a list at its first rows the first row’s match comes out whole below the bar', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await load(page, 'synthetic/500');
+  await harnessKeys(page);
+  await settle(page);
+  // the first prompt's first sentence: its own words, in the list's first rows
+  const prompt = synthesise(SYNTH_500).find((event) => event.kind === 'user.message');
+  const query = prompt?.kind === 'user.message' && typeof prompt.content === 'string' ? prompt.content.split('\n')[0].slice(0, 40) : '';
+  expect(query.length, 'the first prompt has words to find').toBeGreaterThan(10);
+  await listToTop(page);
+  const firstRow = await page.locator('[data-transcript-scroller] [data-row-id]').first().getAttribute('data-row-id');
+  await harnessKey(page, 'transcript.find');
+  await findFieldIn(page).fill(query);
+  // the first pass over 500 turns: about 1.6 s on the Mac mini, 4.5 s on a hosted Mac (run 47289063862), past poll's 5 s default
+  await expect.poll(() => drawnCount(page), { timeout: 20_000 }).toMatch(/^1 \/ \d+$/);
+  const match = await expectCurrentInView(page, query, 'the first row’s match is whole below the bar');
+  const barBottom = (await boxOf(findBarIn(page))).bottom;
+  expect(match.rect.top, 'the match is below the bar, not under it').toBeGreaterThanOrEqual(barBottom - 0.5);
+  const holder = await page.evaluate(() => {
+    const range = [...((CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights.get('transcript-find-current') ?? [])][0];
+    return range?.startContainer.parentElement?.closest('[data-row-id]')?.getAttribute('data-row-id') ?? null;
+  });
+  const rowIds = await page.locator('[data-transcript-scroller] [data-row-id]').evaluateAll((rows) => rows.slice(0, 3).map((row) => row.getAttribute('data-row-id')));
+  expect(rowIds, `the match is in one of the list's first rows (from ${firstRow})`).toContain(holder);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// Decision 31 and M10's lightningcss warning: both `::highlight` rules survive the build, and each paints its token on
+// every ground a mark lands on (an owner's bubble, a call's line, prose, inline code, a code block), light and dark. The
+// current mark's ground is `--find-current`; a plain mark's is `--find-mark` laid over the ground it lands on. Read from a
+// picture of the window: a mark is paint, which no style read shows.
+test('find: both highlights survive the build and paint their tokens on every ground, light and dark', async ({ harness }) => {
+  test.setTimeout(120_000);
+  const { page } = harness;
+  const css = readdirSync(join(REPO_ROOT, 'out/renderer/assets')).filter((name) => name.endsWith('.css')).map((name) => readFileSync(join(REPO_ROOT, 'out/renderer/assets', name), 'utf8')).join('\n');
+  expect(css, 'the built CSS holds the plain mark’s rule').toMatch(/::highlight\(transcript-find\)\s*\{[^}]*background-color:\s*var\(--find-mark\)/);
+  expect(css, 'the built CSS holds the current mark’s rule').toMatch(/::highlight\(transcript-find-current\)\s*\{[^}]*background-color:\s*var\(--find-current\)/);
+  await harnessReady(page);
+  const live = await page.evaluate(() => Array.from(document.styleSheets).flatMap((sheet) => {
+    try {
+      return Array.from(sheet.cssRules).map((rule) => (rule as CSSStyleRule).selectorText ?? '');
+    } catch {
+      return [];
+    }
+  }).filter((selector) => selector.includes('::highlight(')));
+  expect(live, 'the page’s style sheets hold both rules').toEqual(expect.arrayContaining(['::highlight(transcript-find)', '::highlight(transcript-find-current)']));
+
+  await loadAll(page, 'events/find-clips');
+  await harnessKeys(page);
+  // every row of the fixture open, so each ground is drawn while another holds the current match
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandAll());
+  await settle(page, 500);
+  const QUERY = 'quillwork';
+  // The share of a rectangle's pixels within 12 of `rgb` on every channel, from a picture of the window at CSS pixels
+  const shareOf = async (rect: { left: number; top: number; width: number; height: number }, rgb: number[]) => {
+    const shot = await page.screenshot({ clip: { x: rect.left, y: rect.top, width: Math.max(1, rect.width), height: Math.max(1, rect.height) }, scale: 'css' });
+    return page.evaluate(async ([base64, colour]) => {
+      const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext('2d')!;
+      context.drawImage(bitmap, 0, 0);
+      const { data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      let near = 0;
+      for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - colour[0]) <= 12 && Math.abs(data[i + 1] - colour[1]) <= 12 && Math.abs(data[i + 2] - colour[2]) <= 12) near += 1;
+      return near / (data.length / 4);
+    }, [shot.toString('base64'), rgb] as const);
+  };
+  for (const theme of ['light', 'dark'] as const) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme);
+    await settle(page, 300);
+    await harnessKey(page, 'transcript.find');
+    await findFieldIn(page).fill(QUERY);
+    await expect.poll(() => drawnCount(page)).toMatch(/^\d \/ 5$/);
+    const painted: { ground: string; mark: string; share: number }[] = [];
+    for (let step = 0; step < 5; step += 1) {
+      await expectCurrentInView(page, QUERY, `${theme}: the current match is in view`);
+      // each registered range on screen, with the colour its mark should paint: the token, laid over the ground for a plain one
+      const marks = await page.evaluate(() => {
+        // a computed colour's channels, 0 to 255, and its alpha: `rgb()`/`rgba()`, or `color(srgb …)` (a `color-mix()`'s)
+        const parse = (value: string) => {
+          const numbers = (value.match(/[\d.]+/g) ?? []).map(Number);
+          return value.startsWith('color(') ? [...numbers.slice(0, 3).map((channel) => channel * 255), ...numbers.slice(3)] : numbers;
+        };
+        const probe = document.createElement('span');
+        document.body.append(probe);
+        const resolve = (token: string) => {
+          probe.style.backgroundColor = `var(${token})`;
+          return parse(getComputedStyle(probe).backgroundColor);
+        };
+        const tokens = { current: resolve('--find-current'), plain: resolve('--find-mark') };
+        probe.remove();
+        const scroller = document.querySelector('[data-transcript-scroller]')!.getBoundingClientRect();
+        // what a mark lands on: every background from the mark's element up to the first opaque one, laid over each other
+        // (a bubble's and inline code's grounds are translucent), over the page's own where none is opaque
+        const groundOf = (element: Element | null): number[] => {
+          const layers: number[][] = [];
+          let base: number[] | null = null;
+          for (let at = element; at !== null && base === null; at = at.parentElement) {
+            const colour = parse(getComputedStyle(at).backgroundColor);
+            if (colour.length < 3 || (colour[3] ?? 1) <= 0) continue;
+            if ((colour[3] ?? 1) >= 1) base = colour.slice(0, 3);
+            else layers.push(colour);
+          }
+          let ground = base ?? [255, 255, 255];
+          for (const layer of layers.reverse()) ground = ground.map((value, i) => layer[i] * layer[3] + value * (1 - layer[3]));
+          return ground;
+        };
+        const nameOf = (element: Element | null) => (element?.closest('[data-streamdown="code-block"]') ? 'a code block' : element?.closest('code') ? 'inline code' : element?.closest('.transcript-cell-label') ? 'a call’s line' : element?.closest('[data-kind="user"]') ? 'the owner’s bubble' : 'prose');
+        const highlights = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights;
+        return (['transcript-find-current', 'transcript-find'] as const).flatMap((name) => [...(highlights.get(name) ?? [])].flatMap((range) => {
+          const rect = range.getBoundingClientRect();
+          if (rect.width === 0 || rect.top < scroller.top || rect.bottom > scroller.bottom) return [];
+          const element = range.startContainer.parentElement;
+          const ground = groundOf(element);
+          const [r, g, b, a = 1] = name === 'transcript-find' ? tokens.plain : [...tokens.current, 1];
+          const colour = [r, g, b].map((value, i) => Math.round(value * a + ground[i] * (1 - a)));
+          return [{ mark: name === 'transcript-find' ? 'plain' : 'current', ground: nameOf(element), colour, rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height } }];
+        }));
+      });
+      for (const mark of marks) painted.push({ ground: mark.ground, mark: mark.mark, share: Math.round((await shareOf(mark.rect, mark.colour)) * 100) / 100 });
+      await findFieldIn(page).press('Enter');
+    }
+    console.log(`find paint, ${theme}: ${JSON.stringify(painted)}`);
+    // each ground holds the current mark at one step and a plain mark at the others
+    for (const ground of ['the owner’s bubble', 'a call’s line', 'prose', 'inline code', 'a code block']) {
+      for (const mark of ['current', 'plain'] as const) {
+        const seen = painted.filter((each) => each.ground === ground && each.mark === mark);
+        expect(seen.length, `${theme}: the ${mark} mark was seen on ${ground}`).toBeGreaterThan(0);
+        for (const each of seen) expect(each.share, `${theme}: the ${mark} mark paints ${mark === 'current' ? '--find-current' : '--find-mark over its ground'} on ${ground}`).toBeGreaterThanOrEqual(0.25);
+      }
+    }
+    await page.keyboard.press('Escape');
+    await expect(findBarIn(page)).toHaveCount(0);
+  }
+  expect(harness.consoleErrors()).toEqual([]);
 });

@@ -285,6 +285,8 @@ class Batch {
   private childLists = new Set<SessionEvent[]>();
   private owned = { order: false, loose: false, pending: false };
 
+  textAppends = 0; // perf-under-load M5a: the events that only added text to a block already streaming
+
   constructor(previous: TranscriptState) {
     if (previous.lineage.latest !== null && previous.lineage.latest !== previous) {
       throw new Error('applyEvents: this state is not its lineage’s latest; states form one lineage and forking is unsupported');
@@ -564,14 +566,36 @@ export function applyEvents(previous: TranscriptState, events: SessionEvent[]): 
   const batch = new Batch(previous);
   const { state } = batch;
   const running = runningTurn(state);
+  let structural = false; // perf-under-load M5a: anything but text added to a block already streaming
   for (const event of events) {
     if (state.seen.has(event.id)) continue;
     state.seen.add(event.id);
+    const appends = batch.textAppends;
     if (event.parentToolUseId !== null && state.agentId === null) applyChild(batch, event);
     else apply(batch, event);
+    if (batch.textAppends === appends) structural = true;
   }
-  if (runningTurn(state) !== running) batch.rederiveWaiting();
+  if (runningTurn(state) !== running) {
+    batch.rederiveWaiting();
+    structural = true;
+  }
+  if (!structural) shapes.set(state, shapeOf(previous));
   return state;
+}
+
+// perf-under-load M5a (board 951): the open turn's re-render scope. A batch that only adds text to blocks already
+// streaming changes no row's structure: no row appears or goes, no event is retained, the reader's state is the same.
+// `shapeOf` answers, for such a state, the earliest state of the run of batches like it, and for any other state the
+// state itself. Every field of the shape equals the state's except three things a text-only batch moves: the streaming
+// blocks' text (their `live` buffers and `sourceText`), the `seen` ids, and the turn's `lastApiMessageId` (a delta to an
+// existing block writes its message id there before it counts as text; only the reducer reads it, from the latest
+// state, to fill a later delta's missing id). So a row
+// that reads the state's structure can read its shape and is not drawn again by each delta; the streaming row reads
+// its text itself (`liveBuffer`, `deliveredSource`). A state made by `withUi`, `withReaderState` or `withAgents` is
+// its own shape.
+const shapes = new WeakMap<TranscriptState, TranscriptState>();
+export function shapeOf(state: TranscriptState): TranscriptState {
+  return shapes.get(state) ?? state;
 }
 
 function applyChild(batch: Batch, event: SessionEvent): void {
@@ -738,6 +762,7 @@ function apply(batch: Batch, event: SessionEvent): void {
       const identity = blockIdentityOf(apiMessageId, event.blockIndex);
       const entry = turn.live.get(identity);
       if (entry) {
+        batch.textAppends += 1; // perf-under-load M5a: the state keeps its shape (`shapeOf`)
         if (!entry.completed) turn.live.set(identity, { ...entry, buffer: type === 'tool_use' ? entry.buffer + piece : appendStripped(entry.buffer, piece), ...(type === 'text' && { sourceText: (entry.sourceText ?? '') + piece }) });
         return;
       }

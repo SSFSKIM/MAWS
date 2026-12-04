@@ -13,6 +13,8 @@ import type { Row } from '../../model/rows';
 import { useRowSession, useTranscriptContext } from '../context';
 import { useWaitingView } from '../waiting-view';
 import { AskCapsule } from './AskCapsule';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
 
 type FormRow = Extract<Row, { kind: 'question' | 'plan' | 'ask' }>;
 type Slot = Extract<Row, { kind: 'request_slot' }>;
@@ -21,8 +23,8 @@ type Slot = Extract<Row, { kind: 'request_slot' }>;
 function useWaitingForm(row: FormRow): ReactNode {
   const { renderRequest } = useTranscriptContext();
   const session = useRowSession();
-  const item = useAttention((s) => (session === null ? undefined : selectWaitingByCall(s, session).get(row.toolUseId)));
-  const closed = useAttention((s) => item !== undefined && s.deliveries.get(item.id)?.phase === 'closed');
+  const item = useWhileShown(attentionStore, (s) => (session === null ? undefined : selectWaitingByCall(s, session).get(row.toolUseId)));
+  const closed = useWhileShown(attentionStore, (s) => item !== undefined && s.deliveries.get(item.id)?.phase === 'closed');
   const { track } = useWaitingView();
   const id = item?.id;
   const tracked = useCallback((element: HTMLDivElement | null) => {

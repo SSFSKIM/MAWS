@@ -15,6 +15,7 @@ import {
   modelOfView,
   takePage,
   viewItems,
+  withdrawnOf,
   type HeldPages,
   type SheetViewItem,
   type SheetViewPage,
@@ -206,6 +207,37 @@ describe('modelOfView', () => {
     past.slice(4).forEach((stub, n) => expect(SheetModelSchema.safeParse(modelOfView(whole([stub]))!.model).success, `case ${n + 4}`).toBe(false));
     // a bound counts code points, not UTF-16 units
     expect(SheetViewItemSchema.safeParse({ ...open, header: '\u{1F600}'.repeat(60) }).success).toBe(true);
+  });
+});
+
+// The branch review: a view holds no closed history, but the questions a fallback withdrew are what a sheet that fell
+// back still says, so page 0 lists them, bounded, and the model of the view holds them as withdrawn closings
+describe('the questions a fallback withdrew', () => {
+  const FELL = show('fallback-asked', 'after');
+  const whole = (withdrawn?: SheetViewWhole['withdrawn']): SheetViewWhole => ({ session: FELL.session, exists: true, seq: FELL.seq, cut: 'c'.repeat(32), items: [], door: { known: false }, ...(withdrawn === undefined ? {} : { withdrawn }) });
+
+  it('lists each by its id, revision, time and header, in the record’s order; no other closing', () => {
+    expect(withdrawnOf(FELL)).toEqual([{ id: 'q1', revision: 1, at: '2026-11-23T10:00:00.000Z', header: 'Auth method' }]);
+    expect(withdrawnOf(STOPPED)).toEqual([]);
+  });
+
+  it('lists at most 200, each header cut to 60', () => {
+    const closed = Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`q${i + 1}`, { ...FELL.closed.q1!, header: 'h'.repeat(100) }]));
+    const listed = withdrawnOf({ ...FELL, closed });
+    expect(listed).toHaveLength(200);
+    expect(listed[0]).toEqual({ id: 'q1', revision: 1, at: '2026-11-23T10:00:00.000Z', header: 'h'.repeat(60) });
+    expect(encoded(listed)).toBeLessThan(64 * 1024);
+  });
+
+  it('carries page 0’s list into the whole, and the model holds each as a withdrawn closing, a lookup’s closing over it', () => {
+    const listed = withdrawnOf(FELL);
+    const one = takePage(null, { ...pageOf({ cut: 'a'.repeat(32), pages: 2 }, 0, []), withdrawn: listed });
+    expect(takePage(one.held, pageOf({ cut: 'a'.repeat(32), pages: 2 }, 1, [])).whole?.withdrawn).toEqual(listed);
+    const model = modelOfView(whole(listed))!.model;
+    expect(model.closed).toEqual({ q1: { how: 'withdrawn', reason: 'moved', at: '2026-11-23T10:00:00.000Z', revision: 1, asker: 'main', header: 'Auth method' } });
+    expect(SheetModelSchema.safeParse(model).success).toBe(true);
+    expect(modelOfView(whole(listed), { sent: [], closed: { q1: FELL.closed.q1! } })!.model.closed).toEqual({ q1: FELL.closed.q1 });
+    expect(modelOfView(whole())!.model.closed).toEqual({});
   });
 });
 

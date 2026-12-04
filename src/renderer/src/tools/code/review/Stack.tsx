@@ -16,7 +16,8 @@ import { openFile } from '../open-file';
 import { FileSection } from './FileSection';
 import { useLineCommentsContext } from './LineComments';
 import { blocksOf, firstChangedLine, REVIEW_FILE_LINES_CAP, tooLarge, viewedSignature, type ReviewFile } from './review-model';
-import { fileDiffOf, useReview, type DiffTarget, type ScopeDiff } from './review-store';
+import { useWhileShown } from '../../../app/shown'; // perf-under-load M7
+import { fileDiffOf, reviewRead, type DiffTarget, type ScopeDiff } from './review-store';
 import { bodyLines, hunkOrder, isFolded, type FoldChoice, type StackHunk } from './stack-model';
 import { EMPTY_BAND, StackPlacer, type Band } from './stack-place';
 import { savePlace, setFold, toggleViewed, type ReviewMode, type ReviewUi } from './view-state';
@@ -53,7 +54,7 @@ export function useStack(input: { files: readonly ReviewFile[]; target: DiffTarg
   const { files, target, placeKey: key, pastCap, ui, held = null } = input;
   const marks = useStore(ui, (s) => s.viewed);
   const folds = useStore(ui, (s) => s.folds);
-  const fetched = useReview((s) => s.files);
+  const fetched = useWhileShown(reviewRead, (s) => s.files); // perf-under-load M7: heard while shown
   // This stack's own sections: another surface over the same files makes its own, from its own folds, marks and hold.
   const [made] = useState(() => new WeakMap<ReviewFile, MadeSection>());
   return useMemo(() => {

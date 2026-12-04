@@ -23,6 +23,7 @@ import type { EditorHarnessApi, EditorPane } from '../src/renderer/src/harness/c
 import { consentMessage } from '../src/shared/engine/arrival';
 import { askedSteerStopJournal, asyncAsk, blockedTurnJournal, invoke, joinedAnswerJournal, joinedAnswerRecorded, launchReady, queueInterruptJournal, recordedBlockJournal, rewindJournal, sendNowAfterJournal, sendNowJournal, steerStopJournal, stopThenQueueJournal, stopPendingJournal, turnsJournal, value, type RewindReplay } from './support/c7-replay';
 import { clickRevealed } from './support/hover';
+import { ofKind, scene, show as showSession } from './support/maws-tools'; // UX wave U3b, landing 2 (M11)
 import type { AskAnswer, AskQuestion } from '@shared/maws/tools'; // UX wave U4b (M4): the waiting answer's envelope
 import { askSteerText } from '../src/shared/maws/ask';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
@@ -2030,4 +2031,74 @@ test('U1b, Stop while the main loop’s prompt waits: the interrupt is written, 
   await expect.poll(async () => (await statusOf(page, id)).turn, { message: 'the turn ended' }).toBeNull();
   await expect(messageIn(page, 0), 'the composer stays').toBeVisible();
   expect(editor.consoleErrors()).toEqual([]);
+});
+
+// UX wave U3b, landing 2 (M11; docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, acceptance 28,
+// decision 35, Interfaces §P): Edit under a message above a compaction is drawn only while the window knows the running
+// engine process made every boundary a rewind to it would cross (the boundary's row id names its launch; the session's
+// status names the running one). In the product, over the probe's recording of a live process that compacted
+// (`uxwave/u3b-editcmp-two-above`: ONE, TWO, a typed /compact, THREE, each prompt sent as recorded; the replay holds at
+// each recorded write): Edit on ONE and TWO above the boundary and on THREE below it; the same after the window reloads
+// (the engine host still runs that launch); on TWO gone once the process ends, and still gone after the session is
+// launched again (another launch runs, which never held those messages), THREE's staying. Its own launch, in index mode
+// over a scratch engine store (maws-tools' `scene`, which turns the replay on), in the c7 group beside the Edit scenes.
+const EDITCMP = 'spikes/protocol-probe/fixtures/uxwave/u3b-editcmp-two-above.jsonl';
+const EDITCMP_PROMPTS = ['Without using any tool, reply with only the word ONE.', 'Without using any tool, reply with only the word TWO.', '/compact', 'Without using any tool, reply with only the word THREE.'];
+test('Edit above a compaction (acceptance 28): drawn above a boundary the running replay made and kept over a window reload; gone once the process ends and after the session is launched again; drawn below the boundary throughout', async () => {
+  test.setTimeout(180_000);
+  await scene({ titles: ['U3b: Edit above a compaction'], label: 'u3b2-editcmp' }, async (s) => {
+    const [id] = s.ids;
+    const status = async () => value(await invoke(s.page, 'session.status', { appSessionId: id }));
+    await showSession(s, id);
+    await launchReady(s.page, id, EDITCMP, { cwd: s.repo });
+    for (const [k, content] of EDITCMP_PROMPTS.entries()) {
+      value(await invoke(s.page, 'session.send', { appSessionId: id, content }));
+      await expect.poll(async () => ofKind(await s.events(id), 'turn.ended').length, { timeout: 30_000, message: `the recorded turn of "${content}" ends` }).toBeGreaterThanOrEqual(k + 1);
+    }
+    const boundary = s.pane.locator('.transcript-row[data-kind="boundary"]');
+    await expect(boundary, 'the compaction the running replay made is drawn').toHaveCount(1);
+    const prompt = (word: string) => s.pane.locator('.transcript-row[data-kind="user"]').filter({ hasText: `reply with only the word ${word}.` });
+    // The line's actions shown, as the bubble's hover shows them (opacity 0 and no width at rest, so presence in the DOM
+    // says nothing): the bubble hovered until the actions' box has faded in and has a width, Copy among them; then Edit
+    // shown there too, or not drawn while Copy is. The hover is made again while the desktop's own pointer takes it away
+    // (support/hover.ts).
+    const expectEdit = async (word: string, drawn: boolean, why: string) => {
+      await expect(prompt(word)).toHaveCount(1);
+      const actions = prompt(word).locator('.transcript-user-line-actions');
+      await expect(async () => {
+        await prompt(word).locator('.transcript-user-bubble').hover();
+        await expect.poll(() => actions.evaluate((box) => ({ opacity: getComputedStyle(box).opacity, width: box.getBoundingClientRect().width > 0 })), { timeout: 2_000 }).toEqual({ opacity: '1', width: true });
+      }, `${word}: hovering the bubble shows its line’s actions`).toPass({ timeout: 20_000 });
+      await expect(actions.getByRole('button', { name: 'Copy' }), `${word}: Copy is shown on the hover`).toBeVisible();
+      if (drawn) await expect(actions.getByRole('button', { name: 'Edit' }), `${word}: ${why}`).toBeVisible();
+      else await expect(actions.getByRole('button', { name: 'Edit' }), `${word}: ${why}`).toHaveCount(0);
+    };
+    const expectAll = async (above: boolean, why: string) => {
+      await expectEdit('ONE', above, why);
+      await expectEdit('TWO', above, why);
+      await expectEdit('THREE', true, 'below the last boundary Edit is drawn as before');
+    };
+    await expectAll(true, 'above the boundary the running launch made, Edit is drawn');
+
+    // A reload of the window reads the same events again; the engine host still runs the launch that compacted
+    await s.page.reload();
+    await showSession(s, id);
+    await expect(boundary, 'the boundary is drawn again after the reload').toHaveCount(1, { timeout: 20_000 });
+    await expectAll(true, 'after a window reload the running launch still made the boundary');
+
+    // The process ends: the window no longer knows a process that compacted runs
+    const { engineSessionId: conversation, launchId: compacted } = await status();
+    expect(conversation, 'the recording named its engine session').not.toBeNull();
+    const stopped = value(await invoke(s.page, 'session.stop', { appSessionId: id, reason: 'stop' }));
+    expect(stopped, 'the stop ended the process').toMatchObject({ exited: true });
+    expect(stopped.skipped, 'the stop was not skipped').toBeUndefined();
+    await expect.poll(async () => (await status()).process, { message: 'the session’s status says its process exited' }).toBe('exited');
+    await expectAll(false, 'once the process ended, no Edit above the boundary');
+
+    // Launched again on the same conversation (a replay of the handshake alone): another launch runs, which never held
+    // the messages above the boundary
+    await launchReady(s.page, id, turnsJournal(s.scratch.root, 'u3b2-relaunch', 0), { cwd: s.repo, resume: { sessionId: conversation as never, fork: false } });
+    expect((await status()).launchId, 'the session runs another launch than the one that compacted').not.toBe(compacted);
+    await expectAll(false, 'after the session is launched again, no Edit above the boundary');
+  });
 });

@@ -5,7 +5,10 @@ import { canonicalize } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 import { BIND_VECTORS } from '../../../test/support/sheet-bind-vectors';
 import { BOUND_REFUSED, SheetBoundSchema, boundQuestion, checkBound, questionDigest, type SheetBound } from './bind';
-import type { SheetLine, SheetModel, SheetQuestion } from './model';
+import { cardsItems, SheetCardsBodySchema } from './cards';
+import { SheetAskerSchema, SheetOptionSchema, SheetQuestionSchema, SheetReferenceSchema, SheetStateSchema, type SheetLine, type SheetModel, type SheetQuestion } from './model';
+import { modelOf } from './read';
+import { cutPages, modelOfView, NEUTRAL_DOOR, takePage, type HeldPages, type SheetViewPage, type SheetViewWhole } from './view';
 
 const AT = '2026-11-30T10:00:00.000Z';
 const FULL = BIND_VECTORS[1]!.question;
@@ -160,5 +163,119 @@ describe('the machine side’s check (V8, §Q1’s table)', () => {
     const entry = await boundOf('desk-a001', q1);
     expect(SheetBoundSchema.safeParse(entry).success).toBe(true);
     for (const bad of [{ ...entry, digest: 'A'.repeat(64) }, { ...entry, revision: 0 }, { ...entry, id: 'x1' }, { ...entry, key: 'short' }, { ...entry, extra: 1 }]) expect(SheetBoundSchema.safeParse(bad).success, JSON.stringify(bad)).toBe(false);
+  });
+});
+
+// The C6 recomposition (B-F4): the hosted store's H4, the set's C10 and the parent's C9 all rely on the digest. A field
+// added to a question, an option or a reference must be classed here as hashed by `boundQuestion` or deliberately left
+// out, and the class must be true of `boundQuestion`. From C10 the digest's definition is the set's, so a change to what
+// it covers is a second definition under a new member of the bound (X1), never an edit of this one.
+describe('what the digest covers, field by field', () => {
+  type Class = 'hashed' | 'left out';
+  const QUESTION: Record<string, Class> = {
+    id: 'hashed',
+    revision: 'hashed',
+    asker: 'hashed',
+    question: 'hashed',
+    header: 'hashed',
+    options: 'hashed',
+    multiSelect: 'hashed',
+    context: 'hashed',
+    askedAt: 'hashed',
+    callId: 'hashed',
+    references: 'hashed',
+    importedFrom: 'left out', // where an imported question came from: not what the person reads
+    handle: 'left out', // the model's own name for it
+    queued: 'left out', // moves with no change to the question
+  };
+  const OPTION: Record<string, Class> = { label: 'hashed', description: 'hashed', preview: 'hashed', recommended: 'hashed' };
+  const AGENT: Record<string, Class> = { agentId: 'hashed', name: 'hashed' };
+  const REFERENCE: Record<string, Class> = {
+    kind: 'hashed',
+    path: 'hashed',
+    sha256: 'hashed',
+    lines: 'hashed',
+    startLine: 'hashed',
+    numLines: 'hashed',
+    mediaType: 'hashed',
+    abs: 'left out', // where the file is on the machine
+    bytes: 'left out', // facts of the file, not of what the viewer shows
+    size: 'left out',
+    mtimeMs: 'left out',
+    totalLines: 'left out',
+    changed: 'left out', // moves when the file does
+  };
+  const hashed = (fields: Record<string, Class>) => Object.keys(fields).filter((field) => fields[field] === 'hashed').sort();
+  const keys = (value: unknown) => Object.keys(value as object).sort();
+
+  it('classes every field the schemas hold', () => {
+    expect(keys(SheetQuestionSchema.shape)).toEqual(keys(QUESTION));
+    expect(keys(SheetOptionSchema.shape)).toEqual(keys(OPTION));
+    const agent = SheetAskerSchema.options[1];
+    expect(keys(agent.shape)).toEqual(keys(AGENT));
+    expect(SheetReferenceSchema.options.length).toBeGreaterThan(0);
+    for (const [n, variant] of SheetReferenceSchema.options.entries()) expect(keys(variant.shape), `reference variant ${n}`).toEqual(keys(REFERENCE));
+  });
+
+  it('hashes exactly the fields classed hashed', () => {
+    const bound = boundQuestion(FULL) as { options: unknown[]; asker: unknown; references: unknown[] };
+    expect(keys(bound)).toEqual(hashed(QUESTION));
+    expect(keys(bound.asker)).toEqual(hashed(AGENT));
+    expect(bound.options.length).toBeGreaterThan(0);
+    for (const option of bound.options) expect(keys(option)).toEqual(hashed(OPTION));
+    expect(bound.references.length).toBeGreaterThan(0);
+    for (const reference of bound.references) expect(keys(reference)).toEqual(hashed(REFERENCE));
+  });
+});
+
+// B-F4: the phone binds a question by the digest it takes of the question as its page shows it, and the machine checks
+// that digest against the question in its record. So the question must come through the phone's whole path unchanged
+// in every hashed field. The hosted store's H4 keeps this same view as its copy and hashes from it.
+describe('a question through the phone’s whole path', () => {
+  it('has the digest the machine takes of it, every optional field set and strings that JSON escapes in it', async () => {
+    const SESSION = '5eed0000-0000-4000-8000-0000000c6b4f';
+    const tricky = 'a DEL \u007f, a line separator \u2028 and a paragraph separator \u2029, \u{1F680}';
+    const stored = {
+      id: 'q12',
+      revision: 3,
+      asker: { agentId: 'agent-7', name: `Reviewer ${tricky}` },
+      question: `Which release train takes the fix? ${tricky}`,
+      header: 'Release',
+      options: [{ label: 'Next train', description: `Ships Thursday ${tricky}`, preview: '```diff\n+ next\n```', recommended: true }, { label: 'Hotfix' }],
+      multiSelect: true,
+      context: `From the release checklist. ${tricky}`,
+      askedAt: '2026-11-30T09:05:00.000Z',
+      callId: 'toolu_01Full',
+      importedFrom: { callId: 'toolu_01Earlier', index: 0 },
+      references: [
+        { kind: 'text', path: 'src/release.ts', abs: '/Users/me/work/proj/src/release.ts', sha256: 'a'.repeat(64), bytes: 1200, size: 1200, mtimeMs: 1764493200000, lines: [40, 80], startLine: 40, numLines: 41, totalLines: 200, mediaType: 'text/typescript' },
+        { kind: 'image', path: 'docs/train.png', abs: '/Users/me/work/proj/docs/train.png', sha256: 'b'.repeat(64), bytes: 300, size: 300, mtimeMs: 1764493200000, mediaType: 'image/png', lines: [1, 1], startLine: 1, numLines: 1, totalLines: 1 },
+      ],
+    };
+    const state = SheetStateSchema.parse({ v: 1, session: SESSION, seq: 3, inbox: { offset: 0 }, questions: [stored], pending: [], closed: {}, verdicts: {} });
+    // an answer queued on it, which the view carries and the digest leaves out
+    const tail = new TextEncoder().encode(`${JSON.stringify({ v: 1, key: 'page-00006b41', kind: 'answer', id: 'q12', revision: 3, picks: ['Hotfix'], by: 'page' })}\n`);
+    const machine = modelOf(state, tail, () => false);
+    expect(machine.open[0]?.queued).toBeDefined();
+
+    // the endpoint's cut, each page sent as JSON, parsed by the page, held whole and made a model
+    let held: HeldPages = null;
+    let whole: SheetViewWhole | null = null;
+    const pages = cutPages(cardsItems(machine));
+    for (const [n, items] of pages.entries()) {
+      const page: SheetViewPage = { v: 1, session: SESSION, exists: true, seq: machine.seq, cut: 'ab'.repeat(16), page: n, pages: pages.length, items, door: NEUTRAL_DOOR };
+      const body = SheetCardsBodySchema.parse(JSON.parse(JSON.stringify({ sheet: { state: 'page', page, unreadable: false, fresh: true } })));
+      if (body.sheet.state !== 'page') throw new Error('not a page');
+      ({ held, whole } = takePage(held, body.sheet.page));
+    }
+    expect(whole).not.toBeNull();
+    const shown = modelOfView(whole!)!.model.open.find((question) => question.id === 'q12');
+    expect(shown).toBeDefined();
+
+    const digest = await questionDigest(shown!);
+    expect(digest).toBe(await questionDigest(machine.open[0]!));
+    // and the machine's own check admits a line bound to it
+    const line: SheetLine = { v: 1, key: 'desk-00006b42', kind: 'answer', id: 'q12', revision: 3, picks: ['Next train'], by: 'desk' };
+    expect(await checkBound(machine, [line], [{ key: line.key, id: 'q12', revision: 3, digest }])).toBeNull();
   });
 });

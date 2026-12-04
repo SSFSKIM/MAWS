@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "about": "The load scene's stream profiles (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design 1, The profiles): rates, mixes and sizes only. test/support/load-profile.mjs plans every frame from these numbers; all text is synthetic.",
+  "realistic": {
+    "about": "Stream rows per active second as a fixed 100-second cycle (median 1, p99 20, maximum 102; 400 rows), played in rounds of 100 rows: 66 pings and 34 content rows (a message's start, a thinking block, a text block and a tool-input block with their starts and stops, the message's delta and stop), so 19 of the 25 content deltas (76%) are input_json_delta. A 4 KB tool result follows each tool input, the tool file is rewritten with it, and one tool result in 20 carries a 1 MB base64 image.",
+    "rowsPerSecond": [1, 1, 1, 2, 12, 1, 1, 2, 1, 1, 2, 1, 12, 12, 16, 3, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 8, 1, 1, 2, 3, 8, 3, 8, 1, 1, 1, 2, 2, 1, 3, 1, 1, 5, 8, 1, 1, 1, 5, 1, 1, 1, 5, 1, 3, 3, 5, 5, 5, 1, 1, 1, 1, 1, 2, 3, 1, 1, 8, 1, 1, 1, 1, 1, 8, 1, 1, 1, 12, 8, 102, 2, 16, 1, 20, 1, 1, 1, 1, 1, 1, 1, 1, 8, 1, 1, 1, 1, 3, 2],
+    "round": { "rows": 100, "thinkingDeltas": 3, "textDeltas": 3, "inputJsonDeltas": 19 },
+    "deltaChars": 24,
+    "toolResultBytes": 4096,
+    "toolFileBytes": 1024,
+    "imageEvery": 20,
+    "imageBase64Bytes": 1048576
+  },
+  "burst": {
+    "about": "Text flat out: 49 text deltas per second of markdown carrying one 150-line code fence, closed about 13 seconds in; prose follows it for as long as the directive lasts.",
+    "deltasPerSecond": 49,
+    "deltaChars": 16,
+    "leadChars": 320,
+    "fenceLanguage": "ts",
+    "fenceLines": 150,
+    "fenceLineChars": 60
+  }
+}

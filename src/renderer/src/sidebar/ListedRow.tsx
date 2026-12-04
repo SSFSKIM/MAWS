@@ -66,7 +66,7 @@ export function ListedRow({ listed, level, indented = false }: { listed: ListedS
           event.preventDefault();
           activate();
         }}
-        className={`group/session relative flex h-(--row-h) cursor-default items-center gap-[5px] rounded-sm ${rowInset(false, indented)} outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 ${tree.selected === id ? 'bg-bg-active' : ''}`}
+        className={`group/session relative flex h-(--row-h) [content-visibility:auto] [contain-intrinsic-size:auto_var(--row-h)] cursor-default items-center gap-[5px] rounded-sm ${rowInset(false, indented)} outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 ${tree.selected === id ? 'bg-bg-active' : ''}`}
       >
         <RowTitle title={title} owners={owners} offline={machine.offline} />
         <MachineChip address={id} className="max-w-[35%]" />

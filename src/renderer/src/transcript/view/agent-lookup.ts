@@ -35,9 +35,11 @@ const sameRef = (a: SubagentRef, b: SubagentRef | undefined) =>
 const sameLookup = (a: AgentLookup | undefined, b: AgentLookup | undefined) =>
   a === b || (a !== undefined && b !== undefined && a.size === b.size && [...a].every(([key, ref]) => sameRef(ref, b.get(key))));
 
-// The session's agents into the transcript store's key, for as long as the transcript is mounted.
-export function useAgentLookup(storeKey: string, appSessionId: AppSessionId): void {
+// The session's agents into the transcript store's key, for as long as the transcript is mounted (none: no key). Every
+// mount of a transcript pushes it, since the store lets an evicted key's lookup go (board 951).
+export function useAgentLookup(storeKey: string | null, appSessionId: AppSessionId): void {
   useEffect(() => {
+    if (storeKey === null) return;
     let graph: TaskGraph | undefined;
     let pushed: AgentLookup | undefined;
     const follow = () => {

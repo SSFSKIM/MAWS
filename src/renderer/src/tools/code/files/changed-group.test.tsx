@@ -7,6 +7,7 @@ import type { FilesEntry } from '@shared/ipc/schema/files';
 import type { GitFileStatus, GitStatus } from '@shared/ipc/schema/git';
 import type { SessionRecord } from '@shared/graph/session';
 import { record } from '../../../../../../test/support/builders';
+import { ShownProvider } from '../../../app/shown'; // perf-under-load M7
 import { connectCodeEvents, connectPanelEvents } from '../../../ipc/events';
 import { machineFor } from '../../../ipc/machine';
 import { panelHost, registerPanelTool } from '../../../panel/host';
@@ -766,6 +767,94 @@ describe('the Changed group (U6b-3a)', () => {
       await flush();
       expect(scroller().scrollTop).toBe(0);
       expect(treeRow('/r/a/b/new')).toBeNull();
+    });
+  });
+
+  // perf-under-load M7, group C fix (board 951): Files hidden (the side column collapsed, a page over it) lists nothing,
+  // whatever it hears, and lists every expanded folder it no longer holds a listing of when it is shown again
+  describe('hidden', () => {
+    const renderShown = (shown: boolean) => <ShownProvider shown={shown}><TestHost /></ShownProvider>;
+    const ready = async (main: ReturnType<typeof changedMain>) => {
+      const view = render(renderShown(true));
+      act(() => void panelHost.addTool('files', { appSessionId: A }));
+      await waitFor(() => expect(treeRow('/r')).not.toBeNull());
+      await expand('/r/src');
+      await waitFor(() => expect(main.listed('/r/src')).toBe(1));
+      await flush();
+      return view;
+    };
+
+    it('lists nothing for a new status while hidden, and lists the drawn folders when shown again', async () => {
+      const main = changedMain(TREE, { '/r': statusOf([entry('src/cart.ts', '.M')]) });
+      connect();
+      const cards = useGit.getState().watch(machineFor(A), '/r', A, 'cards', { diff: false }); // a visible holder keeps the status current
+      offs.push(() => cards());
+      const view = await ready(main);
+      await waitFor(() => expect(heading()?.getAttribute('data-count')).toBe('1'));
+      const before = ['/r', '/r/src'].map((path) => main.listed(path));
+      view.rerender(renderShown(false));
+      await flush();
+      changed(main, statusOf([entry('src/cart.ts', '.M'), entry('src/rates.ts', 'A.')]));
+      await flush();
+      expect(['/r', '/r/src'].map((path) => main.listed(path)), 'hidden: nothing listed').toEqual(before);
+      view.rerender(renderShown(true));
+      await flush();
+      await waitFor(() => expect(['/r', '/r/src'].map((path) => main.listed(path))).toEqual([before[0] + 1, before[1] + 1]));
+    });
+
+    // Landing 2 confirming review (board 951): the tree asks nothing while it is hidden, whoever else holds its folders,
+    // and catches up once when it is shown again
+    it('lists nothing for a new status while hidden though a shown viewer holds the folder, and catches up when shown', async () => {
+      const main = changedMain(TREE, { '/r': statusOf([entry('src/cart.ts', '.M')]) });
+      connect();
+      const cards = useGit.getState().watch(machineFor(A), '/r', A, 'cards', { diff: false });
+      const viewer = useFiles.getState().watch(A, '/r/src', 'viewer'); // a file viewer, shown, holds the folder
+      offs.push(() => cards(), () => viewer.release());
+      const view = await ready(main);
+      await waitFor(() => expect(heading()?.getAttribute('data-count')).toBe('1'));
+      const before = ['/r', '/r/src'].map((path) => main.listed(path));
+      view.rerender(renderShown(false));
+      await flush();
+      changed(main, statusOf([entry('src/cart.ts', '.M'), entry('src/rates.ts', 'A.')]));
+      await flush();
+      expect(['/r', '/r/src'].map((path) => main.listed(path)), 'hidden: nothing listed').toEqual(before);
+      view.rerender(renderShown(true));
+      await waitFor(() => expect(['/r', '/r/src'].map((path) => main.listed(path))).toEqual([before[0] + 1, before[1] + 1]));
+      expect(treeRow('/r/src/cart.ts')).not.toBeNull();
+    });
+
+    it('lists the roots nothing while hidden when the session’s directories change, and once when shown again', async () => {
+      const main = changedMain({ ...TREE, '': [dir('/r'), dir('/docs')], '/docs': [file('/docs/guide.md')] }, { '/r': statusOf([]) });
+      connect();
+      const view = await ready(main);
+      const roots = main.listed(undefined);
+      view.rerender(renderShown(false));
+      await flush();
+      setRecord({ additionalDirectories: ['/docs'] });
+      await flush();
+      expect(main.listed(undefined), 'hidden: the roots not listed').toBe(roots);
+      view.rerender(renderShown(true));
+      await waitFor(() => expect(treeRow('/docs')).not.toBeNull());
+      expect(main.listed(undefined)).toBe(roots + 1);
+      view.rerender(renderShown(false));
+      view.rerender(renderShown(true));
+      await flush();
+      expect(main.listed(undefined), 'shown again with nothing changed: not listed again').toBe(roots + 1);
+    });
+
+    // scalpel-2#4: a folder invalidated in the grace has its listing dropped; shown again, it is listed, not left blank
+    it('lists an expanded folder again when shown, after its listing was dropped while hidden', async () => {
+      const main = changedMain(TREE, { '/r': statusOf([]) });
+      connect();
+      const view = await ready(main);
+      expect(treeRow('/r/src/cart.ts')).not.toBeNull();
+      view.rerender(renderShown(false));
+      await flush();
+      act(() => useFiles.getState().applyChanged({ appSessionId: A, path: '/r/src', kind: 'invalidated' }));
+      expect(useFiles.getState().listing(A, '/r/src'), 'dropped while nobody holds it').toBeUndefined();
+      view.rerender(renderShown(true));
+      await waitFor(() => expect(treeRow('/r/src/cart.ts')).not.toBeNull());
+      expect(main.listed('/r/src')).toBe(2);
     });
   });
 

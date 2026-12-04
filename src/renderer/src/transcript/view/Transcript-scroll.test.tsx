@@ -1,10 +1,11 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { createRef } from 'react';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Row, RowId } from '../model/rows';
 import { TranscriptList, type TranscriptListHandle } from './Transcript';
 import { compactingRow } from './compacting'; // UX wave U3b (M4)
+import { LIST_COMMANDED } from '../../lane-a/view/reader-intent';
 
 afterEach(() => {
   cleanup();
@@ -69,15 +70,17 @@ async function scene(ios = false, observedMeasurements = ios) {
   const rows: Row[] = Array.from({ length: 60 }, (_, i) => ({ id: `scroll-row-${i}` as RowId, turnId: null, at: '', kind: 'time', label: `Line ${i}` }));
   const handle = createRef<TranscriptListHandle>();
   const changed = vi.fn();
-  const draw = (next: Row[]) => <TranscriptList rows={next} renderRow={(row) => <div>{row.id}</div>} handle={handle} onFollowChange={changed} />;
+  const moved = vi.fn(); // UX wave U3b, landing 2 (M7's review)
+  const draw = (next: Row[]) => <TranscriptList rows={next} renderRow={(row) => <div>{row.id}</div>} handle={handle} onFollowChange={changed} onMoved={moved} />;
   const view = render(draw(rows));
   await waitFor(() => expect(top).toBeGreaterThan(1000));
   const scroller = handle.current!.scrollElement!;
   act(() => { fireEvent.scroll(scroller); });
   writes.length = 0;
   changed.mockClear();
+  moved.mockClear();
   return {
-    handle, changed, writes, scroller,
+    handle, changed, moved, writes, scroller,
     freezeDOMSize: () => { frozenSize = size(scroller); },
     commitDOMSize: () => {
       frozenSize = null;
@@ -93,9 +96,9 @@ async function scene(ios = false, observedMeasurements = ios) {
         if (targets.has(content)) callback([resizeEntry(content, size(scroller))], observer);
       }
     }),
-    resizeRow: (edge: 'first' | 'last', delta = 40) => {
+    resizeRow: (edge: 'first' | 'last' | HTMLElement, delta = 40) => {
       const mounted = [...scroller.querySelectorAll<HTMLElement>('[data-index]')];
-      const row = edge === 'first' ? mounted[0] : mounted.at(-1)!;
+      const row = edge === 'first' ? mounted[0] : edge === 'last' ? mounted.at(-1)! : edge;
       const height = (heights.get(row) ?? 56) + delta;
       heights.set(row, height);
       act(() => {
@@ -795,6 +798,99 @@ async function anchored() {
   return { s, place, before, run };
 }
 
+// UX wave U3b, landing 2 (Mac shake-out 1): the virtualiser's own reconcile ends after one steady frame, and it does not
+// compensate a row that spans the top edge measured again (its growth is below the reader's anchor point); a jump to a
+// row's start with a gap holds that row at its gap while the rows above it settle, until the reader moves or the next
+// command
+async function held() {
+  const s = await scene(false, true);
+  act(() => { fireEvent.wheel(s.scroller, { deltaY: -1 }); }); // the reader has left the end
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const top = this instanceof HTMLElement && this.hasAttribute('data-index') ? Number.parseFloat(this.style.top) - s.scroller.scrollTop : 0;
+    return new DOMRect(0, top, 390, 56);
+  });
+  const frames: (() => void)[] = [];
+  vi.stubGlobal('requestAnimationFrame', (step: () => void) => frames.push(step));
+  const run = () => { for (let i = 0; i < 20 && frames.length > 0; i += 1) act(() => { frames.shift()!(); fireEvent.scroll(s.scroller); }); };
+  const place = (n = 30) => {
+    const element = s.scroller.querySelector<HTMLElement>(`[data-row-id="scroll-row-${n}"]`);
+    return element === null ? null : Number.parseFloat(element.style.top) - s.scroller.scrollTop;
+  };
+  const row = (n: number) => s.scroller.querySelector<HTMLElement>(`[data-row-id="scroll-row-${n}"]`)!;
+  // a jump to row 30 at 20 px, settled, and the row above (across the top edge) measured off its guess once, which the
+  // virtualiser compensates: from here, that row measuring again is left to the hold
+  const jump = () => {
+    act(() => s.handle.current!.scrollToIndex(30, 'start', 20));
+    act(() => { fireEvent.scroll(s.scroller); });
+    run();
+    expect(place()).toBe(20);
+    s.resizeRow(row(29), 10);
+    run();
+    expect(place()).toBe(20);
+  };
+  const remeasure = () => {
+    s.resizeRow(row(29), 100);
+    run();
+  };
+  return { s, run, place, row, jump, remeasure };
+}
+
+it('a jump to a row’s start with its gap holds the row there while the row above it, across the top edge, measures again', async () => {
+  const h = await held();
+  h.jump();
+  h.remeasure();
+  expect(h.place()).toBe(20);
+});
+
+// The hold never fights another owner of the scroll (the hold's medium review): it ends at any key, at a focus moved to
+// anything in the list but the row it holds, and with the find bar's inset; it is not armed while the list follows its
+// end or the reader drags its scroll bar. Each case: the row above measuring again moves the row, as without a hold.
+for (const [name, act_] of [
+  ['a key (Tab to a row’s action)', () => act(() => { fireEvent.keyDown(document.body, { key: 'Tab' }); })],
+  ['a focus moved to a control in the list', (h: Awaited<ReturnType<typeof held>>) => {
+    const control = h.row(31).appendChild(document.createElement('button'));
+    act(() => { control.focus(); });
+  }],
+  ['the find bar’s inset', (h: Awaited<ReturnType<typeof held>>) => act(() => h.s.handle.current!.setTopInset(52))],
+] as const) {
+  it(`the hold ends at ${name}`, async () => {
+    const h = await held();
+    h.jump();
+    const before = h.place()!;
+    act_(h);
+    const at = h.place()!;
+    h.remeasure();
+    expect(h.place(), `the row stood at ${before}, then ${at}`).toBe(at + 100);
+  });
+}
+
+it('the hold is not armed while the reader drags the scroll bar', async () => {
+  const h = await held();
+  act(() => { fireEvent.pointerDown(h.s.scroller, { button: 0, pointerId: 7, pointerType: 'mouse' }); });
+  h.jump();
+  h.remeasure();
+  expect(h.place()).toBe(120);
+});
+
+it('the hold is not armed by a jump the list’s end clamps, which keeps the list following: the end stays followed', async () => {
+  const s = await scene(false, true);
+  const frames: (() => void)[] = [];
+  vi.stubGlobal('requestAnimationFrame', (step: () => void) => frames.push(step));
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const top = this instanceof HTMLElement && this.hasAttribute('data-index') ? Number.parseFloat(this.style.top) - s.scroller.scrollTop : 0;
+    return new DOMRect(0, top, 390, 56);
+  });
+  act(() => s.handle.current!.scrollToIndex(58, 'start', 20)); // the last rows: the end clamps it
+  act(() => { fireEvent.scroll(s.scroller); });
+  expect(s.handle.current!.following).toBe(true);
+  s.resizeRow('last', 200); // the answer at the end grows: followed
+  await act(async () => {}); // the observer's delivery is done
+  s.reportContentSize();
+  for (let i = 0; i < 20 && frames.length > 0; i += 1) act(() => { frames.shift()!(); fireEvent.scroll(s.scroller); });
+  expect(s.scroller.scrollHeight - s.scroller.clientHeight - s.scroller.scrollTop).toBe(0);
+  expect(s.handle.current!.following).toBe(true);
+});
+
 it('keeps an anchored row at its place on screen when rows inserted above push it out of the mounted window', async () => {
   const a = await anchored();
   a.run();
@@ -858,3 +954,186 @@ for (const [input, give] of [
     expect(a.place()).toBeNull();
   });
 }
+
+// UX wave U3b, landing 2 (M7's review): what moved the list, for the place a prompt jump keeps (Transcript's chords): the
+// reader's own input on it and the handle's commands, never the virtualiser re-aiming at its rows or the list following
+describe('what the list tells moved it', () => {
+  it('a wheel, a touch, a press on its scroll bar, each on the list itself', async () => {
+    const s = await scene();
+    act(() => { fireEvent.wheel(s.scroller, { deltaY: -100 }); });
+    expect(s.moved).toHaveBeenCalledTimes(1);
+    act(() => {
+      fireEvent.touchStart(s.scroller, { touches: [{ clientY: 100 }] });
+      fireEvent.touchMove(s.scroller, { touches: [{ clientY: 140 }] });
+    });
+    expect(s.moved).toHaveBeenCalledTimes(2);
+    act(() => { fireEvent.pointerDown(s.scroller, { pointerType: 'mouse', button: 0 }); });
+    expect(s.moved).toHaveBeenCalledTimes(3);
+  });
+
+  it('not a wheel a nested scroller takes, nor a press on a row', async () => {
+    const s = await scene();
+    const group = document.createElement('div');
+    group.style.overflowY = 'auto';
+    Object.defineProperties(group, { scrollHeight: { value: 600 }, clientHeight: { value: 224 }, scrollTop: { value: 100 } });
+    s.scroller.querySelector('[data-index]')!.appendChild(group);
+    act(() => { fireEvent.wheel(group, { deltaY: -100 }); });
+    act(() => { fireEvent.pointerDown(s.scroller.querySelector('[data-index]')!, { pointerType: 'mouse', button: 0 }); });
+    expect(s.moved).not.toHaveBeenCalled();
+  });
+
+  it('a key once the list saw it scroll, and not a key that scrolled nothing here', async () => {
+    const s = await scene();
+    act(() => { fireEvent.keyDown(document.body, { key: 'PageUp' }); });
+    expect(s.moved).not.toHaveBeenCalled(); // the key alone says nothing: it may scroll another list, or none
+    s.move(-200);
+    expect(s.moved).toHaveBeenCalledTimes(1);
+  });
+
+  it('the handle’s commands', async () => {
+    const s = await scene();
+    act(() => s.handle.current!.scrollToIndex(3, 'start', 20));
+    expect(s.moved).toHaveBeenCalledTimes(1);
+    act(() => s.handle.current!.scrollToEnd());
+    expect(s.moved).toHaveBeenCalledTimes(2);
+  });
+
+  it('the handle’s commands that move it tell its scroller, so a place held through an older page gives way (the panel’s scalpel-3#2)', async () => {
+    const s = await scene();
+    vi.spyOn(s.scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 200));
+    const told = vi.fn();
+    s.scroller.addEventListener(LIST_COMMANDED, told);
+    act(() => s.handle.current!.scrollToIndex(3, 'center'));
+    act(() => s.handle.current!.reveal({ top: 50, bottom: 70 })); // inside the band: no move
+    expect(told).toHaveBeenCalledTimes(1);
+    act(() => s.handle.current!.reveal({ top: -400, bottom: -380 }));
+    act(() => s.handle.current!.scrollToEnd());
+    expect(told).toHaveBeenCalledTimes(3);
+  });
+
+  it('not the virtualiser re-aiming as rows measure, a following list keeping the end, or a key’s window over them', async () => {
+    const s = await scene(false, true);
+    s.stream(); // followed
+    s.resizeRow('last', 40); // followed
+    act(() => s.handle.current!.scrollToIndex(10, 'start', 20));
+    s.moved.mockClear();
+    act(() => { fireEvent.keyDown(document.body, { key: 'ArrowDown', altKey: true, metaKey: true }); }); // a chord's own keydown, which the menu takes
+    s.resizeRow('first', 40); // a row above the reader measures taller: the virtualiser keeps them on their row
+    act(() => { fireEvent.scroll(s.scroller); });
+    expect(s.moved).not.toHaveBeenCalled();
+  });
+});
+
+// UX wave U3b, landing 2 (M10; Interfaces §G): the list's own step of a find reveal, in the band under the top inset
+describe('the handle’s reveal', () => {
+  const band = (scroller: HTMLElement) => vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 200));
+
+  it('leaves a rectangle wholly inside the band where it is', async () => {
+    const s = await scene();
+    band(s.scroller);
+    act(() => s.handle.current!.reveal({ top: 50, bottom: 70 }));
+    expect(s.writes).toEqual([]);
+    expect(s.moved).not.toHaveBeenCalled();
+  });
+
+  it('brings one outside it a third down the band, as a command of its own that releases the follow', async () => {
+    const s = await scene();
+    band(s.scroller);
+    const from = s.scroller.scrollTop;
+    act(() => s.handle.current!.reveal({ top: -400, bottom: -380 }));
+    expect(s.writes.at(-1)).toBeCloseTo(from - 390 - 200 / 3, 0);
+    expect(s.moved).toHaveBeenCalledTimes(1);
+    expect(s.changed).toHaveBeenLastCalledWith(false);
+  });
+
+  it('counts what the top inset covers as outside the band', async () => {
+    const s = await scene();
+    band(s.scroller);
+    act(() => s.handle.current!.setTopInset(52));
+    const from = s.scroller.scrollTop;
+    act(() => s.handle.current!.reveal({ top: 30, bottom: 40 }));
+    expect(s.writes.at(-1)).toBeCloseTo(from + 35 - (52 + 148 / 3), 0);
+  });
+});
+
+// UX wave U3b, landing 2 (M10's fix wave): while the find bar is open the list keeps clearance of its height at its start,
+// so a match in the first rows can be brought out from under the bar; and the list keeps a match clear of what the reveal
+// says still covers it (a code block's sticky copy control)
+describe('the handle’s top inset and a covered match', () => {
+  const band = (scroller: HTMLElement, bottom = 200) => vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, bottom));
+  const rowTop = (scroller: HTMLElement, index: number) => Number.parseFloat(scroller.querySelector<HTMLElement>(`[data-index="${index}"]`)!.style.top) - scroller.scrollTop;
+  // the list's start, its first row drawn
+  const toStart = async (s: Awaited<ReturnType<typeof scene>>) => {
+    act(() => s.handle.current!.scrollToIndex(0, 'start'));
+    act(() => { fireEvent.scroll(s.scroller); });
+    await waitFor(() => expect(s.scroller.querySelector('[data-index="0"]')).not.toBeNull());
+  };
+
+  it('a match in the first row, under the bar at the list’s start, is brought out from under it', async () => {
+    const s = await scene();
+    band(s.scroller);
+    await toStart(s);
+    expect(s.scroller.scrollTop).toBe(0);
+    act(() => s.handle.current!.setTopInset(52));
+    const before = rowTop(s.scroller, 0);
+    expect(before, 'opening the bar moves nothing the reader sees').toBe(0);
+    act(() => s.handle.current!.reveal({ top: before, bottom: before + 20 }));
+    expect(rowTop(s.scroller, 0)).toBeGreaterThanOrEqual(52);
+  });
+
+  it('opening and closing the bar at the end keeps the list following, and a closed bar leaves no clearance', async () => {
+    const s = await scene();
+    act(() => s.handle.current!.setTopInset(52));
+    act(() => s.handle.current!.setTopInset(0));
+    expect(s.changed).not.toHaveBeenCalledWith(false);
+    await toStart(s);
+    expect(rowTop(s.scroller, 0)).toBe(0);
+  });
+
+  it('moves a match clear of what still covers it, though the match lies inside the band', async () => {
+    const s = await scene();
+    band(s.scroller, 600);
+    act(() => s.handle.current!.setTopInset(52));
+    const from = s.scroller.scrollTop;
+    act(() => s.handle.current!.reveal({ top: 208, bottom: 224 }, { top: 200, bottom: 232 }));
+    const by = from - s.scroller.scrollTop; // how far the content moved down
+    expect(by).not.toBe(0);
+    expect(208 + by, 'below the control').toBeGreaterThanOrEqual(232);
+    expect(224 + by, 'and inside the band').toBeLessThanOrEqual(600);
+  });
+
+  it('leaves a match inside the band that nothing covers where it is', async () => {
+    const s = await scene();
+    band(s.scroller, 600);
+    act(() => s.handle.current!.setTopInset(52));
+    s.writes.length = 0;
+    act(() => s.handle.current!.reveal({ top: 300, bottom: 320 }, { top: 200, bottom: 232 }));
+    expect(s.writes).toEqual([]);
+  });
+});
+
+// UX wave U3b, landing 2 (M10's re-review): the bar's room is taken back from the offset the reader had before the list
+// shrank, not from the one the browser clamped it to
+describe('closing the bar near the end', () => {
+  const end = (scroller: HTMLElement) => scroller.scrollHeight - 200;
+
+  it('leaves a follower at the true end', async () => {
+    const s = await scene();
+    act(() => s.handle.current!.setTopInset(52));
+    expect(s.scroller.scrollTop).toBe(end(s.scroller));
+    act(() => s.handle.current!.setTopInset(0));
+    expect(s.scroller.scrollTop).toBe(end(s.scroller));
+    expect(s.changed).not.toHaveBeenCalledWith(false);
+  });
+
+  it('keeps a paused reader within one inset of the end where they were, through open and close', async () => {
+    const s = await scene();
+    s.readerMove(-10);
+    const at = s.scroller.scrollTop;
+    expect(at).toBe(end(s.scroller) - 10);
+    act(() => s.handle.current!.setTopInset(52));
+    expect(s.scroller.scrollTop).toBe(at + 52);
+    act(() => s.handle.current!.setTopInset(0));
+    expect(s.scroller.scrollTop).toBe(at);
+  });
+});

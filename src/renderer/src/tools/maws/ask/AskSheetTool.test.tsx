@@ -36,6 +36,7 @@ vi.mock('../../../ipc/client', () => ({
   ipc: {
     invoke: (...args: Parameters<FakeClient['client']['invoke']>) => (holder.client!.invoke as unknown as (...a: unknown[]) => unknown)(...args),
     on: (...args: Parameters<FakeClient['client']['on']>) => holder.client!.on(...args),
+    onSessionEvents: (...args: Parameters<FakeClient['client']['onSessionEvents']>) => holder.client!.onSessionEvents(...args),
   },
 }));
 

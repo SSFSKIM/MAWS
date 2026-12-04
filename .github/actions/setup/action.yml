@@ -143,6 +143,12 @@ runs:
         skip=$(node .github/scripts/setup-skip.mjs "${keep[@]}")
         echo "apt=$skip" >>"$GITHUB_OUTPUT"
     - uses: SSFSKIM/ci-kit/setup@v1
+      id: setup
+      # A hosted Mac downloads the libreoffice cask each job, so a cask whose checksum Homebrew has not caught up with
+      # fails every such job: LibreOffice re-uploaded the 26.8.3 DMGs on 2026-11-28 and `libreoffice` kept the old sha256
+      # (runs 47072625871, 47083925192). There a failed setup is given one more try below, with LibreOffice taken from
+      # the libreoffice-still cask, which downloads the same DMG under its own checksum.
+      continue-on-error: ${{ runner.environment == 'github-hosted' && runner.os == 'macOS' && inputs.libreoffice == 'true' }}
       env:
         GH_TOKEN: ${{ github.token }}
       with:
@@ -150,6 +156,23 @@ runs:
         # The inputs are a complete dependency signal only on hosted runners. Self-hosted unit, packaged and default jobs
         # can need these tools without setting them, so they keep the declaration's full presence check.
         skip: ${{ steps.skip.outputs.apt || runner.os == 'macOS' && runner.environment == 'github-hosted' && format('{0} {1}', inputs.libreoffice != 'true' && 'cask:libreoffice' || '', inputs.poppler != 'true' && 'brew:poppler' || '') || '' }}
+    - if: steps.setup.outcome == 'failure'
+      name: LibreOffice from libreoffice-still
+      shell: bash
+      run: |
+        if [[ -d /Applications/LibreOffice.app ]]; then
+          echo 'LibreOffice is installed: the setup failed on something else, which the try below meets again'
+        else
+          brew install --cask libreoffice-still
+          echo '::warning::the libreoffice cask did not install; LibreOffice came from libreoffice-still'
+        fi
+    - if: steps.setup.outcome == 'failure'
+      uses: SSFSKIM/ci-kit/setup@v1
+      env:
+        GH_TOKEN: ${{ github.token }}
+      with:
+        install: 'true'
+        skip: ${{ format('cask:libreoffice {0}', inputs.poppler != 'true' && 'brew:poppler' || '') }}
     # An ephemeral hosted Mac must not stop at Gatekeeper on a cask's first launch (as in the mirror workflow).
     - if: runner.environment == 'github-hosted' && runner.os == 'macOS'
       name: unquarantine hosted casks

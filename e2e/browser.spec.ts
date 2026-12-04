@@ -10,7 +10,7 @@
 // Runs under `pnpm e2e:browser` (a harness build, MAWS_HARNESS=1 for playwright.config.ts's list); each launch passes
 // MAWS_HARNESS=0, so the window is the product app.
 import { hideSurface, openSurface, sideGroup, surfaceRow, usageRing } from './support/shell';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { connectFakeHost } from '../test/support/cua-fake-host';
@@ -18,6 +18,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { invoke, value } from './support/c7-replay';
 import { closedPort, startBrowserServer } from './support/browser-server';
 import { closeScene, scratchProject, seamLines, show, type Scene } from './support/maws-tools';
+import { activateApp, expectNoSessionBar, findBar as sessionFindBar, findField as sessionFindField, focusWindowPage, listOffset, pressTranscriptKey, tintsSeen, watchTints, type TranscriptKey } from './support/find'; // UX wave U3b, landing 2 (M11)
+import { findSessionLines } from './support/find-session'; // UX wave U3b, landing 2 (M11)
 import { menu } from './support/menu';
 import { goToFile } from './support/go-to-file'; // UX wave U6b-3b
 import { sidebarRow } from './support/sidebar';
@@ -26,7 +28,7 @@ import { latencyBudgets } from './support/latency';
 import { displayScale, zoomLineGone, zoomTo } from './support/zoom'; // UX wave U6b-5b
 import { CROP_MAX_EDGE } from '@shared/browser/comment'; // UX wave U6b-5b: Mark up's still's cap
 import {
-  address, attachShot, browserIn, browserScene, chipOf, chipsIn, expectOnPane, hiddenAfter, launchBrowserScene, metrics, noticesIn, offPaneAfterFrames, openBrowser, overflow, pageAt, paneIn, preloadRuns,
+  address, attachShot, browserIn, browserScene, type BrowserScene, chipOf, chipsIn, expectOnPane, hiddenAfter, launchBrowserScene, metrics, noticesIn, offPaneAfterFrames, openBrowser, overflow, pageAt, paneIn, preloadRuns,
   preloadRunsAt, readsAsBlink, resizeWindow, shootBrowser, showPane, tabAt, tabState, tabsOf, viewOf,
 } from './support/browser-scene';
 
@@ -872,6 +874,130 @@ test('the page’s guards: a permission request denied with the line; the clipbo
     await nativeKey(s, A, 'Escape');
     await expect(findBar(panel)).toHaveCount(0);
     await expect(pageA.locator('#keys')).toHaveText('Escape');
+  });
+});
+
+// UX wave U3b, landing 2 (M11; docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, acceptance 22's
+// browser case and the Mac check of M7's Decision Log, "main's gate after a click from the composer into a guest page",
+// whose click is the owner's hands-on check, Proof 12):
+// a transcript key's row reaches a session pane only while the window's own page holds the keyboard (main's gate,
+// `src/main/menu.ts`). A scene's keys never reach the macOS menu, so a key is its menu item clicked with an accelerator's
+// event (`pressTranscriptKey`); the page's own ⌘F is main's, sent to the page as the system delivers a key (`nativeKey`).
+// The session is a long one (support/find-session.ts's sixty turns written over the scene's seeded transcript before the
+// launch), so a prompt key that reached it would move its list: each negative is read against the same key moving it
+// while the window's page holds the keyboard.
+async function longSessionBrowserScene(title: string, body: (s: BrowserScene) => Promise<void>): Promise<void> {
+  const scratch = scratchProject({ titles: [title] });
+  const project = join(scratch.config, 'projects', scratch.repo.replace(/[^a-zA-Z0-9]/g, '-'));
+  for (const id of scratch.engineIds) writeFileSync(join(project, `${id}.jsonl`), `${findSessionLines(id, scratch.repo).join('\n')}\n`);
+  const server = await startBrowserServer();
+  try {
+    const s = await launchBrowserScene(scratch, server);
+    try {
+      await body(s);
+    } catch (error) {
+      await s.maws.cleanup();
+      throw error;
+    }
+    await closeScene(s);
+  } finally {
+    await server.close();
+    rmSync(scratch.root, { recursive: true, force: true });
+  }
+}
+
+test('find, one region (acceptance 22), a page of the in-app browser: each transcript key fired while the page holds the keyboard reaches no session pane, with the composer focused in the window’s page too, while the same prompt keys move the transcript from the window’s page; the page’s ⌘F opens the browser’s own bar', async () => {
+  await longSessionBrowserScene('U3b: find keys and a page', async (s) => {
+    const [id] = s.ids as [AppSessionId];
+    await show(s, id);
+    const list = s.pane.locator('[data-transcript-scroller]');
+    await expect(s.pane.locator('.transcript-row[data-kind="user"]').first(), 'the session draws its history').toBeVisible({ timeout: 20_000 });
+    await expect.poll(() => list.evaluate((scroller) => scroller.scrollHeight > scroller.clientHeight * 2), { message: 'the transcript is long enough to move' }).toBe(true);
+    const panel = await openBrowser(s);
+    const A = s.server.url('/a.html');
+    await address(panel, A);
+    const t = await tabAt(s, id, A);
+    await expectOnPane(s, t, paneIn(panel), 'panel');
+    await pageAt(s, A); // the page loaded in its contents
+    const app = s.maws.app;
+    const message = s.pane.getByRole('textbox', { name: 'Message', exact: true });
+    await watchTints(s.page);
+    await activateApp(app); // the group runs quiet: the app made active, so its contents can hold the keyboard
+    const guestHolds = () => app.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL() ?? null);
+    // the list's offset once it has stopped moving (rows measured after a jump or the browser's open)
+    const steadyOffset = async () => {
+      let last = -1;
+      await expect.poll(async () => {
+        const now = await listOffset(s.pane);
+        const same = now === last;
+        last = now;
+        return same;
+      }, { message: 'the transcript’s list is still', intervals: [300] }).toBe(true);
+      return last;
+    };
+    // A prompt key that reaches the session pane: its list moves and a prompt takes the jump's tint
+    const expectMoves = async (where: string, key: TranscriptKey) => {
+      const offset = await steadyOffset();
+      const tints = await tintsSeen(s.page);
+      await pressTranscriptKey(app, key);
+      await expect.poll(() => tintsSeen(s.page), { message: `${where}: ${key} jumps to a prompt` }).toBeGreaterThan(tints);
+      await expect.poll(() => listOffset(s.pane), { message: `${where}: ${key} moves the transcript` }).not.toBe(offset);
+    };
+    // Each key on its own reaches no session pane: no bar, the list where it was and no prompt tinted, read after each one
+    const expectEachActsOnNoPane = async (where: string, keys: readonly TranscriptKey[]) => {
+      for (const key of keys) {
+        const offset = await steadyOffset();
+        const tints = await tintsSeen(s.page);
+        await pressTranscriptKey(app, key);
+        await expectNoSessionBar(s.page, `${where}, ${key}: no session pane opens its bar`);
+        expect(await listOffset(s.pane), `${where}, ${key}: the transcript did not move`).toBe(offset);
+        expect(await tintsSeen(s.page), `${where}, ${key}: no prompt was jumped to`).toBe(tints);
+      }
+    };
+    const ALL: readonly TranscriptKey[] = ['transcript.find', 'transcript.findNext', 'transcript.findPrevious', 'transcript.previousPrompt', 'transcript.nextPrompt'];
+
+    // The control: the window's page holds the keyboard, and both prompt keys move the transcript
+    await focusWindowPage(app);
+    await expectMoves('the window’s page holds the keyboard', 'transcript.previousPrompt');
+    await expectMoves('the window’s page holds the keyboard', 'transcript.previousPrompt');
+    await expectMoves('the window’s page holds the keyboard', 'transcript.nextPrompt');
+
+    // The page holds the keyboard (given to its contents as main's gate reads it): none of the five reaches the pane
+    await app.evaluate(({ webContents }, url) => webContents.getAllWebContents().find((w) => w.getURL() === url)!.focus(), A);
+    await expect.poll(guestHolds, { message: 'the page holds the keyboard' }).toBe(A);
+    await expectEachActsOnNoPane('the page holds the keyboard', ALL);
+
+    // ⌘F in the page is main's: the browser's own bar opens, and no session's
+    await nativeKey(s, A, 'F', ['meta']);
+    await expect(findBar(panel), 'the browser’s find bar opens').toBeVisible();
+    await expectNoSessionBar(s.page, 'the page’s ⌘F');
+    await nativeKey(s, A, 'Escape');
+    await expect(findBar(panel)).toHaveCount(0);
+
+    // From the composer, the page given the keyboard by the app's own route (its contents focused, as master's browser
+    // scenes do): the window's page keeps the composer as its active element (its document cannot tell a guest holds the
+    // keyboard), and each key still reaches no session pane. A scene's click into the page is input injected into the
+    // page's contents and does not move main's focused contents as a person's click does (the first Mac run), so the
+    // click itself is the owner's hands-on check (Proof 12)
+    await focusWindowPage(app);
+    await message.click();
+    await expect(message).toBeFocused();
+    await app.evaluate(({ webContents }, url) => webContents.getAllWebContents().find((w) => w.getURL() === url)!.focus(), A);
+    await expect.poll(guestHolds, { message: 'the page holds the keyboard' }).toBe(A);
+    await expect(message, 'the window’s page still names the composer as its active element').toBeFocused();
+    await expectEachActsOnNoPane('the composer focused in the window’s page, the page holding the keyboard', ALL);
+
+    // The control again: with the window's page holding the keyboard, from the composer the same prompt key moves the
+    // transcript, and the find key opens the session pane's bar
+    await focusWindowPage(app);
+    await message.click();
+    await expectMoves('from the composer, the window’s page holding the keyboard', 'transcript.previousPrompt');
+    await expect(message, 'the jump from the composer leaves the keyboard there').toBeFocused();
+    await pressTranscriptKey(app, 'transcript.find');
+    await expect(sessionFindBar(s.pane), 'from the composer, with the window holding the keyboard, the session’s bar opens').toBeVisible();
+    await expect(sessionFindField(sessionFindBar(s.pane))).toBeFocused();
+    await sessionFindField(sessionFindBar(s.pane)).press('Escape');
+    await expect(message, 'Esc gives the keyboard back to the composer').toBeFocused();
   });
 });
 
