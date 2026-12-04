@@ -94,7 +94,7 @@ export class Store extends DeployedStore {
     const url = new URL(request.url);
     const body = request.method === 'POST' ? ((await request.json()) as Record<string, unknown>) : {};
     const view = async () => {
-      this.copy.due(this.now());
+      this.applyDue(this.now());
       const alarm = await this.ctx.storage.getAlarm();
       return Response.json({ ...this.viewCopy(), now: this.now(), alarm: alarm === null ? null : alarm - Date.now() + this.now() });
     };

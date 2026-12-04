@@ -20,11 +20,17 @@
 // was made under, which is judged at every request, at each accepted state, and before each frame of its feed. The
 // owners of a machine are read here, from the state and the certificates, at the moment something leaves: for a
 // request, and for each frame of the feed, never kept as a copy a new state could make stale.
+//
+// M3's part: a press's intake (`storeAdmitPress`), judged in the same call as its way in: the press names the caller's
+// member and device, and `checkPress` holds it to the present (`arriving`). The verdict is handed to the Store, which
+// answers a press it already holds whatever the verdict, and refuses a new one the verdict refused.
 import {
   base64urlEncode,
   certificateViews,
+  checkPress,
   checkStoreRequest,
   checkStoreSession,
+  isPress,
   machineOwners,
   ownerMembers,
   sha256Hex,
@@ -34,6 +40,8 @@ import {
   type Hex64,
   type MemberId,
   type OrgState,
+  type Press,
+  type PressChecked,
   type StoreChallenge,
   type StoreMachines,
   type StoreSession,
@@ -348,6 +356,31 @@ export class StoreGate {
     return this.ask(identity, way, ref, nothing, (caller) => ({ ok: true, value: caller }));
   }
 
+  /** The clock an arriving press is held to the present by (the suites' Registry moves it). */
+  pressClock(): number {
+    return Date.now();
+  }
+
+  /**
+   * A member's press for the machine `ref`, in the call that judges its way in (`ask`): `400 bad-shape` for one out of
+   * shape, `403 not-yours` for one that names another member or device than the caller's, and otherwise the caller, the
+   * press and `checkPress`'s verdict under the same head, holding it to the present (`arriving`), which the Store acts
+   * on and this does not: a press the Store already holds is answered as it first was whatever the verdict.
+   */
+  storeAdmitPress(identity: AccessIdentity, way: StoreWay, ref: string, press: unknown): Promise<Result<{ caller: StoreCaller; press: Press; verdict: PressChecked }>> {
+    return this.ask(
+      identity,
+      way,
+      ref,
+      (state) => checkPress(press, { state, machine: ref, sites: this.sites, now: this.pressClock(), arriving: true }),
+      (caller, verdict) => {
+        if (!isPress(press)) return fail(400, 'bad-shape', 'the body is a StorePressCall');
+        if (press.member !== caller.member || press.device !== caller.device) return fail(403, 'not-yours', 'the press names another member or device than the one asking');
+        return { ok: true, value: { caller, press, verdict } };
+      },
+    );
+  }
+
   /** The session a request's way names, for its member: the browser's own (an app's proof names none). */
   async storeSession(identity: AccessIdentity, way: StoreWay): Promise<Result<StoreSession>> {
     if (!('session' in way)) return BROWSER_ONLY();
@@ -419,12 +452,12 @@ export class StoreGate {
   }
 
   /**
-   * What a Store's step changed, by audience (`StoreFeeds.changed`), with the machine's owners as the head reads them
-   * in the step that sends. A machine that left the org, or a judgement the state kept moving under, sends nothing,
+   * What a Store's step changed, by audience, and the presses it moved, for their members (`StoreFeeds.changed`), with
+   * the machine's owners as the head reads them in the step that sends. A machine that left the org, or a judgement the state kept moving under, sends nothing,
    * and a socket that no longer holds is closed either way. Never retried: a frame is a hint.
    */
   async storeChanged(ref: string, report: StoreReport): Promise<void> {
-    if (!this.feeds.any() || report.changed.length === 0) return;
+    if (!this.feeds.any() || (report.changed.length === 0 && report.presses.length === 0)) return;
     // The head is read once a fan-out: the one the judgement found unmoved, or as it stands for a fan-out that sends nothing.
     const holdsUnder = (state: OrgState | undefined) => {
       const now = Date.now();
@@ -436,11 +469,11 @@ export class StoreGate {
         return left ? null : ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []);
       },
       (owners, state) => {
-        this.feeds.changed(ref, report.changed, owners, holdsUnder(state));
+        this.feeds.changed(ref, report, owners, holdsUnder(state));
         return true;
       },
     );
-    if (sent !== true) this.feeds.changed(ref, report.changed, null, holdsUnder(this.chain.head()?.state));
+    if (sent !== true) this.feeds.changed(ref, report, null, holdsUnder(this.chain.head()?.state));
   }
 
   /** The pass over the machines the store has served (see the header), after any pass already running. */

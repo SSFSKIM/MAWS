@@ -6,17 +6,27 @@
 //   - the browser's, dispatched to the Worker in Miniflare under the site's own URL (`https://site.test/...`) with an
 //     assertion the stand-in signs for the member and the headers a browser sends, as the site's Worker forwards it:
 //     the proxy readdresses a request to a loopback URL, and the Worker's guard compares a socket's `Origin` with it.
+// It presses as either signer: the Mac's channel key (the app's), or the session key its browser's passkey certified
+// (the site's page's), and uploads the files a press brings.
 import {
   certificateDigest,
   encodeStoreRequest,
   generateSigningKey,
+  signPress,
   signStoreRequest,
   signStoreSession,
+  storeCancelPath,
+  storePressesPath,
+  storePressPath,
+  storeUploadPath,
   type CertifiedKey,
+  type Hex64,
+  type Press,
   type PressCertificate,
   type SigningKey,
   type StoreRequestProof,
   type StoreSessionClaim,
+  type UnsignedPress,
 } from 'org-protocol';
 import { SoftwareAuthenticator } from 'org-protocol/test-support';
 import { createHash } from 'node:crypto';
@@ -187,6 +197,79 @@ export class StoreMember {
   /** A request by either way in. */
   fetch(way: Way, path: string, init: { method?: string; body?: unknown } = {}): Promise<Answered> {
     return way === 'app' ? this.appFetch(path, init) : this.browserFetch(path, init);
+  }
+
+  /** A press for the machine `machine`, not yet signed: a task's done by this member, signed now, with `fields` over it.
+   * Its key and its line's key are fresh. */
+  unsigned(machine: string, fields: Partial<UnsignedPress> = {}): UnsignedPress {
+    const key = crypto.randomUUID();
+    return {
+      v: 1,
+      key,
+      org: ORG,
+      machine,
+      member: this.id,
+      device: this.mac.device.id,
+      kind: 'task',
+      record: 't-1',
+      bound: null,
+      lines: [{ key: crypto.randomUUID(), act: 'done', task: 't-1', revision: 1 }],
+      bytes: [],
+      signed: iso(Date.now()),
+      ...fields,
+    };
+  }
+
+  /** A press signed as the app signs one (`mac`: the Mac's channel key) or as the site's page does (`browser`: the session
+   * key, carrying the certificate its passkey made, `certified` unless given). */
+  async press(signer: 'mac' | 'browser', machine: string, fields: Partial<UnsignedPress> = {}, certified?: CertifiedKey): Promise<Press> {
+    if (signer === 'mac') return signPress(this.unsigned(machine, fields), this.mac.channel);
+    return signPress(this.unsigned(machine, { device: this.browser.device.id, ...fields }), this.sessionKey, certified ?? (await this.certify()));
+  }
+
+  /** Sends a press by a way in: the app's carries one its Mac signed, the browser's one its session key signed. */
+  send(way: Way, press: unknown): Promise<Answered> {
+    const machine = (press as { machine: string }).machine;
+    return this.fetch(way, storePressesPath(machine), { method: 'POST', body: { v: 1, press } });
+  }
+
+  /** A press's fate, by its key. */
+  fate(way: Way, machine: string, key: string): Promise<Answered> {
+    return this.fetch(way, storePressPath(machine, key));
+  }
+
+  /** Cancels a press. */
+  cancel(way: Way, machine: string, key: string): Promise<Answered> {
+    return this.fetch(way, storeCancelPath(machine, key), { method: 'POST' });
+  }
+
+  /** Uploads `bytes` for the machine under `name` (their own hash unless given), by a way in; the app's proof signs the
+   * name as the body's hash, which the bucket then holds the bytes to. */
+  async upload(way: Way, machine: string, bytes: Uint8Array, name: Hex64 = createHash('sha256').update(bytes).digest('hex')): Promise<Answered> {
+    const path = storeUploadPath(machine, name);
+    const body = bytes as unknown as BodyInit;
+    if (way === 'browser') {
+      const response = await this.hub.mf().dispatchFetch(`${SITE_ORIGIN}${path}`, {
+        method: 'PUT',
+        headers: {
+          'Cf-Access-Jwt-Assertion': await this.hub.standin.person(this.email),
+          'Sec-Fetch-Site': 'same-origin',
+          'Sec-Fetch-Mode': 'cors',
+          Origin: SITE_ORIGIN,
+          'Content-Type': 'application/octet-stream',
+          ...(this.token ? { Cookie: `__Host-store-session=${this.token}` } : {}),
+        },
+        body: bytes as never,
+      });
+      return answered(response as unknown as Response);
+    }
+    const proof = await this.proof({ method: 'PUT', path, body: name });
+    const response = await fetch(`${this.hub.url}${path}`, {
+      method: 'PUT',
+      headers: { 'x-desk-standin-user': this.email, 'Content-Type': 'application/octet-stream', 'X-Store-Request': encodeStoreRequest(proof) },
+      body,
+    });
+    return answered(response);
   }
 
   /** A sign-in's challenge, as the page asks for one. */

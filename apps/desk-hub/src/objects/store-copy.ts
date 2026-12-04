@@ -10,8 +10,9 @@
 // copy before it stands, or none.
 //
 // A file's row says whether its bytes are arriving (admitted, not yet confirmed), held, or leaving (being deleted from
-// the bucket: a step marks it, the object deletes it, a step removes the row). Which copies name a file is `names`;
-// `unnamed` is when the last of them stopped naming it, from which it is kept a day.
+// the bucket: a step marks it, the object deletes it, a step removes the row). Which copies name a file is `names`; an
+// open press and a member's upload name one too (store-inbox.ts). `unnamed` is null while anything names the file and
+// otherwise the last moment something did, from which it is kept a day.
 //
 // A member reads shown copies alone, each by its audience (`audienceOf`, kept on the row): the machine's owners, or the
 // members a session's envelope names. Every step notes what it changed for whom (`takeChanges`), by the rule the index
@@ -80,8 +81,9 @@ export type StoreCaller = { member: MemberId; device: string; owns: boolean };
 /** Whether `caller` may read what `audience` names. */
 export const mayRead = (audience: StoreAudience, caller: StoreCaller): boolean => (audience === 'machine' ? caller.owns : audience.includes(caller.member));
 
-/** What a step answers: a value, or a refusal the Worker gives the status `STORE_REFUSALS` names. */
-export type Answer<T> = { ok: true; value: T } | { ok: false; error: string; message?: string; detail?: string };
+/** What a step answers: a value, or a refusal the Worker gives the status `STORE_REFUSALS` (a member's:
+ * `STORE_MEMBER_REFUSALS`) names; `refusal` is a press's, which the intake refuses with (store-inbox.ts). */
+export type Answer<T> = { ok: true; value: T } | { ok: false; error: string; message?: string; detail?: string; refusal?: string };
 
 const ok = <T>(value: T): Answer<T> => ({ ok: true, value });
 const refused = (error: string, message?: string): Answer<never> => ({ ok: false, error, ...(message ? { message } : {}) });
@@ -524,7 +526,8 @@ export class StoreCopy {
     }
   }
 
-  /** Removes a copy and its names; a file it was the last to name is unnamed from `at`. */
+  /** Removes a copy and its names; a file it was the last to name is unnamed from `at`. An open press names a file too
+   * (the inbox's `press_files`, store-inbox.ts), so one it brings stays named. */
   private removeCopy(kind: string, id: string, slot: number, at: number): void {
     // A shown copy that goes is a change for those who could read it.
     const shown = slot === HELD ? this.sql.exec<{ audience: string }>('SELECT audience FROM records WHERE kind = ? AND id = ? AND slot = ? AND erased = 0', kind, id, slot).toArray()[0] : undefined;
@@ -533,7 +536,10 @@ export class StoreCopy {
     this.sql.exec('DELETE FROM names WHERE kind = ? AND id = ? AND slot = ?', kind, id, slot);
     this.sql.exec('DELETE FROM records WHERE kind = ? AND id = ? AND slot = ?', kind, id, slot);
     for (const sha of shas) {
-      this.sql.exec('UPDATE files SET unnamed = ? WHERE sha256 = ? AND unnamed IS NULL AND NOT EXISTS (SELECT 1 FROM names WHERE sha256 = ?)', at, sha, sha);
+      this.sql.exec(
+        'UPDATE files SET unnamed = ? WHERE sha256 = ? AND unnamed IS NULL AND NOT EXISTS (SELECT 1 FROM names WHERE sha256 = ?) AND NOT EXISTS (SELECT 1 FROM press_files WHERE sha256 = ?)',
+        at, sha, sha, sha,
+      );
     }
   }
 

@@ -19,14 +19,23 @@
 // which must say it comes from its own page (`Sec-Fetch-Site: same-origin`, or for the feed's upgrade, which carries no
 // Fetch Metadata, an `Origin` that is one of the hosted site's), and then holds a session in its cookie but for the
 // sign-in's two routes. A request with neither is refused `403 foreign-site`: no header's absence selects the app's way.
+//
+// M3 holds the inbox's routes: a member's upload (the machine's upload under a member's way in, the proof's body the
+// hash in its path, which the bucket then holds the bytes to), a press (its way in and its proof judged in one Registry
+// call, `storeAdmitPress`), its fate and its cancel; and the machine's presses page, the file a press brings
+// (`GET storeBytesPath`), and its answers.
 import {
   decodeStoreRequest,
   isHex64,
   isMachineRef,
   isStoreKind,
   isStoreList,
+  isStoreAnswersCall,
+  isStoreKey,
   isStoreMarkCall,
   isStoreName,
+  isStorePressCall,
+  isStorePressesCall,
   isStoreRecordsCall,
   isStoreRecordsRead,
   sha256Hex,
@@ -37,6 +46,7 @@ import {
   STORE_REFUSALS,
   STORE_REQUEST_HEADER,
   STORE_SESSION_COOKIE,
+  type StoreBytesAnswer,
   type StoreMemberRefused,
   type StoreRefused,
 } from 'org-protocol';
@@ -74,26 +84,57 @@ async function callBody(request: Request): Promise<unknown | Response> {
   }
 }
 
+/** The machine's JSON calls: each a POST. */
+const MACHINE_CALLS: ReadonlySet<string> = new Set([STORE_PATHS.list, STORE_PATHS.records, STORE_PATHS.presses, STORE_PATHS.answers]);
+
 /** A store request, for the identity Access admitted. */
 export async function storeRoute(request: Request, url: URL, env: Env, registry: DurableObjectStub<Registry>, identity: AccessIdentity): Promise<Response> {
   if (url.pathname.startsWith('/api/store/')) return memberRoute(request, url, env, registry, identity);
   const { pathname } = url;
   const { method } = request;
   const bytes = BYTES.exec(pathname);
-  const call = method === 'POST' && (pathname === STORE_PATHS.list || pathname === STORE_PATHS.records);
-  if (!call && !(bytes && method === 'PUT')) return refuse('not-found');
+  const call = method === 'POST' && MACHINE_CALLS.has(pathname);
+  if (!call && !(bytes && (method === 'PUT' || method === 'GET'))) return refuse('not-found');
   const machine = await registry.storeMachine(identity);
   if (!machine.ok) return json(machine.status, { error: machine.error, ...(machine.message ? { message: machine.message } : {}) });
   const store = env.STORE.get(env.STORE.idFromName(storeObjectName(machine.value.org, machine.value.ref)));
-  if (bytes) return upload(request, env, store, bytes[1]);
+  if (bytes && method === 'GET') return pressFile(env, store, bytes[1]);
+  if (bytes) {
+    const sha256 = bytes[1];
+    return upload(request, env, {
+      admit: (length) => store.admitBytes(sha256, length),
+      held: (size, admission) => store.bytesHeld(sha256, size, admission),
+      refuse: (error, message) => refuse(error as Refusal, message),
+    }, sha256);
+  }
   const body = await callBody(request);
   if (body instanceof Response) return body;
-  if (pathname === STORE_PATHS.list) {
-    if (!isStoreList(body)) return refuse('bad-shape', 'the body is a StoreList');
-    return answered(await store.takeList(body));
+  switch (pathname) {
+    case STORE_PATHS.list:
+      if (!isStoreList(body)) return refuse('bad-shape', 'the body is a StoreList');
+      return answered(await store.takeList(body));
+    case STORE_PATHS.records:
+      if (!isStoreRecordsCall(body)) return refuse('bad-shape', 'the body is a StoreRecordsCall');
+      return answered(await store.takeRecords(body));
+    case STORE_PATHS.presses:
+      if (!isStorePressesCall(body)) return refuse('bad-shape', 'the body is a StorePressesCall');
+      return json(200, await store.handPresses(body));
+    default:
+      if (!isStoreAnswersCall(body)) return refuse('bad-shape', 'the body is a StoreAnswersCall');
+      return json(200, await store.takeAnswers(body));
   }
-  if (!isStoreRecordsCall(body)) return refuse('bad-shape', 'the body is a StoreRecordsCall');
-  return answered(await store.takeRecords(body));
+}
+
+/** A file a waiting or handed press brings, as the machine fetches it: whole, from the bucket; `not-found` for any
+ * other. */
+async function pressFile(env: Env, store: DurableObjectStub<Store>, sha256: string): Promise<Response> {
+  if (!isHex64(sha256)) return refuse('not-found');
+  const found = await store.pressFile(sha256);
+  if (!found.ok) return refuse('not-found');
+  const object = await env.STORE_BYTES!.get(found.value.key);
+  if (object === null) return refuse('not-found');
+  // The bucket's body is of a known length, which the answer carries.
+  return new Response(object.body, { status: 200, headers: { 'Content-Type': 'application/octet-stream' } });
 }
 
 /** True for the fixed-length stream's own failure of a body longer or shorter than its declared length: workerd's
@@ -104,12 +145,24 @@ const lengthMismatch = (error: unknown) => error instanceof TypeError && error.m
 /** True for the bucket's refusal of bytes whose SHA-256 is not the checksum given (its `BadDigest`). */
 const badDigest = (error: unknown) => error instanceof Error && /BadDigest|checksum you specified did not match/i.test(error.message);
 
-async function upload(request: Request, env: Env, store: DurableObjectStub<Store>, sha256: string): Promise<Response> {
-  if (!isHex64(sha256)) return refuse('not-found');
+/** Where an upload is admitted and confirmed (a machine's file, or a member's), and how its refusals are answered. */
+type Uploading = {
+  admit: (length: number | null) => Promise<Answer<{ key: string; admission: string }>>;
+  held: (size: number, admission: string) => Promise<Answer<StoreBytesAnswer>>;
+  refuse: (error: string, message?: string) => Response;
+};
+
+/**
+ * An upload of `sha256`: admitted by the Store before the bucket is touched, streamed to the bucket with its name as the
+ * bucket's own SHA-256 checksum and ended at its bound, then confirmed. A machine's and a member's differ only in the
+ * Store's two calls and the statuses their refusals are answered under.
+ */
+async function upload(request: Request, env: Env, to: Uploading, sha256: string): Promise<Response> {
+  if (!isHex64(sha256)) return to.refuse('not-found');
   const header = request.headers.get('Content-Length');
   const length = header !== null && /^(0|[1-9][0-9]{0,15})$/.test(header) ? Number(header) : null;
-  const admitted = await store.admitBytes(sha256, length);
-  if (!admitted.ok) return answered(admitted);
+  const admitted = await to.admit(length);
+  if (!admitted.ok) return to.refuse(admitted.error, admitted.message);
   const bucket = env.STORE_BYTES!;
   const { key, admission } = admitted.value;
   const size = length!;
@@ -138,37 +191,61 @@ async function upload(request: Request, env: Env, store: DurableObjectStub<Store
         // handler answers (503 where it is retryable).
         bound.abort(error);
         const pipe = await piped;
-        if (badDigest(error)) return refuse('hash-mismatch', 'the bytes do not hash to the file’s name');
+        if (badDigest(error)) return to.refuse('hash-mismatch', 'the bytes do not hash to the file’s name');
         if (late) return json(503, { error: 'hub-unavailable', message: 'the upload passed its bound: send it again' });
-        if (pipe !== null && lengthMismatch(pipe.error)) return refuse('bad-shape', 'the body is not as long as its Content-Length');
+        if (pipe !== null && lengthMismatch(pipe.error)) return to.refuse('bad-shape', 'the body is not as long as its Content-Length');
         throw error;
       }
       await piped;
     }
   } catch (error) {
-    if (badDigest(error)) return refuse('hash-mismatch', 'the bytes do not hash to the file’s name');
+    if (badDigest(error)) return to.refuse('hash-mismatch', 'the bytes do not hash to the file’s name');
     throw error;
   } finally {
     clearTimeout(timer);
   }
-  return answered(await store.bytesHeld(sha256, size, admission));
+  const held = await to.held(size, admission);
+  return held.ok ? json(200, held.value) : to.refuse(held.error, held.message);
 }
 
 // ---- A member's routes (M2) ----------------------------------------------------------------------------------------
 
 type MemberRefusal = keyof typeof STORE_MEMBER_REFUSALS;
-const refuseMember = (error: MemberRefusal, message?: string, extra: Pick<StoreMemberRefused, 'detail'> = {}) =>
+const refuseMember = (error: MemberRefusal, message?: string, extra: Pick<StoreMemberRefused, 'detail' | 'refusal'> = {}) =>
   json(STORE_MEMBER_REFUSALS[error], { error, ...(message ? { message } : {}), ...extra } satisfies StoreMemberRefused);
 /** A Registry's answer: its value, or its refusal under its own status. */
 const result = <T>(answer: Result<T>, headers: Record<string, string> = {}) =>
   answer.ok
     ? Response.json(answer.value, { headers })
     : json(answer.status, { error: answer.error, ...(answer.message ? { message: answer.message } : {}), ...(answer.detail ? { detail: answer.detail } : {}) });
-const memberAnswer = <T>(answer: Answer<T>) => (answer.ok ? json(200, answer.value) : refuseMember(answer.error as MemberRefusal, answer.message));
+/** A Store's answer: its value, or its refusal, a press's refusal and detail with it. */
+const memberAnswer = <T>(answer: Answer<T>) =>
+  answer.ok
+    ? json(200, answer.value)
+    : refuseMember(answer.error as MemberRefusal, answer.message, {
+        ...(answer.refusal ? { refusal: answer.refusal as StoreMemberRefused['refusal'] } : {}),
+        ...(answer.detail ? { detail: answer.detail } : {}),
+      });
 
-/** The method each of a machine's member routes answers; a file's is GET. */
-const MACHINE_METHODS = { index: 'GET', records: 'POST', stream: 'GET', marks: 'PUT' };
-const MACHINE_ROUTE = /^\/api\/store\/machines\/([^/]+)\/(index|records|stream|marks|bytes\/([0-9a-f]{64}))$/;
+/** A machine's member routes, `<m>/…`: the machine's ref, and the rest of the path. */
+const MACHINE_PATH = /^\/api\/store\/machines\/([^/]+)\/(.+)$/;
+/** A member's upload, whose body is the file: never read as a call's. */
+const UPLOAD_PATH = /^\/api\/store\/machines\/[^/]+\/uploads\/([0-9a-f]{64})$/;
+type MachineRoute =
+  | { what: 'index' | 'records' | 'stream' | 'marks' | 'presses' }
+  | { what: 'bytes' | 'uploads'; sha256: string }
+  | { what: 'press' | 'cancel'; key: string };
+
+/** The route `rest` (the path after `<m>/`) names under `method`; null for none. */
+function machineRoute(rest: string, method: string): MachineRoute | null {
+  const fixed = { index: 'GET', records: 'POST', stream: 'GET', marks: 'PUT', presses: 'POST' } as const;
+  if (Object.hasOwn(fixed, rest)) return fixed[rest as keyof typeof fixed] === method ? { what: rest as keyof typeof fixed } : null;
+  const file = /^(bytes|uploads)\/([0-9a-f]{64})$/.exec(rest);
+  if (file) return method === (file[1] === 'bytes' ? 'GET' : 'PUT') ? { what: file[1] as 'bytes' | 'uploads', sha256: file[2] } : null;
+  const press = /^presses\/([^/]+?)(\/cancel)?$/.exec(rest);
+  if (press && isStoreKey(press[1])) return method === (press[2] ? 'POST' : 'GET') ? { what: press[2] ? 'cancel' : 'press', key: press[1] } : null;
+  return null;
+}
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
 /** A browser's session token, from its cookie; null where it carries none. */
@@ -226,15 +303,17 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
   const proofHeader = request.headers.get(STORE_REQUEST_HEADER);
   // The app signs in to nothing: a sign-in's routes are a browser's, whatever the request carries.
   if (proofHeader !== null && signIn) return refuseMember('not-found');
-  // Every route with a body reads it, and hashes the bytes read, before any proof is checked; the challenge has none.
-  const reads = (method === 'POST' || method === 'PUT') && pathname !== STORE_MEMBER_PATHS.challenge;
+  // Every route with a body reads it, and hashes the bytes read, before any proof is checked; the challenge has none,
+  // and an upload's body is the file, which the bucket holds to the hash in its path: that hash is what its proof signs.
+  const uploading = method === 'PUT' ? UPLOAD_PATH.exec(pathname)?.[1] : undefined;
+  const reads = (method === 'POST' || method === 'PUT') && pathname !== STORE_MEMBER_PATHS.challenge && uploading === undefined;
   const body = reads ? await memberBody(request) : { json: false, value: undefined, sha256: null };
   if (body instanceof Response) return body;
   let way: StoreWay | null;
   if (proofHeader !== null) {
     // The app's way. A proof that cannot be read is `null`, never absent, so the way stays the app's wherever it is
     // carried (the feed's hop drops a key whose value is undefined), and the check refuses it `malformed`.
-    way = { proof: decodeStoreRequest(proofHeader) ?? null, method, path: `${pathname}${url.search}`, body: body.sha256 };
+    way = { proof: decodeStoreRequest(proofHeader) ?? null, method, path: `${pathname}${url.search}`, body: uploading ?? body.sha256 };
   } else {
     const sites = storeConfig(env)!.sites;
     const fromSite = upgrade
@@ -265,30 +344,50 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
     forwarded.headers.set(FEED_WAY_HEADER, JSON.stringify(asked));
     return feedAnswer(await registry.fetch(forwarded));
   }
-  const route = MACHINE_ROUTE.exec(pathname);
-  if (!route || !isMachineRef(route[1])) return refuseMember('not-found');
-  const [, ref, what, sha] = route;
-  const allowed = (MACHINE_METHODS as Record<string, string | undefined>)[what] ?? (sha ? 'GET' : '');
-  if (method !== allowed) return refuseMember('not-found');
+  const route = MACHINE_PATH.exec(pathname);
+  const at = route && isMachineRef(route[1]) ? machineRoute(route[2], method) : null;
+  if (!route || at === null) return refuseMember('not-found');
+  const ref = route[1];
+  const store = env.STORE.get(env.STORE.idFromName(storeObjectName(hubConfig(env)!.org.id, ref)));
+  if (at.what === 'presses') {
+    // The press is proven in the call that judges the way in; one out of shape is refused there, after the way in.
+    const press = isStorePressCall(body.value) ? body.value.press : undefined;
+    const admitted = await registry.storeAdmitPress(identity, asked, ref, press);
+    if (!admitted.ok) return result(admitted);
+    const taken = await store.takePress(admitted.value.caller, admitted.value.press, admitted.value.verdict);
+    return taken.ok ? json(taken.value.made ? 201 : 200, taken.value.view) : memberAnswer(taken);
+  }
   const caller = await registry.storeCaller(identity, asked, ref);
   if (!caller.ok) return result(caller);
-  const store = env.STORE.get(env.STORE.idFromName(storeObjectName(hubConfig(env)!.org.id, ref)));
-  switch (what) {
+  const { member } = caller.value;
+  switch (at.what) {
     case 'index':
       return memberAnswer(await store.index(caller.value));
     case 'records':
       if (!isStoreRecordsRead(body.value)) return refuseMember('bad-shape', 'the body is a StoreRecordsRead');
       return memberAnswer(await store.read(caller.value, body.value));
     case 'stream': {
-      const at = streamQuery(url);
-      if (at === null) return refuseMember('bad-shape', '?kind=&project=&writer=&after= name a stream and a number from 0');
-      return memberAnswer(await store.readStream(caller.value, at));
+      const stream = streamQuery(url);
+      if (stream === null) return refuseMember('bad-shape', '?kind=&project=&writer=&after= name a stream and a number from 0');
+      return memberAnswer(await store.readStream(caller.value, stream));
     }
     case 'marks':
       if (!isStoreMarkCall(body.value)) return refuseMember('bad-shape', 'the body is a StoreMarkCall');
       return memberAnswer(await store.mark(caller.value, body.value));
+    case 'press':
+      return memberAnswer(await store.fate(member, at.key));
+    case 'cancel':
+      return memberAnswer(await store.cancel(member, at.key));
+    case 'uploads': {
+      const { sha256 } = at;
+      return upload(request, env, {
+        admit: (length) => store.admitUpload(member, sha256, length),
+        held: (size, admission) => store.uploadHeld(member, sha256, size, admission),
+        refuse: (error, message) => refuseMember(error as MemberRefusal, message),
+      }, sha256);
+    }
     default:
-      return fileAnswer(request, url, env, store, caller.value, sha);
+      return fileAnswer(request, url, env, store, caller.value, at.sha256);
   }
 }
 

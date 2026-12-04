@@ -1654,6 +1654,11 @@ export class Registry extends DurableObject<Env> {
     return this.storeGate.storeMachines(identity, way);
   }
 
+  /** A member's press for the machine `ref`, its way in judged in the same call (`StoreGate.storeAdmitPress`). */
+  storeAdmitPress(identity: AccessIdentity, way: StoreWay, ref: string, press: unknown): ReturnType<StoreGate['storeAdmitPress']> {
+    return this.storeGate.storeAdmitPress(identity, way, ref, press);
+  }
+
   /** What a Store's step changed, for its feeds (`StoreGate.storeChanged`). */
   storeChanged(ref: string, report: StoreReport): Promise<void> {
     return this.storeGate.storeChanged(ref, report);

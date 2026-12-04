@@ -1,7 +1,8 @@
 // A scripted machine for the hosted store's suites (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md): a
 // machine the org state lists, on RL1 with `store` in its hello, that says `store-ready` once welcomed with `store`,
-// reads its link from `store-ask`, and makes the store's calls (H0's `STORE_PATHS`) under its own credential. Records
-// are built with the package's own digests, so what it sends is what a machine would send.
+// reads its link from `store-ask`, and makes the store's calls (H0's `STORE_PATHS`) under its own credential: a sync's
+// lists, records and files, and the inbox's presses, a press's file and its answers. Records are built with the
+// package's own digests, so what it sends is what a machine would send.
 import {
   recordDigest,
   streamDigest,
@@ -9,6 +10,7 @@ import {
   STORE_PATHS,
   storeBytesPath,
   type Hex64,
+  type PressAnswer,
   type StoreEnvelope,
   type StoreList,
   type StoreRecord,
@@ -172,6 +174,31 @@ export class StoreMachine {
       }
     }
     return { list, want };
+  }
+
+  /** Asks for a page of its presses, from the oldest or from `after`. */
+  presses(after: { recorded: string; key: string } | null = null): Promise<Called> {
+    return this.call(STORE_PATHS.presses, { v: 1, after });
+  }
+
+  /** Sends answers to presses. */
+  answers(answers: PressAnswer[]): Promise<Called> {
+    return this.call(STORE_PATHS.answers, { v: 1, answers });
+  }
+
+  /** Sends a call to `path` as given (a transcript's step). */
+  send(path: string, body: unknown): Promise<Called> {
+    return this.call(path, body);
+  }
+
+  /** Fetches a file a press brings: its status and its bytes (null for a refusal). */
+  async fetchFile(name: Hex64): Promise<{ status: number; bytes: Uint8Array | null }> {
+    const response = await machineFetch(this.hub.url, this.rl1.creds, storeBytesPath(name));
+    if (response.status !== 200) {
+      await response.text();
+      return { status: response.status, bytes: null };
+    }
+    return { status: response.status, bytes: new Uint8Array(await response.arrayBuffer()) };
   }
 
   close(): void {

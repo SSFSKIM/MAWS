@@ -5,7 +5,7 @@
 // a kind's status to everyone the kind is shown to, a record to its audience, a private count to the members its
 // owner set names, and a task's count only to those of them who own the machine, since a machine's tasks are its
 // owners' alone. A socket is sent a frame only once what admitted it is found still good (StoreGate judges that); one
-// that is not is closed `4403` and sent nothing, a `pong` among them.
+// that is not is closed `4403` and sent nothing, a `pong` among them. A press is told to the member who pressed it alone.
 import type { MemberId, StoreFeedFrame } from 'org-protocol';
 import type { StoreAudience } from './store-copy';
 
@@ -62,10 +62,15 @@ export class StoreFeeds {
 
   /**
    * What a Store's step changed for machine `ref`: each socket that holds is sent the kinds its member hears of, with
-   * `owners` the machine's owners (null: nothing is sent, as for a machine that left); each that no longer holds is
-   * closed and sent nothing.
+   * `owners` the machine's owners, and a frame for each press of its member's that moved (null owners: nothing is sent,
+   * as for a machine that left); each that no longer holds is closed and sent nothing.
    */
-  changed(ref: string, changes: ReadonlyArray<{ kind: string; whose: FeedAudience }>, owners: readonly MemberId[] | null, holds: (a: FeedAttachment) => boolean): void {
+  changed(
+    ref: string,
+    report: { changed: ReadonlyArray<{ kind: string; whose: FeedAudience }>; presses: ReadonlyArray<{ member: MemberId; key: string }> },
+    owners: readonly MemberId[] | null,
+    holds: (a: FeedAttachment) => boolean,
+  ): void {
     for (const socket of this.ctx.getWebSockets(FEED_TAG)) {
       const a = attachmentOf(socket);
       if (!holds(a)) {
@@ -73,8 +78,9 @@ export class StoreFeeds {
         continue;
       }
       if (owners === null) continue;
-      const kinds = [...new Set(changes.filter((c) => hears(c.whose, a.member, owners)).map((c) => c.kind))].sort();
+      const kinds = [...new Set(report.changed.filter((c) => hears(c.whose, a.member, owners)).map((c) => c.kind))].sort();
       if (kinds.length > 0) send(socket, JSON.stringify({ t: 'store', machine: ref, kinds } satisfies StoreFeedFrame));
+      for (const press of report.presses) if (press.member === a.member) send(socket, JSON.stringify({ t: 'press', machine: ref, key: press.key } satisfies StoreFeedFrame));
     }
   }
 }

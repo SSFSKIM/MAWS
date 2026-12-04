@@ -127,6 +127,7 @@ import {
   PHASE_ONE_SINK_PATH,
   STORE_JUDGE_PATH,
   STORE_OWED_PATH,
+  STORE_PRESS_CLOCK_PATH,
 } from './send-fault';
 import { lacksMethod } from '../../src/objects/retry';
 
@@ -159,6 +160,8 @@ export class Registry extends DeployedRegistry {
     // every attempt, as a state accepted during each would.
     const gone = this.storeGate.gone.bind(this.storeGate);
     this.storeGate.gone = async (ref) => (this.ctx.storage.kv.delete('store-unsettled') ? null : gone(ref));
+    // Moved on (STORE_PRESS_CLOCK_PATH), an arriving press is held to the present as the suite's clock reads it.
+    this.storeGate.pressClock = () => Date.now() + (this.ctx.storage.kv.get<number>('press-clock-ahead') ?? 0);
     // Each judgement of a store request under the head is counted, and the one armed (STORE_JUDGE_PATH) waits, once it
     // is made, for the suite's release before the gate looks at the head again: a request in its last wait.
     const gate = this.storeGate as unknown as { underHead: (judge: (...args: unknown[]) => Promise<unknown>, ...rest: unknown[]) => Promise<unknown> };
@@ -515,6 +518,11 @@ export class Registry extends DeployedRegistry {
     }
     // Armed `store-feed`, the feed's path is one this Registry does not know, as a Registry on the code before the store.
     if (url.pathname === '/store-feed' && this.ctx.storage.kv.get<string>('lacks') === 'store-feed') return new Response('not found', { status: 404 });
+    if (url.pathname === STORE_PRESS_CLOCK_PATH) {
+      const { ms } = (await request.json()) as { ms: number };
+      this.ctx.storage.kv.put('press-clock-ahead', (this.ctx.storage.kv.get<number>('press-clock-ahead') ?? 0) + ms);
+      return new Response('moved');
+    }
     if (url.pathname === STORE_OWED_PATH) {
       const { backdate, unsettled } = request.method === 'POST' ? ((await request.json()) as { backdate?: number; unsettled?: boolean }) : {};
       if (unsettled) {

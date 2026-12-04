@@ -200,3 +200,6 @@ export const STORE_OWED_PATH = '/__test/store-owed';
 /** Where the suites' `Registry` counts the store's judgements under the head and holds one: `{ hold: n }` counts from
  * zero and holds the n-th from now (0: none), `{ release: true }` lets it go; every call answers `{ judged, held }`. */
 export const STORE_JUDGE_PATH = '/__test/store-judge';
+/** Where the suites' `Registry` moves on the clock an arriving press is held to the present by (`{ms}`, added to what
+ * it was moved before). */
+export const STORE_PRESS_CLOCK_PATH = '/__test/store-press-clock';

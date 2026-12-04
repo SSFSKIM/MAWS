@@ -23,26 +23,39 @@
 // Registry answered for the request, which this object trusts as the objects trust the Worker's headers. After a step
 // that changed what some member can read, it tells the Registry for whom (`storeChanged`), once and never again: a feed
 // frame is a hint, and a page reads again when it connects.
+//
+// The inbox (M3, store-inbox.ts): a member's upload and press, its fate and its cancel; the machine's presses page, the
+// file a press brings, and its answers. A press recorded nudges the machine (`relayStoreAsk`) and tells its member.
 import { DurableObject } from 'cloudflare:workers';
-import type {
-  Hex64,
-  StoreBytesAnswer,
-  StoreIndex,
-  StoreList,
-  StoreListAnswer,
-  StoreMark,
-  StoreMarkCall,
-  StoreRecordsAnswer,
-  StoreRecordsCall,
-  StoreRecordsRead,
-  StoreRecordsReadAnswer,
-  StoreStreamRead,
+import {
+  answerRef,
+  type Hex64,
+  type MemberId,
+  type Press,
+  type PressChecked,
+  type StoreAnswersAnswer,
+  type StoreAnswersCall,
+  type StoreBytesAnswer,
+  type StoreIndex,
+  type StoreList,
+  type StoreListAnswer,
+  type StoreMark,
+  type StoreMarkCall,
+  type StorePressesAnswer,
+  type StorePressesCall,
+  type StorePressView,
+  type StoreRecordsAnswer,
+  type StoreRecordsCall,
+  type StoreRecordsRead,
+  type StoreRecordsReadAnswer,
+  type StoreStreamRead,
 } from 'org-protocol';
 import type { Env } from '../env';
 import { described } from './project';
 import { relayObjectName } from './relay';
 import { lacksMethod } from './retry';
 import { StoreCopy, storeBytesKey, type Answer, type CopyView, type StoreCaller } from './store-copy';
+import { StoreInbox, type InboxView } from './store-inbox';
 import { PURGE_WAIT_MS } from './store-times';
 
 export { storeBytesKey, storeObjectName, type Answer, type StoreCaller } from './store-copy';
@@ -59,12 +72,14 @@ function note(line: Record<string, unknown>): void {
 
 export class Store extends DurableObject<Env> {
   protected readonly copy: StoreCopy;
+  protected readonly inbox: StoreInbox;
   /** Each file's deletion from the bucket while it is in flight in this instance. */
   private readonly deleting = new Map<string, Promise<void>>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.copy = new StoreCopy(ctx.storage);
+    this.inbox = new StoreInbox(ctx.storage);
   }
 
   /** The store's clock: every deadline is read against it (the suites' Store moves it). */
@@ -109,9 +124,16 @@ export class Store extends DurableObject<Env> {
   /** The answer to a call a purge fences out: the machine's copy is being removed. */
   private static readonly PURGING = { ok: false as const, error: 'not-found' };
 
+  /** What the clock has made due by `now`, in the order of the due times: the inbox's presses ended before the copy's
+   * silence takes what the machine held (store-inbox.ts, `due`). Every entry runs it first. */
+  protected applyDue(now: number): void {
+    this.inbox.due(now);
+    this.copy.due(now);
+  }
+
   /** The start of a call of the machine's: what is due applied, then its silence restarted. */
   private enter(now: number): void {
-    this.copy.due(now);
+    this.applyDue(now);
     this.copy.hear(now);
   }
 
@@ -121,10 +143,11 @@ export class Store extends DurableObject<Env> {
    */
   private tell(): void {
     const changed = this.copy.takeChanges();
-    if (changed.length === 0) return;
+    const presses = this.inbox.takeChanges();
+    if (changed.length === 0 && presses.length === 0) return;
     const { org, ref } = this.where();
     const registry = this.env.REGISTRY.get(this.env.REGISTRY.idFromName(org));
-    void registry.storeChanged(ref, { changed, presses: [], notices: [], privates: [] }).catch((error: unknown) => {
+    void registry.storeChanged(ref, { changed, presses, notices: [], privates: [] }).catch((error: unknown) => {
       note({ event: 'changed-failed', error: lacksMethod(error, 'storeChanged') ? 'hub-updating' : described(error) });
     });
   }
@@ -132,12 +155,12 @@ export class Store extends DurableObject<Env> {
   // ---- The machine's side --------------------------------------------------------------------------------------
 
   /** What the relay's `store-ask` says: `lists` when no list is held at all (`store-ask` asks for them), `presses` when one
-   * waits or is handed (M3). */
+   * waits or is handed. */
   async holds(): Promise<{ lists: boolean; presses: boolean }> {
     const now = this.now();
     this.enter(now);
     this.tell();
-    const holds = { lists: this.copy.holdsList(), presses: false };
+    const holds = { lists: this.copy.holdsList(), presses: this.inbox.holdsOpen() };
     await this.schedule();
     return holds;
   }
@@ -217,10 +240,10 @@ export class Store extends DurableObject<Env> {
   // Each first applies what is due, as every entry does; a purge under way serves nothing, as a machine that left is
   // served to no one.
 
-  /** The start of a member's read: what is due applied, and false while a purge is under way. */
+  /** The start of a member's call: what is due applied, and false while a purge is under way. */
   private enterRead(): boolean {
     if (this.purging !== undefined) return false;
-    this.copy.due(this.now());
+    this.applyDue(this.now());
     this.tell();
     return true;
   }
@@ -230,7 +253,7 @@ export class Store extends DurableObject<Env> {
   /** The member's index of this machine (`StoreCopy.index`). */
   async index(caller: StoreCaller): Promise<Answer<StoreIndex>> {
     if (!this.enterRead()) return Store.GONE;
-    return { ok: true, value: this.copy.index(caller, this.where().ref) };
+    return { ok: true, value: { ...this.copy.index(caller, this.where().ref), presses: this.inbox.summaries(caller.member) } };
   }
 
   /** Records by id, those the member may read (`StoreCopy.read`). */
@@ -258,13 +281,116 @@ export class Store extends DurableObject<Env> {
     return this.copy.mark(caller, call);
   }
 
+  // ---- The inbox (M3) -------------------------------------------------------------------------------------------
+
+  /** A member's upload's leave (`StoreInbox.admitUpload`): the bucket's key and the admission `uploadHeld` takes. A file
+   * being deleted is deleted first, as for a machine's upload. */
+  async admitUpload(member: MemberId, sha256: Hex64, length: number | null): Promise<Answer<{ key: string; admission: string }>> {
+    if (this.purging !== undefined) return Store.GONE;
+    await this.settle([sha256]);
+    if (!this.enterRead()) return Store.GONE;
+    const admitted = this.inbox.admitUpload(member, sha256, length, this.now());
+    this.tell();
+    await this.schedule();
+    return admitted.ok ? { ok: true, value: { key: this.key(sha256), admission: admitted.value.admission } } : admitted;
+  }
+
+  /** The member's bytes are in the bucket for `admission` (`StoreCopy.held`, which also shows any copy of the machine's
+   * that waited for them); a press of theirs may now bring the file. `not-wanted`, and what was written deleted, as for
+   * a machine's upload. */
+  async uploadHeld(member: MemberId, sha256: Hex64, size: number, admission: string): Promise<Answer<StoreBytesAnswer>> {
+    const now = this.now();
+    this.applyDue(now);
+    const held = this.purging === undefined && this.copy.held(sha256, size, admission, now);
+    if (held) this.inbox.uploaded(member, sha256, now);
+    this.tell();
+    if (!held) await this.discard(sha256);
+    await this.schedule();
+    return held ? { ok: true, value: { v: 1, sha256, size } } : { ok: false, error: 'not-wanted', message: 'the file is being removed' };
+  }
+
+  /**
+   * A press the Registry admitted for `caller` with its verdict (`StoreInbox.take`), recorded at the store's clock. A
+   * press recorded nudges the machine for its presses, then tells its member; the same press again changes nothing.
+   */
+  async takePress(caller: StoreCaller, press: Press, verdict: PressChecked): Promise<Answer<{ view: StorePressView; made: boolean }>> {
+    if (!this.enterRead()) return Store.GONE;
+    const taken = this.inbox.take(caller, press, verdict, this.now());
+    if (taken.ok && taken.value.made) {
+      note({ event: 'press', key: press.key, files: press.bytes.length });
+      await this.nudge();
+    }
+    this.tell();
+    await this.schedule();
+    return taken;
+  }
+
+  /** A press's view, for its member alone (`StoreInbox.fate`). */
+  async fate(member: MemberId, key: string): Promise<Answer<StorePressView>> {
+    if (!this.enterRead()) return Store.GONE;
+    return this.inbox.fate(member, key);
+  }
+
+  /** The member's cancel of a waiting press (`StoreInbox.cancel`). */
+  async cancel(member: MemberId, key: string): Promise<Answer<StorePressView>> {
+    if (!this.enterRead()) return Store.GONE;
+    const cancelled = this.inbox.cancel(member, key, this.now());
+    this.tell();
+    await this.schedule();
+    return cancelled;
+  }
+
+  /** One page of the machine's presses, each waiting one made handed as it is given (`StoreInbox.hand`). */
+  async handPresses(call: StorePressesCall): Promise<StorePressesAnswer> {
+    if (this.purging !== undefined) return { v: 1, presses: [], more: false };
+    this.enter(this.now());
+    const page = this.inbox.hand(call);
+    if (page.presses.length > 0) note({ event: 'presses', given: page.presses.length, more: page.more });
+    this.tell();
+    await this.schedule();
+    return page;
+  }
+
+  /** A file a waiting or handed press brings, for the machine to fetch: its bucket key and size. */
+  async pressFile(sha256: Hex64): Promise<Answer<{ key: string; size: number }>> {
+    if (this.purging !== undefined) return Store.GONE;
+    this.enter(this.now());
+    const found = this.inbox.file(sha256);
+    this.tell();
+    await this.schedule();
+    return found.ok ? { ok: true, value: { key: this.key(sha256), size: found.value.size } } : found;
+  }
+
+  /** The machine's answers, each part disposed of once (`StoreInbox.answer`). */
+  async takeAnswers(call: StoreAnswersCall): Promise<StoreAnswersAnswer> {
+    if (this.purging !== undefined) return { v: 1, confirmed: [], gone: call.answers.map(answerRef) };
+    const now = this.now();
+    this.enter(now);
+    const answered = this.inbox.answer(call, now);
+    note({ event: 'answers', confirmed: answered.confirmed.length, gone: answered.gone.length });
+    this.tell();
+    await this.schedule();
+    return answered;
+  }
+
+  /** One more `store-ask` to the machine, for its presses: a failure is logged, and the machine's slow pass and its
+   * next link cover it. */
+  private async nudge(): Promise<void> {
+    const { org, ref } = this.where();
+    try {
+      await this.env.MACHINE.get(this.env.MACHINE.idFromName(relayObjectName(org, ref))).relayStoreAsk({ lists: false, presses: true });
+    } catch (error) {
+      note({ event: 'nudge-failed', error: lacksMethod(error, 'relayStoreAsk') ? 'hub-updating' : described(error) });
+    }
+  }
+
   // ---- The clock's part ----------------------------------------------------------------------------------------
 
   async alarm(): Promise<void> {
     const now = this.now();
     try {
       if (this.purging !== undefined) return await this.purgePass(now);
-      this.copy.due(now);
+      this.applyDue(now);
       this.tell();
       await this.settle(this.copy.collect(now));
     } catch (error) {
@@ -292,6 +418,7 @@ export class Store extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.copy.migrate();
+    this.inbox.migrate();
     note({ event: 'purged' });
   }
 
@@ -358,7 +485,8 @@ export class Store extends DurableObject<Env> {
   /** The alarm at the soonest due time, or none. */
   private async schedule(): Promise<void> {
     if (this.purging !== undefined) return;
-    const at = this.copy.nextDue(this.now(), this.bucket() !== undefined);
+    const due = [this.copy.nextDue(this.now(), this.bucket() !== undefined), this.inbox.nextDue()].filter((t) => t !== null);
+    const at = due.length === 0 ? null : Math.min(...due);
     if (at === null) await this.ctx.storage.deleteAlarm();
     else await this.setAlarmAt(at);
   }
@@ -371,7 +499,7 @@ export class Store extends DurableObject<Env> {
   }
 
   /** What the copy holds and shows (the suites' seam). */
-  protected viewCopy(): CopyView & { purging: number | null } {
-    return { ...this.copy.view(), purging: this.purging ?? null };
+  protected viewCopy(): CopyView & InboxView & { purging: number | null } {
+    return { ...this.copy.view(), ...this.inbox.view(), purging: this.purging ?? null };
   }
 }

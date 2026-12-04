@@ -2,7 +2,8 @@
 // side of 1 to 4 and 10): at each place something leaves the hub, a member who owns neither the machine nor a session
 // on it is sent nothing, and what they may not read is answered as what does not exist. A member who owns one session
 // reads its records and no task; a file is served only through a record that names it, with the headers that keep a
-// browser from running it; and a member who loses ownership is sent nothing from the next request.
+// browser from running it; a press is answered to the member who pressed it alone; and a member who loses ownership is
+// sent nothing from the next request.
 import { generateSigningKey, keyId, STORE_CALL_MAX_BYTES, streamDigest, type StoreRecord } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SILENCE_MS } from '../src/objects/store-times';
@@ -194,6 +195,28 @@ describe('the other member', () => {
     // A file is never reached by its hash alone, through a record that does not name it.
     await m.sync('task', [task, wholeRecord('task', 't-plain', { n: 1 })], files(file));
     expect((await owner.appFetch(fileOf(m, 'task', 't-plain', file))).status).toBe(404);
+    await sleep(200);
+    expect(otherFeed.frames).toEqual([]);
+  });
+
+  it('is answered nothing of the owner’s press: its fate, its cancel, the index and the feed are the presser’s alone', async () => {
+    const m = await machine();
+    const otherFeed = kept(await other.feed('browser'));
+    const ownerFeed = kept(await owner.feed('browser'));
+    const press = await owner.press('mac', m.ref);
+    expect((await owner.send('app', press)).status).toBe(201);
+    const told = (from: number) => ownerFeed.next((f) => f.t === 'press' && f.machine === m.ref && f.key === press.key, 'the owner’s press frame', from);
+    await told(0);
+    for (const way of ['app', 'browser'] as const) {
+      expect(await other.fate(way, m.ref, press.key), way).toMatchObject({ status: 404, body: { error: 'not-found' } });
+      expect(await other.cancel(way, m.ref, press.key), way).toMatchObject({ status: 404, body: { error: 'not-found' } });
+      expect((await other.fetch(way, `${base(m)}/index`)).body.presses, way).toEqual([]);
+    }
+    expect((await owner.fate('app', m.ref, press.key)).body.fate).toEqual({ key: press.key, state: 'waiting' });
+    const from = ownerFeed.frames.length;
+    await m.presses();
+    await m.answers([{ v: 1, key: press.key, at: new Date().toISOString(), part: 'receipt', receipt: { verdict: 'applied' } }]);
+    await told(from);
     await sleep(200);
     expect(otherFeed.frames).toEqual([]);
   });

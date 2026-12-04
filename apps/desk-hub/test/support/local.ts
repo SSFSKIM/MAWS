@@ -86,6 +86,7 @@ import {
   type StoreHold,
   STORE_JUDGE_PATH,
   STORE_OWED_PATH,
+  STORE_PRESS_CLOCK_PATH,
   STORE_PURGE_PATH,
   STORE_VIEW_PATH,
 } from './send-fault';
@@ -118,6 +119,9 @@ export type StoreView = {
   silent: number | null;
   purging: number | null;
   rows: number;
+  /** The inbox (store-inbox.ts): each press's row, its text while it is open, and each upload. */
+  presses: Array<{ key: string; member: string; state: string; press: string | null; lines: string[]; answer: string | null; goes: number | null }>;
+  uploads: Array<{ member: string; sha256: string; held: number }>;
   now: number;
   alarm: number | null;
 };
@@ -711,6 +715,10 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
         if (Date.now() > deadline) throw new Error('no store judgement was held');
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
+    },
+    /** Moves on the clock the Registry holds an arriving press to the present by. */
+    async storePressClock(ms: number) {
+      await seam('REGISTRY', ORG, STORE_PRESS_CLOCK_PATH, { ms });
     },
     /** The machines the store served, and the purges the Registry owes; with `backdate`, each owed purge's times moved
      * that many ms back first. */
