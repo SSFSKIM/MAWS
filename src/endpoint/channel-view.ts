@@ -23,13 +23,16 @@
 // docs/doperpowers/ledgers/2026-12-04-question-sheet-c7.md, "A pair's visibility") is ranked by its pair, never by the lane
 // of the row the journal kept (it keeps the first lane's row of each half): by the pair's session S, the src's, and the
 // spine's binding of S (`sheet.session`: the record's keeper K, S where it never moved; the app session X the index joins
-// K to), looked up after the reader's mark. Its identities are S and K on lane A (and a lane A row's own writer), X on lane B
-// (and a lane B row's own app session). A lane's rule applies on an identity where a record ranks it (`ranks.placed`, a
-// lane B record withheld for its hand-off mark included); the entry is viewable iff some identity applies and the member
-// passes every applying one, each by that lane's rule as below. So both rows of a pair get one answer whenever their
-// identities agree (a record that never moved, a binding that did not move between them), and no row is ever shown past
-// its own lane's rule where that rule has a record to rank on. A binding not yet looked up, or a lane B identity not yet
-// placed, can't be said (null): history reads both first (`prepare`), the feed holds the entry and reads (`waitsOn`).
+// K to). Its identities are S and K on lane A (and a lane A row's own writer), X on lane B (and a lane B row's own app
+// session). A lane's rule applies on an identity where a record ranks it (`ranks.placed`, a lane B record withheld for its
+// hand-off mark included); the entry is viewable iff some identity applies and the member passes every applying one, each
+// by that lane's rule. Its verdict is always a fresh read (`judgeSheets`): an attempt takes its own mark, reads the
+// binding and the record of every lane B session after it, and counts only if nothing that could move them came between
+// (its reader's `Epoch`: any record changed or removed, any sheet record announced, a refresh of the reader's ranks) and
+// the ranks are current; otherwise it is spoiled, and a new attempt begins. Its verdicts carry the epoch they were taken
+// in, and a reader uses one only while its epoch stands. Nothing of a sheet row is kept between attempts. The property
+// this holds: the live feed never shows a sheet row wider than a `channel.history` read started at the attempt's mark
+// would (and history's answer is such a read). Non-sheet entries are ranked as below.
 //
 // A lane B session is ranked at every placement a reader saw of it from its mark on (`PlacementBook`): the spine's record
 // read after the mark, and every record heard since the mark, before that read too, a removed record placing nobody.
@@ -84,31 +87,29 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= 512;
 
 type Read = { start: number; placement: Placement; landed: boolean; promise: Promise<void> };
-// `overflow`: past HEARD_MAX distinct placements: the session is placed nowhere for every reader since, which a sheet
-// pair counts as lane B applying and failing, never as lane B absent
-type Heard = { at: number; placement: Placement; overflow?: true };
+type Heard = { at: number; placement: Placement };
 /**
  * The question sheet's C7: the spine's binding of a sheet pair's session S (`sheet.session`): the keeper of the record S
  * has a role on (S where it never moved), and the app session the index joins that keeper to, or null.
  */
 export type SheetBinding = { keeper: string; app: string | null };
-// What may move a binding: a record naming an engine session under an app session (`session.changed`), or a sheet record
-// announced with its keeper, null when it went (`sheet.changed`)
-type Rebinding = { kind: 'record'; app: string; engine: string } | { kind: 'kept'; session: string; keeper: string | null };
-// A lookup of a binding: out (`landed` false, what was heard meanwhile kept to check its answer against), or landed with it
-type Bound = { start: number; landed: boolean; binding: SheetBinding | null; heard: Rebinding[]; promise: Promise<void> };
+
+/** How many attempts in a row at a sheet row's verdict an event may spoil before its reader backs off (the feed) or gives up (history). */
+export const SHEET_ATTEMPTS = 4;
 
 /**
- * Whether `event` may have moved sheet session `session`'s `binding`: a record naming the session or its keeper under
- * another app session; a record announced gone (any binding: a gone record's former keepers are not told); one announced
- * kept by its own session, of a binding of that session naming another keeper; one announced kept by another session (a
- * moved record), of any binding naming another keeper, since which sessions were its keepers before is not told.
+ * The question sheet's C7: what a reader's verdicts on sheet rows are taken against. Every event that could move what a
+ * sheet row is ranked on (any record changed or removed, any sheet record announced), and every refresh of the reader's
+ * ranks, moves it; an attempt whose mark it moved past is spoiled.
  */
-function moves(event: Rebinding, session: string, binding: SheetBinding): boolean {
-  if (event.kind === 'record') return (event.engine === session || event.engine === binding.keeper) && event.app !== binding.app;
-  if (event.keeper === null) return true;
-  if (event.keeper === event.session) return session === event.session && binding.keeper !== event.session;
-  return binding.keeper !== event.keeper;
+export class Epoch {
+  #now = 0;
+  get now(): number {
+    return this.#now;
+  }
+  move(): void {
+    this.#now++;
+  }
 }
 
 const samePlacement = (a: Placement, b: Placement): boolean =>
@@ -122,20 +123,12 @@ const samePlacement = (a: Placement, b: Placement): boolean =>
  * distinct ones the session is placed nowhere. A read is begun only when none begun after the mark is held or out; while
  * one is out, every later reader waits on one more, begun once it lands, so a burst of entries costs a read a round
  * trip. What no reader still needs is let go of (`prune`).
- *
- * The question sheet's C7: it keeps a sheet pair session's binding too (`ensureSheet`, `sheet`), looked up as a record is
- * read; one that a record heard may have moved (`rebound`: a record naming its session or keeper under another app
- * session; `rekept`: its record announced kept by another session, or gone) is let go of, and one out when such a record
- * is heard installs nothing. While a binding is out, the session it will name is not known, so a reader keeps every
- * hearing from its mark on (`looking`, `prune`).
  */
 export class PlacementBook {
   #clock = 0;
   readonly #reads = new Map<string, Read[]>();
   readonly #heard = new Map<string, Heard[]>();
   readonly #next = new Map<string, Promise<void>>();
-  readonly #bound = new Map<string, Bound[]>();
-  readonly #nextBound = new Map<string, Promise<void>>();
 
   /** A reader's mark: what it ranks by is read, or heard, after it. */
   mark(): number {
@@ -164,14 +157,9 @@ export class PlacementBook {
   /** A record of the session heard (null: removed, or placing no engine session): one more placement its readers since are held to. */
   heard(appSessionId: string, placement: Placement): void {
     const at = ++this.#clock;
-    const heard = (this.#heard.get(appSessionId) ?? []).filter((h) => h.overflow === true || !samePlacement(h.placement, placement));
+    const heard = (this.#heard.get(appSessionId) ?? []).filter((h) => !samePlacement(h.placement, placement));
     heard.push({ at, placement });
-    this.#heard.set(appSessionId, heard.filter((h) => h.overflow !== true).length > HEARD_MAX ? [{ at, placement: null, overflow: true }] : heard);
-  }
-
-  /** Whether the session's placements heard since `after` ran past HEARD_MAX (it is placed nowhere for that reader). */
-  overflowed(appSessionId: string, after: number): boolean {
-    return (this.#heard.get(appSessionId) ?? []).some((h) => h.overflow === true && h.at > after);
+    this.#heard.set(appSessionId, heard.length > HEARD_MAX ? [{ at, placement: null }] : heard);
   }
 
   /** Every placement seen of the session from `after` on: its reads begun since and what was heard since; undefined while none of the reads landed. */
@@ -181,70 +169,8 @@ export class PlacementBook {
     return [...landed.map((read) => read.placement), ...(this.#heard.get(appSessionId) ?? []).filter((h) => h.at > after).map((h) => h.placement)];
   }
 
-  /**
-   * A lookup of sheet session `session`'s binding begun after `after`, held or out, or one begun for it; throws as
-   * `askSheetSession` does. Coalesced as `ensure` is: while one is out, every later reader waits on one more, begun once it
-   * lands. One that lands after a record heard meanwhile may have moved its answer (`moves`) installs nothing, and is
-   * looked up again when next asked.
-   */
-  ensureSheet(session: string, after: number, dispatch: EndpointServices['dispatch']): Promise<void> {
-    const reads = this.#bound.get(session);
-    const fresh = reads?.find((read) => read.start > after);
-    if (fresh !== undefined) return fresh.promise;
-    const next = this.#nextBound.get(session);
-    if (next !== undefined) return next;
-    const out = reads?.find((read) => !read.landed);
-    if (out === undefined) return this.#lookUp(session, dispatch);
-    const queued = out.promise
-      .catch(() => {})
-      .then(() => {
-        this.#nextBound.delete(session);
-        return this.#lookUp(session, dispatch);
-      });
-    this.#nextBound.set(session, queued);
-    return queued;
-  }
-
-  /** The binding of sheet session `session` its newest lookup landed since `after` gave; undefined while none did. */
-  sheet(session: string, after: number): SheetBinding | undefined {
-    const landed = (this.#bound.get(session) ?? []).filter((read) => read.binding !== null && read.start > after);
-    return landed[landed.length - 1]?.binding ?? undefined;
-  }
-
-  /** Whether a lookup of any binding is out or waits to begin: what is heard of any session may come to rank a reader. */
-  looking(): boolean {
-    return this.#nextBound.size > 0 || [...this.#bound.values()].some((reads) => reads.some((read) => !read.landed));
-  }
-
-  /** A record heard naming engine session `engineSessionId` under app session `appSessionId` (`session.changed`); true when it let a binding go. */
-  rebound(appSessionId: string, engineSessionId: string): boolean {
-    return this.#rebind({ kind: 'record', app: appSessionId, engine: engineSessionId });
-  }
-
-  /** A sheet record announced (`sheet.changed`) under its storage session, kept by `keeper` (null: gone); true when it let a binding go. */
-  rekept(session: string, keeper: string | null): boolean {
-    return this.#rebind({ kind: 'kept', session, keeper });
-  }
-
-  /**
-   * Lets go of every landed read and every hearing but those a reader still ranks by: per session, those after its oldest
-   * mark; and of every landed binding but those after the oldest mark of a reader that ranks a pair of that sheet session.
-   * While a reader's pair binding is not landed since its mark, the session it will name is not known: every hearing after
-   * that mark is kept.
-   */
-  prune(needs: Iterable<readonly [string, number]>, sheets: Iterable<readonly [string, number]> = []): void {
-    const bound = new Map<string, number>();
-    let unbound = Infinity;
-    for (const [session, after] of sheets) {
-      bound.set(session, Math.min(bound.get(session) ?? Infinity, after));
-      if (this.sheet(session, after) === undefined) unbound = Math.min(unbound, after);
-    }
-    for (const [session, reads] of this.#bound) {
-      const after = bound.get(session);
-      const kept = reads.filter((read) => !read.landed || (after !== undefined && read.start > after));
-      if (kept.length === 0) this.#bound.delete(session);
-      else this.#bound.set(session, kept);
-    }
+  /** Lets go of every landed read and every hearing but those a reader still ranks by: per session, those after its oldest mark. */
+  prune(needs: Iterable<readonly [string, number]>): void {
     const oldest = new Map<string, number>();
     for (const [id, after] of needs) oldest.set(id, Math.min(oldest.get(id) ?? Infinity, after));
     for (const [id, reads] of this.#reads) {
@@ -254,8 +180,8 @@ export class PlacementBook {
       else this.#reads.set(id, kept);
     }
     for (const [id, heard] of this.#heard) {
-      const after = Math.min(oldest.get(id) ?? Infinity, unbound);
-      const kept = heard.filter((h) => h.at > after);
+      const after = oldest.get(id);
+      const kept = after === undefined ? [] : heard.filter((h) => h.at > after);
       if (kept.length === 0) this.#heard.delete(id);
       else this.#heard.set(id, kept);
     }
@@ -269,44 +195,6 @@ export class PlacementBook {
   /** The sessions it holds reads or hearings of. */
   get size(): number {
     return new Set([...this.#reads.keys(), ...this.#heard.keys()]).size;
-  }
-
-  #lookUp(session: string, dispatch: EndpointServices['dispatch']): Promise<void> {
-    const read: Bound = { start: ++this.#clock, landed: false, binding: null, heard: [], promise: Promise.resolve() };
-    this.#bound.set(session, [...(this.#bound.get(session) ?? []), read]);
-    const drop = () => {
-      const left = (this.#bound.get(session) ?? []).filter((r) => r !== read);
-      if (left.length === 0) this.#bound.delete(session);
-      else this.#bound.set(session, left);
-    };
-    read.promise = askSheetSession(session, dispatch).then(
-      ({ indexed, keeper }) => {
-        const binding: SheetBinding = { keeper, app: indexed?.appSessionId ?? null };
-        read.landed = true;
-        if (read.heard.some((event) => moves(event, session, binding))) drop();
-        else read.binding = binding;
-        read.heard = [];
-      },
-      (error: unknown) => {
-        drop();
-        throw error;
-      },
-    );
-    return read.promise;
-  }
-
-  // A rebinding heard: every landed binding it may have moved is let go of; every lookup out keeps it, to check its answer
-  #rebind(event: Rebinding): boolean {
-    let dropped = false;
-    for (const [session, reads] of this.#bound) {
-      for (const read of reads) if (!read.landed) read.heard.push(event);
-      const kept = reads.filter((read) => !read.landed || read.binding === null || !moves(event, session, read.binding));
-      if (kept.length === reads.length) continue;
-      dropped = true;
-      if (kept.length === 0) this.#bound.delete(session);
-      else this.#bound.set(session, kept);
-    }
-    return dropped;
   }
 
   #begin(appSessionId: string, dispatch: EndpointServices['dispatch']): Promise<void> {
@@ -340,49 +228,41 @@ export function sheetSessionOf(entry: EntrySession): string | null {
   return entry.sheet ?? null;
 }
 
-/** The lane B app sessions an entry is ranked on: a lane B row's own, and its pair's bound one where it has a binding. */
-function laneBOn(entry: EntrySession, binding: SheetBinding | undefined): string[] {
+/** The lane B app sessions a sheet row is ranked on: a lane B row's own, and its pair's bound one. */
+function laneBOn(entry: EntrySession, binding: SheetBinding): string[] {
   const own = entry.lane === 'B' && isId(entry.appSessionId) ? [entry.appSessionId] : [];
-  return [...new Set([...own, ...(binding !== undefined && binding.app !== null && isId(binding.app) ? [binding.app] : [])])];
+  return [...new Set([...own, ...(binding.app !== null && isId(binding.app) ? [binding.app] : [])])];
 }
 
-/** What ranking `entry` since `after` rests on in `book`: its pair's sheet session (null for none) and its lane B sessions. */
-export function rankedOn(entry: EntrySession, book: PlacementBook, after: number): { sheet: string | null; apps: string[] } {
+/** A sheet row's verdict's key: what its verdict follows from (its pair's session, its lane and its own session); null for any other entry. */
+export function verdictKey(entry: EntrySession): string | null {
   const sheet = sheetSessionOf(entry);
-  const pair = sheet !== null && isSheetSession(sheet) ? sheet : null;
-  return { sheet: pair, apps: laneBOn(entry, pair === null ? undefined : book.sheet(pair, after)) };
+  if (sheet === null) return null;
+  return JSON.stringify([sheet, entry.lane, entry.lane === 'A' ? entry.engineSessionId : entry.lane === 'B' ? entry.appSessionId : null]);
 }
 
-/**
- * Everything ranking `entries` since `after` needs read: the binding of each sheet entry's pair session, then the placement
- * of every lane B session they are ranked on, a pair's bound app session included (lane A rows too). Throws as a lookup
- * or a placement read does.
- */
+/** The lane B sessions `entries` that are not sheet rows are ranked on: the placements their cut needs. */
+function laneBSessions(entries: readonly EntrySession[]): string[] {
+  return [...new Set(entries.flatMap((entry) => (sheetSessionOf(entry) === null && entry.lane === 'B' && isId(entry.appSessionId) ? [entry.appSessionId] : [])))];
+}
+
+/** The placements ranking `entries` that are not sheet rows since `after` needs (sheet rows are read afresh: `judgeSheets`). */
 export async function prepare(book: PlacementBook, entries: readonly EntrySession[], after: number, dispatch: EndpointServices['dispatch']): Promise<void> {
-  const sheets = new Set(entries.flatMap((entry) => (rankedOn(entry, book, after).sheet ?? [])));
-  await Promise.all([...sheets].map((session) => book.ensureSheet(session, after, dispatch)));
-  const apps = new Set(entries.flatMap((entry) => rankedOn(entry, book, after).apps));
-  await Promise.all([...apps].map((app) => book.ensure(app, after, dispatch)));
+  await Promise.all(laneBSessions(entries).map((app) => book.ensure(app, after, dispatch)));
 }
 
-/**
- * The reads `entry`'s rank since `after` waits on: its pair's binding while it isn't looked up, and each lane B session it
- * is ranked on that isn't placed since (its own at once, beside the binding; the one the binding names once it lands).
- */
+/** The reads a non-sheet entry's rank since `after` waits on: its lane B session's, while it isn't placed since. */
 export function waitsOn(book: PlacementBook, entry: EntrySession, after: number, dispatch: EndpointServices['dispatch']): Promise<void>[] {
-  const { sheet, apps } = rankedOn(entry, book, after);
-  const binding = sheet !== null && book.sheet(sheet, after) === undefined ? [book.ensureSheet(sheet, after, dispatch)] : [];
-  return [...binding, ...apps.filter((app) => book.seen(app, after) === undefined).map((app) => book.ensure(app, after, dispatch))];
+  return laneBSessions([entry]).filter((app) => book.seen(app, after) === undefined).map((app) => book.ensure(app, after, dispatch));
 }
 
 /**
- * Whether `ranks`' member views `entry`'s session now: a sheet entry by its pair (`pairViewable`), a lane A one by sminos's
- * record, a lane B one at every placement `book` saw of it since `after`. Null where that can't be said yet: a lane B
- * session not placed since `after`, a pair's binding not looked up.
+ * Whether `ranks`' member views `entry`'s session now: a lane A one by sminos's record, a lane B one at every placement
+ * `book` saw of it since `after`, a sheet row by its verdict (`verdict`, a fresh read's: none, it can't be said). Null
+ * where that can't be said yet: a lane B session not placed since `after`, a sheet row with no verdict.
  */
-export function viewableNow(entry: EntrySession, ranks: SessionRanks, book: PlacementBook, after: number): boolean | null {
-  const sheet = sheetSessionOf(entry);
-  if (sheet !== null) return pairViewable(entry, sheet, ranks, book, after);
+export function viewableNow(entry: EntrySession, ranks: SessionRanks, book: PlacementBook, after: number, verdict: (entry: EntrySession) => boolean | null = () => null): boolean | null {
+  if (sheetSessionOf(entry) !== null) return verdict(entry);
   if (entry.lane === 'A') return isId(entry.engineSessionId) && ranks.holds({ target: { lane: 'A', session: entry.engineSessionId } }, 'view');
   if (entry.lane !== 'B' || !isId(entry.appSessionId)) return false;
   const placements = book.seen(entry.appSessionId, after);
@@ -391,39 +271,76 @@ export function viewableNow(entry: EntrySession, ranks: SessionRanks, book: Plac
 }
 
 /** `viewableNow`, what can't be said yet not viewable. */
-export function viewable(entry: EntrySession, ranks: SessionRanks, book: PlacementBook, after: number): boolean {
-  return viewableNow(entry, ranks, book, after) === true;
+export function viewable(entry: EntrySession, ranks: SessionRanks, book: PlacementBook, after: number, verdict?: (entry: EntrySession) => boolean | null): boolean {
+  return viewableNow(entry, ranks, book, after, verdict) === true;
 }
 
 /**
- * A sheet entry of pair session `sheet`, by the pair (the question sheet's C7, the header): false for a session that is no
- * sheet session's and where no lane applies; null while its binding or a lane B identity's placement since `after` is unread.
+ * What one attempt at sheet rows' verdicts came to: the verdicts by verdict key, with the epoch they were taken in (good
+ * only while it stands); spoiled by a move of the epoch (`moved`: another attempt may do); or ranks no longer current
+ * (`stale`: none will, until the ranks are read again).
  */
-function pairViewable(entry: EntrySession, sheet: string, ranks: SessionRanks, book: PlacementBook, after: number): boolean | null {
-  if (!isSheetSession(sheet)) return false;
-  const binding = book.sheet(sheet, after);
-  if (binding === undefined) return null;
-  // every lane B session it is ranked on placed since `after` before any verdict
-  const laneB: Array<[app: string, placements: readonly Placement[]]> = [];
-  for (const app of laneBOn(entry, binding)) {
-    const placements = book.seen(app, after);
-    if (placements === undefined) return null;
-    laneB.push([app, placements]);
+export type Judged = { kind: 'verdicts'; epoch: number; verdicts: Map<string, boolean> } | { kind: 'moved' } | { kind: 'stale' };
+
+/**
+ * One attempt at the verdicts of `entries`' sheet rows (any other entry is passed over), by verdict key: everything they
+ * are ranked on read after the attempt's mark (each pair's binding, then the record of every lane B session the rows are
+ * ranked on), and the verdicts taken only if `ranks` are current and `epoch` did not move meanwhile. A pair whose session
+ * is no sheet session's is nobody's, asking nothing. Throws as a binding's lookup or a record's read does.
+ */
+export async function judgeSheets(entries: readonly EntrySession[], ranks: SessionRanks, dispatch: EndpointServices['dispatch'], epoch: Epoch): Promise<Judged> {
+  const mark = epoch.now;
+  const rows = new Map<string, { entry: EntrySession; sheet: string }>();
+  for (const entry of entries) {
+    const key = verdictKey(entry);
+    if (key !== null && !rows.has(key)) rows.set(key, { entry, sheet: sheetSessionOf(entry)! });
   }
+  const sessions = [...new Set([...rows.values()].map((row) => row.sheet).filter(isSheetSession))];
+  const bindings = new Map(
+    await Promise.all(
+      sessions.map(async (session): Promise<[string, SheetBinding]> => {
+        const { indexed, keeper } = await askSheetSession(session, dispatch);
+        return [session, { keeper, app: indexed?.appSessionId ?? null }];
+      }),
+    ),
+  );
+  const apps = [...new Set([...rows.values()].flatMap((row) => (bindings.has(row.sheet) ? laneBOn(row.entry, bindings.get(row.sheet)!) : [])))];
+  const placements = new Map(await Promise.all(apps.map(async (app): Promise<[string, Placement]> => [app, await placeRecorded(app, dispatch)])));
+  if (!ranks.current()) return { kind: 'stale' };
+  if (epoch.now !== mark) return { kind: 'moved' };
+  const verdicts = new Map<string, boolean>();
+  for (const [key, row] of rows) {
+    const binding = bindings.get(row.sheet);
+    verdicts.set(key, binding !== undefined && verdictOf(row.entry, row.sheet, binding, placements, ranks));
+  }
+  return { kind: 'verdicts', epoch: mark, verdicts };
+}
+
+/** `judgeSheets` again while a move of the epoch spoils it, SHEET_ATTEMPTS times at most (then `moved`); stale ranks end it at once. */
+export async function judgeSheetsWithin(entries: readonly EntrySession[], ranks: SessionRanks, dispatch: EndpointServices['dispatch'], epoch: Epoch): Promise<Judged> {
+  for (let attempt = 0; attempt < SHEET_ATTEMPTS; attempt++) {
+    const judged = await judgeSheets(entries, ranks, dispatch, epoch);
+    if (judged.kind !== 'moved') return judged;
+  }
+  return { kind: 'moved' };
+}
+
+// A sheet row's verdict from what one attempt read: viewable iff some identity's lane applies and the member passes every
+// applying one (lane A by sminos's record of the session; lane B by the record its app session's read placed it on)
+function verdictOf(entry: EntrySession, sheet: string, binding: SheetBinding, placements: ReadonlyMap<string, Placement>, ranks: SessionRanks): boolean {
   const placed = (placement: Placement | LaneASession) => ranks.placed?.(placement) === true;
-  const laneA = new Set([sheet, binding.keeper, ...(entry.lane === 'A' && isId(entry.engineSessionId) ? [entry.engineSessionId] : [])]);
   let applies = false;
-  for (const session of laneA) {
+  for (const session of new Set([sheet, binding.keeper, ...(entry.lane === 'A' && isId(entry.engineSessionId) ? [entry.engineSessionId] : [])])) {
     const placement: LaneASession = { target: { lane: 'A', session } };
     if (!placed(placement)) continue;
     applies = true;
     if (!ranks.holds(placement, 'view')) return false;
   }
-  for (const [app, placements] of laneB) {
-    if (book.overflowed(app, after)) return false; // past HEARD_MAX: lane B applies, and fails
-    if (!placements.some(placed)) continue;
+  for (const app of laneBOn(entry, binding)) {
+    const placement = placements.get(app) ?? null;
+    if (!placed(placement)) continue;
     applies = true;
-    if (!placements.every((placement) => ranks.holds(placement, 'view'))) return false;
+    if (!ranks.holds(placement, 'view')) return false;
   }
   return applies;
 }
@@ -438,8 +355,8 @@ function journalPage(value: unknown): { entries: HostEntry[]; more: boolean } | 
 /**
  * What a member's read kept, newest first (the page's entries and the one past them), and the sessions of what it passed
  * by, each once: what `publish` checks again; `undecided`, the entries it passed by because their rank could not be said
- * (a binding let go of under the read), which a reader that must not lose an entry reads again. `full`: it stopped at the
- * page's bound, not the journal's end.
+ * (a sheet row whose attempts an event spoiled), which a reader that must not lose an entry ranks again. `full`: it
+ * stopped at the page's bound, not the journal's end.
  */
 export type ViewableRead = { kept: HostEntry[]; skipped: EntrySession[]; undecided: HostEntry[]; full: boolean };
 

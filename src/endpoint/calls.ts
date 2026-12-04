@@ -110,7 +110,7 @@ import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artif
 import { holdsToSchema, type SessionRanks } from './authorize';
 import { marksFor } from './board-mark';
 import type { ChannelCursors } from './channel-cursors';
-import { PlacementBook, prepare, publish, readViewable, viewableNow, type EntrySession } from './channel-view';
+import { Epoch, judgeSheetsWithin, PlacementBook, prepare, publish, readViewable, SHEET_ATTEMPTS, verdictKey, viewableNow, type EntrySession } from './channel-view';
 import { writeBytes } from './bytes';
 import type { RemoteChannel } from './channels';
 import type { Granted } from './gate';
@@ -252,6 +252,9 @@ function pythonNumber(v: number): string {
   return e < -4 || e >= 16 ? `${mantissa}e${e < 0 ? '-' : '+'}${String(Math.abs(e)).padStart(2, '0')}` : String(v);
 }
 
+/** The question sheet's C7: a `channel.history` read's ranks went stale under a sheet row's verdict: it is read again. */
+class RanksStale extends Error {}
+
 /** A reader's own request whose decision moved before it went (fix wave F1): the call is decided again. */
 class DecisionMoved extends Error {}
 
@@ -365,6 +368,8 @@ export class Calls {
   readonly #heard = new Set<Map<string, Placement[]>>();
   /** P5 O8 M7b fix wave: each `channel.history` call in flight, its placements read by read (channel-view.ts). */
   readonly #books = new Set<PlacementBook>();
+  /** The question sheet's C7: each `channel.history` call's epoch, which its verdicts on sheet rows are taken against. */
+  readonly #epochs = new Set<Epoch>();
 
   constructor(private readonly ctx: CallsContext) {}
 
@@ -374,15 +379,9 @@ export class Calls {
    */
   event(owner: string, message: { name: string; payload: unknown }): void {
     if (owner !== 'machine' || !isObject(message.payload)) return;
-    // the question sheet's C7: a sheet record's keeper, as announced; a pair's binding that named another is looked up again
-    if (message.name === 'sheet.changed') {
-      const session = message.payload.session;
-      const summary = message.payload.summary;
-      if (!isText(session, 512) || (summary !== null && !isObject(summary))) return;
-      const keeper = summary === null ? null : isText(summary.keeper, 512) ? summary.keeper : session;
-      for (const book of this.#books) book.rekept(session, keeper);
-      return;
-    }
+    // the question sheet's C7: an event that could move what a sheet row is ranked on spoils every verdict on one a
+    // `channel.history` call took before it, and every attempt out (channel-view.ts' `Epoch`)
+    if (message.name === 'session.changed' || message.name === 'session.removed' || message.name === 'sheet.changed') for (const epoch of this.#epochs) epoch.move();
     if (message.name === 'session.removed' && isText(message.payload.appSessionId, 512)) {
       for (const book of this.#books) book.heard(message.payload.appSessionId, null);
       return;
@@ -392,10 +391,15 @@ export class Calls {
     if (!isObject(record) || !isText(record.appId, 512)) return;
     const placement = recordedPlacement(record.appId, record);
     for (const heard of this.#heard) heard.set(record.appId, [...(heard.get(record.appId) ?? []), placement]);
-    for (const book of this.#books) {
-      book.heard(record.appId, placement);
-      if (isText(record.engineSessionId, 512)) book.rebound(record.appId, record.engineSessionId); // the question sheet's C7: a pair's binding moved
-    }
+    for (const book of this.#books) book.heard(record.appId, placement);
+  }
+
+  /**
+   * The question sheet's C7: a session's record changed (an access record's, which need move no head and raise no
+   * `session.changed`): every verdict on a sheet row a `channel.history` call took before it is spoiled.
+   */
+  accessChanged(): void {
+    for (const epoch of this.#epochs) epoch.move();
   }
 
   /** An authorized call, answered by its executor; `decision.askedAt`, its arrival, bounds an acquisition (acquire.ts). */
@@ -856,37 +860,67 @@ export class Calls {
     const limit = input.limit ?? HISTORY_LIMIT_MAX;
     const none: Result = { ok: true, output: { entries: [], more: false } };
     const book = new PlacementBook();
+    const epoch = new Epoch();
     this.#books.add(book);
-    const done = (result: Result): Result => (this.#books.delete(book), result);
+    this.#epochs.add(epoch);
+    const done = (result: Result): Result => (this.#books.delete(book), this.#epochs.delete(epoch), result);
     const seal = (entry: HostEntry): HostEntry => ({ ...entry, id: this.ctx.cursors.seal(entry) });
     try {
       for (let attempt = 0; attempt < HISTORY_READS; attempt++) {
-        const ranks = await this.ctx.ranks(member);
-        const after = book.mark();
-        const views = (entry: EntrySession) => viewableNow(entry, ranks, book, after);
-        let before: string | undefined;
-        let named: EntrySession | null = null; // the entry `before` names, held to the member's view of it until the page goes
-        if (input.before !== undefined) {
-          const at = this.ctx.cursors.open(input.before, input.project);
-          named = at === null ? null : { lane: at.lane, appSessionId: at.lane === 'B' ? at.session : null, engineSessionId: at.lane === 'A' ? at.session : null, ...(at.sheet === undefined ? {} : { sheet: at.sheet }) };
-          // one placement read whatever a cursor that names no sheet entry names; a sheet entry's ranked by its pair (C7)
-          if (named?.sheet === undefined) await book.ensure(at?.lane === 'B' ? at.session : randomUUID(), after, dispatch);
-          else await prepare(book, [named], after, dispatch);
-          const from = at === null || named === null ? false : views(named);
-          if (at === null || from === false) return done(none);
-          if (from === null) continue; // its pair's binding let go of under the read: read again
-          before = at.id;
+        try {
+          const ranks = await this.ctx.ranks(member);
+          const after = book.mark();
+          // the question sheet's C7: the verdicts of this read's last attempt on sheet rows, good while its epoch stands
+          let verdicts = new Map<string, boolean>();
+          let judgedAt = -1;
+          const verdict = (row: EntrySession) => {
+            const key = verdictKey(row);
+            return key === null || epoch.now !== judgedAt ? null : (verdicts.get(key) ?? null);
+          };
+          const views = (entry: EntrySession) => viewableNow(entry, ranks, book, after, verdict);
+          // a fresh attempt at the verdicts of `entries`' sheet rows; spoiled SHEET_ATTEMPTS times in a row, `unavailable`
+          const judge = async (entries: readonly EntrySession[]) => {
+            const rows = entries.filter((entry) => verdictKey(entry) !== null);
+            if (rows.length === 0) return;
+            const judged = await judgeSheetsWithin(rows, ranks, dispatch, epoch);
+            if (judged.kind === 'stale') throw new RanksStale(); // read again, under ranks read afresh
+            if (judged.kind === 'moved') throw new Error(`a sheet row's verdict was spoiled under each of its ${SHEET_ATTEMPTS} attempts`);
+            verdicts = judged.verdicts;
+            judgedAt = judged.epoch; // compared where they are used: a move since is no verdict
+          };
+          let before: string | undefined;
+          let named: EntrySession | null = null; // the entry `before` names, held to the member's view of it until the page goes
+          if (input.before !== undefined) {
+            const at = this.ctx.cursors.open(input.before, input.project);
+            named = at === null ? null : { lane: at.lane, appSessionId: at.lane === 'B' ? at.session : null, engineSessionId: at.lane === 'A' ? at.session : null, ...(at.sheet === undefined ? {} : { sheet: at.sheet }) };
+            // one placement read whatever a cursor that names no sheet entry names; a sheet entry's ranked by its pair (C7)
+            if (named?.sheet === undefined) await book.ensure(at?.lane === 'B' ? at.session : randomUUID(), after, dispatch);
+            else await judge([named]);
+            const from = at === null || named === null ? false : views(named);
+            if (at === null || from === false) return done(none);
+            if (from === null) continue; // its rank moved under the read: read again
+            before = at.id;
+          }
+          const from = named;
+          const stands = () => from === null || views(from) === true;
+          const place = async (entries: readonly EntrySession[]) => {
+            await prepare(book, entries, after, dispatch);
+            await judge(entries);
+          };
+          const read = await readViewable(dispatch, { project: input.project, ...(before === undefined ? {} : { before }), limit }, views, place);
+          // the page goes on a fresh attempt at every sheet row it kept or passed by, and the one `before` names
+          await judge([...read.kept, ...read.skipped, ...(from === null ? [] : [from])]);
+          if (!ranks.current() || !stands() || publish(read, limit, views, seal) === null) continue;
+          return () => {
+            this.#books.delete(book);
+            this.#epochs.delete(epoch);
+            const page = ranks.current() && stands() ? publish(read, limit, views, seal) : null;
+            return page === null ? { ok: false, code: 'unavailable' } : { ok: true, output: page };
+          };
+        } catch (error) {
+          if (error instanceof RanksStale) continue; // the question sheet's C7: its ranks went stale under a sheet row's verdict
+          throw error;
         }
-        const from = named;
-        const stands = () => from === null || views(from) === true;
-        const place = (entries: readonly EntrySession[]) => prepare(book, entries, after, dispatch);
-        const read = await readViewable(dispatch, { project: input.project, ...(before === undefined ? {} : { before }), limit }, views, place);
-        if (!ranks.current() || !stands() || publish(read, limit, views, seal) === null) continue;
-        return () => {
-          this.#books.delete(book);
-          const page = ranks.current() && stands() ? publish(read, limit, views, seal) : null;
-          return page === null ? { ok: false, code: 'unavailable' } : { ok: true, output: page };
-        };
       }
       this.ctx.log(`endpoint: a \`channel.history\` read of ${input.project.slice(0, 64)} moved under each of its ${HISTORY_READS} reads`);
       return done({ ok: false, code: 'unavailable' });

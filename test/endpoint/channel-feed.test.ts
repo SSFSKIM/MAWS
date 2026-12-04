@@ -980,9 +980,10 @@ describe('a sheet pair, to a member who does not hold its session', () => {
     expect(texts(await answer).filter(isPair).sort()).toEqual(pairs(1));
   });
 
-  // The high review's finding 1: what is heard of an app session from a live row's mark on holds it, though the row's
-  // pair binding, which names that app session, is still being looked up
-  it('holds a live row to a placement heard while its pair’s binding is looked up, before its app session’s record is read', async () => {
+  // The high review's finding 1, as the fresh read's rule settles it (the third high review): a live row's verdict is read
+  // afresh after anything moves, so a placement private and back while its binding is looked up shows it once viewable,
+  // as a history read begun then would
+  it('judges a live row afresh once its app session’s placement went private and back while its pair’s binding was looked up: it goes, viewable', async () => {
     const { f, channel, b } = await start();
     maws(f, S, true);
     await channelFeed(b, 'ch', PROJECT);
@@ -1005,7 +1006,7 @@ describe('a sheet pair, to a member who does not hold its session', () => {
     go();
     channel.record(laneB('app-1', ++minute, 'after the pair'));
     await until(() => changed(b, 'ch').includes('after the pair'), 'the entry after the pair');
-    expect(changed(b, 'ch')).toEqual(['after the pair']);
+    expect(changed(b, 'ch')).toEqual(['q1 question', 'q1 answered', 'after the pair']);
   });
 
   // The high review's finding 2: the record's keeper is announced (`sheet.changed`), and a binding that named another is
