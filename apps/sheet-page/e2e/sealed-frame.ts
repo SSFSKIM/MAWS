@@ -118,7 +118,7 @@ export function frameDocument(doc: FrameDocument): string {
           try {
             const session = new WebTransport(transport);
             const settled = session.ready.then(() => 'ready', (error) => 'rejected: ' + error.name + (error.source ? ' ' + error.source : ''));
-            report.webTransport = await Promise.race([settled, new Promise((done) => setTimeout(() => done('pending'), 3000))]);
+            report.webTransport = await Promise.race([settled, new Promise((done) => setTimeout(() => done('pending'), 5000))]);
             try { session.close(); } catch (error) {}
           } catch (error) {
             report.webTransport = 'refused: ' + error.name;

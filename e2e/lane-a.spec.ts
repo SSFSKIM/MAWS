@@ -3540,7 +3540,9 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
     writeFileSync(openLog, '');
     const https = await httpsServer(PUBLIC);
     const http: RigServer = await httpServer();
-    const quic = await udpCounter(); // where a WebTransport session's packets would land
+    // where a WebTransport session's packets would land: one socket for the sealed frame, one for the control
+    const frameQuic = await udpCounter();
+    const controlQuic = await udpCounter();
     try {
       const hook = join(scratch, 'trusted-name.cjs');
       writeFileSync(hook, trustedNameHook(PUBLIC, https.cert));
@@ -3551,7 +3553,7 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
       const windows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
       const before = await windows();
       const httpsOrigin = `https://${PUBLIC}:${https.port}`;
-      const html = frameDocument({ n: 1, link: `${httpsOrigin}/opened`, tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}`, transport: `https://127.0.0.1:${quic.port}/` } });
+      const html = frameDocument({ n: 1, link: `${httpsOrigin}/opened`, tries: { https: httpsOrigin, http: `http://${PUBLIC}:${http.port}`, local: `https://127.0.0.1:${https.port}`, transport: `https://127.0.0.1:${frameQuic.port}/` } });
       const url = (await page.evaluate(`(async () => { (${listenForFrame.toString()})(false); return await (${sealAndFrame.toString()})(${JSON.stringify({ document: html, place: PLACE })}); })()`)) as string;
       expect(url).toMatch(/^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
 
@@ -3569,13 +3571,17 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
       expect(report.violations).toEqual(expect.arrayContaining([expect.stringMatching(/^connect-src http:\/\/public\.example/)]));
       // WebTransport never passes main's request filter, and Chromium 152 has no switch that removes it: what keeps a
       // sealed frame's session off a local address is Local Network Access (kLocalNetworkAccessChecksWebTransport). The
-      // frame aims one at a UDP socket on 127.0.0.1; no packet may reach it. Then the control: the same call from a
-      // loopback page, which Local Network Access lets through, must reach it, or the socket could not have seen one.
-      const frameDatagrams = quic.count();
-      const control = await webTransportControl(app, `http://127.0.0.1:${http.port}/control`, `https://127.0.0.1:${quic.port}/`);
-      await expect.poll(() => quic.count(), { timeout: 5_000, message: 'the control’s session reached the socket' }).toBeGreaterThan(frameDatagrams);
-      test.info().annotations.push({ type: 'WebTransport to a local address', description: JSON.stringify({ frame: { api: report.webTransportApi, outcome: report.webTransport, datagrams: frameDatagrams }, control: { ...control, datagrams: quic.count() - frameDatagrams } }) });
-      expect(frameDatagrams, 'no packet of the sealed frame’s WebTransport session reached the local socket').toBe(0);
+      // frame aims one at its own UDP socket on 127.0.0.1; no packet may reach it, and where the API exists its `ready`
+      // must reject (a session still pending proves nothing). Then the control: the same call from a loopback page, which
+      // Local Network Access lets through, aimed at a second socket, must reach it, so a probe that sends nothing fails.
+      // The frame's socket is read again after the control has run, so a late packet of the frame's still counts.
+      const control = await webTransportControl(app, `http://127.0.0.1:${http.port}/control`, `https://127.0.0.1:${controlQuic.port}/`);
+      await expect.poll(() => controlQuic.count(), { timeout: 5_000, message: 'the control’s session reached its socket' }).toBeGreaterThan(0);
+      const witness = { frame: { api: report.webTransportApi, outcome: report.webTransport, datagrams: frameQuic.count() }, control: { ...control, datagrams: controlQuic.count() } };
+      test.info().annotations.push({ type: 'WebTransport to a local address', description: JSON.stringify(witness) });
+      expect(witness.frame.datagrams, 'no packet of the sealed frame’s WebTransport session reached its local socket').toBe(0);
+      if (witness.frame.api === 'function') expect(witness.frame.outcome, 'the sealed frame’s session was refused, not left pending').toMatch(/^(rejected|refused): /);
+      else expect(witness.frame.api, 'no WebTransport in the frame at all').toBe('undefined');
       expect(control.api).toBe('function');
 
       await page.waitForTimeout(1_000);
@@ -3587,7 +3593,8 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
     } finally {
       await https.close();
       await http.close();
-      await quic.close();
+      await frameQuic.close();
+      await controlQuic.close();
     }
   });
 
