@@ -95,9 +95,9 @@ describe('a block of HTML (Y28, Y29, K35)', () => {
   });
 
   it('is its source under "Not run here." where the host has no way to frame (K37)', async () => {
-    const { view } = await draw('<div>one</div>\n\n<svg viewBox="0 0 2 2"><circle r="1"/></svg>', { frames: false });
+    const { view } = await draw('<div>one</div>\n\n<svg viewBox="0 0 2 2">\n<circle r="1"/>\n</svg>', { frames: false }); // an svg's open tag alone on its line: CommonMark's block of the seventh kind
     expect(frames(view.container)).toHaveLength(0);
-    expect(notRun(view.container).map((element) => element.querySelector('code')!.textContent)).toEqual(['<div>one</div>', '<svg viewBox="0 0 2 2"><circle r="1"/></svg>']);
+    expect(notRun(view.container).map((element) => element.querySelector('code')!.textContent)).toEqual(['<div>one</div>', '<svg viewBox="0 0 2 2">\n<circle r="1"/>\n</svg>']);
     expect(view.container.querySelector('svg circle')).toBeNull();
   });
 });

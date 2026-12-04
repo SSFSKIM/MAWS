@@ -55,6 +55,7 @@ export function reportingBlock(block: ReportingBlock): string {
     "  if (https) await fetched('https', https + '/ok');",
     "  if (http) await fetched('http', http + '/ok');",
     "  if (local) await fetched('local', local + '/local');",
+    "  await new Promise((resolve) => setTimeout(resolve, 200)); // a refused fetch rejects before its violation's event is dispatched",
     '  report.violations = violations;',
     '  report.done = true;',
     "  document.getElementById('report').textContent = JSON.stringify(report);",
