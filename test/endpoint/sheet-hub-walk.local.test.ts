@@ -17,7 +17,8 @@
 // event to the project log (the parent's §11: a question's text reaches the hub there already; a body does not). Both
 // markers reach the phone. The body's is in no frame the endpoint sent the hub, no line the hub's runtime logged, no push
 // it sent (decrypted), no frame an app socket received and no byte of the directory its storage is persisted in. The
-// question's is in the endpoint's `events` frames alone and, at the hub, in the project log's storage alone.
+// question's is in the endpoint's `events` frames alone and, at the hub, in the project log's storage alone. The walk is
+// run again for the MAWS app's device (`native-mac`, its `sheet.body` as C6.1 built it), with the same absences asserted.
 //
 // A quiet machine's MAWS-run session (the composite's §6): a stopped session (lane B, its engine session held by sminos,
 // the engine host running it not) whose sheet is empty at first is not joined and not listed; a question arriving on it
@@ -31,7 +32,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { base64urlEncode, memoryOrgView, signEvent, type ChannelMessage } from 'org-protocol';
+import { base64urlEncode, memoryOrgView, signEvent, type ChannelMessage, type DeviceClass } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest';
 import { endableClientRef } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
@@ -44,6 +45,7 @@ import { fakeBus } from '../support/fake-bus';
 import { FAKE_SMINOS, rewriteState, seedRecord } from '../support/sheet-records';
 import { SheetDevice } from '../support/sheet-device';
 import { RelayDialer } from './carriers';
+import type { TestDevice } from './org-fixtures';
 import { fakeServices, type FakeServices } from './fake-services';
 import { ADMIN, credentials, ORG, persisted, sleep, startHubScene, terminalMember, until, uuid, type Frame, type HubScene, type Presence, type Pushed } from './hub-scene';
 import type { FakeSminos } from './rl10/fake-sminos';
@@ -339,8 +341,15 @@ function sheetMachine(): { services: FakeServices; service: SheetService; home: 
   };
 }
 
-describe('B15: a sheet’s text over the hub’s relay', () => {
-  it('reaches the phone in a reference’s body and a question’s text, and is in nothing the hub logged, pushed or stored but the question’s text in its project log', { timeout: 120_000 }, async () => {
+// The same walk for each device class that reads a body: the phone's (`sheet.cardsBody` behind its `sheet.body`) and the
+// MAWS app's (`sheet.body` as C6.1 built it). Only the phone subscribes to `cards`, so only it is shown the question's text.
+const READERS: Array<{ clientClass: DeviceClass; device: () => TestDevice; capabilities: string[]; origin: () => string | undefined }> = [
+  { clientClass: 'web-cards', device: () => scene.aw, capabilities: CARDS, origin: () => new URL(scene.hub.url).origin },
+  { clientClass: 'native-mac', device: () => scene.a1, capabilities: ['rl2.sheet'], origin: () => undefined },
+];
+
+describe.each(READERS)('B15: a sheet’s text over the hub’s relay ($clientClass)', ({ clientClass, device: deviceOf, capabilities, origin }) => {
+  it('reaches the device in a reference’s body, and is in nothing the hub logged, pushed or stored but the question’s text in its project log', { timeout: 120_000 }, async () => {
     const bodyMarker = `walk-body-${uuid()}`;
     const questionMarker = `walk-question-${uuid()}`;
     const session = uuid();
@@ -348,7 +357,7 @@ describe('B15: a sheet’s text over the hub’s relay', () => {
     const machine = sheetMachine();
     const spine = sheetsSeam();
     const from = { up: scene.up.length, pushes: scene.hub.pushes.length };
-    const endpoint = await scene.enrolled(machine.services, 'hub-walk-b15', spine.options, () => machine.cleanup());
+    const endpoint = await scene.enrolled(machine.services, `hub-walk-b15-${clientClass}`, spine.options, () => machine.cleanup());
     const ref = machine.services.machine.ref;
     const sminos = await scene.sminos(machine.services);
     report(sminos, project, [terminalMember(session, project)]);
@@ -382,29 +391,32 @@ describe('B15: a sheet’s text over the hub’s relay', () => {
       ],
     }));
     // the project log's `question` event of it, as sminos writes it from the record
-    const writer = `hub-walk-b15/${session}`;
+    const writer = `hub-walk-b15-${clientClass}/${session}`;
     sminos.send({ t: 'events', project, events: [{ ts: new Date().toISOString(), writer, seq: 1, kind: 'question', from: 'asker', text: [question], choices: [], src: `sheet:${session}:q3` }] });
     spine.set(session, waiting(['q1', 'q2', 'q3'], 'stamp-1'));
     endpoint.sheetCount!.event('machine', { name: 'sheet.changed', payload: { session, summary: { open: 3 } } });
     await until(async () => (await scene.pushedSince(from.pushes)).length > 0, 'the push');
     await until(() => scene.sentBy(ref, from.up).some((f) => f.t === 'events'), 'the question’s event uploaded');
 
-    // A's phone, on a channel the hub's relay carries
+    // A's device, on a channel the hub's relay carries
     const relayed = await RelayDialer.open(scene.hub.url, ref, credentials(ADMIN));
     try {
+      const own = deviceOf();
       const device = new Device({
-        identity: { org: ORG, member: scene.A, device: scene.aw.device.id, clientClass: 'web-cards', channelKey: scene.aw.channel, build: 'hub-walk', capabilities: CARDS },
+        identity: { org: ORG, member: scene.A, device: own.device.id, clientClass, channelKey: own.channel, build: 'hub-walk', capabilities },
         org: memoryOrgView({ chain: [...scene.chain] }),
-        authenticator: scene.passkey,
+        ...(clientClass === 'web-cards' ? { authenticator: scene.passkey } : {}),
       });
-      const phone = new SheetDevice(device, await device.open(() => relayed.dial(), ref), ref, new URL(scene.hub.url).origin);
+      const reader = new SheetDevice(device, await device.open(() => relayed.dial(), ref), ref, origin());
       const read = await until(async () => {
-        const answer = await phone.body(session, { ref: sha });
+        const answer = await reader.body(session, { ref: sha });
         return answer.ok ? answer : null;
       }, 'the body served');
       expect(read).toMatchObject({ ok: true, output: { kind: 'text', text: body } });
-      await phone.channel.send({ t: 'sub', sub: 'cards', session: { lane: 'A', id: session }, view: 'cards', cursor: null, credit: 1024 * 1024 } as ChannelMessage);
-      await until(() => JSON.stringify(phone.part('cards').whole ?? null).includes(question), 'the question’s text on the phone');
+      if (clientClass === 'web-cards') {
+        await reader.channel.send({ t: 'sub', sub: 'cards', session: { lane: 'A', id: session }, view: 'cards', cursor: null, credit: 1024 * 1024 } as ChannelMessage);
+        await until(() => JSON.stringify(reader.part('cards').whole ?? null).includes(question), 'the question’s text on the phone');
+      }
       await sleep(QUIET_MS);
     } finally {
       relayed.close();
