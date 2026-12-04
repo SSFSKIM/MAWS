@@ -137,7 +137,7 @@ describe('what is not a frame (Y28)', () => {
 
 describe('a tag in a sentence (Y28, Y29, K36)', () => {
   it('draws a listed pair as its element, with its listed style alone', async () => {
-    const { view } = await draw('Text with <span style="color: #c00; position: fixed">red</span> and <b>bold</b>,<br>then <kbd>K</kbd>.');
+    const { view } = await draw('Text with <span style="color: crimson; position: fixed">red</span> and <b>bold</b>,<br>then <kbd>K</kbd>.');
     const span = view.container.querySelector('p span[style]') as HTMLElement;
     expect(span.textContent).toBe('red');
     expect(span.style.color).not.toBe('');

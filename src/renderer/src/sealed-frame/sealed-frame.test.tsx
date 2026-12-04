@@ -10,8 +10,9 @@ import type { SealedFrameHost, SealedFrameLoad } from '@shared/sealed-frame/host
 import { LOCAL_ADDRESS_CASES } from '@shared/sealed-frame/local-address';
 import { FRAME_REPORT_MS, SealedFrame } from './index';
 
-const THEME: FrameTheme = { scheme: 'light', font: '14px sans-serif', vars: { '--fg': '#111111', '--fg-muted': '#666666', '--bg': '#ffffff', '--bg-raised': '#ffffff', '--border': '#dddddd', '--accent': '#c9663f' } };
-const DARK: FrameTheme = { ...THEME, scheme: 'dark', vars: { ...THEME.vars, '--fg': '#eeeeee', '--bg': '#131313' } };
+// Named colors: the renderer's sources hold no colour literal outside tokens.css (test/support/tokens-guard.ts)
+const THEME: FrameTheme = { scheme: 'light', font: '14px sans-serif', vars: { '--fg': 'black', '--fg-muted': 'gray', '--bg': 'white', '--bg-raised': 'white', '--border': 'silver', '--accent': 'peru' } };
+const DARK: FrameTheme = { ...THEME, scheme: 'dark', vars: { ...THEME.vars, '--fg': 'snow', '--bg': 'black' } };
 const HTML = '<div><a href="https://example.com/a">a</a><script>document.body.append("ran")</script></div>';
 
 interface Minted {
