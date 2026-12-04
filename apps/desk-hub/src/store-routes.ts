@@ -187,18 +187,30 @@ function sessionToken(request: Request): string | null {
 const sessionCookie = (token: string, until: string) => `${STORE_SESSION_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Expires=${new Date(until).toUTCString()}`;
 const endedCookie = () => `${STORE_SESSION_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
 
-/** A member's JSON body, read under a call's bound, with its SHA-256 (null for none), or the refusal to answer. */
-async function memberBody(request: Request): Promise<{ value: unknown; sha256: string | null } | Response> {
+/** A member's body as read: its JSON value (`json` false for a body that is none, or that does not parse), and the
+ * SHA-256 of its bytes (null for none). */
+type MemberBody = { json: boolean; value: unknown; sha256: string | null };
+
+/** A member's JSON body, read under a call's bound, or the refusal to answer. */
+async function memberBody(request: Request): Promise<MemberBody | Response> {
   if (Number(request.headers.get('Content-Length') ?? 0) > STORE_CALL_MAX_BYTES) return refuseMember('too-large', `a call is at most ${STORE_CALL_MAX_BYTES} bytes`);
   const bytes = request.body ? await readLimited(request.body, STORE_CALL_MAX_BYTES) : new Uint8Array(0);
   if (!bytes) return refuseMember('too-large', `a call is at most ${STORE_CALL_MAX_BYTES} bytes`);
-  if (bytes.length === 0) return { value: undefined, sha256: null };
+  if (bytes.length === 0) return { json: false, value: undefined, sha256: null };
   const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
   try {
-    return { value: JSON.parse(new TextDecoder().decode(bytes)) as unknown, sha256 };
+    return { json: true, value: JSON.parse(new TextDecoder().decode(bytes)) as unknown, sha256 };
   } catch {
-    return { value: undefined, sha256 };
+    return { json: false, value: undefined, sha256 };
   }
+}
+
+/** A Registry's answer to the feed's upgrade. A Registry on the code before the store does not know the feed's path,
+ * and answers it a bare `404` of text where every answer of this code's is JSON: that is a hub still updating. */
+async function feedAnswer(answer: Response): Promise<Response> {
+  if (answer.status !== 404 || answer.headers.get('Content-Type')?.startsWith('application/json')) return answer;
+  await answer.body?.cancel();
+  return json(503, { error: 'hub-updating', message: 'the hub is being updated: connect again' });
 }
 
 /**
@@ -213,7 +225,7 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
   const upgrade = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
   const proofHeader = request.headers.get(STORE_REQUEST_HEADER);
   const reads = method === 'POST' || method === 'PUT';
-  const body = reads ? await memberBody(request) : { value: undefined, sha256: null };
+  const body = reads ? await memberBody(request) : { json: false, value: undefined, sha256: null };
   if (body instanceof Response) return body;
   let way: StoreWay | null;
   if (proofHeader !== null) {
@@ -228,12 +240,13 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
     if (!fromSite) return refuseMember('foreign-site', 'the store answers the MAWS app’s signed requests, and a browser on the hosted site');
     const token = sessionToken(request);
     way = token === null ? null : { session: sha256Hex(token) };
-    if (way === null && !signIn) return refuseMember('no-session', 'sign in to the store first');
+    if (way === null && !signIn) return refuseMember('no-session', 'sign in to the store first', { detail: 'missing' });
   }
 
   if (signIn && pathname === STORE_MEMBER_PATHS.challenge) return result(await registry.storeChallenge(identity));
   if (signIn) {
-    if (body.value === undefined) return refuseMember('bad-shape', 'the body is a StoreSessionCall');
+    // A body that is not JSON is out of shape here as on every route; JSON the check refuses is a sign-in not admitted.
+    if (!body.json) return refuseMember('bad-shape', 'the body is a StoreSessionCall');
     const signed = await registry.storeSignIn(identity, body.value, request.headers.get('Origin'));
     if (!signed.ok) return result(signed);
     return Response.json(signed.value.session, { headers: { 'Set-Cookie': sessionCookie(signed.value.token, signed.value.session.until) } });
@@ -247,7 +260,7 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
     const forwarded = new Request('https://registry/store-feed', request);
     forwarded.headers.set(FEED_IDENTITY_HEADER, JSON.stringify(identity));
     forwarded.headers.set(FEED_WAY_HEADER, JSON.stringify(asked));
-    return registry.fetch(forwarded);
+    return feedAnswer(await registry.fetch(forwarded));
   }
   const route = MACHINE_ROUTE.exec(pathname);
   if (!route || !isMachineRef(route[1])) return refuseMember('not-found');
@@ -255,7 +268,7 @@ async function memberRoute(request: Request, url: URL, env: Env, registry: Durab
   const allowed = (MACHINE_METHODS as Record<string, string | undefined>)[what] ?? (sha ? 'GET' : '');
   if (method !== allowed) return refuseMember('not-found');
   const caller = await registry.storeCaller(identity, asked, ref);
-  if (!caller.ok) return what.startsWith('bytes') ? fileHeaders(result(caller)) : result(caller);
+  if (!caller.ok) return result(caller);
   const store = env.STORE.get(env.STORE.idFromName(storeObjectName(hubConfig(env)!.org.id, ref)));
   switch (what) {
     case 'index':
@@ -291,13 +304,15 @@ function streamQuery(url: URL): { kind: string; project: string; writer: string;
  * download, since a document opened on the site's origin could run script there, and that origin's code can press. */
 const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime', 'video/webm']);
 
-/** The three headers every answer of a file carries, a refusal's included. */
-function fileHeaders(response: Response): Response {
-  const answered = new Response(response.body, response);
-  answered.headers.set('X-Content-Type-Options', 'nosniff');
-  answered.headers.set('Content-Security-Policy', "sandbox; default-src 'none'");
-  answered.headers.set('Cache-Control', 'private, no-store');
-  return answered;
+/** Whether `pathname` is a file's route: every answer to it is a file's, a refusal's and a failure's included. */
+export const isStoreFile = (pathname: string) => /^\/api\/store\/machines\/[^/]+\/bytes\/[^/]*$/.test(pathname);
+
+/** Sets the three headers every answer of a file carries (acceptance 12). The Worker sets them on whatever it answers a
+ * file's route (`isStoreFile`), its own guard's refusal and its failure handler's included. */
+export function setFileHeaders(headers: Headers): void {
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Content-Security-Policy', "sandbox; default-src 'none'");
+  headers.set('Cache-Control', 'private, no-store');
 }
 
 /** One byte range of `bytes=a-b`, `bytes=a-` or `bytes=-n` over `size`; undefined for none asked, null for one the file
@@ -321,27 +336,29 @@ function byteRange(header: string | null, size: number): { offset: number; lengt
 /**
  * A file, through the record the request names: the Store answers its key, size and type only when that record's
  * shown copy names it and the member may read it. Streamed from the bucket, whole or by one range, with the type the
- * machine gave, inline for a raster image or a video and a download otherwise, and the three safe headers on every
- * answer.
+ * machine gave, inline for a raster image or a video and a download otherwise; the Worker adds the three safe headers
+ * (`setFileHeaders`).
  */
 async function fileAnswer(request: Request, url: URL, env: Env, store: DurableObjectStub<Store>, caller: Parameters<Store['file']>[0], sha256: string): Promise<Response> {
   const kind = url.searchParams.get('kind');
   const record = url.searchParams.get('record');
-  if (!isStoreKind(kind) || record === null || !isHex64(sha256)) return fileHeaders(refuseMember('not-found'));
+  if (!isStoreKind(kind) || record === null || !isHex64(sha256)) return refuseMember('not-found');
   const found = await store.file(caller, { kind, record, sha256 });
-  if (!found.ok) return fileHeaders(refuseMember('not-found'));
+  if (!found.ok) return refuseMember('not-found');
   const { key, size, type } = found.value;
   const range = byteRange(request.headers.get('Range'), size);
-  if (range === null) return fileHeaders(new Response(JSON.stringify({ error: 'range', message: 'one range the file holds' } satisfies StoreMemberRefused), { status: 416, headers: { 'Content-Type': 'application/json', 'Content-Range': `bytes */${size}` } }));
+  if (range === null) {
+    return Response.json({ error: 'range', message: 'one range the file holds' } satisfies StoreMemberRefused, { status: 416, headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes */${size}` } });
+  }
   const object = await env.STORE_BYTES!.get(key, range ? { range } : undefined);
-  if (object === null) return fileHeaders(refuseMember('not-found'));
+  if (object === null) return refuseMember('not-found');
   const headers = new Headers({
     'Content-Type': type,
     'Accept-Ranges': 'bytes',
     'Content-Disposition': INLINE_TYPES.has(type) ? 'inline' : 'attachment',
   });
   // The bucket's body is of a known length, which the answer carries.
-  if (!range) return fileHeaders(new Response(object.body, { status: 200, headers }));
+  if (!range) return new Response(object.body, { status: 200, headers });
   headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`);
-  return fileHeaders(new Response(object.body, { status: 206, headers }));
+  return new Response(object.body, { status: 206, headers });
 }

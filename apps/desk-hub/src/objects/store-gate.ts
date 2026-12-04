@@ -35,7 +35,6 @@ import {
   type MemberId,
   type OrgState,
   type StoreChallenge,
-  type StoreFeedFrame,
   type StoreMachines,
   type StoreSession,
 } from 'org-protocol';
@@ -46,9 +45,11 @@ import type { OrgRecords } from './org-records';
 import { described } from './project';
 import type { Principal, Result } from './registry';
 import { storeObjectName, type StoreAudience, type StoreCaller } from './store-copy';
+import { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, StoreFeeds, type FeedAttachment, type FeedAudience } from './store-feed';
 import { DAY_MS } from './store-times';
 
 export type { StoreAudience, StoreCaller } from './store-copy';
+export { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, type FeedAudience } from './store-feed';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS store_machines (ref TEXT PRIMARY KEY);
@@ -65,19 +66,11 @@ export type StoreWay = { session: Hex64 } | { proof: unknown; method: string; pa
 
 /** What the Store tells the Registry once a step changed something: by audience, never the record. */
 export type StoreReport = {
-  changed: Array<{ kind: string; whose: StoreAudience }>;
+  changed: Array<{ kind: string; whose: FeedAudience }>;
   presses: Array<{ member: MemberId; key: string }>;
   notices: Array<{ kind: string; record: string; notice: string; line: string; whose: StoreAudience; session: string | null }>;
   privates: Array<{ kind: string; member: MemberId; count: number }>;
 };
-
-/** A feed socket's attachment: what admitted it, so it is judged again before each frame. */
-type FeedAttachment = { store: true; member: string; device: string; session?: Hex64; channel?: string };
-/** The tag a feed socket is accepted under: the grid's and the app's frames go to no socket that has it. */
-export const FEED_TAG = 'store';
-/** The headers the Worker hands a feed's upgrade to the Registry under: the identity Access admitted and the way in. */
-export const FEED_IDENTITY_HEADER = 'X-Desk-Store-Identity';
-export const FEED_WAY_HEADER = 'X-Desk-Store-Way';
 
 /** How long a sign-in's challenge holds, how many a member holds at once, and how many sessions. */
 const CHALLENGE_MS = 120_000;
@@ -92,18 +85,26 @@ const listedDevice = (state: OrgState, member: string, id: string): Device | und
 const RETRY_MS = 60_000;
 /** How many times a judgement is made again when the head or the certificates move under it. */
 const ATTEMPTS = 3;
+/** A judgement that reads nothing more than the caller. */
+const nothing = async (): Promise<null> => null;
 
 const fail = (status: number, error: string, message?: string, detail?: string): Result<never> => ({ ok: false, status, error, ...(message ? { message } : {}), ...(detail ? { detail } : {}) });
-const noSession = (message: string, detail?: string) => fail(401, 'no-session', message, detail);
+/** A refusal of the way in: every one names why (`detail`). */
+const noSession = (message: string, detail: string) => fail(401, 'no-session', message, detail);
+const BROWSER_ONLY = () => noSession('a session is a browser’s; the app proves each request', 'browser-only');
+/** Why a session a request names does not hold for it. */
+type SessionLost = 'ended' | 'not-yours';
+const SESSION_LOST: Record<SessionLost, string> = { ended: 'the session has ended: sign in to the store again', 'not-yours': 'the session is another member’s than the one signed in' };
 
 export class StoreGate {
   /** The passes, one after another: two at once would judge the same rows twice. */
   private passes: Promise<unknown> = Promise.resolve();
 
   private readonly storage: DurableObjectStorage;
+  private readonly feeds: StoreFeeds;
 
   constructor(
-    private readonly ctx: DurableObjectState,
+    ctx: DurableObjectState,
     private readonly env: Env,
     private readonly chain: OrgChain,
     private readonly records: OrgRecords,
@@ -112,6 +113,7 @@ export class StoreGate {
     private readonly served: () => void,
   ) {
     this.storage = ctx.storage;
+    this.feeds = new StoreFeeds(ctx);
     this.storage.sql.exec(SCHEMA);
   }
 
@@ -155,16 +157,18 @@ export class StoreGate {
   }
 
   /**
-   * `work` over the head and the certificates, run again when either moved while it waited; its answer once neither did
-   * (no await follows that last look), null for no head, undefined where they moved under every attempt.
+   * `judge` over the head and the certificates, made again when either moved while it waited; once neither did, `then`
+   * runs on its answer in the same synchronous step, so what it decides and does (a session made, a caller answered, a
+   * feed installed) is decided under the head that was judged. Null for no head, undefined where they moved under every
+   * attempt.
    */
-  private async underHead<T>(work: (state: OrgState, certificates: Certificates) => Promise<T>): Promise<T | null | undefined> {
+  private async underHead<J, R>(judge: (state: OrgState, certificates: Certificates) => Promise<J>, then: (judged: J, state: OrgState) => R): Promise<R | null | undefined> {
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
       const head = this.chain.head();
       if (head === null) return null;
       const version = this.records.certsVersion();
-      const answer = await work(head.state, this.records.certificates());
-      if (this.chain.head()?.state.version === head.state.version && this.records.certsVersion() === version) return answer;
+      const judged = await judge(head.state, this.records.certificates());
+      if (this.chain.head()?.state.version === head.state.version && this.records.certsVersion() === version) return then(judged, head.state);
     }
     return undefined;
   }
@@ -206,48 +210,56 @@ export class StoreGate {
    * its claim's origin, over a challenge this gate gave that member, which it then forgets. Answers the session and its
    * token, of which only the SHA-256 is kept, with the device and the passkey that made the certificate, until the
    * certificate's end. A member holds at most 32 sessions, the oldest ended. Every refusal is `401 no-session`, its
-   * reason in `detail`.
+   * reason in `detail`. The session is made in the step that found the head unmoved.
    */
   async storeSignIn(identity: AccessIdentity, call: unknown, origin: string | null): Promise<Result<{ session: StoreSession; token: string }>> {
-    const member = this.member(identity);
-    if (!member.ok) return member;
-    const checked = await this.underHead((state) => checkStoreSession(call, { state, sites: this.sites, now: Date.now() }));
-    if (checked === null) return noSession('the org has no state yet', 'not-listed');
-    if (checked === undefined) return fail(503, 'hub-unavailable', 'the org state moved while the sign-in was checked: send it again');
-    if (!checked.ok) return noSession('the sign-in is not proven', checked.code);
-    const { claim } = call as { claim: { member: string; origin: string; challenge: string } };
-    if (claim.member !== member.value.id) return noSession('the sign-in is another member’s than the one signed in', 'not-yours');
-    if (origin !== claim.origin) return noSession('the request’s Origin is not the one the sign-in was signed for', 'origin');
-    const now = Date.now();
-    const used = this.sql.exec('DELETE FROM store_challenges WHERE hash = ? AND member = ? AND expires > ?', sha256Hex(claim.challenge), member.value.id, now).rowsWritten;
-    if (used === 0) return noSession('the challenge is not one this hub gave, or was used, or ran out', 'challenge');
-    const token = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
-    const until = Date.parse(checked.until);
-    const passkey = checked.device.passkey!;
-    const ended = this.storage.transactionSync(() => {
-      this.sql.exec(
-        'INSERT INTO store_sessions (hash, member, device, credential, passkey, until, created) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        sha256Hex(token), member.value.id, checked.device.id, passkey.credentialId, passkey.publicKey, until, now,
-      );
-      const over = this.sql
-        .exec<{ hash: string }>('SELECT hash FROM store_sessions WHERE member = ? ORDER BY created DESC, rowid DESC LIMIT -1 OFFSET ?', member.value.id, SESSIONS_MAX)
-        .toArray()
-        .map((r) => r.hash);
-      for (const hash of over) this.sql.exec('DELETE FROM store_sessions WHERE hash = ?', hash);
-      return over;
-    });
-    for (const hash of ended) this.closeFeeds((a) => a.session === hash, 'session-ended');
-    return { ok: true, value: { session: { v: 1, member: member.value.id, device: checked.device.id, until: iso(until) }, token } };
+    const early = this.member(identity);
+    if (!early.ok) return early;
+    const signed = await this.underHead(
+      (state) => checkStoreSession(call, { state, sites: this.sites, now: Date.now() }),
+      (checked): Result<{ session: StoreSession; token: string }> => {
+        const member = this.member(identity);
+        if (!member.ok) return member;
+        if (!checked.ok) return noSession('the sign-in is not proven', checked.code);
+        const { claim } = call as { claim: { member: string; origin: string; challenge: string } };
+        if (claim.member !== member.value.id) return noSession('the sign-in is another member’s than the one signed in', 'not-yours');
+        if (origin !== claim.origin) return noSession('the request’s Origin is not the one the sign-in was signed for', 'origin');
+        const now = Date.now();
+        const used = this.sql.exec('DELETE FROM store_challenges WHERE hash = ? AND member = ? AND expires > ?', sha256Hex(claim.challenge), member.value.id, now).rowsWritten;
+        if (used === 0) return noSession('the challenge is not one this hub gave, or was used, or ran out', 'challenge');
+        const token = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
+        const until = Date.parse(checked.until);
+        const passkey = checked.device.passkey!;
+        const ended = this.storage.transactionSync(() => {
+          this.sql.exec(
+            'INSERT INTO store_sessions (hash, member, device, credential, passkey, until, created) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            sha256Hex(token), member.value.id, checked.device.id, passkey.credentialId, passkey.publicKey, until, now,
+          );
+          const over = this.sql
+            .exec<{ hash: string }>('SELECT hash FROM store_sessions WHERE member = ? ORDER BY created DESC, rowid DESC LIMIT -1 OFFSET ?', member.value.id, SESSIONS_MAX)
+            .toArray()
+            .map((r) => r.hash);
+          for (const hash of over) this.sql.exec('DELETE FROM store_sessions WHERE hash = ?', hash);
+          return over;
+        });
+        for (const hash of ended) this.feeds.close((a) => a.session === hash, 'session-ended');
+        return { ok: true, value: { session: { v: 1, member: member.value.id, device: checked.device.id, until: iso(until) }, token } };
+      },
+    );
+    if (signed === null) return noSession('the org has no state yet', 'not-listed');
+    if (signed === undefined) return fail(503, 'hub-unavailable', 'the org state moved while the sign-in was checked: send it again');
+    return signed;
   }
 
-  /** A session's row while it holds for `member` under `state` at `now`; one that ended is deleted and its feeds closed. */
-  private sessionHeld(hash: string, member: string, state: OrgState | undefined, now: number): SessionRow | null {
+  /** A session's row while it holds for `member` under `state` at `now`, or why it does not; one that ended is deleted
+   * and its feeds closed. */
+  private sessionHeld(hash: string, member: string, state: OrgState | undefined, now: number): SessionRow | SessionLost {
     const row = this.sql.exec<SessionRow>('SELECT hash, member, device, credential, passkey, until FROM store_sessions WHERE hash = ?', hash).toArray()[0];
-    if (!row) return null;
-    if (row.member !== member) return null;
+    if (!row) return 'ended';
+    if (row.member !== member) return 'not-yours';
     if (this.sessionLasts(row, state, now)) return row;
     this.endSession(hash);
-    return null;
+    return 'ended';
   }
 
   /** Whether a session still holds: before its end, its device listed for its member with the passkey it was made under. */
@@ -259,7 +271,7 @@ export class StoreGate {
 
   private endSession(hash: string): void {
     this.sql.exec('DELETE FROM store_sessions WHERE hash = ?', hash);
-    this.closeFeeds((a) => a.session === hash, 'session-ended');
+    this.feeds.close((a) => a.session === hash, 'session-ended');
   }
 
   /** Each accepted state: every session it ends is ended, and every feed whose device it no longer lists is closed. */
@@ -269,7 +281,7 @@ export class StoreGate {
     for (const row of this.sql.exec<SessionRow>('SELECT hash, member, device, credential, passkey, until FROM store_sessions').toArray()) {
       if (!this.sessionLasts(row, state, now)) this.endSession(row.hash);
     }
-    this.closeFeeds((a) => a.channel !== undefined && !this.deviceLasts(a, state), 'device-ended');
+    this.feeds.close((a) => a.channel !== undefined && !this.deviceLasts(a, state), 'device-ended');
   }
 
   /** Whether the app's device a feed was opened by is still listed for its member with the channel key that proved it. */
@@ -277,158 +289,153 @@ export class StoreGate {
     return state !== undefined && listedDevice(state, a.member, a.device)?.channelPub === a.channel;
   }
 
-  /**
-   * Who a member's request is, by its way in, and whether they own `ref` (null: a route that names no machine). The
-   * way in: a session that holds for the member Access admitted, or a proof `checkStoreRequest` takes whose member is
-   * that member; else `401 no-session`, its reason in `detail`. A machine that left the org, or never was in it, is
-   * `404 not-found`. The proof, the machine's standing and its owners are read under one head.
-   */
-  async storeCaller(identity: AccessIdentity, way: StoreWay, ref: string | null): Promise<Result<StoreCaller>> {
-    const asked = await this.ask(identity, way, ref);
-    if (!asked.ok) return asked;
-    return { ok: true, value: asked.value.caller };
+  /** Whether what admitted a feed socket still holds, as the head stands now: the one judgement before every frame. */
+  private feedHolds(a: FeedAttachment): boolean {
+    const state = this.chain.head()?.state;
+    return a.session !== undefined ? typeof this.sessionHeld(a.session, a.member, state, Date.now()) !== 'string' : this.deviceLasts(a, state);
   }
 
-  private async ask(identity: AccessIdentity, way: StoreWay, ref: string | null): Promise<Result<{ caller: StoreCaller; channel?: string }>> {
-    const member = this.member(identity);
-    if (!member.ok) return member;
-    const you = member.value.id;
-    const judged = await this.underHead(async (state, certificates) => {
-      const proof = 'proof' in way ? await checkStoreRequest(way.proof, { state, now: Date.now(), method: way.method, path: way.path, body: way.body }) : null;
-      if (ref === null) return { proof, left: false, owners: [] as MemberId[] };
-      const left = await leftUnder(state, certificates, ref);
-      const owners = left ? [] : ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []);
-      return { proof, left, owners };
-    });
-    if (judged === null) return noSession('the org has no state yet', 'not-listed');
-    if (judged === undefined) return fail(503, 'hub-unavailable', 'the org state moved while the request was judged: send it again');
-    const state = this.chain.head()!.state;
-    let device: string;
-    let channel: string | undefined;
-    if ('session' in way) {
-      const row = this.sessionHeld(way.session, you, state, Date.now());
-      if (row === null) return noSession('sign in to the store first');
-      device = row.device;
-    } else {
-      const proof = judged.proof!;
-      if (!proof.ok) return noSession('the request’s proof is not taken', proof.code);
-      if ((way.proof as { member: string }).member !== you) return noSession('the request is proven for another member than the one signed in', 'not-yours');
-      device = proof.device.id;
-      channel = proof.device.channelPub;
-    }
-    if (judged.left) return fail(404, 'not-found');
-    return { ok: true, value: { caller: { member: you, device, owns: judged.owners.includes(you) }, channel } };
+  /**
+   * Who a member's request is, by its way in, and whether they own `ref` (null: a route that names no machine); then
+   * `then` with them, in the step that found the head unmoved, so nothing it answers or does outlives what admitted it.
+   * The way in: a session that holds for the member Access admitted, or a proof `checkStoreRequest` takes whose member
+   * is that member; else `401 no-session`, its reason in `detail`. A machine that left the org, or never was in it, is
+   * `404 not-found`. The proof, the machine's standing, its owners and `more` are read under that one head.
+   */
+  private async ask<M, T>(
+    identity: AccessIdentity,
+    way: StoreWay,
+    ref: string | null,
+    more: (state: OrgState, certificates: Certificates) => Promise<M>,
+    then: (caller: StoreCaller, more: M, channel: string | undefined) => Result<T>,
+  ): Promise<Result<T>> {
+    const early = this.member(identity);
+    if (!early.ok) return early;
+    const answered = await this.underHead(
+      async (state, certificates) => {
+        const proof = 'proof' in way ? await checkStoreRequest(way.proof, { state, now: Date.now(), method: way.method, path: way.path, body: way.body }) : null;
+        const left = ref !== null && (await leftUnder(state, certificates, ref));
+        const owners = ref === null || left ? [] : ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []);
+        return { proof, left, owners, more: await more(state, certificates) };
+      },
+      (judged, state): Result<T> => {
+        const member = this.member(identity);
+        if (!member.ok) return member;
+        const you = member.value.id;
+        let device: string;
+        let channel: string | undefined;
+        if ('session' in way) {
+          const row = this.sessionHeld(way.session, you, state, Date.now());
+          if (typeof row === 'string') return noSession(SESSION_LOST[row], row);
+          device = row.device;
+        } else {
+          const proof = judged.proof!;
+          if (!proof.ok) return noSession('the request’s proof is not taken', proof.code);
+          if ((way.proof as { member: string }).member !== you) return noSession('the request is proven for another member than the one signed in', 'not-yours');
+          device = proof.device.id;
+          channel = proof.device.channelPub;
+        }
+        if (judged.left) return fail(404, 'not-found');
+        return then({ member: you, device, owns: judged.owners.includes(you) }, judged.more, channel);
+      },
+    );
+    if (answered === null) return noSession('the org has no state yet', 'not-listed');
+    if (answered === undefined) return fail(503, 'hub-unavailable', 'the org state moved while the request was judged: send it again');
+    return answered;
+  }
+
+  /** Who a member's store request is, and whether they own `ref` (`ask`). */
+  storeCaller(identity: AccessIdentity, way: StoreWay, ref: string | null): Promise<Result<StoreCaller>> {
+    return this.ask(identity, way, ref, nothing, (caller) => ({ ok: true, value: caller }));
   }
 
   /** The session a request's way names, for its member: the browser's own (an app's proof names none). */
   async storeSession(identity: AccessIdentity, way: StoreWay): Promise<Result<StoreSession>> {
-    if (!('session' in way)) return noSession('a session is a browser’s; the app proves each request');
-    const asked = await this.ask(identity, way, null);
-    if (!asked.ok) return asked;
-    const row = this.sql.exec<SessionRow>('SELECT hash, member, device, credential, passkey, until FROM store_sessions WHERE hash = ?', way.session).one();
-    return { ok: true, value: { v: 1, member: row.member, device: row.device, until: iso(row.until) } };
+    if (!('session' in way)) return BROWSER_ONLY();
+    return this.ask(identity, way, null, nothing, () => {
+      const row = this.sql.exec<SessionRow>('SELECT hash, member, device, credential, passkey, until FROM store_sessions WHERE hash = ?', way.session).one();
+      return { ok: true, value: { v: 1, member: row.member, device: row.device, until: iso(row.until) } };
+    });
   }
 
   /** Ends the request's session, and closes its feeds. */
   storeSignOut(identity: AccessIdentity, way: StoreWay): Result<{ v: 1 }> {
-    if (!('session' in way)) return noSession('a session is a browser’s; the app proves each request');
+    if (!('session' in way)) return BROWSER_ONLY();
     const member = this.member(identity);
     if (!member.ok) return member;
-    if (this.sessionHeld(way.session, member.value.id, this.chain.head()?.state, Date.now()) === null) return noSession('sign in to the store first');
+    const row = this.sessionHeld(way.session, member.value.id, this.chain.head()?.state, Date.now());
+    if (typeof row === 'string') return noSession(SESSION_LOST[row], row);
     this.endSession(way.session);
     return { ok: true, value: { v: 1 } };
   }
 
   /** Every machine the head lists or a live certificate names, with its name, and whether the store has answered it a
-   * store call: what `/api/machines` already shows every member. */
-  async storeMachines(identity: AccessIdentity, way: StoreWay): Promise<Result<StoreMachines>> {
-    const asked = await this.ask(identity, way, null);
-    if (!asked.ok) return asked;
-    const listed = await this.underHead(async (state, certificates) => {
-      const named = new Map(state.machines.map((m) => [m.ref, m.name]));
-      for (const view of await certificateViews(state, certificates, new Date())) if (view.state === 'live' && !named.has(view.ref)) named.set(view.ref, view.name);
-      return named;
-    });
-    if (listed === undefined) return fail(503, 'hub-unavailable', 'the org state moved while the machines were read: send it again');
-    const served = new Set(this.sql.exec<{ ref: string }>('SELECT ref FROM store_machines').toArray().map((r) => r.ref));
-    const machines = [...(listed ?? new Map<string, string>())].map(([ref, name]) => ({ ref, name, store: served.has(ref) })).sort((a, b) => (a.name < b.name ? -1 : 1));
-    return { ok: true, value: { v: 1, machines } };
+   * store call: what `/api/machines` already shows every member. Read under the head the caller is judged under. */
+  storeMachines(identity: AccessIdentity, way: StoreWay): Promise<Result<StoreMachines>> {
+    return this.ask(
+      identity,
+      way,
+      null,
+      async (state, certificates) => {
+        const named = new Map(state.machines.map((m) => [m.ref, m.name]));
+        for (const view of await certificateViews(state, certificates, new Date())) if (view.state === 'live' && !named.has(view.ref)) named.set(view.ref, view.name);
+        return named;
+      },
+      (_caller, named) => {
+        const served = new Set(this.sql.exec<{ ref: string }>('SELECT ref FROM store_machines').toArray().map((r) => r.ref));
+        const machines = [...named].map(([ref, name]) => ({ ref, name, store: served.has(ref) })).sort((a, b) => (a.name < b.name ? -1 : 1));
+        return { ok: true, value: { v: 1, machines } };
+      },
+    );
   }
 
-  // ---- The feed --------------------------------------------------------------------------------------------------
+  // ---- The feed (store-feed.ts) ----------------------------------------------------------------------------------
 
   /**
    * A feed's upgrade, as the Worker hands it on (`FEED_IDENTITY_HEADER`, `FEED_WAY_HEADER`): judged as any request,
-   * then accepted under `FEED_TAG` with what admitted it, and sent nothing until something changes.
+   * and accepted with what admitted it in the step that judged it, then sent nothing until something changes.
    */
   async feed(request: Request): Promise<Response> {
     if (request.headers.get('Upgrade') !== 'websocket') return Response.json({ error: 'bad-shape', message: 'the feed is a WebSocket' }, { status: 426 });
     const identity = JSON.parse(request.headers.get(FEED_IDENTITY_HEADER) ?? 'null') as AccessIdentity;
     const way = JSON.parse(request.headers.get(FEED_WAY_HEADER) ?? 'null') as StoreWay;
-    const asked = await this.ask(identity, way, null);
-    if (!asked.ok) return Response.json({ error: asked.error, ...(asked.message ? { message: asked.message } : {}), ...(asked.detail ? { detail: asked.detail } : {}) }, { status: asked.status });
-    const [client, server] = Object.values(new WebSocketPair());
-    this.ctx.acceptWebSocket(server, [FEED_TAG]);
-    const { member, device } = asked.value.caller;
-    server.serializeAttachment({ store: true, member, device, ...('session' in way ? { session: way.session } : { channel: asked.value.channel }) } satisfies FeedAttachment);
-    return new Response(null, { status: 101, webSocket: client });
+    const accepted = await this.ask(identity, way, null, nothing, ({ member, device }, _more, channel) => ({
+      ok: true,
+      value: this.feeds.accept({ store: true, member, device, ...('session' in way ? { session: way.session } : { channel }) }),
+    }));
+    if (accepted.ok) return accepted.value;
+    return Response.json({ error: accepted.error, ...(accepted.message ? { message: accepted.message } : {}), ...(accepted.detail ? { detail: accepted.detail } : {}) }, { status: accepted.status });
   }
 
-  /** A feed socket's text: `ping` is answered `pong`, and nothing else is taken up. */
+  /** A feed socket's text (`StoreFeeds.message`), judged as a frame is. */
   feedMessage(socket: WebSocket, message: string | ArrayBuffer): void {
-    if (message === 'ping') socket.send('pong');
+    this.feeds.message(socket, message, (a) => this.feedHolds(a));
   }
 
   /** Whether `socket` is a feed's. */
   isFeed(socket: WebSocket): boolean {
-    return this.ctx.getTags(socket).includes(FEED_TAG);
-  }
-
-  private closeFeeds(which: (a: FeedAttachment) => boolean, reason: string): void {
-    for (const socket of this.ctx.getWebSockets(FEED_TAG)) {
-      if (!which(socket.deserializeAttachment() as FeedAttachment)) continue;
-      try {
-        socket.close(4403, reason);
-      } catch {
-        // already closing
-      }
-    }
+    return this.feeds.is(socket);
   }
 
   /**
-   * What a Store's step changed, by audience. Each feed socket whose session or device still holds, and whose member
-   * may read a change (the machine's owners as the head reads them now, or the members a session's envelope named), is
-   * sent which kinds to read again; one that no longer holds is closed `4403` and sent nothing. A machine that left the
-   * org, or a judgement the state kept moving under, sends nothing. Never retried: a frame is a hint.
+   * What a Store's step changed, by audience (`StoreFeeds.changed`), with the machine's owners as the head reads them
+   * in the step that sends. A machine that left the org, or a judgement the state kept moving under, sends nothing,
+   * and a socket that no longer holds is closed either way. Never retried: a frame is a hint.
    */
   async storeChanged(ref: string, report: StoreReport): Promise<void> {
-    if (this.ctx.getWebSockets(FEED_TAG).length === 0 || report.changed.length === 0) return;
-    const judged = await this.underHead(async (state, certificates) => {
-      const left = await leftUnder(state, certificates, ref);
-      return { left, owners: left ? [] : ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []) };
-    });
-    const state = this.chain.head()?.state;
-    const now = Date.now();
-    for (const socket of this.ctx.getWebSockets(FEED_TAG)) {
-      const a = socket.deserializeAttachment() as FeedAttachment;
-      const holds = a.session !== undefined ? this.sessionHeld(a.session, a.member, state, now) !== null : this.deviceLasts(a, state);
-      if (!holds) {
-        try {
-          socket.close(4403, 'session-ended');
-        } catch {
-          // already closing
-        }
-        continue;
-      }
-      if (!judged || judged.left) continue;
-      const kinds = [...new Set(report.changed.filter((c) => (c.whose === 'machine' ? judged.owners.includes(a.member) : c.whose.includes(a.member))).map((c) => c.kind))].sort();
-      if (kinds.length === 0) continue;
-      try {
-        socket.send(JSON.stringify({ t: 'store', machine: ref, kinds } satisfies StoreFeedFrame));
-      } catch {
-        // closing as it is written to: the page reads again when it connects
-      }
-    }
+    if (!this.feeds.any() || report.changed.length === 0) return;
+    const holds = (a: FeedAttachment) => this.feedHolds(a);
+    const sent = await this.underHead(
+      async (state, certificates) => {
+        const left = await leftUnder(state, certificates, ref);
+        return left ? null : ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []);
+      },
+      (owners) => {
+        this.feeds.changed(ref, report.changed, owners, holds);
+        return true;
+      },
+    );
+    if (sent !== true) this.feeds.changed(ref, report.changed, null, holds);
   }
 
   /** The pass over the machines the store has served (see the header), after any pass already running. */

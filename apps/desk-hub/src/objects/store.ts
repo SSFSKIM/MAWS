@@ -179,6 +179,7 @@ export class Store extends DurableObject<Env> {
     const now = this.now();
     this.enter(now);
     const admitted = this.copy.admit(sha256, length);
+    this.tell();
     await this.schedule();
     return admitted.ok ? { ok: true, value: { key: this.key(sha256), admission: admitted.value.admission } } : admitted;
   }

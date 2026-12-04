@@ -14,8 +14,8 @@
 // `unnamed` is when the last of them stopped naming it, from which it is kept a day.
 //
 // A member reads shown copies alone, each by its audience (`audienceOf`, kept on the row): the machine's owners, or the
-// members a session's envelope names. Every step notes what it changed for each audience (`takeChanges`), which the
-// object hands the Registry so a feed tells only those who could read the change.
+// members a session's envelope names. Every step notes what it changed for whom (`takeChanges`), by the rule the index
+// follows (store-feed.ts), which the object hands the Registry so a feed tells only those whose index it changed.
 import {
   canonicalize,
   recordDigest,
@@ -48,6 +48,7 @@ import {
   STORE_CALL_MAX_BYTES,
   STORE_RECORDS_MAX,
 } from 'org-protocol';
+import type { FeedAudience } from './store-feed';
 import { DAY_MS, SILENCE_MS } from './store-times';
 
 /** The `Store` object of a machine: its ref under the org, beside the relay's (`<org>:ref:<ref>`). Here, and exported
@@ -60,6 +61,9 @@ export const storeBytesKey = (org: string, ref: string, sha256: Hex64) => `${org
 /** Who reads a record: its machine's owners, or the members a session's envelope names. */
 export type StoreAudience = 'machine' | MemberId[];
 
+/** Whether every record of `kind`, and its private count, is the machine's owners' alone: a task's. */
+const ownersOnly = (kind: string) => kind === 'task';
+
 /**
  * The one rule of who may read a record, which every exit of the store reads (the index, a read, a file, the feed, a
  * push): a record whose `whose` is the machine's is its owners'; a session's is the owners its envelope names. The one
@@ -67,7 +71,7 @@ export type StoreAudience = 'machine' | MemberId[];
  * and an envelope's mistake must not hand one to a session's owner).
  */
 export function audienceOf(kind: string, whose: StoreWhose): StoreAudience {
-  return kind === 'task' || whose.of === 'machine' ? 'machine' : [...whose.owners];
+  return ownersOnly(kind) || whose.of === 'machine' ? 'machine' : [...whose.owners];
 }
 
 /** The member asking, and whether they own the machine, as the Registry read it for this request. */
@@ -138,19 +142,19 @@ export type CopyView = {
 
 export class StoreCopy {
   /** What the steps since the last `takeChanges` changed, for whom: a kind and an audience, each pair once. */
-  private changes = new Map<string, { kind: string; whose: StoreAudience }>();
+  private changes = new Map<string, { kind: string; whose: FeedAudience }>();
 
   constructor(private readonly storage: DurableObjectStorage) {
     this.migrate();
   }
 
   /** Notes that what `whose` reads of `kind` changed. */
-  private changed(kind: string, whose: StoreAudience): void {
+  private changed(kind: string, whose: FeedAudience): void {
     this.changes.set(`${kind}\n${JSON.stringify(whose)}`, { kind, whose });
   }
 
   /** What changed since the last call, each kind and audience once; the record is never named. */
-  takeChanges(): Array<{ kind: string; whose: StoreAudience }> {
+  takeChanges(): Array<{ kind: string; whose: FeedAudience }> {
     const taken = [...this.changes.values()];
     this.changes = new Map();
     return taken;
@@ -239,20 +243,37 @@ export class StoreCopy {
 
   /**
    * Notes what a kind's status says to whom, where it changes from what is held to `status` (null: the kind is gone):
-   * whether it is on, read-only and its set's version to the machine's owners, who see every kind; a private count to
-   * the owner set it is for. A status that says the same says nothing.
+   * whether it is on, read-only and its set's version to everyone the kind is shown to (`seers`); a private count to the
+   * owner set it is for, and a task's only to those of them who own the machine. A status that says the same says
+   * nothing.
    */
   private kindChanged(kind: string, status: StoreStatus | null): void {
     const row = this.listRow(kind);
     const held = row ? (JSON.parse(row.status) as StoreStatus) : null;
     const face = (s: StoreStatus | null) => (s === null ? null : JSON.stringify([s.on, s.readOnly, s.set]));
-    if (face(held) !== face(status)) this.changed(kind, 'machine');
+    if (face(held) !== face(status)) for (const whose of this.seers(kind, status)) this.changed(kind, whose);
     const counts = (s: StoreStatus | null) => new Map((s?.private ?? []).map((p) => [JSON.stringify(p.owners), p.count]));
     const before = counts(held);
     const after = counts(status);
     for (const owners of new Set([...before.keys(), ...after.keys()])) {
-      if (before.get(owners) !== after.get(owners)) this.changed(kind, JSON.parse(owners) as MemberId[]);
+      if (before.get(owners) === after.get(owners)) continue;
+      const named = JSON.parse(owners) as MemberId[];
+      this.changed(kind, ownersOnly(kind) ? { owning: named } : named);
     }
+  }
+
+  /**
+   * Who is shown `kind` in their index under `status`, as `index` decides it: the machine's owners, and, but for a kind
+   * that is the owners' alone, every member who may read a shown record of it or whom a private count names.
+   */
+  private seers(kind: string, status: StoreStatus | null): FeedAudience[] {
+    if (ownersOnly(kind)) return ['machine'];
+    const members = new Set<MemberId>((status?.private ?? []).flatMap((p) => p.owners));
+    for (const { audience } of this.sql.exec<{ audience: string }>('SELECT DISTINCT audience FROM records WHERE kind = ? AND slot = ? AND erased = 0', kind, HELD).toArray()) {
+      const whose = JSON.parse(audience) as StoreAudience;
+      if (whose !== 'machine') for (const member of whose) members.add(member);
+    }
+    return members.size === 0 ? ['machine'] : ['machine', [...members].sort()];
   }
 
   private listRow(kind: string): ListRow | undefined {
@@ -628,7 +649,7 @@ export class StoreCopy {
     const kinds: StoreIndexKind[] = [];
     for (const list of this.sql.exec<ListRow>('SELECT kind, link, list, digest, form, status, listed FROM lists ORDER BY kind').toArray()) {
       const status = JSON.parse(list.status) as StoreStatus;
-      const counted = list.kind !== 'task' || caller.owns;
+      const counted = !ownersOnly(list.kind) || caller.owns;
       const named = counted ? status.private.filter((p) => p.owners.includes(caller.member)) : [];
       const head = {
         kind: list.kind,
@@ -672,25 +693,29 @@ export class StoreCopy {
   }
 
   /**
-   * Records by their ids: each the member may read is answered, as many as fit a call (at least one), and the rest of
-   * the readable ones are named in `rest`; an id the member may not read, or that names nothing shown, is in neither.
+   * Records by their ids: each the member may read is answered, in the order asked, as many as fit a call (at least
+   * one), and the rest of the readable ones are named in `rest`; an id the member may not read, or that names nothing
+   * shown, is in neither. The call's bytes hold the rest's ids too: each readable id is counted at the start as named in
+   * `rest`, and a record taken in moves its id's count to its own. Once one record is left out, every later one is too,
+   * and no further text is read.
    */
   read(caller: StoreCaller, call: StoreRecordsRead): StoreRecordsReadAnswer {
-    const records: StoreRead[] = [];
-    const rest: string[] = [];
-    let spent = READ_OVERHEAD;
-    for (const id of call.ids) {
+    const readable = call.ids.filter((id) => {
       const row = this.sql.exec<{ audience: string }>('SELECT audience FROM records WHERE kind = ? AND id = ? AND slot = ? AND erased = 0', call.kind, id, HELD).toArray()[0];
-      if (!row || !this.readable(row, caller)) continue;
-      const found = this.readOf(call.kind, id)!;
-      if (records.length > 0 && (rest.length > 0 || spent + found.bytes > STORE_CALL_MAX_BYTES)) {
-        rest.push(id);
-        continue;
-      }
+      return row !== undefined && this.readable(row, caller);
+    });
+    const named = (id: string) => utf8Length(JSON.stringify(id)) + 1;
+    const records: StoreRead[] = [];
+    let spent = READ_OVERHEAD + readable.reduce((sum, id) => sum + named(id), 0);
+    let taken = 0;
+    for (; taken < readable.length; taken++) {
+      const found = this.readOf(call.kind, readable[taken])!;
+      const cost = found.bytes - named(readable[taken]);
+      if (records.length > 0 && spent + cost > STORE_CALL_MAX_BYTES) break;
       records.push(found.read);
-      spent += found.bytes;
+      spent += cost;
     }
-    return { v: 1, records, rest };
+    return { v: 1, records, rest: readable.slice(taken) };
   }
 
   /** A stream's shown records above `after`, rising, at most `STORE_RECORDS_MAX` and a call's bytes; `not-found` for a
