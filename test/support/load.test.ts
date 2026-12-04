@@ -17,8 +17,8 @@ import {
   countEdge,
   gitPassCheck,
   gitStatusCheck,
-  MISSED_STATUS_PER_MINUTE,
-  SHOWN_STATUS_PER_MINUTE,
+  MISSED_STATUS_PERIOD_S,
+  SHOWN_STATUS_PERIOD_S,
   h0Unmatched,
   longTasksIn,
   loadConfig,
@@ -385,29 +385,31 @@ describe('the counted readings and their budget', () => {
 
 // perf-under-load M19 (Acceptance 5, Design §7a, DL-53)
 describe('the git status rate follows what is shown and whether a file event was missed', () => {
-  const idle = (rate: number, missed = 0, run = missed) => ({ 'spawn.git.status': rate, 'git.missed': missed, 'git.missed.run': run, seconds: 60 });
-  test('with no miss logged, at most 1.2 a minute per shown root; a root only listed would push the rate past it', () => {
-    expect(SHOWN_STATUS_PER_MINUTE).toBe(1.2);
-    const check = gitStatusCheck({ idle: idle(1), 'idle.panel-hidden': idle(0.99) });
+  // the readings are per minute over the span the probe saw; `count` reads that many over `seconds`
+  const idle = (count: number, seconds: number, missed = 0, run = missed) => ({ 'spawn.git.status': Math.round(((count * 60) / seconds) * 10_000) / 10_000, 'git.missed': missed, 'git.missed.run': run, seconds });
+  test('with no miss logged, one read per 60 s of the span and one for its phase; a second read in a minute fails', () => {
+    expect(SHOWN_STATUS_PERIOD_S).toBe(60);
+    const check = gitStatusCheck({ idle: idle(1, 60.15), 'idle.panel-hidden': idle(0, 59.9) });
     expect(check.misses).toEqual([]);
     expect(check.report).toEqual([
-      'git status in idle: 1 a minute per shown root, at most 1.2: no missed file event logged, so the bound is one read a minute per shown root',
-      'git status in idle.panel-hidden: 0.99 a minute per shown root, at most 1.2: no missed file event logged, so the bound is one read a minute per shown root',
+      'git status in idle: 1 read in 60.15 s, at most 2 (one per 60 s and one for the window’s phase): no missed file event logged, so the bound is one read a minute per shown root',
+      'git status in idle.panel-hidden: 0 reads in 59.9 s, at most 1 (one per 60 s and one for the window’s phase): no missed file event logged, so the bound is one read a minute per shown root',
     ]);
-    // #908's rate on a reliable Mac (Landing 2's 4.06 to 8.13 a minute) now fails, and so would a listed root's reads
-    expect(gitStatusCheck({ idle: idle(4.06) }, ['idle']).misses).toEqual(['git status in idle: 4.06 a minute per shown root, at most 1.2: no missed file event logged, so the bound is one read a minute per shown root']);
-    expect(gitStatusCheck({ idle: idle(2) }, ['idle']).misses).toHaveLength(1);
+    // #908's rate on a reliable Mac (4 to 8 a minute) fails, and so would a listed root's reads beside the shown one's
+    expect(gitStatusCheck({ idle: idle(4, 60) }, ['idle']).misses).toEqual(['git status in idle: 4 reads in 60 s, at most 2 (one per 60 s and one for the window’s phase): no missed file event logged, so the bound is one read a minute per shown root']);
+    expect(gitStatusCheck({ idle: idle(2, 59) }, ['idle']).misses).toHaveLength(1);
   });
-  test('with a miss logged by the window’s end, the bound is #908’s one read per 5 s, and the report says so', () => {
-    expect(MISSED_STATUS_PER_MINUTE).toBe(12);
-    const check = gitStatusCheck({ idle: idle(11.9, 0, 1) }, ['idle']); // the miss came before this window, in settle
+  test('with a miss logged by the window’s end, #908’s one read per 5 s: twelve well-spaced reads in 59 s pass, a thirteenth fails, and the report says why', () => {
+    expect(MISSED_STATUS_PERIOD_S).toBe(5);
+    const check = gitStatusCheck({ idle: idle(12, 59, 0, 1) }, ['idle']); // 12.2 a minute as a rate; the miss came in settle
     expect(check.misses).toEqual([]);
-    expect(check.report).toEqual(['git status in idle: 11.9 a minute per shown root, at most 12: mawsd logged 1 missed file event by this window’s end (0 in it), so the bound is #908’s, one read per 5 s']);
-    expect(gitStatusCheck({ idle: idle(12.5, 2, 3) }, ['idle']).misses).toEqual(['git status in idle: 12.5 a minute per shown root, at most 12: mawsd logged 3 missed file events by this window’s end (2 in it), so the bound is #908’s, one read per 5 s']);
+    expect(check.report).toEqual(['git status in idle: 12 reads in 59 s, at most 12 (one per 5 s and one for the window’s phase): mawsd logged 1 missed file event by this window’s end (0 in it), so the bound is #908’s, one read per 5 s']);
+    expect(gitStatusCheck({ idle: idle(13, 59, 2, 3) }, ['idle']).misses).toEqual(['git status in idle: 13 reads in 59 s, at most 12 (one per 5 s and one for the window’s phase): mawsd logged 3 missed file events by this window’s end (2 in it), so the bound is #908’s, one read per 5 s']);
   });
-  test('a window with no git status or no miss count is a miss, never a pass', () => {
-    expect(gitStatusCheck({ idle: { 'spawn.git.status': null, 'git.missed.run': 0 } }, ['idle']).misses).toEqual(['git status in idle: not read']);
-    expect(gitStatusCheck({ idle: { 'spawn.git.status': 1 } }, ['idle']).misses).toEqual(['git status in idle: not read']);
+  test('a window with no git status, no span or no miss count is a miss, never a pass', () => {
+    expect(gitStatusCheck({ idle: { 'spawn.git.status': null, 'git.missed.run': 0, seconds: 60 } }, ['idle']).misses).toEqual(['git status in idle: not read']);
+    expect(gitStatusCheck({ idle: { 'spawn.git.status': 1, seconds: 60 } }, ['idle']).misses).toEqual(['git status in idle: not read']);
+    expect(gitStatusCheck({ idle: { 'spawn.git.status': 1, 'git.missed.run': 0 } }, ['idle']).misses).toEqual(['git status in idle: not read']);
     expect(gitStatusCheck({}, ['idle']).misses).toEqual(['git status in idle: not read']);
   });
 });

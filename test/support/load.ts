@@ -606,17 +606,18 @@ export function gitPassCheck(readings: Record<string, Record<string, number | nu
 
 // ---- the git status rate (M19) -------------------------------------------------------------------------------------
 
-// perf-under-load M19 (Design §7a, DL-53): a shown root is re-read once a minute on a Mac whose file events arrive, with a
-// fifth over for the window's phase; a root only listed, never. After a missed file event, #908's bound: one read per 5 s.
-export const SHOWN_STATUS_PER_MINUTE = 1.2;
-export const MISSED_STATUS_PER_MINUTE = 12;
+// perf-under-load M19 (Design §7a, DL-53): a shown root is re-read once a minute on a Mac whose file events arrive; a root
+// only listed, never. After a missed file event, #908's bound: one read per 5 s.
+export const SHOWN_STATUS_PERIOD_S = 60;
+export const MISSED_STATUS_PERIOD_S = 5;
 
 /**
- * `git status` in each of `windows` (Acceptance 5, DL-53): at most SHOWN_STATUS_PER_MINUTE a minute per shown root, and
- * none for a root only listed. The readings are per minute per shown root (countReadings' `roots`): the scene's one
- * checkout is shown (the composer and the cards hold it), so a read of a root only listed would raise the rate past its
- * bound. When mawsd missed a file event by the window's end (`git.missed.run`, counted from the arm's start), the bound
- * is #908's, MISSED_STATUS_PER_MINUTE, and the report says so. `report` is a line a window, for the run's output.
+ * `git status` in each of `windows` (Acceptance 5, DL-53), held in whole reads over the span the probe saw, as
+ * gitPassCheck holds its passes: reads a period apart number at most `floor(span / period) + 1` in a span, the one more
+ * being the window's phase. The period is SHOWN_STATUS_PERIOD_S per shown root, or MISSED_STATUS_PERIOD_S once mawsd
+ * missed a file event by the window's end (`git.missed.run`, counted from the arm's start), and the report says which.
+ * The scene's one checkout is shown (the composer and the cards hold it), so a read of a root only listed would be one
+ * too many. The readings are per minute per shown root (countReadings' `roots`). `report` is a line a window.
  */
 export function gitStatusCheck(readings: Record<string, Record<string, number | null>>, windows: readonly string[] = PASS_WINDOWS): { misses: string[]; report: string[] } {
   const misses: string[] = [];
@@ -624,17 +625,20 @@ export function gitStatusCheck(readings: Record<string, Record<string, number | 
   for (const name of windows) {
     const at = readings[name];
     const rate = at?.['spawn.git.status'] ?? null;
+    const seconds = at?.seconds ?? null;
     const missed = at?.['git.missed.run'] ?? null;
-    if (rate === null || missed === null) {
+    if (rate === null || seconds === null || missed === null) {
       misses.push(`git status in ${name}: not read`);
       continue;
     }
+    const reads = Math.round(((rate * seconds) / 60) * 100) / 100;
+    const period = missed > 0 ? MISSED_STATUS_PERIOD_S : SHOWN_STATUS_PERIOD_S;
+    const bound = Math.floor(seconds / period) + 1;
     const inWindow = at?.['git.missed'] ?? 0;
-    const bound = missed > 0 ? MISSED_STATUS_PER_MINUTE : SHOWN_STATUS_PER_MINUTE;
     const why = missed > 0 ? `mawsd logged ${missed} missed file event${missed === 1 ? '' : 's'} by this window’s end (${inWindow} in it), so the bound is #908’s, one read per 5 s` : 'no missed file event logged, so the bound is one read a minute per shown root';
-    const line = `git status in ${name}: ${rate} a minute per shown root, at most ${bound}: ${why}`;
+    const line = `git status in ${name}: ${reads} read${reads === 1 ? '' : 's'} in ${seconds} s, at most ${bound} (one per ${period} s and one for the window’s phase): ${why}`;
     report.push(line);
-    if (rate > bound) misses.push(line);
+    if (reads > bound) misses.push(line);
   }
   return { misses, report };
 }
