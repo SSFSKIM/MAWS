@@ -133,6 +133,19 @@ describe('user row', () => {
     expect(wordsOf(lineOf(container)!)).toEqual([expect.any(String), 'Copy']);
   });
 
+  // UX wave U3b, landing 2 (decision 35, Interfaces §P): above a compaction the mount's entry decides; a message with no
+  // entry (below every compaction, or outside a mounted transcript) keeps today's test
+  it('draws Edit above a compaction only where its mount’s entry allows it, and keeps the time and Copy', () => {
+    const row = userRow('Recheck the low gauges.');
+    for (const [entry, edit] of [[false, false], [true, true], [undefined, true]] as const) {
+      const editAbove = { subscribe: () => () => {}, get: (id: string) => (id === row.id ? entry : undefined) };
+      const { container } = renderRow(row, { editAbove });
+      expect(screen.queryByRole('button', { name: 'Edit' }) !== null, String(entry)).toBe(edit);
+      expect(wordsOf(lineOf(container)!), String(entry)).toEqual(edit ? [expect.any(String), 'Copy', 'Edit'] : [expect.any(String), 'Copy']);
+      cleanup();
+    }
+  });
+
   it('draws no line under MAWS’s “You approved” line', () => {
     const { container } = renderRow({ ...userRow('approve and retry'), consent: { kind: 'command', subject: 'npm test' } });
     expect(container.querySelector('.transcript-consent')).not.toBeNull();

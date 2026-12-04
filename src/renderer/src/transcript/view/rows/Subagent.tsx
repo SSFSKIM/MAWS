@@ -18,6 +18,9 @@ import { SUBAGENT_GLYPHS } from '../../model/glyphs';
 import type { Row, SubagentRef } from '../../model/rows';
 import { NO_ACTIONS, useDisclosure, useTranscriptContext } from '../context';
 import { useTicker } from './parts';
+import { useShapeTurn } from '../../surface/context'; // perf-under-load M5a
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 type SubagentRowData = Extract<Row, { kind: 'subagent' }>;
 
@@ -83,9 +86,9 @@ function MoreGlyphs({ more, agents, details, open }: { more: boolean; agents: Su
 
 export function SubagentRow({ row }: { row: SubagentRowData }) {
   const { storeKey, actions } = useTranscriptContext();
-  const turn = useTranscriptStore((state) => (row.turnId === null ? undefined : state.entries[storeKey]?.state.turns.get(row.turnId)));
+  const turn = useShapeTurn(row); // perf-under-load M5a (board 951): the turn's shape, which a streamed delta does not move
   const working = !DONE.has(row.status);
-  const live = useTranscriptStore((state) => ticks(state, storeKey));
+  const live = useWhileShown(transcriptStore, (state) => ticks(state, storeKey));
   const now = useTicker(working && live);
   const open = actions.openSubagent === NO_ACTIONS.openSubagent ? null : actions.openSubagent;
   const details = new Map<string, string>();

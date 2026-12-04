@@ -9,7 +9,7 @@ import type { ArtifactLocation } from '@shared/artifacts/link'; // P4-B4
 import type { MachineRef } from '@shared/machine/ref';
 import type { ArtifactOpenAt } from '../../artifacts/open-at';
 import type { AskRowData, Cell, CellId, Row, RowId, Spill, SubagentRef, TurnId } from '../model/rows';
-import type { AnswerAction } from '../model/answer-actions'; // UX wave U3b
+import { editCrossing, type AnswerAction } from '../model/answer-actions'; // UX wave U3b
 import type { TaskId } from '@shared/graph/ids'; // UX wave U3
 import type { BlockedCall } from '../model/blocked'; // UX wave U1c
 import { WorkMotion } from './motion';
@@ -105,6 +105,12 @@ export interface TranscriptActions {
     /** Forks in place from before `rewindTo` (null: the whole conversation). Opens the fork's tab or says why not; never throws. */
     run(appSessionId: AppSessionId, rewindTo: MessageUuid | null): Promise<void>;
   };
+  // UX wave U3b, landing 2 (decision 35, Interfaces §P; ticket 698): Edit above a compaction is drawn only while the
+  // session's running process made every boundary its rewind crosses. Optional, with no default: a mount that omits it
+  // (the desk, another machine's terminal session) draws no Edit above any compaction.
+  /** The launch of the session's engine process while it runs (its status's `launchId`, the process neither `exiting` nor
+   *  `exited`); null when it does not run or this window holds no status for it. A hook. */
+  useRunningLaunch?(appSessionId: AppSessionId): string | null;
 }
 
 // UX wave U1c (the U1c document, Interfaces §D): what the control under a blocked call's line is given: the row's cell (a
@@ -188,13 +194,14 @@ export function fileLinksTurned(): boolean {
 }
 
 // Open/closed flags by id, kept per mounted transcript rather than in a row's own state; and the values a part keeps
-// past its own mount (a folded or virtualised composer's draft), by id.
+// past its own mount (a folded or virtualised composer's draft), by id. UX wave U3b, landing 2 (M9; Interfaces §K):
+// `open` and `close` set a flag outright, for find, which opens what holds a match and closes it again.
 export class Disclosures {
-  private open = new Set<string>();
+  private opened = new Set<string>();
   private values = new Map<string, unknown>();
   private keepers = new Map<string, Map<object, () => void>>();
   private listeners = new Set<() => void>();
-  isOpen = (id: string) => this.open.has(id);
+  isOpen = (id: string) => this.opened.has(id);
   has = (id: string) => this.values.has(id);
   kept = <T,>(id: string) => this.values.get(id) as T;
   // `by`, the mount that kept it, is not told: it holds the value already
@@ -212,8 +219,14 @@ export class Disclosures {
     };
   };
   toggle = (id: string) => {
-    if (!this.open.delete(id)) this.open.add(id);
+    if (!this.opened.delete(id)) this.opened.add(id);
     for (const listener of this.listeners) listener();
+  };
+  open = (id: string) => {
+    if (!this.opened.has(id)) this.toggle(id);
+  };
+  close = (id: string) => {
+    if (this.opened.has(id)) this.toggle(id);
   };
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -250,6 +263,65 @@ export class AnswerActionsStore implements AnswerActionsSource {
   }
 }
 
+// UX wave U3b, landing 2 (decision 35, Interfaces §P): whether Edit may be drawn on a message above a compaction. The mount
+// publishes, once per change of its list, the launches that made the boundaries each such message's rewind crosses, and
+// its running launch as it changes; a message's entry is whether that launch made every one. A message with no entry is
+// below every compaction. A row reads its own entry, so a change of either re-renders only the rows whose entry changed.
+export interface EditAboveSource {
+  subscribe(listener: () => void): () => void;
+  get(id: RowId): boolean | undefined;
+}
+export class EditAboveStore implements EditAboveSource {
+  private crossed: ReadonlyMap<RowId, readonly (string | null)[]> = new Map();
+  private running: string | null = null;
+  private entries = new Map<RowId, boolean>();
+  private listeners = new Set<() => void>();
+  get = (id: RowId) => this.entries.get(id);
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  publish(crossed: ReadonlyMap<RowId, readonly (string | null)[]>): void {
+    this.crossed = crossed;
+    this.settle();
+  }
+  setRunningLaunch(launch: string | null): void {
+    if (launch === this.running) return;
+    this.running = launch;
+    this.settle();
+  }
+  private settle(): void {
+    const next = new Map<RowId, boolean>();
+    let changed = false;
+    for (const [id, launches] of this.crossed) {
+      const edit = editCrossing(launches, this.running);
+      next.set(id, edit);
+      if (this.entries.get(id) !== edit) changed = true;
+    }
+    if (next.size !== this.entries.size) changed = true;
+    this.entries = next;
+    if (changed) for (const listener of this.listeners) listener();
+  }
+}
+
+// UX wave U3b, landing 2 (M10; decisions 31 and 34): what a mounted row asks to have its find marks registered, once the
+// mount's find chunk has loaded; before that, and in a transcript that is never searched, nothing. The chunk's mount sets
+// `attach`, and a row's frame calls it with its element while it stays mounted.
+export class FindMarks {
+  private current: ((row: RowId, element: Element) => () => void) | null = null;
+  private listeners = new Set<() => void>();
+  attach = () => this.current;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+  set(attach: ((row: RowId, element: Element) => () => void) | null): void {
+    if (attach === this.current) return;
+    this.current = attach;
+    for (const listener of this.listeners) listener();
+  }
+}
+
 export interface TranscriptContextValue {
   storeKey: string;
   variant: 'session' | 'child';
@@ -268,6 +340,13 @@ export interface TranscriptContextValue {
   // ("Your message"): a session another member owns names its owners
   promptAuthor?: (row: { id: string; messageUuid: string | null }) => string | null;
   answerActions?: AnswerActionsSource; // additive (UX wave U3b): absent outside a mounted transcript, which places none
+  editAbove?: EditAboveSource; // additive (UX wave U3b, landing 2): absent outside a mounted transcript, whose rows keep today's Edit
+  findMarks?: FindMarks; // additive (UX wave U3b, landing 2, M10): absent outside a mounted transcript, whose rows are never marked
+  // additive (UX wave U3b, landing 2): set only on find's off-screen drawing of a row (view/find/words.ts), whose words
+  // are all it is for. Its markdown draws code unhighlighted and a mermaid fence as code, and starts neither the
+  // highlighter nor mermaid's import: neither changes the words find reads (decision 27), and both cost a task find
+  // cannot split (decision 29)
+  offscreen?: true;
   // additive (board ticket 789): keep a row where it is on screen for the given time while rows above it open or close;
   // the mounted list's, absent outside one
   keepInPlace?: (rowId: RowId, ms: number) => void;
@@ -289,6 +368,13 @@ export const rowElementId = (idPrefix: string, rowId: string) => `${idPrefix}-${
 // E1: the app session a row belongs to: the store key is the session's id, or `<appSessionId>:<agentId>` for a child's
 // transcript (ipcSource), whose rows act on the parent session; null outside a mounted transcript.
 export const useRowSession = (): AppSessionId | null => sessionOfStoreKey(useContext(TranscriptContext).storeKey);
+const NO_SOURCE = () => () => {};
+/** UX wave U3b, landing 2 (decision 35): the row's entry of its mount's Edit rule above a compaction; undefined below every
+ *  compaction and outside a mounted transcript. */
+export function useEditAbove(id: RowId): boolean | undefined {
+  const source = useContext(TranscriptContext).editAbove;
+  return useSyncExternalStore(source?.subscribe ?? NO_SOURCE, () => source?.get(id));
+}
 /** The session of a transcript's store key (`<appSessionId>` or `<appSessionId>:<agentId>`); null for none. */
 export const sessionOfStoreKey = (storeKey: string): AppSessionId | null =>
   storeKey === '' ? null : ((storeKey.includes(':') ? storeKey.slice(0, storeKey.indexOf(':')) : storeKey) as AppSessionId);

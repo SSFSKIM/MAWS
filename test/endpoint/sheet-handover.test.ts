@@ -31,3 +31,20 @@ describe('a put’s outcome as its caller is told it', () => {
     expect(JSON.stringify(outcomeAsSeen(viewing(), outcome))).not.toMatch(/5eed0000/);
   });
 });
+
+// The C6 recomposition (A-F3): a surface mints its own inbox keys, and the key grammar admits a bare UUID, which is shaped
+// like a session id. A field that holds a key is never a session's, so it is kept
+describe('a put’s outcome whose keys are bare UUIDs', () => {
+  it('keeps every field that holds a key, and still leaves out a session the caller does not view', () => {
+    const [k1, k2, k3, k4] = [session(0xc8e1), session(0xc8e2), session(0xc8e3), session(0xc8e4)]; // bare UUIDs, as session ids are
+    const results = [
+      { key: k1, state: 'queued' },
+      { key: k2, state: 'too-late', kind: 'retract', at: AT, target: k1 },
+      { key: k3, state: 'retracted', kind: 'unseen', at: AT, by: k4, batch: k4 },
+    ];
+    const outcome = { state: 'done', result: { ok: true, results } };
+    expect(outcomeAsSeen(viewing(X), outcome)).toEqual(outcome);
+    const naming = { state: 'done', result: { ok: true, results: [{ key: k1, state: 'queued', keeper: Z }] } };
+    expect(outcomeAsSeen(viewing(X), naming)).toEqual({ state: 'done', result: { ok: true, results: [{ key: k1, state: 'queued' }] } });
+  });
+});

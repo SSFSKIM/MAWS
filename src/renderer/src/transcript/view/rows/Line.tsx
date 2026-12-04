@@ -14,7 +14,7 @@ export function ArrivalLine({ mark, markWords, fact = null, open, onToggle, chil
   return (
     <Tip content={fact?.content} description={fact?.description}>
       <button type="button" className="transcript-line-words" aria-expanded={open} onClick={onToggle}>
-        <span className="transcript-line-mark" aria-hidden="true">
+        <span className="transcript-line-mark" aria-hidden="true" data-find-skip="">
           {mark}
         </span>
         {markWords !== undefined && <span className="sr-only">{`${markWords} `}</span>}

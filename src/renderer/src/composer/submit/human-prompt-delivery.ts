@@ -46,9 +46,7 @@ export function waitForHumanPromptDelivery(appSessionId: AppSessionId, messageUu
     };
     if (signal?.aborted) return abort();
     signal?.addEventListener('abort', abort, { once: true });
-    off = client.on('session.eventBatch', (batch) => {
-      if (batch.appSessionId === appSessionId) observe(batch.events);
-    });
+    off = client.onSessionEvents({ appSessionId, kinds: ['user.message', 'command.lifecycle'] }, (batch) => observe(batch.events));
     // A stream adapter may replay synchronously on subscribe.
     if (settled) { cleanup(); return; }
     void client.invoke('session.events', { appSessionId, afterSeq: null, limit: null }).then((result) => {

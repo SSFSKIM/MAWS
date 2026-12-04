@@ -20,6 +20,8 @@ import type { UserRow } from './edit-prefill';
 import { INLINE_EDIT_LINE } from './inline-edit-copy';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../ui/tip';
 import { cancelInlineEdit, cancelRewind, confirmRewind, forkInlineEdit, keepEditing, resubmitProvider, rewindAgain, sendInlineEdit } from './resubmit-seam';
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 const BUTTON = 'rounded-sm px-2 py-0.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 disabled:text-fg-faint disabled:hover:bg-transparent';
 // The tooltips of the edit's buttons, which keyboard focus opens (board ticket 815)
@@ -61,7 +63,7 @@ export function BubbleEdit({ storeKey, row, children, client = ipc }: { storeKey
 
 function InlineEditor({ appSessionId, edit, client }: { appSessionId: AppSessionId; edit: InlineEdit; client: MawsBridge }) {
   const resubmit = useComposerStore((s) => resubmitRecordOf(s, appSessionId));
-  const status = useSessions((s) => s.engine.get(appSessionId) ?? null);
+  const status = useWhileShown(sessionsStore, (s) => s.engine.get(appSessionId) ?? null);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = field.current;
@@ -78,7 +80,7 @@ function InlineEditor({ appSessionId, edit, client }: { appSessionId: AppSession
   const locked = resubmit.sending || resubmit.state === 'rewinding' || resubmit.state === 'rewind_uncertain';
   const startingHere = resubmit.sending && !ready; // the edit is starting its session: Cancel may leave it
   const availability = useAvailability(appSessionId);
-  const holder = useSessions((s) => s.records.get(appSessionId)?.holder ?? null);
+  const holder = useWhileShown(sessionsStore, (s) => s.records.get(appSessionId)?.holder ?? null);
   const notStartable = ready ? null : availabilityRefusal(availability, holder, NOT_STARTABLE);
   const why = notStartable ?? (edit.kind === 'edit' && busy ? BUSY_REASON : null);
   // P2-A end

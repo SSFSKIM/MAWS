@@ -4,6 +4,7 @@
 // label starts where a line with a chevron starts its label (UX wave U2, decision 12). A completed block with no text
 // has no row outside a run (derive.ts, groups.ts: W1).
 import { liveBlockBuffer, useTranscriptStore } from '../../../stores/transcript';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 import { DisclosureBody } from '../../../ui/disclosure';
 import { thinkingLabel } from '../../model/copy';
 import { joinThoughts } from '../../model/groups';
@@ -11,6 +12,7 @@ import type { Row, TurnId } from '../../model/rows';
 import { useDisclosure, useTranscriptContext } from '../context';
 import { Chevron } from './parts';
 import { LiveThinkingLabel } from './ThinkingLabel';
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
 // UX wave U2 (O-27; the U2a document, M4 "One component, two identities", Interfaces §C): `id` keys the disclosure (a
 // row's own id; a run's line, its first member's cell id); `live`, while a member streams, is that member's block
@@ -29,7 +31,7 @@ export interface ThoughtLineProps {
 
 export function ThoughtLine({ id, turnId, live, text, fallback = '', ms, clock }: ThoughtLineProps) {
   const { storeKey } = useTranscriptContext();
-  const buffer = useTranscriptStore((state) => (live !== null && turnId !== null ? liveBlockBuffer(state.entries[storeKey], turnId, live.block) : null));
+  const buffer = useWhileShown(transcriptStore, (state) => (live !== null && turnId !== null ? liveBlockBuffer(state.entries[storeKey], turnId, live.block) : null)); // perf-under-load M7: held while not shown
   const [open, toggle] = useDisclosure(id);
   const shown = live !== null ? joinThoughts([text, buffer ?? fallback]) : text;
   const label = live !== null ? <LiveThinkingLabel startedAt={live.at} clock={clock} /> : thinkingLabel(false, ms);

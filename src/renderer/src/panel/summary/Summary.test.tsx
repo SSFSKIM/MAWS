@@ -29,6 +29,7 @@ import { useHasSources } from './Sources';
 import { Summary } from './Summary';
 import { preloadOf } from '../../test-support/preload-of';
 import { connectRequestCard } from '../../request-card'; // UX wave U1b
+import { setDocumentHidden } from '../../test-support/document-hidden'; // perf-under-load M7
 
 const P = at('project-a' as ProjectId);
 const Q = at('project-b' as ProjectId);
@@ -265,6 +266,23 @@ describe('floating session cards', () => {
     expect(within(region('Context')).getByText('42,812 of 200,000 tokens')).toBeTruthy();
     expect(within(region('Context')).getByText('Autocompacts at 167,000 tokens')).toBeTruthy();
     expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toContain('21%');
+  });
+
+  // perf-under-load M7, review round 1 (board 951): a sample that arrives while the window is hidden draws on return
+  it('holds the context figure still while the window is hidden, and draws the latest sample once shown again', async () => {
+    const sample = (totalTokens: number) => digest(A, { context: { percent: (totalTokens / 200_000) * 100, totalTokens, maxTokens: 200_000, autoCompactThreshold: null } });
+    act(() => useSessions.setState({ engine: new Map([[A, status(A)]]), digests: new Map([[A, sample(40_000)]]) }));
+    mount();
+    await open('Context');
+    expect(within(region('Context')).getByText('40,000 of 200,000 tokens')).toBeTruthy();
+    act(() => setDocumentHidden(true));
+    try {
+      act(() => useSessions.setState({ digests: new Map([[A, sample(90_000)]]) }));
+      expect(within(region('Context')).getByText('40,000 of 200,000 tokens'), 'the new sample waits').toBeTruthy();
+    } finally {
+      act(() => setDocumentHidden(false));
+    }
+    expect(within(region('Context')).getByText('90,000 of 200,000 tokens')).toBeTruthy();
   });
 
   it('shows the reported MCP states, never guesses that every listed connector is connected', async () => {

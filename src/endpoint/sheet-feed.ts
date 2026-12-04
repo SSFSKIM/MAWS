@@ -44,7 +44,7 @@ import type { SessionRanks } from './authorize';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
 import { Deferral, standsAtTake, successorsAsSeen, VIEWED } from './sheet-handover';
-import { NO_SESSION, prepareSheetStanding, type SheetStanding, type SheetVerdict } from './sheet-standing';
+import { NO_SESSION, prepareSheetStanding, unavailableWhy, type SheetStanding, type SheetVerdict } from './sheet-standing';
 import type { RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
 import { verifiedSheet, type SheetBindingSource } from './targets';
@@ -433,7 +433,7 @@ export class SheetFeeds {
     const first = step(NO_SESSION, 'view');
     if (first.is === 'moved') return 'moved';
     if (!feed.snapshotted) {
-      if (first.is === 'unavailable') return this.#unavailable(feed, 'its snapshot');
+      if (first.is === 'unavailable') return this.#unavailable(feed, `its snapshot: ${unavailableWhy(first)}`);
       const sessions = new Map<string, Summary>();
       const deferred: string[] = [];
       for (const session of [...summaries.keys()].sort()) {
@@ -503,7 +503,7 @@ export class SheetFeeds {
     if (verdict.is === 'moved') return { is: 'moved' };
     if (verdict.is === 'unavailable') {
       if (held !== null) {
-        this.#unavailable(feed, 'a change of a sheet it holds');
+        this.#unavailable(feed, `a change of a sheet it holds: ${unavailableWhy(verdict)}`);
         return { is: 'ended' };
       }
       // a session the device was given nothing of: nothing ends and nothing is sent; it stays told, worked out later
@@ -521,7 +521,7 @@ export class SheetFeeds {
   }
 
   #unavailable(feed: Feed, what: string): 'ended' {
-    this.#ctx.log(`endpoint: a sheet feed ended: the index's bindings could not be read for ${what}`);
+    this.#ctx.log(`endpoint: a sheet feed ended: ${what}`);
     feed.sub.end('unavailable');
     return 'ended';
   }

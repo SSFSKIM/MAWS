@@ -88,3 +88,58 @@ describe('synthetic transcript', () => {
     }
   });
 });
+
+// UX wave U3b, landing 2 (M11; acceptance 26): the two sessions whose one unit find cannot split, a very large turn and a
+// very large answer, each with a phrase no other text of the fixture holds, so a scene knows the count find must reach.
+describe('synthetic transcript with one very large turn or answer', () => {
+  const topLevel = (events: SessionEvent[]) => events.filter((event) => event.agentId === null);
+  const turnOf = (events: SessionEvent[], n: number) => {
+    const starts = events.flatMap((event, i) => (event.kind === 'turn.started' ? [i] : []));
+    return events.slice(starts[n - 1], starts[n] ?? events.length);
+  };
+
+  // turn 40 is a turn of every ordinary extra (a receipt every fifth, agents every tenth, a denial every fortieth), and the
+  // big turn has none of them: every call it makes is one of its own
+  it('gives the big turn exactly its calls, in runs of twenty, every tenth a shell call named by its number, and no other work', () => {
+    const events = synthesise({ turns: 40, seed: 1, bigTurn: { turn: 40, calls: 2_000 } });
+    for (const event of events) SessionEventSchema.parse(event);
+    const turn = turnOf(events, 40);
+    const uses = byKind(topLevel(turn), 'tool.use');
+    expect(uses).toHaveLength(2_000);
+    expect(uses.map((use) => use.toolUseId)).toEqual(Array.from({ length: 2_000 }, (_, i) => `toolu_40_big_${i + 1}`));
+    expect(byKind(turn, 'turn.ended')[0].permissionDenials).toEqual([]);
+    expect(byKind(turn, 'subagent.started')).toHaveLength(0);
+    const swept = uses.filter((use) => use.toolName === 'Bash' && /^Sweep gauge \d+$/.test(String((use.input as { description?: unknown }).description)));
+    expect(swept.map((use) => (use.input as { description: string }).description)).toEqual(Array.from({ length: 200 }, (_, i) => `Sweep gauge ${(i + 1) * 10}`));
+    const runs = new Set(uses.map((use) => use.apiMessageId));
+    expect(runs.size).toBe(100);
+    // the phrase is the big turn's alone: no other text of the fixture holds it
+    const elsewhere = JSON.stringify(events.filter((event) => !(event.kind === 'tool.use' && swept.includes(event)) && !(event.kind === 'assistant.block.complete' && event.block.type === 'tool_use')));
+    expect(elsewhere.toLowerCase()).not.toContain('sweep gauge');
+    expect(byKind(events, 'turn.ended')).toHaveLength(40);
+  });
+
+  it('gives the big answer at least its characters of markdown with tables and fences, "North gauge reading" closing every tenth section, streamed in few deltas', () => {
+    const events = synthesise({ turns: 40, seed: 1, bigAnswer: { turn: 23, chars: 200_000 } });
+    for (const event of events) SessionEventSchema.parse(event);
+    const turn = turnOf(events, 23);
+    const texts = byKind(turn, 'assistant.block.complete').filter((event) => event.block.type === 'text');
+    const answer = texts.at(-1)!;
+    const text = blockText(answer);
+    expect(text.length).toBeGreaterThanOrEqual(200_000);
+    expect(text).toMatch(/^\| Row \| Height \| Stable \|$/m);
+    expect(text).toMatch(/^```ts$/m);
+    const markers = text.match(/North gauge reading \d+\./g) ?? [];
+    expect(markers.length).toBeGreaterThanOrEqual(30);
+    expect(markers).toEqual(Array.from({ length: markers.length }, (_, i) => `North gauge reading ${(i + 1) * 10}.`));
+    const deltas = byKind(turn, 'assistant.block.delta').filter((delta) => delta.apiMessageId === answer.apiMessageId);
+    expect(deltas.map((delta) => delta.textDelta).join('')).toBe(text);
+    expect(deltas.length).toBeLessThanOrEqual(200);
+    const others = events.filter((event) => event !== answer && !deltas.includes(event as never));
+    expect(JSON.stringify(others).toLowerCase()).not.toContain('north gauge');
+  });
+
+  it('leaves a session without either option as it was', () => {
+    expect(synthesise({ turns: 30, seed: 7, bigTurn: undefined, bigAnswer: undefined })).toEqual(synthesise({ turns: 30, seed: 7 }));
+  });
+});

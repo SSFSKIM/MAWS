@@ -12,7 +12,7 @@ import { applyAskEvents, reloadAsks } from './store';
 
 export function connectAsks(client: MawsBridge = ipc): () => void {
   const offs = [
-    client.on('session.eventBatch', ({ appSessionId, events }) => {
+    client.onSessionEvents({ kinds: ['maws.ask.opened', 'maws.ask.answered', 'maws.ask.cancelled'] }, ({ appSessionId, events }) => {
       applyAskEvents(appSessionId as AppSessionId, events);
     }),
     client.on('engine.hostState', (host, from) => {

@@ -3,11 +3,18 @@
 // highlighter's timers, M7's gauges) are counted in the page's own modules (@shared/perf/counters) and read here, never
 // through the bridge. When the preload says a test launch switched the probe on (`window.__maws_loadProbeOn`), counting
 // starts and `window.__maws_loadProbe.read()` answers what has been counted since, which a test reads with
-// `page.evaluate`. Otherwise nothing counts and nothing is put on the window.
+// `page.evaluate`. Otherwise nothing counts and nothing is put on the window. perf-under-load M18: the switch diagnostic
+// also turns the markdown parse cache off and on through it (`parseCache(on)`), to time switches both ways in one run,
+// and reads what the cache holds (`parseCacheSize()`).
 import { holdProbe, readProbe, type Counters } from '@shared/perf/counters';
+import { parseCacheOn, parseCacheSize, setParseCache } from '../transcript/view/markdown/parse-cache';
 
 export interface PageLoadProbe {
   read(): { at: number; counters: Counters; gauges: Record<string, number>; hist: Record<string, number[]> };
+  /** Sets the markdown parse cache on or off (emptied either way) when given a value, and answers whether it is on. */
+  parseCache(on?: boolean): boolean;
+  /** What the parse cache holds now: entries, their source characters and the objects in their trees. */
+  parseCacheSize(): { entries: number; chars: number; objects: number };
 }
 
 declare global {
@@ -29,6 +36,11 @@ export function installLoadProbe(win: ProbeWindow): () => void {
       const { counters, gauges, hist } = readProbe(at) ?? { counters: {}, gauges: {}, hist: {} };
       return { at, counters, gauges, hist };
     },
+    parseCache(on) {
+      if (on !== undefined) setParseCache(on);
+      return parseCacheOn();
+    },
+    parseCacheSize,
   };
   return () => {
     release();

@@ -1,7 +1,8 @@
 // What the Subagents lists, the drill-in and the summary share: the one-second ticker, a node's glyph ref (C6's
 // `SubagentGlyph` takes a `SubagentRef`, and the mark follows the task id, so a row, the transcript and the summary
 // agree), a finished agent's outcome line, and the agent a tool-use id started.
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
+import { useSecondClock } from '../../../app/second-clock';
 import { ATTENTION_HEADINGS } from '@shared/attention/headings';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AgentId, TaskId, ToolUseId } from '@shared/graph/ids';
@@ -49,24 +50,18 @@ export function setAgentsClock(at: number | null): void {
   clockListeners.forEach((listener) => listener());
 }
 
+const subscribeFixed = (listener: () => void) => {
+  clockListeners.add(listener);
+  return () => void clockListeners.delete(listener);
+};
+const fixedNow = () => fixedAt;
+
+// perf-under-load M7 (board 951): the rows' one clock (app/second-clock.ts), aligned to whole seconds and stopped while
+// the tool is not shown, which draws a slow ticker once a period; the harness's fixed time when it fixed one.
 export function useTicker(active: boolean, periodMs = 1000): number {
-  const [now, setNow] = useState(wallClock);
-  useEffect(() => {
-    const listener = () => setNow(wallClock());
-    clockListeners.add(listener);
-    return () => void clockListeners.delete(listener);
-  }, []);
-  useEffect(() => {
-    if (!active) return;
-    const tick = () => setNow(wallClock());
-    const first = setTimeout(tick, 0); // the clock as the ticker (re)activates, off the effect's own pass
-    const timer = setInterval(tick, periodMs);
-    return () => {
-      clearTimeout(first);
-      clearInterval(timer);
-    };
-  }, [active, periodMs]);
-  return now;
+  const fixed = useSyncExternalStore(subscribeFixed, fixedNow, fixedNow);
+  const now = useSecondClock(active && fixed === null, periodMs);
+  return fixed ?? now;
 }
 
 export function refOf(node: TaskNode): SubagentRef {

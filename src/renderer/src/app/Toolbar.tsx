@@ -23,7 +23,7 @@ import { useLayout } from '../stores/layout';
 import { activeTab, currentSet } from '../stores/layout-model';
 import { branchLabel } from '../sessions/branch-label';
 import { workingBranch } from '@shared/sessions/working-folder'; // UX wave U8c-2
-import { useSessions, type ListedSession } from '../stores/sessions';
+import { selectListRecords, useSessions, type ListedSession } from '../stores/sessions';
 import { Icon, IconButton, SidebarIcon } from './IconButton';
 import { HiddenHeading } from '../ui/hidden-heading';
 import { NamedGlyph } from '../ui/glyph';
@@ -54,6 +54,9 @@ import { LIBRARY_COPY } from '../library/copy';
 import { BROWSER_COPY } from '../tools/browser/copy';
 // E4a end
 import { CHANNEL } from '../channel/copy'; // P5 O8 M7a
+import { readable, useWhileShown } from './shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
 
@@ -106,11 +109,10 @@ export function Toolbar() {
   const geometry = useShellGeometry();
   const overlay = useShellView((s) => s.sidebarOverlay);
   const tab = useLayout((s) => activeTab(s.main));
-  const records = useSessions((s) => s.records);
-  const recordsVersion = useSessions((s) => s.recordsVersion);
-  const listed = useSessions((s) => s.listed); // P5 O7 M6: another machine's listed rows count
-  const waiting = useAttention((s) => selectNeedsYou(s, { records, recordsVersion, listed }).filter((row) => row.tier === 1).length);
-  const tone = useAttention((s) => waitingTone(selectNeedsYou(s, { records, recordsVersion, listed }).filter((row) => row.tier === 1))); // L5
+  const { records, version: recordsVersion } = useWhileShown(sessionsStore, selectListRecords); // perf-under-load M7: no append moves the count
+  const listed = useWhileShown(sessionsStore, (s) => s.listed); // P5 O7 M6: another machine's listed rows count
+  const waiting = useWhileShown(attentionStore, (s) => selectNeedsYou(s, { records, recordsVersion, listed }).filter((row) => row.tier === 1).length);
+  const tone = useWhileShown(attentionStore, (s) => waitingTone(selectNeedsYou(s, { records, recordsVersion, listed }).filter((row) => row.tier === 1))); // L5
   const overviewOpen = useLayout((s) => s.overviewOpen);
   const destination = useLayout((s) => s.destination); // UX wave U7b
   const appSessionId = tab?.kind === 'session' ? tab.appSessionId : null;
@@ -206,14 +208,14 @@ const BoardIcon = () => (
 // UX wave U6b-4a: Open in, after the session's actions and before Share, for a record and for another machine's terminal
 // session (drawn disabled there, saying where the folder is).
 function SessionMenuOverflow({ appSessionId }: { appSessionId: AppSessionId }) {
-  const record = useSessions((s) => s.records.get(appSessionId));
+  const record = useWhileShown(sessionsStore, (s) => s.records.get(appSessionId));
   const bridged = useLaneAState(appSessionId)?.bridge === 'live'; // P5 O9 M5: Take over and Fork for a bridged terminal session
   const remote = useRemoteLaneA(appSessionId) && !record;
   const controls = useSessionControls(appSessionId);
   const remoteReading = useReaderRowsOf(appSessionId) !== 'refused'; // P5 O8 M6a
   const shareable = useCanShare(appSessionId); // P5 O8 M6b
   const ownable = useCanAddOwner(appSessionId); // P5 O8 M5b
-  const mine = useSessions((s) => s.listed.get(appSessionId)?.mine ?? false); // the UX wave, U9: the listing's
+  const mine = useWhileShown(sessionsStore, (s) => s.listed.get(appSessionId)?.mine ?? false); // the UX wave, U9: the listing's
   const elsewhere = useOtherMachine(appSessionId) !== null; // UX wave U6b-4a: by its address, before any record arrives
   if (remote) {
     const takeOver = controls?.capability('take-over') ?? null;

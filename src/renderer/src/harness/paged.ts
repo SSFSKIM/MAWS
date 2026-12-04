@@ -41,6 +41,7 @@ export function pagedSource(key: string, fixture: readonly SessionEvent[], delay
       return page(input);
     }) as never as MawsBridge['invoke'],
     on: (() => () => {}) as MawsBridge['on'],
+    onSessionEvents: () => () => {}, // perf-under-load M3: no live events
     pathForFile: () => '',
   };
   return ipcSourceOver(client, key as AppSessionId);

@@ -512,6 +512,50 @@ describe('an answer at its hand-over (M4’s fix round)', () => {
   });
 });
 
+// The C6 recomposition (A-F1): a record a newer sminos wrote still names its keeper in its state. The app on another Mac
+// reads such a sheet from its summary, as C6.2 built it ("This sheet was written by a newer sminos."), on the keeper's
+// standing; a view answers the no-sheet page, and nothing else of the record is handed over.
+describe('a record a newer sminos wrote, on another Mac', () => {
+  it('is listed and sent unreadable to a caller granted on its keeper, under either address, and to one granted on X alone not at all', async () => {
+    const w = await sheetWorld();
+    const { A, B, C, b1, c1 } = w.org;
+    const [X, Y] = [session(0xc8a8), session(0xc8a9)];
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'view' }] });
+    w.records.set({ lane: 'A', session: Y, owners: [A], shares: [{ member: C, grade: 'view' }] });
+    // moved to Y, then rewritten with a closing of a kind this build does not read
+    rewriteState(w.home, X, (state) => ({ ...state, keeper: Y, keeperGen: 1, closed: { ...state.closed, q9: { how: 'expired', at: AT, revision: 1, asker: 'main' } } }));
+    await until(() => w.service.summary(X)?.unreadable === true, 'the service holds the record unreadable');
+    const sessions = (answer: unknown) => (answer as { output?: { sessions?: unknown[] } }).output?.sessions;
+    const c = await w.open(c1, C, ['rl2.sheet']);
+    expect(sessions(await c.list())).toEqual([expect.objectContaining({ session: X, unreadable: true, open: 0, keeper: Y })]);
+    expect(await c.subscribe()).toMatchObject({ t: 'subbed' });
+    await until(() => c.snapshots().length > 0, 'the feed’s snapshot');
+    expect(c.snapshots().at(-1)!.sessions).toEqual([expect.objectContaining({ session: X, unreadable: true })]);
+    for (const address of [X, Y]) expect(await c.view(address), address).toEqual({ ok: true, output: expect.objectContaining({ session: address, exists: false, items: [] }) });
+    const b = await w.open(b1, B, ['rl2.sheet']);
+    expect(sessions(await b.list())).toEqual([]);
+    expect(await b.view(X)).toEqual({ ok: false, code: 'grade' });
+  });
+});
+
+// The C6 recomposition (A-F3): a surface mints its own keys, and the key grammar admits a bare UUID, which is shaped like a
+// session id. A put's outcome keeps its keys, or the app could not read it and would send the Send again forever.
+describe('a put whose keys are bare UUIDs', () => {
+  it('tells its caller the keys, in its outcome and in its query', async () => {
+    const w = await sheetWorld();
+    const { A, a1 } = w.org;
+    const X = session(0xc8aa);
+    seedRecord(w.home, 'two-surfaces', 'before', X);
+    w.records.set({ lane: 'A', session: X, owners: [A] });
+    const a = await w.open(a1, A);
+    const key = session(0xc8ab); // a bare UUID, as a session id is
+    const put = await a.put(X, [answer(key)]);
+    expect(put.outcome).toMatchObject({ state: 'done', result: { ok: true, results: [{ key, state: 'queued' }] } });
+    expect(await settled(() => a.query(put.action))).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true, results: [{ key, state: 'queued' }] } } });
+  });
+});
+
 // The dispatcher's ruling (M4): a record that fell back names the session the conversation moved to only to a caller
 // whose standing admits that session's sheet; to any other it says the conversation moved and names nobody
 describe('a record that fell back, in the machine’s list', () => {

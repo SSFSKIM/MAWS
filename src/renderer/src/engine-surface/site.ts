@@ -88,7 +88,7 @@ export function connectEngineSurface(client: MawsBridge = ipc): () => void {
   };
   look(useSessions.getState().engine);
   const offSessions = useSessions.subscribe((s, prev) => { if (s.engine !== prev.engine) look(s.engine); });
-  const offEvents = client.on('session.eventBatch', ({ appSessionId, events }) => {
+  const offEvents = client.onSessionEvents({ kinds: ['plugin.invalidate'] }, ({ appSessionId, events }) => {
     if (events.some((event) => event.kind === 'plugin.invalidate')) invalidateSession(appSessionId as AppSessionId);
   });
   const offStatus = client.on('session.status', ({ appSessionId, status }) => {

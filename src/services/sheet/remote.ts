@@ -17,7 +17,9 @@
 // session has a role on, naming that keeper where it is another session.
 //
 // M4's fix round: an answer's provenance is the record's as that answer read it, a fallback included (`fellBack`); a
-// record that cannot be read names none, so the endpoint hands nothing of it over. `sheet.session` with `verify` names the
+// record that cannot be read and names no keeper names none, so the endpoint hands nothing of it over. The C6
+// recomposition (A-F1): one whose state still names its keeper names that keeper, and its answers hold nothing of it but
+// that it cannot be read (the phone's page says `unreadable`; a summary says so). `sheet.session` with `verify` names the
 // record's provenance as the disk holds it then (`SheetService.current`), which the endpoint checks an answer against at
 // its hand-over; a phone's body comes of the one verified read that admitted it.
 import { createHash } from 'node:crypto';
@@ -31,7 +33,7 @@ import { SHEET_BINDING_UNREAD, keeperOf, type SheetBody, type SheetLine, type Sh
 import { NEUTRAL_DOOR, SHEET_LOOKUP_ENTRY_BYTES, cutPages, viewItems, withdrawnOf, type SheetLookup, type SheetViewItem, type SheetViewPage } from '@shared/sheet/view';
 import type { SheetProvenance, SheetService, VerifiedRead } from './service';
 
-/** C8: the provenance an answer names: the record's as it was read, all of it, or none (a record that cannot be read). */
+/** C8: the provenance an answer names: the record's as it was read, all of it, or none (a record that cannot be read and names no keeper). */
 export type SheetKeptAnswer = Partial<SheetProvenance>;
 
 type ClientClass = 'native-mac' | 'web-cards';
@@ -78,7 +80,8 @@ export async function viewPage(service: Pick<SheetService, 'read' | 'door' | 're
 /**
  * C8 (N21): the provenance of the record `model` is, as it was read for an answer (M4's fix round: whether it fell back
  * too); with no model, for a session no record names, the session itself at generation 0, as the endpoint's standing
- * check judges it; for one whose record cannot be read, none: nothing names its keeper, and nothing of it is handed over.
+ * check judges it; for one whose record cannot be read, the keeper its state still names (A-F1), else none: nothing
+ * names its keeper, and nothing of it is handed over.
  */
 export function keptOf(service: Pick<SheetService, 'resolve'>, session: string, model: SheetModel | null): SheetKeptAnswer {
   if (model !== null) return { keeper: keeperOf(model), keeperGen: model.keeperGen ?? 0, ...(model.fallback === undefined ? {} : { fellBack: true as const }) };

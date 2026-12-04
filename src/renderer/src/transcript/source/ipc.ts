@@ -669,8 +669,7 @@ function sessionSource(client: MawsBridge, appSessionId: AppSessionId): Transcri
           if (latest === subscription) for (const held of gaps) tellGap(held.gap, held.place);
         });
       };
-      const off = client.on('session.eventBatch', (batch) => {
-        if (batch.appSessionId !== appSessionId) return;
+      const off = client.onSessionEvents({ appSessionId }, (batch) => {
         // P5 O7 M8, by arrival: only a turn of the parent's own, as the key shows it (a child's slice is not)
         if ((subscription.gapped || heldHeal !== null) && batch.events.some((event) => isTurnEvent(event) && shown(event))) liveTurnArrived();
         subscription.batch?.();
@@ -1021,9 +1020,7 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
     subscribe(listener) {
       const subscriber: Subscriber = { listener, held: [], ended: new AbortController() };
       subscribers.add(subscriber);
-      const off = client.on('session.eventBatch', (batch) => {
-        if (batch.appSessionId === appSessionId) receive(subscriber, batch.events);
-      });
+      const off = client.onSessionEvents({ appSessionId }, (batch) => receive(subscriber, batch.events));
       const offFollow = client.on('fs.followState', (state) => {
         // Both resume and the index's live-status handling stop all session followers. The child's stopped event
         // comes after its entry was removed, unlike parent status (which can precede the index's queued unfollow).
@@ -1171,6 +1168,42 @@ function childSource(client: MawsBridge, appSessionId: AppSessionId, agentId: Ag
 // state in the store.
 const sources = new WeakMap<MawsBridge, Map<string, TranscriptSource>>();
 
+// perf-under-load M4 (board 951): a cached source is let go with its key's state: when the store lets the key go (a
+// detached key it evicts, one dropped: its `onForgotten`), and, for a source obtained and never attached, when
+// `UNATTACHED_SOURCE_MS` ends with the store holding nothing of the key. Each source is reached by its key, and each
+// client by a weak reference, so the cache keeps no client alive (a source holds its client, and the WeakMap above lets
+// both go together) and nothing is scanned as the store writes.
+export const UNATTACHED_SOURCE_MS = 60_000;
+interface Cached {
+  client: WeakRef<MawsBridge>;
+  source: WeakRef<TranscriptSource>;
+}
+const cached = new Map<string, Set<Cached>>(); // by key
+let offForgotten: (() => void) | null = null;
+function letGo(key: string, item: Cached): void {
+  const client = item.client.deref();
+  const known = client === undefined ? undefined : sources.get(client);
+  if (known !== undefined && known.get(key) === item.source.deref()) known.delete(key);
+  const items = cached.get(key);
+  items?.delete(item);
+  if (items?.size === 0) cached.delete(key);
+  if (cached.size === 0) {
+    offForgotten?.();
+    offForgotten = null;
+  }
+}
+function cache(client: MawsBridge, key: string, source: TranscriptSource): void {
+  const item: Cached = { client: new WeakRef(client), source: new WeakRef(source) };
+  cached.set(key, (cached.get(key) ?? new Set()).add(item));
+  offForgotten ??= useTranscriptStore.getState().onForgotten((forgotten) => {
+    for (const each of [...(cached.get(forgotten) ?? [])]) letGo(forgotten, each);
+  });
+  setTimeout(() => {
+    const store = useTranscriptStore.getState();
+    if (store.entries[key] === undefined && !store.attached(key)) letGo(key, item);
+  }, UNATTACHED_SOURCE_MS);
+}
+
 // P5 O7 M2: where a held gap goes, and whether an event of the history is at or after it: an event of the gap's launch
 // (by its live journal id, `<app>:<launchId>:<seq>:<i>`) at or after `at`, or any of the launch's without one.
 interface GapPlace {
@@ -1185,12 +1218,32 @@ function atOrAfter(event: SessionEvent, bareApp: string, { launchId, at }: GapPl
   return seq > at.seq || (seq === at.seq && idx >= (at.idx ?? 0));
 }
 
+// Landing 2 review (board 951, scalpel-2#1): a source the store attaches is the one the cache hands out. A tab gets its
+// source during render, and on a tab switch the outgoing tab's cleanup can evict the key (letting this source go)
+// before the returning tab's effect attaches it. The store subscribes only when it attaches, so the subscribe puts the
+// source back first, and a second consumer gets this same object and joins its attachment instead of replacing it.
 export function ipcSourceOver(client: MawsBridge, appSessionId: AppSessionId, agentId?: AgentId): TranscriptSource {
   const key = agentId === undefined ? appSessionId : `${appSessionId}:${agentId}`;
   let known = sources.get(client);
   if (!known) sources.set(client, (known = new Map()));
   let source = known.get(key);
-  if (!source) known.set(key, (source = agentId === undefined ? sessionSource(client, appSessionId) : childSource(client, appSessionId, agentId)));
+  if (!source) {
+    const made = agentId === undefined ? sessionSource(client, appSessionId) : childSource(client, appSessionId, agentId);
+    const own: TranscriptSource = {
+      ...made,
+      subscribe(listener) {
+        let mine = sources.get(client);
+        if (!mine) sources.set(client, (mine = new Map()));
+        if (mine.get(key) !== own) {
+          mine.set(key, own);
+          cache(client, key, own);
+        }
+        return made.subscribe(listener);
+      },
+    };
+    known.set(key, (source = own));
+    cache(client, key, source);
+  }
   return source;
 }
 

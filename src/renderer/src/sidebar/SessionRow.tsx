@@ -10,7 +10,8 @@ import { PinIcon } from '../app/IconButton';
 import { MachineChip } from '../app/MachineChip';
 import { greyWords, useMachineMark } from '../app/machine-mark';
 import { RowHideButton, SessionOverflow } from './menus';
-import { useNow } from '../app/use-now';
+import { nowClock } from '../app/use-now';
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 import { GlyphMark } from '../attention/GlyphMark';
 import { glyphFor } from '../attention/glyph';
 import { selectPendingOf, useAttention } from '../stores/attention';
@@ -24,28 +25,34 @@ import { RowTitle, useOwnersLabel } from './RowTitle'; // P5 O8 M5
 import { ReachMark } from './ReachMark'; // P5 O8 M6b
 import { setSessionUnread } from '../keymap/session-navigation';
 import { displayTitle } from '../sessions/title';
+const attentionStore = readable(useAttention); // perf-under-load M7: the store as `useWhileShown` reads it
+const sessionsStore = readable(useSessions); // perf-under-load M7: the store as `useWhileShown` reads it
 
 export const SESSION_DRAG_TYPE = 'application/x-maws-session';
 
 // The left inset: one step for each of nested under its lineage parent and indented under the Hidden row (UX wave U7).
 export const rowInset = (nested: boolean, indented: boolean): string => ['px-[7px]', 'pr-[7px] pl-[30px]', 'pr-[7px] pl-[53px]'][Number(nested) + Number(indented)];
 
-export function SessionRow({ record, level, nested, indented = false }: { record: SessionRecord; level: number; nested: boolean; indented?: boolean }) {
-  const id = record.appId;
-  const digest = useSessions((s) => s.digests.get(id));
-  const seenAt = useSessions((s) => selectSeenAt(s, id)); // P5 O7 M10: a remote record's activity past the record
-  const listing = useSessions((s) => s.listed.get(id)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
+export function SessionRow({ record: ranked, level, nested, indented = false }: { record: SessionRecord; level: number; nested: boolean; indented?: boolean }) {
+  const id = ranked.appId;
+  // perf-under-load M7 (board 951): the list hands the record as it ranks it, which may hold an earlier last-record time
+  // (stores/sessions.ts, `selectListRecords`); the row draws the record as it is, so an append renders this row alone
+  // Review round 1: the row's live reads hold still while the window is hidden, and read once when it shows again
+  const record = useWhileShown(sessionsStore, (s) => s.records.get(id)) ?? ranked;
+  const digest = useWhileShown(sessionsStore, (s) => s.digests.get(id));
+  const seenAt = useWhileShown(sessionsStore, (s) => selectSeenAt(s, id)); // P5 O7 M10: a remote record's activity past the record
+  const listing = useWhileShown(sessionsStore, (s) => s.listed.get(id)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
   // E3 start: a side thread or fork nested under its parent (level 3 and deeper, its real depth for assistive tech) is
   // indented one step whatever its depth, marked `↳` and captioned by its anchor's label; one listed as a root says
   // whose it is (the parent's title when the store holds it)
-  const parentTitle = useSessions((s) => {
+  const parentTitle = useWhileShown(sessionsStore, (s) => {
     const parent = record.lineage === null ? undefined : s.records.get(record.lineage.parentAppSessionId);
     return parent === undefined ? null : displayTitle(parent);
   });
   const caption = lineageCaption(record, nested, parentTitle);
   // E3 end
-  const pending = useAttention((s) => selectPendingOf(s, id));
-  const now = useNow();
+  const pending = useWhileShown(attentionStore, (s) => selectPendingOf(s, id));
+  const now = useWhileShown(nowClock, (at) => at);
   const tree = useTree();
   const nodeId = sessionNodeId(id);
   const glyph = glyphFor(record, digest ?? null, pending, listing);
@@ -76,7 +83,7 @@ export function SessionRow({ record, level, nested, indented = false }: { record
         // I2: a click replaces the focused pane's session; ⌘-click and a middle-click open a tab of its own (Chrome's rule)
         onClick={(event) => useLayout.getState().openSession(id, event.metaKey ? { how: 'tab' } : {})}
         onAuxClick={(event) => event.button === 1 && useLayout.getState().openSession(id, { how: 'tab' })}
-        className={`group/session relative flex h-(--row-h) cursor-default items-center gap-[5px] rounded-sm ${rowInset(nested, indented)} outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 ${selected ? 'bg-bg-active' : ''}`}
+        className={`group/session relative flex h-(--row-h) [content-visibility:auto] [contain-intrinsic-size:auto_var(--row-h)] cursor-default items-center gap-[5px] rounded-sm ${rowInset(nested, indented)} outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 ${selected ? 'bg-bg-active' : ''}`}
       >
         {workingWorktree(record) !== null && <span data-testid="row-branch" role="img" aria-label="Worktree" className="shrink-0 text-ui-sm text-fg-faint">⎇</span>}
         {/* E3 */}

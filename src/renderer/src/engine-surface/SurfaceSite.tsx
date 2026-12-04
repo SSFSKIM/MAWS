@@ -131,19 +131,16 @@ function ScrollingSite({ site, children }: { site: Site & { component: ScrollSit
   // a plugin's own moves of the ring and the window
   useEffect(
     () =>
-      site.client.on('session.eventBatch', ({ appSessionId, events }) => {
-        if (appSessionId !== site.appSessionId) return;
+      site.client.onSessionEvents({ appSessionId: site.appSessionId, kinds: ['plugin.scroll'] }, ({ events }) => {
         const container = ref.current;
         if (!container) return;
         for (const event of events) {
-          if ((event.kind !== 'plugin.focus' && event.kind !== 'plugin.scroll') || event.component !== site.component || event.instanceId !== site.instanceId) continue;
-          if (event.kind === 'plugin.scroll') {
-            movement.current += 1;
-            following.current = event.followEnd;
-            const line = lineHeight(container);
-            moveTo(container, event.followEnd ? container.scrollHeight : event.offset * line, placed);
-            lastOffset.current = event.followEnd ? Math.round(container.scrollTop / line) : event.offset;
-          }
+          if (event.kind !== 'plugin.scroll' || event.component !== site.component || event.instanceId !== site.instanceId) continue;
+          movement.current += 1;
+          following.current = event.followEnd;
+          const line = lineHeight(container);
+          moveTo(container, event.followEnd ? container.scrollHeight : event.offset * line, placed);
+          lastOffset.current = event.followEnd ? Math.round(container.scrollTop / line) : event.offset;
         }
       }),
     [site.client, site.appSessionId, site.component, site.instanceId],

@@ -1,6 +1,6 @@
 // A `MawsBridge` for renderer store tests (P5 O6 M2: on `TEST_MACHINE`, so the ids it carries are addresses on it): records the order of subscriptions and invocations, lets a test answer each
 // command when it chooses (so snapshot/event races can be staged in either order), and delivers events by name.
-import type { CommandName, CommandResult, EventName, MawsBridge } from '../../src/shared/ipc/schema';
+import type { CommandName, CommandResult, EventName, EventPayload, MawsBridge, SessionEventsInterest } from '../../src/shared/ipc/schema';
 import type { IpcError } from '../../src/shared/ipc/errors';
 import type { MachineRef } from '../../src/shared/machine/ref';
 import { TEST_MACHINE } from './machine';
@@ -20,6 +20,24 @@ export interface FakeClient {
   sessions(name: CommandName): (string | undefined)[]; // P5 O7 M4: the session (or M4c's tab) each invocation's options named, in order
 }
 
+type Heard = (payload: unknown, from: { machine: MachineRef }) => void;
+
+/**
+ * perf-under-load M3 (Interfaces §E): a fake's `onSessionEvents` over its own `on`: a batch delivered to its
+ * `session.eventBatch` listeners, already in the page's form, reaches each listener whose declared interest it meets.
+ */
+export function sessionEventsOver(on: (name: EventName, listener: Heard) => () => unknown): MawsBridge['onSessionEvents'] {
+  return (interest: SessionEventsInterest, listener) => {
+    const off = on('session.eventBatch', (payload, from) => {
+      const batch = payload as EventPayload<'session.eventBatch'>;
+      if (interest.appSessionId !== undefined && batch.appSessionId !== interest.appSessionId) return;
+      if (interest.kinds !== undefined && !batch.events.some((event) => interest.kinds!.includes(event.kind))) return;
+      listener(batch, from);
+    });
+    return () => void off();
+  };
+}
+
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // `auto` answers a command at once: with the value, or with the value a function computes from the input (and the
@@ -28,12 +46,18 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 // snapshot reads it after the journal's, and a test staging the journal read has no reason to stage this one too).
 export function fakeClient(given: Partial<Record<CommandName, unknown>> = {}): FakeClient {
   const auto: Partial<Record<CommandName, unknown>> = { 'session.appEvents': { events: [] }, ...given };
-  const listeners = new Map<string, Set<(payload: unknown, from: { machine: MachineRef }) => void>>();
+  const listeners = new Map<string, Set<Heard>>();
   const waiting = new Map<string, ((result: CommandResult<CommandName>) => void)[]>();
   const inputs = new Map<string, unknown[]>();
   const named = new Map<string, (MachineRef | undefined)[]>();
   const madeFrom = new Map<string, (string | undefined)[]>();
   const calls: string[] = [];
+  function listen(name: EventName, listener: Heard) {
+    calls.push(`on ${name}`);
+    if (!listeners.has(name)) listeners.set(name, new Set());
+    listeners.get(name)!.add(listener);
+    return () => listeners.get(name)!.delete(listener);
+  }
   const client = {
     localMachine: TEST_MACHINE,
     // the client's `opts`, or the machine the page's client hands a bridge (installed as `window.maws`)
@@ -49,12 +73,8 @@ export function fakeClient(given: Partial<Record<CommandName, unknown>> = {}): F
       }
       return new Promise<CommandResult<CommandName>>((resolve) => waiting.set(name, [...(waiting.get(name) ?? []), resolve]));
     },
-    on(name: EventName, listener: (payload: unknown, from: { machine: MachineRef }) => void) {
-      calls.push(`on ${name}`);
-      if (!listeners.has(name)) listeners.set(name, new Set());
-      listeners.get(name)!.add(listener);
-      return () => listeners.get(name)!.delete(listener);
-    },
+    on: listen,
+    onSessionEvents: sessionEventsOver(listen),
   } as unknown as MawsBridge;
   const answer = async (name: CommandName, result: CommandResult<CommandName>, nth = 0) => {
     const queue = waiting.get(name) ?? [];
