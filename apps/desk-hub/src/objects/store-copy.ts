@@ -521,6 +521,8 @@ export class StoreCopy {
       }
       for (const other of others) this.removeCopy(kind, other.id, ARRIVING, now);
     }
+    // Before the kind's baseline, what a record is taken with is backlog however it is taken: whole, arriving or erased.
+    this.notices.taken(kind, id, envelope.notice);
     if (held && held.digest === digest) return { id, taken: true, digest, lacks: [] };
     this.removeCopy(kind, id, ARRIVING, now);
     const lapses = envelope.lapses === null ? null : Date.parse(envelope.lapses);

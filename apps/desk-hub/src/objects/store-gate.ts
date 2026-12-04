@@ -522,7 +522,7 @@ export class StoreGate {
       if (!pushing) return;
       const prepared = await this.pushes.prepare(judged.planned);
       // What may leave is judged where it leaves: no await between this look and the fetches `deliver` begins.
-      return this.pushes.deliver(prepared, report);
+      if (this.chain.head()?.state.version === judged.version && this.records.certsVersion() === judged.certs) return this.pushes.deliver(prepared, report);
     }
     if (pushing) console.log(JSON.stringify({ desk: 'registry', event: 'store-push-unjudged', notices: report.notices.length, privates: report.privates.length }));
   }

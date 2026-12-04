@@ -254,7 +254,7 @@ export class Registry extends DurableObject<Env> {
     this.storePushes = new StorePushes(
       ctx.storage,
       { prepare: (targets, payload) => this.preparePushes(targets, payload), deliver: (prepared) => this.deliverPushes(prepared) },
-      () => true,
+      () => storeConfig(env) !== null,
     );
     this.storeGate = new StoreGate(
       ctx,
