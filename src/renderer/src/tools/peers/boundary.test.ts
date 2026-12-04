@@ -10,6 +10,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { Peer } from '@shared/peers/model';
 import { record, status } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
+import { expectNoGrantSent } from '../../../../../test/support/grant-readers';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
 import { laneACatalog, laneAState } from '../../lane-a/test-support/lane-a-state';
 import { resetLaneAWatches } from '../../lane-a/watches';
@@ -56,6 +57,7 @@ describe('the boundary', () => {
     expect(neutraliseGrant(sentence)).not.toBe(sentence);
     expect(await sendToPeer(peer(), sentence, undefined, fake.client)).toEqual({ state: 'sent' });
     expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: HELPER, text: neutraliseGrant(sentence) }]);
+    expectNoGrantSent((fake.invoked('laneA.send')[0] as { text: string }).text);
   });
 
   it('on a lane A port: /compact compacts the peer, a command it runs itself goes by its command path, /model sends nothing and names the control', async () => {

@@ -215,12 +215,12 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
     sending.current = true;
     setBusy(true);
     if (retryOf === undefined && words === text) write('');
-    try {
-      settle(await sendToPeer(peer, words, retryOf), words);
-    } finally {
+    // `.finally`, not try/finally: the React Compiler refuses a try with no catch, and would leave this component uncompiled
+    const sent = await sendToPeer(peer, words, retryOf).finally(() => {
       sending.current = false;
       setBusy(false);
-    }
+    });
+    settle(sent, words);
   };
 
   if (route.kind === 'ended') return null;
