@@ -190,6 +190,10 @@ Acceptance 11's diff:
 
     git diff b9869e024 -- 'src/endpoint/sheet-*' 'src/mawsd/sheet-*' 'test/endpoint/sheet-*' src/services/sheet src/shared/sheet test/sheet   # prints nothing
 
+Once master is merged into the branch (2026-12-04, at `382fc3cad`), master's own sheet changes since `b9869e024` show in that diff. The same check is then made against the merged master:
+
+    git diff origin/master HEAD -- 'src/endpoint/sheet-*' 'src/mawsd/sheet-*' 'test/endpoint/sheet-*' src/services/sheet src/shared/sheet test/sheet   # prints nothing
+
 The groups that run only on a Mac. The branch edits `hub-link.ts`, `endpoint.ts`, `endpoint-seam.ts` and `daemon.ts`, which a real `mawsd` with an enrolled endpoint runs. Once the head is pushed, the plan's author sends the dispatching session the head and these names, and it runs them on its Mac: `unit:darwin`, `e2e:lane-a`, `e2e:remote`, `e2e:machines`, `e2e:supervisor-daemon`. They are expected green with no edit to a spec, since with no kind the engine does not exist.
 
 ## Interfaces and Dependencies
