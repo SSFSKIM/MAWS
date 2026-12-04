@@ -4,12 +4,13 @@
 // `store` gets no `store-ready` and no request under `/machine/store/`; one that does gets `store-ready`, and still no
 // request until a `store-ask` names the link. An endpoint given no kind says in its `hello` what it said before the
 // store, and neither frame nor call is made, a `store-ask` sent to it among them.
-import { generateSigningKey, keyId, NO_CERTIFICATES, RL1_PROTOCOL, signPress, STORE_PATHS, type PressFate, type SignedOrgState } from 'org-protocol';
+import { generateSigningKey, keyId, NO_CERTIFICATES, RL1_PROTOCOL, signPress, STORE_PATHS, type PressFate, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { MACHINE_ORG_STATE_PATH } from 'desk-hub/protocol';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEndpoint, type Endpoint } from '../../src/endpoint';
+import { writeEnrollment } from '../../src/endpoint/enroll';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { FakeHub, until } from './fake-hub';
@@ -152,5 +153,40 @@ describe('a press through a started endpoint', () => {
     expect(kind.calls.filter((c) => c === 'stage' || c === 'door')).toEqual(['stage', 'door']);
     expect(fs.readFileSync(join(kind.dir, 'staged', sha), 'utf8')).toBe('a picture');
     await until(() => fs.readdirSync(join(stateDir, 'store-presses')).length === 0, 'the attempt’s files removed');
+  });
+});
+
+// The review of M3, fourth round: an enrollment replaced is written and the endpoint's key, link and store changed in one
+// step (enroll.ts, `writeEnrollment`), so nothing that awaits, a first `store-ask` after `store-ready` among it, finds
+// the new enrollment written with the old link and record still in place.
+describe('an enrollment replaced under a store that said it is ready', () => {
+  it('tells the store in the step that writes it: a first `store-ask` after it names no link, and nothing is called', async () => {
+    const { hub, endpoint } = await world({ store: true, welcome: ['audience', 'store'] });
+    await until(() => hub.frames('store-ready').length === 1, 'store-ready');
+    const given = endpoint.enrollContext();
+    const { state } = given;
+    let told = 0;
+    const ctx = { ...given, keyChanged: (key: SigningKey) => (told++, given.keyChanged(key)) };
+    // the first thing to run after the enrollment is written: the hub's first ask, had it come then
+    const seen: Array<{ told: number; link: unknown }> = [];
+    const write = state.setEnrollment.bind(state);
+    let first = true;
+    state.setEnrollment = (value) => {
+      write(value);
+      if (!first) return;
+      first = false;
+      queueMicrotask(() => {
+        seen.push({ told, link: endpoint.store?.link() ?? null });
+        endpoint.store?.asked({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] });
+      });
+    };
+    const before = state.enrollment!;
+    const pins = { roots: state.org!.pinned.roots, recoveryPub: state.org!.pinned.recoveryPub };
+    const calls = hub.requests.length;
+    await writeEnrollment(ctx, await generateSigningKey(true), true, { ...before, state: 'hub-confirmed', enrollment: 'f'.repeat(32), credentials: { clientId: 'id-two', clientSecret: 'word-two' } }, pins);
+    await sleep(300);
+    expect(seen).toEqual([{ told: 1, link: null }]);
+    expect(endpoint.store?.link()).toBeNull();
+    expect(hub.requests.slice(calls).filter((r) => r.url.startsWith(STORE))).toEqual([]);
   });
 });

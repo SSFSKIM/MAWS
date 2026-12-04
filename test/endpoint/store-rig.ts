@@ -90,13 +90,15 @@ export function daemon(dir: string, hub: StoreHub, kinds: StoreKind[], options: 
   const link: PressCheckContext['link'] = () => engine.link();
   const answered = answeredIn(() => state.current);
   const faults = options.answeredFaults;
+  const written = () => {
+    const enrollment = state.current.enrollment;
+    return enrollment === null ? null : { hub: enrollment.hub, credentials: enrollment.credentials, ref: ENROLLED.ref };
+  };
   const engine: StoreEngine = new StoreEngine({
     kinds,
-    // the enrollment as written, read with no await, as the endpoint's `target` is
-    target: () => {
-      const enrollment = state.current.enrollment;
-      return enrollment === null ? null : { hub: enrollment.hub, credentials: enrollment.credentials, ref: ENROLLED.ref };
-    },
+    // the enrollment as written, read with no await, as the endpoint's `enrollment` and `target` are
+    enrollment: () => written(),
+    target: () => (state.current.enrollment?.state === 'org-listed' ? written() : null),
     http: { fetch: hub.fetch, sleep: (ms) => sleep(Math.min(ms, 10)), now: () => Date.now() },
     send: (frame) => (frames.push(frame), true),
     readOrg: options.readOrg ?? (async () => true),

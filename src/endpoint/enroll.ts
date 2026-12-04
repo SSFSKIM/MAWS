@@ -211,7 +211,7 @@ const samePins = (a: Pins, b: Pins) => a.recoveryPub === b.recoveryPub && a.root
  * recovery key, so a re-enrollment never lowers the high-water mark. It runs in the org view's queue, the ledger it
  * keeps read there: a grant or an adoption that landed while the enrollment was at the hub is not written over.
  */
-function writeEnrollment(ctx: EnrollContext, key: SigningKey, keepLedger: boolean, enrollment: EnrollmentFile, pins: Pins): Promise<void> {
+export function writeEnrollment(ctx: EnrollContext, key: SigningKey, keepLedger: boolean, enrollment: EnrollmentFile, pins: Pins): Promise<void> {
   return ctx.org.exclusive(async () => {
     const { state } = ctx;
     refuseOtherOrg(state, enrollment.org, pins);

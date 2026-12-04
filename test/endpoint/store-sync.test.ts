@@ -802,3 +802,28 @@ describe('the review’s findings (M1)', () => {
   });
 });
 
+describe('the review’s findings, fourth round (M3)', () => {
+  it('a demotion pauses the link, calling nothing, and a relisting on the same socket goes on syncing', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    const d = start();
+    d.connect();
+    await until(() => mirrors(hub, kind), 'the first sync');
+    await d.idle();
+    const state = d.state.current;
+    const listed = state.enrollment!;
+    // the same enrollment, no longer listed by the head: `hub-confirmed`, on the socket that is still up
+    state.setEnrollment({ ...listed, state: 'hub-confirmed' });
+    const seen = hub.seen.length;
+    kind.write('t2', task({ title: 'Ship it' }));
+    kind.changed();
+    await sleep(300);
+    expect(hub.seen.length).toBe(seen);
+    expect(d.lines.some((l) => l.includes('its enrollment is not listed now'))).toBe(true);
+    // listed again: no new welcome comes on a live socket, and the link it named goes on
+    state.setEnrollment({ ...listed, state: 'org-listed' });
+    kind.changed();
+    await until(() => mirrors(hub, kind), 'synced again on the same socket');
+    expect(d.engine.syncs(kind.name)).toBe(true);
+  });
+});
