@@ -17,7 +17,8 @@ import type { SessionDigest } from '@shared/ipc/schema';
 import { useShown } from '../../app/shown';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTool, PanelToolContext } from '../../panel/tool';
-import type { PendingSend } from '../../stores/lane-a';
+import type { DeliveryKey } from '@shared/ipc/schema/lane-a';
+import { sameKey, type PendingSend } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { PEERS_COPY } from './copy';
 import { PeerDrillIn } from './PeerDrillIn';
@@ -44,8 +45,23 @@ export interface PeersState {
   endedOpen: boolean;
   endedShown: number;
   scrollTop: number;
-  sending: ReadonlySet<AppSessionId>; // M3: the peers a send is in flight to, kept across Back as the drafts are
+  sending: ReadonlySet<AppSessionId>; // M3: the peers a send is in flight to
+  inputs: ReadonlyMap<AppSessionId, PeerInputState>; // M3: each peer's input, by its target
 }
+
+/** What a send came to, drawn above the input until dismissed: `chooser`, with Open in tab; `again`, with Send again. */
+export type SendLine = { words: string; text: string; chooser?: true; again?: true };
+
+/**
+ * M3: a peer's input, kept by the tool so it survives Back, a pinned tab's follow and a send that settles while the
+ * drill-in is closed, and goes with the tab. `refilledFrom`: the late refusal whose text the draft is, while untouched.
+ */
+export interface PeerInputState {
+  draft: string;
+  refilledFrom: DeliveryKey | null;
+  line: SendLine | null;
+}
+const NO_INPUT: PeerInputState = { draft: '', refilledFrom: null, line: null };
 
 const LIST: PeersView = { kind: 'list' };
 const AT_FIRST = { view: LIST, endedOpen: false, endedShown: ENDED_AT_FIRST, scrollTop: 0 } as const;
@@ -53,12 +69,10 @@ const AT_FIRST = { view: LIST, endedOpen: false, endedShown: ENDED_AT_FIRST, scr
 export class PeersHandle {
   private state: PeersState;
   private readonly listeners = new Set<() => void>();
-  // M3: what is typed to each peer, kept by its target: it survives Back and a pinned tab's follow, and goes with the tab
-  private readonly drafts = new Map<AppSessionId, string>();
   private readonly refusals = new Set<string>(); // M3: the late refusals whose text was offered back, each once
 
   constructor(appSessionId: AppSessionId | null, params: PeersParams | undefined) {
-    this.state = { appSessionId, ...AT_FIRST, sending: new Set() };
+    this.state = { appSessionId, ...AT_FIRST, sending: new Set(), inputs: new Map() };
     this.open(params);
   }
 
@@ -87,28 +101,35 @@ export class PeersHandle {
     if (this.state.view.kind !== 'list') this.update({ view: LIST });
   };
 
-  draftOf = (target: AppSessionId): string => this.drafts.get(target) ?? '';
+  inputOf = (target: AppSessionId): PeerInputState => this.state.inputs.get(target) ?? NO_INPUT;
 
-  setDraft = (target: AppSessionId, text: string) => {
-    if (text === '') this.drafts.delete(target);
-    else this.drafts.set(target, text);
-  };
+  private setInput(target: AppSessionId, patch: Partial<PeerInputState>): void {
+    const next = { ...this.inputOf(target), ...patch };
+    const inputs = new Map(this.state.inputs);
+    if (next.draft === '' && next.refilledFrom === null && next.line === null) inputs.delete(target);
+    else inputs.set(target, next);
+    this.update({ inputs });
+  }
 
-  /**
-   * §8: a message refused late puts its text back in the peer's input if that is empty, once per refusal. Answers
-   * whether the draft changed.
-   */
-  refill = (target: AppSessionId, sends: readonly PendingSend[] | undefined): boolean => {
-    let filled = false;
+  /** What the person typed: no longer a refill. */
+  setDraft = (target: AppSessionId, text: string) => this.setInput(target, { draft: text, refilledFrom: null });
+
+  setLine = (target: AppSessionId, line: SendLine | null) => this.setInput(target, { line });
+
+  /** §8: a message refused late puts its text back in the peer's input if that is empty, once per refusal. */
+  refill = (target: AppSessionId, sends: readonly PendingSend[] | undefined): void => {
     for (const send of sends ?? []) {
       const id = `${target}\n${send.key.writer}\n${send.key.seq}`;
       if (send.state !== 'refused' || this.refusals.has(id)) continue;
       this.refusals.add(id);
-      if (this.draftOf(target) !== '') continue;
-      this.setDraft(target, send.text);
-      filled = true;
+      if (this.inputOf(target).draft === '') this.setInput(target, { draft: send.text, refilledFrom: send.key });
     }
-    return filled;
+  };
+
+  /** The refusal `key`'s message went again from its line: its refill leaves the input, unless the person changed it. */
+  sentAgain = (target: AppSessionId, key: DeliveryKey) => {
+    const { refilledFrom } = this.inputOf(target);
+    if (refilledFrom !== null && sameKey(refilledFrom, key)) this.setInput(target, { draft: '', refilledFrom: null });
   };
 
   /** One send to a peer at a time: `run` unless a send to `target` is in flight, which answers undefined. */

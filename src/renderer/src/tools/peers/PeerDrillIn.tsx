@@ -16,7 +16,7 @@
 //   the reader may not converse with; Stopped for a thread of this Mac no bridge drives (its wake is M4's), and Stopped
 //   on ‹machine› for another machine's; otherwise the field, a Stop while its turn runs, a line for what a send came to,
 //   and the pending sends of a terminal session, whose Send again goes back through the boundary.
-import { useEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useSyncExternalStore, type KeyboardEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { tabId } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
@@ -32,7 +32,7 @@ import { READER } from '../../sessions/share/copy';
 import { useCantRead, useReaderGrade, useWhomToAsk } from '../../sessions/share/reader';
 import { showPeerThread } from '../../side/card/store';
 import { selectPendingOf, useAttention } from '../../stores/attention';
-import { useLaneA, useLaneAState, type PendingSend } from '../../stores/lane-a';
+import { sameKey, useLaneA, useLaneAState, type PendingSend } from '../../stores/lane-a';
 import { useLayout } from '../../stores/layout';
 import { isOpen } from '../../stores/layout-model';
 import { useMachines } from '../../stores/machines';
@@ -187,47 +187,46 @@ function PeerView({ peer, shownMachine, handle, inView }: { peer: Peer; shownMac
   );
 }
 
-type Line = { words: string; text: string; chooser?: true; again?: true };
-
 // The input's place by the route, and above it, whatever the route, the lines of what earlier sends came to: a terminal
-// session's pending sends (their Send again back through the boundary) and the last send's own line.
+// session's pending sends (their Send again back through the boundary) and the last send's own line. The draft, the
+// line and the flight are the tool's (`PeersHandle.inputOf`), so a send that settles after Back is drawn on reopening.
 function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRoute; handle: PeersHandle; alias: string }) {
   const { target } = peer;
+  const { draft: text, line } = useSyncExternalStore(handle.subscribe, () => handle.inputOf(target));
+  const busy = useSyncExternalStore(handle.subscribe, () => handle.snapshot().sending.has(target));
   // a message refused late while the input was elsewhere is offered back as it opens; one refused while it is open, then
-  const [text, setText] = useState(() => {
+  useEffect(() => {
     handle.refill(target, useLaneA.getState().pendingSends.get(target));
-    return handle.draftOf(target);
-  });
-  useEffect(
-    () =>
-      useLaneA.subscribe((state, before) => {
-        const sends = state.pendingSends.get(target);
-        if (sends !== before.pendingSends.get(target) && handle.refill(target, sends)) setText(handle.draftOf(target));
-      }),
-    [handle, target],
-  );
-  const [line, setLine] = useState<Line | null>(null);
-  const busy = useSyncExternalStore(handle.subscribe, () => handle.snapshot().sending.has(target)); // the tool's, across Back
-  const write = (next: string) => {
-    setText(next);
-    handle.setDraft(target, next);
-  };
+    return useLaneA.subscribe((state, before) => {
+      const sends = state.pendingSends.get(target);
+      if (sends !== before.pendingSends.get(target)) handle.refill(target, sends);
+    });
+  }, [handle, target]);
+  const write = (next: string) => handle.setDraft(target, next);
 
   // What a send came to: sent, or waiting on its fate in the pending lines, clears the line; anything else is a line, and
   // a refusal puts the words back if the field is empty.
   const settle = (sent: PeerSend, words: string) => {
-    if (sent.state === 'sent' || sent.state === 'pending') return setLine(null);
-    if (sent.state === 'held') return setLine({ words: sent.words, text: words });
-    if (sent.state === 'unknown') return setLine({ words: sent.words, text: words, again: true });
-    setLine({ words: sent.words, text: words, ...(sent.chooser && { chooser: true as const }) });
-    if (handle.draftOf(target) === '') write(words);
+    if (sent.state === 'sent' || sent.state === 'pending') return handle.setLine(target, null);
+    if (sent.state === 'held') return handle.setLine(target, { words: sent.words, text: words });
+    if (sent.state === 'unknown') return handle.setLine(target, { words: sent.words, text: words, again: true });
+    handle.setLine(target, { words: sent.words, text: words, ...(sent.chooser && { chooser: true as const }) });
+    if (handle.inputOf(target).draft === '') write(words);
   };
 
+  // A refill sent untouched from the field is its line's Send again, so the line goes once it is taken; a line's Send
+  // again taken takes its untouched refill from the field.
   const send = async (words: string, retryOf?: PendingSend) => {
     if (words.trim() === '' || handle.snapshot().sending.has(target)) return; // one in flight to the peer: nothing more
-    if (retryOf === undefined && words === text) write('');
-    const sent = await handle.sendOnce(target, () => sendToPeer(peer, words, retryOf));
-    if (sent !== undefined) settle(sent, words);
+    const input = handle.inputOf(target);
+    const fromField = retryOf === undefined && words === input.draft;
+    const refilled = input.refilledFrom;
+    const again = retryOf ?? (fromField && refilled !== null ? useLaneA.getState().pendingSends.get(target)?.find((pending) => sameKey(pending.key, refilled)) : undefined);
+    if (fromField) write('');
+    const sent = await handle.sendOnce(target, () => sendToPeer(peer, words, again));
+    if (sent === undefined) return;
+    if (retryOf !== undefined && sent.state !== 'refused') handle.sentAgain(target, retryOf.key);
+    settle(sent, words);
   };
 
   if (route.kind === 'ended') return null;
@@ -248,7 +247,7 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
               {PEERS_COPY.sendAgain}
             </button>
           )}
-          <button type="button" onClick={() => setLine(null)} className={QUIET}>
+          <button type="button" onClick={() => handle.setLine(target, null)} className={QUIET}>
             {PEERS_COPY.dismiss}
           </button>
         </div>

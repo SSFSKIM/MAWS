@@ -240,6 +240,66 @@ describe('the input', () => {
     expect(field().value).toBe('my own words');
   });
 
+  // the fix check's A: the refilled draft and the line it came from are one message; whichever is sent, the other goes
+  describe('a refilled draft and its line', () => {
+    const refuseLate = (seq: number, text: string) => {
+      act(() => holdPendingSend(H, { writer: 'w', seq }, text));
+      act(() => useLaneA.setState((s) => ({ pendingSends: new Map(s.pendingSends).set(H, s.pendingSends.get(H)!.map((send) => (send.key.seq === seq ? { ...send, state: 'refused' as const, reason: 'the bridge went' } : send))) })));
+    };
+    const field = () => screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }) as HTMLTextAreaElement;
+
+    it('clears the untouched refill once the line’s Send again is taken', async () => {
+      await mount();
+      open(H);
+      refuseLate(1, 'carry on');
+      expect(field().value).toBe('carry on');
+      fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
+      await settle();
+      expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: 'app-helper', text: 'carry on' }]);
+      expect(screen.queryByText('Not sent: the bridge went')).toBeNull();
+      expect(field().value).toBe('');
+    });
+
+    it('keeps a refill the person changed when the line’s Send again is taken', async () => {
+      await mount();
+      open(H);
+      refuseLate(1, 'carry on');
+      fireEvent.change(field(), { target: { value: 'carry on, please' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
+      await settle();
+      expect(field().value).toBe('carry on, please');
+    });
+
+    it('takes the line away once the untouched refill is sent from the input', async () => {
+      await mount();
+      open(H);
+      refuseLate(1, 'carry on');
+      fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
+      await settle();
+      expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: 'app-helper', text: 'carry on' }]);
+      expect(screen.queryByText('Not sent: the bridge went')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull();
+      expect(field().value).toBe('');
+    });
+  });
+
+  // the fix check's B: what a send came to is the tool's, so the drill-in reopened while it was out draws it
+  it('shows a refusal that settles after Back and reopen, with its text back in the empty input', async () => {
+    const slow = fakeClient({ 'session.acquire': { status: 'ready', appSessionId: 'app-helper', launched: true, joined: false } }); // laneA.send waits
+    window.maws = slow.client as unknown as PreloadBridge;
+    await mount();
+    open(H);
+    fireEvent.change(screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }), { target: { value: 'once' } });
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.back }));
+    open(H);
+    await act(() => slow.fail('laneA.send', 'the bridge refused it'));
+    await settle();
+    expect(document.querySelector('[data-part="send-line"]')?.textContent).toContain('the bridge refused it');
+    expect((screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }) as HTMLTextAreaElement).value).toBe('once');
+  });
+
   it('shows a late refusal of an unconfirmed send with its words; its Send again goes by the route as it is then, and starts no engine', async () => {
     await mount();
     open(H);
