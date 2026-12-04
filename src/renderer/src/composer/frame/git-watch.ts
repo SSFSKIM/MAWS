@@ -4,7 +4,12 @@
 // that is no repository (no branch label) from one git has not answered yet (sessions/branch-label.ts).
 // P5 O6 M4: the directory is the session's machine's, which every call names and whose `git.changed` alone it takes.
 // P5 O7 M4: and every call names the session, by which another machine bounds the checkout read (the checkout rule).
-import { useEffect, useState } from 'react';
+// perf-under-load M19 (board 951; docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §7a, DL-53): the
+// composer keeps its watch while it is off screen (under a page, in a hidden window), so it says whether it is shown: a
+// shown root is re-read on a timer, a root only listed is not. When that changes it watches again with the new flag
+// before giving back the old watch, so the root is never let go between them; the new watch's answer is its status.
+import { useEffect, useRef, useState } from 'react';
+import { useShown } from '../../app/shown';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { GitStatus } from '@shared/ipc/schema/git';
@@ -18,6 +23,9 @@ export type GitWatch = { status: GitStatus; error: null } | { status: null; erro
 export function useGitWatch(appSessionId: AppSessionId, directory: string | null, client: MawsBridge = ipc): GitWatch | null {
   const machine = machineOf(appSessionId);
   const [watch, setWatch] = useState<{ machine: MachineRef; directory: string; answer: GitWatch } | null>(null);
+  const shown = useShown();
+  // M19: the latest watch sent, so a watch given back for a flag change waits until the next one of its folder answered
+  const latest = useRef<{ key: string; landed: Promise<unknown> } | null>(null);
   useEffect(() => {
     if (!directory) return;
     let live = true;
@@ -25,7 +33,8 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
     const off = client.on('git.changed', (e, from) => {
       if (live && repoRoot !== null && from.machine === machine && e.repoRoot === repoRoot) setWatch({ machine, directory, answer: { status: e.status, error: null } });
     });
-    const landed = client.invoke('git.watch', { directory }, pathTarget(machine, appSessionId)).then((result) => {
+    const key = `${machine}\n${appSessionId}\n${directory}`;
+    const landed = client.invoke('git.watch', { directory, shown }, pathTarget(machine, appSessionId)).then((result) => {
       if (!live) return;
       if (!result.ok) {
         setWatch({ machine, directory, answer: { status: null, error: result.error.message } });
@@ -34,12 +43,15 @@ export function useGitWatch(appSessionId: AppSessionId, directory: string | null
       repoRoot = result.value.repoRoot;
       setWatch({ machine, directory, answer: { status: result.value, error: null } });
     });
+    latest.current = { key, landed };
     return () => {
       live = false;
       off();
-      // Main acquires ownership only after its asynchronous repository reads; release cannot overtake that acquire.
-      void landed.then(() => client.invoke('git.unwatch', { directory }, pathTarget(machine, appSessionId)));
+      // Main acquires ownership only after its asynchronous repository reads; release cannot overtake that acquire. M19: the
+      // watch that replaces this one for the same folder (a flag change) is answered first, read once this one has been
+      const replaced = () => (latest.current !== null && latest.current.key === key ? latest.current.landed : undefined);
+      void landed.then(replaced).then(() => client.invoke('git.unwatch', { directory, shown }, pathTarget(machine, appSessionId)));
     };
-  }, [machine, appSessionId, directory, client]);
+  }, [machine, appSessionId, directory, client, shown]);
   return watch !== null && watch.machine === machine && watch.directory === directory ? watch.answer : null;
 }

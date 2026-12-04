@@ -1,4 +1,6 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { ShownProvider } from '../../app/shown';
 import { afterEach, expect, it } from 'vitest';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { TEST_MACHINE } from '../../../../../test/support/machine';
@@ -17,7 +19,7 @@ it('releases a watch only after its pending registration settles on unmount', as
   unmount();
   expect(fake.invoked('git.unwatch')).toEqual([]);
   await act(async () => fake.reply('git.watch', status('/repo')));
-  expect(fake.invoked('git.unwatch')).toEqual([{ directory: '/repo' }]);
+  expect(fake.invoked('git.unwatch')).toEqual([{ directory: '/repo', shown: true }]);
 });
 
 it('releases the old directory after registration without replacing the current directory answer', async () => {
@@ -27,7 +29,7 @@ it('releases the old directory after registration without replacing the current 
   expect(fake.invoked('git.unwatch')).toEqual([]);
   await act(async () => fake.reply('git.watch', status('/old')));
   expect(result.current).toBeNull();
-  expect(fake.invoked('git.unwatch')).toEqual([{ directory: '/old' }]);
+  expect(fake.invoked('git.unwatch')).toEqual([{ directory: '/old', shown: true }]);
   await act(async () => fake.reply('git.watch', status('/new')));
   expect(result.current?.status?.repoRoot).toBe('/new');
 });
@@ -42,4 +44,26 @@ it('names its session on the watch and the unwatch, on the session’s machine',
   expect(fake.machines('git.watch')).toEqual([TEST_MACHINE]);
   expect(fake.sessions('git.watch')).toEqual([APP]);
   expect(fake.sessions('git.unwatch')).toEqual([APP]);
+});
+
+// perf-under-load M19 (Design §7a): the composer says whether it is shown, by its host. When that changes it watches again
+// with the new flag, and gives back the old watch only once the new one has answered, so its root is never let go.
+it('watches as listed under a hidden host, and when it becomes shown gives back the listed watch only after the shown one answered', async () => {
+  const fake = fakeClient({ 'git.unwatch': () => undefined });
+  let shown = false;
+  const wrapper = ({ children }: { children: ReactNode }) => <ShownProvider shown={shown}>{children}</ShownProvider>;
+  const { result, rerender } = renderHook(() => useGitWatch(APP, '/repo', fake.client), { wrapper });
+  expect(fake.invoked('git.watch')).toEqual([{ directory: '/repo', shown: false }]);
+  await act(async () => fake.reply('git.watch', status('/repo')));
+  rerender();
+  expect(fake.invoked('git.watch')).toHaveLength(1); // nothing changed, nothing sent
+
+  shown = true;
+  rerender();
+  await act(async () => {});
+  expect(fake.invoked('git.watch')).toEqual([{ directory: '/repo', shown: false }, { directory: '/repo', shown: true }]);
+  expect(fake.invoked('git.unwatch')).toEqual([]); // the shown watch not yet answered: the listed one still held
+  expect(result.current?.status?.repoRoot).toBe('/repo'); // and its status still drawn
+  await act(async () => fake.reply('git.watch', status('/repo')));
+  expect(fake.invoked('git.unwatch')).toEqual([{ directory: '/repo', shown: false }]);
 });
