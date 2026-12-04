@@ -21,6 +21,12 @@
     // through its conformance harness and that graph grows with the host; main and test support by file, so a suite that
     // imports a new one fails `pnpm typecheck` until it is added here.
     "src/engine-host/**/*",
+    // MAWS #974: the engine host's release asks sminos as the sheet's door finds and runs it
+    "src/services/sheet/door.ts",
+    "src/services/sheet/locate.ts",
+    "src/services/sheet/release.ts",
+    "src/services/sheet/timing.ts",
+    "src/services/lane-a/discovery.ts",
     "src/services/artifacts/scheme/page-connectors.ts", // P5 O5 M2
     // UX wave U4a M3: the take-back's suite runs against the draft store itself (composer/queue/take-back.test.ts)
     "src/services/index/drafts.ts",

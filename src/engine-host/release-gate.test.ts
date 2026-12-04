@@ -53,10 +53,13 @@ describe('the release gate', () => {
     }
   });
 
-  it('asks sminos where the engine has not said which plugins it loaded', async () => {
+  it('asks sminos where the engine has not said which plugins it loaded (no turn yet), and stops it where no sminos command is found', async () => {
     const g = gate('refused');
     expect(await g.mayStop(target({ sminosRoots: null }))).toBe(false);
     expect(g.calls).toEqual([ID]);
+    const none = gate(null);
+    expect(await none.mayStop(target({ sminosRoots: null }))).toBe(true);
+    expect(none.logs).toEqual([]);
   });
 
   it('keeps a session that loaded sminos and has no engine session id running', async () => {
