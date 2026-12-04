@@ -30,7 +30,8 @@
 // (a request that says nothing is shown); a root is shown while any of its holds is. A shown root is re-read every
 // SHOWN_RECHECK_MS, a root only listed never. While the Mac has missed a file event within MISS_WINDOW_MS, #908's timings
 // return: a shown root every RECHECK_MS, a listed one every LISTED_RECHECK_MS. A miss is a timed re-read that finds the
-// projection moved with no event for the root since the read before; its time is kept by `misses` (mawsd's directory, so
+// projection moved with no event for the root since the read before, nor within MISS_GRACE_MS after (an event that is
+// only late is no miss); its time is kept by `misses` (mawsd's directory, so
 // a restart remembers it), and the first of each day (UTC) is a line of the log. A root is read at once when it becomes
 // shown, and once when a session whose folder is in it ends a turn (`turnEnded`), at most once per TURN_READ_MS.
 // What git ignores is read when the root's tree first asks and rebuilt when its inputs change (the final review's
@@ -91,6 +92,7 @@ export const SHOWN_RECHECK_MS = 60_000; // M19: a shown root's re-read on a Mac 
 export const LISTED_RECHECK_MS = 60_000; // M19: a listed root's re-read after a recent miss (none otherwise)
 export const MISS_WINDOW_MS = 24 * 3_600_000; // M19: how long a miss keeps #908's timings
 export const TURN_READ_MS = 5_000; // M19: a turn's end reads a root at most once per this
+export const MISS_GRACE_MS = 2_000; // M19: a change a timed re-read found is a miss only if no event for the root follows within this
 export const RECHECK_TICK_MS = 1_000; // how often the roots due are looked for
 const RECHECK_SHARE = 30; // after a sweep, the next waits at least this many times as long as it took
 // When several kinds of path changed in one window, the event names the weightiest; HEAD moving outranks them all.
@@ -261,6 +263,7 @@ interface Root {
   timed: boolean; // M19: the pending pass is a timed re-read (the sweep's)
   heard: boolean; // M19: an event arrived for the root since the last pass began
   turnAt: number; // M19: when a turn's end last read it (0: never)
+  suspect: NodeJS.Timeout | null; // M19: a timed re-read found a change no event told; a miss unless an event comes within MISS_GRACE_MS
 }
 
 type Prune = (dir: string) => Promise<boolean>;
@@ -424,6 +427,7 @@ export class GitWatcher {
       timed: false,
       heard: false,
       turnAt: 0,
+      suspect: null,
     };
     const inside = relative(root.root, status.gitDir);
     const gitDirRel = inside !== '' && !inside.startsWith('..') && !isAbsolute(inside) ? inside.split(sep).join('/') : null;
@@ -595,6 +599,7 @@ export class GitWatcher {
   private close(root: Root): void {
     root.closed = true;
     if (root.timer) clearTimeout(root.timer);
+    if (root.suspect) clearTimeout(root.suspect);
     if (root.pollTimer) clearTimeout(root.pollTimer);
     for (const handle of root.handles) handle.close();
     this.roots.delete(root.root);
@@ -613,6 +618,10 @@ export class GitWatcher {
     if (reason === null || root.closed) return;
     if (reason === 'refs' && sub !== null && !root.inFlight && !refMatters(sub, root.last.status)) return;
     root.heard = true; // M19: whatever this event's pass finds is no miss
+    if (root.suspect !== null) {
+      clearTimeout(root.suspect); // M19: the change a timed re-read found was told after all, only late
+      root.suspect = null;
+    }
     root.pending.add(reason);
     if (reason === 'worktree' && rel !== null) root.touched.add(rel);
     if (root.retry) {
@@ -748,7 +757,14 @@ export class GitWatcher {
       root.backoff = false;
       root.failing = false;
       if (root.closed || (projection === root.last.projection && !overflow)) return;
-      if (timed && !heard) this.missed(root);
+      if (timed && !heard && !root.heard && root.suspect === null) { // M19: an event during the read told it too
+        // M19: FSEvents delivers late as well as never; a change whose event comes within the grace was only late
+        root.suspect = setTimeout(() => {
+          root.suspect = null;
+          if (!root.closed) this.missed(root);
+        }, MISS_GRACE_MS);
+        root.suspect.unref?.();
+      }
       const previous = root.last.status;
       const headMoved = status.head !== previous.head || status.branch !== previous.branch;
       // A pass no ref event started (a re-check) that finds the refs' facts moved says so, since the ref event's own pass

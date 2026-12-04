@@ -11,7 +11,7 @@ import { GitFixture } from '../../../test/support/git-fixture';
 import { GIT_TIMEOUT_MS, GitTimeoutError, type ExecFileFn } from './runner';
 import { GitService } from './service';
 import { fileMisses, inMemoryMisses } from './miss-memory';
-import { classifyCommonPath, classifyGitPath, classifyRootPath, GitWatcher, INNER_CAP, isNestedRepository, LISTED_RECHECK_MS, MISS_WINDOW_MS, POLL_MS, RECHECK_MS, RECHECK_TICK_MS, refMatters, SHOWN_RECHECK_MS, TURN_READ_MS, type WatchFn } from './watcher';
+import { classifyCommonPath, classifyGitPath, classifyRootPath, GitWatcher, INNER_CAP, isNestedRepository, LISTED_RECHECK_MS, MISS_GRACE_MS, MISS_WINDOW_MS, POLL_MS, RECHECK_MS, RECHECK_TICK_MS, refMatters, SHOWN_RECHECK_MS, TURN_READ_MS, type WatchFn } from './watcher';
 
 // perf-under-load M19: #908's 5 s re-read holds on a Mac that missed a file event within the last 24 hours
 const recentMiss = () => inMemoryMisses(Date.now());
@@ -510,7 +510,7 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     await watcher.watch(listedRoot, 'page:1.1', false);
     await vi.advanceTimersByTimeAsync(300);
     changed = true; // its event lost
-    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS + RECHECK_TICK_MS);
+    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS + RECHECK_TICK_MS + MISS_GRACE_MS); // the re-read, and no event after it
     expect(misses.last()).not.toBeNull();
     expect(logged.filter((line) => line.includes('missed a file event'))).toHaveLength(1);
 
@@ -536,7 +536,7 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     await vi.advanceTimersByTimeAsync(300);
     const before = misses.last();
     n = 1;
-    await vi.advanceTimersByTimeAsync(RECHECK_MS + RECHECK_TICK_MS); // a second miss today
+    await vi.advanceTimersByTimeAsync(RECHECK_MS + RECHECK_TICK_MS + MISS_GRACE_MS); // a second miss today
     expect(misses.last()).toBeGreaterThan(before!);
     expect(logged.filter((line) => line.includes('missed'))).toEqual([]);
 
@@ -545,6 +545,35 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     fake.fire(ROOT, 'f2.ts'); // its event arrives
     await vi.advanceTimersByTimeAsync(300);
     expect(misses.last()).toBe(last);
+    watcher.dispose();
+  });
+
+  it('counts no miss when the change’s event arrives during or just after the timed re-read that found it', async () => {
+    const fake = fakeWatch();
+    let changed = false;
+    let slow = false;
+    const read = vi.fn(async () => {
+      if (slow) await new Promise((resolve) => setTimeout(resolve, 200));
+      return changed ? dirtyWith('late.ts') : status();
+    });
+    const misses = inMemoryMisses();
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null, misses });
+    await watcher.watch(ROOT);
+    await vi.advanceTimersByTimeAsync(300);
+    changed = true;
+    slow = true;
+    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS - 300 + RECHECK_TICK_MS + 100); // the timed re-read is in flight
+    fake.fire(ROOT, 'late.ts'); // its event, late
+    await vi.advanceTimersByTimeAsync(MISS_GRACE_MS * 2);
+    expect(misses.last()).toBeNull();
+
+    changed = false; // the next re-read finds it gone: a change again
+    const before = read.mock.calls.length;
+    while (read.mock.calls.length === before) await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(300); // the re-read done, its grace running
+    fake.fire(ROOT, 'late.ts'); // its event, after the read and within the grace
+    await vi.advanceTimersByTimeAsync(MISS_GRACE_MS * 2);
+    expect(misses.last()).toBeNull();
     watcher.dispose();
   });
 
@@ -1927,7 +1956,7 @@ describe('the last missed file event survives a restart', () => {
     await first.watch(ROOT);
     await vi.advanceTimersByTimeAsync(300);
     changed = true;
-    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS + RECHECK_TICK_MS); // the miss
+    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS + RECHECK_TICK_MS + MISS_GRACE_MS); // the miss
     first.dispose();
     expect(memory.last()).not.toBeNull();
     await vi.waitFor(() => expect(lstatSync(file).isFile()).toBe(true));
