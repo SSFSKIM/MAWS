@@ -245,9 +245,9 @@ export class Store extends DurableObject<Env> {
     if (this.purging === undefined && (state === 'arriving' || state === 'held')) return;
     if (this.purging === undefined) {
       // The duty and the alarm that retries it are stored before the bucket is reached: a reset during a failing delete
-      // still leaves the alarm set.
+      // still leaves the alarm set. The deletion below is the first try; the alarm is the retry, after the same wait.
       this.copy.owe(sha);
-      await this.schedule();
+      await this.setAlarmAt(this.now() + RETRY_MS);
     }
     try {
       if (this.purging === undefined) await this.settle([sha]);
