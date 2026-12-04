@@ -557,7 +557,7 @@ Each question is answered on real machines before the code that rests on it, wit
 7. *What do the reads cost?* On both of the owner's Macs: wall time, CPU and size of the live listing and of the history read, three runs each. **If the live listing costs over 2 seconds of CPU:** the time signal alone is lengthened, to at most 300 seconds, since no acceptance item rests on it once arrivals are signalled; anything else is reported.
 8. *Does `--state retired` give this Mac's ended sessions that a person opened?* **If it leaves any out:** the history read uses `--all`, filtered to this machine.
 
-It also records the fixture rows M1's tests read (`src/shared/peers/fixtures/`), from S1's sminos on a scratch home. It ships no product code.
+It also records the fixture rows M1's tests read (`src/shared/peers/fixtures/`), from S1's sminos on a scratch home. It ships no product code. *As run:* M1's executor records those fixtures and commits the scrub script beside them, from S1's branch once its first pull request is pushed, so M1 starts while the machine questions wait for their machines.
 
 ### M1 — The read: the machine's listing in the daemon, and the reader's projection in main
 
