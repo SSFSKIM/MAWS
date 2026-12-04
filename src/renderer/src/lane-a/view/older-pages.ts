@@ -16,6 +16,8 @@ import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import { useTranscriptStore } from '../../stores/transcript';
 import type { TranscriptListHandle } from '../../transcript/view/Transcript';
 import { useDrawnRowCount } from './drawn-rows';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 /** What the hook reads of a paged transcript: lane A's plane transcript, or a MAWS source's pager. */
 export interface OlderPagesView {
@@ -39,7 +41,7 @@ type Asked = { drawn: number; source: unknown; installed: boolean };
 
 export function useOlderPages(controller: OlderPagesController, list: RefObject<TranscriptListHandle | null>, state: OlderPagesView, atRest = false): void {
   const drawnRows = useDrawnRowCount(controller.key, atRest);
-  const storePhase = useTranscriptStore((s) => s.entries[controller.key]?.phase ?? null);
+  const storePhase = useWhileShown(transcriptStore, (s) => s.entries[controller.key]?.phase ?? null);
   const drawn = useRef(drawnRows);
   const asked = useRef<Asked | null>(null);
   useEffect(() => {

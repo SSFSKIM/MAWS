@@ -6,20 +6,23 @@
 import { assistantPresentation, MarkedText } from '../../../owner/to-human/Presenter';
 import { hasMessages } from '../../../owner/to-human/message-ink';
 import { liveBuffer, useTranscriptStore } from '../../../stores/transcript';
+import { readable, useWhileShown } from '../../../app/shown';
 import type { Row } from '../../model/rows';
 import { useTranscriptContext } from '../context';
 import { Markdown } from '../markdown/Markdown';
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
 export function AssistantTextRow({ row, text }: { row: Extract<Row, { kind: 'assistant_text' }>; text?: string }) {
   const { storeKey } = useTranscriptContext();
-  const buffer = useTranscriptStore((state) => liveBuffer(state.entries[storeKey], row));
+  const buffer = useWhileShown(transcriptStore, (state) => liveBuffer(state.entries[storeKey], row)); // perf-under-load M7: held while not shown
   const markdown = text ?? buffer ?? row.markdown;
   if (!row.live && markdown.trim() === '') return null;
   const streaming = row.live ? assistantPresentation(markdown, true) : null;
   if (streaming) return streaming.render({ live: true });
   return (
     <div className={row.phase === 'answer' || row.forHuman ? 'transcript-answer' : 'transcript-commentary'}>
-      <Markdown markdown={markdown} live={row.live} />
+      {/* perf-under-load M18 (board 951): a finished block's parse is kept */}
+      <Markdown markdown={markdown} live={row.live} cache={!row.live} />
     </div>
   );
 }

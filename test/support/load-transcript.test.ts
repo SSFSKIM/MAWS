@@ -1,9 +1,13 @@
-// The long transcript the pinned engine resumes (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M16):
-// its size, the context its last compaction leaves, and a chain the engine can walk, proved on small files.
+// The long transcript the pinned engine resumes (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M16) and M1's
+// scene's stub resumes: its size, the context its last compaction leaves, and a chain the engine can walk and the store
+// reads, proved on small files.
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { currentChain, TranscriptRecordSchema } from '@shared/wire/transcript';
+import { slugOf } from '../../src/engine-host/fs/paths';
+import { HEAD_TAIL_BYTES, summarize } from '../../src/engine-host/fs/summarize';
 import { loadTranscriptLines, writeLoadTranscript, type LoadTranscriptOptions } from './load-transcript';
 
 const SESSION = '0f0f0f0f-1111-4222-8333-444444444444';
@@ -77,6 +81,31 @@ describe('the long transcript the pinned engine resumes', () => {
       expect(written.bytes).toBeGreaterThanOrEqual(1 << 20);
       expect(written.bytes).toBeLessThan((1 << 20) + 20_000);
       expect(readFileSync(file, 'utf8')).toBe(`${loadTranscriptLines(options({ bytes: 1 << 20, tailBytes: 200_000, segmentBytes: 400_000 })).lines.join('\n')}\n`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // M1's scene: a long session for the stub to resume, asked by size, session and folder alone
+  it('writes a file of the size asked from the size, session and folder alone, every line a record the store reads, ending on a completed turn', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'load-transcript-'));
+    try {
+      const file = join(dir, `${SESSION}.jsonl`);
+      const written = writeLoadTranscript(file, { bytes: 2 << 20, sessionId: SESSION, cwd: CWD });
+      const text = readFileSync(file, 'utf8');
+      const lines = text.split('\n').filter(Boolean);
+      expect(statSync(file).size).toBe(written.bytes);
+      expect(written.bytes).toBeGreaterThanOrEqual(2 << 20);
+      expect(written.records).toBe(lines.length);
+      const records = lines.map((line) => TranscriptRecordSchema.parse(JSON.parse(line)));
+      expect(records.at(-1)).toMatchObject({ type: 'assistant', message: { stop_reason: 'end_turn' } });
+      expect(currentChain(records).gap).toBeNull();
+      const head = Buffer.from(text.slice(0, HEAD_TAIL_BYTES));
+      const tail = Buffer.from(text.slice(-HEAD_TAIL_BYTES));
+      const summary = summarize(head, tail, { size: written.bytes, mtimeMs: 0, birthtimeMs: 0 }, file, slugOf(CWD));
+      expect(summary).toMatchObject({ sessionId: SESSION, directory: CWD, leafUuid: records.at(-1)!.uuid, hasMessages: true });
+      expect(summary.firstPrompt).toBeTruthy();
+      expect(summary.lastAssistantText).toMatch(/is done/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

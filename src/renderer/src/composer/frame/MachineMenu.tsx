@@ -32,6 +32,8 @@ import { enrollRefusal, useOrgEnroll } from '../../stores/org-enroll';
 import { QuietSpinner } from '../../ui/spinner';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../ui/tip';
 import { CHIP, NOTE } from './chip-style';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export const MACHINE_WORDS = {
   local: 'This Mac',
@@ -74,7 +76,7 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
   const reaches = useReachesRl2();
   const refusal = useOrgEnroll(enrollRefusal); // null: this Mac may enroll a machine
   const chosen = useSpawnTarget(appSessionId, projectKey);
-  const registry = useSessions((s) => s.unstarted.get(appSessionId)?.registry ?? null); // the project registry's M11
+  const registry = useWhileShown(sessionsStore, (s) => s.unstarted.get(appSessionId)?.registry ?? null); // the project registry's M11
   const of = tabProject(projectId, registry);
   const [open, setOpen] = useState(false);
   const [sub, setSub] = useState(false);

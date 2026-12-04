@@ -5,8 +5,10 @@ import { selectOrgIndex } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
 import { CHANNEL } from './copy';
 import { channelProjectName } from './project';
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export function useChannelTitle(project: string | null): string {
-  const name = useSessions((s) => (project === null ? null : channelProjectName(selectOrgIndex(s, ipc.localMachine), project)));
+  const name = useWhileShown(sessionsStore, (s) => (project === null ? null : channelProjectName(selectOrgIndex(s, ipc.localMachine), project)));
   return CHANNEL.title(name);
 }

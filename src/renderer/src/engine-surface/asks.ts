@@ -59,7 +59,7 @@ async function answerOf(appSessionId: AppSessionId, ask: Ask): Promise<SurfaceAn
 }
 
 export function connectSurfaceAsks(client: MawsBridge = ipc): () => void {
-  return client.on('session.eventBatch', ({ appSessionId, events }) => {
+  return client.onSessionEvents({ kinds: ['plugin.ask'] }, ({ appSessionId, events }) => {
     for (const event of events) {
       if (event.kind !== 'plugin.ask' || expired(event, Date.now())) continue;
       if (remoteUnavailableOf(appSessionId as AppSessionId, 'session.ui.answer') !== null) continue;

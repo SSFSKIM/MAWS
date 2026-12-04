@@ -10,6 +10,7 @@ import type { PendingSteer, QueueEntry, QueuePauseReason, QueueState as HostQueu
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 
 export interface SessionQueue {
   entries: readonly QueueEntry[];
@@ -31,6 +32,7 @@ interface QueueState {
 }
 
 export const useQueueStore = create<QueueState>()(() => ({ bySession: new Map() }));
+const queueStore = readable(useQueueStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 const put = (appSessionId: AppSessionId, queue: SessionQueue) => useQueueStore.setState((s) => ({ bySession: new Map(s.bySession).set(appSessionId, queue) }));
 
@@ -100,5 +102,5 @@ export function resetQueueStore(): void {
 // The session's queue, kept live while the calling component is mounted.
 export function useSessionQueue(appSessionId: AppSessionId, client: MawsBridge = ipc): SessionQueue {
   useEffect(() => attachQueue(appSessionId, client), [appSessionId, client]);
-  return useQueueStore((s) => s.bySession.get(appSessionId) ?? EMPTY_QUEUE);
+  return useWhileShown(queueStore, (s) => s.bySession.get(appSessionId) ?? EMPTY_QUEUE);
 }

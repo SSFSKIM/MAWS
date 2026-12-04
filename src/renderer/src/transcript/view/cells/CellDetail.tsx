@@ -14,6 +14,8 @@ import { ReadDetail } from './ReadDetail';
 import { SearchDetail } from './SearchDetail';
 import { ShellDetail } from './ShellDetail';
 import { WebDetail } from './WebDetail';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 function Body({ cell }: { cell: Cell }) {
   const { detail } = cell;
@@ -45,7 +47,7 @@ function reviewedTurns(rows: Row[] | undefined): Set<TurnId | null> {
 function SafeguardLine({ cell, turnId }: { cell: Cell; turnId: TurnId | null }) {
   const { storeKey } = useTranscriptContext();
   const verdict = cell.classification.safeguard;
-  const inReviewedTurn = useTranscriptStore((state) => verdict === 'not_evaluated' && turnId !== null && reviewedTurns(state.entries[storeKey]?.rows).has(turnId));
+  const inReviewedTurn = useWhileShown(transcriptStore, (state) => verdict === 'not_evaluated' && turnId !== null && reviewedTurns(state.entries[storeKey]?.rows).has(turnId));
   if (verdict === 'not_evaluated' && !inReviewedTurn) return null;
   return (
     <div className="transcript-safeguard" data-verdict={verdict}>

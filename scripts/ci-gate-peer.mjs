@@ -13,7 +13,8 @@
 // master ancestor off master's first-parent chain (it came in as a merge's second parent), and the merge that contains
 // it is a different tree. The commit must hold a manifest and be an ancestor of origin/master (exit 2 otherwise, naming
 // --peer-exact), it cannot be given beside --peer (exit 2), and stderr says it was taken exactly, with its full sha.
-// Explicit --gates peer groups require different minors within one major, including when --peer is none. One exception:
+// Explicit --gates peer groups require different minors within one major, including when --peer is none: the PEER_E2E
+// groups, and the PEER_NAMED_E2E groups, which take a peer only when named (gate-plan.mjs). One exception:
 // an equal wire (same major and minor) is admitted for an exact peer, `--peer-exact` beside peer groups named in --gates,
 // so a change to a stored form alone, which takes no WIRE_MINOR bump, is checked against the build the machines run; the
 // spec skips its wire-skew assertions for such a pair, and stderr says `equal wire: stored forms only`. Never the tested
@@ -59,7 +60,7 @@ export function resolvePeer({ git, sha, peer, peerExact = '', gates = '' }) {
   if (asked.length > 0) {
     try {
       const env = workflowEnv(git('show', `${sha}:.github/workflows/gate.yml`));
-      const peers = new Set((env.PEER_E2E ?? '').split(/[\s,]+/).filter(Boolean).map((group) => `e2e:${group}`));
+      const peers = new Set([env.PEER_E2E, env.PEER_NAMED_E2E].flatMap((list) => (list ?? '').split(/[\s,]+/)).filter(Boolean).map((group) => `e2e:${group}`));
       groups = asked.filter((gate) => peers.has(gate));
     } catch (error) {
       say(`cannot read the tested tree's peer groups: ${error.message}`);

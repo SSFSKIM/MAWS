@@ -1,0 +1,413 @@
+// The load scene's diagnostics (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1 and §2): replays
+// on the built scene, outside every compared window, because attributing a cost perturbs it. Each writes its summary to
+// test-results/load/diag/<name>.json, which the conditional milestones' entry checks read:
+//
+//   cadence     three times, 60 s with the shown session streaming alone, then 60 s with the two unshown ones too: the
+//               difference in CPU seconds per minute, per process, a process without readings on both sides unavailable,
+//               never zero (M11)
+//   timings     the probe's named timers, ms per second, over three replays of `stream` and of `stream.burst`, with each
+//               replay's long tasks (count over 50 ms and total ms; M5b's reading) (M4, M5b, M7, M12)
+//   appends     three times, a minute of `stream` with the stubs appending to their transcripts and a minute without: the
+//               engine host's and mawsd's difference (M12). Both halves must play one replay (the same frames by kind,
+//               images and tool writes, from the stubs' counts), or the contrast is refused
+//
+// Every replay is held to what it sent: each directive it sent each session started and closed, and each session's stub
+// moved exactly the planned frames of those directives (load-diag-math.ts `replayState`), or the diagnostic is refused.
+//   usage       three times, two idle minutes with main's usage poll and two with it off (the reader's test-only switch):
+//               main's difference (M9)
+//   switch      twenty tab switches with the markdown parse cache off, then twenty with it on, each split into Design
+//               §1's phases from a trace of the renderer with its sampled stacks (test/support/load-trace.ts) and the
+//               page's markdown work (the parse from its own spans in the trace, taken out of the phase it ran in; the
+//               passes and highlighting from its counters), with each switch's scheduler tasks over 50 ms; anything but
+//               twenty complete switches a series is refused (M18). It answers how many switches to the shown session
+//               still hold a task over 50 ms with the cache on, and if any do, names the next largest part; and what
+//               the cache holds at the end, with the renderer's heap after GC with it full and emptied. A `session.events` round trip, timed after each switch, is reported
+//               apart as a probe (the switch's own request is not separable from the wait), never among the parts
+//   owners      each daemon's heap by owner, the retained size by class from a heap snapshot's dominator tree (M13)
+//   retention   five minutes of deltas at burst rate into the shown session, as fifteen 20 s burst turns (about a
+//               thousand deltas each), the heap after GC read before the first and after each, once its stub closed it
+//               with its planned deltas and the renderer had taken the turn's end: each heap point paired with the
+//               deltas delivered and drained by then; then forty sessions opened (each hydrated in its own view) and
+//               closed (its tab gone), the heap every ten: retained bytes per delta and per session as least-squares
+//               slopes (M4)
+//   prices      each spawned form timed in three loops of 20 runs under /usr/bin/time -l, keyed as the probe counts it (M9)
+//
+// Only summaries leave: names of classes, functions, counters, phases and processes with sizes, times and counts, never
+// strings, paths or contents (DL-12). Snapshots are deleted as they are read.
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, type Page } from '@playwright/test';
+import { heapSummary } from '../../test/support/heap-summary';
+import { longTasksIn, probeDelta, windowMetrics, type LoadConfig, type StubCounts } from '../../test/support/load';
+import { contrastOf, countsMoved, deliveredDeltas, replayMismatch, replayState, roundTripSummary, slope, type DiagCounts, type Moved } from '../../test/support/load-diag-math';
+import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/support/load-profile.mjs';
+import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
+import { PRICE_FORMS, SMINOS_PRICE_S, priceName } from '../../test/support/load-prices';
+import { cacheReading, switchParts, switchSpans, switchSummary, topFunctionsOf, withMarkdown, type TraceEvent } from '../../test/support/load-trace';
+import { addressed } from './address';
+import { invoke, value } from './c7-replay';
+import { REPO_ROOT } from './launch';
+import type { LoadPages } from './load-pages';
+import { RETENTION, buildLoad, engineIdOf, launchScene, retentionSession, type Scene, type SceneSession } from './load-scene';
+import { probeLines } from './load-scratch';
+import { menu } from './menu';
+import { mainTabById } from './shell';
+import { sidebarRow } from './sidebar';
+
+const SEC = 1_000;
+const SWITCHES = 20;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+const round = (v: number, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
+const role = (scene: Scene, r: SceneSession['role']) => scene.sessions.find((s) => s.role === r)!;
+
+/** The scene's outside readings: the diagnostics run on a measured scene, which has them. */
+function samplerOf(scene: Scene): NonNullable<Scene['sampler']> {
+  if (scene.sampler === null) throw new Error('the diagnostics need the outside readings of a measured scene');
+  return scene.sampler;
+}
+
+/** The stubs' counts as the diagnostics compare them. */
+async function countsOf(scene: Scene): Promise<Map<string, DiagCounts[]>> {
+  const all = await scene.stubs();
+  return new Map([...all].map(([engine, list]) => [engine, list.map((c: StubCounts) => ({ pid: c.pid, frames: c.frames, images: c.images, toolWrites: c.toolWrites, directives: c.directives }))]));
+}
+
+const PROFILES = readProfiles(join(TEST_FIXTURE_DIR, PROFILE_FIXTURE));
+const planned = (profile: string, seconds: number) => expectedFrames(PROFILES, profile, seconds, { complete: true });
+
+/** What a replay sent, by engine: the directives each was given (an engine given none is held to none). */
+type Sent = Record<string, { profile: string; seconds: number }[]>;
+
+/** A replay begun: the stubs' counts before it, and what it sent. `closed()` holds it to that, or refuses. */
+interface Played {
+  mark: Map<string, DiagCounts[]>;
+  sent: Sent;
+}
+
+/** Sends `roles` the directive (`<s>` its seconds), every streamer held to it: the others to playing nothing. */
+async function play(scene: Scene, streamers: Map<SceneSession['role'], string>, roles: readonly SceneSession['role'][], directive: string, seconds: number): Promise<Played> {
+  const mark = await countsOf(scene);
+  const text = directive.replace('<s>', String(seconds));
+  const [, profile] = text.split(':');
+  const sent: Sent = Object.fromEntries([...streamers.values()].map((engine) => [engine, []]));
+  for (const r of roles) {
+    await scene.direct(role(scene, r), text);
+    sent[streamers.get(r)!]!.push({ profile: profile!, seconds });
+  }
+  return { mark, sent };
+}
+
+/** Until each directive the replay sent has started and closed, then its frames held to the plan; refused otherwise. */
+async function closed(scene: Scene, played: Played, timeoutMs = 90 * SEC): Promise<Map<string, DiagCounts[]>> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const now = await countsOf(scene);
+    const state = replayState(played.mark, now, played.sent, planned);
+    if (state.done && state.problems.length === 0) return now;
+    if (state.done) throw new Error(`a replay did not play as sent: ${state.problems.join('; ')}`);
+    if (Date.now() > deadline) throw new Error(`a replay did not finish: ${state.problems.join('; ')}`);
+    await sleep(SEC);
+  }
+}
+
+/** CPU seconds per minute by process between `from` and `to`, from the sampler's readings; null where unread. */
+function cpuOf(scene: Scene, from: number, to: number): Record<string, number | null> {
+  const samples = samplerOf(scene).samples.filter((s) => s.at >= from && s.at <= to);
+  if (samples.length < 2) throw new Error('a contrast phase has fewer than two outside readings');
+  const metrics = windowMetrics(samples);
+  return Object.fromEntries(Object.entries(metrics).flatMap(([k, m]) => (k.startsWith('cpu.') ? [[k.slice(4), m.value]] : [])));
+}
+
+/**
+ * Three repeats of `a` then `b`, each `seconds` long: by process, the difference b - a in each repeat, its mean and
+ * spread (contrastOf: a process unread on either side is unavailable). A phase that sent directives is held to them once
+ * its reading is taken; `after` then runs, told which phase it was and what the replay moved.
+ */
+async function contrast(scene: Scene, seconds: number, a: () => Promise<Played | null>, b: () => Promise<Played | null>, after: (phase: 'a' | 'b', played: Played | null, now: Map<string, DiagCounts[]> | null) => void = () => {}) {
+  const sampler = samplerOf(scene);
+  const repeats: { a: Record<string, number | null>; b: Record<string, number | null> }[] = [];
+  for (let i = 0; i < 3; i += 1) {
+    const phase = async (start: () => Promise<Played | null>, name: 'a' | 'b') => {
+      const played = await start();
+      await sampler.now();
+      const from = Date.now();
+      await sleep(seconds * SEC);
+      await sampler.now();
+      const read = cpuOf(scene, from, Date.now());
+      after(name, played, played === null ? null : await closed(scene, played));
+      return read;
+    };
+    const ra = await phase(a, 'a');
+    const rb = await phase(b, 'b');
+    repeats.push({ a: ra, b: rb });
+  }
+  return { unit: 's/min', seconds, ...contrastOf(repeats) };
+}
+
+/** The probe's timers and the page's, ms per second over a replay, with the replay's long tasks. */
+async function replay(scene: Scene, seconds: number, start: () => Promise<Played>): Promise<{ timers: Record<string, number>; longTasks: { count: number; ms: number } | null }> {
+  const before = (await scene.reader.counters()) ?? {};
+  await scene.reader.longTasks(); // the page's list emptied, so it holds this replay's alone
+  const from = Date.now();
+  const played = await start();
+  await sleep(seconds * SEC + 2 * SEC);
+  const to = Date.now();
+  const after = (await scene.reader.counters()) ?? {};
+  const longTasks = longTasksIn(await scene.reader.longTasks(), from, to); // every entry is a task over 50 ms; null: the page dropped some
+  await sleep(1_500); // a probe period past the end, so each process's line covers it
+  const delta = probeDelta(probeLines(scene.probeDir), from, to);
+  const span = (to - from) / SEC;
+  const timers: Record<string, number> = {};
+  for (const [name, n] of Object.entries(delta.counters)) if (name.split(':')[1]!.startsWith('time.')) timers[name] = round(n / (delta.seconds || span));
+  for (const [name, n] of Object.entries(after)) if (name.startsWith('time.')) timers[`renderer:${name}`] = round((n - (before[name] ?? 0)) / span);
+  await closed(scene, played);
+  return { timers, longTasks: longTasks === null ? null : { count: longTasks.count, ms: Math.round(longTasks.ms) } };
+}
+
+/** A Chrome trace of the app window's renderer over `run`, with the V8 sampler's stacks. */
+async function traced(page: Page, run: () => Promise<void>): Promise<TraceEvent[]> {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Tracing.start', { transferMode: 'ReturnAsStream', traceConfig: { includedCategories: ['devtools.timeline', 'disabled-by-default-devtools.timeline', 'v8.execute', 'blink.user_timing', 'toplevel', 'disabled-by-default-v8.cpu_profiler', '__metadata'] } } as never);
+    await run();
+    const complete = new Promise<{ stream?: string }>((resolve) => cdp.once('Tracing.tracingComplete', (event) => resolve(event as { stream?: string })));
+    await cdp.send('Tracing.end');
+    const { stream: handle } = await complete;
+    if (!handle) throw new Error('the trace came back with no stream');
+    let text = '';
+    for (;;) {
+      const chunk = (await cdp.send('IO.read', { handle })) as { data: string; eof: boolean; base64Encoded?: boolean };
+      text += chunk.base64Encoded ? Buffer.from(chunk.data, 'base64').toString('utf8') : chunk.data;
+      if (chunk.eof) break;
+    }
+    await cdp.send('IO.close', { handle });
+    const parsed = JSON.parse(text) as TraceEvent[] | { traceEvents: TraceEvent[] };
+    return Array.isArray(parsed) ? parsed : parsed.traceEvents;
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
+
+/**
+ * Sets the page's markdown parse cache on or off through its load probe (perf-under-load M18) and answers whether it is
+ * on; a page without the probe's switch refuses, since a series it could not switch would be the other series again.
+ */
+const parseCache = (page: Page, on: boolean): Promise<boolean> =>
+  page.evaluate((value) => {
+    const probe = (window as unknown as { __maws_loadProbe?: { parseCache?: (on?: boolean) => boolean } }).__maws_loadProbe;
+    if (typeof probe?.parseCache !== 'function') throw new Error('the page has no parse cache switch');
+    return probe.parseCache(value);
+  }, on);
+
+/** What the page's parse cache holds now (perf-under-load M18): entries, source characters and objects in its trees. */
+const parseCacheHolds = (page: Page): Promise<{ entries: number; chars: number; objects: number }> =>
+  page.evaluate(() => {
+    const probe = (window as unknown as { __maws_loadProbe?: { parseCacheSize?: () => { entries: number; chars: number; objects: number } } }).__maws_loadProbe;
+    if (typeof probe?.parseCacheSize !== 'function') throw new Error('the page has no parse cache reading');
+    return probe.parseCacheSize();
+  });
+
+/** A `session.events` round trip for a session, as the page's bridge makes it: whether it was answered, and its ms. */
+const roundTrip = (page: Page, appSessionId: string): Promise<{ ok: boolean; ms: number }> =>
+  page.evaluate(async (id) => {
+    const started = performance.now();
+    const result = (await window.maws.invoke('session.events' as never, { appSessionId: id, afterSeq: null, limit: null } as never)) as { ok: boolean };
+    return { ok: result.ok === true, ms: performance.now() - started }; // the bridge answers a refusal as a value
+  }, appSessionId);
+
+export async function runDiagnostics(o: { config: LoadConfig; root: string; checkout: string; pages: LoadPages; out: string; driver: string }): Promise<void> {
+  const scene = await launchScene({ config: o.config, root: o.root, label: 'diag', checkout: o.checkout, pages: o.pages, probeMs: 1_000, samples: join(o.out, 'samples.jsonl'), arm: 0, retention: true });
+  const write = (name: string, body: unknown) => writeFileSync(join(o.out, `${name}.json`), `${JSON.stringify({ driver: o.driver, ...((body as object) ?? {}) }, null, 2)}\n`);
+  let leftover: unknown;
+  try {
+    await buildLoad(scene, o);
+    const engineOf = new Map<string, string>();
+    for (const s of scene.sessions) engineOf.set(s.id, await engineIdOf(scene.page, s.id));
+    const streamers = new Map((['shown', 'background', 'untabbed'] as const).map((r) => [r, engineOf.get(role(scene, r).id)!] as const));
+    const engines = [...streamers.values()];
+    const all = ['shown', 'background', 'untabbed'] as const;
+    await sleep(60 * SEC); // a settle before the first replay
+
+    // cadence: the shown session alone, then with the two unshown ones
+    write('cadence', await contrast(
+      scene,
+      60,
+      () => play(scene, streamers, ['shown'], 'load:realistic:<s>', 60),
+      () => play(scene, streamers, all, 'load:realistic:<s>', 60),
+    ));
+
+    // attributed timings over three replays of `stream` and of `stream.burst`, each with its long tasks
+    const timings: { stream: Awaited<ReturnType<typeof replay>>[]; burst: Awaited<ReturnType<typeof replay>>[] } = { stream: [], burst: [] };
+    for (let i = 0; i < 3; i += 1) {
+      timings.stream.push(await replay(scene, 60, () => play(scene, streamers, all, 'load:realistic:<s>', 60)));
+      timings.burst.push(await replay(scene, 60, () => play(scene, streamers, ['shown'], 'load:burst:<s>', 60)));
+    }
+    write('timings', { unit: 'ms/s; long tasks: count over 50 ms and total ms per replay', ...timings });
+
+    // appends: the summary and index chain, with the stubs appending and without; both halves one replay
+    const moved: Record<'a' | 'b', Moved[]> = { a: [], b: [] };
+    const appends = await contrast(scene, 60, () => play(scene, streamers, all, 'load:realistic:<s>:noappend', 60), () => play(scene, streamers, all, 'load:realistic:<s>', 60), (phase, played, now) => {
+      moved[phase].push(countsMoved(played!.mark, now!, engines));
+    });
+    const mismatches = moved.a.map((a, i) => replayMismatch(a, moved.b[i]!));
+    write('appends', { ...appends, replays: { same: mismatches.every((m) => m.length === 0), mismatches } });
+    if (mismatches.some((m) => m.length > 0)) throw new Error(`the appends contrast's halves played different replays: ${mismatches.flat().join('; ')}`);
+
+    // usage: main's poll off, then on (the reader's test-only switch)
+    const poll = (off: boolean) => scene.app.evaluate((_electron, value) => void ((globalThis as { __maws_e2eUsagePollOff?: boolean }).__maws_e2eUsagePollOff = value), off);
+    const usage = await contrast(scene, 120, async () => (await poll(true), null), async () => (await poll(false), null));
+    await poll(false);
+    write('usage', usage);
+
+    // switch: twenty switches between the shown session and a resumed one with the markdown parse cache off, then twenty
+    // with it on (perf-under-load M18), each series traced with the sampler's stacks; the page's markdown timers read
+    // around each switch, and the target's `session.events` round trip timed after it
+    const resumed = scene.sessions.find((s) => s.role === 'resumed' && s.tab)!;
+    const shownOne = role(scene, 'shown');
+    const rendererPid = await scene.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.getOSProcessId());
+    const series = async (cache: boolean) => {
+      if ((await parseCache(scene.page, cache)) !== cache) throw new Error(`the page did not turn the parse cache ${cache ? 'on' : 'off'}`);
+      const perSwitch: { to: SceneSession['role']; clickMs: number; timers: { passMs: number; highlightMs: number }; roundTrip: { ok: boolean; ms: number } }[] = [];
+      const events = await traced(scene.page, async () => {
+        for (let i = 0; i < SWITCHES; i += 1) {
+          const to = i % 2 === 0 ? resumed : shownOne;
+          const before = (await scene.reader.counters()) ?? {};
+          const clickMs = await scene.reader.clickToPaint(mainTabById(scene.page, `session:${to.address}`), `[data-region="main"] [data-composer="${to.address}"]`);
+          const after = (await scene.reader.counters()) ?? {};
+          const timer = (k: string) => round((after[k] ?? 0) - (before[k] ?? 0));
+          await sleep(1_500); // the switch's own work settled before the probe's round trip
+          perSwitch.push({ to: to.role, clickMs, timers: { passMs: timer('time.markdown.pass'), highlightMs: timer('time.highlight') }, roundTrip: await roundTrip(scene.page, to.id) });
+          await scene.page.mouse.move(700, 20);
+        }
+      });
+      const spans = switchSpans(events, rendererPid, SWITCHES);
+      if (perSwitch.length !== SWITCHES) throw new Error(`${perSwitch.length} switches read of ${SWITCHES}`);
+      // each switch with the session it goes to, by its role in the scene (never an id or a path). The parse is read from
+      // the trace (the page's parse spans inside the switch's own marks, each taken out of the phase its samples fell in,
+      // switchParts); the passes and highlighting are the page's counters around the switch and leave the rest of script
+      // (withMarkdown)
+      const parts = switchParts(events, spans, rendererPid).map((p, i) => ({ to: perSwitch[i]!.to, ...withMarkdown(p, perSwitch[i]!.timers) }));
+      // Design §1's phases a switch spends (validation and copy, reduce and derive, markdown, measurement and layout, the
+      // composer's remount, query refetches; then paint, the rest of script and other work), the wait beside them, and the
+      // round trip as a probe apart: a request of its own after the switch, so never a part and never the largest
+      const { medians, largest } = switchSummary(parts);
+      // and per session switched to: its own medians and largest part, the functions its switches spend script in, and
+      // M18's reading of it (how many switches held a task over 50 ms, the parts ranked, the largest past markdown)
+      const bySession = Object.fromEntries(
+        [...new Set(parts.map((p) => p.to))].map((to) => {
+          const own = parts.filter((p) => p.to === to);
+          return [to, { switches: own.length, ...switchSummary(own), topFunctions: topFunctionsOf(own), reading: cacheReading(own) }];
+        }),
+      );
+      return { cache, switches: parts.length, clickMs: perSwitch.map((p) => round(p.clickMs)), parts, medians, largest, bySession, topFunctions: topFunctionsOf(parts), roundTripProbe: roundTripSummary(perSwitch.map((p) => p.roundTrip)) };
+    };
+    const off = await series(false);
+    const on = await series(true); // the first switch to each session fills the cache, as a first visit does
+    // the memory the cache costs on the scene's own content: what it holds after the on series, and the renderer's heap
+    // after GC with it full, then emptied (turned off); then back on, the product's default for the diagnostics after this
+    const kept = await parseCacheHolds(scene.page);
+    const heapOnMiB = round(await scene.reader.heapAfterGc());
+    await parseCache(scene.page, false);
+    const heapOffMiB = round(await scene.reader.heapAfterGc());
+    await parseCache(scene.page, true);
+    // M18's answer: with the cache on, how many switches to the shown session still hold a task over 50 ms (any one means
+    // a long task remains), and if so which part comes next; and the markdown part and the total, off against on
+    const shownOn = on.bySession.shown?.reading ?? null;
+    write('switch', {
+      unit: 'ms per switch',
+      off,
+      on,
+      cache: {
+        markdownMs: { off: off.medians.markdownMs ?? null, on: on.medians.markdownMs ?? null },
+        totalMs: { off: off.medians.totalMs ?? null, on: on.medians.totalMs ?? null },
+        shown: shownOn === null ? null : {
+          switches: shownOn.switches,
+          withLongTask: shownOn.withLongTask, // k of `switches` held a task over 50 ms
+          longTask: shownOn.longTask,
+          medianLongestTaskMs: shownOn.medianLongestTaskMs, // context only
+          next: shownOn.longTask ? shownOn.nextLargest : null, // null while fewer than half the switches have every reading
+          compared: shownOn.compared, // the switches the parts were compared over: those with every reading
+          missing: shownOn.missing, // the parts some switch has no reading of
+          ranked: shownOn.ranked,
+        },
+        memory: { kept, heapOnMiB, heapOffMiB, retainedMiB: round(heapOnMiB - heapOffMiB) },
+      },
+    });
+
+    // owners: each daemon's heap by owning class, from a snapshot each process writes on request
+    const bundles = readdirSync(join(REPO_ROOT, 'out', 'main')).filter((name) => name.endsWith('.js')).map((name) => join(REPO_ROOT, 'out', 'main', name));
+    const owners: Record<string, unknown> = {};
+    for (const r of ['mawsd', 'engine-host', 'main'] as const) {
+      writeFileSync(join(scene.probeDir, `snapshot-request-${r}`), '');
+      const found: { path: string | null } = { path: null };
+      await expect
+        .poll(() => {
+          found.path = readdirSync(scene.probeDir).filter((name) => name.startsWith(`${r}-`) && name.endsWith('.heapsnapshot')).map((name) => join(scene.probeDir, name))[0] ?? null;
+          return found.path;
+        }, { timeout: 180 * SEC, message: `${r}'s heap snapshot` })
+        .not.toBeNull();
+      owners[r] = await heapSummary(found.path!, { bundles, top: 30 });
+    }
+    write('owners', { unit: 'KiB', owners });
+
+    // retention: five minutes of deltas at burst rate into the shown session, as fifteen 20 s burst turns, the heap read
+    // before the first and after each once it is drained: its stub closed it with its planned deltas and the renderer has
+    // taken the turn's end (the composer no longer offers Stop)
+    const shownEngine = streamers.get('shown')!;
+    await expect(async () => {
+      await mainTabById(scene.page, `session:${shownOne.address}`).click({ timeout: 2 * SEC });
+      await expect(mainTabById(scene.page, `session:${shownOne.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 2 * SEC });
+    }).toPass({ timeout: 30 * SEC });
+    const stop = scene.page.locator(`[data-region="main"] [data-composer="${shownOne.address}"]`).getByRole('button', { name: 'Stop', exact: true });
+    const CHUNKS = 15;
+    const CHUNK_S = 20;
+    const chunkDeltas = deliveredDeltas(planned('burst', CHUNK_S));
+    const base = await countsOf(scene);
+    const perDelta: { x: number; y: number }[] = [{ x: 0, y: await scene.reader.heapAfterGc() }]; // before any burst
+    for (let k = 1; k <= CHUNKS; k += 1) {
+      const now = await closed(scene, await play(scene, streamers, ['shown'], 'load:burst:<s>', CHUNK_S));
+      await expect(stop).toHaveCount(0, { timeout: 30 * SEC });
+      const x = deliveredDeltas(countsMoved(base, now, [shownEngine]).frames);
+      if (x !== k * chunkDeltas) throw new Error(`retention: ${x} deltas delivered after ${k} bursts of ${chunkDeltas}`);
+      perDelta.push({ x, y: await scene.reader.heapAfterGc() });
+    }
+
+    // then forty sessions, each hydrated in its own view and its tab gone before it counts
+    const perSession: { x: number; y: number }[] = [{ x: 0, y: await scene.reader.heapAfterGc() }];
+    let opened = 0;
+    for (let f = 0; f < RETENTION.folders; f += 1) {
+      for (let n = 0; n < RETENTION.perFolder; n += 1) {
+        const engine = retentionSession(f, n);
+        const id = value(await invoke(scene.page, 'session.list', {})).sessions.find((r) => r.engineSessionId === engine)?.appId;
+        if (!id) throw new Error(`retention session ${f}.${n} was not indexed`);
+        const tab = mainTabById(scene.page, `session:${await addressed(scene.page, id)}`);
+        const address = await addressed(scene.page, id);
+        await expect(async () => {
+          await (await sidebarRow(scene.page, { appSessionId: id })).click({ modifiers: ['Meta'], timeout: 2 * SEC });
+          await expect(tab).toHaveAttribute('aria-selected', 'true', { timeout: 5 * SEC });
+        }).toPass({ timeout: 60 * SEC });
+        // hydrated: its own composer in main, and main's transcript holding its rows
+        await expect(scene.page.locator(`[data-region="main"] [data-composer="${address}"]`)).toBeVisible({ timeout: 30 * SEC });
+        await expect.poll(() => scene.page.locator('[data-region="main"] [data-transcript-scroller] [data-row-id]').count(), { timeout: 30 * SEC, message: `retention session ${f}.${n} hydrated` }).toBeGreaterThan(0);
+        await menu(scene.app, 'tab.close');
+        await expect(tab).toHaveCount(0, { timeout: 10 * SEC });
+        opened += 1;
+        if (opened % 10 === 0) perSession.push({ x: opened, y: await scene.reader.heapAfterGc() });
+      }
+    }
+    const toBytes = (points: { x: number; y: number }[]) => points.map((p) => ({ x: p.x, y: p.y * 1_048_576 }));
+    write('retention', {
+      unit: 'bytes',
+      perDelta: { points: perDelta.map((p) => ({ deltas: p.x, heapMiB: round(p.y) })), slope: slope(toBytes(perDelta)) },
+      perSession: { points: perSession.map((p) => ({ sessions: p.x, heapMiB: round(p.y) })), slope: slope(toBytes(perSession)) },
+    });
+
+    // prices: each counted form in the checkout, three loops of 20 runs
+    const prices = Object.fromEntries(Object.entries(PRICE_FORMS).map(([name, forms]) => [name, priceName(scene.checkout, forms)]));
+    write('prices', { unit: 'ms of CPU per run', prices: { ...prices, 'spawn.sminos': { cpuMsPerRun: SMINOS_PRICE_S * 1_000, forms: {} } } });
+  } finally {
+    leftover = await scene.close();
+  }
+  if (leftover !== null) throw leftover;
+  if (!existsSync(join(o.out, 'prices.json'))) throw new Error('the diagnostics did not finish');
+}

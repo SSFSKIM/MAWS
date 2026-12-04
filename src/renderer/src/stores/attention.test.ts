@@ -72,6 +72,24 @@ describe('attention snapshot and changes in both orders', () => {
     store.getState().applyChanged({ appSessionId: S, items: [] }, M);
     expect(selectNeedsYou(store.getState(), sessions)).toEqual([]);
   });
+
+  // perf-under-load M7's review (board 951): Overview reads every record and the sidebar its list's projection, both
+  // open at once. Each records map keeps its own memo, so one reading never throws away the other's.
+  it('keeps the Needs-you rows memoised for each records map, so two readers of different maps keep their own', () => {
+    const store = createAttentionStore();
+    store.getState().applySnapshot([older], M);
+    const all = { records: new Map([[S, record('s1')]]), recordsVersion: 1 };
+    const list = { records: new Map([[S, record('s1')]]), recordsVersion: 7 };
+    const allRows = selectNeedsYou(store.getState(), all);
+    const listRows = selectNeedsYou(store.getState(), list);
+    expect(listRows).toEqual(allRows);
+    expect(selectNeedsYou(store.getState(), all)).toBe(allRows);
+    expect(selectNeedsYou(store.getState(), list)).toBe(listRows);
+    expect(selectGreyedNeedsYou(store.getState(), all)).toBe(selectGreyedNeedsYou(store.getState(), all));
+    store.getState().applyChanged({ appSessionId: S, items: [] }, M); // the attention moved: both are read again
+    expect(selectNeedsYou(store.getState(), all)).toEqual([]);
+    expect(selectNeedsYou(store.getState(), list)).toEqual([]);
+  });
 });
 
 // P5 O7 M6 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M6 "The feed"; M6b's `remote.attention`): another

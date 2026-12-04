@@ -164,7 +164,7 @@ export function createRelayStore() {
       let w = watches.get(id);
       if (!w) {
         const watch: SessionWatch = { off: () => {}, lastSeq: null, rounds: [], inFlight: 0, buffered: [] };
-        watch.off = agentWorkClient().onEventBatch(({ appSessionId, events }) => appSessionId === id && onBatch(id, events));
+        watch.off = agentWorkClient().onEventBatch(id, ({ events }) => onBatch(id, events));
         watches.set(id, (w = watch));
       }
       return w;

@@ -20,6 +20,7 @@ import { selectPendingOf, useAttention } from '../stores/attention';
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
 import { useSessions } from '../stores/sessions';
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
 import { machineOf } from '@shared/machine/address';
 import { useMachines } from '../stores/machines';
 import { selectShownOffline, usePhaseClock } from '../app/machine-mark'; // the UX wave, U9
@@ -45,6 +46,8 @@ import { BROWSER_COPY } from '../tools/browser/copy';
 import { useBrowserTitle } from '../tools/browser/store';
 // E4a end
 import { useChannelTitle } from '../channel/title'; // P5 O8 M7a
+const attentionStore = readable(useAttention); // perf-under-load M7: the store as `useWhileShown` reads it
+const sessionsStore = readable(useSessions); // perf-under-load M7: the store as `useWhileShown` reads it
 
 export { TAB_DRAG_TYPE };
 
@@ -61,12 +64,13 @@ const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? pat
 // machine's terminal session, which has its row alone), the title the tab last knew (P5 O6 M2: a
 // session of a machine not loaded in this run), else an unstarted session's, titled through `registerUnstartedTitle`,
 // without a glyph. Where the session sits is its place, which the strip decides (U13a, `tab-place.ts`).
+// perf-under-load M7, review round 1 (board 951): the label holds still while the window is hidden, and reads once on return.
 function useSessionLabel(appSessionId: AppSessionId, lastKnown?: string): TabLabel {
-  const record = useSessions((s) => s.records.get(appSessionId));
-  const listedTitle = useSessions((s) => s.listed.get(appSessionId)?.title.trim() || null); // P5 O9 M9
-  const digest = useSessions((s) => s.digests.get(appSessionId));
-  const listing = useSessions((s) => s.listed.get(appSessionId)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
-  const pending = useAttention((s) => selectPendingOf(s, appSessionId));
+  const record = useWhileShown(sessionsStore, (s) => s.records.get(appSessionId));
+  const listedTitle = useWhileShown(sessionsStore, (s) => s.listed.get(appSessionId)?.title.trim() || null); // P5 O9 M9
+  const digest = useWhileShown(sessionsStore, (s) => s.digests.get(appSessionId));
+  const listing = useWhileShown(sessionsStore, (s) => s.listed.get(appSessionId)); // P5 O7 M10: a remote lane B record's state (`listedStateOf`)
+  const pending = useWhileShown(attentionStore, (s) => selectPendingOf(s, appSessionId));
   const unstarted = useUnstartedTitle(appSessionId);
   if (!record) return { title: listedTitle ?? lastKnown ?? unstarted.title, secondary: null, glyph: null, file: false };
   return { title: displayTitle(record), secondary: null, glyph: glyphFor(record, digest ?? null, pending, listing), file: false };

@@ -20,6 +20,7 @@ import { useTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
 import type { TranscriptActions } from '../../transcript/view/context';
 import { Transcript, type TranscriptListHandle, type TranscriptProps } from '../../transcript/view/Transcript';
+import { useAgentLookup } from '../../transcript/view/agent-lookup';
 import { useSheetKnown } from '../../tools/sheet/known'; // the question sheet's C6.2
 import { useRemoteAgentTranscript, type Unserved } from '../remote-source';
 import { remoteMachineName } from '../remote-session';
@@ -63,6 +64,7 @@ function useSince(): (block: StreamBlock) => string {
 
 export function RemoteAgentTranscript({ appSessionId, agentId, actions, renderRequest, className }: Props) {
   const { transcript, unserved } = useRemoteAgentTranscript(appSessionId, agentId);
+  useAgentLookup(transcript.key, appSessionId); // a sibling named from the session's task graph, as the drill-in's local transcript
   const state = useStore(transcript.state);
   const why = useStore(unserved, (s) => s.why);
   const machine = remoteMachineName(appSessionId);
