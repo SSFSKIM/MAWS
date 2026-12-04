@@ -165,6 +165,8 @@ export const PROJECTS_PUSH_RESET_PATH = '/__test/projects-push-reset';
 /** Where the suites' `Machine` (a ref's) says how its relay's projects snapshot stands: none, or the connection it is
  * read for, how many records it holds, and whether a retry's wait is pending. */
 export const RELAY_SNAPSHOT_PATH = '/__test/relay-snapshot';
+/** Where the suites' `Machine` (a ref's) says its relay's current connection's number (null when none is held). */
+export const RELAY_CONN_PATH = '/__test/relay-conn';
 /** Where the suites' `Machine` (a name's) grants an RL1 generation claim (`{org, name, ref, client}`) no socket follows: a
  * claim of another credential that never installs. */
 export const CLAIM_PATH = '/__test/claim';

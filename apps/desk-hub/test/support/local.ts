@@ -75,6 +75,7 @@ import {
   PROJECT_PAGE_FAULT_PATH,
   PROJECTS_PUSH_RESET_PATH,
   RELAY_SNAPSHOT_PATH,
+  RELAY_CONN_PATH,
   CLAIM_PATH,
   WRAPPED_KEY_SEED_PATH,
   PROJECT_RPCS_PATH,
@@ -517,6 +518,10 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     /** How a machine's ref object's projects snapshot stands: null when none is being read. */
     async relaySnapshot(ref: string): Promise<{ conn: number; held: number; waiting: boolean } | null> {
       return JSON.parse(await seam('MACHINE', `ref:${ref}`, RELAY_SNAPSHOT_PATH)) as { conn: number; held: number; waiting: boolean } | null;
+    },
+    /** The number of a machine's current RL1 connection, as its ref object's relay counts it; null when none is held. */
+    async relayConn(ref: string): Promise<number | null> {
+      return JSON.parse(await seam('MACHINE', `ref:${ref}`, RELAY_CONN_PATH)) as number | null;
     },
     /** Whether a retry of the project's failed summary report waits for its time (the suites' Worker only). */
     async reportRetryWaits(project: string): Promise<boolean> {

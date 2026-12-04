@@ -121,6 +121,7 @@ import {
   PROJECT_PAGE_FAULT_PATH,
   PROJECTS_PUSH_RESET_PATH,
   RELAY_SNAPSHOT_PATH,
+  RELAY_CONN_PATH,
   CLAIM_PATH,
   WRAPPED_KEY_SEED_PATH,
   PROJECT_RPCS_PATH,
@@ -638,6 +639,7 @@ export class Machine extends DeployedMachine {
       this.ctx.storage.kv.put('retry-base-ms', ((await request.json()) as { ms: number }).ms);
       return new Response('set');
     }
+    if (url.pathname === RELAY_CONN_PATH) return Response.json(this.ctx.storage.kv.get<{ conn: number }>('endpoint')?.conn ?? null);
     if (url.pathname === RELAY_SNAPSHOT_PATH) {
       type Held = { snapshot?: { conn: number; records: unknown[]; timer?: unknown } };
       const snapshot = (this as unknown as { relayInstance?: Held }).relayInstance?.snapshot;

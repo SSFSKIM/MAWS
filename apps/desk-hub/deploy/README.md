@@ -36,10 +36,10 @@ credential). `deploy` names the wrangler configuration it writes for the run
 (below, "The hosted store") in place of wrangler.jsonc. Before anything
 changes, `deploy` refuses:
 - a configuration whose `host` is not its `worker`'s (`<worker>.<subdomain>.workers.dev`);
-- a wrangler.jsonc whose `account_id` is another account, and a build tool's redirect (`.wrangler/deploy/config.json`);
+- a wrangler configuration, the one the run wrote and hands wrangler, whose `account_id` is another account, and a build tool's redirect (`.wrangler/deploy/config.json`);
 - any call that would pick its Worker, configuration or login another way (`--name`, `--env`, `--config`, `--cwd`, `--env-file`, `--profile`);
 - `--config` given twice (the last would win);
-- a configuration whose `store` is neither `"on"` nor `"off"`, and `"on"` without `DESK_STORE_SITES` or with a host the hub would not take.
+- a configuration whose `store` is neither `"on"` nor `"off"`, and `"on"` without `DESK_STORE_SITES`, with it given empty (a stdin line `DESK_STORE_SITES=` is empty, never the environment's value), or with a host the hub would not take.
 
 Each call prints the target it checked, as `wrangler target <worker> (config
 worker <worker>, account <id>): <command>`. `redeploy-check`'s redeploy is

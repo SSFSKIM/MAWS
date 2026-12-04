@@ -25,7 +25,9 @@ const appDir = () => process.env.DESK_HUB_APP!;
 
 /**
  * Credentials the commands take: from the environment, or as `NAME=value` lines on stdin (so they reach no process's
- * arguments). A command reads stdin only when it is not a terminal.
+ * arguments). A command reads stdin only when it is not a terminal. A line on stdin wins over the environment, an empty
+ * one too: an input given empty is empty, never the environment's value (a deploy script that read an empty file must
+ * not deploy what the shell happened to hold).
  */
 export async function readSecrets(): Promise<Record<string, string | undefined>> {
   const out: Record<string, string | undefined> = {};
@@ -36,7 +38,7 @@ export async function readSecrets(): Promise<Record<string, string | undefined>>
   for (const line of Buffer.concat(chunks).toString('utf8').split('\n')) {
     const at = line.indexOf('=');
     const name = line.slice(0, at);
-    if (at > 0 && SECRET_NAMES.includes(name) && line.length > at + 1) out[name] = line.slice(at + 1).trim();
+    if (at > 0 && SECRET_NAMES.includes(name)) out[name] = line.slice(at + 1).trim();
   }
   return out;
 }
@@ -106,7 +108,7 @@ export function storeDeploy(config: DeployConfig, sites: string | undefined): St
   if (store === undefined) return { bucket: null, vars: {} };
   if (store !== 'on' && store !== 'off') throw new Error(`the config's store is ${JSON.stringify(store)}, not "on" or "off": refusing to deploy`);
   if (store === 'off') return { bucket: storeBucket(config), vars: {} };
-  if (sites === undefined || sites.trim() === '') throw new Error("the config turns the store on and DESK_STORE_SITES is not given (the hosted site's hosts, or none): refusing to deploy");
+  if (sites === undefined || sites.trim() === '') throw new Error("the config turns the store on and DESK_STORE_SITES is not given, or given empty (the hosted site's hosts, or none): refusing to deploy");
   const hosts = sites.trim() === 'none' ? [] : sites.split(',').map((host) => host.trim());
   const refused = hosts.filter((host) => !isSiteHost(host));
   if (refused.length > 0) throw new Error(`DESK_STORE_SITES holds ${refused.map((host) => JSON.stringify(host)).join(', ')}, not a host as the site is reached (lowercase, no scheme or port): refusing to deploy`);
@@ -140,16 +142,17 @@ export function writeRunConfig(config: DeployConfig, store: StoreDeploy): string
  * Refused, before anything runs:
  * - a config whose Worker is not the one its host names (`<worker>.<subdomain>.workers.dev`), which would deploy one
  *   Worker under another's Access;
- * - an app whose wrangler.jsonc sets another `account_id` (wrangler prefers it to CLOUDFLARE_ACCOUNT_ID) or that holds
- *   a deploy redirect;
+ * - a `file` that sets another `account_id` (wrangler prefers it to CLOUDFLARE_ACCOUNT_ID), and an app that holds a
+ *   deploy redirect;
  * - a call bringing its own target flag.
  * Without this a staging config pushes its variables onto the Worker wrangler.jsonc names, the production `desk-hub`.
  * Each call prints the target it checked.
  */
 export function workerWrangler(config: DeployConfig, run: WranglerRun = wrangler, print: (line: string) => void = console.log, file: string = join(appDir(), 'wrangler.jsonc')) {
   checkTarget(config, 'deploy');
-  const { account_id: account } = readWranglerJsonc(join(appDir(), 'wrangler.jsonc')) as { account_id?: string };
-  if (account !== undefined && account !== config.account) throw new Error(`wrangler.jsonc sets account_id ${account}, not ${config.account}: refusing to deploy`);
+  // The account is judged in the file wrangler is handed, which a deploy wrote from wrangler.jsonc.
+  const { account_id: account } = readWranglerJsonc(file) as { account_id?: string };
+  if (account !== undefined && account !== config.account) throw new Error(`${file} sets account_id ${account}, not ${config.account}: refusing to deploy`);
   if (existsSync(join(appDir(), DEPLOY_REDIRECT))) throw new Error(`${join(appDir(), DEPLOY_REDIRECT)} would redirect wrangler to another configuration: refusing to deploy`);
   return (args: string[], input?: string): Promise<string> => {
     const chooser = args.find((arg) => TARGET_FLAGS.includes(arg.split('=')[0]));

@@ -41,7 +41,7 @@ describe('the store’s link', () => {
     const ask = await m.ready();
     expect(ask).toEqual({ t: 'store-ask', link: expect.any(Number), lists: true, presses: false, sites: SITES } satisfies StoreAsk);
     expect(ask.link).toBeGreaterThanOrEqual(1);
-    expect(ask.link).toBe((await hub.relaySnapshot(m.ref))!.conn);
+    expect(ask.link).toBe(await hub.relayConn(m.ref));
     await sleep(200);
     expect(m.asks).toHaveLength(1);
   });
