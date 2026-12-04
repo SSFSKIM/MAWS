@@ -103,6 +103,18 @@ describe('channel cursors', () => {
     expect(cursors.open(cursors.seal(odd), 'proj-1')).toEqual({ id: '9', lane: 'B', session: 'app\none' });
   });
 
+  // The third high review: the bound `open` holds a token to is what `seal` can make, a session id of 512 characters at
+  // its longest escaped
+  it('opens a cursor for a session id whose escaped form runs past the old bound', () => {
+    const cursors = new ChannelCursors(dir);
+    const S = '55555555-5555-4555-8555-555555555555';
+    const newlines = entry('9', { lane: 'B', appSessionId: '\n'.repeat(400) as never, src: sheetSrc('proj-1', S, 'q1', 'question') });
+    expect(cursors.seal(newlines).length).toBeGreaterThan(1024);
+    expect(cursors.open(cursors.seal(newlines), 'proj-1')).toEqual({ id: '9', lane: 'B', session: '\n'.repeat(400), sheet: S });
+    const controls = entry('10', { lane: 'A', appSessionId: null, engineSessionId: '\u0001'.repeat(512) as never, src: 'proj-1/mini/10' });
+    expect(cursors.open(cursors.seal(controls), 'proj-1')).toEqual({ id: '10', lane: 'A', session: '\u0001'.repeat(512) });
+  });
+
   it('opens nothing it did not seal: an id, a tampered cursor, a truncated one, garbage', () => {
     const cursors = new ChannelCursors(dir);
     const cursor = cursors.seal(entry('41'));

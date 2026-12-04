@@ -696,22 +696,26 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
       },
     },
     {
-      name: 'its app session’s placement private and back (`session.changed`)',
+      name: 'its app session’s placement private (`session.changed`)',
       move: (m, event) => {
         m.records[X] = 'eng-private';
         event('session.changed', { record: { appId: X, engineSessionId: 'eng-private' }, revision: 2 });
-        m.records[X] = S;
-        event('session.changed', { record: { appId: X, engineSessionId: S }, revision: 3 });
       },
     },
     {
-      name: 'its app session anew, private and back before it is read (`session.changed`, no record naming S)',
+      // the third high review's first finding: what is learned only from a record's read
+      name: 'its app session’s placement private with no event of its own, then any event (another session’s `session.changed`)',
+      move: (m, event) => {
+        m.records[X] = 'eng-private';
+        event('session.changed', { record: { appId: 'app-1', engineSessionId: 'eng-1' }, revision: 2 });
+      },
+    },
+    {
+      name: 'its app session anew, private (`session.changed`, no record naming S)',
       move: (m, event) => {
         m.bound.app = Z;
         m.records[Z] = 'eng-private';
         event('session.changed', { record: { appId: Z, engineSessionId: 'eng-private' }, revision: 2 });
-        m.records[Z] = 'eng-z';
-        event('session.changed', { record: { appId: Z, engineSessionId: 'eng-z' }, revision: 3 });
       },
     },
   ];
@@ -794,6 +798,52 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
       });
     }
   }
+
+  // The fresh read's rule: what a row is shown by is what a `channel.history` read begun when its verdict's attempt began
+  // would show, so a placement private and back before its verdict shows it once viewable, as a later history read does
+  it('goes once viewable again: its app session’s placement private and back before its verdict, whatever its step', async () => {
+    const back = (m: PairSpine, event: Event) => {
+      m.records[X] = 'eng-private';
+      event('session.changed', { record: { appId: X, engineSessionId: 'eng-private' }, revision: 2 });
+      m.records[X] = S;
+      event('session.changed', { record: { appId: X, engineSessionId: S }, revision: 3 });
+    };
+    for (const step of steps) {
+      const m = pairSpine();
+      const who = pairMember();
+      const { feeds, sub, record, event } = start(m, who);
+      await settle();
+      sub.take();
+      await settle();
+      await step.run({ m, who, feeds, sub, record, event, move: () => back(m, event) });
+      for (let i = 0; i < 4; i++) {
+        await settle();
+        sub.take();
+      }
+      expect(sub.evs().map((out) => out.text), step.name).toContain(TEXT);
+    }
+  });
+
+  // The third high review's second finding: a row that waits behind a queued output is judged afresh at its delivery,
+  // whatever it was judged at its arrival
+  it('judges a row waiting behind a queued output afresh at its delivery: private by then, it does not go', async () => {
+    const m = pairSpine();
+    const who = pairMember();
+    const { sub, record } = start(m, who);
+    await settle();
+    sub.take();
+    await settle();
+    record(laneB('app-1', 'ahead'));
+    await settle();
+    record(row()); // judged viewable as it comes, behind 'ahead'
+    await settle();
+    m.records[X] = 'eng-private'; // no event of its own while it waits
+    for (let i = 0; i < 4; i++) {
+      sub.take();
+      await settle();
+    }
+    expect(sub.evs().map((out) => out.text)).toEqual(['ahead']);
+  });
 
   it('goes when nothing moves it, whatever its step', async () => {
     for (const step of steps) {
