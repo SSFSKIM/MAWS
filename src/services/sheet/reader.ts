@@ -217,7 +217,10 @@ export function keptOfState(raw: unknown, session: string): RecordKept | null {
   if (typeof keeper !== 'string' || !isSheetSession(keeper)) return null;
   if (typeof keeperGen !== 'number' || !Number.isSafeInteger(keeperGen) || keeperGen < 1) return null;
   if (formerKeepers === undefined) return { keeper, keeperGen, ...fellBack };
-  if (!Array.isArray(formerKeepers) || !formerKeepers.every((former): former is string => typeof former === 'string')) return null;
+  // at most the keepers of generations 1 to keeperGen - 1 (C8, §T1). A history that does not fit could name an unrelated
+  // session, whose address would then resolve to this record
+  if (!Array.isArray(formerKeepers) || formerKeepers.length === 0 || formerKeepers.length > keeperGen - 1) return null;
+  if (!formerKeepers.every((former): former is string => typeof former === 'string' && isSheetSession(former))) return null;
   return { keeper, keeperGen, formerKeepers, ...fellBack };
 }
 
