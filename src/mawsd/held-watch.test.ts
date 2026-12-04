@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { heldKey, heldPath, readHeld, type HeldEntry, type HeldTaken } from '../services/sheet/held';
-import { MAX_LOADS_PER_EVENT, watchHeldForSpine } from './held-watch';
+import { MAX_LOADS_PER_EVENT, watchHeldForSpine, type HeldWatch } from './held-watch';
 
 const entry = (seq: number, session = '5eed0000-0000-4000-8000-0000000000d1'): HeldEntry => ({ session, project: 'p', key: `host/w:${seq}`, kind: 'say', owed: `2026-12-04T09:15:0${seq}.000Z` });
 
@@ -32,14 +32,22 @@ function world(home = join(root, 'sminos'), disk: { asked: Record<string, number
   let loaded = false;
   let loads = 0;
   let refuse = false;
+  let fail = false;
+  let failures = 0;
   const reads: number[] = [];
-  const watch = watchHeldForSpine({
+  const watch: HeldWatch = watchHeldForSpine({
     home: async () => home,
     loaded: () => loaded,
     load: async () => {
-      if (refuse) throw new Error('refused: yielded to an app');
+      if (refuse) return 'refused'; // the daemon's refusal, or a yield to an app: it waits for a change outside
+      if (fail) {
+        failures += 1;
+        watch.spineReleased(); // the seam sets the spine cold, then the load rejects
+        throw new Error('the load failed: the index did not open');
+      }
       loads += 1;
       loaded = true; // its reader at work until the spine releases
+      return 'loaded';
     },
     taken: async () => disk.taken,
     asked: { get: () => disk.asked, set: (asked) => void (disk.asked = asked) },
@@ -58,6 +66,8 @@ function world(home = join(root, 'sminos'), disk: { asked: Record<string, number
       watch.spineReleased();
     },
     loads: () => loads,
+    failures: () => failures,
+    setFail: (value: boolean) => void (fail = value),
     reads: () => reads.length,
     setLoaded: (value: boolean) => void (loaded = value),
     setRefuse: (value: boolean) => void (refuse = value),
@@ -125,6 +135,23 @@ describe('the held watch outside the spine', () => {
       w.setRefuse(false);
       w.released();
       await until(() => w.loads() === 1, 'the load once the daemon takes it');
+    } finally {
+      w.watch.stop();
+    }
+  });
+
+  it('counts a load that failed against the bound: the spine set cold asks again, a bounded number of times', async () => {
+    const w = world();
+    try {
+      await sleep(20);
+      w.setFail(true);
+      w.publish([entry(1)]);
+      await sleep(200);
+      expect(w.failures()).toBe(MAX_LOADS_PER_EVENT);
+      expect(w.disk.asked).toEqual({ [heldKey(entry(1))]: MAX_LOADS_PER_EVENT });
+      w.released();
+      await sleep(100);
+      expect(w.failures()).toBe(MAX_LOADS_PER_EVENT);
     } finally {
       w.watch.stop();
     }

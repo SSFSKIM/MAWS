@@ -22,7 +22,7 @@ import type { DaemonServices, EndpointModule } from './endpoint-seam';
 import type { MachineIdentity } from '@shared/ipc/schema/machine';
 import { machineKey } from '@shared/machine/org-key';
 import { machineProjectId } from '@shared/machine/project-ids';
-import { lockStartedAt, SPINE_REEXECUTE_DEFAULT } from './daemon';
+import { engineHostIdleReleaseOff, lockStartedAt, SPINE_REEXECUTE_DEFAULT } from './daemon';
 import { MawsdScene, RawApp, sleep, until, type StandIn } from '../../test/support/mawsd-scene';
 import { GROWTH_BYTES } from '@shared/host/idle-collect';
 import { fetchOverSocket } from '../services/artifacts/scheme/http'; // P5 O5 M2
@@ -267,6 +267,15 @@ describe('the upstreams and machine.sock', () => {
     await scene.app('engine-host');
     const spawnOf = () => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(scene.profile.modulePath))!;
     expect(spawnOf()[2].env).not.toHaveProperty('MAWS_ENGINE_HOST_IDLE_RELEASE');
+  });
+
+  // the e2e exception is a fact of the checkout's build: an installed app's daemon that inherited MAWS_E2E (a shell that
+  // ran the harness, a stray export) serves a real private profile, and its engine host runs no idle release
+  it('a packaged private daemon that inherited MAWS_E2E still runs its engine host with no idle release', () => {
+    expect(engineHostIdleReleaseOff({ kind: 'private', env: { MAWS_E2E: '1' }, packaged: true })).toBe(true);
+    expect(engineHostIdleReleaseOff({ kind: 'private', env: { MAWS_E2E: '1' }, packaged: false })).toBe(false);
+    expect(engineHostIdleReleaseOff({ kind: 'private', env: {}, packaged: false })).toBe(true);
+    expect(engineHostIdleReleaseOff({ kind: 'unit', env: {}, packaged: true })).toBe(false);
   });
 
   it('serves daemon.status to several clients at once, with its local-only fields; the read wakes the engine host and never the pty host', async () => {

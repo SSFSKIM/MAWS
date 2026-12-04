@@ -159,7 +159,7 @@ import { createRenderHandle, loadRenderChunk, type RenderChunk } from './render-
 import { readRenderRuntime, renderCacheRoot, watchRenderCache } from './render-runtime'; // P5 O5 M6: the Linux render runtime, read at each check
 import type { RenderChild, RenderRuntime, RenderService } from './render-seam'; // types alone: the chunk loads at the first request
 import { DEPARTURE_BOUND_MS, Relay, type RelayRequest } from './relay';
-import { createLazySpine, loadServicesEntry, type SpineEntry, type SpineTiming } from './spine-seam';
+import { createLazySpine, loadServicesEntry, SpineUnavailable, type SpineEntry, type SpineTiming } from './spine-seam';
 import { refusalLog } from './refusal-log';
 import { SpineReaders } from './spine-readers';
 import { discoveryWake } from './discovery-wake';
@@ -421,10 +421,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   // --- the upstreams --------------------------------------------------------------------------------------------------
   let stopping: Promise<void> | null = null;
   const parked = { 'engine-host': true, 'pty-host': true };
-  // MAWS #974 (engine-host/spawner.ts ENGINE_HOST_IDLE_RELEASE_ENV): a private daemon exits once its hosts park, and
-  // nothing then watches sminos's held listing, so its engine host runs no idle release; the e2e harness's daemons, all
-  // private, stand in for the unit's
-  const noIdleRelease = kind === 'private' && env.MAWS_E2E !== '1';
+  const noIdleRelease = engineHostIdleReleaseOff({ kind, env, packaged });
   const hosts = createHostSupervisor({
     hosts: {
       // P5 O17 M7 fix 4: the engine host's spawn names mawsd as its spawner (engine-host/spawner.ts); the pty host's does not
@@ -572,7 +569,10 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   heldWatch = watchHeldForSpine({
     home: sheetHome,
     loaded: () => spine.state() === 'loaded' || spine.state() === 'loading',
-    load: () => spine.ensure('event').then(() => {}),
+    load: () => spine.ensure('event').then(
+      () => 'loaded' as const,
+      (error: unknown) => (error instanceof SpineUnavailable ? ('refused' as const) : Promise.reject(error)), // a refusal waits for a change outside; a failure is counted
+    ),
     taken: () => readHeldTaken(join(profileDir, HELD_TAKEN_FILE)),
     asked: {
       get: () => heldAsked,
@@ -1991,6 +1991,14 @@ function runCommand(command: string, args: string[]): { status: number | null; s
 
 // A host's start, as its lock recorded it, when the lock names `pid`; otherwise its process's start as `ps` reads it, the
 // same at each welcome (a client keys the process by pid and start), now only when `ps` knows no such process.
+// MAWS #974 (engine-host/spawner.ts ENGINE_HOST_IDLE_RELEASE_ENV): a private daemon exits once its hosts park, and nothing
+// then watches sminos's held listing, so its engine host runs no idle release. The e2e harness's daemons, all private and
+// all run from a checkout's build, stand in for the unit's; MAWS_E2E alone is no such fact (an installed app's daemon can
+// inherit it from the shell that opened it), so a packaged build never takes the exception.
+export function engineHostIdleReleaseOff(daemon: { kind: DaemonOptions['kind']; env: Readonly<Record<string, string | undefined>>; packaged: boolean }): boolean {
+  return daemon.kind === 'private' && !(daemon.env.MAWS_E2E === '1' && !daemon.packaged);
+}
+
 export function lockStartedAt(dir: string, pid: number): string {
   const lock = readLock(dir);
   return lock?.pid === pid ? lock.startedAt : (procStartOf(pid) ?? new Date().toISOString());
