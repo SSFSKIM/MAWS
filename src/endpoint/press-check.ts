@@ -77,10 +77,92 @@ function basisMoved(basis: Basis, ctx: PressCheckContext): boolean {
   return link === null || !link.fresh || link.epoch !== basis.epoch || link.sites !== basis.sites || ctx.ref() !== basis.ref || org === null || org.head !== basis.head || org.certificates !== basis.certificates || org.tooOld;
 }
 
-/** RED STUB: checks nothing, and holds every press of a kind it was given. */
+/** Whether `press`, handed by the hub, may reach its kind's door, and the step that says whether it still may. */
 export async function judgePress(handed: HandedPress, ctx: PressCheckContext): Promise<PressJudged> {
-  const press = handed.press as Press;
+  const link = ctx.link();
+  if (link === null) return wait('no-link');
+  if (!link.fresh) return wait('not-fresh');
+  const ref = ctx.ref();
+  const org = ctx.org();
+  if (ref === null || org === null) return wait('no-state');
+  if (org.tooOld) return wait('state-too-old');
+  const basis: Basis = { epoch: link.epoch, sites: link.sites, ref, head: org.head, certificates: org.certificates, at: ctx.now() };
+  /** A refusal reached after an await, as the answer only where what it rests on has not moved. */
+  const settled = (refusal: PressRefusal, detail?: string): PressJudged => (basisMoved(basis, ctx) ? wait('moved') : refusing(refusal, detail));
+
+  const checked = await checkPress(handed.press, { state: org.head.state, machine: ref, sites: link.sites, now: basis.at });
+  if (!checked.ok) return checked.refusal === 'too-new' ? wait('too-new') : settled(checked.refusal, checked.detail);
+  const press = handed.press as Press; // checkPress holds it to its shape
   const kind = ctx.kind(press.kind);
-  if (kind === null) return wait('no-kind');
-  return { ok: true, press, kind, step: () => ({ is: 'holds' }) };
+  if (kind === null) return settled('switched-off', 'not-given');
+  let admitted: KindAdmit;
+  try {
+    admitted = await kind.admit(press);
+  } catch {
+    ctx.log(`endpoint: the store's ${kind.name} kind could not admit press ${press.key}; it waits`);
+    return wait('admit-failed');
+  }
+  if (!admitted.ok) return 'wait' in admitted ? wait(admitted.wait) : settled(admitted.refusal);
+  const { target, stands } = admitted;
+  if (target.of === 'sheet' && target.session === '') return settled('malformed', 'no-session');
+  if (ctx.readOnly()) return settled('read-only');
+
+  /** Everything but the standing, as the step reads it now: null where all of it is as the judgment found it. */
+  const unmoved = (): PressHeld | null => {
+    if (basisMoved(basis, ctx)) return MOVED;
+    const now = ctx.now();
+    const signed = Date.parse(press.signed);
+    if (now < basis.at || signed - now > STORE_CLOCK_MS) return MOVED;
+    if (now - signed > STORE_PRESS_MAX_AGE_MS) return refused('too-old');
+    if (ctx.readOnly()) return refused('read-only');
+    if (now - basis.at > STORE_TIMING.judgedMs) return MOVED;
+    return stands() ? null : MOVED;
+  };
+
+  let step: () => PressHeld | Promise<() => PressHeld>;
+  if (target.of === 'machine') {
+    const ranks = await ctx.ranks(press.member);
+    // ranks no longer current are a new head, a new policy or a changed ledger: judged again from the top
+    step = () => unmoved() ?? (!ranks.current() ? MOVED : ranks.ownsMachine() ? { is: 'holds' } : refused('not-theirs', 'machine'));
+  } else {
+    const { session } = target;
+    let latest: SheetStanding;
+    try {
+      latest = await prepareSheetStanding(press.member, ctx.sheet);
+    } catch (error) {
+      if (!(error instanceof SheetUnavailable)) throw error;
+      return wait('sheet-unavailable');
+    }
+    // a standing prepared again is the one the next step starts from
+    const prepare = async (): Promise<SheetStanding> => (latest = await prepareSheetStanding(press.member, ctx.sheet));
+    const judge = (standing: SheetStanding): PressHeld | null => {
+      const held = unmoved();
+      if (held !== null) return held;
+      const verdict = standing(session, 'own');
+      if (verdict.is === 'moved') return null; // prepared again, once, and every check made again on the continuation
+      if (verdict.is === 'lost') return refused('not-theirs', 'sheet');
+      if (verdict.is === 'unavailable') {
+        if (verdict.unread === true) unreadOnce(ctx, session, press);
+        return SHEET_WAIT;
+      }
+      unreadLogged.get(ctx)?.delete(session);
+      return { is: 'holds', kept: keptPair(verdict), standing };
+    };
+    step = () => judgedOnce(latest, prepare, judge, () => SHEET_WAIT)();
+  }
+
+  let held = step();
+  if (held instanceof Promise) held = (await held)();
+  if (held.is === 'holds') return { ok: true, press, kind, step };
+  if (held.is === 'refused') return refusing(held.refusal, held.detail);
+  return wait(held.is === 'moved' ? 'moved' : held.why);
+}
+
+/** A sheet record that could not be read keeps its press handed until the hub expires it: said once a record. */
+function unreadOnce(ctx: PressCheckContext, session: string, press: Press): void {
+  let logged = unreadLogged.get(ctx);
+  if (logged === undefined) unreadLogged.set(ctx, (logged = new Set()));
+  if (logged.has(session)) return;
+  logged.add(session);
+  ctx.log(`endpoint: the store's ${press.kind} press ${press.key} waits: its sheet's record could not be read`);
 }
