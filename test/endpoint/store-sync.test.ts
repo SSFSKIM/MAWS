@@ -879,6 +879,8 @@ describe('the branch review (M3): a file a stream record lacks is owed until it 
 
   it('a hole two stream records lack stays while either names it', async () => {
     const { hub, kind, start } = await world({ form: 'streams' });
+    kind.file('c.png', 'the picture');
+    kind.unopenable.add('c.png'); // named by both, and not to be opened yet
     kind.write('w1-1', at(1, ['c.png']));
     kind.write('w1-2', at(2, ['c.png']));
     const d = start();
@@ -890,7 +892,7 @@ describe('the branch review (M3): a file a stream record lacks is owed until it 
     kind.changed();
     await until(() => !Object.keys(hubHolds(hub, kind)).includes('w1-2'), 'the record removed at the hub');
     await d.idle();
-    kind.file('c.png', 'the picture');
+    kind.unopenable.delete('c.png');
     await until(() => mirrors(hub, kind), 'the file sent for the record left');
   });
 });

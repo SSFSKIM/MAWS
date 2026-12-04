@@ -49,8 +49,6 @@ export class AnswerBook {
   /** Each entry's send round, by key, from one counter, so no round is ever given twice; none for an entry loaded and never handed again. */
   readonly #rounds = new Map<string, number>();
   #round = 0;
-  /** Entries made in this process whose answer was never in a call yet: `prune` keeps them for their first send. */
-  readonly #new = new Set<string>();
 
   constructor(deps: AnswerBookDeps) {
     this.#deps = deps;
@@ -77,7 +75,6 @@ export class AnswerBook {
     this.#of = null;
     this.#presses = {};
     this.#rounds.clear();
-    this.#new.clear();
     this.#writeFailed = false;
   }
 
@@ -105,7 +102,6 @@ export class AnswerBook {
     }
     this.#presses = next;
     this.#rounds.set(key, ++this.#round);
-    this.#new.add(key);
     this.#writeFailed = false;
     return true;
   }
@@ -189,7 +185,6 @@ export class AnswerBook {
 
   /** The send round of each press `parts` names, as the call that sends them goes: what `disposed` holds a reply to. */
   sends(parts: readonly PressAnswer[]): ReadonlyMap<string, number | undefined> {
-    for (const part of parts) this.#new.delete(part.key);
     return new Map(parts.map((part) => [part.key, this.#rounds.get(part.key)]));
   }
 
@@ -232,18 +227,22 @@ export class AnswerBook {
     return true;
   }
 
-  /** Drops what is kept no longer: confirmed `keepMs` ago with nothing owed, or past its press's age and `keepMs`. */
+  /**
+   * Drops what is kept no longer: confirmed `keepMs` ago with nothing owed, or past its press's age and `keepMs` and its
+   * answer made more than `keepMs` ago. An answer is kept a week after it was made whatever its press's age, so one made
+   * for a press already past that age (a `too-old` refusal) has its sends before its age drops it.
+   */
   prune(): void {
     const now = this.#deps.now();
     const keep = this.#deps.keepMs;
     let moved = false;
     for (const [key, entry] of Object.entries(this.#presses)) {
-      // an answer made here goes once before its age can drop it: a press refused `too-old` is past that age already
-      if (this.#new.has(key)) continue;
       const from = Date.parse('shapeless' in entry ? entry.recorded : entry.signed);
+      const made = Date.parse(entry.first.answer.at);
       const parts: Array<Part | null> = [entry.first, ...('shapeless' in entry ? [] : Object.values(entry.lines))];
       const done = parts.every((part) => part !== null && part.confirmed !== null && now - part.confirmed > keep);
-      if (done || !(now - from <= STORE_PRESS_MAX_AGE_MS + keep)) {
+      const aged = !(now - from <= STORE_PRESS_MAX_AGE_MS + keep) && !(now - made <= keep);
+      if (done || aged) {
         this.#forget(key);
         moved = true;
       }
@@ -255,7 +254,6 @@ export class AnswerBook {
   #forget(key: string): void {
     delete this.#presses[key];
     this.#rounds.delete(key);
-    this.#new.delete(key);
   }
 
   /** Written whole; a write that fails keeps what is held in memory and is tried again at the next change. */
