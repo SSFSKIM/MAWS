@@ -521,7 +521,10 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     const listedReads = starts.filter(([d]) => d === listedRoot).map(([, at]) => at - t0);
     expect(shownReads).toBeGreaterThanOrEqual(10); // every 5 s and a tick
     expect(shownReads).toBeLessThanOrEqual(12);
-    expect(listedReads).toHaveLength(1); // its first timed re-read, 60 s after its last read
+    // overdue for its 60 s when the Mac switches, so read at once (the sweep looks at once on a miss), then 60 s later
+    expect(listedReads).toHaveLength(2);
+    expect(listedReads[1]! - listedReads[0]!).toBeGreaterThanOrEqual(LISTED_RECHECK_MS);
+    expect(listedReads[1]! - listedReads[0]!).toBeLessThanOrEqual(LISTED_RECHECK_MS + 2 * RECHECK_TICK_MS);
     watcher.dispose();
   });
 
@@ -603,7 +606,7 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     watcher.dispose();
   });
 
-  it('reads the roots a session ends a turn in once, at most once per root every 5 s', async () => {
+  it('reads the roots a session ends a turn in once, at most once per root every 5 s, the ends within it once at its end', async () => {
     const fake = fakeWatch();
     const reads: string[] = [];
     const read = vi.fn(async (directory: string) => {
@@ -620,16 +623,96 @@ describe('the repository watcher debounces, coalesces and backs off', () => {
     watcher.turnEnded(['/one/.claude/worktrees/w/src', '/elsewhere']);
     await vi.advanceTimersByTimeAsync(10);
     expect(reads).toEqual(['/one/.claude/worktrees/w']); // the innermost held root; a folder in none reads nothing
-    watcher.turnEnded(['/one/.claude/worktrees/w']);
-    await vi.advanceTimersByTimeAsync(TURN_READ_MS - 1000);
-    expect(reads).toEqual(['/one/.claude/worktrees/w']); // within 5 s: not again
     watcher.turnEnded(['/one/.claude/worktrees/w', '/two/x']);
+    await vi.advanceTimersByTimeAsync(TURN_READ_MS - 1000);
+    expect(reads).toEqual(['/one/.claude/worktrees/w', '/two']); // within 5 s for w: not yet; /two at once
     await vi.advanceTimersByTimeAsync(1010);
-    expect(reads).toEqual(['/one/.claude/worktrees/w', '/two']);
+    expect(reads).toEqual(['/one/.claude/worktrees/w', '/two', '/one/.claude/worktrees/w']); // w's trailing read, at the limit
     await vi.advanceTimersByTimeAsync(TURN_READ_MS);
     watcher.turnEnded(['/one/.claude/worktrees/w']);
     await vi.advanceTimersByTimeAsync(10);
-    expect(reads).toEqual(['/one/.claude/worktrees/w', '/two', '/one/.claude/worktrees/w']);
+    expect(reads).toEqual(['/one/.claude/worktrees/w', '/two', '/one/.claude/worktrees/w', '/one/.claude/worktrees/w']);
+    watcher.dispose();
+  });
+
+  // review round (high), finding 1: the share rule's wait never carries a shown root past its 60 s
+  it('reads a lost change on a shown root within 60 s and a tick of its last read, even after a slow sweep', async () => {
+    const fake = fakeWatch();
+    let slow = false;
+    const starts: [string, number][] = [];
+    const read = vi.fn(async (directory: string) => {
+      starts.push([directory, Date.now()]);
+      if (slow && directory === '/one') await new Promise((resolve) => setTimeout(resolve, 2_000));
+      return status({ repoRoot: directory, gitDir: `${directory}/.git`, commonDir: `${directory}/.git` });
+    });
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null });
+    await watcher.watch('/one');
+    await watcher.watch('/two');
+    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(20_000);
+    fake.fire('/two', 'a.ts'); // /two read 20 s after /one
+    await vi.advanceTimersByTimeAsync(300);
+    const twoAt = starts.filter(([d]) => d === '/two').at(-1)![1];
+    slow = true; // /one's timed re-read takes 2 s: the share rule alone would wait 60 s after it
+    await vi.advanceTimersByTimeAsync(SHOWN_RECHECK_MS + 2 * RECHECK_TICK_MS);
+    const next = starts.find(([d, at]) => d === '/two' && at > twoAt);
+    expect(next, '/two re-read').toBeDefined();
+    expect(next![1] - twoAt).toBeLessThanOrEqual(SHOWN_RECHECK_MS + RECHECK_TICK_MS);
+    watcher.dispose();
+  });
+
+  // finding 2: a turn's end inside the limit is kept, read once at the interval's end
+  it('reads a second turn end within 5 s once, when the interval ends', async () => {
+    const fake = fakeWatch();
+    const reads: number[] = [];
+    const read = vi.fn(async () => (reads.push(Date.now()), status()));
+    const watcher = new GitWatcher({ status: read, emit: () => {}, watch: fake.watch, statFile: async () => null });
+    await watcher.watch(ROOT, 'page:1.1', false);
+    await vi.advanceTimersByTimeAsync(300);
+    reads.length = 0;
+    const t0 = Date.now();
+    watcher.turnEnded([ROOT]);
+    await vi.advanceTimersByTimeAsync(3_000);
+    watcher.turnEnded([ROOT]);
+    watcher.turnEnded([ROOT]); // coalesced with the one before
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(reads.map((at) => at - t0)).toEqual([0]);
+    await vi.advanceTimersByTimeAsync(TURN_READ_MS);
+    expect(reads.map((at) => at - t0)).toEqual([0, TURN_READ_MS]);
+    watcher.dispose();
+  });
+
+  // finding 5: the reads a show and a turn's end start re-read the facts of known files beneath untracked directories
+  it('re-reads a known file beneath an untracked directory when a turn ends and when the root becomes shown', async () => {
+    const fake = fakeWatch();
+    const files = new Map<string, { size: number; mtimeMs: number }>([[`${ROOT}/new/a.txt`, { size: 3, mtimeMs: 1 }]]);
+    const current = status({ dirty: true, files: [{ path: 'new/', oldPath: null, index: '?', worktree: '?', untracked: true }] });
+    const emitted: GitChanged[] = [];
+    const watcher = new GitWatcher({ status: async () => current, emit: (e) => emitted.push(e), watch: fake.watch, statFile: async (path) => files.get(path) ?? null, isRepository: async () => false });
+    await watcher.watch(ROOT, 'page:1.1', false);
+    fake.fire(ROOT, 'new/a.txt'); // known from here on
+    await vi.advanceTimersByTimeAsync(1000);
+    emitted.length = 0;
+    files.set(`${ROOT}/new/a.txt`, { size: 4, mtimeMs: 2 }); // its event lost
+    watcher.turnEnded([ROOT]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(emitted).toHaveLength(1);
+    files.set(`${ROOT}/new/a.txt`, { size: 5, mtimeMs: 3 });
+    await watcher.watch(ROOT, 'page:1.1', true); // becomes shown
+    await vi.advanceTimersByTimeAsync(10);
+    expect(emitted).toHaveLength(2);
+    watcher.dispose();
+  });
+
+  // finding 8: an unwatch of a kind the owner holds none of gives back nothing
+  it('gives back nothing for an unwatch of a kind the owner holds none of', async () => {
+    const fake = fakeWatch();
+    const watcher = new GitWatcher({ status: async () => status(), emit: () => {}, watch: fake.watch, statFile: async () => null });
+    await watcher.watch(ROOT, 'page:1.1', false);
+    watcher.unwatch(ROOT, 'page:1.1', true); // no shown hold: nothing
+    expect(fake.opened.filter((w) => !w.closed)).toHaveLength(1);
+    watcher.unwatch(ROOT, 'page:1.1', false);
+    expect(fake.opened.filter((w) => !w.closed)).toHaveLength(0);
     watcher.dispose();
   });
 

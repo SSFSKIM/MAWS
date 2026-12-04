@@ -263,6 +263,7 @@ interface Root {
   timed: boolean; // M19: the pending pass is a timed re-read (the sweep's)
   heard: boolean; // M19: an event arrived for the root since the last pass began
   turnAt: number; // M19: when a turn's end last read it (0: never)
+  turnTimer: NodeJS.Timeout | null; // M19: the trailing read for turn ends within TURN_READ_MS of the last
   suspect: NodeJS.Timeout | null; // M19: a timed re-read found a change no event told; a miss unless an event comes within MISS_GRACE_MS
 }
 
@@ -321,7 +322,7 @@ export class GitWatcher {
       this.deps.emit({ repoRoot: root.root, status, reason: 'initial' });
     }
     root.count++;
-    if (shown && root.shown++ === 0 && held) this.refreshNow(root.root); // M19: it becomes shown
+    if (shown && root.shown++ === 0 && held) this.rescanNow(root); // M19: it becomes shown
     let directories = this.owners.get(owner);
     if (!directories) this.owners.set(owner, (directories = new Map()));
     const entry = directories.get(directory);
@@ -330,15 +331,15 @@ export class GitWatcher {
 
   // One watcher fewer for the directory's root; the last closes the root's watches. A directory the owner never
   // watched, or already released as often as it watched it, is a no-op. M19: the hold given back is one of `shown`'s
-  // kind when the owner holds one, else one of the other.
+  // kind; an owner holding none of that kind gives back nothing.
   unwatch(directory: string, owner: WatchOwner = '', shown = true): void {
     const directories = this.owners.get(owner);
     const entry = directories?.get(directory);
     if (!directories || !entry) return;
-    const dropsShown = shown ? entry.shown > 0 : entry.count - entry.shown === 0;
-    if (dropsShown) entry.shown--;
+    if (shown ? entry.shown === 0 : entry.count === entry.shown) return; // none of that kind: nothing to give back
+    if (shown) entry.shown--;
     if (--entry.count === 0) directories.delete(directory);
-    this.drop(entry.root, 1, dropsShown ? 1 : 0);
+    this.drop(entry.root, 1, shown ? 1 : 0);
   }
 
   // Everything the owner still holds (its window closed or reloaded without unwatching).
@@ -350,7 +351,7 @@ export class GitWatcher {
   }
 
   // M19: a session whose folder is one of `directories` ended a turn: each held root they lie in is read once, unless a
-  // turn's end read it less than TURN_READ_MS ago. A folder is matched to the innermost held root that holds it, or to the
+  // turn's end read it less than TURN_READ_MS ago; those within it are read once when it ends. A folder is matched to the innermost held root that holds it, or to the
   // root a watch of that very spelling found (a symlinked spelling); a folder in no held root reads nothing.
   turnEnded(directories: readonly string[]): void {
     const now = Date.now();
@@ -362,10 +363,26 @@ export class GitWatcher {
       if (root) roots.add(root);
     }
     for (const root of roots) {
-      if (root.turnAt !== 0 && now - root.turnAt < TURN_READ_MS) continue;
+      if (root.turnAt !== 0 && now - root.turnAt < TURN_READ_MS) {
+        // within the limit: one trailing read when it ends, for however many ends came meanwhile
+        root.turnTimer ??= setTimeout(() => {
+          root.turnTimer = null;
+          if (root.closed) return;
+          root.turnAt = Date.now();
+          this.rescanNow(root);
+        }, root.turnAt + TURN_READ_MS - now);
+        continue;
+      }
       root.turnAt = now;
-      this.refreshNow(root.root);
+      this.rescanNow(root);
     }
+  }
+
+  // M19: a read now that also re-reads the facts of the known files beneath untracked directories, as a timed re-read
+  // does (no porcelain line shows a content write to one)
+  private rescanNow(root: Root): void {
+    root.rescan = true;
+    this.refreshNow(root.root);
   }
 
   // E6: re-read a watched root now rather than after the debounce (a mutation from the panel just moved it). The pending
@@ -427,6 +444,7 @@ export class GitWatcher {
       timed: false,
       heard: false,
       turnAt: 0,
+      turnTimer: null,
       suspect: null,
     };
     const inside = relative(root.root, status.gitDir);
@@ -600,6 +618,7 @@ export class GitWatcher {
     root.closed = true;
     if (root.timer) clearTimeout(root.timer);
     if (root.suspect) clearTimeout(root.suspect);
+    if (root.turnTimer) clearTimeout(root.turnTimer);
     if (root.pollTimer) clearTimeout(root.pollTimer);
     for (const handle of root.handles) handle.close();
     this.roots.delete(root.root);
@@ -675,6 +694,13 @@ export class GitWatcher {
     );
   }
 
+  private sweepSoon(): void {
+    if (this.recheck === null) return; // a sweep runs now, and the next is timed from its end
+    clearTimeout(this.recheck);
+    this.recheck = null;
+    this.armRecheck(RECHECK_TICK_MS);
+  }
+
   private armRecheck(wait: number): void {
     if (this.recheck !== null || this.sweeping || this.roots.size === 0) return;
     this.recheck = setTimeout(() => void this.sweep(), wait);
@@ -701,7 +727,21 @@ export class GitWatcher {
     } finally {
       this.sweeping = false;
     }
-    this.armRecheck(Math.max(RECHECK_TICK_MS, RECHECK_SHARE * (Date.now() - started)));
+    this.armRecheck(Math.max(RECHECK_TICK_MS, Math.min(RECHECK_SHARE * (Date.now() - started), this.untilDue())));
+  }
+
+  // M19: how long until a root is due on the 60 s a shown root is promised on a Mac with no recent miss, so the share
+  // rule's wait never carries it past that (none due: no bound). #908's 5 s after a miss keeps the share rule's wait,
+  // which its pin holds; the switch to it is read at once (`missed`).
+  private untilDue(): number {
+    const now = Date.now();
+    let soonest = Infinity;
+    for (const root of this.roots.values()) {
+      const every = this.recheckEvery(root);
+      if (every !== SHOWN_RECHECK_MS || root.closed || root.state !== 'events') continue;
+      soonest = Math.min(soonest, root.readAt + every - now);
+    }
+    return soonest;
   }
 
   // M19: how long a root may go unread before the sweep reads it; null: never (a listed root on a Mac with no recent miss).
@@ -719,6 +759,8 @@ export class GitWatcher {
     const before = this.misses.last();
     this.misses.record(now);
     count('git.missed');
+    // the Mac moves to #908's timings: the next sweep looks at once, not after the last one's share wait
+    if (before === null || now - before >= MISS_WINDOW_MS) this.sweepSoon();
     const day = (time: number) => new Date(time).toISOString().slice(0, 10);
     if (before === null || day(before) !== day(now)) {
       this.deps.log?.(`[git] missed a file event under ${root.root}: re-reading shown roots every ${RECHECK_MS / 1000} s and listed ones every ${LISTED_RECHECK_MS / 1000} s for ${MISS_WINDOW_MS / 3_600_000} h`);
