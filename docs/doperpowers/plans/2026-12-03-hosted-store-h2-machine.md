@@ -169,6 +169,7 @@ The composite's H2 acceptance, cut into clauses. Each is seen in a named suite, 
   - *Waits.* A kind's `admit` wait is always `kind-wait`; a kind's refusal `detail` passes as a plain word only. A sweep checks the head's age before every presses call.
   - *Bytes.* A press's file is fetched to its own scratch directory, with every write completed and a failed local write aborting the fetch; a press with files to a kind with no `stage` is `malformed` (`takes-no-file`).
   - *Proof beyond the rig.* `test/endpoint/store-link.test.ts` drives a press with a file through a started `Endpoint` against the stand-in hub, with the real org read and check context.
+  - *From the branch review* (high, nine findings, all fixed): a key the hub hands under another fingerprint is marked `heldBack` in `store-answered.json` and nothing of it is sent, retries and verdicts included, until a whole sweep no longer sees the other press; a file a taken record may lack is owed from before its records call until an upload settles it, and a hole keeps every record that names its file (`{ size, records: [{ id, digest }], lacked }` in `store-synced.json`), so an interrupted pass cannot strand a stream's file; a lapsed delegation (`delegationLapsed`, `enroll.ts`) makes `target()` null, a pause, as does the first line of `Endpoint.stop()`; a kind call once started is always settled, its error unlogged, and a press's scratch is removed only after; an entry is pruned by age only once its answer is also a week old, so a late `too-old` refusal is sent; `PressCheckContext` gains an optional `judgedMs`, from the store's timing.
   - *Logged in `docs/tech-debt-tracker.md`, not fixed* (rare, and nothing crosses an enrollment): a write failing after `setEnrollment` skips `keyChanged`; a PUT or an org-read retry can start after a pause or an end, under the old link's own target; unenrolment's late verdict can touch the old book in memory before it is dropped.
 
 
@@ -328,6 +329,7 @@ export type PressCheckContext = {
   kind(name: string): StoreKind | null;
   now(): number;
   log(line: string): void;
+  judgedMs?: number;                                                             // the store's timing; STORE_TIMING.judgedMs when absent
 };
 export type PressHeld = { is: 'holds'; kept?: SheetKept; standing?: SheetStanding } | { is: 'moved' } | { is: 'refused'; refusal: PressRefusal; detail?: string } | { is: 'wait'; why: string };
 export type PressJudged =
