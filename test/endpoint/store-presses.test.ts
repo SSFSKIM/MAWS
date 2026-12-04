@@ -853,6 +853,60 @@ describe('the branch review (M3)', () => {
   });
 });
 
+describe('the branch re-review (M3)', () => {
+  it('holds back a colliding key the moment its page comes, though a press before it waits at its door', async () => {
+    const w = await world();
+    const first = await w.press();
+    w.hub.fault('answers', 'fail'); // the receipt stays unconfirmed; its retry comes 250 ms on
+    const d = w.start({ timing: { answerRetry: { firstMs: 250, capMs: 250 } } });
+    d.connect();
+    await until(() => w.hub.calls('answers').length === 1 && w.kind.count('door') === 1, 'the door ran and the answer failed');
+    // a page whose first press waits at its door and whose second is another press under the answered key
+    let open!: () => void;
+    const shut = new Promise<void>((resolve) => (open = resolve));
+    w.kind.onDoor = () => shut;
+    w.hub.forgetPresses();
+    await w.press();
+    w.put(await w.sign({ key: first.key, record: 't2' }));
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await until(() => w.kind.count('door') === 2, 'the first press of the page at its door');
+    await sleep(500); // the answers' retry comes while it waits
+    expect(answersNaming(w, first.key)).toEqual([]);
+    open();
+    await d.idle();
+    expect(answersNaming(w, first.key)).toEqual([]);
+  });
+
+  it('releases no key held back when the sweep’s link ended before its end', async () => {
+    const w = await world();
+    const first = await w.press();
+    w.hub.fault('answers', 'fail');
+    const d = w.start({ timing: { answerRetry: { firstMs: 60_000, capMs: 60_000 } } });
+    d.connect();
+    await until(() => w.hub.calls('answers').length === 1 && w.kind.count('door') === 1, 'the door ran and the answer failed');
+    await d.idle();
+    // a sweep sees another press under the key: held back
+    w.hub.forgetPresses();
+    w.put(await w.sign({ key: first.key, record: 't2' }));
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await until(() => d.lines.some((l) => l.includes(`another press under the answered key ${first.key}`)), 'the other press seen');
+    await d.idle();
+    const heldBack = () => (JSON.parse(fs.readFileSync(join(w.stateDir, 'store-answered.json'), 'utf8')) as { presses: Record<string, { heldBack?: true }> }).presses[first.key]?.heldBack;
+    expect(heldBack()).toBe(true);
+    // the next sweep would release it, but its link ends while it sends its page's answers
+    w.hub.forgetPresses();
+    await w.press();
+    const held = w.hub.hold('answers');
+    d.engine.asked(w.hub.ask({ presses: true }));
+    await held.reached;
+    d.drop();
+    held.release();
+    await d.idle();
+    await sleep(100);
+    expect(heldBack()).toBe(true);
+  });
+});
+
 describe('the sweep, beyond the acceptance', () => {
   it('reaches a later page though every press of the first page waits on its door', async () => {
     const w = await world();

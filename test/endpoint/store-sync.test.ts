@@ -896,3 +896,26 @@ describe('the branch review (M3): a file a stream record lacks is owed until it 
     await until(() => mirrors(hub, kind), 'the file sent for the record left');
   });
 });
+
+describe('the branch re-review (M3)', () => {
+  it('writes store-synced.json once for a refill of records that bring no file, not once a batch', async () => {
+    const { hub, kind, start } = await world();
+    for (const id of ['t1', 't2', 't3']) kind.write(id, task({ title: `Task ${id}` }));
+    const d = start();
+    d.connect();
+    await until(() => mirrors(hub, kind), 'the first sync');
+    await d.idle();
+    const state = d.state.current;
+    const write = state.setStoreSynced.bind(state);
+    let writes = 0;
+    state.setStoreSynced = (...args) => {
+      writes += 1;
+      return write(...args);
+    };
+    hub.wipe();
+    d.engine.asked(hub.ask({ lists: true }));
+    await until(() => mirrors(hub, kind), 'the refill');
+    await d.idle();
+    expect(writes).toBe(1);
+  });
+});
