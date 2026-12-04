@@ -197,7 +197,9 @@ async function finish(p,stub,r,sid,debug){
  sweep(p,r);
  return {raw,lines};
 }
-function verdict(p,cell,v){p.note({event:'qc7_verdict',cell,...v});console.log(JSON.stringify({cell,...v}).split(HOST).join('<host>'));writeFileSync(p.file,readFileSync(p.file,'utf8').split(HOST).join('<host>'));return v;}
+// The machine's name, and the engine's messaging socket (system/init's messaging_socket_path), out of each recording.
+const scrub=t=>t.split(HOST).join('<host>').replace(/\/tmp\/cc-socks\/[^"\s]*/g,'<socket>');
+function verdict(p,cell,v){p.note({event:'qc7_verdict',cell,...v});console.log(scrub(JSON.stringify({cell,...v})));writeFileSync(p.file,scrub(readFileSync(p.file,'utf8')));return v;}
 
 // ---------------------------------------------------------------- the wire's facts of the built-in's round
 const initTools=p=>{const f=p.frames.find(x=>x.frame.type==='system'&&x.frame.subtype==='init')?.frame;return f?(f.tools??[]).filter(t=>/AskUserQuestion/.test(t)):null;};
