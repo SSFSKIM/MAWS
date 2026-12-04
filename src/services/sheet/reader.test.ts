@@ -163,13 +163,14 @@ describe('readRecord', () => {
       { keeper: A, keeperGen: 1, formerKeepers: [B] }, // history at generation 1, which has none (C8, §T1)
       { keeper: A, keeperGen: 2, formerKeepers: [B, session] }, // more keepers before than generations
       { keeper: A, keeperGen: 2, formerKeepers: ['not-a-session'] },
-      { keeper: A, keeperGen: 1, v: 2 },
       { session: A },
     ];
     for (const named of malformed) {
       write({ ...state, ...newer, ...named });
       expect(await readRecord(home, session), JSON.stringify(named)).toEqual({ unreadable: UNREADABLE.schema });
     }
+    write({ ...state, ...newer, keeper: A, keeperGen: 1, v: 2 }); // of a version this build does not know
+    expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.version });
     write([state]);
     expect(await readRecord(home, session)).toEqual({ unreadable: UNREADABLE.version });
   });
