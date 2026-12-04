@@ -1,10 +1,11 @@
 // MAWS #974: the reader of sminos's held listing (held-reader.ts) on the board waker's fakes: the index, the session
-// service's `acquire`, the engine host's `want` and the tests' clock, with the listing and its watch scripted.
+// service's `acquire`, the engine host's `want` and the tests' clock, with the listing, its watch and the kept record of
+// what the reader took scripted.
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { fakeClock, fakeSessions } from '../../../test/support/board-waker';
-import type { HeldEntry } from '../sheet/held';
+import { heldKey, type HeldEntry, type HeldTaken } from '../sheet/held';
 import { START_RETRIES_MS } from '../sheet/owed';
 import { Work } from '../work';
 import { startHeldReader, type HeldReader } from './held-reader';
@@ -16,9 +17,10 @@ const B = 'app-held-b' as AppSessionId;
 
 const entry = (session: string, seq: number, over: Partial<HeldEntry> = {}): HeldEntry => ({ session, project: 'p', key: `host/w:${seq}`, kind: 'say', owed: `2026-12-04T09:15:0${seq}.000Z`, ...over });
 
-function harness() {
+function harness(disk: { taken: HeldTaken } = { taken: { started: {}, passed: [] } }) {
   const calls: string[] = [];
   const { fake, sessions, host } = fakeSessions(calls);
+  const bound: (string | undefined)[] = [];
   const clock = fakeClock();
   let listing: HeldEntry[] | null = [];
   let change: (() => void) | null = null;
@@ -34,7 +36,12 @@ function harness() {
       return { close: () => void (closed += 1) };
     },
     read: async () => (calls.push('read'), listing),
-    sessions: { byEngineId: sessions.byEngineId, onChange: sessions.onChange, acquire: sessions.acquire },
+    sessions: {
+      byEngineId: sessions.byEngineId,
+      onChange: sessions.onChange,
+      acquire: (appSessionId, reason, options, to) => (bound.push(to.engineSessionId), sessions.acquire(appSessionId, reason, options)),
+    },
+    taken: { read: async () => disk.taken, write: async (taken) => void (disk.taken = taken) },
     host: { want: async () => host.want!('board') },
     work,
     clock,
@@ -47,7 +54,7 @@ function harness() {
     }
   };
   return {
-    fake, calls, clock, logs, reader, settle,
+    fake, calls, clock, logs, reader, settle, disk, bound,
     publish: async (next: HeldEntry[] | null) => {
       listing = next;
       change?.();
@@ -70,6 +77,7 @@ describe('the held reader', () => {
     await h.settle();
     await h.publish([entry(S1, 1), entry(S1, 2)]);
     expect(h.fake.acquired).toEqual([{ appSessionId: A, reason: 'resume', options: { requireEmptyMessage: true } }]);
+    expect(h.bound, 'bound to the engine session sminos holds for').toEqual([S1]);
     expect(h.calls.slice(0, 5)).toEqual(['read', 'read', 'want', 'read', 'acquire']); // the first read at start, then the change's: read, want, read again, acquire
     expect(h.fake.sends).toBe(0);
   });
@@ -93,16 +101,58 @@ describe('the held reader', () => {
     expect(h.calls.filter((call) => call === 'want')).toEqual([]);
   });
 
-  it('brings a session up once per held event in this load: the same keys listed again launch nothing, a new one does', async () => {
+  it('brings a session up for a held event once, and once more if its process ended before sminos delivered; never a third time', async () => {
     const h = harness();
     h.fake.add(A, S1);
     await h.publish([entry(S1, 1)]);
     expect(h.acquired()).toEqual([A]);
-    h.fake.set(S1, { holder: { kind: 'none' } as SessionRecord['holder'] }); // released again, the event still listed
-    await h.publish([entry(S1, 1)]);
-    expect(h.acquired()).toEqual([A]);
-    await h.publish([entry(S1, 1), entry(S1, 2)]);
+    h.fake.set(S1, { holder: { kind: 'none' } as SessionRecord['holder'] }); // it crashed at start, the event still listed
+    await h.settle();
     expect(h.acquired()).toEqual([A, A]);
+    h.fake.set(S1, { holder: { kind: 'none' } as SessionRecord['holder'] }); // and again: a session that always crashes
+    await h.settle();
+    await h.publish([entry(S1, 1)]);
+    expect(h.acquired()).toEqual([A, A]);
+    await h.publish([entry(S1, 1), entry(S1, 2)]); // a new event: a start of its own
+    expect(h.acquired()).toEqual([A, A, A]);
+  });
+
+  it('tells held events apart by session, project and key: one say to two released sessions starts both; a key reused in another project is another event', async () => {
+    const h = harness();
+    h.fake.add(A, S1);
+    h.fake.add(B, S2);
+    await h.publish([entry(S1, 1), entry(S2, 1)]);
+    expect(h.acquired().sort()).toEqual([A, B]);
+    expect(Object.keys(h.disk.taken.started)).toHaveLength(2);
+    const other = harness({ taken: { started: { [heldKey(entry(S1, 1))]: 2 }, passed: [] } });
+    other.fake.add(A, S1);
+    await other.settle();
+    await other.publish([entry(S1, 1), entry(S1, 1, { project: 'q' })]);
+    expect(other.acquired(), 'the other project’s event').toEqual([A]);
+  });
+
+  it('starts nothing for an engine session the record has moved on from (a /clear, a continuation the index resolves it to)', async () => {
+    const h = harness();
+    h.fake.records.set(S1, { ...h.fake.records.get(S1) ?? {}, appId: A, engineSessionId: S2, archived: false, holder: { kind: 'none' }, gateway: { routed: false, baseUrl: null, autoModeServer: 'unknown' } } as unknown as SessionRecord);
+    await h.publish([entry(S1, 1)]);
+    expect(h.acquired()).toEqual([]);
+    expect(h.disk.taken.passed).toEqual([heldKey(entry(S1, 1))]);
+  });
+
+  it('keeps what it took for mawsd’s watch, only for events still listed, and goes on from it in the next load', async () => {
+    const h = harness();
+    h.fake.add(A, S1);
+    h.fake.add(B, S2, { archived: true });
+    await h.publish([entry(S1, 1), entry(S2, 2)]);
+    expect(h.disk.taken).toEqual({ started: { [heldKey(entry(S1, 1))]: 1 }, passed: [heldKey(entry(S2, 2))] });
+    await h.publish([entry(S1, 1)]);
+    expect(h.disk.taken).toEqual({ started: { [heldKey(entry(S1, 1))]: 1 }, passed: [] });
+    h.reader.stop();
+    const next = harness({ taken: { started: { [heldKey(entry(S1, 1))]: 2 }, passed: [] } }); // started twice in an earlier load
+    next.fake.add(A, S1);
+    await next.settle();
+    await next.publish([entry(S1, 1)]);
+    expect(next.acquired()).toEqual([]);
   });
 
   it('reads the listing again after the host’s wait: an event delivered meanwhile launches nothing', async () => {
@@ -158,4 +208,31 @@ describe('the held reader', () => {
     h.reader.stop();
     expect(h.closed()).toBe(1);
   });
+
+  it('cancels a retry armed for a session that became one it will not run (archived)', async () => {
+    const h = harness();
+    h.fake.add(A, S1);
+    h.fake.outcomes.push({ status: 'failed', message: 'no' } as never);
+    await h.publish([entry(S1, 1)]);
+    expect(h.clock.armed()).toEqual([START_RETRIES_MS[0]]);
+    h.fake.set(S1, { archived: true });
+    await h.settle();
+    expect(h.clock.armed()).toEqual([]);
+    expect(h.disk.taken.passed).toEqual([heldKey(entry(S1, 1))]);
+  });
+
+  it('passes an event whose start failed down the whole ladder, so mawsd’s watch stops asking for it', async () => {
+    const h = harness();
+    h.fake.add(A, S1);
+    h.fake.outcomes.push(...START_RETRIES_MS.map(() => ({ status: 'failed', message: 'no' }) as never), { status: 'failed', message: 'no' } as never);
+    await h.publish([entry(S1, 1)]);
+    for (const ms of START_RETRIES_MS) {
+      expect(h.disk.taken.passed).toEqual([]);
+      h.clock.advance(ms);
+      await h.settle();
+    }
+    expect(h.clock.armed()).toEqual([]);
+    expect(h.disk.taken.passed).toEqual([heldKey(entry(S1, 1))]);
+  });
 });
+

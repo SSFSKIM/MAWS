@@ -8,7 +8,7 @@
 // machine with no listing (or no sminos) costs one idle directory watch. Every event in `released/` is a change (the
 // rename names the temporary file and the listing alike); the directory removed moves the watch up again and is a
 // change too (the file went with it). The caller reads the file at a change.
-import { existsSync, watch as fsWatch, type FSWatcher } from 'node:fs';
+import { existsSync, statSync, watch as fsWatch, type FSWatcher } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
@@ -42,14 +42,59 @@ export async function readHeld(home: string): Promise<HeldEntry[] | null> {
   }
 }
 
+/**
+ * A held event's identity: the engine session it is held for, its project and its key there. A key alone is not one:
+ * a `<writer>:<seq>` is numbered in its project's log (another project reuses it), and one directed `say` to two
+ * released sessions is held once for each.
+ */
+export const heldKey = (entry: Pick<HeldEntry, 'session' | 'project' | 'key'>): string => JSON.stringify([entry.session, entry.project, entry.key]);
+
+/**
+ * What the spine's held reader did with the events listed (services/sessions/held-reader.ts), kept in the profile so
+ * that mawsd's watch, which loads a released spine for a held event (mawsd/held-watch.ts), stops asking for an event
+ * only once the reader took it or found it nothing to act on: `started`, the starts each event's key brought (at most
+ * two), and `passed`, the events judged nothing to start for. Only listed events are kept.
+ */
+export const HELD_TAKEN_FILE = 'held-taken.json';
+export interface HeldTaken {
+  started: Record<string, number>;
+  passed: string[];
+}
+const HeldTakenSchema = z.object({ v: z.literal(1), started: z.record(z.string(), z.number().int().nonnegative()), passed: z.array(z.string()) });
+
+/** The kept record in a file's text: anything unreadable is nothing taken. */
+export function parseHeldTaken(text: string): HeldTaken {
+  try {
+    const parsed = HeldTakenSchema.safeParse(JSON.parse(text));
+    return parsed.success ? { started: parsed.data.started, passed: parsed.data.passed } : { started: {}, passed: [] };
+  } catch {
+    return { started: {}, passed: [] };
+  }
+}
+
+export const serializeHeldTaken = (taken: HeldTaken): string => JSON.stringify({ v: 1, ...taken });
+
+/** The kept record at `path`; none is nothing taken. */
+export async function readHeldTaken(path: string): Promise<HeldTaken> {
+  return readFile(path, 'utf8').then(parseHeldTaken, () => ({ started: {}, passed: [] }));
+}
+
 export interface HeldWatchIo {
   watch(path: string, listener: () => void): Pick<FSWatcher, 'close' | 'on'>;
   exists(path: string): boolean;
+  identity(path: string): number | null; // the directory's inode, null where it is gone
 }
 
 const realIo: HeldWatchIo = {
   watch: (path, listener) => fsWatch(path, { persistent: false }, listener),
   exists: existsSync,
+  identity: (path) => {
+    try {
+      return statSync(path).ino;
+    } catch {
+      return null;
+    }
+  },
 };
 
 /** Watches the listing under `home`, calling `onChange` at each change of it. */
@@ -65,28 +110,35 @@ export function watchHeld(home: string, onChange: () => void, io: HeldWatchIo = 
     return dir;
   };
 
+  // The watch on the nearest directory, as it is now. A directory that goes between the look and the watch (ENOENT) is
+  // looked for again, a level up at worst, so the loop ends at the root; anything else unwatchable is left unwatched (no
+  // fallback timer, by design: MAWS #974, no polling). The directory's identity is kept, so one replaced under the watch
+  // (a new `released/` renamed over it) is told by the old one's last event and watched anew.
   function arm(): void {
     watcher?.close();
     watcher = null;
-    if (closed) return;
-    const dir = nearest();
-    try {
-      const opened = io.watch(dir, () => {
-        if (closed || watcher !== opened) return;
-        if (dir === target) {
-          if (!io.exists(target)) arm(); // removed: up again
-          onChange();
-        } else if (nearest() !== dir) {
-          arm(); // a directory on the way appeared: down
-          if (io.exists(target)) onChange(); // the listing may have come with it
-        }
-      });
-      opened.on('error', () => {
-        if (watcher === opened) arm();
-      });
-      watcher = opened;
-    } catch {
-      watcher = null; // nothing watchable: no fallback timer, by design (MAWS #974: no polling)
+    for (let tries = 0; !closed && tries < 64; tries += 1) {
+      const dir = nearest();
+      const identity = io.identity(dir);
+      try {
+        const opened = io.watch(dir, () => {
+          if (closed || watcher !== opened) return;
+          if (dir === target) {
+            if (io.identity(target) !== identity) arm(); // removed or replaced: up again, or onto the new one
+            onChange();
+          } else if (nearest() !== dir) {
+            arm(); // a directory on the way appeared: down
+            if (io.exists(target)) onChange(); // the listing may have come with it
+          }
+        });
+        opened.on('error', () => {
+          if (watcher === opened) arm();
+        });
+        watcher = opened;
+        return;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return;
+      }
     }
   }
 

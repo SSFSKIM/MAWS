@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { heldPath, parseHeld, readHeld, watchHeld } from './held';
+import { heldPath, parseHeld, readHeld, watchHeld, type HeldWatchIo } from './held';
 
 const ENTRY = { session: '3f1c2a90-5b7e-4d21-9c3a-6e8f0a1b2c3d', project: 'local-work', key: 'testhost/7a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d:4', kind: 'say', owed: '2026-12-04T09:15:02.118Z' } as const;
 
@@ -92,4 +92,53 @@ describe('the watch', () => {
     await sleep(100);
     expect(changes).toBe(0);
   });
+
+  // A world of directories by path, each with an identity, whose watches the test fires
+  function fakeIo(existing: Record<string, number>) {
+    const dirs = new Map(Object.entries(existing));
+    const watches: { path: string; ino: number; listener: () => void; closed: boolean }[] = [];
+    let failNext: string | null = null;
+    const io: HeldWatchIo = {
+      watch: (path, listener) => {
+        if (failNext === path) dirs.delete(path); // gone between the look and the watch
+        if (!dirs.has(path)) {
+          failNext = null;
+          throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' });
+        }
+        const w = { path, ino: dirs.get(path)!, listener, closed: false };
+        watches.push(w);
+        const handle = { close: () => void (w.closed = true), on: () => handle };
+        return handle as never;
+      },
+      exists: (path) => dirs.has(path),
+      identity: (path) => dirs.get(path) ?? null,
+    };
+    const open = () => watches.filter((w) => !w.closed);
+    return { io, dirs, open, failOnce: (path: string) => void (failNext = path) };
+  }
+
+  it('re-arms where the directory it would watch vanished between the look and the watch, with no timer', () => {
+    const home = '/h';
+    const world = fakeIo({ '/': 1, '/h': 2, '/h/released': 3 });
+    world.failOnce('/h/released'); // removed as the watch opened
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] });
+    const watch = watchHeld(home, () => {}, world.io);
+    expect(world.open().map((w) => w.path)).toEqual(['/h']);
+    expect(vi.getTimerCount()).toBe(0);
+    watch.close();
+  });
+
+  it('follows the directory replaced under it (a new one renamed over it): the watch moves to the new one, a change', () => {
+    const world = fakeIo({ '/': 1, '/h': 2, '/h/released': 3 });
+    let changes = 0;
+    const watch = watchHeld('/h', () => void (changes += 1), world.io);
+    const [first] = world.open();
+    expect(first).toMatchObject({ path: '/h/released', ino: 3 });
+    world.dirs.set('/h/released', 4); // replaced
+    first!.listener(); // the old directory's last event
+    expect(world.open()).toEqual([expect.objectContaining({ path: '/h/released', ino: 4 })]);
+    expect(changes).toBe(1);
+    watch.close();
+  });
 });
+

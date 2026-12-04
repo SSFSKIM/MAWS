@@ -1,11 +1,12 @@
 // MAWS #974: mawsd's watch of sminos's held listing while the spine is not loaded (held-watch.ts): a held event the
-// loaded spine has not seen loads it, as an event that wakes no engine host; nothing else does.
+// spine's reader has not taken or passed loads it, as an event that wakes no engine host, and is asked for again after a
+// refused load or a release before the reader judged it, a bounded number of times; nothing else loads it.
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { heldPath, readHeld, type HeldEntry } from '../services/sheet/held';
-import { watchHeldForSpine } from './held-watch';
+import { heldKey, heldPath, readHeld, type HeldEntry, type HeldTaken } from '../services/sheet/held';
+import { MAX_LOADS_PER_EVENT, watchHeldForSpine } from './held-watch';
 
 const entry = (seq: number, session = '5eed0000-0000-4000-8000-0000000000d1'): HeldEntry => ({ session, project: 'p', key: `host/w:${seq}`, kind: 'say', owed: `2026-12-04T09:15:0${seq}.000Z` });
 
@@ -27,16 +28,21 @@ const until = async (check: () => boolean, what: string, ms = 3_000) => {
   }
 };
 
-function world(home = join(root, 'sminos')) {
+function world(home = join(root, 'sminos'), disk: { asked: Record<string, number>; taken: HeldTaken } = { asked: {}, taken: { started: {}, passed: [] } }) {
   let loaded = false;
   let loads = 0;
-  let asked: string[] = [];
+  let refuse = false;
   const reads: number[] = [];
-  const stop = watchHeldForSpine({
+  const watch = watchHeldForSpine({
     home: async () => home,
     loaded: () => loaded,
-    load: () => void (loads += 1),
-    asked: { get: () => asked, set: (keys) => void (asked = keys) },
+    load: async () => {
+      if (refuse) throw new Error('refused: yielded to an app');
+      loads += 1;
+      loaded = true; // its reader at work until the spine releases
+    },
+    taken: async () => disk.taken,
+    asked: { get: () => disk.asked, set: (asked) => void (disk.asked = asked) },
     read: (dir) => (reads.push(1), readHeld(dir)),
     log: () => {},
   });
@@ -46,11 +52,15 @@ function world(home = join(root, 'sminos')) {
     renameSync(join(home, 'released', '.tmp'), heldPath(home));
   };
   return {
-    stop, publish,
+    watch, publish, disk,
+    released: () => {
+      loaded = false;
+      watch.spineReleased();
+    },
     loads: () => loads,
     reads: () => reads.length,
-    asked: () => asked,
     setLoaded: (value: boolean) => void (loaded = value),
+    setRefuse: (value: boolean) => void (refuse = value),
   };
 }
 
@@ -64,55 +74,91 @@ describe('the held watch outside the spine', () => {
     vi.useRealTimers();
     expect(w.loads()).toBe(0);
     expect(w.reads()).toBe(1); // the one read at the start, which finds no file
-    w.stop();
+    w.watch.stop();
   });
 
-  it('loads the cold spine for a held event it has not seen, and not for the same listing again', async () => {
+  it('loads the cold spine for an event the reader has not taken, and asks no more once the reader took it', async () => {
     const w = world();
     try {
       await sleep(20);
       w.publish([entry(1)]);
       await until(() => w.loads() === 1, 'the load');
-      w.publish([entry(1)]); // the spine came and went; the entry stays (a session it will not run)
+      w.disk.taken = { started: { [heldKey(entry(1))]: 1 }, passed: [] }; // the reader started its session
+      w.released();
+      w.publish([entry(1)]);
       await sleep(150);
       expect(w.loads()).toBe(1);
       w.publish([entry(1), entry(2)]);
       await until(() => w.loads() === 2, 'the load for the new event');
     } finally {
-      w.stop();
+      w.watch.stop();
     }
   });
 
-  it('loads nothing for an empty listing, and nothing while the spine is loaded, whose reader takes the event', async () => {
+  it('keeps an event pending through a spine that released before its reader judged it, asking again a bounded number of times', async () => {
     const w = world();
     try {
       await sleep(20);
-      w.publish([]);
-      await sleep(150);
-      w.setLoaded(true);
       w.publish([entry(1)]);
-      await until(() => w.asked().length === 1, 'the event seen');
-      w.setLoaded(false);
-      w.publish([entry(1)]);
+      await until(() => w.loads() === 1, 'the load');
+      for (let n = 2; n <= MAX_LOADS_PER_EVENT; n += 1) {
+        w.released(); // released with the event neither taken nor passed
+        await until(() => w.loads() === n, `load ${n}`);
+      }
+      w.released();
       await sleep(150);
-      expect(w.loads()).toBe(0);
+      expect(w.loads()).toBe(MAX_LOADS_PER_EVENT);
     } finally {
-      w.stop();
+      w.watch.stop();
     }
   });
 
-  it('keeps what it asked for across a restart of the daemon: a listing already asked for loads nothing', async () => {
+  it('keeps an event pending through a refused load: asked again at the next change, the refusal not counted', async () => {
+    const w = world();
+    try {
+      await sleep(20);
+      w.setRefuse(true);
+      w.publish([entry(1)]);
+      await sleep(150);
+      expect(w.loads()).toBe(0);
+      expect(w.disk.asked).toEqual({});
+      w.setRefuse(false);
+      w.released();
+      await until(() => w.loads() === 1, 'the load once the daemon takes it');
+    } finally {
+      w.watch.stop();
+    }
+  });
+
+  it('loads nothing for an empty listing, an event the reader passed, or while the spine is loaded', async () => {
+    const w = world(join(root, 'sminos'), { asked: {}, taken: { started: {}, passed: [heldKey(entry(3))] } });
+    try {
+      await sleep(20);
+      w.publish([]);
+      await sleep(100);
+      w.publish([entry(3)]);
+      await sleep(100);
+      w.setLoaded(true);
+      w.publish([entry(1)]);
+      await sleep(100);
+      expect(w.loads()).toBe(0);
+    } finally {
+      w.watch.stop();
+    }
+  });
+
+  it('counts on across a restart of the daemon, and forgets what is no longer listed', async () => {
     const home = join(root, 'sminos');
     const first = world(home);
     await sleep(20);
     first.publish([entry(1)]);
     await until(() => first.loads() === 1, 'the load');
-    const kept = first.asked();
-    first.stop();
-    let loads = 0;
-    const second = watchHeldForSpine({ home: async () => home, loaded: () => false, load: () => void (loads += 1), asked: { get: () => kept, set: () => {} }, log: () => {} });
+    first.watch.stop();
+    const disk = { asked: { ...first.disk.asked, [heldKey(entry(1))]: MAX_LOADS_PER_EVENT, [heldKey(entry(9))]: 1 }, taken: first.disk.taken };
+    const second = world(home, disk);
     await sleep(150);
-    expect(loads).toBe(0);
-    second();
+    expect(second.loads()).toBe(0);
+    expect(second.disk.asked).toEqual({ [heldKey(entry(1))]: MAX_LOADS_PER_EVENT });
+    second.watch.stop();
   });
 });

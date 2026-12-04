@@ -109,6 +109,7 @@ import { allSettling, Work, type Settling } from './work';
 import { startYield } from './sessions/yield';
 import { keptEnds, startReleaseEnder } from './sessions/release-end'; // MAWS #974
 import { startHeldReader } from './sessions/held-reader'; // MAWS #974
+import { HELD_TAKEN_FILE, readHeldTaken, serializeHeldTaken } from './sheet/held'; // MAWS #974
 import { locateReleaseCli } from './sheet/release'; // MAWS #974
 
 /**
@@ -702,13 +703,15 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     if (index.unavailable === null) {
       const holding = new Work();
       settling.push(holding);
+      const heldTakenFile = join(profile, HELD_TAKEN_FILE);
       const heldReader = startHeldReader({
         home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)).catch(() => null), // a test runner's refusal of the real home: nothing watched
         sessions: {
           byEngineId: (engineSessionId) => index.sessions.getByEngineId(engineSessionId as SessionId),
           onChange: (listener) => index.sessions.onChange((record) => listener(record.appId)),
-          acquire: (appSessionId, reason, options) => service.acquire(appSessionId, reason, options),
+          acquire: (appSessionId, reason, options, bound) => service.acquire(appSessionId, reason, options, bound),
         },
+        taken: { read: () => readHeldTaken(heldTakenFile), write: (taken) => atomicWriteFile(heldTakenFile, serializeHeldTaken(taken)) }, // read by mawsd's watch too
         host: { want: () => hosts.want?.('held') ?? Promise.resolve() },
         work: holding,
         log: (line) => console.warn(line),

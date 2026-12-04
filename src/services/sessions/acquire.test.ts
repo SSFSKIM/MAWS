@@ -165,6 +165,28 @@ describe('session.acquire: the lifecycle table', () => {
     expect(availability(record.appId)).toBe('foreign_held');
   });
 
+  // MAWS #974 (the held reader's resume racing a terminal's `claude --resume` for the same held message): the holder is
+  // read again at the launch itself, so two processes never run one conversation
+  it('a terminal that takes the session between the guards and the launch is answered held, and nothing launches', async () => {
+    const record = recordAt();
+    h.host.onCall = (name) => {
+      if (name !== 'fs.unfollow') return;
+      h.host.hold(record.engineSessionId!, { kind: 'terminal', pid: 43 }, h.work);
+      h.index.sessions.setHolder(record.engineSessionId!, { kind: 'terminal', pid: 43 });
+    };
+    expect(await h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true })).toMatchObject({ status: 'held', holder: { kind: 'terminal', pid: 43 } });
+    expect(launchesOf(record.appId)).toEqual([]);
+  });
+
+  // MAWS #974: the held reader names the engine session sminos holds for; a record that runs another one now (a /clear,
+  // a continuation) is not started for it
+  it('an acquisition bound to an engine session refuses a record that names another one, and launches nothing', async () => {
+    const record = recordAt();
+    expect(await h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true }, { engineSessionId: sessionIdFor(0xdead) })).toMatchObject({ status: 'refused', reason: 'no_engine_session' });
+    expect(launchesOf(record.appId)).toEqual([]);
+    expect(await h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true }, { engineSessionId: record.engineSessionId! })).toMatchObject(ready(true));
+  });
+
   it('an archived session is answered archived; nothing is unarchived and nothing launches', async () => {
     const record = recordAt();
     h.index.sessions.update(record.appId, { archived: true });

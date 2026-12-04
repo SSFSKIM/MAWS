@@ -89,6 +89,14 @@ export async function runResume(
     let end: LaunchEnd;
     let previousLaunchId: string | null = null;
     const scope = launchScopeOf(s.sessions, record.lineage); // P2-E1: a side thread's ancestors' artifacts, resolved at every resume
+    // MAWS #974: the holder read again at the launch itself, the last await before it behind: a terminal's `claude
+    // --resume` (the person's, or one racing a start for the same held message) found since the guards' read is never
+    // joined by a second process; a paused holder's resume was checked above under its own rule
+    if (input.paused === undefined) {
+      const verdict = await holderAuthority({ dispatch: s.dispatch, sessions: s.sessions }, { engineSessionId: record.engineSessionId, appSessionId });
+      if (verdict.live === 'foreign') throw HeldFailure.holding(verdict.holder);
+      if (verdict.live === 'self') throw new SetupFailure('launching', 'the session is already running in MAWS');
+    }
     for (;;) {
       await writeSpawnerProof(s, appSessionId, record.launchedBy); // P5 O12 M11: from the record, before each launch that names it
       watch = new LaunchWatch(s, appSessionId, previousLaunchId, input.paused ? PAUSED_READY_MS : undefined);

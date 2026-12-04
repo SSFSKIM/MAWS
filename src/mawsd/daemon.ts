@@ -147,7 +147,8 @@ import { engineRequests } from './engine-requests';
 import { createArtifactsEndpoint, loadEndpointChunk } from './artifacts-endpoint'; // P5 O5 M2
 import { ENDPOINT_CHANNEL_BASE, ENDPOINT_STOP_MS, loadEndpointModule, NO_ENDPOINT_MODULE, spineChannel, type CheckoutSource, type DaemonServices, type EndpointExtras, type EndpointModule } from './endpoint-seam';
 import { spineProjects } from './projects-seam'; // the project registry
-import { watchHeldForSpine } from './held-watch'; // MAWS #974
+import { watchHeldForSpine, type HeldWatch } from './held-watch'; // MAWS #974
+import { HELD_TAKEN_FILE, readHeldTaken } from '../services/sheet/held'; // MAWS #974: the held reader's record
 import { atomicWriteFile } from '@shared/fs/atomic-write'; // MAWS #974: what the held watch saw
 import { sheetSeam, sheetWaitingSeam } from './sheet-seam'; // the question sheet's C6.1; C6.3: what waits, and the watch outside the spine
 import { remoteRegistrationName, sheetReachSink } from './sheet-reach'; // the question sheet's C6.4: the cards registration's file
@@ -485,6 +486,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
 
   // --- the spine (P5 O3-D M2; spine-seam.ts): cold at start, loaded from the services chunk at the first trigger ---------
   const spineQuietMs = positiveInteger(env.MAWS_SPINE_QUIET_MS); // the measured scene's quiet period (D6)
+  let heldWatch: HeldWatch | null = null; // MAWS #974: made once the spine is (below)
   const spine = createLazySpine({
     profileDir,
     build: `${options.build.version}+${options.build.commit}`,
@@ -546,6 +548,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       sheetPage.spineState(state); // the question sheet's C4 (T15)
       sheetWaiting.spineState(state); // the question sheet's C6.3: the loaded service's inventories, for the count
       sheetReach.spineState(state); // the question sheet's C6.4: no cards registration while yielded to an older app (R6)
+      if (state === 'cold') heldWatch?.spineReleased(); // MAWS #974: what its reader left pending is asked for again
     },
     onYield: (yielding) => sheetReach.yielding(yielding), // C6.4: withdrawn from the yield's first moment, not only at `yielded`
     log,
@@ -555,25 +558,27 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   });
 
   // MAWS #974 (held-watch.ts): sminos's held listing watched while the spine is released, so a message to a session MAWS
-  // released loads it (as an event, waking no engine host) and its held reader starts the session. What the watch has
-  // seen is kept beside the log, so a daemon started again does not load for it once more.
+  // released loads it (as an event, waking no engine host) and its held reader starts the session. An event stays
+  // pending until the reader took or passed it (its record in the profile); the loads asked for each are kept beside
+  // the log, so a daemon started again counts on.
   const heldAskedPath = join(dir, 'held-asked.json');
-  let heldAsked: string[] = [];
+  let heldAsked: Record<string, number> = {};
   try {
     const kept = JSON.parse(fs.readFileSync(heldAskedPath, 'utf8')) as unknown;
-    if (Array.isArray(kept)) heldAsked = kept.filter((key): key is string => typeof key === 'string');
+    if (typeof kept === 'object' && kept !== null && !Array.isArray(kept)) heldAsked = Object.fromEntries(Object.entries(kept).filter((pair): pair is [string, number] => Number.isInteger(pair[1])));
   } catch {
-    // none kept yet, or unreadable: nothing seen
+    // none kept yet, or unreadable: nothing asked
   }
-  const stopHeldWatch = watchHeldForSpine({
+  heldWatch = watchHeldForSpine({
     home: sheetHome,
     loaded: () => spine.state() === 'loaded' || spine.state() === 'loading',
-    load: () => void spine.ensure('event').catch((error: unknown) => log(`[held watch] the spine did not load: ${error instanceof Error ? error.message : String(error)}`)),
+    load: () => spine.ensure('event').then(() => {}),
+    taken: () => readHeldTaken(join(profileDir, HELD_TAKEN_FILE)),
     asked: {
       get: () => heldAsked,
-      set: (keys) => {
-        heldAsked = keys;
-        void atomicWriteFile(heldAskedPath, JSON.stringify(keys)).catch((error: unknown) => log(`[held watch] what it saw was not kept: ${error instanceof Error ? error.message : String(error)}`));
+      set: (asked) => {
+        heldAsked = asked;
+        void atomicWriteFile(heldAskedPath, JSON.stringify(asked)).catch((error: unknown) => log(`[held watch] what it asked for was not kept: ${error instanceof Error ? error.message : String(error)}`));
       },
     },
     log,
@@ -1830,7 +1835,7 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
       log(`exiting (${reason})`);
       for (const server of servers) server.close(); // no new client
       await sheetPage.stop(); // the question sheet's C4: its listeners and connections, bounded (STOP_MS), before the endpoint's
-      stopHeldWatch(); // MAWS #974
+      heldWatch?.stop(); // MAWS #974
       clocks.stop();
       idle.stop(); // nothing collects through the bounded exit, an entry the last evaluation queued included
       if (endpoint) {

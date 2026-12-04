@@ -1,23 +1,32 @@
 // The held reader (MAWS #974; docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 and DL-19): the
 // spine's part that brings up a session MAWS released when sminos holds a message for it. sminos holds what is said to a
-// session `sminos release` marked and that no process runs (a peer's `say` or `send`, a `sminos` wake, a channel mention
-// alike), and lists it in `$SMINOS_HOME/released/held.json` (../sheet/held.ts); MAWS only starts the session, and
-// sminos's own delivery pass then pushes each held event once. So the reader causes one thing and nothing else: a
-// launch (`acquire`, nothing sent). It writes nothing into a session and tells nothing.
+// session `sminos release` marked and that no process runs (a peer's `say` or `send`), and lists it in
+// `$SMINOS_HOME/released/held.json` (../sheet/held.ts); MAWS only starts the session, and sminos's own delivery pass then
+// pushes each held event once. So the reader causes one thing and nothing else: a launch (`acquire`, nothing sent). It
+// writes nothing into a session and tells nothing.
 //
 // It is the board waker's sibling (../task-board/waker.ts) and keeps its shape: one pass at a time; everything that
 // needs no host before the statement of need (`want`), everything read again after it, the listing included; the
-// record read in the same synchronous stretch as the acquisition; a stop checked after every await; a launch only for a
-// session whose held events have brought no session up in this load (`launched`, by event key, never cleared). A pass
-// is asked by a change of the listing (a directory watch, never a timer, so an absent listing costs nothing), by a
-// change of the index for a session the last pass left listed (its process gone, a refusal the person acted on), and by
-// a failed start's retry.
+// record read in the same synchronous stretch as the acquisition, which is bound to the engine session sminos holds for
+// (a record that moved on to another, a /clear or a continuation, is not started for it); a stop checked after every
+// await. A pass is asked by a change of the listing (a directory watch, never a timer, so an absent listing costs
+// nothing), by a change of the index for a session the last pass left listed (its process gone, a refusal the person
+// acted on), and by a failed start's retry.
 //
 // Which sessions it acts on. A listed session is one sminos marked at MAWS's own `release` on this machine and that no
 // process runs, so the listing is the word that MAWS released it: MAWS's own memory of the release (the engine host's
-// exited row) does not survive a host restart, and is not asked. It acquires a listed session the index holds, not
-// archived, launched by MAWS, with no process; a session already running gets nothing (sminos delivers to it, or holds
-// until its inbox answers); a session the index does not hold (another machine's) or will not run launches nothing.
+// exited row) does not survive a host restart, and is not asked. It acquires a listed session the index holds under that
+// engine session, not archived, launched by MAWS, with no process; a session already running gets nothing (sminos
+// delivers to it, or holds until its inbox answers); a session the index does not hold (another machine's) or will not
+// run launches nothing.
+//
+// How often. A held event (`heldKey`: its session, its project and its key there) brings one start, and one more if the
+// process it started ended before sminos delivered it (a crash at start, the plugin gone) and the event is still listed;
+// never a third, so a session that always crashes does not loop. What it took is kept (`taken`, the profile's
+// HELD_TAKEN_FILE: the starts per event, and the events judged nothing to start for), so a later load goes on from it and
+// mawsd's watch (../../mawsd/held-watch.ts), which loads a released spine for a held event, stops asking for one only
+// once the reader took it or passed it. A start that failed is tried again on START_RETRIES_MS and passed after the
+// last; a retry is cancelled once its session is one the reader will not run.
 //
 // A release of the spine is announced before the seam waits (`quiesce`): no trigger is admitted, every timer is
 // cancelled, and a start that has not called `acquire` ends at once. Once `acquire` is called its answer is waited for.
@@ -25,7 +34,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { readRecordedRoute } from '@shared/engine/route';
 import type { AcquireOutcome } from '@shared/sessions/setup';
-import { readHeld, watchHeld, type HeldEntry } from '../sheet/held';
+import { heldKey, readHeld, watchHeld, type HeldEntry, type HeldTaken } from '../sheet/held';
 import { START_RETRIES_MS } from '../sheet/owed';
 import type { Work } from '../work';
 
@@ -40,8 +49,9 @@ export interface HeldReaderDeps {
   sessions: {
     byEngineId(session: string): SessionRecord | null;
     onChange(listener: (appSessionId: AppSessionId) => void): () => void;
-    acquire(appSessionId: AppSessionId, reason: 'resume', options: { requireEmptyMessage: true }): Promise<AcquireOutcome>;
+    acquire(appSessionId: AppSessionId, reason: 'resume', options: { requireEmptyMessage: true }, bound: { engineSessionId: string }): Promise<AcquireOutcome>;
   };
+  taken?: { read(): Promise<HeldTaken>; write(taken: HeldTaken): Promise<void> }; // what it took, kept for mawsd's watch and the next load
   host: { want?(): Promise<void> };
   work: Work; // the root's: every pass is tracked by it
   clock?: HeldReaderClock;
@@ -64,6 +74,8 @@ const realClock: HeldReaderClock = {
   },
 };
 
+export const STARTS_PER_EVENT = 2; // a start, and one more for a process that ended before sminos delivered
+
 // A failed start: how many failed, the retry armed (null once it came, or after the last rung)
 interface Attempt {
   failures: number;
@@ -75,10 +87,13 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
   const read = deps.read ?? readHeld;
   const log = (line: string) => deps.log(`[held reader] ${line}`);
 
-  const launched = new Set<string>(); // the held events' keys a start answered `ready` for: never cleared in this load
+  const started = new Map<string, number>(); // the starts each held event brought (heldKey), from earlier loads too
+  const passed = new Set<string>(); // the held events judged nothing to start for, as the last pass judged them
   const refused = new Set<AppSessionId>(); // refused until the person acts (its record changes)
   const attempts = new Map<string, Attempt>(); // by engine session
   const watched = new Set<AppSessionId>(); // the sessions the last pass left listed: a change of their record asks a pass
+  let listedKeys = new Set<string>(); // the events the last read listed: what is kept is pruned to them
+  let writing: Promise<void> = Promise.resolve();
   const quietWaiters = new Set<() => void>();
   let home: string | null = null;
   let watcher: { close(): void } | null = null;
@@ -129,7 +144,7 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
       });
   }
 
-  // Each listed session's keys, in the listing's order (by when each was owed)
+  // Each listed session's events (by heldKey), in the listing's order (by when each was owed)
   async function listing(): Promise<Map<string, string[]> | typeof QUIET | null> {
     const entries = await race(read(home!));
     if (entries === QUIET || !active()) return QUIET;
@@ -138,14 +153,15 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
       return null;
     }
     const bySession = new Map<string, string[]>();
-    for (const { session, key } of entries) bySession.set(session, [...(bySession.get(session) ?? []), key]);
+    for (const entry of entries) bySession.set(entry.session, [...(bySession.get(entry.session) ?? []), heldKey(entry)]);
     return bySession;
   }
 
-  // The record, read now: one MAWS runs (in the index, not archived, launched by MAWS), or null
+  // The record, read now: one MAWS runs under that very engine session (in the index under it, not archived, launched by
+  // MAWS), or null. The index resolves a superseded id to the session that went on; that one is not the one held for.
   function runnable(session: string): SessionRecord | null {
     const record = deps.sessions.byEngineId(session);
-    if (record === null || record.archived || readRecordedRoute(record.gateway) === null) return null;
+    if (record === null || record.engineSessionId !== session || record.archived || readRecordedRoute(record.gateway) === null) return null;
     return record;
   }
 
@@ -154,12 +170,34 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
     const record = runnable(session);
     if (record === null || record.holder.kind !== 'none' || refused.has(record.appId)) return null;
     if (attempts.get(session)?.cancel != null) return null; // a retry is armed
-    return keys.some((key) => !launched.has(key)) ? record.appId : null;
+    return keys.some((key) => (started.get(key) ?? 0) < STARTS_PER_EVENT) ? record.appId : null;
+  }
+
+  // What the pass makes of a session's events no start took, for the record kept: passed where it starts nothing for
+  // them now (not a session it runs, running already, refused, its failed starts' ladder run out), a retry armed is not
+  function judged(session: string, keys: readonly string[]): void {
+    const record = runnable(session);
+    const attempt = attempts.get(session);
+    const exhausted = attempt !== undefined && attempt.cancel === null && attempt.failures >= START_RETRIES_MS.length;
+    const nothing = attempt?.cancel == null && (record === null || record.holder.kind !== 'none' || refused.has(record.appId) || exhausted);
+    for (const key of keys) {
+      if (nothing && !started.has(key)) passed.add(key);
+      else passed.delete(key);
+    }
+  }
+
+  // The record kept, pruned to the events listed, written after every change, one write after another
+  function keep(): void {
+    if (deps.taken === undefined) return;
+    const taken: HeldTaken = { started: Object.fromEntries([...started].filter(([key]) => listedKeys.has(key))), passed: [...passed].filter((key) => listedKeys.has(key)) };
+    const write = deps.taken.write.bind(deps.taken);
+    writing = writing.then(() => write(taken)).catch((error: unknown) => log(`what it took was not kept: ${messageOf(error)}`));
   }
 
   async function pass(): Promise<void> {
     const listed = await listing();
     if (listed === QUIET || listed === null) return;
+    listedKeys = new Set([...listed.values()].flat());
     watched.clear();
     for (const session of listed.keys()) {
       const record = runnable(session);
@@ -170,6 +208,8 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
       attempt.cancel?.();
       attempts.delete(session);
     }
+    for (const [session, keys] of listed) judged(session, keys);
+    keep();
     for (const [session, keys] of listed) {
       if (!active()) return;
       if (due(session, keys) !== null) await start(session);
@@ -193,37 +233,45 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
     if (appSessionId === null) return;
     let outcome: AcquireOutcome;
     try {
-      outcome = await deps.sessions.acquire(appSessionId, 'resume', { requireEmptyMessage: true });
+      outcome = await deps.sessions.acquire(appSessionId, 'resume', { requireEmptyMessage: true }, { engineSessionId: session });
     } catch (error) {
-      return failed(session, `the acquisition failed: ${messageOf(error)}`);
+      return failed(session, `the acquisition failed: ${messageOf(error)}`, keys);
     }
     if (stopped) return;
     switch (outcome.status) {
       case 'ready':
-        for (const key of keys) launched.add(key);
+        for (const key of keys) started.set(key, (started.get(key) ?? 0) + 1);
         attempts.get(session)?.cancel?.();
         attempts.delete(session);
-        log(`${appSessionId}: started for what sminos holds for it (${keys.join(', ')})`);
+        judged(session, keys);
+        keep();
+        log(`${appSessionId}: started for what sminos holds for it (${keys.length} held)`);
         return;
       case 'relay_unreachable':
       case 'failed':
-        return failed(session, outcome.status === 'failed' ? outcome.message : 'the relay is unreachable');
+        return failed(session, outcome.status === 'failed' ? outcome.message : 'the relay is unreachable', keys);
       default:
-        // refused (a message the person left waiting, a busy session), needs_trust, missing_directory, archived,
-        // invalid, held: judged again once its record changes
+        // refused (a message the person left waiting, a busy session, another engine session now), needs_trust,
+        // missing_directory, archived, invalid, held: judged again once its record changes
         refused.add(appSessionId);
+        judged(session, keys);
+        keep();
         log(`${appSessionId}: not started (${outcome.status}${'message' in outcome ? `: ${String(outcome.message)}` : ''}); judged again when it changes`);
     }
   }
 
-  // A failed start: a pass after the next of START_RETRIES_MS; after the last, at the next change
-  function failed(session: string, why: string): void {
+  // A failed start: a pass after the next of START_RETRIES_MS; after the last, passed, and tried at the next change
+  function failed(session: string, why: string, keys: readonly string[] = []): void {
     const attempt = attempts.get(session) ?? { failures: 0, cancel: null };
     attempts.set(session, attempt);
     attempt.cancel?.();
     attempt.cancel = null;
     if (!active()) return;
-    if (attempt.failures >= START_RETRIES_MS.length) return log(`${session}: not started (${why}); tried again at the next change`);
+    if (attempt.failures >= START_RETRIES_MS.length) {
+      judged(session, keys);
+      keep();
+      return log(`${session}: not started (${why}); tried again at the next change`);
+    }
     const wait = START_RETRIES_MS[attempt.failures]!;
     attempt.failures += 1;
     log(`${session}: not started (${why}); tried again in ${wait / 1000} s`);
@@ -233,15 +281,25 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
     });
   }
 
+  // A change of a record: a refusal the person may have acted on, a session the last pass left listed; and a retry armed
+  // for a session the reader will no longer run (archived, moved on) is cancelled, its events passed
   const offChange = deps.sessions.onChange((appSessionId) => {
     const cleared = refused.delete(appSessionId);
-    if (cleared || watched.has(appSessionId)) request();
+    let dropped = false;
+    for (const [session, attempt] of [...attempts]) {
+      if (attempt.cancel === null || runnable(session) !== null) continue;
+      attempt.cancel();
+      attempts.delete(session);
+      dropped = true;
+    }
+    if (cleared || dropped || watched.has(appSessionId)) request();
   });
 
   // the home's wait is no work of the root's (the engine's environment can be read long after the load): a release
   // meanwhile leaves it to find the reader stopped
-  let starting: Promise<void> | null = deps.home
-    .then((found) => {
+  let starting: Promise<void> | null = Promise.all([deps.home, (deps.taken?.read() ?? Promise.resolve({ started: {}, passed: [] })).catch(() => ({ started: {}, passed: [] }))])
+    .then(([found, taken]) => {
+      for (const [key, count] of Object.entries(taken.started)) started.set(key, count);
       if (found === null || !active()) return;
       home = found;
       watcher = (deps.watch ?? watchHeld)(found, () => request());
@@ -271,9 +329,10 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
     async idle() {
       for (;;) {
         const now = starting ?? running;
-        if (now === null) return;
+        if (now === null) break;
         await now.catch(() => {});
       }
+      await writing;
     },
   };
 }
