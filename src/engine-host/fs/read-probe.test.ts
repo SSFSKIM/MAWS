@@ -50,20 +50,22 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     const interest = shownSource();
     fs.watchInterest(interest.value);
     const before = Date.now();
-    await fs.historySeam(APP, async () => [] as MessageUuid[]); // a live session's switch: the seam through its quiet follow
-    await fs.eventsSnapshot(APP, null, {}, true); // an older page of it
+    await fs.historySeam(APP, async () => [] as MessageUuid[], 'first'); // a live session's switch: its first page's seam
+    const first = await fs.eventsSnapshot(APP, null, {}, true); // a first page through the quiet follow
+    await fs.eventsSnapshot(APP, null, { before: first.events.at(-1)!.id }, true); // and a page before a cursor (a scroll up)
     interest.hide();
     await expect.poll(() => fs.state().followed, { timeout: 2_000, interval: 20 }).toEqual([]);
     const reading = readProbe()!;
 
     expect(reading.counters['fs.historySeam']?.n).toBe(1);
-    expect(reading.counters['fs.eventsSnapshot']?.n).toBe(1);
+    expect(reading.counters['fs.eventsSnapshot']?.n).toBe(2);
     expect(reading.counters['fs.historySeam.ms']?.n).toBeGreaterThanOrEqual(0);
     expect(reading.counters['fs.release.quiet']?.n).toBe(1);
     expect(reading.counters['fs.release.follow']).toBeUndefined();
 
-    const reads = reading.fields.reads as { read: string; session: string; at: number; ms: number; outcome?: string }[];
-    expect(reads.map((r) => [r.read, r.session])).toEqual([['historySeam', APP], ['eventsSnapshot', APP]]);
+    const reads = reading.fields.reads as { read: string; page: string; session: string; at: number; ms: number; outcome?: string }[];
+    // each read names the page it served: a first page (a switch's) or an older one (a scroll's)
+    expect(reads.map((r) => [r.read, r.page, r.session])).toEqual([['historySeam', 'first', APP], ['eventsSnapshot', 'first', APP], ['eventsSnapshot', 'older', APP]]);
     for (const r of reads) {
       expect(r.at).toBeGreaterThanOrEqual(before);
       expect(r.ms).toBeGreaterThanOrEqual(0);
@@ -71,6 +73,8 @@ describe("the fs service's reads, releases and read-throughs on the load probe",
     expect(reads[0]!.outcome).toBe('cursor'); // read through within the wait: the whole transcript is before an empty journal's seam
     expect(reads[1]!.outcome).toBe('complete');
     expect(reading.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number) }]);
+    await fs.historySeam(APP, async () => [] as MessageUuid[], 'older');
+    expect((readProbe()!.fields.reads as { page: string }[]).map((r) => r.page)).toEqual(['older']); // a still-reading cursor's page
     expect(reading.fields.backfills).toEqual([{ session: APP, quiet: true, at: expect.any(Number), ms: expect.any(Number) }]);
   });
 

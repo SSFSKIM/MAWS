@@ -485,21 +485,23 @@ export class FsService {
   // when the tail answers first; the follow's `following` then says its own window is there to be read.
   async eventsSnapshot(appSessionId: AppSessionId, agentId: AgentId | null, request: HistoryRequest = {}, quiet = false): Promise<HistoryPage> {
     if (agentId !== null) return this.agentEvents(appSessionId, agentId, request);
-    return this.probedRead('eventsSnapshot', appSessionId, () => this.historyPage(appSessionId, request, quiet), (page) => (page.complete ? 'complete' : 'reading'));
+    if (!probing()) return this.historyPage(appSessionId, request, quiet);
+    return this.probedRead('eventsSnapshot', request.before == null ? 'first' : 'older', appSessionId, () => this.historyPage(appSessionId, request, quiet), (page) => (page.complete ? 'complete' : 'reading'));
   }
 
   // perf-under-load M12's Mac diagnostic: with the load probe on, a read of a session's history is counted by name
   // (`fs.<read>`, and its wall milliseconds in `fs.<read>.ms`) and listed on the next line under `reads` with its
-  // session's tag, start and outcome, so a tab switch can be paired with the read that served it. Off, it only runs.
-  private async probedRead<T>(read: 'eventsSnapshot' | 'historySeam', appSessionId: AppSessionId, run: () => Promise<T>, outcome: (value: T) => string): Promise<T> {
-    if (!probing()) return run();
+  // session's tag, the page it served (a first page, as a switch asks, or an older one, as a scroll does), its start and
+  // its outcome, so a tab switch is paired with the read that served it. The callers ask `probing()` first: off, each is
+  // its one plain call.
+  private async probedRead<T>(read: 'eventsSnapshot' | 'historySeam', page: 'first' | 'older', appSessionId: AppSessionId, run: () => Promise<T>, outcome: (value: T) => string): Promise<T> {
     const at = Date.now();
     const started = performance.now();
     const value = await run();
     const ms = performance.now() - started;
     count(`fs.${read}`);
     count(`fs.${read}.ms`, ms);
-    lineEntry('reads', { read, session: sessionTag(appSessionId), at, ms: Math.round(ms * 10) / 10, outcome: outcome(value) });
+    lineEntry('reads', { read, page, session: sessionTag(appSessionId), at, ms: Math.round(ms * 10) / 10, outcome: outcome(value) });
     return value;
   }
 
@@ -541,9 +543,12 @@ export class FsService {
   // when the transcript holds nothing before the seam or was not read through in that time, and for a replay.
   // `journal`, the launch's message uuids, is read once the transcript has been: a message of the launch it already
   // holds has reached the stream by then, so the seam is never past it; null when they cannot place it.
-  async historySeam(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>): Promise<EventId | null> {
+  // perf-under-load M12's Mac diagnostic: `page`, which page the seam is read for (a live session's first page, or the
+  // page before a still-reading cursor), named on the probe only.
+  async historySeam(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>, page: 'first' | 'older' = 'first'): Promise<EventId | null> {
     if (this.replays?.snapshot(appSessionId)) return null;
-    return this.probedRead('historySeam', appSessionId, () => this.seamOf(appSessionId, journal), (seam) => (seam === SEAM_READING ? 'reading' : seam === null ? 'none' : 'cursor'));
+    if (!probing()) return this.seamOf(appSessionId, journal);
+    return this.probedRead('historySeam', page, appSessionId, () => this.seamOf(appSessionId, journal), (seam) => (seam === SEAM_READING ? 'reading' : seam === null ? 'none' : 'cursor'));
   }
 
   private async seamOf(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>): Promise<EventId | null> {
