@@ -63,6 +63,7 @@ export interface BoardStore {
   acted(task: string): void; // an act on the task was answered: its card draws the store's account of it
   current(task: string): boolean; // P21: the read the task's card draws from is current
   takesReopen(): boolean; // B6's W19: a snapshot read of this connection's present generation says the door takes a reopen
+  takesFiles(): boolean; // a stub in M7's red run
   remember(update: (memory: BoardMemory) => BoardMemory): void;
   setView(view: BoardView): void; // the person changed the view: the tab's, and its class and sort kept in the browser
 }
@@ -233,6 +234,7 @@ export function createBoardStore(deps: BoardStoreDeps): BoardStore {
     },
     current: (task) => cardOf(state, task)?.current ?? false,
     takesReopen: () => takesReopenOf(state),
+    takesFiles: () => false,
     remember(update) {
       set({ memory: update(state.memory) });
     },

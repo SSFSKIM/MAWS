@@ -172,3 +172,8 @@ export function createReader(live: () => number | null): Reader {
     run,
   };
 }
+
+/** A stub (M7's red run). */
+export function takesFilesOf(_reads: Pick<CardReads, 'live' | 'board' | 'marks'>): boolean {
+  return false;
+}

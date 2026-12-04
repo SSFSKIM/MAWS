@@ -18,3 +18,20 @@ export interface AttachedFileHost {
    */
   file(id: string, kind: AttachedKind, signal: AbortSignal): Promise<AttachedFileLoad>;
 }
+
+/**
+ * Why a staging was refused (the Task Board's B7, §37): the bytes are of no kind the surface takes (`kind`), past their
+ * kind's bound (`too-large`), the store's files are full (`full`), or it could not be done now (`failed`).
+ */
+export type AttachedStageTrouble = 'kind' | 'too-large' | 'full' | 'failed';
+
+export type AttachedStageResult = { ok: true; file: { id: string; kind: AttachedKind; bytes: number } } | { ok: false; why: AttachedStageTrouble; message: string };
+
+/**
+ * What a surface gives the attaching component's caller (§37, Y32): a file the person chose, staged in the surface's own
+ * store over its own authenticated path, answered with the id its bytes are kept under, the kind the surface read from
+ * them and their size. The bytes are sent as they were chosen, never scaled down; a surface stages one file at a time.
+ */
+export interface AttachedStageHost {
+  stage(file: Blob): Promise<AttachedStageResult>;
+}

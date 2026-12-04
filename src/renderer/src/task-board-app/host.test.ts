@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { doneLine, lineText, reopenLine } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import { fakeClient } from '../../../../test/support/fake-client';
-import { answered, EMPTY_BOARD_MEMORY, press, taskMemory, wakeChoice } from '../task-board';
+import { answered, BOARD_WORDS, EMPTY_BOARD_MEMORY, press, taskMemory, wakeChoice } from '../task-board';
 import { pinTask } from '../task-board/test-support/pin';
 import { TASKS } from './copy';
 import { appTaskBoardHost } from './host';
@@ -17,7 +17,7 @@ const applied = (key = PRESSED): BoardActResult => ({ ok: true, verdicts: [{ v: 
 
 function setup(current = true, wakesMaws = false, takesReopen = true) {
   const fake = fakeClient();
-  const store = { current: () => current, wakesMaws: () => wakesMaws, takesReopen: () => takesReopen };
+  const store = { current: () => current, wakesMaws: () => wakesMaws, takesReopen: () => takesReopen, takesFiles: () => false };
   return { fake, store, host: appTaskBoardHost(fake.client, store) };
 }
 
@@ -168,14 +168,14 @@ describe('appTaskBoardHost', () => {
   it('answers a call that rejects as failed', async () => {
     const fake = fakeClient();
     const client = { ...fake.client, invoke: () => Promise.reject(new Error('the bridge is gone')) };
-    const host = appTaskBoardHost(client, { current: () => true, wakesMaws: () => false, takesReopen: () => false });
+    const host = appTaskBoardHost(client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false });
     expect(await host.act(line())).toEqual({ ok: false, why: 'failed', message: 'the bridge is gone' });
   });
 
   it('reads whether MAWS wakes a MAWS-run session from the store each time it is asked', () => {
     let wakes = false;
     const fake = fakeClient();
-    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => wakes, takesReopen: () => false });
+    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => wakes, takesReopen: () => false, takesFiles: () => false });
     expect(host.wakesMawsSessions).toBe(false);
     wakes = true;
     expect(host.wakesMawsSessions).toBe(true);
@@ -190,7 +190,7 @@ describe('appTaskBoardHost', () => {
 
   it('opens an http or https link in the system’s browser, and no other', () => {
     const fake = fakeClient({ 'layout.openExternal': undefined });
-    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false });
+    const host = appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false });
     for (const url of ['https://console.example.com/login', 'http://localhost:3000/', 'mailto:someone@example.com', 'javascript:alert(1)', 'file:///etc/hosts', 'not a url']) host.openLink(url);
     expect(fake.invoked('layout.openExternal')).toEqual([{ url: 'https://console.example.com/login' }, { url: 'http://localhost:3000/' }]);
   });
@@ -212,7 +212,7 @@ describe('appTaskBoardHost’s files', () => {
     for (let i = 8; i < size; i += 1) whole[i] = i % 251;
     return { whole, answer: (input: { offset: number; length: number }) => ({ ok: true, kind, bytes: size, content: b64(whole.subarray(input.offset, input.offset + input.length)), ...change(input) }) };
   };
-  const host = (file: unknown) => appTaskBoardHost(fakeClient({ 'taskBoard.file': file }).client, { current: () => true, wakesMaws: () => false, takesReopen: () => false });
+  const host = (file: unknown) => appTaskBoardHost(fakeClient({ 'taskBoard.file': file }).client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false });
 
   it('reads the file in pages until its size, each asked as ATTACHED_PAGE_BYTES, and answers an object URL of the bytes in order', async () => {
     // pages of four bytes, shorter than asked, as a last page is: the host reads on from where each ended
@@ -222,7 +222,7 @@ describe('appTaskBoardHost’s files', () => {
     const create = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => (made.push(blob as Blob), 'blob:test/1'));
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     try {
-      const load = await appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false }).file(ID, 'image/png', new AbortController().signal);
+      const load = await appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false }).file(ID, 'image/png', new AbortController().signal);
       expect(load).toMatchObject({ ok: true, url: 'blob:test/1' });
       expect(fake.invoked('taskBoard.file')).toEqual([0, 4, 8].map((offset) => ({ id: ID, offset, length: PAGE })));
       expect(made[0]!.type).toBe('image/png');
@@ -251,7 +251,7 @@ describe('appTaskBoardHost’s files', () => {
     const ended = new AbortController();
     ended.abort();
     const fake = fakeClient({ 'taskBoard.file': served(10).answer });
-    expect(await appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false }).file(ID, 'image/png', ended.signal)).toEqual({ ok: false, why: 'failed' });
+    expect(await appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false }).file(ID, 'image/png', ended.signal)).toEqual({ ok: false, why: 'failed' });
     expect(fake.invoked('taskBoard.file')).toEqual([]);
   });
 
@@ -284,7 +284,7 @@ describe('appTaskBoardHost’s files', () => {
 // The Task Board's B7 (§34, §36, Y26, Y27): a frame at a sealed token of main's, minted for its document and released
 describe('appTaskBoardHost’s frames', () => {
   const TOKEN = 'ab'.repeat(16);
-  const store = { current: () => true, wakesMaws: () => false, takesReopen: () => false };
+  const store = { current: () => true, wakesMaws: () => false, takesReopen: () => false, takesFiles: () => false };
 
   it('asks main for a sealed token for each document, one a frame, answers its address, and releases the token once', async () => {
     const fake = fakeClient({ 'layout.sealedFrame': { token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }, 'layout.releaseFrame': undefined });
@@ -313,5 +313,85 @@ describe('appTaskBoardHost’s frames', () => {
     const fake = fakeClient({ 'layout.openExternal': undefined });
     appTaskBoardHost(fake.client, store).open('https://example.com/a');
     expect(fake.invoked('layout.openExternal')).toEqual([{ url: 'https://example.com/a' }]);
+  });
+});
+
+// The Task Board's B7 (§32, §37, Y20, Y23, Y35): a file staged over taskBoard.stage in pieces, in order, one file at a
+// time; nothing of a file asked of a link that does not take files; a line with files held while it does not
+describe('appTaskBoardHost’s files', () => {
+  const PAGE = 1024 * 1024;
+  const STAGED = { id: 'a'.repeat(64), kind: 'image/png' as const, bytes: 3 * PAGE };
+  const decoded = (content: string) => Uint8Array.from(atob(content), (c) => c.charCodeAt(0));
+  // three MiB whose every byte says where it stands, with a picture's head
+  const threeMiB = () => {
+    const bytes = new Uint8Array(3 * PAGE);
+    for (let i = 0; i < bytes.length; i += 1) bytes[i] = (i * 7 + (i >> 20)) & 0xff;
+    bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    return bytes;
+  };
+  const steps = (answer: (step: { step: string; upload?: string; content?: string }) => unknown) => fakeClient({ 'taskBoard.stage': answer });
+  const files = (fake: ReturnType<typeof fakeClient>, takesFiles = () => true, wait?: (ms: number) => Promise<void>) =>
+    appTaskBoardHost(fake.client, { current: () => true, wakesMaws: () => false, takesReopen: () => true, takesFiles }, wait);
+
+  it('stages a file as an upload begun, its bytes appended in pieces of a MiB in order, and committed', async () => {
+    const fake = steps((step) => (step.step === 'begin' ? { ok: true, upload: 'u1' } : step.step === 'commit' ? { ok: true, file: STAGED } : { ok: true }));
+    const bytes = threeMiB();
+    expect(await files(fake).stage(new Blob([bytes]))).toEqual({ ok: true, file: STAGED });
+    const asked = fake.invoked('taskBoard.stage') as { step: string; upload?: string; content?: string }[];
+    expect(asked.map((step) => [step.step, step.upload])).toEqual([['begin', undefined], ['append', 'u1'], ['append', 'u1'], ['append', 'u1'], ['commit', 'u1']]);
+    const received = asked.filter((step) => step.step === 'append').map((step) => decoded(step.content!));
+    expect(received.map((piece) => piece.length)).toEqual([PAGE, PAGE, PAGE]);
+    const whole = new Uint8Array(3 * PAGE);
+    received.forEach((piece, i) => whole.set(piece, i * PAGE));
+    expect(Buffer.from(whole).equals(Buffer.from(bytes)), 'the pieces are the file, in order').toBe(true);
+  });
+
+  it('drops an upload a piece failed in, and answers the refusal; a commit refused drops nothing, the commit having taken it', async () => {
+    const tooLarge = steps((step) => (step.step === 'begin' ? { ok: true, upload: 'u1' } : step.step === 'append' ? { ok: false, why: 'too-large', message: 'too large' } : { ok: true }));
+    expect(await files(tooLarge).stage(new Blob([threeMiB()]))).toEqual({ ok: false, why: 'too-large', message: 'too large' });
+    await vi.waitFor(() => expect((tooLarge.invoked('taskBoard.stage') as { step: string }[]).map((step) => step.step)).toEqual(['begin', 'append', 'drop']));
+    const full = steps((step) => (step.step === 'begin' ? { ok: true, upload: 'u2' } : step.step === 'commit' ? { ok: false, why: 'full', message: 'full' } : { ok: true }));
+    expect(await files(full).stage(new Blob([new Uint8Array(8)]))).toEqual({ ok: false, why: 'full', message: 'full' });
+    expect((full.invoked('taskBoard.stage') as { step: string }[]).map((step) => step.step)).toEqual(['begin', 'append', 'commit']);
+    const old = steps((step) => (step.step === 'begin' ? { ok: true, upload: 'u3' } : step.step === 'commit' ? { ok: false, why: 'old-sminos', message: 'old' } : { ok: true }));
+    expect(await files(old).stage(new Blob([new Uint8Array(8)]))).toEqual({ ok: false, why: 'failed', message: 'old' });
+  });
+
+  it('stages again from its start a file whose commit was answered busy', async () => {
+    let commits = 0;
+    const fake = steps((step) => (step.step === 'begin' ? { ok: true, upload: 'u1' } : step.step === 'commit' ? ((commits += 1), commits === 1 ? { ok: false, why: 'busy', message: 'The board was busy; try again.' } : { ok: true, file: STAGED }) : { ok: true }));
+    const waits: number[] = [];
+    expect(await files(fake, () => true, (ms) => (waits.push(ms), Promise.resolve())).stage(new Blob([new Uint8Array(8)]))).toEqual({ ok: true, file: STAGED });
+    expect((fake.invoked('taskBoard.stage') as { step: string }[]).map((step) => step.step)).toEqual(['begin', 'append', 'commit', 'begin', 'append', 'commit']);
+    expect(waits).toHaveLength(1);
+  });
+
+  it('asks nothing of a link that does not take files, and says so', async () => {
+    const fake = steps(() => ({ ok: true }));
+    const host = files(fake, () => false);
+    expect(host.takesFiles).toBe(false);
+    expect(await host.stage(new Blob([new Uint8Array(8)]))).toMatchObject({ ok: false, why: 'failed' });
+    expect(fake.invoked('taskBoard.stage')).toEqual([]);
+  });
+
+  it('sends no line with files while the link does not take them, new or sent before, and the same bytes once it does (Y35)', async () => {
+    let takes = false;
+    const fake = fakeClient();
+    const host = files(fake, () => takes);
+    const withFile = { ...line(), files: [{ id: 'a'.repeat(64), name: 'proof.png' }] };
+    expect(await host.act(withFile)).toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.filesWait });
+    expect(fake.invoked('taskBoard.act')).toEqual([]);
+    takes = true;
+    const first = host.act(withFile);
+    await fake.fail('taskBoard.act', 'taskBoard.act did not answer within its budget', 'timeout');
+    await first;
+    takes = false;
+    expect(await host.act(withFile)).toEqual({ ok: false, why: 'failed', message: BOARD_WORDS.filesWait });
+    expect(fake.invoked('taskBoard.act')).toHaveLength(1);
+    takes = true;
+    const second = host.act(withFile);
+    await fake.reply('taskBoard.act', applied());
+    await second;
+    expect((fake.invoked('taskBoard.act') as { lines: string[] }[]).map((call) => call.lines)).toEqual([[lineText(withFile)], [lineText(withFile)]]);
   });
 });

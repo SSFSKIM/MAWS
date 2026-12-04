@@ -28,7 +28,7 @@
 // link, checked by the frame component, opens as a body's link does, in the system's browser.
 //
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
-import type { AttachedFileHost, AttachedFileLoad } from '@shared/attached-files/host';
+import type { AttachedFileHost, AttachedFileLoad, AttachedStageHost } from '@shared/attached-files/host';
 import type { SealedFrameHost, SealedFrameLoad } from '@shared/sealed-frame/host';
 import { ATTACHED_PAGE_BYTES, boundOf, type AttachedKind } from '@shared/attached-files/kinds';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -44,9 +44,10 @@ export interface AppTaskBoardStore {
   current(task: string): boolean; // the store's Q5
   wakesMaws(): boolean; // the board's state's `wakesMaws`, false while off or unknown (Q7)
   takesReopen(): boolean; // the store's word that the door takes a reopen (B6's W19)
+  takesFiles(): boolean; // a stub in M7's red run
 }
 
-const theStore: AppTaskBoardStore = { current: taskBoard.current, wakesMaws: () => wakesMawsOf(useTaskBoard.getState()), takesReopen: taskBoard.takesReopen };
+const theStore: AppTaskBoardStore = { current: taskBoard.current, wakesMaws: () => wakesMawsOf(useTaskBoard.getState()), takesReopen: taskBoard.takesReopen, takesFiles: taskBoard.takesFiles };
 
 // The door is done with a line once it gave its act a verdict, a reopen's among them, or refused the call whole (it
 // never will take it)
@@ -140,7 +141,7 @@ async function sealedFrame(client: MawsBridge, document: string): Promise<Sealed
   }
 }
 
-export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore): TaskBoardHost & AttachedFileHost & SealedFrameHost {
+export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore, _wait?: (ms: number) => Promise<void>): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost {
   const opening = (url: string) => {
     if (!web(url)) return;
     void client.invoke('layout.openExternal', { url }).catch(() => {});
@@ -185,6 +186,8 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     get takesReopen() {
       return store.takesReopen();
     },
+    takesFiles: false,
+    stage: () => Promise.resolve({ ok: false, why: 'failed', message: 'a stub' }),
     openLink: opening,
     open: opening,
     file: (id, kind, signal) => readFile(client, id, kind, signal),

@@ -29,6 +29,7 @@ function fileHost() {
     current: () => true,
     wakesMawsSessions: false,
     takesReopen: false,
+    takesFiles: false,
     openLink: () => {},
     file: (id) => {
       asked.push(id);

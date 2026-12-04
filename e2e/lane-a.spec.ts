@@ -12,7 +12,7 @@
 // cards are drawn in the session's transcript now, a question's form in the row of its call (when the transcript holds
 // it) and every other request at the transcript's end; an asynchronous question's answer and dismissal stand on its row,
 // before and after a reload; a prompt its terminal settles leaves its receipt at the end for SETTLED_MS.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process'; // the Task Board's B3 M2: the board's stand-in read as the command prints
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -42,7 +42,7 @@ import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutc
 import { SHEET_WORDS } from '../src/renderer/src/sheet/copy'; // the question sheet's C3 M4
 import * as look from './support/sheet-look'; // the question sheet's C3 M6: the built look
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep, storeOf } from '../test/support/task-board-records'; // the Task Board's B3 M2
-import { media, PLACING_BODY, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5
+import { media, PLACING_BODY, pinStaged, recordOf as fileRecordOf, storeWithFiles } from '../test/support/task-board-files'; // the Task Board's B7 M5; M7's pinStaged
 import { GROWING_BLOCK, linkPoint, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE } from '../test/support/task-board-html'; // the Task Board's B7 M6
 import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'; // the Task Board's B6 M6: K19's two rows
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
@@ -2594,6 +2594,48 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
     await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
     expect(read(run.id)).toBe(1);
+    expect(c.maws.consoleErrors()).toEqual([]);
+  });
+
+  // The Task Board's B7, M7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M7's Proves; Z.k, K38): the
+  // person attaches in the app, over the stand-in at the set's version 7. A file picked is staged over the wire, its bytes
+  // in pieces of at most a MiB (the wire takes no larger), committed to the stand-in's `task stage -` whole, which copies
+  // it into its store by its SHA-256: a copy there equal to the file is the pieces received as one, in order. A comment
+  // then carries the pin's staged picture under the name its door step gives.
+  test('the Task Board’s attaching: a 3 MiB picture staged in pieces reaches the stand-in whole and in order; a picture picked is carried by a comment, which the card’s history then shows (B7: Z.k, K38)', async () => {
+    const c = await begin(undefined, undefined, { env: boardEnv({ store: 'comment-by-the-human-with-a-file', set: 7 }) });
+    const { page } = c;
+    const board = boardOf(c);
+    await wideWindows(c);
+    const shot = pinStaged('shot.png');
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await openBoard(page);
+    await taskRow(page, 't1').getByRole('button').first().click();
+    const card = taskCard(page, 't1');
+    await expect(cardButton(page, 't1', 'Attach')).toBeVisible({ timeout: 15_000 });
+    const picker = card.locator('input[type="file"]');
+    const large = Buffer.alloc(3 * 1024 * 1024);
+    for (let i = 0; i < large.length; i += 1) large[i] = (i * 7 + (i >> 20)) & 0xff; // bytes that say where they stand
+    shot.data.copy(large, 0, 0, 8); // a picture's signature
+    const largeId = createHash('sha256').update(large).digest('hex');
+    await picker.setInputFiles({ name: 'large.png', mimeType: 'image/png', buffer: large });
+    await expect(card.locator('[data-attaching-file="large.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 30_000 });
+    expect(readFileSync(join(boardHome(c.store), 'tasks', 'files', `${largeId}.png`)).equals(large), 'the pieces received as one, in order').toBe(true);
+    expect(board.heard().filter((call) => call.argv.join(' ') === 'task stage -')).toHaveLength(1);
+    await card.getByRole('button', { name: 'Remove large.png' }).click();
+    await expect(card.locator('[data-attaching-file]')).toHaveCount(0);
+
+    await picker.setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: shot.data });
+    await expect(card.locator('[data-attaching-file="shot.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 15_000 });
+    board.stage('comment-by-the-human-with-a-file');
+    await noteField(page, 't1').fill('this is what I see');
+    await cardButton(page, 't1', 'Comment').click();
+    await expect.poll(() => board.acts().length, { timeout: 10_000 }).toBe(1);
+    expect(lineOf(board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'comment', task: 't1', text: 'this is what I see', wake: null, files: [{ id: shot.id, name: 'shot.png' }] });
+    const comment = card.locator('[data-task-event="person"]').last();
+    await expect(comment.locator(`[data-attached-file="${shot.id}"]`)).toBeVisible({ timeout: 10_000 });
+    await expect(comment).toContainText('this is what I see');
+    await expect(card.locator('[data-attaching-file]'), 'the draft’s files gone with its note').toHaveCount(0);
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 

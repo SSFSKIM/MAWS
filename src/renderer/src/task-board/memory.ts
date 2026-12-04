@@ -11,14 +11,27 @@
 // key. A `seen` goes for a deliberate act of the person's on the card, never for an address (P13), and once a viewing:
 // a viewing begins when the person chooses the card (a row's press, or an address that opens it), which the component
 // says with `viewing`, and what calls `opened` is the component's to say too. Beginning a viewing writes nothing.
-import { commentLine, declineLine, doneLine, reopenLine, seenLine } from '@shared/task-board/lines';
-import type { BoardActLine, BoardActResult, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
+import type { AttachedStageResult } from '@shared/attached-files/host';
+import type { AttachedCheck } from '@shared/attached-files/stage';
+import type { AttachedKind } from '@shared/attached-files/kinds';
+import { commentLine, declineLine, doneLine, reopenLine, seenLine, type LineFile } from '@shared/task-board/lines';
+import type { BoardActLine, BoardActResult, BoardFile, BoardFileMissing, BoardReopenVerdict, BoardTask, BoardVerdict } from '@shared/task-board/model';
+
+export type DraftRefusal = 'kind' | 'too-large' | 'full' | 'failed';
+export type DraftFile =
+  | { ref: string; name: string; kind: AttachedKind; state: 'attaching' }
+  | { ref: string; name: string; kind: AttachedKind; state: 'staged'; file: BoardFile }
+  | { ref: string; name: string; kind: AttachedKind | null; state: 'refused'; why: DraftRefusal };
+export const DRAFT_FILES_MAX = 8;
+export type FileAct = 'done' | 'decline' | 'comment';
 
 export interface TaskMemory {
   note: string; // the one field's text (K8): on a closed card, the reason for a Reopen (B6's K26)
   wake: boolean | null; // the box as the person left it, null while untouched
-  pending: { key: string; line: BoardActLine; state: 'sending' | 'not-sent' } | null;
-  verdict: BoardVerdict | BoardReopenVerdict | null; // what the door answered the last act, to be read
+  files: readonly DraftFile[];
+  queued: { act: FileAct; key: string; refs: readonly string[] } | null;
+  pending: { key: string; line: BoardActLine; state: 'sending' | 'not-sent' | 'held' } | null;
+  verdict: BoardVerdict | BoardReopenVerdict | BoardFileMissing | null; // what the door answered the last act, to be read
   seen: number | null; // the seq a `seen` was sent for in this viewing (P13), null while this viewing has sent none
 }
 
@@ -27,7 +40,7 @@ export interface BoardMemory {
   second: readonly { task: string; state: 'done' | 'declined' | 'withdrawn' | 'open' }[]; // K15's notes, an act that came second (B6's K28: a Reopen of a task already open)
 }
 
-export const EMPTY_TASK_MEMORY: TaskMemory = { note: '', wake: null, pending: null, verdict: null, seen: null };
+export const EMPTY_TASK_MEMORY: TaskMemory = { note: '', wake: null, files: [], queued: null, pending: null, verdict: null, seen: null };
 export const EMPTY_BOARD_MEMORY: BoardMemory = { tasks: {}, second: [] };
 
 /** A task's memory, or an untouched one. */
@@ -123,3 +136,14 @@ export function opened(memory: BoardMemory, task: BoardTask, seq: number, key: s
   if (!task.updated || taskMemory(memory, task.id).seen !== null) return { memory, line: null };
   return { memory: withTask(memory, task.id, { seen: seq }), line: seenLine({ key, task: task.id, seq }) };
 }
+
+// Stubs (the Task Board's B7, M7's red run)
+export const lineFiles = (_kept: TaskMemory): LineFile[] => [];
+export const carriesFiles = (_line: BoardActLine): boolean => false;
+export const hold = (memory: BoardMemory, _key: string): BoardMemory => memory;
+export const attach = (memory: BoardMemory, _task: string, _ref: string, _given: string | null, _check: AttachedCheck): BoardMemory => memory;
+export const staged = (memory: BoardMemory, _task: string, _ref: string, _result: AttachedStageResult): BoardMemory => memory;
+export const detach = (memory: BoardMemory, _task: string, _ref: string): BoardMemory => memory;
+export const queue = (memory: BoardMemory, _task: string, _act: FileAct, _key: string): BoardMemory => memory;
+export const queuedState = (_kept: TaskMemory): 'wait' | 'go' | 'drop' | null => null;
+export const unqueue = (memory: BoardMemory, _task: string): BoardMemory => memory;

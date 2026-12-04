@@ -136,6 +136,20 @@ export const BOARD_WORDS = {
   frames: {
     notRun: 'Not run here.', // own (K37)
   },
+  // The Task Board's B7 (§37, "The look" K38, K39, K41): the person's attaching, and what the door answered an act with files
+  attaching: {
+    attach: 'Attach', // K38
+    attaching: 'Attaching…', // K38: a file being staged
+    remove: 'Remove', // K38
+    removeName: (name: string) => `Remove ${name}`, // own: a tile's Remove, its accessible name
+    imageTooLarge: 'Larger than 16 MB.', // K38
+    videoTooLarge: 'Larger than 64 MB.', // K38
+    kind: 'Not a picture or a video the board takes.', // K38
+    full: 'The board’s files are full.', // K38
+    failed: 'Could not be attached; try again.', // K38
+  },
+  fileMissing: 'A file was no longer held, so nothing was applied. Attach it again, then choose again.', // K39
+  filesWait: 'Waiting to send: the board here can’t take files right now.', // K41: in Send again's place, with no button
 } as const;
 
 // A file's size as `sminos task show` prints it (the Task Board's B7, §29 as built): bytes under 1 KB, whole KB under

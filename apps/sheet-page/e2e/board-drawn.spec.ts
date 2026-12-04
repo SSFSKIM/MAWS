@@ -7,8 +7,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import type { Locator, Page, Route } from '@playwright/test';
-import { storeOf } from '../../../test/support/task-board-records';
-import { media, PLACING_BODY, recordOf, storeWithFiles } from '../../../test/support/task-board-files';
+import { stageChangedStep, storeOf } from '../../../test/support/task-board-records';
+import { media, PLACING_BODY, pinStaged, recordOf, storeWithFiles } from '../../../test/support/task-board-files';
 import { GROWING_BLOCK, linkPoint, REPORT, reportingBlock, smallBlock, TAGS_SENTENCE, TO_HUMAN } from '../../../test/support/task-board-html';
 import { httpServer, httpsServer } from './sealed-frame';
 import { drawnToolbar, toolbarRowsProblems } from '../../../test/support/task-toolbar';
@@ -1607,5 +1607,243 @@ test.describe('HTML on a card (B7 M6)', () => {
     await expect(notRun.locator('code')).toContainText('<div id="block"');
     await expect(framesOf(page, 't1')).toHaveCount(0);
     expect(minted).toHaveLength(4);
+  });
+});
+
+// The Task Board's B7, M7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M7's Proves; Z.k, Z.l, Y13,
+// Y23, Y32, Y35, K38 to K41): the person attaches on the page, over the stand-in. A picked or pasted file is staged at
+// once (`POST /api/tasks/files`, the stand-in's `task stage -` copying it into its store) and carried by the next act.
+// The pin's door steps with files name the picture its `stage` step stages (28 bytes of PNG, `pinStaged`), under the
+// names the steps give, so a line the page builds from it is a line the stand-in replays. A press of Attach opens the
+// browser's chooser, which the test answers.
+test.describe('the person attaches (B7 M7)', () => {
+  const SHOT = pinStaged('shot.png');
+  const tile = (page: Page, id: string, name: string) => card(page, id).locator(`[data-attaching-file="${name}"]`);
+  const stagings = (page: Page) => {
+    const sent: number[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/tasks/files' && request.method() === 'POST') sent.push(request.postDataBuffer()?.length ?? 0);
+    });
+    return sent;
+  };
+  const actsSent = (page: Page) => {
+    const sent: string[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/tasks/act') sent.push(request.postData() ?? '');
+    });
+    return sent;
+  };
+  async function pick(page: Page, id: string, files: { name: string; mimeType: string; buffer: Buffer }[]): Promise<void> {
+    const chooser = page.waitForEvent('filechooser');
+    await press(page, id, 'Attach').click();
+    await (await chooser).setFiles(files);
+  }
+  // a paste into the note field, as the engine hands it a picture from the clipboard
+  async function paste(page: Page, id: string, bytes: Buffer): Promise<void> {
+    await field(page, id).evaluate((element, data) => {
+      const pasted = new DataTransfer();
+      pasted.items.add(new File([new Uint8Array(data)], 'image.png', { type: 'image/png' }));
+      element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: pasted, bubbles: true, cancelable: true }));
+    }, [...bytes]);
+  }
+  const stagedCalls = (mawsd: Mawsd) => mawsd.board.heard().filter((call) => call.argv.join(' ') === 'task stage -');
+  const held = (mawsd: Mawsd, file: { id: string; extension: string }) => readFileSync(join(mawsd.home, 'tasks', 'files', `${file.id}.${file.extension}`));
+  const storeT1 = (mawsd: Mawsd) => (JSON.parse(mawsd.board.store()!) as { tasks: Record<string, { state: string; comments: { by: unknown; text: string }[]; outcomes: { form?: number; text: string; files?: unknown[] }[] }> }).tasks.t1!;
+
+  test.describe('a comment with a picture', () => {
+    test.use({ boardSet: 7, boardOptions: { store: 'comment-by-the-human-with-a-file', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('a picture picked is staged at once, its tile named; Comment with words hands the door one comment line naming it, and within two seconds the comment and its picture are in the card’s history', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await pick(page, 't1', [{ name: 'shot.png', mimeType: 'image/png', buffer: SHOT.data }]);
+      await expect(tile(page, 't1', 'shot.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      expect(stagedCalls(board)).toHaveLength(1);
+      expect(held(board, SHOT).equals(SHOT.data), 'the stand-in’s stage received its bytes').toBe(true);
+      board.board.stage('comment-by-the-human-with-a-file');
+      await field(page, 't1').fill('this is what I see');
+      await press(page, 't1', 'Comment').click();
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      const call = board.board.acts()[0]!;
+      expect(lines(call)).toHaveLength(1);
+      expect(lineOf(call)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'comment', task: 't1', text: 'this is what I see', wake: null, files: [{ id: SHOT.id, name: 'shot.png' }] });
+      const comment = card(page, 't1').locator('[data-task-event="person"]').last();
+      await expect(comment.locator(`[data-attached-file="${SHOT.id}"]`)).toBeVisible({ timeout: 2_000 });
+      await expect(comment).toContainText('this is what I see');
+      await expect(card(page, 't1').locator('[data-attaching-file]'), 'the draft’s files gone with its note').toHaveCount(0);
+    });
+
+    test('a picture pasted into the note field is attached as pasted-1.png', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await paste(page, 't1', SHOT.data);
+      await expect(tile(page, 't1', 'pasted-1.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      expect(stagedCalls(board)).toHaveLength(1);
+      await expect(field(page, 't1')).toHaveValue('');
+    });
+
+    test('with a file staged and no words Comment can be pressed: the door is handed a comment whose text is empty and whose files name it, and the history shows the picture with no text (Y13); with no file and no words it cannot', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await expect(press(page, 't1', 'Comment')).toBeDisabled();
+      await pick(page, 't1', [{ name: 'shot.png', mimeType: 'image/png', buffer: SHOT.data }]);
+      await expect(tile(page, 't1', 'shot.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      await expect(press(page, 't1', 'Comment')).toBeEnabled();
+      board.board.stage('comment-by-the-human-wordless');
+      await press(page, 't1', 'Comment').click();
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      expect(lineOf(board.board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'comment', task: 't1', text: '', wake: null, files: [{ id: SHOT.id, name: 'shot.png' }] });
+      const comment = card(page, 't1').locator('[data-task-event="person"]').last();
+      await expect(comment.locator(`[data-attached-file="${SHOT.id}"]`)).toBeVisible({ timeout: 10_000 });
+      await expect(comment.locator('p.whitespace-pre-wrap'), 'a wordless comment is its files alone').toHaveCount(0);
+      await expect(comment).not.toContainText('(1 file)');
+    });
+
+    test('a text file, and a picture one byte past 16 MiB, each show their sentence on the tile, and no byte of either was sent', async ({ page, board }) => {
+      const sent = stagings(page);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      const huge = Buffer.concat([SHOT.data, Buffer.alloc(16 * 1024 * 1024 + 1 - SHOT.data.length)]);
+      await pick(page, 't1', [
+        { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('the steps, as notes') },
+        { name: 'huge.png', mimeType: 'image/png', buffer: huge },
+      ]);
+      await expect(tile(page, 't1', 'notes.txt')).toHaveAttribute('data-attaching-state', 'refused', { timeout: 10_000 });
+      await expect(tile(page, 't1', 'notes.txt')).toContainText('Not a picture or a video the board takes.');
+      await expect(tile(page, 't1', 'huge.png')).toHaveAttribute('data-attaching-state', 'refused', { timeout: 10_000 });
+      await expect(tile(page, 't1', 'huge.png')).toContainText('Larger than 16 MB.');
+      expect(sent).toEqual([]);
+      expect(stagedCalls(board)).toEqual([]);
+    });
+
+    test('an act the stand-in was told to fail is offered again, and its second line is byte for byte the first, its files among it', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await pick(page, 't1', [{ name: 'shot.png', mimeType: 'image/png', buffer: SHOT.data }]);
+      await expect(tile(page, 't1', 'shot.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      board.board.stage('comment-by-the-human-with-a-file');
+      board.board.fail(1);
+      await field(page, 't1').fill('this is what I see');
+      await press(page, 't1', 'Comment').click();
+      await expect(card(page, 't1').locator('[data-task-not-sent]')).toBeVisible({ timeout: 10_000 });
+      await press(page, 't1', 'Send again').click();
+      await expect.poll(() => board.board.acts().length).toBe(2);
+      const [first, second] = board.board.acts();
+      expect(second!.stdin).toBe(first!.stdin);
+      expect(lineOf(second!)).toMatchObject({ act: 'comment', files: [{ id: SHOT.id, name: 'shot.png' }] });
+      await expect(card(page, 't1').locator('[data-task-not-sent]')).toHaveCount(0, { timeout: 10_000 });
+      expect(storeT1(board).comments).toHaveLength(1);
+    });
+
+    test('a lost answer across an older door: the line is held, not sent, while the door takes no files, and goes once as its bytes when it does (Y35, K41)', async ({ page, board, playSet }) => {
+      test.setTimeout(150_000);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await pick(page, 't1', [{ name: 'shot.png', mimeType: 'image/png', buffer: SHOT.data }]);
+      await expect(tile(page, 't1', 'shot.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      board.board.stage('comment-by-the-human-with-a-file');
+      await loseNextAnswer(page, board);
+      const sent = actsSent(page);
+      await field(page, 't1').fill('this is what I see');
+      await press(page, 't1', 'Comment').click();
+      await expect(card(page, 't1').locator('[data-task-not-sent]')).toBeVisible({ timeout: 10_000 });
+      expect(storeT1(board).comments, 'the door applied it').toHaveLength(1);
+      const line = lines(board.board.acts()[0]!)[0]!;
+
+      // the daemon back over a door of the set's version 6: the card waits, and no line for it goes
+      await board.stop();
+      playSet(6);
+      await board.restart();
+      await boardRead(page, (read) => read.ok, 30_000);
+      await expect(card(page, 't1').locator('[data-task-waiting]')).toHaveText('Waiting to send: the board here can’t take files right now.', { timeout: 10_000 });
+      await expect(press(page, 't1', 'Send again')).toHaveCount(0);
+      for (const name of ['Done', 'Comment', 'Decline']) await expect(press(page, 't1', name)).toHaveCount(0);
+      await boardRead(page, (read) => read.ok, 20_000); // a second read at 6 with the card as it was
+      expect(sent, 'only the first went, which the page saw fail').toHaveLength(1);
+      expect(board.board.acts()).toHaveLength(1);
+
+      // back at 7 and read again: the same bytes go once, answered with the first verdict
+      await board.stop();
+      playSet(7);
+      board.board.stage('comment-by-the-human-with-a-file');
+      await board.restart();
+      await expect.poll(() => board.board.acts().length, { timeout: 30_000 }).toBe(2);
+      expect(lines(board.board.acts()[1]!)).toEqual([line]);
+      await expect(card(page, 't1').locator('[data-task-waiting]')).toHaveCount(0, { timeout: 10_000 });
+      await expect(press(page, 't1', 'Comment')).toBeVisible({ timeout: 10_000 });
+      expect(sent).toHaveLength(2);
+      expect(sent.every((body) => body.includes('"files":[')), 'no line under its key went without its files').toBe(true);
+      expect(storeT1(board).comments, 'one comment').toHaveLength(1);
+    });
+  });
+
+  test.describe('a done with a video', () => {
+    test.use({ boardSet: 7, boardOptions: { store: 'done-with-a-staged-file', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('a done with a video picked and no note is applied; the store holds the file on the outcome, its form 3', async ({ page, board }) => {
+      const RUN = media('run.mp4');
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await pick(page, 't1', [{ name: 'run.mp4', mimeType: 'video/mp4', buffer: RUN.data }]);
+      await expect(tile(page, 't1', 'run.mp4')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      expect(held(board, RUN).equals(RUN.data)).toBe(true);
+      // the pin's done with a staged file, made the done with this video and no note
+      stageChangedStep(board.home, 'done-with-a-staged-file', (step, after) => {
+        const pinned = JSON.parse(step.stdin!.trim()) as Record<string, unknown>;
+        step.stdin = `${JSON.stringify({ ...pinned, text: '', files: [{ id: RUN.id, name: 'run.mp4' }] })}\n`;
+        const t1 = after.tasks.t1 as { closed: { text: string }; outcomes: { text: string; files: unknown[] }[] };
+        t1.closed.text = '';
+        t1.outcomes[0]!.text = '';
+        t1.outcomes[0]!.files = [recordOf(RUN)];
+      });
+      await press(page, 't1', 'Done').click();
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      expect(lineOf(board.board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'done', task: 't1', revision: 1, text: '', wake: null, files: [{ id: RUN.id, name: 'run.mp4' }] });
+      await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible({ timeout: 10_000 });
+      const t1 = storeT1(board);
+      expect(t1.state).toBe('done');
+      expect(t1.outcomes[0]).toMatchObject({ form: 3, files: [recordOf(RUN)] });
+      await expect(card(page, 't1').locator(`[data-task-closing="done"] [data-attached-file="${RUN.id}"]`)).toBeVisible({ timeout: 10_000 });
+    });
+  });
+
+  test.describe('a done whose file the store no longer holds', () => {
+    test.use({ boardSet: 7, boardOptions: { store: 'file-missing', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('a done answered file-missing draws its note, the tiles gone and the note kept (K39)', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await pick(page, 't1', [{ name: 'proof.png', mimeType: 'image/png', buffer: SHOT.data }]);
+      await expect(tile(page, 't1', 'proof.png')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      board.board.stage('file-missing');
+      await field(page, 't1').fill('rotated');
+      await press(page, 't1', 'Done').click();
+      await expect(card(page, 't1').locator('[data-task-stale]')).toHaveText('A file was no longer held, so nothing was applied. Attach it again, then choose again.', { timeout: 10_000 });
+      await expect(card(page, 't1').locator('[data-attaching-file]')).toHaveCount(0);
+      await expect(field(page, 't1')).toHaveValue('rotated');
+      expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'done', text: 'rotated', files: [{ id: SHOT.id, name: 'proof.png' }] });
+    });
+  });
+
+  test.describe('both must take files (Y23)', () => {
+    test.use({ boardSet: 6, boardOptions: { store: 'comment-by-the-human-with-a-file', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('with the stand-in at 6 no Attach is drawn and a paste attaches nothing; moved to 7 and read again on a new connection, Attach is offered', async ({ page, board, playSet }) => {
+      test.setTimeout(120_000);
+      const sent = stagings(page);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      await expect(field(page, 't1')).toBeVisible({ timeout: 10_000 });
+      await boardRead(page, (read) => read.ok, 20_000);
+      await expect(press(page, 't1', 'Attach')).toHaveCount(0);
+      await paste(page, 't1', SHOT.data);
+      await expect(card(page, 't1').locator('[data-attaching-file]')).toHaveCount(0);
+      await board.stop();
+      playSet(7);
+      await board.restart();
+      await expect(press(page, 't1', 'Attach')).toBeVisible({ timeout: 30_000 });
+      expect(sent).toEqual([]);
+      expect(stagedCalls(board)).toEqual([]);
+    });
   });
 });

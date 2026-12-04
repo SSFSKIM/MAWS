@@ -17,6 +17,7 @@ const host: TaskBoardHost = {
   current: () => true,
   wakesMawsSessions: false,
   takesReopen: false,
+  takesFiles: false,
   openLink: () => {},
 };
 

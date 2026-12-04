@@ -20,7 +20,7 @@
 // are shared with the sheet's frames, the oldest dropped first) answers 404, and the frame mints again. Releasing a
 // ticket forgets it; the frame host drops it in its turn. A frame's link, checked by the frame component, opens as a
 // body's link does: a new tab with no opener and no referrer.
-import type { AttachedFileHost } from '@shared/attached-files/host';
+import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { boundOf } from '@shared/attached-files/kinds';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
@@ -45,13 +45,15 @@ function newKey(): string {
 const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined : result.why === 'refused');
 
 export function pageBoardHost(deps: {
-  api: Pick<BoardApi, 'act' | 'file' | 'frame'>;
+  api: Pick<BoardApi, 'act' | 'file' | 'frame' | 'stage'>;
   current(task: string): boolean; // the board's store's P21
   pairing(): number; // the board's store's pairing, which a line is kept under
   wakesMaws(): boolean; // the board's last snapshot read's word, false where absent (P12)
   takesReopen(): boolean; // the board's store's word that the door takes a reopen (B6's W19)
+  takesFiles(): boolean; // a stub in M7's red run
   open?: (url: string, target: string, features: string) => unknown;
-}): TaskBoardHost & AttachedFileHost & SealedFrameHost {
+  wait?: (ms: number) => Promise<void>;
+}): TaskBoardHost & AttachedFileHost & SealedFrameHost & AttachedStageHost {
   const opening = (url: string) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer'));
   const unanswered = new Map<string, BoardActLine>(); // each key let go and not yet answered, with the line it carried
   let under = deps.pairing();
@@ -80,6 +82,8 @@ export function pageBoardHost(deps: {
     get takesReopen() {
       return deps.takesReopen();
     },
+    takesFiles: false,
+    stage: () => Promise.resolve({ ok: false, why: 'failed', message: 'a stub' }),
     openLink: opening,
     open: opening,
     async frame(document) {

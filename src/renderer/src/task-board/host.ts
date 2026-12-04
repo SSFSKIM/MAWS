@@ -8,11 +8,15 @@
 // attached-file component's host (@shared/attached-files/host); one that gives none draws each file by its name (K34).
 // And (§36, Y24, Y27): a surface that serves a frame's document at an address of its own gives `frame` and `open`, the
 // sealed frame component's host (@shared/sealed-frame/host); one that gives none draws each block as its source (K37).
-import type { AttachedFileHost } from '@shared/attached-files/host';
+// And (§37, Y23, Y32, Y35): a surface that stages a file over its own path gives `stage`, and says in `takesFiles` whether
+// the connection a line would go out on takes files. A card offers attaching only where both hold; a staging is asked of
+// none that does not take files, and a line with files, new or sent before, goes out only while it does: one held so
+// stays as it was under its key.
+import type { AttachedFileHost, AttachedStageHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 
-export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<SealedFrameHost> {
+export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<SealedFrameHost>, Partial<AttachedStageHost> {
   newKey(): string; // a UUID in lower case; from crypto.getRandomValues where the surface has no randomUUID (T21)
   act(line: BoardActLine): Promise<BoardActResult>; // one press, one line
   current(task: string): boolean; // P21: the surface has read this task on the connection it would send on; a card whose task is not current offers no act
@@ -22,5 +26,9 @@ export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<Sealed
   // is true, and is not held to `current`: a closed card shows no choice the asker's state could move, and the door's
   // revision check guards it
   readonly takesReopen: boolean;
+  // B7's Y23: a board read carrying the set's version 7 or more and the service's word that it takes files was started and
+  // applied in the present generation of the connection a line would go out on; read when a card is drawn, at a choice
+  // of a file and at a press, as `takesReopen` is
+  readonly takesFiles: boolean;
   openLink(url: string): void; // an http or https link; no other link reaches a host
 }

@@ -44,6 +44,7 @@ function recordingHost(changes: Partial<TaskBoardHost> = {}) {
     current: () => true,
     wakesMawsSessions: false,
     takesReopen: false,
+    takesFiles: false,
     openLink: () => {},
     ...changes,
   };

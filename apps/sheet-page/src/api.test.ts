@@ -398,3 +398,49 @@ describe('a sealed frame’s ticket', () => {
     }
   });
 });
+
+// The Task Board's B7 (§33, §37, J1 b): a file staged with the credential as the body of POST /api/tasks/files
+describe('a file staged', () => {
+  const STAGED = { id: '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7', kind: 'image/png', bytes: 28 };
+  const FILE = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: 'image/png' });
+
+  it('POSTs the bytes as they were chosen to /api/tasks/files with the credential, and answers what the service staged', async () => {
+    const { api, calls, prove } = harness(json(200, { ok: true, file: STAGED }));
+    prove(PAIRING);
+    expect(await api.stage(FILE)).toEqual({ ok: true, file: STAGED });
+    expect(calls.map((call) => [call.url, call.init.method, headersOf(call.init).get('authorization'), call.init.body, call.init.credentials])).toEqual([['/api/tasks/files', 'POST', `Bearer ${CREDENTIAL}`, FILE, 'omit']]);
+  });
+
+  it('answers busy for the route’s 429 and the service’s busy, too-large for a 413, and the service’s kind and full as they are', async () => {
+    const cases: [() => Promise<Response>, string][] = [
+      [json(429, { why: 'busy' }), 'busy'],
+      [json(200, { ok: false, why: 'busy', message: 'The board was busy; try again.' }), 'busy'],
+      [json(413, {}), 'too-large'],
+      [json(200, { ok: false, why: 'too-large', message: 'too large' }), 'too-large'],
+      [json(200, { ok: false, why: 'kind', message: 'not a kind' }), 'kind'],
+      [json(200, { ok: false, why: 'full', message: 'full' }), 'full'],
+      [json(200, { ok: false, why: 'old-sminos', message: 'old' }), 'failed'],
+      [json(200, { ok: false, why: 'gone', message: 'gone' }), 'failed'],
+      [json(503, { why: 'unavailable' }), 'failed'],
+      [json(200, { ok: true, upload: 'u1' }), 'failed'],
+      [json(200, { ok: true, file: { ...STAGED, kind: 'text/plain' } }), 'failed'],
+      [async () => Promise.reject(new TypeError('failed')), 'failed'],
+    ];
+    for (const [answer, why] of cases) {
+      const { api, prove } = harness(answer);
+      prove(PAIRING);
+      expect(await api.stage(FILE)).toMatchObject({ ok: false, why, message: expect.any(String) });
+    }
+  });
+
+  it('asks nothing unproven, nor for a file past the most a video may hold', async () => {
+    const unproven = harness(json(200, { ok: true, file: STAGED }));
+    expect(await unproven.api.stage(FILE)).toMatchObject({ ok: false, why: 'failed' });
+    expect(unproven.calls).toEqual([]);
+    const { api, calls, prove } = harness(json(200, { ok: true, file: STAGED }));
+    prove(PAIRING);
+    const large = { size: 64 * 1024 * 1024 + 1 } as unknown as Blob;
+    expect(await api.stage(large)).toMatchObject({ ok: false, why: 'too-large' });
+    expect(calls).toEqual([]);
+  });
+});

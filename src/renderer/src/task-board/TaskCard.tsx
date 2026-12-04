@@ -57,6 +57,8 @@ export interface TaskCardProps {
   onAct(act: TaskAct): void;
   onAgain(): void;
   onTag(tag: string): void;
+  onAttach?(file: Blob, name: string | null): void;
+  onDetach?(ref: string): void;
 }
 
 const BUTTON = 'rounded-sm border px-2.5 py-1 whitespace-nowrap outline-accent focus-visible:outline-2';

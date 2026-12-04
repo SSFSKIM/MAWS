@@ -15,6 +15,7 @@ import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type Shee
 import type * as z from 'zod';
 import { lineText } from '@shared/task-board/lines';
 import { ATTACHED_KINDS, type AttachedKind } from '@shared/attached-files/kinds';
+import type { StageAnswer } from '@shared/attached-files/stage';
 import { BoardActResultSchema, BoardReadSchema, isFileId, isTaskId, TaskReadSchema, type BoardActLine, type BoardActResult, type BoardRead, type TaskRead } from '@shared/task-board/model';
 import { isPairing, type StoredPairing } from './credential';
 import { BOARD, SEND } from './copy';
@@ -55,6 +56,7 @@ export interface BoardApi {
   act(lines: readonly BoardActLine[]): Promise<BoardActResult>; // not made, a failure, a 5xx or no answer in time: `failed`
   file(id: string, signal: AbortSignal): Promise<FileAnswer>; // a task's file's bytes; an id that is no file's id is `gone`, and nothing is asked
   frame(document: string): Promise<FrameAnswer>; // a ticket for a sealed frame's document; not made, refused or not answered: `failed`
+  stage(file: Blob): Promise<StageAnswer>; // a stub in M7's red run
 }
 
 export const PUT_WAIT_MS = 30_000; // a Send with no answer by then failed, and is offered again under the same keys
@@ -247,6 +249,8 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
         return { ok: false, why: 'failed' };
       }
     },
+
+    stage: () => Promise.resolve({ ok: false, why: 'failed', message: 'a stub' }),
 
     async act(lines) {
       // one deadline for the whole of it, the answer's body included

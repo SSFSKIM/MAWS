@@ -108,6 +108,7 @@ export const taskBoard = {
   current: (task: string): boolean => cardOf(useTaskBoard.getState(), task)?.current ?? false,
   /** B6's W19: a snapshot read of the link's present generation says the door takes a reopen. */
   takesReopen: (): boolean => takesReopenOf(useTaskBoard.getState()),
+  takesFiles: (): boolean => false, // a stub in M7's red run
   /** The person changed the list's view: the window's at once, and kept (B6's W17). */
   setView: (view: BoardView): void => (controller === null ? useTaskBoard.setState({ view }) : controller.setView(view)),
   /** Applies an update to the board's memory as it stands now (B2's `onMemory`). */
