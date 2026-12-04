@@ -3,7 +3,7 @@
 // request with its device's key; a request with neither, or with one under another member's Access identity, reads
 // nothing; and a session ends when the org's state stops listing its device with the passkey it was made under, at its
 // certificate's end, and at a sign-out, its feed closed with it.
-import { generateSigningKey } from 'org-protocol';
+import { generateSigningKey, STORE_CALL_MAX_BYTES } from 'org-protocol';
 import { SoftwareAuthenticator } from 'org-protocol/test-support';
 import { HubClient } from 'org-protocol/test-support';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -202,8 +202,24 @@ describe('the app’s proof', () => {
     expect(await owner.appFetch(index(), { proof: { device: owner.browser.device.id }, key: owner.browser.channel })).toMatchObject({ status: 401, body: { detail: 'unknown-signer' } });
   });
 
-  it('does not sign in: the sign-in’s routes are a browser’s', async () => {
+  it('does not sign in: the sign-in’s routes are a browser’s, whatever its body', async () => {
     expect((await owner.appFetch('/api/store/session/challenge', { method: 'POST' })).status).toBe(404);
+    const over = 'x'.repeat(STORE_CALL_MAX_BYTES + 1);
+    expect((await owner.appFetch('/api/store/session', { body: over })).status).toBe(404);
+    expect((await owner.appFetch('/api/store/session/challenge', { method: 'POST', body: over })).status).toBe(404);
+    // The challenge takes no body, and reads none.
+    expect((await owner.browserFetch('/api/store/session/challenge', { method: 'POST', body: over, cookie: null })).status).toBe(200);
+  });
+
+  it('that cannot be read refuses a feed’s upgrade 401 malformed, a browser’s cookie beside it or not', async () => {
+    await owner.signIn();
+    for (const cookie of [owner.token, null]) {
+      const answered = await owner.browserFetch('/api/store/socket', {
+        cookie,
+        headers: { Upgrade: 'websocket', Origin: SITE_ORIGIN, 'Sec-Fetch-Site': null, 'X-Store-Request': '!not-a-proof' },
+      });
+      expect(answered, `cookie: ${cookie !== null}`).toEqual({ status: 401, body: { error: 'no-session', message: expect.any(String), detail: 'malformed' }, headers: expect.anything() });
+    }
   });
 });
 
