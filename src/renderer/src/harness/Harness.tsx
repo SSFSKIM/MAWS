@@ -19,6 +19,7 @@ import { storedRunsOf, type StoredRun } from '@shared/owner/folds'; // UX wave U
 import { renderSessionRequest } from '../request-card'; // UX wave U1b
 import { useTranscriptStore } from '../stores/transcript';
 import { expandedTurnRows } from '../transcript/model/derive'; // UX wave U3b, landing 2 (M11)
+import { warmCodeAtIdle } from '../transcript/view/markdown/warm-up'; // UX wave U3b, landing 2
 import { rowId } from '../transcript/model/keys';
 import type { CellId, Row, RowId, SubagentRef, TurnId } from '../transcript/model/rows';
 import type { TranscriptSource } from '../transcript/source/types';
@@ -236,6 +237,7 @@ export function Harness() {
         const revealed = await revealMatch(resolve, { list, disclosures: { isOpen: () => true, open: () => {} }, frame: nextFrame, settle: async () => false, stale: () => false, geometry });
         return revealed === null ? null : { ...revealed, tops };
       },
+      highlightWarm: () => warmCodeAtIdle(),
       drawnWords: async (id) => {
         const { drawnWordsOf } = await import('../transcript/view/find/words'); // find's chunk, loaded as the bar loads it
         const row = current().rows().find((drawn) => drawn.id === id);

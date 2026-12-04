@@ -80,6 +80,9 @@ export interface HarnessApi {
   // The milliseconds of find's one off-screen drawing of a drawn row (`drawnWordsOf` with no mounted row: the row drawn once
   // in a document of its own), made afresh, against the store's row of the moment (acceptance 26's update budget)
   drawnWords(id: string): Promise<number>;
+  // The code highlighter's idle warm-up after launch (UX wave U3b, landing 2; the ruling of 2026-12-04), once every
+  // language is warm: its steps, the longest, their total ms, and the JS heap in use before and after
+  highlightWarm(): Promise<{ steps: number; longestStepMs: number; totalMs: number; heapBefore: number | null; heapAfter: number | null }>;
 }
 
 export interface HarnessQuestion {

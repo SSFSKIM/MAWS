@@ -23,6 +23,7 @@ import type { TranscriptListHandle } from '../Transcript';
 import { runPass, type PassClock } from './pass';
 import { rangesIn, scopeIn } from './scope';
 import { callLineOf, drawnWordsOf } from './words';
+import { holdFindBusy } from '../markdown/find-busy'; // UX wave U3b, landing 2 (the ruling of 2026-12-04)
 
 /** A keystroke's quiet before its query is searched, and the least time between two counts while rows arrive. */
 export const QUERY_QUIET_MS = 250;
@@ -389,6 +390,7 @@ export function createFindController(deps: FindDeps): FindController {
       return;
     }
     pumping = true;
+    const release = holdFindBusy(); // the idle warm-up of the code highlighter waits while a pass runs (acceptance 26)
     try {
       let counting = false; // the last turn of the loop ran a count
       do {
@@ -414,6 +416,7 @@ export function createFindController(deps: FindDeps): FindController {
       } while (again && opened);
     } finally {
       pumping = false;
+      release();
     }
   }
   function askRecount(): void {

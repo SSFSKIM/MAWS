@@ -4299,7 +4299,16 @@ async function freshPage(page: Page, fixture: string): Promise<void> {
   await load(page, fixture);
   await harnessKeys(page);
   await settle(page);
+  await highlightWarm(page);
 }
+
+// The code highlighter's idle warm-up after launch (the ruling of 2026-12-04), awaited before a scene measures, so find's
+// jump and its reference both run on a warm highlighter, as a reader past the app's first seconds does; its report
+const highlightWarm = (page: Page) => page.evaluate(async () => {
+  const report = await Promise.race([(window as unknown as HarnessWindow).__maws_harness.highlightWarm(), new Promise<null>((resolve) => setTimeout(() => resolve(null), 30_000))]);
+  if (report === null) throw new Error(`the code highlighter's warm-up did not finish in 30 s (the page is ${document.visibilityState})`);
+  return report;
+});
 
 // The jump of a scene's warm-up try, the first jump since the app launched, reported and not asserted: its longest task
 // and the gaps on its side. Proof 14's runs 11 and 12 at 668b360c1 showed that jump alone paying a cost the jumps after it,
@@ -4374,6 +4383,7 @@ test('find, measured: the first open of the bar on 500 turns, its first pass wit
   };
   const warm = await take(); // the warm-up: the first jump since launch
   const { taken: pass, tries } = await splitTries(take, (read) => read);
+  reportMeasured('shiki warm-up', await highlightWarm(page)); // the measured try's page's warm-up, unasserted
   expect(pass.jumpTarget, 'the watch read where the jump went').toBeDefined();
   const jump = await jumpReference(page, 'synthetic/500', FRAME_PHRASE, pass.jumpTarget!, async () => {});
   reportMeasured('find, first open (500 turns)', { firstPass: pass, tries, budgetMs: LONG_TASK_BUDGET_MS, jump: { ...jump, budgetMs: round(jump.ms + FRAME_BUDGET_MS) }, 'cold first jump since launch': coldFirstJump(warm), total });
@@ -4526,6 +4536,7 @@ test('find, measured: an update while the bar is open costs at most the complete
     await load(page, 'synthetic/500');
     await harnessKeys(page);
     await settle(page);
+    await highlightWarm(page);
     await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(250));
     await settle(page, 500);
     const pass = await firstPass(page, BATCH_PHRASE, total);
