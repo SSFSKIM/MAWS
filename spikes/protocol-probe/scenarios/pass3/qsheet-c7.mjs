@@ -182,11 +182,16 @@ const bare=l=>l.replace(/^\S+ \[DEBUG\] /,'');
 const settledLines=lines=>lines.filter(l=>/sminos@inline session\.start settled/.test(l)).map(bare);
 const waitLines=lines=>lines.filter(l=>/initialize: the reply waited/.test(l)).map(bare);
 const RETRY=/^sheet: the probe (.*): asked again$/;
+// What this cell left running: this probe's own descendants, and any process naming the cell's scratch root (one that
+// left its parent). A process that only names the plugin's copy may be another run's, so it is counted, never stopped.
 function sweep(p,r){
- const rows=execFileSync('ps',['-axo','pid=,command='],{encoding:'utf8'}).trim().split('\n').map(l=>l.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean);
- const left=rows.filter(([,pid,cmd])=>Number(pid)!==process.pid&&(cmd.includes(r.root)||cmd.includes(SMINOS)));
- p.note({event:'qc7_sweep',left:left.map(([,pid,cmd])=>({pid:Number(pid),command:cmd.split(r.root).join('<root>').slice(0,160)}))});
- for(const [,pid] of left)try{process.kill(Number(pid),'SIGKILL');}catch{}
+ const rows=execFileSync('ps',['-axo','pid=,ppid=,command='],{encoding:'utf8'}).trim().split('\n').map(l=>l.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/)).filter(Boolean).map(([,pid,ppid,cmd])=>({pid:Number(pid),ppid:Number(ppid),cmd}));
+ const mine=new Set([process.pid]);
+ for(let grew=true;grew;){grew=false;for(const x of rows)if(!mine.has(x.pid)&&mine.has(x.ppid)){mine.add(x.pid);grew=true;}}
+ const left=rows.filter(x=>x.pid!==process.pid&&(mine.has(x.pid)||x.cmd.includes(r.root)));
+ const others=rows.filter(x=>!left.includes(x)&&x.pid!==process.pid&&x.cmd.includes(SMINOS)).length;
+ p.note({event:'qc7_sweep',left:left.map(x=>({pid:x.pid,command:x.cmd.split(r.root).join('<root>').slice(0,160)})),othersNamingThePlugin:others});
+ for(const x of left)try{process.kill(x.pid,'SIGKILL');}catch{}
 }
 async function finish(p,stub,r,sid,debug){
  await quiet(p,2000,20000);
