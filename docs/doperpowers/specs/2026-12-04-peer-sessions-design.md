@@ -557,6 +557,15 @@ Each question is answered on real machines before the code that rests on it, wit
 7. *What do the reads cost?* On both of the owner's Macs: wall time, CPU and size of the live listing and of the history read, three runs each. **If the live listing costs over 2 seconds of CPU:** the time signal alone is lengthened, to at most 300 seconds, since no acceptance item rests on it once arrivals are signalled; anything else is reported.
 8. *Does `--state retired` give this Mac's ended sessions that a person opened?* **If it leaves any out:** the history read uses `--all`, filtered to this machine.
 
+**Answers so far** (2026-12-04):
+
+- *Question 2: yes.* A seat spawned on the mini by a seat there reached this MacBook's `sminos list --org --json` with `origin.spawnerSession` equal to its spawner's id, under a minute after the spawn; nothing is added to S1.
+- *Question 3:* not yet observed (it needs a stopped thread of another machine opened in the owner's app); read as code, the listing stays and its transcript is served by that machine's plane (`src/endpoint/rl10/members.ts:149-156`). Observed in M5.
+- *Question 6:* the stamp moves; the record reaches MAWS's index about 20 seconds after the spawn under heavy load (§5, the stamp).
+- *Question 7:* this MacBook, at a load average near 175: the live listing 2.2 to 2.6 s of CPU, 11 to 32 s of wall time, 240 KB; the history read 2.1 to 2.2 s of CPU, 6 to 8 s, 1.3 MB. The mini, lightly loaded: the live listing 1.85 s of CPU, 1.9 s of wall time, 476 KB; the history read 1.9 s, 2 s, 1.46 MB. The time signal moves to 300 s and the listing's bound to 60 s (§5, Constraints). Acceptance 1's 30 seconds is not moved; on a Mac as loaded as this one a read alone can take most of it, and M5 measures it.
+- *Question 8:* `--state retired` stands (§5).
+- *Questions 1, 4 and 5* wait for a VM (1, 5) and for S1's second pull request (4).
+
 It also records the fixture rows M1's tests read (`src/shared/peers/fixtures/`), from S1's sminos on a scratch home. It ships no product code. *As run:* M1's executor records those fixtures and commits the scrub script beside them, from S1's branch once its first pull request is pushed, so M1 starts while the machine questions wait for their machines.
 
 ### M1 — The read: the machine's listing in the daemon, and the reader's projection in main
