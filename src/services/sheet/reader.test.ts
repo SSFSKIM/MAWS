@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { modelOf } from '@shared/sheet/read';
 import { SheetStateSchema } from '@shared/sheet/model';
 import { UNREADABLE, listRecords, readRecord, recordIo, sheetRoot, type RecordIo } from './reader';
+import { readerModel } from '../../../test/support/sheet-records';
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/sheet/set/fixtures');
 const CASES = readdirSync(FIXTURES).sort();
@@ -75,10 +76,11 @@ describe('listRecords', () => {
 });
 
 describe('readRecord', () => {
-  it('reads every side of every fixture of the pin as its show.*.json, in place', async () => {
+  // C10 (§W11): a case of version 4 that publishes `earlier.<side>.json` is read as a reader of version 3 reads it
+  it('reads every side of every fixture of the pin as the set’s model of this reader, in place', async () => {
     for (const name of CASES) {
       for (const side of ['before', 'after'] as const) {
-        const want = readJson(join(FIXTURES, name, `show.${side}.json`));
+        const want = readerModel(name, side);
         const got = await readRecord(join(FIXTURES, name, side), sessionOf(name));
         expect(got, `${name} ${side}`).toStrictEqual(want === null ? null : { model: want });
       }
