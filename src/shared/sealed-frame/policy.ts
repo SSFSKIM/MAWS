@@ -8,9 +8,8 @@
 // and `allow-popups` it moves no page, submits nothing and opens no window (a frame's link is opened by its parent, on a
 // live press, Y27). Its network is `https:` and `wss:` alone, with `data:`, `blob:` and inline script: a library from a
 // CDN loads, and every plain `http:` or `ws:` request is refused before it is sent (the owner's https-only ruling). No
-// nested frame, no plugin, no base and no form target. WebTransport is allowed by `https:` and never reaches main's request
-// filter; Chromium 152 has no switch that removes the API, and Local Network Access did not keep it off 127.0.0.1, so main
-// turns QUIC off app-wide (src/main/chromium-features.ts), which lane-a's in-app network case measures.
+// nested frame, no plugin, no base and no form target.
+// A known limit (the composite's D9): in the app every request path but WebTransport is held to the public internet; WebTransport is not, since Chromium 152 has no switch that removes it, its local network check does not treat a `maws-artifact:` document as public, and `--disable-quic` does not reach it.
 
 export const SEALED_FRAME_POLICY = "sandbox allow-scripts; default-src https: wss: data: blob: 'unsafe-inline' 'unsafe-eval'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 

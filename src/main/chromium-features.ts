@@ -33,20 +33,6 @@ export function disableChromiumFeatures(commandLine: FeatureSwitches, features: 
 // preferences and sessions have nothing that reaches the setting.
 export const STARTUP_BLINK_SETTINGS: readonly string[] = ['dnsPrefetchingEnabled=false'];
 
-// The Task Board's B7 (M4; the writer's ruling with ux-wave's advice, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md):
-// QUIC off for the whole app. A sealed frame's policy lets it reach `https:`, and a WebTransport session is QUIC that
-// never passes main's request filter; Chromium 152 has no switch that removes the API, and Local Network Access let a
-// sealed frame's session send packets to 127.0.0.1 (run 47284463562, lane-a's in-app network case: 6 datagrams). With
-// QUIC off no WebTransport session sends anything; that case holds the frame to 0 datagrams. The cost: what goes through
-// Chromium's network stack (the in-app browser's pages, the app page's own requests) uses HTTP/2 or HTTP/1.1 where it
-// would have used HTTP/3; the engine's API calls and main's Node `fetch` do not use Chromium's stack and are unaffected.
-export const STARTUP_SWITCHES: readonly string[] = ['disable-quic'];
-
-// Each a bare switch, appended once by main's entry before the app is ready.
-export function appendStartupSwitches(commandLine: Pick<FeatureSwitches, 'appendSwitch'>, switches: readonly string[]): void {
-  for (const name of switches) commandLine.appendSwitch(name);
-}
-
 // Chromium reads one `--blink-settings=a=b,c=d` list and a second append replaces the first, so this is the only writer
 // of the switch (the unit guard holds every other source to that) and runs once, in main's entry.
 export function setBlinkSettings(commandLine: Pick<FeatureSwitches, 'appendSwitch'>, settings: readonly string[]): void {

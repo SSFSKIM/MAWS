@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { appendStartupSwitches, disableChromiumFeatures, setBlinkSettings, STARTUP_BLINK_SETTINGS, STARTUP_DISABLED_FEATURES, STARTUP_SWITCHES } from './chromium-features';
+import { disableChromiumFeatures, setBlinkSettings, STARTUP_BLINK_SETTINGS, STARTUP_DISABLED_FEATURES } from './chromium-features';
 
 // The slice of Electron's `app.commandLine` the seam uses; appendSwitch replaces the key's value the way Chromium's switch map does.
 function commandLine(initial: Record<string, string> = {}) {
@@ -65,16 +65,5 @@ describe('setBlinkSettings (ticket 662)', () => {
     expect(naming(/blink-settings/)).toEqual(['src/main/chromium-features.ts']);
     expect(naming(/\bsetBlinkSettings\s*\(/)).toEqual(['src/main/chromium-features.ts', 'src/main/index.ts']);
     expect(readFileSync(join(root, 'src/main/index.ts'), 'utf8').match(/\bsetBlinkSettings\s*\(/g)).toHaveLength(1);
-  });
-});
-
-// The Task Board's B7: QUIC off app-wide, so a sealed frame's WebTransport session sends nothing (lane-a's in-app network
-// case measures that); main's entry appends it before ready (index.test.ts pins where).
-describe('appendStartupSwitches (the Task Board’s B7)', () => {
-  it('turns QUIC off, as one bare switch, and leaves the other switches as they were', () => {
-    expect(STARTUP_SWITCHES).toEqual(['disable-quic']);
-    const line = commandLine({ 'disable-features': 'Foo' });
-    appendStartupSwitches(line, STARTUP_SWITCHES);
-    expect([...line.switches]).toEqual([['disable-features', 'Foo'], ['disable-quic', '']]);
   });
 });
