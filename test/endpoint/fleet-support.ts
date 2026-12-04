@@ -2,7 +2,9 @@
 // inputs of the reader of src/endpoint/fleet/, each a stand-in a suite edits. `FakeRecords` is the endpoint's records as
 // `rl10.members` holds them, telling `onSeen` as Members does; `FakeSource` is mawsd's `FleetSource`, with a listing and
 // each channel's `channel show` object a suite writes, every call counted, and a gate to hold `fresh()` where a test needs
-// a moment inside it. Every id, host and text here is invented; hosts end in `.test`.
+// a moment inside it. Its door (M3) is the scripted door of set 3: a ledger by line key, a barrier before it resolves the
+// thread and another between applying and printing. Every id, host and text here is invented; hosts end in `.test`.
+import { createHash } from 'node:crypto';
 import type { FleetActRun, FleetDoorSet, FleetListing, FleetSource } from '@shared/fleet/source';
 import type { SeenWhat } from '../../src/endpoint/rl10/members';
 import type { Access } from '../../src/endpoint/sources';
@@ -105,6 +107,19 @@ export class FakeSource implements FleetSource {
   /** Channels whose show fails. */
   readonly unshowable = new Set<string>();
   door: FleetDoorSet = { is: 'set', set: 1, acts: ['add', 'remove', 'pin', 'unpin', 'retire', 'create'], token: '1.84.0' };
+  /** Every line written to the door, as written; the keys of the lines it applied, once each time it applied one. */
+  readonly written: string[] = [];
+  readonly applied: string[] = [];
+  /** The door's ledger: each key's line and the verdict it first printed. */
+  readonly ledger = new Map<string, { line: string; verdict: Record<string, unknown> }>();
+  /** Where set, every run of the door answers this in its stead (an exit, a timeout, a run that did not start). */
+  run: FleetActRun | null = null;
+  /** Awaited before the door resolves the thread: where a seat is refilled between the daemon's check and the door's. */
+  beforeResolve: (() => Promise<void>) | null = null;
+  /** Awaited between applying and printing; true: the run dies there, and what it would have printed is lost. */
+  afterApply: (() => Promise<boolean>) | null = null;
+  /** A retire the door refuses, in these words. */
+  refuseRetire: string | null = null;
   freshCalls = 0;
   channelCalls: string[] = [];
   doorCalls = 0;
@@ -131,8 +146,46 @@ export class FakeSource implements FleetSource {
     if (this.showGate !== null) await this.showGate;
     return answer;
   }
-  async act(): Promise<FleetActRun> {
-    return { started: false };
+  /**
+   * The door of set 3, one line a run: a key it holds answers its first verdict again for the same line and `key-reused`
+   * for another, before anything is read; a new one is resolved against the listing (`rows`) as it is then, and refused,
+   * in words naming only the line's ids, where the thread's session is not the line's; a retire takes its row out.
+   */
+  async act(text: string): Promise<FleetActRun> {
+    this.written.push(text);
+    if (this.run !== null) return this.run;
+    const line = JSON.parse(text) as Record<string, string>;
+    const printed = (verdict: Record<string, unknown>): FleetActRun => ({ started: true, timedOut: false, code: 0, stdout: `${JSON.stringify(verdict)}\n` });
+    const kept = this.ledger.get(line.key!);
+    if (kept !== undefined) return printed(kept.line === text ? kept.verdict : { v: 1, key: line.key, act: line.act, verdict: 'refused', reason: 'key-reused', words: 'this key was sent before with another line: nothing was applied; a new act takes a new key' });
+    await this.beforeResolve?.();
+    const verdict = this.#resolve(line);
+    this.ledger.set(line.key!, { line: text, verdict });
+    if (verdict.verdict !== 'refused') this.applied.push(line.key!);
+    if ((await this.afterApply?.()) === true) return { started: true, timedOut: false, code: null, stdout: '' };
+    return printed(verdict);
+  }
+
+  #resolve(line: Record<string, string>): Record<string, unknown> {
+    const { key, act } = line;
+    const head = { v: 1, key, act };
+    const request = createHash('sha256').update(key!).digest('hex').slice(0, 32);
+    if (act === 'pin' || act === 'unpin') return { ...head, verdict: 'applied', channel: line.channel, words: `${line.machine} is in the pool, added by hand` };
+    const index = this.rows.findIndex((r) => {
+      const at = r as Record<string, unknown>;
+      return at.local === true && at.thread === line.thread && at.state !== 'retired' && at.state !== 'gone';
+    });
+    const held = index < 0 ? null : (this.rows[index] as Record<string, unknown>);
+    if (held === null || held.session !== line.session) {
+      return { ...head, verdict: 'refused', words: `thread ${line.thread!.slice(0, 8)} went on in another session since session ${line.session!.slice(0, 8)}, which the ${act} was asked for: nothing was written` };
+    }
+    if (act === 'retire') {
+      if (this.refuseRetire !== null) return { ...head, verdict: 'refused', words: this.refuseRetire };
+      this.rows.splice(index, 1);
+      return { ...head, verdict: 'applied', words: `retired ${String(held.alias)}` };
+    }
+    const channel = act === 'create' ? `c0ffee00-0000-8000-8000-${request.slice(0, 12)}` : line.channel;
+    return { ...head, verdict: 'applied', channel, request, words: act === 'create' ? `made ${line.name}` : `${act === 'add' ? 'in' : 'out of'} the channel` };
   }
   async doorSet(): Promise<FleetDoorSet> {
     this.doorCalls += 1;

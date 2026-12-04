@@ -396,7 +396,8 @@ export class Endpoint implements EndpointModule {
     const kinds = [...(options.store?.kinds ?? []), ...(fleet === undefined ? [] : fleetKinds(this.#fleet))];
     const byName = new Map(kinds.map((kind) => [kind.name, kind]));
     // The press check's context (press-check.ts), one object for the engine's life: the org's state, the policy and the
-    // ranks every other decision reads, the sheet's standing over the same records and bindings, the engine's own link.
+    // ranks every other decision reads, the sheet's standing over the same records and bindings, a thread's over Fleet
+    // View's reader (FV2), the engine's own link.
     // Read when a press is judged, so the authorizer built below is the one asked.
     const sheetSource = { bindings: options.sheetBindings ?? NO_SHEET_BINDINGS, records: options.authorization?.records ?? null };
     const pressRanks = (member: string) => this.authorizer.ranks(member, this.deps.now());
@@ -418,6 +419,8 @@ export class Endpoint implements EndpointModule {
         bindings: sheetSource.bindings,
         records: { record: (target) => (sheetSource.records ?? this.rl10.members).record(target) },
       },
+      // FV2: a thread's standing reads the reader's listing and the endpoint's own record of each session's lane
+      channel: this.#fleet === null ? undefined : { ranks: pressRanks, threads: this.#fleet, lane: (session) => this.rl10.members.recordOf(session)?.lane ?? null },
       kind: (name) => byName.get(name) ?? null,
       now: this.deps.now,
       log,

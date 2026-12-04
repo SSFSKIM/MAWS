@@ -31,6 +31,7 @@ import type { SessionRecord } from '../sources';
 import type { StoreOf } from '../state/store';
 import type { KindRead } from '../store/kind';
 import type { FleetPace } from './kept';
+import type { ChannelDoor } from './press';
 import { AGES, digest, EVERY_THREAD, MACHINE, recut, resolveOwners, rowDigest, select, steady, type Ages, type HeldSession, type Selection } from './select';
 
 /** What the reader reads of the endpoint's records (`rl10.members`). */
@@ -147,6 +148,14 @@ export class FleetReader implements ThreadSource {
     this.#clearTimers();
     this.#wake();
   }
+
+  /** sminos's channel door, which the `channel` kind presses through (M3, press.ts): its set, one line to it, `acted`, the log. */
+  readonly channelDoor: ChannelDoor = {
+    doorSet: () => this.#deps.source.doorSet(),
+    act: (line) => this.#deps.source.act(line),
+    acted: (channel) => this.acted(channel),
+    log: (line) => this.#deps.log(line),
+  };
 
   /**
    * The door applied an act, or wrote its request (M3): both kinds read again from a listing begun after it, and a channel

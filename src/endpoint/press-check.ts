@@ -168,6 +168,7 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
     // ranks no longer current are a new head, a new policy or a changed ledger: judged again from the top
     step = () => unmoved() ?? (!ranks.current() ? MOVED : ranks.ownsMachine() ? { is: 'holds' } : refused('not-theirs', 'machine'));
   } else if (target.of === 'channel') {
+    const aim = target; // the thread and the session the press names, as the step reads them
     const channel = ctx.channel;
     if (channel === undefined) return wait('channel-unavailable');
     let latest: ChannelStanding;
@@ -182,7 +183,7 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
     const judge = (standing: ChannelStanding): PressHeld | null => {
       const held = unmoved();
       if (held !== null) return held;
-      const verdict = standing(target);
+      const verdict = standing(aim);
       if (verdict.is === 'moved') return null; // prepared again, once, and every check made again on the continuation
       if (verdict.is === 'lost') return refused('not-theirs', 'channel');
       if (verdict.is === 'unavailable') return CHANNEL_WAIT;
