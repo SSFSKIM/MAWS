@@ -13,12 +13,39 @@
 // last tells the Store the bytes are held (`bytesHeld`, with the admission it was given); where the Store no longer
 // wants them, the Store deletes what was written, under the same per-file wait as its own deletions. An upload is ended
 // `UPLOAD_BOUND_MS` after its leave, which a purge's last look waits past (objects/store.ts).
-import { isHex64, isStoreList, isStoreRecordsCall, STORE_CALL_MAX_BYTES, STORE_PATHS, STORE_REFUSALS, type StoreRefused } from 'org-protocol';
+//
+// M2 holds a member's routes (Z4, `STORE_MEMBER_PATHS`), chosen by what the request carries, in this order, and no
+// third way: the MAWS app's proof of the request (`STORE_REQUEST_HEADER`), which the Registry checks; else a browser,
+// which must say it comes from its own page (`Sec-Fetch-Site: same-origin`, or for the feed's upgrade, which carries no
+// Fetch Metadata, an `Origin` that is one of the hosted site's), and then holds a session in its cookie but for the
+// sign-in's two routes. A request with neither is refused `403 foreign-site`: no header's absence selects the app's way.
+import {
+  decodeStoreRequest,
+  isHex64,
+  isMachineRef,
+  isStoreKind,
+  isStoreList,
+  isStoreMarkCall,
+  isStoreName,
+  isStoreRecordsCall,
+  isStoreRecordsRead,
+  sha256Hex,
+  STORE_CALL_MAX_BYTES,
+  STORE_MEMBER_PATHS,
+  STORE_MEMBER_REFUSALS,
+  STORE_PATHS,
+  STORE_REFUSALS,
+  STORE_REQUEST_HEADER,
+  STORE_SESSION_COOKIE,
+  type StoreMemberRefused,
+  type StoreRefused,
+} from 'org-protocol';
 import { readLimited } from './drain';
-import { storeConfig, type Env } from './env';
+import { hubConfig, storeConfig, type Env } from './env';
 import type { AccessIdentity } from './identity/access';
-import type { Registry } from './objects/registry';
+import type { Registry, Result } from './objects/registry';
 import { storeObjectName, type Answer, type Store } from './objects/store';
+import { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, type StoreWay } from './objects/store-gate';
 import { UPLOAD_BOUND_MS } from './objects/store-times';
 
 type Refusal = keyof typeof STORE_REFUSALS;
@@ -29,9 +56,10 @@ const answered = <T>(answer: Answer<T>) => (answer.ok ? json(200, answer.value) 
 
 const BYTES = new RegExp(`^${STORE_PATHS.bytes}([0-9a-f]{64})$`);
 
-/** Whether the Worker hands this request to `storeRoute`: the store is on and the path is one of its machine's. */
+/** Whether the Worker hands this request to `storeRoute`: the store is on and the path is one of its machine's or its
+ * member's. */
 export function isStoreRoute(env: Env, pathname: string): boolean {
-  return pathname.startsWith('/machine/store/') && storeConfig(env) !== null;
+  return (pathname.startsWith('/machine/store/') || pathname.startsWith('/api/store/')) && storeConfig(env) !== null;
 }
 
 /** A JSON body within a call, or the refusal to answer. */
@@ -48,6 +76,7 @@ async function callBody(request: Request): Promise<unknown | Response> {
 
 /** A store request, for the identity Access admitted. */
 export async function storeRoute(request: Request, url: URL, env: Env, registry: DurableObjectStub<Registry>, identity: AccessIdentity): Promise<Response> {
+  if (url.pathname.startsWith('/api/store/')) return memberRoute(request, url, env, registry, identity);
   const { pathname } = url;
   const { method } = request;
   const bytes = BYTES.exec(pathname);
@@ -123,4 +152,203 @@ async function upload(request: Request, env: Env, store: DurableObjectStub<Store
     clearTimeout(timer);
   }
   return answered(await store.bytesHeld(sha256, size, admission));
+}
+
+// ---- A member's routes (M2) ----------------------------------------------------------------------------------------
+
+type MemberRefusal = keyof typeof STORE_MEMBER_REFUSALS;
+/** Red until the milestone is built. */
+const UNBUILT = true as boolean;
+
+const refuseMember = (error: MemberRefusal, message?: string, extra: Pick<StoreMemberRefused, 'detail'> = {}) =>
+  json(STORE_MEMBER_REFUSALS[error], { error, ...(message ? { message } : {}), ...extra } satisfies StoreMemberRefused);
+/** A Registry's answer: its value, or its refusal under its own status. */
+const result = <T>(answer: Result<T>, headers: Record<string, string> = {}) =>
+  answer.ok
+    ? Response.json(answer.value, { headers })
+    : json(answer.status, { error: answer.error, ...(answer.message ? { message: answer.message } : {}), ...(answer.detail ? { detail: answer.detail } : {}) });
+const memberAnswer = <T>(answer: Answer<T>) => (answer.ok ? json(200, answer.value) : refuseMember(answer.error as MemberRefusal, answer.message));
+
+/** The method each of a machine's member routes answers; a file's is GET. */
+const MACHINE_METHODS = { index: 'GET', records: 'POST', stream: 'GET', marks: 'PUT' };
+const MACHINE_ROUTE = /^\/api\/store\/machines\/([^/]+)\/(index|records|stream|marks|bytes\/([0-9a-f]{64}))$/;
+const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+
+/** A browser's session token, from its cookie; null where it carries none. */
+function sessionToken(request: Request): string | null {
+  for (const part of (request.headers.get('Cookie') ?? '').split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0 && part.slice(0, at).trim() === STORE_SESSION_COOKIE) {
+      const token = part.slice(at + 1).trim();
+      return TOKEN.test(token) ? token : null;
+    }
+  }
+  return null;
+}
+
+/** The cookie a sign-in sets, until the session's end; and the one a sign-out sets, already ended. */
+const sessionCookie = (token: string, until: string) => `${STORE_SESSION_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Expires=${new Date(until).toUTCString()}`;
+const endedCookie = () => `${STORE_SESSION_COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+
+/** A member's JSON body, read under a call's bound, with its SHA-256 (null for none), or the refusal to answer. */
+async function memberBody(request: Request): Promise<{ value: unknown; sha256: string | null } | Response> {
+  if (Number(request.headers.get('Content-Length') ?? 0) > STORE_CALL_MAX_BYTES) return refuseMember('too-large', `a call is at most ${STORE_CALL_MAX_BYTES} bytes`);
+  const bytes = request.body ? await readLimited(request.body, STORE_CALL_MAX_BYTES) : new Uint8Array(0);
+  if (!bytes) return refuseMember('too-large', `a call is at most ${STORE_CALL_MAX_BYTES} bytes`);
+  if (bytes.length === 0) return { value: undefined, sha256: null };
+  const sha256 = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    return { value: JSON.parse(new TextDecoder().decode(bytes)) as unknown, sha256 };
+  } catch {
+    return { value: undefined, sha256 };
+  }
+}
+
+/**
+ * A member's request: its way in chosen (the app's proof, or a browser from its own page holding a session), then its
+ * route. Each makes one Registry call, which checks the way in and reads the owners, and the Store is handed the
+ * caller the Registry answered.
+ */
+async function memberRoute(request: Request, url: URL, env: Env, registry: DurableObjectStub<Registry>, identity: AccessIdentity): Promise<Response> {
+  if (UNBUILT) return refuseMember('not-found', 'not built');
+  const { pathname } = url;
+  const { method } = request;
+  const signIn = (pathname === STORE_MEMBER_PATHS.challenge || pathname === STORE_MEMBER_PATHS.session) && method === 'POST';
+  const upgrade = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
+  const proofHeader = request.headers.get(STORE_REQUEST_HEADER);
+  const reads = method === 'POST' || method === 'PUT';
+  const body = reads ? await memberBody(request) : { value: undefined, sha256: null };
+  if (body instanceof Response) return body;
+  let way: StoreWay | null;
+  if (proofHeader !== null) {
+    // The app's way. The app signs in to nothing: a sign-in's routes are a browser's.
+    if (signIn) return refuseMember('not-found');
+    way = { proof: decodeStoreRequest(proofHeader), method, path: `${pathname}${url.search}`, body: body.sha256 };
+  } else {
+    const sites = storeConfig(env)!.sites;
+    const fromSite = upgrade
+      ? sites.some((host) => request.headers.get('Origin') === `https://${host}`)
+      : request.headers.get('Sec-Fetch-Site') === 'same-origin';
+    if (!fromSite) return refuseMember('foreign-site', 'the store answers the MAWS app’s signed requests, and a browser on the hosted site');
+    const token = sessionToken(request);
+    way = token === null ? null : { session: sha256Hex(token) };
+    if (way === null && !signIn) return refuseMember('no-session', 'sign in to the store first');
+  }
+
+  if (signIn && pathname === STORE_MEMBER_PATHS.challenge) return result(await registry.storeChallenge(identity));
+  if (signIn) {
+    if (body.value === undefined) return refuseMember('bad-shape', 'the body is a StoreSessionCall');
+    const signed = await registry.storeSignIn(identity, body.value, request.headers.get('Origin'));
+    if (!signed.ok) return result(signed);
+    return Response.json(signed.value.session, { headers: { 'Set-Cookie': sessionCookie(signed.value.token, signed.value.session.until) } });
+  }
+  const asked = way!;
+  if (pathname === STORE_MEMBER_PATHS.session && method === 'GET') return result(await registry.storeSession(identity, asked));
+  if (pathname === STORE_MEMBER_PATHS.session && method === 'DELETE') return result(await registry.storeSignOut(identity, asked), { 'Set-Cookie': endedCookie() });
+  if (pathname === STORE_MEMBER_PATHS.machines && method === 'GET') return result(await registry.storeMachines(identity, asked));
+  if (pathname === STORE_MEMBER_PATHS.socket && method === 'GET') {
+    if (!upgrade) return refuseMember('bad-shape', 'the feed is a WebSocket');
+    const forwarded = new Request('https://registry/store-feed', request);
+    forwarded.headers.set(FEED_IDENTITY_HEADER, JSON.stringify(identity));
+    forwarded.headers.set(FEED_WAY_HEADER, JSON.stringify(asked));
+    return registry.fetch(forwarded);
+  }
+  const route = MACHINE_ROUTE.exec(pathname);
+  if (!route || !isMachineRef(route[1])) return refuseMember('not-found');
+  const [, ref, what, sha] = route;
+  const allowed = (MACHINE_METHODS as Record<string, string | undefined>)[what] ?? (sha ? 'GET' : '');
+  if (method !== allowed) return refuseMember('not-found');
+  const caller = await registry.storeCaller(identity, asked, ref);
+  if (!caller.ok) return what.startsWith('bytes') ? fileHeaders(result(caller)) : result(caller);
+  const store = env.STORE.get(env.STORE.idFromName(storeObjectName(hubConfig(env)!.org.id, ref)));
+  switch (what) {
+    case 'index':
+      return memberAnswer(await store.index(caller.value));
+    case 'records':
+      if (!isStoreRecordsRead(body.value)) return refuseMember('bad-shape', 'the body is a StoreRecordsRead');
+      return memberAnswer(await store.read(caller.value, body.value));
+    case 'stream': {
+      const at = streamQuery(url);
+      if (at === null) return refuseMember('bad-shape', '?kind=&project=&writer=&after= name a stream and a number from 0');
+      return memberAnswer(await store.readStream(caller.value, at));
+    }
+    case 'marks':
+      if (!isStoreMarkCall(body.value)) return refuseMember('bad-shape', 'the body is a StoreMarkCall');
+      return memberAnswer(await store.mark(caller.value, body.value));
+    default:
+      return fileAnswer(request, url, env, store, caller.value, sha);
+  }
+}
+
+/** `?kind=&project=&writer=&after=` of a stream's read; null where any is out of shape. */
+function streamQuery(url: URL): { kind: string; project: string; writer: string; after: number } | null {
+  const q = url.searchParams;
+  const kind = q.get('kind');
+  const project = q.get('project');
+  const writer = q.get('writer');
+  const after = q.get('after') ?? '0';
+  if (!isStoreKind(kind) || !isStoreName(project, 64) || !isStoreName(writer, 160) || !/^(0|[1-9][0-9]{0,15})$/.test(after) || !Number.isSafeInteger(Number(after))) return null;
+  return { kind, project, writer, after: Number(after) };
+}
+
+/** The types a file is shown inline as: raster images and videos. Every other type, an SVG or HTML among them, is a
+ * download, since a document opened on the site's origin could run script there, and that origin's code can press. */
+const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime', 'video/webm']);
+
+/** The three headers every answer of a file carries, a refusal's included. */
+function fileHeaders(response: Response): Response {
+  const answered = new Response(response.body, response);
+  answered.headers.set('X-Content-Type-Options', 'nosniff');
+  answered.headers.set('Content-Security-Policy', "sandbox; default-src 'none'");
+  answered.headers.set('Cache-Control', 'private, no-store');
+  return answered;
+}
+
+/** One byte range of `bytes=a-b`, `bytes=a-` or `bytes=-n` over `size`; undefined for none asked, null for one the file
+ * cannot satisfy or more than one. */
+function byteRange(header: string | null, size: number): { offset: number; length: number } | undefined | null {
+  if (header === null) return undefined;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match || (match[1] === '' && match[2] === '')) return null;
+  if (match[1] === '') {
+    const suffix = Number(match[2]);
+    if (suffix === 0 || size === 0) return null;
+    const length = Math.min(suffix, size);
+    return { offset: size - length, length };
+  }
+  const start = Number(match[1]);
+  const end = match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1);
+  if (start >= size || end < start) return null;
+  return { offset: start, length: end - start + 1 };
+}
+
+/**
+ * A file, through the record the request names: the Store answers its key, size and type only when that record's
+ * shown copy names it and the member may read it. Streamed from the bucket, whole or by one range, with the type the
+ * machine gave, inline for a raster image or a video and a download otherwise, and the three safe headers on every
+ * answer.
+ */
+async function fileAnswer(request: Request, url: URL, env: Env, store: DurableObjectStub<Store>, caller: Parameters<Store['file']>[0], sha256: string): Promise<Response> {
+  const kind = url.searchParams.get('kind');
+  const record = url.searchParams.get('record');
+  if (!isStoreKind(kind) || record === null || !isHex64(sha256)) return fileHeaders(refuseMember('not-found'));
+  const found = await store.file(caller, { kind, record, sha256 });
+  if (!found.ok) return fileHeaders(refuseMember('not-found'));
+  const { key, size, type } = found.value;
+  const range = byteRange(request.headers.get('Range'), size);
+  if (range === null) return fileHeaders(new Response(JSON.stringify({ error: 'range', message: 'one range the file holds' } satisfies StoreMemberRefused), { status: 416, headers: { 'Content-Type': 'application/json', 'Content-Range': `bytes */${size}` } }));
+  const object = await env.STORE_BYTES!.get(key, range ? { range } : undefined);
+  if (object === null) return fileHeaders(refuseMember('not-found'));
+  const headers = new Headers({
+    'Content-Type': type,
+    'Accept-Ranges': 'bytes',
+    'Content-Disposition': INLINE_TYPES.has(type) ? 'inline' : 'attachment',
+  });
+  if (!range) {
+    headers.set('Content-Length', String(size));
+    return fileHeaders(new Response(object.body, { status: 200, headers }));
+  }
+  headers.set('Content-Length', String(range.length));
+  headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`);
+  return fileHeaders(new Response(object.body, { status: 206, headers }));
 }

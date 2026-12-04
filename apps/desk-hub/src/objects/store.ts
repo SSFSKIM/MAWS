@@ -18,16 +18,34 @@
 //     (each call checks in the step that commits it), its objects are listed one last time no sooner than
 //     `PURGE_WAIT_MS` after it began, and an upload admitted before it is never confirmed after it (its admission is
 //     the file row's, which the purge deleted).
+//
+// A member's side (M2): the index, records, a stream, a file's leave and a read mark, each for the `StoreCaller` the
+// Registry answered for the request, which this object trusts as the objects trust the Worker's headers. After a step
+// that changed what some member can read, it tells the Registry for whom (`storeChanged`), once and never again: a feed
+// frame is a hint, and a page reads again when it connects.
 import { DurableObject } from 'cloudflare:workers';
-import type { Hex64, StoreBytesAnswer, StoreList, StoreListAnswer, StoreRecordsAnswer, StoreRecordsCall } from 'org-protocol';
+import type {
+  Hex64,
+  StoreBytesAnswer,
+  StoreIndex,
+  StoreList,
+  StoreListAnswer,
+  StoreMark,
+  StoreMarkCall,
+  StoreRecordsAnswer,
+  StoreRecordsCall,
+  StoreRecordsRead,
+  StoreRecordsReadAnswer,
+  StoreStreamRead,
+} from 'org-protocol';
 import type { Env } from '../env';
 import { described } from './project';
 import { relayObjectName } from './relay';
 import { lacksMethod } from './retry';
-import { StoreCopy, storeBytesKey, type Answer, type CopyView } from './store-copy';
+import { StoreCopy, storeBytesKey, type Answer, type CopyView, type StoreCaller } from './store-copy';
 import { PURGE_WAIT_MS } from './store-times';
 
-export { storeBytesKey, storeObjectName, type Answer } from './store-copy';
+export { storeBytesKey, storeObjectName, type Answer, type StoreCaller } from './store-copy';
 
 /** How soon the alarm tries the bucket again after a failure, and the next page of a purge. */
 const RETRY_MS = 60_000;
@@ -97,6 +115,20 @@ export class Store extends DurableObject<Env> {
     this.copy.hear(now);
   }
 
+  /**
+   * Tells the Registry what the steps since the last call changed, for whom, once: a call that fails is logged and not
+   * made again (a feed frame is a hint). Not awaited by the caller's answer.
+   */
+  private tell(): void {
+    const changed = this.copy.takeChanges();
+    if (changed.length === 0) return;
+    const { org, ref } = this.where();
+    const registry = this.env.REGISTRY.get(this.env.REGISTRY.idFromName(org));
+    void registry.storeChanged(ref, { changed, presses: [], notices: [], privates: [] }).catch((error: unknown) => {
+      note({ event: 'changed-failed', error: lacksMethod(error, 'storeChanged') ? 'hub-updating' : described(error) });
+    });
+  }
+
   // ---- The machine's side --------------------------------------------------------------------------------------
 
   /** What the relay's `store-ask` says: `lists` when no list is held at all (`store-ask` asks for them), `presses` when one
@@ -104,6 +136,7 @@ export class Store extends DurableObject<Env> {
   async holds(): Promise<{ lists: boolean; presses: boolean }> {
     const now = this.now();
     this.enter(now);
+    this.tell();
     const holds = { lists: this.copy.holdsList(), presses: false };
     await this.schedule();
     return holds;
@@ -118,6 +151,7 @@ export class Store extends DurableObject<Env> {
     this.enter(now);
     const answer = link === list.link ? this.copy.takeList(list, now) : { ok: false as const, error: 'stale-link', message: 'the list names no live link of this machine that said store-ready' };
     if (answer.ok) note({ event: 'list', kind: list.kind, link: list.link, list: list.list, entries: list.form === 'whole' ? list.entries.length : list.streams.length, want: answer.value.want.length });
+    this.tell();
     await this.schedule();
     return answer;
   }
@@ -130,6 +164,7 @@ export class Store extends DurableObject<Env> {
     const now = this.now();
     this.enter(now);
     const answer = this.copy.takeRecords(call, now);
+    this.tell();
     await this.schedule();
     return answer;
   }
@@ -157,6 +192,7 @@ export class Store extends DurableObject<Env> {
     const now = this.now();
     this.enter(now);
     const held = this.purging === undefined && this.copy.held(sha256, size, admission, now);
+    this.tell();
     if (!held) await this.discard(sha256);
     await this.schedule();
     return held ? { ok: true, value: { v: 1, sha256, size } } : { ok: false, error: 'not-wanted', message: 'the file is being removed' };
@@ -175,6 +211,52 @@ export class Store extends DurableObject<Env> {
     await this.setAlarmAt(this.now());
   }
 
+  // ---- A member's side (M2) ------------------------------------------------------------------------------------
+  //
+  // Each first applies what is due, as every entry does; a purge under way serves nothing, as a machine that left is
+  // served to no one.
+
+  /** The start of a member's read: what is due applied, and false while a purge is under way. */
+  private enterRead(): boolean {
+    if (this.purging !== undefined) return false;
+    this.copy.due(this.now());
+    this.tell();
+    return true;
+  }
+
+  private static readonly GONE = { ok: false as const, error: 'not-found' };
+
+  /** The member's index of this machine (`StoreCopy.index`). */
+  async index(caller: StoreCaller): Promise<Answer<StoreIndex>> {
+    if (!this.enterRead()) return Store.GONE;
+    return { ok: true, value: this.copy.index(caller, this.where().ref) };
+  }
+
+  /** Records by id, those the member may read (`StoreCopy.read`). */
+  async read(caller: StoreCaller, call: StoreRecordsRead): Promise<Answer<StoreRecordsReadAnswer>> {
+    if (!this.enterRead()) return Store.GONE;
+    return { ok: true, value: this.copy.read(caller, call) };
+  }
+
+  /** A stream's records above `after` (`StoreCopy.readStream`). */
+  async readStream(caller: StoreCaller, at: { kind: string; project: string; writer: string; after: number }): Promise<Answer<StoreStreamRead>> {
+    if (!this.enterRead()) return Store.GONE;
+    return this.copy.readStream(caller, at);
+  }
+
+  /** A file's leave to be read, through a record that names it and the member may read: its bucket key, size and type. */
+  async file(caller: StoreCaller, at: { kind: string; record: string; sha256: Hex64 }): Promise<Answer<{ key: string; size: number; type: string }>> {
+    if (!this.enterRead()) return Store.GONE;
+    const found = this.copy.file(caller, at);
+    return found.ok ? { ok: true, value: { key: this.key(at.sha256), ...found.value } } : found;
+  }
+
+  /** Raises the member's read mark of a stream (`StoreCopy.mark`). */
+  async mark(caller: StoreCaller, call: StoreMarkCall): Promise<Answer<StoreMark>> {
+    if (!this.enterRead()) return Store.GONE;
+    return this.copy.mark(caller, call);
+  }
+
   // ---- The clock's part ----------------------------------------------------------------------------------------
 
   async alarm(): Promise<void> {
@@ -182,6 +264,7 @@ export class Store extends DurableObject<Env> {
     try {
       if (this.purging !== undefined) return await this.purgePass(now);
       this.copy.due(now);
+      this.tell();
       await this.settle(this.copy.collect(now));
     } catch (error) {
       note({ event: 'alarm-failed', error: described(error) });
