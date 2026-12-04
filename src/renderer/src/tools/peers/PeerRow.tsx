@@ -1,5 +1,6 @@
 // One peer's row in the Peers tool (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6, §10; R8): two lines,
-// the peer's alias, with its machine's name where that is not the shown session's machine, and sminos's works-on line
+// the peer's alias, with its machine's name where that is not the panel's session's machine (at every depth: main's
+// `sameMachine` is against the session each ask names, a nested level's parent), and sminos's works-on line
 // for it; its state as a word only where the word says something (Working, a waiting word, Stopped; nothing for idle);
 // a request of the peer's waiting on the person carries the Agents rows' waiting disc. A row whose peer has spawned
 // sessions of its own that have not ended has a second control, its disclosure, as an Agents row has: `(+N)` while
@@ -8,6 +9,7 @@
 // `onOpen` is the drill-in's hook (M3): given, a button laid over the whole row opens the peer, as an Agents row's
 // does; absent, the row opens nothing and is not a control.
 import { useId } from 'react';
+import type { MachineRef } from '@shared/machine/ref';
 import type { Peer } from '@shared/peers/model';
 import { WAITING_TONE_CLASS } from '../../attention/derive';
 import { ipc } from '../../ipc/client';
@@ -23,10 +25,11 @@ import { rowStateOf } from './row-state';
 const DISC = { calm: 'bg-info', warning: 'bg-warning' } as const; // the waiting mark's tone, as an Agents row's
 
 export function PeerRow({
-  peer, depth, under, onOpen,
+  peer, depth, shownMachine, under, onOpen,
 }: {
   peer: Peer;
   depth: number;
+  shownMachine: MachineRef; // the panel's session's machine
   under: { open: boolean; onToggle: () => void } | null; // the disclosure, while the peer has spawned sessions that have not ended
   onOpen?: (peer: Peer) => void;
 }) {
@@ -34,7 +37,7 @@ export function PeerRow({
   const digest = useSessions((s) => s.digests.get(peer.target));
   const listed = useSessions((s) => s.listed.get(peer.target));
   const pending = useAttention((s) => selectPendingOf(s, peer.target));
-  const machine = useMachines((s) => (peer.sameMachine ? null : machineName(s.machines, peer.machine, ipc.localMachine)));
+  const machine = useMachines((s) => (peer.machine === shownMachine ? null : machineName(s.machines, peer.machine, ipc.localMachine)));
   const { state, word, waiting } = rowStateOf(peer, digest, listed, pending);
   const alias = peer.alias === '' ? PEERS_COPY.unnamed : peer.alias;
   return (

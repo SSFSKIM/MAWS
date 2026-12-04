@@ -24,6 +24,7 @@ import { registerPeersTool } from './index';
 import { useOpenPeers } from './open-peers';
 import { peersTool, type PeersHandle } from './PeersTool';
 import { connectPeers, usePeers } from './store';
+import { setDocumentHidden } from '../../test-support/document-hidden';
 
 const S = at('app-s' as AppSessionId);
 const T = at('app-t' as AppSessionId);
@@ -195,6 +196,35 @@ describe('a row’s disclosure', () => {
     expect(usePeers.getState().answers.has(H)).toBe(false);
   });
 
+  it('names a nested peer’s machine against the panel’s session, not against its parent', async () => {
+    useMachines.setState({ machines: new Map([[OTHER_MACHINE, { ref: OTHER_MACHINE, name: 'cloud-a' } as MachineState]]) });
+    await mount();
+    await answer(read(1, { spawned: [peer(FAR, 'far', { machine: OTHER_MACHINE, local: false, sameMachine: false, spawned: 2 })] }));
+    fireEvent.click(rowOf(FAR).querySelector('[data-part="under"]')!);
+    const THERE = addressOf(OTHER_MACHINE, 'eng-there' as AppSessionId);
+    // main says `sameMachine` against the session each ask names: here far, on the other machine
+    await answer(read(1, { spawned: [peer(THERE, 'there', { machine: OTHER_MACHINE, local: false, sameMachine: true }), peer(H, 'home', { sameMachine: false })] }));
+    expect(rowOf(THERE).querySelector('[data-part="machine"]')!.textContent).toBe('cloud-a');
+    expect(rowOf(H).querySelector('[data-part="machine"]')).toBeNull();
+  });
+
+  it('an open disclosure goes once its peer has no live session under it, and that level is asked no more', async () => {
+    await mount();
+    await answer(read(1, { spawned: [peer(H, 'helper', { spawned: 1 })] }));
+    fireEvent.click(rowOf(H).querySelector('[data-part="under"]')!);
+    await answer(read(1, { spawned: [peer(SUB, 'sub')] }));
+    act(() => fake.event('peers.changed', { revision: 2, reader: false }));
+    expect(fake.invoked('peers.list')).toHaveLength(4); // the shown session and helper's level, asked again
+    await answer(read(2, { spawned: [peer(H, 'helper', { spawned: 0 })] }), 0);
+    await answer(read(2, { spawned: [peer(SUB, 'sub', { state: 'ended' })] }));
+    expect(rowOf(H).querySelector('[data-part="under"]')).toBeNull();
+    expect(rows('started')).toEqual(['helper']);
+    act(() => fake.event('peers.changed', { revision: 3, reader: false }));
+    expect(fake.invoked('peers.list').slice(4)).toEqual([{ appSessionId: S }]); // helper's empty level is not asked again
+    await answer(read(3, { spawned: [peer(H, 'helper', { spawned: 1 })] }));
+    expect(rowOf(H).querySelector('[data-part="under"]')!.getAttribute('aria-expanded')).toBe('true'); // the expansion kept
+  });
+
   it('a spawner’s row has none: what it spawned is this session and its siblings', async () => {
     await mount();
     await answer(read(1, { spawner: { kind: 'peer', peer: peer(SPAWNER, 'lead', { spawned: 3 }) } }));
@@ -289,15 +319,41 @@ describe('what it holds', () => {
     expect(screen.getByRole('button', { name: 'Ended · 1' }).getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('says the shown session’s turn end while in view, never the end it found', async () => {
-    useSessions.setState({ digests: new Map([[S, digest(S, { lastTurnEndedAt: T0 })]]) });
+  it('says the shown session’s turn end, as its digest goes from busy to settled, while in view; an append inside the turn says nothing', async () => {
+    useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'idle', lastTurnEndedAt: T0 })]]) });
     const { rerender } = await mount();
     expect(fake.invoked('peers.touch')).toEqual([]);
-    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { lastTurnEndedAt: '2026-12-04T10:01:00.000Z' })]]) }));
+    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'working', lastTurnEndedAt: T0 })]]) }));
+    // a terminal session's index takes its last transcript record's time as `lastTurnEndedAt`: a prompt or a tool's
+    // result inside the turn moves it, and is no turn's end
+    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'working', lastTurnEndedAt: '2026-12-04T10:00:30.000Z' })]]) }));
+    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'waiting', lastTurnEndedAt: '2026-12-04T10:00:40.000Z' })]]) }));
+    expect(fake.invoked('peers.touch')).toEqual([]);
+    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'idle', lastTurnEndedAt: '2026-12-04T10:01:00.000Z' })]]) }));
     expect(fake.invoked('peers.touch')).toEqual([{ appSessionId: S }]);
-    rerender(S, false);
-    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { lastTurnEndedAt: '2026-12-04T10:02:00.000Z' })]]) }));
+    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'idle', lastTurnEndedAt: '2026-12-04T10:01:10.000Z' })]]) }));
     expect(fake.invoked('peers.touch')).toHaveLength(1);
+    rerender(S, false);
+    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'working' })]]) }));
+    act(() => useSessions.setState({ digests: new Map([[S, digest(S, { phase: 'idle' })]]) }));
+    expect(fake.invoked('peers.touch')).toHaveLength(1);
+  });
+
+  it('lets its watch go while the window is hidden, and asks again once it is shown', async () => {
+    await mount();
+    await answer(read(1));
+    try {
+      act(() => setDocumentHidden(true));
+      expect(fake.invoked('peers.watch')).toEqual([{ on: true, appSessionId: S }, { on: false, appSessionId: S }]);
+      act(() => fake.event('peers.changed', { revision: 2, reader: false }));
+      await settle();
+      expect(fake.pending('peers.list')).toBe(0);
+    } finally {
+      act(() => setDocumentHidden(false));
+    }
+    await settle();
+    expect(fake.invoked('peers.watch')).toHaveLength(3);
+    expect(fake.pending('peers.list')).toBe(1);
   });
 
   it('with no session shown, says to open one and watches nothing', async () => {

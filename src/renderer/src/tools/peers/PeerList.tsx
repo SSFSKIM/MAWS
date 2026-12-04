@@ -4,7 +4,9 @@
 // (main's order, by `first_joined`), never reordered as states change; **Ended · N**, folded at first, newest first,
 // ten and then more. A row whose peer has spawned sessions of its own opens them beneath it, indented, one level at a
 // time, each answered by its own `peers.list` (so main's projection holds at every depth) and read only once opened;
-// under a disclosure only the sessions that have not ended are drawn, the ones N counts. The spawner's row has no
+// under a disclosure only the sessions that have not ended are drawn, the ones N counts, and a row whose N falls to
+// none loses its disclosure and its level (the expansion is kept for when it has some again). A row names its machine
+// against the panel's session at every depth. The spawner's row has no
 // disclosure: what it spawned is the shown session and its siblings, which its own Peers lists.
 //
 // Nothing is drawn before the first answer; a listing that could not be read says which failure it is, with Try again
@@ -12,6 +14,8 @@
 // list for a list it could not read. Empty, the tool says so in words.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
+import { machineOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
 import type { Peer, PeersRead } from '@shared/peers/model';
 import { PEERS_COPY } from './copy';
 import { openPeersOf, useOpenPeers } from './open-peers';
@@ -35,6 +39,7 @@ interface Props {
 // in view (a level is asked for only then), the set of opened rows, and the drill-in's hook.
 interface Tree {
   appSessionId: AppSessionId;
+  machine: MachineRef; // the panel's session's, which every row's machine is named against
   inView: boolean;
   open: ReadonlySet<AppSessionId>;
   onOpen?: (peer: Peer) => void;
@@ -51,7 +56,7 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
 
   if (answer === undefined) return <div data-view="list" aria-busy="true" className="h-full" />;
   if (!answer.ok) return <Failure read={answer} retry={() => retryPeers(appSessionId, appSessionId)} />;
-  const tree: Tree = { appSessionId, inView, open, ...(onOpen && { onOpen }) };
+  const tree: Tree = { appSessionId, machine: machineOf(appSessionId), inView, open, ...(onOpen && { onOpen }) };
   const started = answer.spawned.filter((peer) => peer.state !== 'ended');
   const ended = answer.spawned.filter((peer) => peer.state === 'ended');
   if (answer.spawner === null && answer.spawned.length === 0) {
@@ -62,7 +67,7 @@ export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTo
       {answer.spawner !== null && (
         <Section name="spawner" heading={PEERS_COPY.startedBy}>
           {answer.spawner.kind === 'peer' ? (
-            <PeerRow peer={answer.spawner.peer} depth={0} under={null} {...(onOpen && { onOpen })} />
+            <PeerRow peer={answer.spawner.peer} depth={0} shownMachine={tree.machine} under={null} {...(onOpen && { onOpen })} />
           ) : (
             <p data-part="withheld" className="px-3.5 py-2 text-ui-sm text-fg-muted">
               {PEERS_COPY.withheld}
@@ -116,11 +121,12 @@ function Section({ name, heading, fold, children }: { name: string; heading: str
 
 // A row and, while its disclosure is open, its own level beneath it.
 function PeerTree({ peer, depth, tree }: { peer: Peer; depth: number; tree: Tree }) {
-  const opened = tree.open.has(peer.target);
-  const under = peer.spawned > 0 || opened ? { open: opened, onToggle: () => useOpenPeers.getState().toggle(tree.appSessionId, peer.target) } : null;
+  const live = peer.spawned > 0;
+  const opened = live && tree.open.has(peer.target);
+  const under = live ? { open: opened, onToggle: () => useOpenPeers.getState().toggle(tree.appSessionId, peer.target) } : null;
   return (
     <>
-      <PeerRow peer={peer} depth={depth} under={under} {...(tree.onOpen && { onOpen: tree.onOpen })} />
+      <PeerRow peer={peer} depth={depth} shownMachine={tree.machine} under={under} {...(tree.onOpen && { onOpen: tree.onOpen })} />
       {opened && <Level target={peer.target} depth={depth + 1} tree={tree} />}
     </>
   );

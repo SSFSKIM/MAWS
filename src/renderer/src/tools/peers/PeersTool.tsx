@@ -4,10 +4,17 @@
 // useSyncExternalStore, modelled on the Agents tool's (`SubagentsHandle`): its view state belongs to one session and
 // resets when a pinned tab's session changes under it.
 //
-// While the tab is in view (selected, the panel not collapsed) the body shows its session through the store
-// (`showPeers`): main holds the machine's listing for it and the list is asked for, and again at each raise. A turn of
-// the shown session that ends while in view is said to main (`peers.touch`), since a spawn is made inside a turn.
+// While the tab is in view (selected, the panel not collapsed or covered, and the window's document not hidden) the body
+// shows its session through the store (`showPeers`): main holds the machine's listing for it and the list is asked for,
+// and again at each raise. A turn of the shown session that ends while in view is said to main (`peers.touch`), since a
+// spawn is made inside a turn. The turn's end is the session's digest leaving a busy phase (working, starting, waiting)
+// for a settled one (idle, exited, failed): the one turn signal the window holds for every session of this Mac whatever
+// runs it, MAWS's engine or a bridge. `lastTurnEndedAt` is not one: for a terminal's session the index takes it from the
+// transcript's last record, which a prompt or a tool's result inside the turn moves. A session with no digest (another
+// machine's) says none; its spawns reach the listing by their arrival.
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import type { SessionDigest } from '@shared/ipc/schema';
+import { useShown } from '../../app/shown';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTool, PanelToolContext } from '../../panel/tool';
 import { useSessions } from '../../stores/sessions';
@@ -77,21 +84,26 @@ export class PeersHandle {
   dispose = () => {}; // what the tab holds of main (the watch) is the body's, released as it stops showing
 }
 
-// The shown session's turn ends are said while the tool shows it: its last end as first seen is not one.
+const BUSY: ReadonlySet<SessionDigest['phase']> = new Set(['working', 'starting', 'waiting']);
+const SETTLED: ReadonlySet<SessionDigest['phase']> = new Set(['idle', 'exited', 'failed']);
+
+// The shown session's turn ends are said while the tool shows it: its digest going from busy to settled.
 function useTurnEnds(appSessionId: AppSessionId | null, inView: boolean): void {
-  const ended = useSessions((s) => (appSessionId === null ? null : (s.digests.get(appSessionId)?.lastTurnEndedAt ?? null)));
-  const seen = useRef<{ appSessionId: AppSessionId | null; ended: string | null } | null>(null);
+  const phase = useSessions((s) => (appSessionId === null ? null : (s.digests.get(appSessionId)?.phase ?? null)));
+  const seen = useRef<{ appSessionId: AppSessionId | null; phase: SessionDigest['phase'] | null } | null>(null);
   useEffect(() => {
     const before = seen.current;
-    seen.current = { appSessionId, ended };
-    if (!inView || appSessionId === null || ended === null || before === null || before.appSessionId !== appSessionId || before.ended === ended) return;
-    touchPeers(appSessionId);
-  }, [appSessionId, ended, inView]);
+    seen.current = { appSessionId, phase };
+    if (!inView || appSessionId === null || before === null || before.appSessionId !== appSessionId) return;
+    if (before.phase !== null && BUSY.has(before.phase) && phase !== null && SETTLED.has(phase)) touchPeers(appSessionId);
+  }, [appSessionId, phase, inView]);
 }
 
 function PeersBody({ state, ctx }: { state: PeersHandle; ctx: PanelToolContext }) {
   const snapshot = useSyncExternalStore(state.subscribe, state.snapshot);
-  const { appSessionId, visible } = ctx;
+  const { appSessionId } = ctx;
+  const shown = useShown(); // a hidden window holds nothing of main's either
+  const visible = ctx.visible && shown;
   useEffect(() => state.follow(appSessionId), [state, appSessionId]);
   useEffect(() => (appSessionId !== null && visible ? showPeers(appSessionId) : undefined), [appSessionId, visible]);
   useTurnEnds(appSessionId, visible);
