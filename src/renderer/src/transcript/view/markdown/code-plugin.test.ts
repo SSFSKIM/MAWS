@@ -297,3 +297,32 @@ describe('the highlighter at the edges of what it can infer (perf-under-load M5a
     expect(plugin.cached().streams).toBe(0);
   });
 });
+
+// UX wave U3b, landing 2 (acceptance 26; the ruling of 2026-12-04): the idle warm-up's steps make the highlighter real
+// blocks use and tokenize short samples on it, and keep nothing: no answer, no live stream, no candidate.
+describe('the warm-up target', () => {
+  it('makes the highlighter and tokenizes its samples, keeping nothing in any of the three stores', async () => {
+    const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
+    await highlight(plugin, 'const kept = 1;', 'ts'); // something cached before, so "unchanged" is not "empty"
+    const before = plugin.cached();
+    const warm = plugin.warm;
+    expect(warm.has('python')).toBe(false);
+    warm.create('python');
+    expect(warm.has('python')).toBe(true);
+    await expect.poll(() => warm.ready('python')).toBe(true);
+    for (let n = 0; n < warm.samples('python'); n += 1) warm.sample('python', n);
+    expect(warm.samples('python')).toBeGreaterThanOrEqual(3);
+    expect(plugin.cached()).toEqual(before);
+  });
+
+  it('shares its highlighter with real requests: one a request made is not made again, and a block still answers after warming', async () => {
+    const plugin = createTranscriptCodePlugin({ themes: [...THEMES] });
+    await highlight(plugin, 'x = 1', 'python');
+    expect(plugin.warm.has('python')).toBe(true);
+    expect(plugin.warm.ready('python')).toBe(true);
+    plugin.warm.create('json');
+    await expect.poll(() => plugin.warm.ready('json')).toBe(true);
+    plugin.warm.sample('json', 0);
+    expect(text(await highlight(plugin, '{"a": 1}', 'json'))).toBe('{"a": 1}');
+  });
+});
