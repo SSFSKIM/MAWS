@@ -353,13 +353,16 @@ describe('a stream and its mark', () => {
 });
 
 describe('a file is served safely', () => {
-  it('with nosniff, a sandbox and no cache on every answer; a PNG and an MP4 inline, an SVG and HTML a download', async () => {
+  it('with nosniff, a sandbox and no cache on every answer; a PNG and an MP4 inline under their types, an SVG, HTML and a script a download of bytes', async () => {
     const m = await machine();
+    // A file not shown inline is served as bytes whatever type its envelope gives, so no stored file comes back under a
+    // type a browser runs, a page's `<script src>` or a worker's `register()` among the ways it could be loaded.
     const kinds = [
-      ['image/png', 'inline'],
-      ['video/mp4', 'inline'],
-      ['image/svg+xml', 'attachment'],
-      ['text/html', 'attachment'],
+      ['image/png', 'inline', 'image/png'],
+      ['video/mp4', 'inline', 'video/mp4'],
+      ['image/svg+xml', 'attachment', 'application/octet-stream'],
+      ['text/html', 'attachment', 'application/octet-stream'],
+      ['text/javascript', 'attachment', 'application/octet-stream'],
     ] as const;
     const made = kinds.map(([type], i) => ({ bytes: bytesOf(10 + i, 64 + i), type }));
     const records = made.map((f, i) => wholeRecord('task', `t-file-${i}`, { n: i }, { bytes: [{ sha256: sha(f.bytes), size: f.bytes.length, type: f.type }] }));
@@ -369,11 +372,11 @@ describe('a file is served safely', () => {
       expect(answered.headers.get('content-security-policy'), what).toBe("sandbox; default-src 'none'");
       expect(answered.headers.get('cache-control'), what).toBe('private, no-store');
     };
-    for (const [i, [type, disposition]] of kinds.entries()) {
+    for (const [i, [type, disposition, served]] of kinds.entries()) {
       const answered = await owner.browserFetch(fileOf(m, 'task', `t-file-${i}`, made[i].bytes));
       expect(answered.status, type).toBe(200);
-      expect(answered.headers.get('content-type')).toBe(type);
-      expect(answered.headers.get('content-disposition')).toBe(disposition);
+      expect(answered.headers.get('content-type'), type).toBe(served);
+      expect(answered.headers.get('content-disposition'), type).toBe(disposition);
       safe(answered, type);
     }
     // A refusal of the file's route is an answer of it too: the way in's, the Worker's own guard's, the record's, the range's.
