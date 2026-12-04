@@ -38,7 +38,7 @@ import { Bindings } from './bindings';
 import { readContinuation, readConversationPast, storeTranscript } from './continuation';
 import type { FileReader, LastWord } from './chain-follower';
 import { Discovery, mapConcurrent, matchesKnown, SUMMARY_CONCURRENCY, type ListedTranscript, type StoreHooks } from './discovery';
-import { Follow, FsFileReader, QuietFollow, SNAPSHOT_WAIT_MS, type FollowOptions, type HistoryPage, type HistoryRequest } from './follow'; // perf-under-load M12: QuietFollow
+import { Follow, FsFileReader, QuietFollow, SEAM_READING, SNAPSHOT_WAIT_MS, type FollowOptions, type HistoryPage, type HistoryRequest } from './follow'; // perf-under-load M12: QuietFollow, SEAM_READING
 import { HolderRegistry, type HolderDeps } from './holders';
 import { isMissing } from './sidecars';
 import type { StorePaths } from './paths';
@@ -512,7 +512,9 @@ export class FsService {
     if (this.replays?.snapshot(appSessionId)) return null;
     const follow = await this.historyFollow(appSessionId, true);
     await backfilled(follow);
-    if (!follow.backfillDone) return null;
+    // perf-under-load M12's review: still reading (a long transcript, read again after its follow was let go) is not "no
+    // history before the seam": the caller gets SEAM_READING and asks again. A read that failed has none.
+    if (!follow.backfillDone) return follow.state === 'error' ? null : SEAM_READING;
     const launched = await journal();
     return launched === null ? null : follow.seamCursor(launched);
   }

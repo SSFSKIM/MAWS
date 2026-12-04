@@ -34,7 +34,8 @@ import { readFileSync } from 'node:fs';
 import { ProcessTable } from './process-table';
 // C12 end
 import { FileSessionStateStore } from './store/file-session-state-store';
-import { FsService } from './fs/service'; // UX wave, ticket 777
+import { FsService, type InterestSource } from './fs/service'; // UX wave, ticket 777; perf-under-load M12: InterestSource
+import { FsFileReader } from './fs/follow'; // perf-under-load M12's review: a slow read
 import { SessionStream } from './session-stream'; // UX wave, ticket 777
 import { DEBOUNCE_MS, SETTLE_MS } from './fs/watcher'; // UX wave, ticket 777
 import { longTranscript, turnLines, LONG_DIR, LONG_SESSION } from '../../test/support/long-transcript'; // UX wave, ticket 777
@@ -789,6 +790,85 @@ describe('session.events of a live launch reaches the transcript before it (tick
     expect(older.flatMap((e) => (e.kind === 'user.message' && typeof e.content === 'string' ? [e.content.split(' ').slice(0, 2).join(' ')] : []))).toEqual(Array.from({ length: 6 }, (_, i) => `prompt ${i + 1}`));
     transport!.exit(0);
     await host.ipc.table.get(id)!.exited;
+  });
+});
+
+// perf-under-load M12's review (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-52): a tab left unshown
+// past the grace lets its quiet follow go, so switching back reads the transcript again. When that read outlasts the
+// live first page's wait, the page still carries a cursor, and the pages before it come once the read is through.
+describe('the live first page while the transcript is read again (perf-under-load M12)', () => {
+  let fixture: StoreFixture;
+  let fs: FsService | null = null;
+  beforeEach(async () => {
+    fixture = await StoreFixture.create();
+  });
+  afterEach(async () => {
+    fs?.stop();
+    fs = null;
+    await fixture.dispose();
+  });
+
+  it('answers a cursor while the read outlasts its wait, and the pages before it once the read is through', { timeout: 30_000 }, async () => {
+    await fixture.addTranscript(LONG_DIR, LONG_SESSION, longTranscript(6));
+    let slowMs = 0; // each read of the transcript waits this long: a long transcript read again
+    fs = new FsService({
+      paths: fixture.paths,
+      emit: () => true,
+      reconcileMs: 20,
+      releaseMs: 100,
+      openReader: (locate) => {
+        const reader = new FsFileReader(locate);
+        return { stat: () => reader.stat(), read: async (offset, length) => (slowMs > 0 && (await new Promise((resolve) => setTimeout(resolve, slowMs))), reader.read(offset, length)) };
+      },
+    });
+    await fs.start();
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
+    const id = 'app-switched' as AppSessionId;
+    fs.bind([{ sessionId: LONG_SESSION, appSessionId: id }]);
+    let shown = new Set<AppSessionId>([id]);
+    const listeners = new Set<() => void>();
+    fs.watchInterest({ set: () => new Set([id]), shown: () => shown, onChange: (listener) => (listeners.add(listener), () => listeners.delete(listener)) } satisfies InterestSource);
+    const service = fs;
+    const host = engineHost({
+      diskEvents: (appSessionId, request, quiet) => service.eventsSnapshot(appSessionId, null, request, quiet),
+      diskSeam: (appSessionId, journal) => service.historySeam(appSessionId, journal),
+      checkRelay: async () => OK_RELAY, captureEnv: async () => ({ PATH: '/usr/bin' }),
+      spawn: () => scriptedTransport({ onWrite: autoResponder(handshakeResponder()) }),
+    });
+    await host.call('session.launch', { spec: spec({ appSessionId: id }) });
+    await until(() => host.statuses(id).some((s) => s.process === 'ready'), 'ready');
+    const prompts = (events: readonly SessionEvent[]) => events.flatMap((e) => (e.kind === 'user.message' && typeof e.content === 'string' ? [e.content.split(' ').slice(0, 2).join(' ')] : []));
+    const first = await host.call('session.events', { appSessionId: id, afterSeq: null, limit: null }); // the tab's first page: its follow warm
+    expect(first.earlier).toBeDefined();
+
+    // another tab in front past the grace: the quiet follow goes; then a long read on the switch back
+    shown = new Set();
+    for (const listener of listeners) listener();
+    await until(() => service.state().followed.length === 0, 'the quiet follow let go');
+    slowMs = 5_000; // longer than the live page's 2 s wait (SNAPSHOT_WAIT_MS) and the page before it's
+    shown = new Set([id]); // switched back: told, as main's report tells it
+    for (const listener of listeners) listener();
+    const started = Date.now();
+    const back = await host.call('session.events', { appSessionId: id, afterSeq: null, limit: null });
+    expect(Date.now() - started).toBeLessThan(2_900); // it waited its while, not for the whole read
+    expect(back.earlier, 'a cursor though the transcript is still being read').toBeDefined();
+
+    // the window's pager asks the page before it again while the host says it is still reading (older.ts `read`)
+    const pages: SessionEvent[][] = [];
+    let asks = 0;
+    for (let earlier: EventId | undefined = back.earlier; earlier !== undefined; ) {
+      const page: CommandOutput<'session.events'> = await host.call('session.events', { appSessionId: id, afterSeq: null, limit: null, before: earlier });
+      asks += 1;
+      if (page.events.length === 0 && !page.complete) {
+        expect(page.earlier, 'still reading: the same cursor, asked again').toBe(earlier);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        continue;
+      }
+      pages.unshift(page.events);
+      earlier = page.earlier;
+    }
+    expect(asks).toBeGreaterThan(pages.length); // at least one answer said it was still reading
+    expect(prompts(pages.flat())).toEqual(Array.from({ length: 6 }, (_, i) => `prompt ${i + 1}`));
   });
 });
 
