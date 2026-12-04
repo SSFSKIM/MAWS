@@ -244,8 +244,8 @@ export class StoreMember {
   }
 
   /** Uploads `bytes` for the machine under `name` (their own hash unless given), by a way in; the app's proof signs the
-   * name as the body's hash, which the bucket then holds the bytes to. */
-  async upload(way: Way, machine: string, bytes: Uint8Array, name: Hex64 = createHash('sha256').update(bytes).digest('hex')): Promise<Answered> {
+   * name as the body's hash, which the bucket then holds the bytes to. `headers` are added (a seam's, BUCKET_FAULT_HEADER). */
+  async upload(way: Way, machine: string, bytes: Uint8Array, name: Hex64 = createHash('sha256').update(bytes).digest('hex'), headers: Record<string, string> = {}): Promise<Answered> {
     const path = storeUploadPath(machine, name);
     const body = bytes as unknown as BodyInit;
     if (way === 'browser') {
@@ -258,6 +258,7 @@ export class StoreMember {
           Origin: SITE_ORIGIN,
           'Content-Type': 'application/octet-stream',
           ...(this.token ? { Cookie: `__Host-store-session=${this.token}` } : {}),
+          ...headers,
         },
         body: bytes as never,
       });
@@ -266,7 +267,7 @@ export class StoreMember {
     const proof = await this.proof({ method: 'PUT', path, body: name });
     const response = await fetch(`${this.hub.url}${path}`, {
       method: 'PUT',
-      headers: { 'x-desk-standin-user': this.email, 'Content-Type': 'application/octet-stream', 'X-Store-Request': encodeStoreRequest(proof) },
+      headers: { 'x-desk-standin-user': this.email, 'Content-Type': 'application/octet-stream', 'X-Store-Request': encodeStoreRequest(proof), ...headers },
       body,
     });
     return answered(response);

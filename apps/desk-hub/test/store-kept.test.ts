@@ -9,12 +9,14 @@ import { DAY_MS, PURGE_WAIT_MS, SILENCE_MS } from '../src/objects/store-times';
 import { ADMIN, ORG, startLocalHub, type LocalHub } from './support/local';
 import { TestOrg } from './support/rl1';
 import { entryOf, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
+import { StoreMember } from './support/store-member';
 
 const SITES = ['site.test'];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const HOUR_MS = 3_600_000;
 let hub: LocalHub;
 let org: TestOrg;
+let member: StoreMember;
 const machines: StoreMachine[] = [];
 let named = 0;
 
@@ -78,6 +80,7 @@ beforeAll(async () => {
   hub = await startLocalHub({ store: { sites: SITES } });
   hub.expectRuntimeLog(/a failure the suite injected/);
   org = await TestOrg.root(hub);
+  member = await StoreMember.owner(org);
 });
 afterAll(async () => {
   for (const m of machines) m.close();
@@ -206,6 +209,23 @@ describe('a machine that goes', () => {
     await finishPurge(m);
     expect(await hub.bucketKeys(prefix(m))).toEqual([]);
     expect(await hub.storeView(m.ref)).toMatchObject({ rows: 0, purging: null, maxLink: null });
+  });
+
+  it('is purged a day after it left when only a member ever wrote to its store, and shown as no store machine till then', async () => {
+    const m = await machine();
+    const file = bytesOf(8, 256);
+    expect((await member.upload('app', m.ref, file)).status).toBe(200);
+    expect(await hub.bucketKeys(prefix(m))).toEqual([`${prefix(m)}${sha(file)}`]);
+    const listed = (await member.fetch('app', '/api/store/machines')).body.machines as Array<{ ref: string; store: boolean }>;
+    expect(listed.find((x) => x.ref === m.ref)).toMatchObject({ store: false });
+    await remove(m);
+    expect((await hub.storeOwed()).owed.map((o) => o.ref)).toContain(m.ref);
+    await hub.storeOwed(DAY_MS);
+    await hub.registrySweep();
+    expect((await hub.storeView(m.ref)).purging).not.toBeNull();
+    await finishPurge(m);
+    expect(await hub.bucketKeys(prefix(m))).toEqual([]);
+    expect(await hub.storeView(m.ref)).toMatchObject({ rows: 0, purging: null });
   });
 
   it('keeps its copy when it is listed again within the day', async () => {
