@@ -35,6 +35,7 @@ import {
   probeRolesOf,
   probeOffReason,
   productRefusal,
+  drainedCounts,
   promptAskCheck,
   shownCheck,
   unanswered,
@@ -557,6 +558,23 @@ describe('the validity checks', () => {
     expect(promptAskCheck([{ id: 's1', counts: [counts({ prompts: { asked: 1, answered: 1 } })], liveSeconds: 125 }])).toMatchObject({ ok: false, detail: expect.stringMatching(/s1 asked 1 in 125 s/) });
     expect(promptAskCheck([{ id: 's1', counts: [], liveSeconds: 125 }])).toMatchObject({ ok: false, detail: 's1 has no counts' });
     expect(promptAskCheck([{ id: 's1', counts: [counts()], liveSeconds: null }])).toMatchObject({ ok: false, detail: 's1 has no recorded start' });
+  });
+  // board 951, Landing 3's counted run at 21592cd9a: the final counts were read a fixed while after the drain, so an ask
+  // that fired in that while (an unshown session's, open the host's 4 s until refused) was read open. Each session's
+  // asks start at its attach, so the unshown sessions' run in step and all were read open at once (16 of 17, nine times).
+  // The counts the check reads are the ones read once every ask they hold is answered, or the last read at the bound.
+  test('the final counts are read once their asks are drained, an ask that fired after a first drained read waited for', async () => {
+    const reads = [counts({ prompts: { asked: 17, answered: 16 } }), counts({ prompts: { asked: 17, answered: 17 } })];
+    let at = 0;
+    const read = async () => [reads[Math.min(at++, reads.length - 1)]!];
+    const drained = (list: StubCounts[]) => list.every((c) => c.prompts.asked === c.prompts.answered);
+    const sleep = async () => {};
+    expect(await drainedCounts(read, drained, { byMs: 15_000, pauseMs: 500, sleep, now: () => 0 })).toEqual([reads[1]]);
+    // never drained: the last read at the bound, which the check then judges
+    let clock = 0;
+    const open = async () => [reads[0]!];
+    expect(await drainedCounts(open, drained, { byMs: 15_000, pauseMs: 500, sleep: async (ms) => void (clock += ms), now: () => clock })).toEqual([reads[0]]);
+    expect(clock).toBe(15_000);
   });
   test('prompt asks: a process ended with an ask in flight leaves that one unanswered, and only that one', () => {
     // the idle release ends a session with no tab after its idle time, which can land within the host's 4 s answer of an

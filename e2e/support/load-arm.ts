@@ -24,6 +24,7 @@ import {
   probeDelta,
   probeGaps,
   probeRolesOf,
+  drainedCounts,
   promptAskCheck,
   samplesIn,
   shownCheck,
@@ -367,14 +368,13 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     for (const s of scene.sessions) engineIds.set(s.id, await engineIdOf(scene.page, s.id));
     runs.push(...(await playWindows(scene, o.config.windows.filter((w) => w.name !== 'floor'), hooks)));
 
-    // the prompt asks drained (each answered), a probe period past the streams' last frame, then the stubs' last counts
-    // and the host's last line
+    // a probe period past the streams' last frame, then the stubs' last counts, read once the prompt asks they hold are
+    // drained (each answered; board 951: an ask that fires during the wait is given its answer, drainedCounts), and the
+    // host's last line
     const countsOf = (all: Map<string, StubCounts[]>, x: SceneSession) => all.get(engineIds.get(x.id)!) ?? [];
     const drained = (all: Map<string, StubCounts[]>) => scene.sessions.every((x) => countsOf(all, x).reduce((n, c) => n + c.prompts.asked - c.prompts.answered, 0) === 0);
-    const drainBy = Date.now() + 15 * SEC;
-    while (!drained(await scene.stubs()) && Date.now() < drainBy) await sleep(500);
     await sleep(probeMs * 2 + 2 * SEC);
-    const counts = await scene.stubs();
+    const counts = await drainedCounts(() => scene.stubs(), drained, { byMs: 15 * SEC, pauseMs: 500, sleep });
     const lines = probeLines(scene.probeDir);
     const linesAt = Date.now();
     // a single run's build has the probe; an A/B/A's arms are launched without it (DL-54), and a base before it has none

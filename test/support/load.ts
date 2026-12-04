@@ -722,6 +722,23 @@ export function unanswered(starts: readonly { launch: string }[], counts: readon
   return starts.map((x) => x.launch).filter((launch) => !counts.some((c) => c.launch === launch && (c.ack === token || c.exited)));
 }
 
+/**
+ * The stubs' counts the prompt asks check reads (board 951): read now, and again every `pauseMs` while some ask they hold
+ * is open, until none is or `byMs` has passed; the last read either way. An unshown session's ask is open the host's 4 s
+ * until refused, and the sessions' asks run in step from their attach, so a single read at a fixed moment can find every
+ * unshown session's latest ask open at once; one never answered stays open to the bound and the check says so.
+ */
+export async function drainedCounts<T>(read: () => Promise<T>, drained: (counts: T) => boolean, o: { byMs: number; pauseMs: number; sleep: (ms: number) => Promise<void>; now?: () => number }): Promise<T> {
+  const now = o.now ?? Date.now;
+  const by = now() + o.byMs;
+  let counts = await read();
+  while (!drained(counts) && now() < by) {
+    await o.sleep(o.pauseMs);
+    counts = await read();
+  }
+  return counts;
+}
+
 const check = (name: string, problems: string[]): Validity => ({ check: name, ok: problems.length === 0, detail: problems.join('; ') });
 const sumFrames = (counts: readonly StubCounts[]) => {
   const out: Record<string, number> = {};
