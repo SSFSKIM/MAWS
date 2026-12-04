@@ -405,7 +405,9 @@ function streamQuery(url: URL): { kind: string; project: string; writer: string;
 }
 
 /** The types a file is shown inline as: raster images and videos. Every other type, an SVG or HTML among them, is a
- * download, since a document opened on the site's origin could run script there, and that origin's code can press. */
+ * download, since a document opened on the site's origin could run script there, and that origin's code can press; and
+ * it is served as `application/octet-stream` whatever its envelope says, so no stored file comes back under a type a
+ * browser runs, however a page loads it (a `<script src>`, a worker's `register()`). */
 const INLINE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'video/mp4', 'video/quicktime', 'video/webm']);
 
 /** Whether `pathname` is a file's route: every answer to it is a file's, a refusal's and a failure's included. */
@@ -439,8 +441,8 @@ function byteRange(header: string | null, size: number): { offset: number; lengt
 
 /**
  * A file, through the record the request names: the Store answers its key, size and type only when that record's
- * shown copy names it and the member may read it. Streamed from the bucket, whole or by one range, with the type the
- * machine gave, inline for a raster image or a video and a download otherwise; the Worker adds the three safe headers
+ * shown copy names it and the member may read it. Streamed from the bucket, whole or by one range: inline under the type
+ * the machine gave for a raster image or a video, a download of bytes otherwise; the Worker adds the three safe headers
  * (`setFileHeaders`).
  */
 async function fileAnswer(request: Request, url: URL, env: Env, store: DurableObjectStub<Store>, caller: Parameters<Store['file']>[0], sha256: string): Promise<Response> {
@@ -456,10 +458,11 @@ async function fileAnswer(request: Request, url: URL, env: Env, store: DurableOb
   }
   const object = await env.STORE_BYTES!.get(key, range ? { range } : undefined);
   if (object === null) return refuseMember('not-found');
+  const inline = INLINE_TYPES.has(type);
   const headers = new Headers({
-    'Content-Type': type,
+    'Content-Type': inline ? type : 'application/octet-stream',
     'Accept-Ranges': 'bytes',
-    'Content-Disposition': INLINE_TYPES.has(type) ? 'inline' : 'attachment',
+    'Content-Disposition': inline ? 'inline' : 'attachment',
   });
   // The bucket's body is of a known length, which the answer carries.
   if (!range) return new Response(object.body, { status: 200, headers });
