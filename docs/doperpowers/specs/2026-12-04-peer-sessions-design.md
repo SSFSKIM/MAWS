@@ -1,6 +1,6 @@
 # Peer sessions: a session's spawner and the sessions it spawned, beside its conversation (2026-12-04)
 
-> **Status:** written for the owner's request of 2026-12-04. The rulings under "What the owner ruled" are the owner's: R1 to R4 came with the request, and R5 to R8 are the owner's answers to this document's first forks. One independent review has run and its eleven findings are built into the design (Decision Log 12 to 22). "Open forks for the owner" lists what that review turned into new calls. No ticket is registered yet; the session that lands master registers it.
+> **Status:** written for the owner's request of 2026-12-04. The rulings under "What the owner ruled" are the owner's: R1 to R4 came with the request, and R5 to R11 are the owner's answers to this document's forks. Two independent reviews have run, of eleven and twelve findings; all are built into the design or, for one, scoped out by the landing session (Decision Log 12 to 22 and 26 to 37). No ticket is registered yet; the session that lands master registers it.
 >
 > **Root:** `docs/charter.md`. **Child:** none of C1 to C12; an owner's feature of its own, as the Task Board's and the question sheet's are. **Parent pin:** the charter's blob `bb80d05b532be16227920d9bcc4fdad3162c327a`, read at master `6b9e3b66a62975af3b1b118bb0f67b53db1410eb`. D-1 binds: the engine is driven, never patched. X2 gains one namespace, `peers.*`, additively; no other contract of X1 to X8 changes.
 >
@@ -12,7 +12,7 @@
 
 Sessions the owner runs do not work alone. One session spawns others through sminos to carry parts of its work, on the same Mac or on a cloud machine, and they message each other while the owner looks at one of them. Today MAWS shows a session's subagents in the Agents tool, and shows nothing of the sessions it spawned: to see what a spawned session is doing, the owner finds it in the sidebar by its name, if it is listed there at all, or goes to a terminal.
 
-After this work, a session's side panel has a **Peers** tool beside Agents. It lists the session that spawned this one and the sessions this one spawned, with each one's name, what it works on and whether it is working, waiting or stopped. A spawned session that spawned others of its own opens to show them, one level at a time. Choosing a row opens that session's conversation inside the panel, where the owner reads it as it streams and types to it; what they type arrives in that session as if typed into it. **Open in tab** makes it a full tab.
+After this work, a session's side panel has a **Peers** tool beside Agents. It lists the session that spawned this one and the sessions this one spawned, with each one's name, what it works on and whether it is working, waiting or stopped. A spawned session that spawned others of its own opens to show them, one level at a time. Choosing a row opens that session's conversation inside the panel, where the owner reads it as it streams and types to it; what they type arrives in that session as if typed into it, a command included. **Open in tab** makes it a full tab.
 
 To see it working: in a session open in MAWS, ask it to run `sminos spawn helper - <<< "say hello and wait"`. Shortly after, the Peers tool lists `helper` under Started. Choose it: its conversation opens in the panel. Type "what are you doing?" and watch it answer there.
 
@@ -21,13 +21,14 @@ To see it working: in a session open in MAWS, ask it to run `sminos spawn helper
 - [x] (2026-12-04) The owner asked for the feature and chose who is listed, where, how a peer opens and how input reaches it (R1 to R4).
 - [x] (2026-12-04) The code of both repositories read for the questions the design had to answer ("What exists"), with one listing of the owner's fleet read for counts.
 - [x] (2026-12-04) The first writing, reread by its writer (`e6221c208`).
-- [x] (2026-12-04) The owner's answers to the seven forks (R5 to R8).
-- [x] (2026-12-04) One independent review: eleven findings, five of them blocking, all taken (Decision Log 12 to 22). The agreements with Fleet View's holder and with the UX wave's session written in (Decision Log 23, 24). Reread by its writer.
-- [ ] The buildability review of the execution section, and a second read of this revision, run by the landing session.
-- [ ] The owner's answers to "Open forks for the owner".
-- [ ] S1: sminos publishes the edge where it is missing, safely and in order (doperpowers).
+- [x] (2026-12-04) The owner's answers to the first seven forks (R5 to R8).
+- [x] (2026-12-04) The first independent review: eleven findings, five of them blocking, all taken (Decision Log 12 to 22). The agreements with Fleet View's holder and with the UX wave's session written in (Decision Log 23, 24). Reread by its writer (`641a3dd06`).
+- [x] (2026-12-04) The owner's answers to the second forks (R9 to R11): commands typed in the panel run.
+- [x] (2026-12-04) The second independent review, of that revision: twelve findings, six of them blocking. Eleven are built in; the third, a retired cloud peer in the Ended fold, is scoped out by the landing session (Decision Log 26 to 37). Reread by its writer.
+- [ ] A narrow third review of this revision's fixes, and the buildability review of the execution section, run by the landing session.
+- [ ] S1: sminos publishes the edge where it is missing, safely and in order, and takes a guarded send (doperpowers).
 - [ ] M0: the facts not yet observed.
-- [ ] M1: the read: the machine's listing in the spine, and the reader's projection in main.
+- [ ] M1: the read: the machine's listing in the daemon, and the reader's projection in main.
 - [ ] M2: the Peers tool: the list, its disclosure and its states.
 - [ ] M3: the drill-in, the peer input and Open in tab.
 - [ ] M4: waking a stopped thread of this Mac.
@@ -37,17 +38,17 @@ To see it working: in a session open in MAWS, ask it to run `sminos spawn helper
 
 - **sminos**: the plugin through which Claude Code sessions find, message and spawn each other. Its code is in the doperpowers repository (`sminos/skills/sminos/scripts/sminos.py` and the modules beside it); its command is `sminos`. MAWS already runs that command from its spine for the Task Board (`src/services/task-board/`).
 - **Lane B, lane A.** A session MAWS itself launched and runs is lane B. Every other session is lane A: one a person opened in a terminal, or one sminos spawned in the background. MAWS reads a lane A session's transcript and drives it through the bridge sminos runs beside it (`docs/doperpowers/specs/2026-10-26-remote-layer-design.md` §3).
-- **Member, thread, seat.** Every session that loads sminos is a *member* of the sminos project it works in, a lane B session included: MAWS's launch sets `SMNS_MEMBER` and `MAWS_LANE=B` (`src/engine-host/launch.ts:182-194`). A *thread* is a lane A session as sminos keeps it across its stops: sminos wakes it when a message arrives. A *seat* is a thread sminos spawned. A lane B session is a member and no thread: sminos never wakes it (`sminos.py:17706`).
+- **Member, thread, seat.** Every session that loads sminos is a *member* of the sminos project it works in, a lane B session included: MAWS's launch sets `SMNS_MEMBER` and `MAWS_LANE=B` (`src/engine-host/launch.ts:182-194`). A *thread* is a lane A session as sminos keeps it across its stops: sminos wakes it when a message arrives. A *seat* is a thread sminos spawned; a seat has an id of its own, which is its first session's, and may later be filled by another session. A lane B session is a member and no thread: sminos never wakes it (`sminos.py:17706`).
 - **Spawner, spawned.** `sminos spawn <alias> …` starts a seat. The session that ran it is the seat's spawner. sminos calls the two siblings (`sminos.py:16543-16548`): the spawner is recorded as provenance and has no authority over the seat.
 - **Peer**: in this document, and in the tool, a session's spawner and the sessions it spawned (R1). Not its channel-mates, and not everyone it has messaged.
 - **The shown session**: the session of the tab the side panel belongs to, `PanelToolContext.appSessionId` (`src/renderer/src/panel/tool.ts:24-26`).
 - **Row**: one session as `sminos list --json` prints it (`member_json`, `sminos.py:4670-4699`).
 - **The machine's listing**: every row this machine's sminos can read. It is the machine's, not a person's: it can hold rows the member signed in to the app may not see (What exists).
 - **The reader**: the member signed in to this app. **Projection**: what of the machine's listing this reader may see, worked out in main before anything reaches a window (§3).
-- **Listed row**: another machine's session as that machine's endpoint signed it for this reader (`RemoteRowSchema`, `src/shared/ipc/schema/org.ts:576-593`). Its key is the machine's ref and the session id together (`listingKey`, `src/main/org/rows.ts:98`).
+- **Listed row**: another machine's session as that machine's endpoint signed it for this reader (`RemoteRowSchema`, `src/shared/ipc/schema/org.ts:576-593`). Its key is the machine's ref and the listing's session id together (`listingKey`, `src/main/org/rows.ts:98`); that id is the engine's for a lane A session and MAWS's `appSessionId` for a lane B one (`org.ts:578`).
 - **Port**: the one object through which MAWS sends words to a session and stops its turn, chosen from the session's record and state, never by a component (`src/renderer/src/session/controls/controls-for.ts:1-13`).
-- **Acquiring a session**: starting an engine process for a record that has none (`acquireSession`, `src/renderer/src/sessions/acquire.ts:25`). Every path that does it goes through that one function.
-- **Endpoint, roster.** `mawsd` is the daemon each machine runs; its endpoint (`src/endpoint/`) is what other machines' apps reach. The roster is the set of machines this app holds a link to (`src/main/machines/remote/source.ts:1-8`).
+- **Acquiring a session**: starting an engine process for a record that has none.
+- **`mawsd`, the spine, main.** `mawsd` is the daemon each machine runs. The spine, the machine's services, runs inside it; Electron's main process holds only a mirror of the spine's records and reaches its services by commands (`src/main/sessions/daemon-spine.ts:1-5`; `SpineView`, `src/shared/spine/view.ts:21-44`). `mawsd`'s endpoint (`src/endpoint/`) is what other machines' apps reach. The roster is the set of machines this app holds a link to (`src/main/machines/remote/source.ts:1-8`).
 
 ## What the owner ruled
 
@@ -62,12 +63,15 @@ The owner then chose among options the landing session offered:
 - **R3. Opening.** The peer's conversation opens inside the panel, as a subagent's drill-in does, where the owner can read it and type to it directly. An "Open in tab" button opens it as a full tab.
 - **R4. Input.** What the owner types reaches the peer as if typed into it directly (the lane A send path), not as a sminos message.
 
-And, the same day, on the forks this document first put (relayed by the landing session):
+And, the same day, on the forks this document put (each relayed by the landing session):
 
 - **R5. A spawned session's own spawned sessions.** A row whose session spawned sessions of its own gets a disclosure, opening one level at a time, deeper on demand, as an Agents row does. (This document had recommended one level only.)
-- **R6. Ended peers.** An Ended fold, closed at first; a row opens its conversation read only.
+- **R6. Ended peers.** An Ended fold, closed at first; a row opens its conversation read only. The second review narrowed what the fold can hold; §6 and "For the owner to know" say how.
 - **R7. Typing to a stopped peer.** The first message wakes it through sminos and it stays a seat.
-- **R8. The rest stand as proposed, the owner not objecting:** a row is the alias and what the session works on; a spawner the owner may not see is one quiet line; no Peers card and no count on the icon for now; the words under Interfaces.
+- **R8. Standing as proposed, the owner not objecting:** a row is the alias and what the session works on; a spawner the owner may not see is one quiet line; no Peers card and no count on the icon for now; the words under Interfaces.
+- **R9. An ended thread's tab is read only**, for sessions Peers has shown.
+- **R10. A command typed in the panel runs.** Text beginning with `/` typed in the panel runs as a command, "like a real session", exactly as if typed in the tab. (This document had recommended refusing it.)
+- **R11. Standing, the owner not objecting:** a peer MAWS cannot verify for the signed-in member is not shown at all; an edge sminos withholds is withheld from its owner too; the sentence on a stopped thread.
 
 ## What exists
 
@@ -77,23 +81,28 @@ And, the same day, on the forks this document first put (relayed by the landing 
 - **A row carries both.** `member_json` gives each row `by`, `origin`, `former`, `thread`, `opened` (`spawned` or `human`), `kind`, `seat`, `machine`, `local`, `state`, `charge` (what it works on) and `status` (`sminos.py:4679-4687`).
 - **A row of this machine reads its origin from the record, unredacted.** A row of another machine takes its origin from the `joined` that machine published; a row of this machine takes it straight from the record (`sminos.py:7439-7444`). `--org` leaves `controller` and three other private fields out of a local row and leaves `origin` in (`sminos.py:4679-4693`).
 - **`by` is a name, not an identity.** On the owner's fleet, 2 of 20 spawners have been renamed since they spawned, and `by` also holds other words (a moved session's reads `move`).
-- **The audience rule.** A published `origin.spawnerSession` is written `null` when the spawner's audience does not contain the spawned session's own: "A spawner whose audience does not contain the session's own is named to no one" (`sminos.py:4916-4924`; `redact`, `sminos_audience.py:512-532`; MAWS's P5 O18 D4). MAWS's endpoint applies the same rule to what it relays and attests (`src/endpoint/rl10/log-relay.ts:448-459`, `src/endpoint/rl10/attest.ts:35-38`). `by` is published whatever the audience. Together with the point above: an edge the log withholds is still in this machine's own row.
-- **A spawn on another machine loses the id.** `sminos spawn … --on <vm>` runs only from a Mac and only onto a devcloud VM (`sminos_on.py:636-642`). The Mac sends the VM a request whose `by` holds the spawner's whole session id (`route_back`, `sminos_on.py:713-732`). The VM keeps it only to check that the new seat can reach its spawner (`read_request`, `sminos_on.py:228-233`), then records the seat as a terminal's spawn: `origin: {kind: "sminos-spawn"}` with no `spawnerSession` (`sminos.py:16508`, `16522-16523`).
-- **`former` is a hand-off, not a `/clear`.** `former` follows the `continues` edges a hand-off writes (`lineage`, `sminos.py:7234-7241`). At a `/clear`, sminos releases the old session's alias and renames it to its short id, and "nothing of the session left (its project, its reach) moves to the new one" (`release_alias`, `sminos.py:20925-20944`).
-- **Lists.** `sminos list --org --json` prints every row this machine can read: its own sessions, and every other machine's in each project the org's hub carries, from the copy of that project's log this machine follows (`cmd_list`, `sminos.py:20287-20318`). A seat this machine retired stays a row, state `retired`. An ended thread no seat here stands for, which is every ended thread of another machine, is a row only with `--all` or `--state retired` (`sminos.py:20291-20296`, `20310`). `seat` is the seat record on this machine, so `seat.created` exists for local rows only (`sminos.py:4619`). A row carries no time of its spawn.
-- **Stopping and waking.** A thread whose process ended stays a member, state `stopped`. A plain `sminos send <member> <msg>` to it records the message and then wakes it or holds the message for it; to a live member it delivers without touching its turn (`send_to_seat`, `sminos.py:18097-18126`, and the comment at `18140-18143`). `sminos resume` is not that: it passes `stop_turn=True` (`cmd_resume`, `sminos.py:17808-17819`) and stops a live background turn under the wake lock before it wakes (`sminos.py:17584-17596`). Both record the message first, under an id sminos makes (`deliver_verb`, `sminos.py:17822-17835`; `_send`, `sminos.py:18839-18868`); neither takes an id from its caller. On a machine with an endpoint, a person's `send` is recorded, pushed nowhere by the command, and delivered by sminos's daemon on the endpoint's verdict (`SendDelivery`, in the class's own words, `sminos.py:18483-18508`).
+- **The audience rule.** A published `origin.spawnerSession` is written `null` when the spawner's audience does not contain the spawned session's own (`sminos.py:4916-4924`; `redact`, `sminos_audience.py:512-532`; MAWS's P5 O18 D4). MAWS's endpoint applies the same rule to what it relays and attests (`src/endpoint/rl10/log-relay.ts:448-459`, `src/endpoint/rl10/attest.ts:35-38`). `by` is published whatever the audience.
+- **The rule's helper cannot say "unknown" for another machine's session.** `audience_of` answers `None` for a session of another machine whose policy this machine's endpoint has not given, the same `None` it answers for a session it knows to be listed (`sminos_audience.py:333-361`), and `contains(None, …)` is true: the whole org (`sminos_audience.py:401-405`). Today that is harmless, because a spawner is always a session of the same machine. It stops being harmless the moment a row names a spawner on another machine.
+- **A spawn on another machine loses the id, and the machine.** `sminos spawn … --on <vm>` runs only from a Mac and only onto a devcloud VM (`sminos_on.py:636-642`). The Mac sends the VM a request whose `by` holds the spawner's whole session id and its machine (`route_back`, `sminos_on.py:713-732`). The VM keeps the id only to check that the new seat can reach its spawner (`read_request`, `sminos_on.py:228-233`), then records the seat as a terminal's spawn: `origin: {kind: "sminos-spawn"}` with no `spawnerSession` (`sminos.py:16508`, `16522-16523`), and nothing of the machine.
+- **`former` is a hand-off, not a `/clear`.** `former` follows the `continues` edges a hand-off writes (`lineage`, `sminos.py:7234-7241`). At a `/clear`, sminos releases the old session's alias, and "nothing of the session left (its project, its reach) moves to the new one" (`release_alias`, `sminos.py:20925-20944`).
+- **A session can be joined more than once.** sminos appends another `joined` for the same session when its provenance is published again (`sminos.py:5200-5221`), so the latest `joined` of a session is not when it was spawned.
+- **Lists.** `sminos list --org --json` prints every row this machine can read: its own sessions, and every other machine's in each project the org's hub carries, from the copy of that project's log this machine follows (`cmd_list`, `sminos.py:20287-20318`). A seat this machine retired stays a row, state `retired`. An ended thread no seat here stands for, which is every ended thread of another machine and every ended session a person opened here, is a row only with `--all` or `--state retired` (`sminos.py:20291-20296`, `20310`). `seat.created` exists for local rows only (`sminos.py:4619`). A row carries no time of its spawn.
+- **What a machine tells its endpoint when a thread ends.** sminos's daemon sends the endpoint its members as the view holds them, which leaves ended ones out (`sminos_plane.py:2728-2731`), and sends `gone` for a session no longer among them (`sminos_uplink.py:2047`). The endpoint then withdraws the session's listing. So an ended thread of another machine has no listing here.
+- **Sending and waking.** A plain `sminos send <member> <msg>` to a stopped thread records the message and then wakes the thread or holds the message for it; to a live member it delivers without touching its turn (`send_to_seat`, `sminos.py:18097-18126`, and the comment at `18140-18143`). `sminos resume` is not that: it passes `stop_turn=True` (`cmd_resume`, `sminos.py:17808-17819`) and stops a live background turn before it wakes (`sminos.py:17584-17596`).
+- **What a send does not guard.** A seat's id is its first session's id. When that session ended and the seat was filled again, a `send` to that id is taken as a send to the seat and goes to whoever fills it now, with nothing binding it to the session the sender meant (`find_target`, `sminos.py:13653-13686`). `send_to_seat` can refuse a seat that no longer holds a named session, under the seat's lifecycle lock (`sminos.py:18107-18108`), but the command gives a caller no way to name one.
+- **What a send reports.** It records the message under an id sminos makes, which opens the frame the receiving session reads (`compose_frame`, `sminos.py:18085-18090`), and takes no id from its caller. Where the delivery is left to sminos's daemon, as a person's send is on a machine with an endpoint, the command prints that it recorded the event and for whom, and exits (`recorded_owed`, `sminos.py:18634-18639`). A later refusal of that message is not said to the sender.
 - **In flight, not on doperpowers' main** (told by the UX wave's session, 2026-12-04; doperpowers ticket 711, MAWS ticket 974): when MAWS frees a session it runs, it will tell sminos; the session's row will read `state: "stopped"` with `released: true`; a sminos message to it is held (exit 3) until MAWS restarts it, then delivered once; `sminos retire` will refuse such a session.
 
 ### Whose the machine's listing is
 
-- **A machine reads more than its signed-in member may.** The hub gives a machine a private stream when any of the machine's owners is in the stream's audience, and a machine's own writers whatever they are (`mayRead`, `apps/desk-hub/src/objects/project.ts:799-813`). So this Mac's sminos can list a private session that the member signed in to this app has no right to see.
-- **MAWS already keeps that line for listings.** Main holds the signed listings it verified for the signed-in member, and when another member signs in it drops the private ones read for the last (`sessionChanged`, `src/main/org/rows.ts:425-449`); a window is given only the current reader's rows (`rows`, `rows.ts:603-625`).
+- **A machine reads more than its signed-in member may.** The hub gives a machine a private stream when any of the machine's owners is in the stream's audience (`mayRead`, `apps/desk-hub/src/objects/project.ts:799-813`). So this Mac's sminos can list a private session that the member signed in to this app has no right to see.
+- **MAWS already keeps that line for listings.** Main holds the signed listings it verified for the signed-in member, and when another member signs in it drops the private ones read for the last (`sessionChanged`, `src/main/org/rows.ts:425-449`); a window is given only the current reader's rows (`rows`, `rows.ts:603-625`). When the held listings change, for the same member too, main works the rows out again and says so (`schedule`, `rows.ts:647-659`).
 - **A listing is keyed by machine and session together** (`rows.ts:98`). One engine session id can be held on two machines, and MAWS already has a regression test for exactly that (`src/renderer/src/stores/sheet.test.ts:261-274`).
 
 ### On the owner's fleet (read 2026-12-04 with `sminos list --org --all --json`; counts only)
 
 - 1,394 rows, 390 of them other machines', across 15 machines.
-- 20 of this Mac's seats carry `origin.spawnerSession`. All 20 resolve to a row in the same listing, and all 20 `joined` events in the logs carry it, so another machine's copy of the log names the spawner too. 7 of the 20 were spawned into a project other than their spawner's.
+- 20 of this Mac's seats carry `origin.spawnerSession`. All 20 resolve to a row in the same listing, and all 20 `joined` events in the logs carry it. 7 of the 20 were spawned into a project other than their spawner's.
 - No row of another machine carries `origin.spawnerSession`: the cloud seats for the reason the code above gives, the rest spawned from a terminal or by an older sminos.
 - Two live sessions MAWS runs are members, and one of them has spawned a seat that is live.
 - `sminos list --org --json` (145 rows, about 240 KB) and `sminos list --org --all --json` (1,394 rows, about 1.4 MB) each take 3 to 8 seconds of wall time on a loaded development Mac, and about 1.5 and 1.6 seconds of CPU.
@@ -101,23 +110,25 @@ And, the same day, on the forks this document first put (relayed by the landing 
 ### In MAWS: opening and driving a session MAWS does not run
 
 - **On another machine.** A lane A session of a roster machine arrives as a listed row whose address is `<machine ref>/<engine session id>` (`src/renderer/src/lane-a/remote-session.ts:1-15`). It opens as a tab through the lane's registered opener (`openListed`, `src/renderer/src/sessions/remote-openers.ts:29-35`). Its transcript is drawn from that machine's plane, held while a view is mounted (`src/renderer/src/lane-a/remote-source.ts:103-136`). Typed words go out as the act `sminos.send`, which the far endpoint checks at the grade `converse` and hands to sminos, whose bridge puts them into the running process (`src/main/lane-a/remote.ts:507-559`; `src/endpoint/offers.ts:370-372`). A send is refused `no-bridge` unless this device has the session's transcript watched and its bridge is live (`liveFor`, `remote.ts:229-238`).
+- **Another machine's session that MAWS runs there** is a listed row of lane B, keyed by its `appSessionId`. Once opened it has a record in main, with its `engineSessionId`, kept by main's remote lane B adapter (`src/main/lane-b/remote-session.ts`).
 - **On this Mac.** This Mac is not on its own roster (`src/main/machines/remote/source.ts:63`) and the app has no channel to its own endpoint (`src/endpoint/local-door.ts:3-6`). A terminal's or a background job's session here is an ordinary index record whose holder is `terminal` or `background_job`; MAWS drives it straight through its bridge's socket (`src/services/lane-a/discovery.ts:1-7`), and its port is lane A's while that bridge is live (`portFor`, `controls-for.ts:75-83`). So MAWS opens and drives a running lane A session of this Mac today.
-- **A session of this Mac that nobody holds** gets lane B's port, and a send to a record with no ready process acquires it, which resumes it under MAWS (`controls-for.ts:80-82`; `src/renderer/src/composer/submit/send-human-prompt.ts:75-80`). For a sminos thread that changes what it is: once MAWS runs it, sminos no longer wakes it. The UX wave's session confirms this hand-off in a tab is deliberate and stays. The same path gives a retired seat whose transcript is indexed a writable tab.
-- **What a send does besides choosing a port.** The lane A port sends text that begins with `/` as a command, not as words (`src/renderer/src/session/controls/lane-a.ts:399-401`). It can answer `unconfirmed` with a delivery key whose fate arrives later, and the composer draws those apart from the transcript (`lane-a.ts:404-414`; `PendingSends`, `src/renderer/src/composer/Composer.tsx:653`). `sendToSession` chooses a port and applies no rule to the text: the callers that take a person's words outside the composer each pass them through `neutraliseGrant` first, so typed text can never read as the consent sentence (`src/renderer/src/sidebar/QuickReply.tsx:30-33`; `src/renderer/src/side/card/CardThread.tsx:255-259`).
-- **What a mounted transcript can do.** `TranscriptSlot` draws any session by its id, a local one from this Mac's reads and a listed lane A one from its machine's plane (`src/renderer/src/transcript/view/TranscriptSlot.tsx:91-113`). For a local session it installs the file-rewind interface whether or not anything drives the session (`TranscriptSlot.tsx:138-146`). An editable bubble's default action edits the focused main pane's session, which is why the comment card binds edits to its own thread (`src/renderer/src/composer/resubmit-seam.ts:98-108`; `CardThread.tsx:230-234`), and an edit's resend acquires its session (`resubmit-seam.ts:303-315`).
+- **A session of this Mac that nobody holds** gets lane B's port, and a send to a record with no ready process acquires it, which resumes it under MAWS (`controls-for.ts:80-82`; `sendAcquiring`, `src/renderer/src/composer/submit/send-human-prompt.ts:75-80`, `120-131`). The port is chosen when the send is made, from the record as it is then. For a sminos thread that changes what it is: once MAWS runs it, sminos no longer wakes it. The UX wave's session confirms this hand-off in a tab is deliberate and stays. The same path gives a retired seat whose transcript is indexed a writable tab.
+- **Where a session is acquired from.** Every path in the renderer goes through `acquireSession` (`src/renderer/src/sessions/acquire.ts:25`). It is not the only way in: a reply typed into a notification acquires through the spine's own call and sends from main (`src/main/attention/actions.ts:53-58`).
+- **What a send does besides choosing a port.** The lane A port sends text that begins with `/` as a command of the session, with its own refusals for a command that needs a control of the app (`slashSend`, `src/renderer/src/session/controls/lane-a.ts:300-310`, `399-401`); lane B's port sends it as a message, which the engine reads as a command (`src/renderer/src/session/controls/lane-b.ts:67`). The lane A port can answer `unconfirmed` with a delivery key whose fate arrives later, and the composer draws those apart from the transcript (`lane-a.ts:404-414`; `PendingSends`, `src/renderer/src/composer/Composer.tsx:653`); that component's Send again calls the session's port itself, as the composer (`sendAgain`, `src/renderer/src/composer/PendingSends.tsx:39-48`). `sendToSession` applies no rule to the text: the callers that take a person's words outside the composer each pass them through `neutraliseGrant` first, so typed text can never read as the consent sentence (`src/renderer/src/sidebar/QuickReply.tsx:30-33`; `src/renderer/src/side/card/CardThread.tsx:255-259`).
+- **What a mounted transcript can do.** `TranscriptSlot` draws any session by its id (`src/renderer/src/transcript/view/TranscriptSlot.tsx:91-113`). For a local session it installs the file-rewind interface whether or not anything drives the session (`TranscriptSlot.tsx:138-146`). An editable bubble's default action edits the focused main pane's session (`src/renderer/src/composer/resubmit-seam.ts:98-108`; `CardThread.tsx:230-234`), and an edit's resend acquires its session (`resubmit-seam.ts:303-315`).
 - **A cloud VM.** `mawsd` also runs on Linux (charter D-11), a devcloud VM enrolls as a certified machine (`src/main/org/edits.ts:15-17`), and nothing on the lane A path is guarded to macOS. Read as code, a seat on a VM that runs an enrolled `mawsd` is a listed lane A row like any other machine's. The writer has not watched one open end to end; M0 does.
 - **A machine that runs sminos and no `mawsd`** signs no listings, so none of its sessions is a listed row.
 - **Stopped, on another machine.** `resume`, `retire` and `stop` are not offered to another machine's app (`src/endpoint/offers.ts:358-359`). A stopped thread stays listed; one with no transcript left reads `gone` and its listing is withdrawn (`src/endpoint/rl10/members.ts:149-156`).
 - **A session the reader may not see.** A private session the reader does not own or share is in no listing (`src/endpoint/listings.ts:6-7`). One the reader may list and not view opens to "Your agents can message this session. You can't read it." (`src/renderer/src/sessions/share/copy.ts:172`), and its port is closed with whom to ask (`gated`, `controls-for.ts:61-73`).
-- **Ids.** sminos keys a row by the engine's session id. A local record holds `engineSessionId` and, since board ticket 940, `continuedFrom`; the index finds a record by either (`getByEngineId`, `src/services/index/sessions.ts:393-398`). A listed row's `session` is the engine id for lane A and MAWS's `appSessionId` for lane B (`org.ts:578`).
-- **Machine names and refs.** sminos names a machine by its enrolled name; MAWS addresses it by its ref. The org state binds each name, current and former, to one ref (`machines` and `machineNames`, `apps/org-protocol/src/types.ts:50-52`, `80-85`; `machineNameKey`, `apps/org-protocol/src/names.ts:29`). Nothing in the renderer maps one to the other.
+- **Ids.** sminos keys a row by the engine's session id. A local record holds `engineSessionId` and, since board ticket 940, `continuedFrom`; main's mirror holds every local record (`SpineView.records`, `view.ts:24`) and has no lookup by engine id.
+- **Machine names and refs.** sminos names a machine by its enrolled name; MAWS addresses it by its ref. The org state binds each name, current and former, to one ref, and never gives a name to another ref (`machines` and `machineNames`, `apps/org-protocol/src/types.ts:50-52`, `80-85`; `machineNameKey`, `apps/org-protocol/src/names.ts:29`).
 
-### In MAWS: the Agents tool, running sminos, and commands only main may send
+### In MAWS: the Agents tool, running sminos, and what only main may send or hear
 
-- **A side tool** is a `PanelTool` registered with `registerPanelTool` (`src/renderer/src/panel/tool.ts:39-56`). The Agents tool is one single-instance, pinnable tool whose body is either its lists or one agent's drill-in, held in a small handle outside React that follows the shown session (`SubagentsHandle`, `src/renderer/src/tools/agents/subagents/SubagentsTool.tsx:50-148`). An Agents row has a disclosure of its own beside the row's button, and the rows a person opened are kept per session (`src/renderer/src/tools/agents/subagents/AgentRow.tsx`; `useOpenAgents`, `src/renderer/src/tools/agents/open-agents.ts`). The "+" menu lists tools in `MENU_ORDER` (`src/renderer/src/panel/TabStrip.tsx:440`), and each has a `surface.<id>` action (`src/renderer/src/panel/SurfaceRow.tsx:175-179`).
+- **A side tool** is a `PanelTool` registered with `registerPanelTool` (`src/renderer/src/panel/tool.ts:39-56`). The Agents tool is one single-instance, pinnable tool whose body is either its lists or one agent's drill-in (`SubagentsHandle`, `src/renderer/src/tools/agents/subagents/SubagentsTool.tsx:50-148`). An Agents row has a disclosure of its own beside the row's button, and the rows a person opened are kept per session (`src/renderer/src/tools/agents/subagents/AgentRow.tsx`; `src/renderer/src/tools/agents/open-agents.ts`). The "+" menu lists tools in `MENU_ORDER` (`src/renderer/src/panel/TabStrip.tsx:440`), and each has a `surface.<id>` action (`src/renderer/src/panel/SurfaceRow.tsx:175-179`).
 - **One place draws a session with an input.** The comment card closes when a main tab of its thread opens (`CardThread.tsx:73-78`), and publishes its thread as shown while it is on screen (`showCardThread`, `src/renderer/src/side/card/store.ts:496-500`).
 - **The spine runs sminos for the board.** `createTaskBoardService` (`src/services/task-board/service.ts:150`) runs the command with no shell and a bound on its output and time (`runBoard`, `src/services/task-board/cli.ts:39-68`), from an environment with the parent session's variables removed (`boardEnvironment`, `cli.ts:22-26`). A run past its bound answers with empty output, whatever the command had already done (`cli.ts:58-63`). The command is found by `locateCommand`, never from the `PATH` (`src/services/sheet/locate.ts:65-75`). Under a test runner a sminos home under the real `~/.claude` is refused (`src/services/lane-a/discovery.ts:25-40`).
-- **A command only main may send.** A namespace names its `mainOnlyCommands` (`src/shared/ipc/names.ts:170`); the router refuses one from a window, `forbidden_sender` (`src/main/ipc/router.ts:198-211`).
+- **Only main.** A namespace names the commands only main may send and the events only main hears (`mainOnlyCommands`, `mainOnlyEvents`: `src/shared/ipc/names.ts:170-175`); the router refuses such a command from a window, `forbidden_sender` (`src/main/ipc/router.ts:198-211`). A command a window sends reaches `mawsd` with the asking client's ref, and `mawsd` is told when that client goes (`clientGone`, `src/mawsd/front.ts`). Main gives its pages' watches back to `mawsd` each time `mawsd` streams again (`src/main/sessions/watch-replay.ts`).
 
 ### Fleet View and the hosted store
 
@@ -129,18 +140,23 @@ Fleet View's FV2 (MAWS ticket 1017) makes threads and channels a kind of the hos
 
 A row is named here by its machine and its session id together. For the shown session S, with `ids(S)` the session ids of S's conversation (§4):
 
-- A row C is **spawned by S** when C's `origin.spawnerSession` is a string that resolves to S's row.
-- **S's spawner** is the row that the `origin.spawnerSession` of S's own row resolves to.
+- A row C is **spawned by S** when C's spawner resolves to S's row.
+- **S's spawner** is the row that the spawner of S's own row resolves to.
 
-**Resolving a spawner id.** The id is bare: it names no machine. It is looked for first among the rows of the spawned row's own machine, where it matches a row's session id or one of its `former` ids. Failing that, among the rows of every other machine, where it must match exactly one. Two or more matches elsewhere is no edge. *Why:* a local spawn names a session of its own machine, and one engine session id can be held on two machines.
+**Resolving a spawner.** A row names its spawner by `origin.spawnerSession`, and, when the spawner is on another machine, by `by_machine` beside it (S1 adds it, §13). The spawner is looked for on one machine only:
 
-The edge is matched by session id and never by `by`. *Why:* `by` is the alias the spawner held at the time, and sessions are renamed and aliases repeat; a wrong session listed as a peer is worse than a missing one. `by` is drawn nowhere.
+- with `by_machine`: among the rows of that machine;
+- without it: among the rows of the spawned row's own machine, because a spawn that named no machine was made on the machine the seat runs on.
+
+There it is the row whose session id, or one of whose `former` ids, equals the id. No such row there is no edge, whatever other machine holds a row with that id. *Why one machine and never a search:* a cloud machine can hold a session with the same engine id as the Mac session that spawned onto it (a session moved there keeps its id), and a rule that looked on the seat's own machine first, or took a unique match elsewhere, would then name the wrong parent with both rows visible. An edge whose source machine cannot be established is withheld.
+
+The edge is matched by session id and never by `by`. *Why:* `by` is the alias the spawner held at the time, and sessions are renamed and aliases repeat. `by` is drawn nowhere.
 
 **Deeper levels (R5).** The same rule, applied to a peer in S's place, gives that peer's own spawned sessions. The tool shows them under the peer's row when its disclosure is opened, one level at a time (§6).
 
 ### 2. Where the edge is read, and what makes it safe to read
 
-**The app's own Mac reads the edge from its own sminos**, with `sminos list --org --json`, run by the spine as the Task Board's commands are. That listing holds the rows of this Mac and the rows of every other machine in each project the hub carries, from the logs this Mac already follows.
+**The app's own Mac reads the edge from its own sminos**, with `sminos list --org --json`, run by `mawsd`'s spine as the Task Board's commands are. That listing holds the rows of this Mac and the rows of every other machine in each project the hub carries, from the logs this Mac already follows.
 
 This answers the three cases the owner named with one path and no new transport:
 
@@ -152,81 +168,97 @@ This answers the three cases the owner named with one path and no new transport:
 
 **The listing is the machine's, so two things stand between it and a window.**
 
-1. *The edge is the published one.* S1 (§13) makes `sminos list --org` give every row's `origin.spawnerSession` as its `joined` would publish it now: null wherever the spawner's audience does not contain the session's. That holds for a row of this machine too, which today carries the record's own value. An edge sminos withholds from the log is then withheld from Peers on every machine. MAWS reads edges only from a sminos that has S1 (§5).
+1. *The edge is the published one.* S1 (§13) makes `sminos list --org` give every row's spawner as its `joined` would publish it now: withheld wherever the spawner's audience is not positively known to contain the session's. That holds for a row of this machine too, which today carries the record's own value. An edge sminos withholds from the log is then withheld from Peers on every machine (R11). MAWS reads edges only from a sminos that has S1 (§5).
 2. *The rows are projected for the reader in main* (§3), before a name, a state, a line of work or a count reaches a window.
 
 *Why this and not the hosted store.* Fleet View's holder advised the store's threads kind for other machines, after FV2. The code gives a reason to start without it: the edge is already on this Mac for every project the hub carries, because a seat's `joined` publishes it (20 of 20 here), and a cross-machine spawn is refused unless the hub carries the spawner's project (`route_back`, `sminos_on.py:723-727`). What the store adds later is in §11.
 
 *Why not the live link to each machine.* The link carries the peer's conversation and the owner's words; it does not carry the edge. A listed row has no origin, and adding one changes a signed record every machine, the hub and every device read.
 
-*Why not the endpoint's own member frames.* This Mac's `mawsd` holds each local member's spawner, live. But the app has no channel to its own endpoint, the frames cover this Mac's sessions only, and a second path beside the listing would have to agree with it.
+*Why not the endpoint's own member frames.* This Mac's `mawsd` holds each local member's spawner, live. But the frames cover this Mac's sessions only, and a second path beside the listing would have to agree with it.
 
 **What it does not cover:**
 - a session of another Mac in a project the hub does not carry: no row reaches this Mac (§11, after FV2);
-- a cloud seat spawned before S1: no id in its row;
+- a cloud seat spawned before S1: no id and no machine in its row;
 - a cloud seat its VM filed in a project the VM's enrollment does not carry: sminos itself says of it "it will not be listed here" (`sminos_on.py:1099-1104`);
-- a session on a machine that runs no `mawsd`, or one this reader holds no listing of: §3 shows nothing of it.
+- a session on a machine that runs no `mawsd`, or one this reader holds no listing of: §3 shows nothing of it (R11);
+- a peer of another machine that has ended: its machine withdraws its listing (§6).
 
 ### 3. What the reader may see: the projection
 
-Main turns the machine's listing into one reader's answer. Nothing of the listing reaches a window by any other way: the spine's command that hands main the listing is one only main may send.
+Main turns the machine's listing into one reader's answer. Nothing of the listing reaches a window by any other way: the commands that hand main the listing are ones only main may send, and a window names a session only by the id MAWS already gave it for that session.
+
+**The shown session is found by MAWS's own id for it, never by ids a window supplies.** A window asks with the session's `appSessionId`. Main works out the machine and the conversation's ids itself (§4) from what it already holds for the reader: this Mac's mirrored record; a held listing of another machine's lane A session; or, for another machine's session that MAWS runs there, the held listing under its `appSessionId` together with main's remote record, which binds that id to the engine id sminos knows. A session main cannot establish that way has no peers shown.
 
 **A row is shown to the reader only when MAWS already shows them that session:**
 
-- *A row of this Mac:* when the index holds a record for its engine session id, the record `session.list` gives a window. The row's target is that record's `appSessionId`.
-- *A row of another machine:* when main holds, for the signed-in member, a verified listing whose key is that machine's ref and that session id. The machine's ref is found from the row's machine name through the org state main holds (its current and former names, and a live certificate's name): exactly one ref, or the row is dropped. The row's target is `<ref>/<session>`.
+- *A row of this Mac:* when main's mirror holds a record whose engine id, or one of whose continued ids, is the row's session. The target is that record's `appSessionId`.
+- *A row of another machine, lane A:* when main holds, for the signed-in member, a verified listing whose key is that machine's ref and that session id. The machine's ref is found from the row's machine name through the org state main holds (its current and former names, and a live certificate's name): exactly one ref, or the row is dropped. The target is `<ref>/<session>`.
+- *A row of another machine that MAWS runs there:* when main holds a remote record on that machine whose engine id is the row's session, and a verified listing under that record's `appSessionId`. The target is that listing's address. Main has such a record only for a session this app has opened; otherwise the row is dropped.
 - *Anything else is dropped:* no row, no name, no count, and no line saying that something was dropped. A missing listing is not a reason to show a name without a way to open it; it is the absence of the only proof that the reader may know the session exists.
 
-**An edge is drawn only between two rows that both pass.** A spawned row that does not pass is absent from Started and from every count. A spawner that does not pass, and a spawner sminos published as null, give the same one line (R8): the session's own row says a session spawned it, and nothing else is said.
+**An edge is drawn only between two rows that both pass.** A spawned row that does not pass is absent from Started and from every count. A spawner that does not pass, a spawner sminos withheld, and a spawner whose machine holds no such row give the same one line (R8): the session's own row says a session spawned it, and nothing else is said.
 
 **The target is never widened.** A peer on one machine is never opened through another machine's listing of the same session id. Where the intended machine is offline, its held listing still gives the target and the conversation says the machine is offline, as its tab would. Where no listing of it is held, there is no row.
 
-**The reader can change.** Every answer names the member it was projected for. When another member signs in, main forgets every projection and says so; a window clears every peer it holds at that moment, before it asks again, and drops any answer that arrives for a member who is no longer the reader. Signed out, only this Mac's rows are shown.
+**Every answer carries a revision.** Main keeps one counter for its projections and raises it whenever an answer could differ: the machine's listing changed; a record entered or left the mirror; the reader's held listings changed, a share withdrawn or granted among them, for the same member as much as for another; another member signed in; main's remote records changed. Each raise is said to the windows with the new number, and with whether what the reader may see could have shrunk (the reader changed, their held listings changed, or a remote record did). A window holds the highest number it has heard, drops any answer stamped lower, and asks again. Where the raise says the reader's view could have shrunk, the window stops drawing every peer it holds at that moment, before the new answers arrive; for any other raise it keeps drawing what it has until they do, so the list does not blink at each read. When the new answers no longer hold a peer, its row goes, and if its conversation was open in the panel it is closed and its transcript unmounted; a draft typed to it is discarded with it. Signed out, only this Mac's rows are shown.
 
-*What this costs:* a session on a machine with no `mawsd` never shows as a peer, where the first writing showed its name with a reason it could not open; and a spawner made private after it spawned no longer shows its seats, even to its owner on its own Mac. Both are in "Open forks for the owner" as consequences to accept or revisit.
+*Why a revision and not the member's id:* the same member can lose a share while the panel is open, and an answer worked out before the loss names what they may no longer see. The same raise is what makes a newly shared peer appear without waiting for the next read.
 
-*Why in main:* main is where the reader's listings already live and where the last reader's are already dropped at a sign-in change. A window that held the machine's listing would need the same rule a second time, and one mistake there shows a name.
+*What this costs:* a session on a machine with no `mawsd` never shows as a peer; a spawner made private after it spawned no longer shows its seats, even to its owner on its own Mac; and another machine's session that MAWS runs there is a peer only once this app has opened it. The first two are R11; the third is closed by FV2's record (§11).
+
+*Why in main:* main is where the reader's listings already live and where the last reader's are already dropped at a sign-in change.
 
 ### 4. The ids of a conversation
 
-`ids(S)`, formed in the renderer and completed by the derivation:
+`ids(S)`, formed in main from what it holds and completed by the derivation:
 
 - a session of this Mac: its record's `engineSessionId` and every id in `continuedFrom`;
 - a listed lane A session of another machine: the id in its address;
-- another machine's lane B session: its record's `engineSessionId`, which main's remote lane B adapter keeps (`src/main/lane-b/remote-session.ts`);
+- another machine's session that MAWS runs there: the `engineSessionId` of main's remote record for it;
 - and, added by the derivation, the `former` ids of the row those name: the sessions it took over by a hand-off.
 
 **A `/clear` starts another conversation.** sminos moves nothing across it, and MAWS treats what follows as new. So the sessions spawned before a `/clear` stay the peers of the conversation before it: they show on that earlier record's Peers, their own Started by leads to that earlier record, and the session after the `/clear` starts with none. For a session MAWS runs, the app session keeps its id across a `/clear` while its engine id changes; `ids` holds the engine id it has now and the ones a continuation joined, so the same rule holds there.
 
-### 5. The machine's listing: one reader, read when asked
+### 5. The machine's listing: one reader, read when something says to
 
-The spine has one service that runs `sminos list` for this machine, keeps what it read, and serves two consumers: main's projection for Peers, and, when FV2 is built, the endpoint's sync for the store (§11). Nothing else on the machine runs that command for rows.
+`mawsd`'s spine has one service that runs `sminos list` for this machine, keeps what it read, and serves two consumers: main's projection for Peers, across the process boundary, and, when FV2 is built, the endpoint's sync for the store, in process (§11). Nothing else on the machine runs that command for rows.
 
-**Two reads.**
+**What it reads.**
 
 - *The live listing:* `sminos list --org --json`. Every row that has not ended, and this Mac's retired seats.
-- *The history:* `sminos list --org --state retired --json`, for the ended threads of other machines the live listing leaves out. It is read at most once in ten minutes while a Peers tool is in view, and when an Ended fold is opened if the kept one is over a minute old. It never runs on a stamp or for FV2. The two are joined by machine and session, the live listing winning.
+- *One row of history, when asked for:* `sminos list --org --state retired --json`, read only when a shown session's spawner is on this Mac and is in no row of the live listing, which is the case of a seat whose spawner was a person's session that has since ended. It is read at most once in ten minutes, and only rows of this machine are taken from it.
 
-*Why two:* the live listing is the one that runs often and the one FV2 shares, so it stays the size of what is live; history grows without a horizon and is wanted only when someone looks at it. M0 re-measures both on the owner's Macs before the cadence below is kept.
+*Why so little history:* an ended thread of another machine has no listing and so cannot pass §3; the only ended rows the live listing lacks that Peers can show are this Mac's ended sessions that a person opened.
 
 **A sminos without S1 is not read.** The service reads the installed plugin's version where the locator found the command, and below S1's it answers `too-old`: the tool says sminos needs an update. An older sminos gives unredacted local edges, and showing them is the leak §2 closes.
 
-**When a read runs.** The service runs nothing while nobody holds it. A window with a Peers tool in view holds it through main; FV2's sync will hold it while the store is on. While held:
+**Holding it.** The service runs nothing while nobody holds it. Main holds it, by a command, for as long as some window has a Peers tool in view; FV2's sync will hold it in process while the store is on. `mawsd` keeps main's hold against main's client ref and drops it when it is told that client has gone, so a main that quits or loses its link leaves nothing running; main gives the hold back when `mawsd` streams again, as it gives back its pages' other watches. When the listing changes, `mawsd` says so in an event only main hears, and main works its projections out again.
+
+**When a read runs.** While held:
 
 | what happens | what the service does |
 |---|---|
 | a consumer asks, nothing is marked dirty, and the kept listing is under 10 seconds old | answers from the kept listing |
 | a consumer asks otherwise | reads |
-| a **dirty** signal: the stamp of `$SMINOS_HOME/session-records` moved (a `stat` every 2 seconds), the shown session's turn ended, or 120 seconds passed since the last read finished | reads, whatever the kept listing's age |
+| a **dirty** signal (below) | reads, whatever the kept listing's age |
 | a dirty signal arrives while a read runs | one more read starts when that one finishes, however many signals arrived |
-| a read started by the stamp finishes | one more read is due 5 seconds later, unless one is already queued: the stamp can move a moment before the seat's `joined` is written |
-| a read ends, and its rows or its outcome differ from the kept one's (a change, a failure, a recovery) | says `changed` to its consumers |
+| a read started by the stamp or by an arrival finishes | one more read is due 5 seconds later, unless one is already queued: the signal can come a moment before the row is written |
+| an arrival's session is still in no row after that | one more read is due 15 seconds later, once for that arrival |
+| a read ends, and its rows or its outcome differ from the kept one's (a change, a failure, a recovery) | says so to its consumers |
 
-*Why the freshness window is for asks only:* a spawn two seconds after the first read moves the stamp and ends a turn, and if those were answered from a ten-second-old listing the next read would be two minutes away.
+**The dirty signals.**
 
-*Why not a short timer:* the command costs about 1.5 seconds of CPU. At one read a minute that is 2.5% of a core for as long as the tool is in view, above the floor the performance work holds every feature to (`docs/doperpowers/specs/2026-12-02-perf-under-load-design.md`, "the floor"). The stamp makes the common case, a spawn on this Mac, cost a `stat`.
+- *An arrival:* a session appears that the kept listing has no row for. Main sees it and tells the service: a record new to its mirror, for a session of this Mac; a listing new to the reader's held listings, for a session of another machine. This is the signal that brings a spawned seat into the list, on this Mac and on a cloud machine alike, without waiting for a timer.
+- *The stamp:* the `stat` of `$SMINOS_HOME/session-records` moved, checked every 2 seconds. It usually comes before the arrival for a local spawn.
+- *A turn ended* in a session a window watches.
+- *Time:* 120 seconds since the last read finished.
 
-**The index can lag the listing.** A seat spawned seconds ago has a row before it has a record, and §3 drops it until it has one. Main remembers, for each session a window watches, whether its last projection dropped a row of this Mac for want of a record. While it did, a new record in the index runs the projection again, from the kept listing with no command, and tells the window if the answer moved.
+*Why the freshness window is for asks only:* a spawn two seconds after the first read is signalled, and if signals were answered from a ten-second-old listing the next read would be two minutes away.
+
+*Why not a short timer:* the command costs about 1.5 seconds of CPU. At one read a minute that is 2.5% of a core for as long as the tool is in view, above the floor the performance work holds every feature to (`docs/doperpowers/specs/2026-12-02-perf-under-load-design.md`, "the floor").
+
+**The mirror can lag the listing, and the other way round.** A seat spawned seconds ago can have a row before it has a record, and §3 drops it until it has one. The record's arrival raises main's revision (§3), and the projection runs again from the kept listing with no command.
 
 **A peer's state is not the listing's alone.** For a peer the tool shows, the row draws what MAWS knows live: a local session's digest phase and pending requests, a listed row's state. The listing gives the name, the work and the edge.
 
@@ -238,9 +270,11 @@ The list, top to bottom:
 
 - **Started by**: one row, S's spawner; or R8's one line where §3 gives no row for it. Absent when no session spawned S.
 - **Started · N**: the sessions S spawned that have not ended, in the order they were spawned, oldest first. Rows do not reorder as states change.
-- **Ended · N**: the ones that ended, folded at first, newest first, ten and then Show more (R6). Until the history has been read, the count is of what the live listing knows, and it is corrected when the history arrives.
+- **Ended · N**: the ones that ended and that this Mac can still verify, folded at first, newest first, ten and then Show more (R6).
 
-**The order** is by the row's `joined` time, which S1 adds for every row of every machine. A row without one (an older sminos's) falls back to its `seat.created`, and a row with neither sorts after the rest by alias.
+**What Ended can hold.** A peer of this Mac that ended stays: its record is here. A peer of another machine leaves the list when it ends, because its machine withdraws its listing and §3 then has no proof for it; it is in the fold only for as long as that machine still lists it. *Weighed and lost:* keeping a withdrawn listing so the row could stay, which keeps showing a session after the proof that the reader may see it has been taken back; and listings of ended sessions that a reader is authorized for, which is a new feature of the hub.
+
+**The order** is by the row's `first_joined`, which S1 adds for every row of every machine: the time the session's thread first joined, which a later restatement does not move. A row without one (an older sminos's) falls back to its `seat.created`, and a row with neither sorts after the rest by alias.
 
 **A row** is two lines (R8): the peer's alias, and sminos's works-on line for it; its state as a word only where the word says something (Working, a waiting word, Stopped; nothing for idle); and its machine's name where that is not the shown session's machine. A peer with a request waiting on the person carries the waiting disc the Agents rows carry, from the same source (`selectPendingOf`).
 
@@ -263,21 +297,21 @@ Choosing a row shows that session in the panel: Back, its name, its machine and 
 | read only: an ended peer, a peer the reader may not converse with, a stopped peer | none is drawn: no Edit on a bubble, no Restore files on a receipt, no rewind interface installed, a waiting request drawn without its answer controls | opening a file, a link, a subagent, a log: bound to the peer's session, never to the focused main pane's |
 | live: a running peer whose port takes words | one: answering a waiting request in its card. No Edit and no Restore files; those are the tab's | the same |
 
-`TranscriptSlot` gains one additive option for this, a read-only or peer mount, as it gained three for the comment card. *Why no edit even on a live mount:* an edit forks the peer's history and its resend can acquire a session; that is a decision for the peer's own tab, where its composer and its notices are.
+`TranscriptSlot` gains one additive option for this, as it gained three for the comment card. *Why no edit even on a live mount:* an edit forks the peer's history and its resend can acquire a session; that is a decision for the peer's own tab.
 
 **Find.** ⌘F does not reach the side panel today: the UX wave's key handler answers no transcript for focus inside the panel, so that the browser's own find keeps working there. M3 adds one case to it: focus inside the panel and inside a registered transcript's root answers that transcript; any other focus in the panel still answers none.
 
 **While a tab of the peer is open in this window, the drill-in draws one line, "Open in its tab", with Go to tab, and no conversation.** One place draws a session with an input (the comment card's rule), and two mounted views of one session would share one scroll target.
 
-**What it holds, and for how long.** The drill-in mounts the peer's transcript only while the tool's tab is in view and showing that peer. While it does, it publishes the peer as shown through the seam the comment card uses for its thread. That one act gives three things with no code of Peers' own: a message read there is not left unread, attention navigation knows where the session is drawn, and the performance work's rules for a shown session (ticket 951: its memory bounds now, its M12 follow rule if that lands) count and release it as they do a tab.
+**What it holds, and for how long.** The drill-in mounts the peer's transcript only while the tool's tab is in view and showing that peer. While it does, it publishes the peer as shown through the seam the comment card uses for its thread. That one act gives three things with no code of Peers' own: a message read there is not left unread, attention navigation knows where the session is drawn, and the performance work's rules for a shown session (ticket 951) count and release it as they do a tab.
 
 ### 8. The drill-in: typing
 
-**One boundary takes every word typed to a peer**, whatever happens to it next. It is the only caller of a port or of the wake for a peer:
+**One boundary takes everything sent to a peer from the panel**, whatever happens to it next: the input's Send, a Send again on a message that did not arrive, and anything else Peers adds later. Nothing in the panel calls a port or the wake except through it.
 
-1. The text is passed through `neutraliseGrant`, as every other place that takes a person's words outside the composer does, so nothing typed in the panel can read as a consent sentence.
-2. Text whose first character after white space is `/` is refused there, with words that say commands run in the peer's tab, and the draft is kept. It is never handed to a port, which would run it as a command.
-3. The route is chosen (the table below), and the answer is followed to its end (the states below).
+1. The text is passed through `neutraliseGrant`, as every other place that takes a person's words outside the composer does, so nothing typed in the panel can read as a consent sentence. This holds for a command too.
+2. The route is chosen (the table below).
+3. The answer is followed to its end (the states below).
 
 **The route**, in this order, the first that applies:
 
@@ -285,52 +319,71 @@ Choosing a row shows that session in the panel: Back, its name, its machine and 
 |---|---|
 | ended | none: no input (R6) |
 | the reader may not read it, or may read and not converse | none: the words its tab shows, with whom to ask |
-| a thread of this Mac that no process holds | the wake (§9), never a port |
-| stopped, on another machine | none: "Stopped on ‹machine›". Waking it from here is not offered by that machine's endpoint today; a follow-up |
-| anything else | its port: `sendToSession` with the peer's target, the path its tab's composer uses |
+| a thread that its bridge does not drive now, on this Mac | the wake (§9), never a port. A command is not sent: see below |
+| a thread that its bridge does not drive now, on another machine | none: "Stopped on ‹machine›". Waking it from here is not offered by that machine's endpoint today; a follow-up |
+| a thread its bridge drives | its port, and the send may not acquire (below) |
+| a session MAWS runs | its port: `sendToSession` with the peer's target, the path its tab's composer uses |
 
 For a running lane A session the port is the bridge's delivery, on this Mac through the local driver and on another machine through `sminos.send`: the words arrive as a prompt typed into that session, with no sminos frame (R4). While the peer's turn runs, a Stop beside the input is the port's interrupt. A session MAWS runs and has released is restarted by its own port, the one path that starts it, so Peers cannot start a second process for a session.
 
-The input is plain text. Attachments, commands, the model and the mode are the tab's.
+**A command typed in the panel runs (R10).** Text that begins with `/` goes to the port exactly as the tab's composer sends it: lane A's port runs it as a command of the session, and lane B's sends it for the engine to read as one. What the port refuses, a command that needs a control of the app among them, the panel shows in the port's own words. Nothing in the panel inspects or rewrites a command beyond step 1.
+
+**A command typed to a stopped thread is not sent, and nothing is woken.** The draft stays, and the panel says: "Stopped. Send a message to wake it, then run the command." *Why:* the wake is a sminos message, which the thread reads as words in sminos's frame; a command inside it would be delivered as text and not run, and the owner would see a session that woke and did nothing they asked. Waking it first with a message of Peers' own would put words in the conversation the owner did not write. So the nearest thing to "like a real session" that R7 allows is the two steps a person would take at a terminal that had been closed: start it, then type the command.
+
+**A send to a thread never acquires it.** The port is chosen at the moment of the send from the record as it is then, so a seat whose process ended a moment ago would be given lane B's port and resumed under MAWS, whatever the panel last read. For a peer that is a thread, the boundary's send carries a no-acquire rule the send seam honours: where the seam would start an engine for the record, it refuses instead, saying the session is not running. The boundary then takes the wake's route (this Mac) or the stopped line (elsewhere). So the panel cannot take a seat over, however stale what it shows.
+
+The input is plain text. Attachments, the model and the mode are the tab's.
 
 **What happens to a message after Send** is one of five things, and the panel shows each:
 
 | state | when | what the panel shows |
 |---|---|---|
-| sent | the port says it entered, or the wake says sminos delivered it | the message in the conversation; the input cleared |
-| pending | the port answers `unconfirmed` with a delivery key; or the wake recorded it and the peer has not started yet | the message in a line above the input with a spinner, followed by its key (the composer's pending sends, drawn here too) until its fate arrives |
+| sent | the port says it entered; or the receipt of a wake's message is seen (§9) | the message in the conversation; the input cleared |
+| pending | the port answers `unconfirmed` with a delivery key; or a wake's message was recorded by sminos | the message in a line above the input, followed by its key or its receipt until its fate arrives |
 | held | sminos keeps it for a session it does not wake now | the line, with "Held: delivered when it next runs" and sminos's reason |
 | refused | the port or sminos refuses it, at once or late | the line, with the refusal's words, and the text put back in the input if the input is empty |
 | unknown | the wake's command ran past its bound, or ended with nothing readable | the line, with "It may already be on its way" and Send again / Discard. Nothing is sent again by itself |
 
-*Why unknown is never replayed:* sminos records a message before it delivers it, under an id of its own making, and takes none from its caller; a second run would be a second message. sminos's own daemon delivers what it recorded.
+The lines are drawn with the composer's pending-sends presentation. Its Send again is not used as it is: that one calls the session's port directly, as the composer, and after a stop it would acquire the seat. The panel gives the presentation its own Send again, which goes back through the boundary and so through the route as it is then.
+
+*Why unknown is never replayed:* sminos records a message before it delivers it, under an id of its own making, and takes none from its caller; a second run would be a second message.
 
 ### 9. A stopped thread: the wake, and the tab
 
 A stopped thread has no process to type into, so R4 cannot hold for the first message. R7 rules that the first message wakes it through sminos and it stays a seat.
 
-**The wake is `sminos send <session id> <text>`**, run by the spine as the person at this Mac, with no `--wait`. It records the message, and then wakes a stopped thread or delivers to a live one, and it never stops a turn. *Why not `sminos resume`*, which the first writing named: `resume` stops a live background turn before it wakes. A seat can be woken by its spawner's message between the panel's last read and the owner's Send, and Peers would then stop work nobody asked it to stop. `send` has no such step, so no precondition is needed and no change to sminos.
+**The wake is a guarded `sminos send`**, run by `mawsd`'s spine as the person at this Mac, with no `--wait`: `sminos send --session <session id> <session id> <text>`. It records the message, and then wakes a stopped thread or delivers to a live one, and it never stops a turn. *Why not `sminos resume`*, which the first writing named: `resume` stops a live background turn before it wakes, and a seat can be woken by its spawner's message between the panel's last read and the owner's Send.
 
-What follows the wake is the port's: once the thread runs, its bridge is live, its row stops reading Stopped, and the next message goes as typed (§8).
+**The guard.** `--session` is S1's (§13): the send is delivered only if the session that fills the target now is exactly the one named, checked under the seat's lifecycle lock, and refused otherwise. *Why:* a seat is addressed by its first session's id, and when that session ended and the seat was filled again, an unguarded send to the id goes to the new occupant. A drill-in opened on the old session would deliver the owner's words to another conversation.
+
+**Who names the session.** A window asks for a wake by the peer's target, the id MAWS gave it, and the text. Main looks the target up in its own mirror, takes the engine id from the record, checks that the kept listing has that session as a thread of this Mac that passes this reader's projection, and only then sends the act to `mawsd`, by a command only main may send. A window supplies no session id that reaches sminos.
+
+**The receipt.** A wake's message is *pending* once sminos has recorded it, and becomes *sent* only when the message itself is seen: the peer's conversation holds a prompt whose frame carries the id sminos gave this message, which S1 has `send` print. The thread starting to run is not that: another message can wake it while this one is still queued, or is later refused where the owner cannot see. Until its receipt is seen the line stays, reading that sminos recorded it and delivers it, with Dismiss. Where M0 finds that a delivered message does not carry its id into the conversation, no wake's message is ever drawn as sent by inference: the line stays as recorded, and the owner reads the conversation.
+
+What follows the wake is the port's: once the thread runs, its bridge drives it, and the next message goes as typed (§8).
 
 **The tab is different, on purpose.** A stopped thread opened as a tab keeps the hand-off it has today: typing in its composer resumes it under MAWS, which runs it from then on. The UX wave's session holds that rule and keeps it. So the two ways in differ, and each says so before the owner acts: beside Open in tab, on a stopped thread, the drill-in says that typing in the tab restarts it in MAWS, which runs it from then on; and the tab shows the same sentence above its composer.
 
-**One seam decides both, and closes an ended peer everywhere.** The moment a session MAWS does not run would become one it does is `acquireSession`. Peers marks every peer it shows that is a thread, in a small store both entry points read (`thread-standing`). A session MAWS runs is never marked: its restarts stay as fast as they are. For a marked session:
+**An ended peer is closed in its tab too (R9).** Peers marks every peer it shows that is a thread, in a small store the tab's start reads (`thread-standing`). A session MAWS runs is never marked: its restarts stay as fast as they are. For a marked session, `acquireSession`, through which every start made from the renderer goes, first asks main where the thread stands, and main answers from a read made for that ask, never from a kept listing however fresh:
 
-- `acquireSession` first asks main where the thread stands now, from a listing no older than ten seconds. *Ended*: it refuses, for every reason a caller can give, and the tab draws "Ended" where its composer was; an ended peer's tab is read only, as its drill-in is. *Stopped or live*: it goes on, which is the tab's deliberate hand-off. *Not answered* (the listing could not be read): it refuses and says so, because a session known to be a thread is not restarted on a guess.
-- the drill-in's boundary asks the same store, and for a stopped thread takes the wake.
+- *Ended:* it refuses, for every reason a caller can give, and the tab draws "Ended" where its composer was.
+- *Stopped or live:* it goes on, which is the tab's deliberate hand-off.
+- *Not answered* (the listing could not be read): it refuses and says so, because a session known to be a thread is not restarted on a guess.
 
-A session Peers has never shown in this window is not marked, and is acquired as it is today, with no added wait. *Why only marked sessions:* asking sminos before every start would put a command of several seconds in front of every released session MAWS restarts, to guard a case that only arises for sminos threads. Whether every ended thread's tab should be closed however it was opened is the owner's (N2).
+*Why a read for the ask:* a seat can be retired a second before the owner types in its tab, and a ten-second-old listing would let the tab start it. The read costs a few seconds at a moment that already costs a few, and only for a thread Peers has shown. What remains is the moment between that read and the launch.
+
+A session Peers has never shown in this window is not marked, and is acquired as it is today, with no added wait. One way in is outside this: a reply typed into a notification starts a session from main, not through `acquireSession`. It restarts a stopped or retired thread under MAWS today, before any of this work, and still will; it is logged in `docs/tech-debt-tracker.md` with what would close it.
 
 ### 10. States at a glance
 
 | the peer | the row | opening it in the panel | typing in the panel | Open in tab, then typing |
 |---|---|---|---|---|
-| running | its state | its conversation, live | its port | its tab's composer, as today |
-| a thread of this Mac, stopped | Stopped | its conversation, read only | the wake (§9) | the hand-off: MAWS runs it from then on, and both places say so |
+| running | its state | its conversation, live | its port; a command runs | its tab's composer, as today |
+| a thread of this Mac, stopped | Stopped | its conversation, read only | the wake (§9); a command waits for the wake | the hand-off: MAWS runs it from then on, and both places say so |
 | a thread of another machine, stopped | Stopped | its conversation, as that machine serves it (M0 confirms) | none: "Stopped on ‹machine›" | none: its machine refuses, in its tab's words |
 | a session MAWS runs, released (after tickets 711 and 974) | Stopped | its conversation | its own port, which restarts it | the same |
-| ended | under Ended | its conversation where one remains, read only | none | none: "Ended" (§9) |
+| ended, on this Mac | under Ended | its conversation where one remains, read only | none | none: "Ended" (§9) |
+| ended, on another machine | no row once its machine withdraws its listing | | | |
 | one the reader may list and not read | its name and state | the refusal's words, with whom to ask | none | the same words |
 | one §3 drops | no row | | | |
 
@@ -344,11 +397,11 @@ Fleet View is the whole window, by channel, for every thread of the fleet, with 
 
 1. **One reader on a machine.** The service of §5 owns the one run of `sminos list --org --json`. FV2's sync, which loads the spine for its readers, takes the rows marked `local` from it through the service's own interface, in process (Interfaces). FV2's record lapses when a session ends, so it takes no history.
 2. **One row.** FV2's record carries a session under sminos's own field names, with every field below, and, for a session MAWS runs, its `appSessionId` from the endpoint's join. Peers' model takes the row's names unchanged, so a row from the store's copy and a row from this Mac's command are one type.
-3. **One rule for the edge.** FV2 uploads `origin.spawnerSession` nulled wherever the spawner's audience does not contain the session's. With S1 the rows it takes from the service already say that; FV2 may check it and need not work it out.
+3. **One rule for the edge.** FV2 uploads the spawner nulled wherever its audience is not known to contain the session's. With S1 the rows it takes from the service already say that, an unknown audience included; FV2 may check it and need not work it out.
 4. **One derivation.** `deriveEdges` is pure and lives in `src/shared/peers/`, so Fleet View's package can show a thread's spawner and its spawned sessions from the store's copy.
 5. **The machine's listing stays the machine's.** The service hands FV2 the rows; who may read an uploaded record is the store's rule. The projection of §3 is for this app's reader and is not FV2's.
 
-**Before FV2, and after.** Before: this Mac's listing, which covers this Mac, cloud seats and other Macs' sessions in hub projects. The other-Mac part is not held back for FV2, because the log copy already has it. After FV2 and H8: the store's thread records become a second source of rows for the same derivation and the same projection, which adds the sessions of projects this Mac does not carry and gives another machine's lane B session a target.
+**Before FV2, and after.** Before: this Mac's listing, which covers this Mac, cloud seats and other Macs' sessions in hub projects. The other-Mac part is not held back for FV2, because the log copy already has it. After FV2 and H8: the store's thread records become a second source of rows for the same derivation and the same projection, which adds the sessions of projects this Mac does not carry and gives another machine's lane B session a target this app has not opened.
 
 **Fields Peers needs from the thread record:**
 
@@ -356,9 +409,9 @@ Fleet View is the whole window, by channel, for every thread of the fleet, with 
 |---|---|---|
 | the session's id | `session` | half of the key every edge is matched on |
 | the ids it continues | `former` | finds a spawner whose id changed by a hand-off |
-| the spawn edge | `origin.kind`, `origin.spawnerSession` | §1, as published (§2) |
+| the spawn edge | `origin.kind`, `origin.spawnerSession`, `by_machine` (S1 adds it) | §1, as published (§2) |
 | how it began | `kind`, `opened`, `thread` | a seat or a person's session; whether sminos wakes it (§8, §9) |
-| when it joined | `joined` (S1 adds it), `seat.created` as the fallback | the order of Started and Ended |
+| when it first joined | `first_joined` (S1 adds it), `seat.created` as the fallback | the order of Started and Ended |
 | its name and its work | `alias`, `charge`, `charge_age`, `status` | the row |
 | its state | `state`, `state_age`, `released` (ticket 711) | the row, §10 |
 | its machine | the uploading machine's ref | the other half of the key, and the target |
@@ -368,149 +421,174 @@ Fleet View is the whole window, by channel, for every thread of the fleet, with 
 
 ### 12. What is not built here
 
-- No act on a peer but words, an answer to its waiting request, and Stop of its turn.
+- No act on a peer but words, a command, an answer to its waiting request, and Stop of its turn.
 - No count of peers on the session's row in the sidebar, and no Peers card in the card column (R8).
 - No peers of a subagent, and no peers in desk-web or on Fleet Web.
 - No change to what a listed row carries, and none to the engine's wire.
 - No waking of a stopped thread on another machine.
+- **No ended peer of another machine once its listing is withdrawn.** Showing one needs listings of ended sessions that a reader is authorized for, kept and served by the hub. A follow-up, with Fleet View's history if that is ever wanted.
+- The guard on an ended thread's start does not cover a reply typed into a notification (§9; the tech-debt tracker).
 
 ### 13. The sminos change (S1)
 
-Three parts, in doperpowers, in one release whose version MAWS reads (§5).
+Four parts, in doperpowers, in one release whose version MAWS reads (§5).
 
-**(a) A spawn another machine asked for records its spawner's session.** Where the request names the spawner's whole session id, which every current Mac sends, the seat's record takes `origin: {kind: "sminos-spawn", spawnerSession: <that id>}`. Everything else of the record stays a terminal spawn's: its owners, its proofs and its inference are the VM's, and the spawner gains no standing over it. The seat's `joined` then publishes the origin under the rule that already governs it. *Why this field and not a new one:* it is what a local spawn writes, what the audience rule already redacts, and what MAWS's wire already declares as a provenance reference (`apps/org-protocol/src/audience.ts:80`); the attestation takes no other key in an origin (`apps/org-protocol/src/attest.ts:45`).
+**(a) A spawn another machine asked for records its spawner: the session and the machine.** Where the request names the spawner's whole session id, which every current Mac sends, the seat's record takes `origin: {kind: "sminos-spawn", spawnerSession: <that id>}`, and the spawner's machine as the request names it, beside the origin and not inside it. Everything else of the record stays a terminal spawn's: its owners, its proofs and its inference are the VM's, and the spawner gains no standing over it. The seat's `joined` publishes both under one rule: wherever the session id is withheld, so is the machine. A row carries the machine as `by_machine`; a row whose spawner is on its own machine carries none. *Why the machine:* without it a reader cannot tell the Mac's session from one of the same id the VM itself holds (§1). *Why the session in this field and not a new one:* `origin.spawnerSession` is what a local spawn writes, what the audience rule already redacts, and what MAWS's wire already declares as a provenance reference (`apps/org-protocol/src/audience.ts:80`). *Why the machine outside `origin`:* MAWS's attestation takes no other key in an origin (`apps/org-protocol/src/attest.ts:45`).
 
-**(b) `list --org` gives the published edge for a row of its own machine.** Under `--org`, a local row's `origin.spawnerSession` is what its `joined` would publish now: the record's value where the spawner's audience contains the session's own, and null otherwise, and null where either audience cannot be told. `--org` is already the listing's public view (`member_json`'s own words, `sminos.py:4671-4677`); this makes the edge agree with it. *Why at the source:* two consumers read this listing, one of which uploads it. A rule applied once, by the code that already owns it, cannot be forgotten by a third.
+**(b) `list --org` gives the published edge, and an unknown audience is not the whole org.** Under `--org`, a row's spawner, session and machine both, is what its `joined` would publish now. For a row of the listing's own machine that means the record's value where the spawner's audience is known to contain the session's own, and null otherwise. For this part and for (a)'s publication, a spawner on another machine has an audience only when this machine's endpoint has said it: that the session is listed, or who it reaches. Until it has, the edge is withheld, on the `joined` and in the listing alike. An edge withheld for that reason is published once the endpoint has said, by the restatement sminos already runs for a `joined` it had to withhold. *Why at the source:* two consumers read this listing, one of which uploads it. *Why unknown is not org-wide here:* today's helper cannot tell the two apart for another machine's session (What exists), and a VM that has not yet heard of a private spawner would publish its id to the whole org and hand it to FV2 for upload.
 
-**(c) A row says when it joined.** `joined`: the time of the `joined` event the row's membership rests on, for a row of any machine. It is the only time a row can be ordered by across machines.
+**(c) A row says when its thread first joined.** `first_joined`: the time of the first `joined` of the row's thread, or, for a row that is no thread, of the first session of its lineage. A `joined` appended later for the same session, when its provenance is published again, does not move it.
 
-Nothing in MAWS reads a spawner as a grant: the endpoint uses it for the audience rule and the attestation alone, and takes an id it does not know as the whole org's (`log-relay.ts:448-452`).
+**(d) A send can be bound to a session, and says its message's id.** `sminos send --session <id> <target> <msg>` delivers only if the session that fills the target now is exactly `<id>`, checked under the lifecycle lock `send_to_seat` already takes, and is refused otherwise with nothing delivered to anyone. And `send` prints the id it gave the message, on a line a program can read, as `resume` prints its `owed:` line.
 
-## Open forks for the owner
+Nothing in MAWS reads a spawner as a grant: the endpoint uses it for the audience rule and the attestation alone.
 
-R5 to R8 closed the first seven. The review made these. N1 and N4 are consequences to accept or revisit; N2 and N3 are choices.
+## For the owner to know
 
-- **N1. A peer MAWS cannot verify for you is not shown at all.** The review found that the machine's listing can name sessions the signed-in member may not see, so a row is now shown only when this app already holds that session for the member (§3). The first writing showed such a row's name with "can't open here". *Consequence:* a seat on a machine that runs no `mawsd`, or whose listing this device does not hold, is absent from Peers, not greyed. *Recommended: accept.* The other way is the leak the review refused.
-- **N2. An ended thread's tab is read only.** Today a retired seat opened as a tab can be typed to, and MAWS restarts it. With this work, a session Peers has shown as ended has no input in its tab either (§9). It applies to sessions Peers has shown in that window. *Recommended: as written.* *The other ways:* (b) close every ended thread's tab however it was opened, which needs a cheap way to know a thread ended without running sminos before every start, a follow-up of its own; (c) leave the tab writable and close only the panel, which the review refused.
-- **N3. A command typed in the panel.** Text that begins with `/` is refused in the panel with "Commands run in its tab", the draft kept. *Recommended: as written.* *The other way:* send it as plain words, which a session may still read as a command.
-- **N4. An edge sminos withholds is withheld from its owner too.** With S1's second part, a spawner made private after it spawned no longer shows its seats as peers, even on its own Mac. A seat inherits its spawner's access at its spawn, so this arises only when access was changed afterwards. *Recommended: accept.* The other way keeps this Mac's unredacted edges in a listing that is also uploaded.
-- **N5. The words on a stopped thread.** "Typing in its tab restarts it in MAWS, which runs it from then on", beside Open in tab and above the tab's composer. The owner's to change, with the rest of the copy.
+No fork is open. Three things follow from the second review and the owner's last answers, each decided here or by the landing session:
 
-One thing that would become the owner's if it happens: M0's first question is whether a cloud seat opens today. Acceptance 4 stands whatever it finds; if work is missing it becomes a milestone, and its size goes to the owner.
+- **The Ended fold holds less than R6 asked for.** A peer of another machine leaves the list when it ends, because its machine takes back the listing that proves the reader may see it (§6). The landing session scoped it so; what would bring it back is under §12.
+- **A command typed to a stopped peer waits.** R10 holds for every peer with a running process. For a stopped thread the panel keeps the command and asks for a message first (§8), because the wake cannot carry a command and Peers will not send words the owner did not write.
+- **A message that wakes a peer is shown as recorded, not as sent, until it is seen in the conversation** (§9). Usually that is a moment.
+
+One thing that would become the owner's if it happens: M0's first question is whether a cloud seat opens today. Acceptance 4 stands whatever it finds; if work is missing it becomes a milestone, and its size goes to the owner. The same holds for every time bound in the acceptance section: M0 measures, and a bound it cannot meet comes back to the landing session.
 
 ## Acceptance
 
-Each is a thing a person does and sees. 4, 5 and the cross-machine half of 7 need the owner's machines and are M5's; the rest run on one Mac.
+Each is a thing a person does and sees. 4, 5 and the cross-machine parts of 11 and 13 need the owner's machines and are M5's; the rest run on one Mac.
 
 1. **A local spawn shows.** In a session open in MAWS with the Peers tool in view, have the session run `sminos spawn helper - <<< "say hello, then wait for me"`. Within 30 seconds on a loaded development Mac, `helper` is under Started, reading Working and then nothing once it idles. Open `helper` as a tab: its Peers tool shows the first session under Started by.
 2. **A deeper level.** Have `helper` run `sminos spawn sub - <<< "wait"`. In the first session's Peers, `helper`'s row gains a disclosure reading `(+1)`. Open it: `sub` is a row beneath `helper`. Nothing of `sub`'s own level is read until its disclosure is opened.
 3. **Reading and typing in the panel.** Choose `helper` in the list. Its conversation is in the panel and streams. Type "what are you doing?" and send: the words appear in `helper`'s conversation as a prompt of the person's, with no sminos frame around them, and its answer streams in the panel.
-4. **A cloud peer.** From a session on a Mac, `sminos spawn far - --on <vm> <<< "say hello, then wait"`, on a VM whose sminos has S1. Within 3 minutes of the command's own line, `far` is under Started with the VM's name. It opens in the panel, and a typed message is answered there. On the Mac, `sminos list --org --json` shows `far`'s row with `origin.spawnerSession` equal to the Mac session's id.
-5. **Another Mac's session.** In MAWS on one Mac, open a session of the other Mac that has spawned a seat there. Its Peers tool lists the seat; it opens, and a typed message is answered.
-6. **What the panel's input refuses.** In `helper`'s drill-in, type `/clear` and send: the panel says commands run in its tab, the draft stays, and `helper` receives nothing. Type the consent sentence a permission card would write, and send: `helper` receives it as plain words and no approval is made.
+4. **A cloud peer.** From a session on a Mac, `sminos spawn far - --on <vm> <<< "say hello, then wait"`, on a VM whose sminos has S1. Within 3 minutes of the command's own line, `far` is under Started with the VM's name. It opens in the panel, and a typed message is answered there. On the Mac, `sminos list --org --json` shows `far`'s row with `origin.spawnerSession` equal to the Mac session's id and `by_machine` the Mac's name.
+5. **Another Mac's session.** In MAWS on one Mac, open a session of the other Mac that has spawned a seat there, once with a terminal session as the spawner and once with a session MAWS runs there. In both, its Peers tool lists the seat; it opens, and a typed message is answered.
+6. **What the panel's input does with a command and with a consent sentence.** In `helper`'s drill-in, type `/compact` and send: `helper` compacts, as it does when the same is typed in its tab. Type the consent sentence a permission card would write, and send: `helper` receives it as plain words and no approval is made.
 7. **Open in tab.** Press Open in tab: a tab of `helper` opens. With that tab open, the panel's drill-in shows "Open in its tab" with Go to tab, and no conversation.
-8. **Stopped, from the panel.** Stop `helper`'s process and wait until `sminos list` reads it `stopped`. Its row reads Stopped; it opens to its conversation with no Edit on any bubble and no Restore files on any receipt. A typed message wakes it; it answers in the panel, and `sminos list --json` still shows it with `kind` `seat` and the same `thread`.
-9. **The wake never stops work.** Give `helper` a long task, and send to it from the panel through the wake while its turn runs (the panel made to believe it stopped, by a listing read before it started). The turn runs to its end, and the message is delivered after it.
+8. **Stopped, from the panel.** Stop `helper`'s process and wait until `sminos list` reads it `stopped`. Its row reads Stopped; it opens to its conversation with no Edit on any bubble and no Restore files on any receipt. Type `/compact` and send: nothing is sent, the draft stays, and the panel says to send a message to wake it first. A typed message wakes it; it answers in the panel, and `sminos list --json` still shows it with `kind` `seat` and the same `thread`.
+9. **The wake never stops work, and never takes a seat over.** Give `helper` a long task, and send to it from the panel through the wake while its turn runs (the panel made to believe it stopped, by a listing read before it started). The turn runs to its end, and the message is delivered after it. And the other way: with the panel showing `helper` as running, stop its process and send at once, before any new read: no engine is started for it by MAWS; the message goes by the wake.
 10. **Stopped, from the tab.** With `helper` stopped, its drill-in says beside Open in tab that typing there restarts it in MAWS. Open the tab: the same sentence is above its composer. Type there: MAWS runs it, and its row in `sminos list` is no longer a thread.
-11. **Ended.** `sminos retire helper`. At the next read it is under Ended and no longer under Started. It opens read only in the panel. Open in tab: the tab shows "Ended" and has no input, and nothing starts an engine for it. The same holds when `helper` is retired while its tab is already open: the next send is refused. A retired cloud peer is under Ended too (M5).
-12. **Who sees what.** On one Mac with two members able to sign in: a private session of another machine that member A holds a listing of and member B does not is a peer in A's Peers, and in B's it has no row and is in no count. Switching from A to B with the tool open clears it at once. With a real sminos in which a spawner was made private after it spawned, the seat's Peers shows R8's one line and the spawner's alias appears nowhere in the window.
-13. **Two machines, one session id.** With a listing in which two machines hold a row with the same session id, a peer on the first opens the first machine's session. With the first machine's listing absent, there is no row; the second machine's session is never opened in its place.
+11. **Ended.** `sminos retire helper`. At the next read it is under Ended and no longer under Started. It opens read only in the panel. Open in tab: the tab shows "Ended" and has no input, and nothing starts an engine for it. The same holds when `helper` is retired while its tab is already open, and when it is retired a moment before the owner types there, with no read in between: the send is refused. A retired cloud peer leaves the list once its machine has withdrawn its listing (M5).
+12. **Who sees what.** On one Mac with two members able to sign in: a private session of another machine that member A holds a listing of and member B does not is a peer in A's Peers, and in B's it has no row and is in no count. Switching from A to B with the tool open clears it at once. With A signed in and the peer's conversation open in the panel, withdrawing A's share closes the conversation and removes the row without A doing anything. With a real sminos in which a spawner was made private after it spawned, the seat's Peers shows R8's one line and the spawner's alias appears nowhere in the window.
+13. **Two machines, one session id.** With a listing in which a seat on a cloud machine names its spawner on the Mac, and the cloud machine itself holds a session with the same id as that spawner: the seat is under the Mac session's Started, and not under the cloud session's. With two machines each holding a row of one session id, a peer on the first opens the first machine's session; with the first machine's listing absent there is no row, and the second machine's session is never opened in its place. A seat that names a spawner's id and no machine, whose own machine holds no such session, shows R8's one line.
 14. **The listing cannot be read.** With `MAWS_SMINOS_CLI` naming a command that exits non-zero, the tool says the peers could not be read, with a way to try again; when the command works again the list returns by itself. With a sminos older than S1, the tool says sminos needs an update.
-15. **What it costs.** With no Peers tool in view in any window for five minutes, MAWS starts no `sminos list`. With the tool in view and nothing changing for five minutes, it starts at most four. With a drill-in open and then the panel collapsed, this window holds no watch of the peer unless a tab of it is open.
-16. **A message whose fate is late or unknown.** A send the port leaves unconfirmed shows above the input until its fate arrives; a late refusal shows there with its words. A wake whose command runs past its bound shows "It may already be on its way", and no second command is started until the person chooses Send again.
-17. **Find** (when the UX wave's transcript keys are on master; otherwise recorded as not yet checkable). With focus in the drill-in's conversation, ⌘F opens find over that conversation. With focus elsewhere in the side panel, ⌘F does what it does today.
-18. **A session MAWS runs, released** (when tickets 711 and 974 are on master; otherwise recorded as not yet checkable). A released peer reads Stopped; a message typed to it in the panel restarts it and is answered; one engine process of it runs.
+15. **What it costs.** With no Peers tool in view in any window for five minutes, MAWS starts no `sminos list`, and the same after the app quits with the tool in view. With the tool in view and nothing changing for five minutes, it starts at most three. With a drill-in open and then the panel collapsed, this window holds no watch of the peer unless a tab of it is open.
+16. **A message whose fate is late or unknown.** A send the port leaves unconfirmed shows above the input until its fate arrives; a late refusal shows there with its words, and its Send again goes by the route as it is then: with the peer stopped meanwhile, by the wake, and no engine is started. A wake's message whose peer is woken by something else stays shown as recorded until the message itself is in the conversation. A wake whose command runs past its bound shows "It may already be on its way", and no second command is started until the person chooses Send again.
+17. **A wake reaches only the session it was typed to.** With `helper`'s drill-in open and stopped, retire `helper` and fill its seat with a new session, then send from the still-open drill-in: nothing is delivered to the new session, and the panel shows sminos's refusal.
+18. **Find** (when the UX wave's transcript keys are on master; otherwise recorded as not yet checkable). With focus in the drill-in's conversation, ⌘F opens find over that conversation. With focus elsewhere in the side panel, ⌘F does what it does today.
+19. **A session MAWS runs, released** (when tickets 711 and 974 are on master; otherwise recorded as not yet checkable). A released peer reads Stopped; a message typed to it in the panel restarts it and is answered; one engine process of it runs.
 
 ## Execution
 
-**Verification.** This document has had one independent spec review, whose findings are built in. Having more than one milestone, its execution section gets the `doperpowers:adversarial-reviewer` agent's buildability review; the landing session runs it, with a second read of this revision. The MAWS branch is reviewed at its end by doperpowers:review-code at the xhigh rung, the multi-lens panel with one binding verifier: the work shows one member what a machine can read, and sends a person's words into sessions other than the one on screen. S1's pull request is reviewed at the high rung in doperpowers, because it changes what a session's provenance says and what a listing discloses.
+**Verification.** This document has had two independent spec reviews, whose findings are built in. The landing session runs a narrow third on this revision's fixes, and, the execution section having more than one milestone, the `doperpowers:adversarial-reviewer` agent's buildability review of it. The MAWS branch is reviewed at its end by doperpowers:review-code at the xhigh rung, the multi-lens panel with one binding verifier: the work shows one member what a machine can read, and sends a person's words into sessions other than the one on screen. S1's pull request is reviewed at the high rung in doperpowers, because it changes what a session's provenance says, what a listing discloses and whom a send can reach.
 
 **Constraints that bind every milestone.**
 
 - **D-1.** The engine is not patched. Nothing here changes the engine's wire.
 - **X2.** `peers.*` is the only addition. Its commands move `WIRE_MINOR` once, in M1, with the regenerated manifest and fingerprint (`pnpm wire:manifest`); a later milestone that needs another shape says so under Interfaces and moves it again. Each by-effect command gets a `no-rule` row in `src/endpoint/by-effect.ts`: no other machine's app calls them.
-- **Nothing of the machine's listing reaches a window unprojected.** The spine's command that returns it is one of the namespace's `mainOnlyCommands`. A test in M1 fails if a window can invoke it.
+- **Nothing of the machine's listing reaches a window unprojected, and no window names a session to sminos.** Every `peers.*` command that `mawsd` answers is one of the namespace's `mainOnlyCommands`, and its change event one of its `mainOnlyEvents`. Every command a window may send takes an `appSessionId` and nothing else that names a session. A test in M1 fails if a window can invoke a main-only one.
 - **MAWS writes nothing of sminos's itself.** It runs `sminos list` and, in M4, `sminos send`. It parses no log and edits no file under `$SMINOS_HOME`; the one file fact it uses is a `stat` of the `session-records` directory, and a missing directory only means the stamp never moves.
 - **The command is run as the board's is:** located by `locateCommand`, with no shell, with the parent session's variables removed, with a bound on its output (32 MiB) and its time (30 seconds), and never from the `PATH`.
 - **No test reaches the owner's sminos.** Tests name a scripted command through `MAWS_SMINOS_CLI` and a scratch `SMINOS_HOME`; `sminosHome`'s guard stays.
 - **Fixtures of rows are recorded from a real sminos that has S1**, on a scratch home, and then scrubbed: no alias, machine name, path, owner or text of a real session. A hand-written row may stand in only for a shape sminos cannot be made to produce on one machine, and the test that reads it says so. No address, host name or email is committed.
+- **No milestone edits the acceptance section.** A bound or an item a milestone finds out of reach stops that milestone and goes to the landing session, with the measurement.
 - **Copy** follows `docs/doperpowers/specs/2026-11-16-word-cut-design.md`, "The pattern"; the strings are under Interfaces. **Light theme, tokens only.** A bare ticket number after `#` in a renderer source file reads to the tokens guard as a colour: comments say "ticket 711".
 - **Gates.** Each MAWS milestone ends green on `scripts/ci-gate.sh <worktree> --gates static,unit,probes`. A milestone that touches the renderer adds `e2e:desk-web`. Electron e2e groups run on the Mac lane through the dispatching session, never on the development MacBook, and so does a typecheck there. A failing check the base already shows is logged and not chased.
 - **Order.** S1 starts at once and M0 runs with S1's sminos, from its branch if it is not released. M1 needs S1's version to exist. M1, M2, M3 and M4 follow in order.
 
 ## Plan of Work
 
-### S1 — sminos publishes the edge where it is missing, safely and in order (doperpowers)
+### S1 — sminos publishes the edge where it is missing, safely and in order, and takes a guarded send (doperpowers)
 
-- **What exists at its end.** Design §13's three parts, in one plugin release: a seat spawned with `--on` lists its spawner's session id on every machine that carries its project; `sminos list --org --json` gives, for a row of its own machine, the edge its `joined` would publish now; every row carries `joined`.
-- **What it touches.** `sminos/skills/sminos/scripts/sminos.py` (`spawn_provenance`, `spawn_fresh`'s `asked` branch, `member_json`, `_member`), `sminos_audience.py` only to reuse its rule, sminos's tests, its SKILL.md where it describes what a spawned session records and what `list --org` shows, and the plugin's version.
-- **Interfaces.** Produces the row fields M1 reads, and the version M1's floor names.
-- **Decisions.** Design §13. A request without a whole session id records what it records today. Part (b) changes `--org` alone: `list` without it, and `--here`, keep the record's value for the person at the machine. `joined` is a string in the form sminos's other times take.
-- **What it does not touch.** The record's owners, proofs, principal and inference; the wake, the hold and the request's shape; `by`; `send` and `resume`.
-- **What it proves.** Acceptance 4's last sentence, and the sminos half of 12's last. Tests pin: a seat asked for with a session id publishes it, and one asked for without publishes none; a local row under `--org` whose spawner was made private after the spawn reads null, and reads the id again once the audiences agree; the same row without `--org` keeps the id; every row has `joined`. A seat whose spawner is on another machine still relays and attests through MAWS's endpoint (run once against a real `mawsd`, recorded in the pull request).
+- **What exists at its end.** Design §13's four parts, in one plugin release: a seat spawned with `--on` lists its spawner's session id and machine on every machine that carries its project, once the VM's endpoint knows the spawner's audience; `sminos list --org --json` gives the edge its `joined` would publish now, an unknown audience withheld; every row carries `first_joined`; `send --session` refuses a target another session fills, and `send` prints its message's id.
+- **What it touches.** `sminos/skills/sminos/scripts/sminos.py` (`spawn_provenance`, `spawn_fresh`'s `asked` branch, `joined_fields`, `published_provenance`, `member_json`, `_member`, `_send`, `find_target`'s caller, the parser), `sminos_audience.py` (a way to tell a known audience from none, and the machine nulled with the session), sminos's tests, its SKILL.md and help where they describe what a spawned session records, what `list --org` shows and what `send` takes, and the plugin's version.
+- **Interfaces.** Produces the row fields M1 reads (`origin.spawnerSession` as published, `by_machine`, `first_joined`), the version M1's floor names, and the command M4 runs.
+- **Decisions.** Design §13. A request without a whole session id records what it records today. Part (b) changes `--org` alone: `list` without it, and `--here`, keep the record's value for the person at the machine. The helper that says whether an audience is known is new; `audience_of`'s answer for its present callers does not change. `first_joined` is a string in the form sminos's other times take. `--session` without a match exits as `send`'s other refusals do and writes no event. The place of `by_machine` in the `joined` is S1's to choose outside `origin`; MAWS's relay carries a `joined`'s other fields as it finds them.
+- **What it does not touch.** The record's owners, proofs, principal and inference; the request's shape; `by`; `resume`; the wake and the hold.
+- **What it proves.** Acceptance 4's last sentence, the sminos half of 12's last, and 17's sminos half. Tests pin:
+  - a seat asked for with a session id publishes the id and the machine, and one asked for without publishes neither;
+  - a VM seat whose spawner is private on the Mac, at a moment when the VM's endpoint has given no audience for that spawner, publishes null and lists null; once the endpoint gives an audience that contains the seat's, both are published; once it gives one that does not, both stay null;
+  - a local row under `--org` whose spawner was made private after the spawn reads null, and reads the id again once the audiences agree; the same row without `--org` keeps the id;
+  - of two seats, one joined before and one after the first's ownership was restated, the first has the earlier `first_joined`;
+  - `send --session` to a seat retired and filled again since delivers nothing and exits refused; to the session that still fills it, delivers; `send` prints the message's id.
+  - A seat whose spawner is on another machine still relays and attests through MAWS's endpoint (run once against a real `mawsd`, recorded in the pull request).
 
 ### M0 — The facts not yet observed (a spike; its deliverable is knowledge)
 
-Each question is answered on real machines before the code that rests on it, with the verdict written into the section named. No answer changes an acceptance item: where a question finds work missing, the work is added to the plan.
+Each question is answered on real machines before the code that rests on it, with the verdict written into the section named. No answer changes an acceptance item or a bound in one: where a question finds work missing or a bound out of reach, M0 writes what it found and reports to the landing session.
 
-1. *Does a cloud seat open and take typed words today?* On a devcloud VM running an enrolled `mawsd`, spawn a seat and open it from a Mac's MAWS as a tab. **If it lists, streams and answers:** acceptance 4 needs nothing more of the lane A path. **If not:** write what is missing under "What exists", add a milestone before M5 that builds it, and report its size to the landing session for the owner; acceptance 4 stays as written.
-2. *Does another Mac's seat reach this Mac with its spawner's id?* Spawn a seat from a session on the other Mac and read `sminos list --org --json` here. **If its row carries the id:** nothing more. **If not:** find why its record was not final at its `joined` and add the repair to S1.
+1. *Does a cloud seat open and take typed words today?* On a devcloud VM running an enrolled `mawsd`, spawn a seat and open it from a Mac's MAWS as a tab. **If it lists, streams and answers:** acceptance 4 needs nothing more of the lane A path. **If not:** write what is missing under "What exists", add a milestone before M5 that builds it, and report its size.
+2. *Does another Mac's seat reach this Mac with its spawner's id?* Spawn a seat from a session on the other Mac and read `sminos list --org --json` here. **If not:** find why its record was not final at its `joined` and add the repair to S1.
 3. *Does a stopped thread of another machine read?* Open one from the sidebar. Write what its pane shows into §10's third row.
-4. *What does `sminos send` do, as the person at this Mac?* On scratch threads of this Mac, with and without an endpoint: to a stopped thread (does it wake; how the message reads on arrival; the command's exit and output); to a thread in the middle of a long turn (the turn must run to its end); to a thread the machine does not wake (the exit, the reason); and what it prints when its delivery is the endpoint's. Written into §9 and into M4's Decisions as the table M4 classifies by. **If a live turn is ever stopped:** M4 does not start; an S2 for a stopped-only wake is added and reported.
-5. *Does the stamp move?* Confirm that a spawn on this Mac changes the `stat` of `$SMINOS_HOME/session-records`, and how long before the seat's row appears in the listing. **If nothing cheap moves:** §5's stamp signal is dropped, the others stand, and acceptance 1's bound becomes the end of the turn that spawned, said in the item.
-6. *What do the two reads cost?* On both of the owner's Macs: wall time, CPU and size of the live listing and of the history, three runs each. **If the live listing costs over 2 seconds of CPU:** the 120-second signal becomes 300. **If the history passes 8 MiB or 3 seconds of CPU:** it is read only when an Ended fold is opened.
-7. *Does `--state retired` give every ended thread?* Compare it with `--all` for ended rows of other machines. **If it leaves any out:** the history is read with `--all` and filtered.
+4. *What does a guarded `sminos send` do, as the person at this Mac?* On scratch threads of this Mac, with and without an endpoint: to a stopped thread (does it wake; the command's exit and output; where the message's id is printed); to a thread in the middle of a long turn (the turn must run to its end); to a thread the machine does not wake (the exit, the reason); what it prints when its delivery is the endpoint's; and whether the delivered message carries its id into the conversation MAWS draws. Written into §9 and into M4's Decisions as the table M4 classifies by. **If a live turn is ever stopped:** M4 does not start, and it is reported.
+5. *How soon does a cloud seat become showable?* From the spawn's own line: when the VM's endpoint lists the seat to the Mac, when the VM's endpoint knows the spawner's audience so that the edge is published, and when the Mac's copy of the log has it. **If the three together pass two minutes:** it is reported with the measurements; acceptance 4's bound is not M0's to move.
+6. *Do the signals arrive?* Confirm that a spawn on this Mac moves the `stat` of `$SMINOS_HOME/session-records`, that the new session's record reaches main's mirror, and that a cloud seat's listing reaches main, each with its delay from the spawn. **If the stamp does not move:** it is dropped; the arrival signal carries the same case, and no bound changes.
+7. *What do the reads cost?* On both of the owner's Macs: wall time, CPU and size of the live listing and of the history read, three runs each. **If the live listing costs over 2 seconds of CPU:** the time signal alone is lengthened, to at most 300 seconds, since no acceptance item rests on it once arrivals are signalled; anything else is reported.
+8. *Does `--state retired` give this Mac's ended sessions that a person opened?* **If it leaves any out:** the history read uses `--all`, filtered to this machine.
 
 It also records the fixture rows M1's tests read (`src/shared/peers/fixtures/`), from S1's sminos on a scratch home. It ships no product code.
 
-### M1 — The read: the machine's listing in the spine, and the reader's projection in main
+### M1 — The read: the machine's listing in the daemon, and the reader's projection in main
 
-- **What exists at its end.** Main answers `peers.list` for a machine and a conversation's ids with that reader's spawner, spawned sessions and each one's count of its own, projected by §3 and resolved to targets. The spine keeps one listing for the machine, read by §5's table, and offers it in process to another reader. Nothing draws it yet.
-- **What it touches.** `src/shared/peers/` (new: `model.ts`, `derive.ts`, the fixtures); `src/shared/ipc/schema/peers.ts` and `src/shared/ipc/names/peers.ts` (new) with the registry; `src/services/peers/` (new: the listing service, its reads, its stamp, its registration) and `src/services/spine-root.ts`; `src/main/peers/` (new: the projection, the watch, the reader's change); `src/endpoint/by-effect.ts`; the wire manifest; `docs/charter.md` ("The charter's entry").
-- **Interfaces.** Produces everything under Interfaces but the renderer's part, `thread-standing`, `TranscriptSlot`'s option, `peers.standing` and `peers.wake`. Consumes `locateCommand`, the board's runner and environment helper (shared rather than copied where the move is small), the index's `getByEngineId`, main's `rows()` and its org session.
-- **Decisions.** §1 to §5. The states and transitions of the service are §5's table and nothing else; a read is identified by a counter so a late one never replaces a newer. A row is validated as it is read and one that does not parse is skipped; unknown fields are kept for the in-process reader. A listing that is not a JSON array, a non-zero exit, a run past its bound, a missing command and a sminos below S1 are the five failures. The projection runs on every `peers.list`; it is not cached across readers. `peers.list` takes at most 16 ids. A row with no `session` (a vacant seat) is no peer. A machine name that maps to no ref, or to more than one, drops its rows.
-- **What it does not touch.** The renderer; the endpoint's listings; `rows.ts` beyond reading it.
-- **What it proves.** Acceptance 12's projection half, 13, 14's failures and 15's first two sentences, at the level of main and the spine. Tests pin:
-  - *the derivation, over recorded rows:* an edge only through `origin.spawnerSession`; a hand-off's `former` finds the spawner and a `/clear` does not; a spawner id held on the spawned row's machine wins over the same id elsewhere; two matches elsewhere give no edge; a peer in another project is found; the order by `joined`, then `seat.created`, then alias.
-  - *the projection:* a row of another machine with no held listing gives no row and no count; the same listing gives member A the row and member B nothing; a member change between the ask and the answer gives the new member nothing of the old; a published null and a spawner that fails the projection give the same `withheld`; a recorded row from a real sminos whose spawner was made private reads `withheld`.
+- **What exists at its end.** Main answers `peers.list` for an `appSessionId` with that reader's spawner, spawned sessions and each one's count of its own, projected by §3, resolved to targets and stamped with a revision. `mawsd` keeps one listing for the machine, read by §5's table while main or another reader holds it, and offers it in process to another reader. Nothing draws it yet.
+- **What it touches.** `src/shared/peers/` (new: `model.ts`, `derive.ts`, the fixtures); `src/shared/ipc/schema/peers.ts` and `src/shared/ipc/names/peers.ts` (new) with the registry; `src/services/peers/` (new: the listing service, its reads, its stamp, its holds by client, its registration) and `src/services/spine-root.ts`; `src/mawsd/` where a client's end reaches the services; `src/main/peers/` (new: the projection, the revision, the hold it keeps in `mawsd`, the arrival signal) and main's replay of its watches; `src/endpoint/by-effect.ts`; the wire manifest; `docs/charter.md` ("The charter's entry").
+- **Interfaces.** Produces everything under Interfaces but the renderer's part, `thread-standing`, the send seam's and `TranscriptSlot`'s options, `peers.standing`, `peers.wake` and `peers.send`. Consumes `locateCommand`, the board's runner and environment helper (shared rather than copied where the move is small), main's mirror of the spine's records, main's `rows()` and its change, main's remote lane B records, and its org session.
+- **Decisions.** §1 to §5.
+  - *Across the process boundary.* Main reaches the service by four commands only main may send (`peers.listing`, `peers.history`, `peers.hold`, `peers.dirty`) and hears one event only main hears (`peers.listingChanged`). `mawsd` keeps a hold against the asking client's ref and releases it at that client's end. Main asks for its hold again each time `mawsd` streams again. Main keeps the hold while at least one window watches and lets it go with the last, and at a window's close.
+  - *The local join* is made in main from the mirrored records, by a map from each record's engine id and continued ids to the record, rebuilt as records change. Nothing asks the daemon for one record by engine id.
+  - *The service's* states and transitions are §5's table and nothing else; a read is identified by a counter so a late one never replaces a newer. A row is validated as it is read and one that does not parse is skipped; unknown fields are kept for the in-process reader. A listing that is not a JSON array, a non-zero exit, a run past its bound, a missing command and a sminos below S1 are the five failures.
+  - *The projection* runs on every `peers.list`; nothing of it is kept across revisions. A row with no `session` (a vacant seat) is no peer. A machine name that maps to no ref, or to more than one, drops its rows.
+- **What it does not touch.** The renderer; the endpoint's listings; `rows.ts` beyond reading it and hearing its change.
+- **What it proves.** Acceptance 12's projection half, 13, 14's failures and 15's first two sentences. Tests pin:
+  - *the derivation, over recorded rows:* an edge only through `origin.spawnerSession`; with `by_machine`, the spawner is found on that machine even when the seat's own machine holds a row of the same id; without it, only on the seat's own machine, and a row of that id elsewhere gives no edge; a hand-off's `former` finds the spawner and a `/clear` does not; a peer in another project is found; the order by `first_joined`, then `seat.created`, then alias.
+  - *the projection:* a row of another machine with no held listing gives no row and no count; the same listing gives member A the row and member B nothing; an answer worked out before a member change, or before a share was withdrawn from the same member, is stamped lower than the raise and is dropped; a share granted raises the revision and the next answer has the peer; a published null, a spawner that fails the projection and a spawner with no row on its machine give the same `withheld`; a recorded row from a real sminos whose spawner was made private reads `withheld`; another machine's session that MAWS runs there, found by its `appSessionId` through main's remote record, has its spawned seats in its answer.
   - *the target:* two machines with one session id each open their own; with the intended machine's listing absent there is no row; with it held and the machine offline the target is still the intended machine's.
-  - *the service, with a fake clock:* a read finishes at t; a stamp signal at t+2 s starts a read though the kept listing is under 10 seconds old; a turn end during that read queues exactly one more; the trailing read 5 seconds after a stamp-started read; a record that enters the index at t+20 s re-runs the projection with no command and says `peers.changed`; a failed read and the next good one each say `peers.changed`; no command while nobody holds the service; the history never read on a stamp.
-  - *the wall:* a window that invokes the spine's listing command is refused `forbidden_sender`.
+  - *the service, with a fake clock:* a read finishes at t; a stamp signal at t+2 s starts a read though the kept listing is under 10 seconds old; a turn end during that read queues exactly one more; the trailing read 5 seconds after a signalled read; an arrival whose session is in no row reads again 15 seconds later, once; a failed read and the next good one each say they changed; no command while nobody holds the service; the history read only for a local spawner in no live row, and not twice in ten minutes.
+  - *across the real boundary, with a real `mawsd`, a real main-side client and a scripted sminos:* a held service reads and main's projection has the peer; a record that reaches the mirror after the listing raises the revision and the peer appears with no new command; with no hold no command starts in five minutes of the fake clock; after the client's connection ends, no command starts; after `mawsd` restarts, main's hold is back and a read runs.
+  - *the wall:* a window that invokes any main-only `peers.*` command is refused `forbidden_sender`, and no window command's schema has a field that names a session other than `appSessionId`.
 
 ### M2 — The Peers tool: the list, its disclosure and its states
 
 - **What exists at its end.** The Peers tool is in the "+" menu and the surfaces menu after Agents. It lists the shown session's peers with their states, live for the ones MAWS knows, opens a row's own level on demand, and keeps the Ended fold. Rows do not open a conversation yet.
 - **What it touches.** `src/renderer/src/tools/peers/` (new: the tool and its handle, the list, the row, the store, the opened-rows store, the copy); the app's registration block where the agent tools register; `src/renderer/src/panel/TabStrip.tsx` (`MENU_ORDER`), `src/renderer/src/panel/SurfaceRow.tsx`, `src/shared/keymap/actions.ts`, `src/main/menu.ts` and `src/renderer/src/app/shell-actions.ts` for `surface.peers`.
-- **Interfaces.** Consumes M1's. Produces `peersTool`, `PeersParams`, `idsOf`.
-- **Decisions.** §4's ids, §5's holds, §6, §10's rows. The handle is modelled on `SubagentsHandle`: its view state belongs to one session and resets when a pinned tab's session changes. The store keeps one answer per shown conversation and per opened row, re-asks on `peers.changed` only while the tool is in view, clears everything at a change of reader before it asks again, and drops an answer whose `reader` is not the member signed in now. The row and its disclosure are two controls, as `AgentRow`'s are. A level is asked for when its disclosure opens and forgotten when it closes.
+- **Interfaces.** Consumes M1's. Produces `peersTool`, `PeersParams`.
+- **Decisions.** §5's holds, §6, §10's rows. The handle is modelled on `SubagentsHandle`: its view state belongs to one session and resets when a pinned tab's session changes. The store keeps one answer per shown session and per opened row; it holds the highest revision it has heard, drops an answer stamped lower, and re-asks on a raise only while the tool is in view. A raise that says the reader's view could have shrunk empties the store at once; any other leaves it drawn until the new answers replace it. The row and its disclosure are two controls, as `AgentRow`'s are. A level is asked for when its disclosure opens and forgotten when it closes.
 - **What it does not touch.** The Agents tool; the session card column; the sidebar.
-- **What it proves.** Discovery: acceptance 1's first sentence, 2, 11's first two sentences, 12's switch, 14 and 15's first two sentences, with a scripted command; and, with rows recorded from a real two-machine listing and a held listing, that another machine's peer is listed. Tests pin: the order of Started; the fold and its corrected count; `(+N)` and a level opened and closed; no level read before it is opened; the row's state from MAWS's own state; a reader change clears the list before the next answer.
+- **What it proves.** Discovery: acceptance 1's first sentence, 2, 11's first two sentences, 12's switch, 14 and 15's first two sentences, with a scripted command; and, with rows recorded from a real two-machine listing and a held listing, that another machine's peer is listed. Tests pin: the order of Started; the fold; `(+N)` and a level opened and closed; no level read before it is opened; the row's state from MAWS's own state; an answer stamped below the heard revision is never drawn; a raise with `reader` set empties the list before the next answer, and one without leaves it drawn.
 
 ### M3 — The drill-in, the peer input and Open in tab
 
-- **What exists at its end.** A row opens the peer's conversation in the panel under the action policy of §7; the owner types to a running peer through the boundary of §8 and stops its turn; Open in tab opens its tab, where an ended peer has no input and a stopped thread's hand-off is announced; find reaches the drill-in.
-- **What it touches.** `src/renderer/src/tools/peers/` (the drill-in, the boundary, the message line); `src/renderer/src/transcript/view/` (the read-only and peer option of `TranscriptSlot`, and what it withholds); `src/renderer/src/sessions/` (new: `thread-standing.ts`; `acquire.ts` asks it); the session pane's composer area for the two notices; `src/main/peers/` and the schema for `peers.standing`; `src/renderer/src/side/card/store.ts`'s shown-thread seam, widened to take a peer if it does not already; `src/renderer/src/transcript/keys.ts`, when it is on master.
-- **Interfaces.** Consumes `TranscriptSlot`, `sendToSession`, `sessionControls`, `neutraliseGrant`, `useCantRead`, the composer's pending sends, `openListed`, the layout's `openSession`, `acquireSession`. Produces `sendToPeer`, `markThread`, `standingBeforeStart`, `peers.standing`.
-- **Decisions.** §7 to §10. The boundary's three steps are in that order, and it is the only function in the tool's folder that calls `sendToSession` or `peers.wake`; a test fails on a second caller. Until M4, the wake's route answers "Stopped" with no input. The draft belongs to the peer it was typed to and survives Back. A send in flight is not sent twice (the quick reply's guard is the model). `acquireSession`'s check is its first step and applies to every reason; for an unmarked session it adds no call. Marks last for the window's life. The find case is built here if `src/renderer/src/transcript/keys.ts` is on master when M3 starts; otherwise it is recorded under Progress as waiting for it, with acceptance 17.
-- **What it does not touch.** The composer's own send path beyond `acquireSession`'s first step; the ports; the transcript's rows.
-- **What it proves.** Acceptance 1's last sentence (the inverse edge, from the spawned session's tab), 3, 6, 7, 8 without its last sentence, 10, 11, 15's last sentence, 16's first sentence and 17. Tests pin:
-  - *the boundary:* a consent sentence reaches the port neutralised and creates no approval; `/clear` reaches no port and no command; a stopped thread of this Mac never reaches `sendToSession`.
+- **What exists at its end.** A row opens the peer's conversation in the panel under the action policy of §7; the owner types to a running peer, a command included, through the boundary of §8, and stops its turn; no send from the panel can acquire a thread; Open in tab opens its tab, where an ended peer has no input and a stopped thread's hand-off is announced; find reaches the drill-in.
+- **What it touches.** `src/renderer/src/tools/peers/` (the drill-in, the boundary, the message lines); `src/renderer/src/transcript/view/` (the option of `TranscriptSlot`, and what it withholds); `src/renderer/src/composer/submit/send-human-prompt.ts` and the ports, for the no-acquire rule; `src/renderer/src/composer/PendingSends.tsx`, for a Send again its mount can replace; `src/renderer/src/sessions/` (new: `thread-standing.ts`; `acquire.ts` asks it); the session pane's composer area for the two notices; `src/main/peers/` and the schema for `peers.standing`; `src/renderer/src/side/card/store.ts`'s shown-thread seam, widened to take a peer if it does not already; `src/renderer/src/transcript/keys.ts`, when it is on master.
+- **Interfaces.** Consumes `TranscriptSlot`, `sendToSession`, `sessionControls`, the lane A store's state, `neutraliseGrant`, `useCantRead`, `PendingSends`, `openListed`, the layout's `openSession`, `acquireSession`. Produces `sendToPeer`, `markThread`, `standingBeforeStart`, `peers.standing`, `HumanPromptOptions.acquire`, `PendingSends`'s `sendAgain`.
+- **Decisions.** §7 to §10.
+  - *The boundary* is the only function in the tool's folder that calls `sendToSession` or `peers.wake`, and the Send again the panel hands to `PendingSends` calls the boundary. A test fails on a second caller in the folder, and another on a pending line in the panel whose Send again reaches a port by any other way.
+  - *The no-acquire rule* is an option of the human send, honoured at the two places `sendHumanPrompt` would acquire: with it, the answer is a refusal that says the session is not running, and nothing is started. The boundary sets it for every peer that is a thread, on this Mac and on another machine.
+  - *Whether a thread's bridge drives it now* is read from the lane A state's `bridge`, for a session of this Mac and of another machine alike; a listed row is not taken as driven because it is listed.
+  - *A command* is passed to the port unchanged after step 1. For a thread no bridge drives, on this Mac, it is not sent and nothing is woken (§8).
+  - Until M4, the wake's route answers "Stopped" with no input.
+  - *The standing* is asked by `acquireSession` as its first step, for every reason, for a marked session only; `peers.standing` is answered from a read made for that ask: `ended` for a row that reads retired or gone, and for a marked session the read has no row of; `stopped` or `live` by its state; `unknown` when the read failed. For an unmarked session it adds no call. Marks last for the window's life.
+  - The draft belongs to the peer it was typed to and survives Back. A send in flight is not sent twice (the quick reply's guard is the model). A peer that leaves the window's answers closes its drill-in (§3).
+  - The find case is built here if `src/renderer/src/transcript/keys.ts` is on master when M3 starts; otherwise it is recorded under Progress as waiting for it, with acceptance 18.
+- **What it does not touch.** The composer's own send path beyond the option and `acquireSession`'s first step; the notification reply's path in main; the transcript's rows.
+- **What it proves.** Acceptance 1's last sentence (the inverse edge, from the spawned session's tab), 3, 6, 7, 8 without its last sentence, 9's second half, 10, 11, 12's third sentence, 15's last sentence, 16's first sentence and 18. Tests pin:
+  - *the boundary:* a consent sentence reaches the port neutralised and creates no approval; `/compact` typed to a running peer reaches the port as the composer's would; `/compact` typed to a stopped thread of this Mac reaches nothing and wakes nothing.
+  - *no take-over from the panel, with no listing read in between:* the panel shows a thread as running and its record's holder becomes none; a send starts no engine and is answered as not running. The same for the Send again of a message refused late, after the peer stopped.
   - *the action policy, on a real editable bubble and a real file receipt:* no Edit and no Restore on a read-only mount; none on a live mount; an edit started elsewhere never targets the peer from the panel; opening a file from the peer's conversation names the peer's session.
-  - *the seam:* a send after Open in tab on an ended peer starts no engine and the tab has no input; on a stopped thread the notice is shown and the send acquires; a peer retired while its tab is open refuses the next send; a peer that stops while its tab is open shows the notice; an unmarked session is acquired with no `peers.standing` call; a listing that cannot be read refuses a marked session's start.
-  - *the rest:* a late refusal of an unconfirmed send shows with its words; the drill-in draws no conversation while a tab of the peer is open; the transcript is unmounted when the tool leaves view; focus in the drill-in's transcript answers it to find, and focus elsewhere in the panel answers none.
+  - *the tab's guard:* a send after Open in tab on an ended peer starts no engine and the tab has no input; on a stopped thread the notice is shown and the send acquires; a peer retired a moment before the send, with the kept listing still saying stopped and under 10 seconds old, is refused; a peer that stops while its tab is open shows the notice; an unmarked session is acquired with no `peers.standing` call; a listing that cannot be read refuses a marked session's start.
+  - *the rest:* a late refusal of an unconfirmed send shows with its words; the drill-in draws no conversation while a tab of the peer is open; the transcript is unmounted when the tool leaves view; a withdrawn share closes an open drill-in and unmounts its transcript; focus in the drill-in's transcript answers it to find, and focus elsewhere in the panel answers none.
 
 ### M4 — Waking a stopped thread of this Mac
 
-- **What exists at its end.** Typing to a stopped thread of this Mac wakes it through sminos; it stays a seat; its answer streams in the panel, and what is typed next goes through its port.
-- **What it touches.** `src/services/peers/` (the wake), `src/shared/ipc/schema/peers.ts` (`peers.wake`, with its own `WIRE_MINOR` move), `src/endpoint/by-effect.ts`, `src/renderer/src/tools/peers/` (the boundary's wake route and its states).
-- **Interfaces.** Produces `peers.wake`.
-- **Decisions.** §9. The command is `sminos send <session id> <text>` with no `--wait`, the text an argument of a process started with no shell, at most 64 KiB. Never `resume`, `fill` or `steer`. Its outcomes are §8's, classified by M0's fourth answer: *sent* where sminos says it delivered; *pending* where sminos recorded it and delivery is its daemon's, resolved when the peer's row stops reading Stopped or its conversation shows the message; *held*, with sminos's reason, where the machine does not wake it or the session is one MAWS runs (exit 3); *refused*, in sminos's words; *unknown* for a run past its bound or an answer M0's table does not name. Nothing is retried by MAWS. It is asked only for a row whose `thread` is set, through the boundary. One wake per peer at a time.
+- **What exists at its end.** Typing to a stopped thread of this Mac wakes it through sminos; it stays a seat; its answer streams in the panel, and what is typed next goes through its port. A wake reaches only the session it was typed to.
+- **What it touches.** `src/services/peers/` (the send), `src/main/peers/` (the wake's check), `src/shared/ipc/schema/peers.ts` (`peers.wake` and `peers.send`, with their own `WIRE_MINOR` move), `src/endpoint/by-effect.ts`, `src/renderer/src/tools/peers/` (the boundary's wake route, its states and the receipt).
+- **Interfaces.** Produces `peers.wake`, `peers.send`.
+- **Decisions.** §9. A window sends `peers.wake` with the target and the text. Main finds the record by the target in its mirror, takes its engine id, and refuses unless the kept listing has that session as a row of this Mac with `thread` set that passes this reader's projection; then it sends `peers.send`, which only main may send. The spine runs `sminos send --session <id> <id> <text>` with no `--wait`, the text an argument of a process started with no shell, at most 64 KiB. Never `resume`, `fill` or `steer`. Its outcomes are §8's, classified by M0's fourth answer: *pending*, with the message's id, where sminos recorded it, whoever delivers it; *held*, with sminos's reason, where the machine does not wake it or the session is one MAWS runs (exit 3); *refused*, in sminos's words, the guard's refusal among them; *unknown* for a run past its bound or an answer M0's table does not name. *Sent* is never an outcome of the command: the panel reaches it only by the receipt, a prompt in the peer's conversation whose frame carries that id. Nothing is retried by MAWS. One wake per peer at a time.
 - **What it does not touch.** Another machine's threads; any other sminos verb.
-- **What it proves.** Acceptance 8's last sentence, 9 and 16's second sentence. Tests pin each outcome's words; no wake for a row with no `thread`; a scripted command that records and then sleeps past the bound gives *unknown* and is not run again. Against a real sminos on a scratch home, run on the Mac lane: a thread that starts a long turn between the panel's read and the send keeps its turn, and receives the message after it.
+- **What it proves.** Acceptance 8's last sentence, 9's first half, 16's second and third sentences, and 17. Tests pin each outcome's words; no `peers.send` for a target whose row has no `thread`, is not this Mac's, or fails the projection; a window that invokes `peers.send` is refused; a scripted command that records and then sleeps past the bound gives *unknown* and is not run again; a thread woken by another message while this one is still recorded stays *pending*, and stays so when a refusal follows that the command never reports; a receipt for another message's id settles nothing. Against a real sminos on a scratch home, run on the Mac lane: a thread that starts a long turn between the panel's read and the send keeps its turn and receives the message after it; a seat retired and filled again between the projection and the Send receives nothing.
 
 ### M5 — Acceptance on the owner's machines
 
-Executes the acceptance section as written, 1 to 18, on a Mac build from the branch, with the other Mac and a VM for 4, 5 and 11's last sentence once S1 is released. Each item's result is recorded under Progress with the build's commit; an item that cannot be checked yet (17, 18) is recorded as such with what it waits for. The Electron groups a touched surface belongs to run on the Mac lane.
+Executes the acceptance section as written, 1 to 19, on a Mac build from the branch, with the other Mac and a VM for 4, 5 and the cross-machine parts of 11 and 13 once S1 is released. Each item's result is recorded under Progress with the build's commit; an item that cannot be checked yet (18, 19) is recorded as such with what it waits for. The Electron groups a touched surface belongs to run on the Mac lane.
 
 ## Concrete Steps
 
@@ -521,7 +599,7 @@ Run from the worktree's root unless a step says otherwise.
 - After M1, `pnpm wire:manifest`, then commit the manifest and the fingerprint with the schema.
 - A scripted sminos for a local run or a test: an executable that prints a recorded listing for `list --org --json`, a recorded history for `list --org --state retired --json`, and exits 0, named by `MAWS_SMINOS_CLI` as an absolute path, with `SMINOS_HOME` a scratch directory.
 - Recording fixtures: with S1's sminos on a scratch `SMINOS_HOME`, spawn the cases M1 names, run the two commands, and scrub the output with the script M0 commits beside the fixtures.
-- The real listing, to compare a row against the tool by hand: `sminos list --org --json | python3 -c "import json,sys; [print(r['alias'], r['state'], (r.get('origin') or {}).get('spawnerSession')) for r in json.load(sys.stdin) if r.get('kind') == 'seat']"`.
+- The real listing, to compare a row against the tool by hand: `sminos list --org --json | python3 -c "import json,sys; [print(r['alias'], r['state'], (r.get('origin') or {}).get('spawnerSession'), r.get('by_machine')) for r in json.load(sys.stdin) if r.get('kind') == 'seat']"`.
 - Acceptance 1, by hand: in a session open in MAWS, send `Run: sminos spawn helper - <<< "say hello, then wait for me"`, with the Peers tool in view.
 - Acceptance 15, counted: with the app running, `pgrep -fl "sminos.* list --org"` sampled once a second for five minutes shows no process while no Peers tool is in view.
 - S1, in the doperpowers checkout: its test suite as that repository's contributing notes say, then, with a VM that has the new sminos, `sminos spawn far - --on <vm> <<< "wait"` from a session on a Mac and the listing line above.
@@ -540,12 +618,13 @@ export interface SminosRow {
   opened: string | null;           // 'spawned' | 'human'
   thread: string | null;           // set: a thread sminos wakes
   origin: { kind: string; spawnerSession?: string | null } | null;
+  by_machine?: string | null;      // S1: the spawner's machine, when it is not this row's; withheld with the session
   state: string;                   // busy | idle | waiting | stopped | gone | vacant | retired
   released?: boolean;              // ticket 711
   machine: string;                 // sminos's name for it
   local: boolean;
   charge: string;                  // what it works on
-  joined?: string;                 // S1
+  first_joined?: string;           // S1
   seat: { created?: string } | null;
 }
 
@@ -553,9 +632,8 @@ export type PeerState = 'working' | 'idle' | 'waiting' | 'stopped' | 'ended';
 
 /** A peer as one reader may see it. Every Peer has a target. */
 export interface Peer {
+  target: AppSessionId;            // a local record's id, or the address of a listing held for the reader; its identity in a window
   machine: MachineRef;
-  session: string;                 // with `machine`, its identity
-  target: AppSessionId;            // a local record's id, or `<machine>/<session>` of a listing held for the reader
   alias: string;
   worksOn: string;
   state: PeerState;                // busy, idle, waiting, stopped; retired and gone are ended
@@ -563,18 +641,18 @@ export interface Peer {
   thread: boolean;
   local: boolean;                  // it runs on this Mac
   sameMachine: boolean;            // it runs on the shown session's machine
-  joined: string | null;           // `joined`, else `seat.created`
+  firstJoined: string | null;      // `first_joined`, else `seat.created`
   spawned: number;                 // its own spawned sessions that have not ended and that this reader may see
 }
 
 export type Spawner = { kind: 'peer'; peer: Peer } | { kind: 'withheld' } | null;
 
 export type PeersRead =
-  | { ok: true; reader: string | null; readAt: string; historyAt: string | null; spawner: Spawner; spawned: Peer[] }
-  | { ok: false; reader: string | null; why: 'not-installed' | 'too-old' | 'failed' | 'timeout' | 'unreadable'; detail: string };
+  | { ok: true; revision: number; readAt: string; spawner: Spawner; spawned: Peer[] }
+  | { ok: false; revision: number; why: 'not-installed' | 'too-old' | 'failed' | 'timeout' | 'unreadable'; detail: string };
 ```
 
-`reader` is the member the answer was projected for, null when nobody is signed in. `spawned` holds the ended ones too, marked by their state, in §6's order.
+`revision` is main's projection counter when the answer's inputs were read (§3). `spawned` holds the ended ones too, marked by their state, in §6's order. A `Peer` carries no engine session id: a window has no use for one.
 
 **`src/shared/peers/derive.ts`**
 
@@ -586,13 +664,13 @@ export function deriveEdges(
 ): { self: SminosRow | null; spawner: SminosRow | 'withheld' | null; spawned: SminosRow[] };
 ```
 
-`withheld` here is a published null, or a spawner id that resolves to no row or to more than one (§1). Main adds the projection's own.
+`withheld` here is a published null, or a spawner id with no row on the one machine §1 looks on. Main adds the projection's own.
 
-**`src/services/peers/service.ts`** (the one reader; in process)
+**`src/services/peers/service.ts`** (the one reader, in `mawsd`; in process)
 
 ```ts
 export type ListingRead =
-  | { ok: true; readAt: string; historyAt: string | null; sminos: string; rows: readonly RawRow[]; history: readonly RawRow[] }
+  | { ok: true; readAt: string; sminos: string; rows: readonly RawRow[] }
   | { ok: false; why: 'not-installed' | 'too-old' | 'failed' | 'timeout' | 'unreadable'; detail: string };
 /** A row as sminos printed it, every field kept. */
 export type RawRow = Readonly<Record<string, unknown>> & { session: string; local: boolean };
@@ -600,42 +678,59 @@ export type RawRow = Readonly<Record<string, unknown>> & { session: string; loca
 export interface PeersListingService {
   /** The kept listing; read first when none is kept, when it is marked dirty, or when it is over 10 seconds old. */
   listing(): Promise<ListingRead>;
-  /** Marks the listing dirty: the next read starts now, or when the running one ends. */
-  dirty(why: 'turn-ended' | 'asked'): void;
-  /** Keeps the stamp check and its reads running until the returned release. `interval`: also the 120-second signal. */
-  hold(holder: string, options?: { interval?: boolean; history?: boolean }): () => void;
+  /** This machine's ended sessions the live listing leaves out; at most one read in ten minutes. */
+  history(): Promise<ListingRead>;
+  /** Marks the listing dirty: the next read starts now, or when the running one ends. `arrival`: §5's two follow-up reads. */
+  dirty(why: 'turn-ended' | 'arrival' | 'asked', session?: string): void;
+  /** Keeps the stamp check and its reads running until the returned release. `interval`: also the time signal. */
+  hold(holder: string, options?: { interval?: boolean }): () => void;
   onChanged(listener: () => void): () => void;
 }
 ```
 
-FV2's sync calls `hold('store')` with neither option, reads `listing()` on its own slow pass after `dirty('asked')`, and takes the rows whose `local` is true. Under `--org` a local row carries no `controller`; FV2 takes the lane and the `appSessionId` from the endpoint's member.
+FV2's sync calls `hold('store')` without the interval, reads `listing()` on its own slow pass after `dirty('asked')`, and takes the rows whose `local` is true. Under `--org` a local row carries no `controller`; FV2 takes the lane and the `appSessionId` from the endpoint's member.
 
 **`src/shared/ipc/schema/peers.ts`** (X2)
 
-- `peers.listing`: owner `machine`, **main only**. Input `{ history: boolean }`; output `ListingRead` with rows cut to `SminosRow`.
-- `peers.list`: owner `main`. Input `{ machine: MachineRef; sessions: string[] }` (1 to 16 ids); output `PeersRead`. The shown session's machine and its conversation's ids; also a peer's, for its own level.
-- `peers.watch`: owner `main`. Input `{ on: boolean; machine?: MachineRef; sessions?: string[]; history?: boolean }`; output void. A window says it has a Peers tool in view for that conversation, or no longer has; `history`, that an Ended fold is open.
-- `peers.touch`: owner `main`. Input `{ machine: MachineRef; sessions: string[] }`; output void. The shown session's turn ended.
-- `peers.changed`: an event with no body, to every window of this machine: a listing changed, failed or recovered; a projection moved because the index did; or the reader changed.
-- `peers.standing` (M3): owner `main`. Input `{ machine: MachineRef; sessions: string[] }`; output `{ standing: 'live' | 'stopped' | 'ended' | 'unknown' }`, from a listing no older than 10 seconds.
-- `peers.wake` (M4): owner `machine`, with a `no-rule` row. Input `{ session: string; text: string }`, a thread of this machine; output `{ outcome: 'sent' | 'pending' | 'held' | 'refused' | 'unknown'; words: string }`.
+Only main may send, answered by `mawsd` (owner `machine`):
+
+- `peers.listing`: input none; output `ListingRead` with rows cut to `SminosRow`.
+- `peers.history`: input none; output the same.
+- `peers.hold`: input `{ on: boolean }`; output void. The hold is the asking client's, released at its end.
+- `peers.dirty`: input `{ why: 'turn-ended' | 'arrival'; session?: string }`; output void.
+- `peers.send` (M4): input `{ session: string; text: string }`; output `{ outcome: 'pending' | 'held' | 'refused' | 'unknown'; words: string; id: string | null }`.
+
+Only main hears: `peers.listingChanged`, no body.
+
+A window may send, answered by main (owner `main`). Each takes the session by `appSessionId` alone:
+
+- `peers.list`: input `{ appSessionId }`; output `PeersRead`. The shown session's, or a peer's target for its own level.
+- `peers.watch`: input `{ on: boolean; appSessionId }`; output void. A window has a Peers tool in view for that session, or no longer has.
+- `peers.touch`: input `{ appSessionId }`; output void. That session's turn ended.
+- `peers.standing` (M3): input `{ appSessionId }`; output `{ standing: 'live' | 'stopped' | 'ended' | 'unknown' }`, from a read made for the ask.
+- `peers.wake` (M4): input `{ appSessionId; text: string }`, the peer's target; output as `peers.send`'s, or refused by main's own check.
+
+To every window: `peers.changed`, `{ revision: number; reader: boolean }` (§3); `reader`, what the reader may see could have shrunk.
 
 **`src/renderer/src/tools/peers/`**
 
-- `peersTool: PanelTool<PeersHandle, PeersParams>`, id `'peers'`; `PeersParams = { peer?: { machine: MachineRef; session: string }; appSessionId?: AppSessionId }`.
-- `idsOf(appSessionId): { machine: MachineRef; sessions: string[] }`: §4's first three items.
-- `sendToPeer(peer, text): Promise<PeerSend>`: §8's boundary, the only caller of `sendToSession` and `peers.wake` in the folder. `PeerSend` is one of §8's five states with its words and, for pending, its key.
+- `peersTool: PanelTool<PeersHandle, PeersParams>`, id `'peers'`; `PeersParams = { peer?: AppSessionId; appSessionId?: AppSessionId }`, a peer's target to open and the session it belongs to.
+- `sendToPeer(peer, text, retryOf?): Promise<PeerSend>`: §8's boundary, the only caller of `sendToSession` and `peers.wake` in the folder, the Send again of a pending line included. `PeerSend` is one of §8's five states with its words and, for pending, its key or its message's id.
 
 **`src/renderer/src/sessions/thread-standing.ts`**
 
-- `markThread(appSessionId, id: { machine: MachineRef; sessions: string[] }): void`: Peers marks each peer it shows whose `thread` is true.
-- `standingBeforeStart(appSessionId): Promise<'not-marked' | 'live' | 'stopped' | 'ended' | 'unknown'>`: asked first by `acquireSession`, and by `sendToPeer`.
+- `markThread(appSessionId): void`: Peers marks each peer it shows whose `thread` is true.
+- `standingBeforeStart(appSessionId): Promise<'not-marked' | 'live' | 'stopped' | 'ended' | 'unknown'>`: asked first by `acquireSession`.
 
-**`TranscriptSlot`** gains `mount?: 'peer-live' | 'peer-read-only'`: §7's table. Absent, the slot draws as before.
+**Options added to what exists**
 
-**Used as they are:** `sendToSession` and `sessionControls` (`src/renderer/src/session/controls/controls-for.ts`), `neutraliseGrant` (`src/shared/engine/grant.ts`), `useCantRead` (`src/renderer/src/sessions/share/reader.ts`), `PendingSends` (`src/renderer/src/composer/PendingSends.tsx`), `openListed` (`src/renderer/src/sessions/remote-openers.ts`), the layout store's `openSession`, `showCardThread` (`src/renderer/src/side/card/store.ts`), `locateCommand` (`src/services/sheet/locate.ts`), `runBoard` and `boardEnvironment` (`src/services/task-board/cli.ts`), `index.sessions.getByEngineId`, main's `rows()` (`src/main/org/rows.ts`).
+- `TranscriptSlot` gains `mount?: 'peer-live' | 'peer-read-only'`: §7's table. Absent, the slot draws as before.
+- `HumanPromptOptions` gains `acquire?: 'never'`: where `sendHumanPrompt` would acquire, it refuses instead, with a reason that says the session is not running. Absent, it sends as before.
+- `PendingSends` gains `sendAgain?: (send) => Promise<void>`: its mount's own Send again. Absent, the composer's.
 
-**Copy** (R8; N5 for the stopped thread's sentence):
+**Used as they are:** `sendToSession` and `sessionControls` (`src/renderer/src/session/controls/controls-for.ts`), `laneAStateOf` (`src/renderer/src/stores/lane-a.ts`), `neutraliseGrant` (`src/shared/engine/grant.ts`), `useCantRead` (`src/renderer/src/sessions/share/reader.ts`), `openListed` (`src/renderer/src/sessions/remote-openers.ts`), the layout store's `openSession`, `showCardThread` (`src/renderer/src/side/card/store.ts`), `locateCommand` (`src/services/sheet/locate.ts`), `runBoard` and `boardEnvironment` (`src/services/task-board/cli.ts`), `SpineView.records` (`src/shared/spine/view.ts`), main's `rows()` (`src/main/org/rows.ts`).
+
+**Copy** (R8, R11):
 
 | where | text |
 |---|---|
@@ -654,10 +749,11 @@ FV2's sync calls `hold('store')` with neither option, reads `listing()` on its o
 | the tab, an ended peer | Ended |
 | the input | Message ‹alias› |
 | the input, a stopped thread of this Mac | Message ‹alias› to wake it |
+| a command typed to a stopped thread of this Mac | Stopped. Send a message to wake it, then run the command |
 | the input's place, a stopped thread elsewhere | Stopped on ‹machine› |
 | the drill-in, a tab of it is open | Open in its tab · Go to tab |
-| a command typed in the panel | Commands run in its tab |
-| a pending message | Sending… |
+| a message the port has not confirmed | Sending… |
+| a wake's message sminos recorded | Recorded: sminos delivers it · Dismiss |
 | a held message | Held: delivered when it next runs |
 | an unknown message | It may already be on its way · Send again · Discard |
 | a marked session whose standing could not be read | Could not check it with sminos · Try again |
@@ -674,35 +770,48 @@ Not the owner's; each is for the session named.
 
 1. **For the UX wave's session, before M3:** the name and shape of `sessionPaneForKeys()`'s registration of a transcript's root on master, so M3's one case is written against it.
 2. **For the UX wave's session, before M2:** the released mark is taken as `released: true` beside `state: "stopped"`, pending ticket 711's pull request. If that lands otherwise, `SminosRow` follows it.
-3. **For Fleet View's holder, before FV2's plan:** the service's interface under Interfaces, and that the live listing is read without `--all`, so FV2 sees no ended rows it would have to drop.
-4. **For the landing session:** whether S1's three parts go as one doperpowers ticket or three. They share a release and a version floor.
+3. **For Fleet View's holder, before FV2's plan:** the service's interface under Interfaces; that the live listing is read without `--all`; and that a row's spawner now has a machine beside it (`by_machine`), nulled with the session.
+4. **For the landing session:** whether S1's four parts go as one doperpowers ticket or more. They share a release and a version floor; part (d) is needed only by M4.
 
 ## Decision Log
 
 1. **2026-12-04, the owner.** R1 to R4, as quoted.
 2. **2026-12-04, the edge is matched by session id, never by alias** (§1). On the owner's fleet 2 of 20 spawners had been renamed.
 3. **2026-12-04, the listing is read on the app's own Mac from its own sminos** (§2), against the advice to read other machines from the hosted store after FV2. The log copy already holds every edge a hub project has. The store becomes a second source of rows later (§11).
-4. **2026-12-04, a sminos change is needed** (§13). First written as one part; three since entries 12 and 19.
+4. **2026-12-04, a sminos change is needed** (§13). First one part; three since entries 12 and 19; four since entries 26, 27, 29 and 37.
 5. **2026-12-04, the drill-in is the session's own transcript view and its own port** (§7, §8), not a view or a send path of Peers' own.
 6. **2026-12-04, Peers never resumes a stopped thread under MAWS from the panel** (§9).
 7. **2026-12-04, the read is asked for, never timed alone** (§5).
 8. **2026-12-04, the verification.** First the high rung for both branches; the MAWS branch is xhigh since entry 12.
 9. **2026-12-04, advice from the UX wave's session, first round:** the released state and its exit, the release of a drill-in's transcript, the transcript view as the drill-in's seam, and the note on the Layers design.
 10. **2026-12-04, advice from Fleet View's holder, first round:** the board's way of running sminos from the spine, and the field list for FV2's record.
-11. **2026-12-04, the owner's answers to the first forks** (R5 to R8). R5 reverses this document's recommendation: a row whose session spawned others gets a disclosure, one level at a time (§1, §6; `Peer.spawned`; acceptance 2). The fork section now holds only what the review raised.
-12. **2026-12-04, review finding 1, the machine's listing is not the reader's audience.** Added: §3's projection in main, a command only main may send, S1's second part so the edge itself is the published one, the sminos version floor, the reader on every answer and the clearing at a sign-in change. Removed: every row drawn without a target, the "Started by ‹alias›" text from `by`, and the "can't open here" row. The branch's review rung raised to xhigh.
-13. **2026-12-04, review finding 2, a bare engine id can open the wrong machine.** A row and a peer are named by machine and session together; `peers.list` takes the shown machine; a spawner id resolves on the spawned row's machine first and must be unique elsewhere; a target is never taken from another machine's listing (§1, §3; acceptance 13).
-14. **2026-12-04, review finding 3, `sminos resume` stops a live turn.** The wake is `sminos send`, read in the code to wake a stopped thread and deliver to a live one without stopping it (§9). No S2 is needed unless M0's fourth answer finds a turn stopped. M4 proves the race against a real sminos (acceptance 9).
-15. **2026-12-04, review finding 4, Open in tab brought back the takeover.** One seam, `acquireSession`, asks where a marked thread stands: an ended peer's tab is read only, and a stopped thread's hand-off in a tab stays, by the UX wave's ruling, and is announced in both places (§9, §10; acceptance 10, 11).
-16. **2026-12-04, review finding 5, the panel's send skipped the consent safeguard.** One boundary, `sendToPeer`, for M3 and M4: `neutraliseGrant` first, command text refused, then the route (§8; acceptance 6).
-17. **2026-12-04, review finding 6, the mounted transcript was neither read only nor the peer's.** §7's action policy and `TranscriptSlot`'s `mount` option: no Edit and no Restore files on any peer mount, one answering action on a live one, and every other action bound to the peer's session.
-18. **2026-12-04, review finding 7, delivery could be recorded without a success.** Five states after Send, with pending following the port's key and unknown never replayed (§8; acceptance 16).
-19. **2026-12-04, review finding 8, ended peers of other machines were lost and rows could not be ordered across machines.** A second, bounded read for history; S1's third part, `joined`, as the order, with `seat.created` and the alias behind it; M0 re-measures both reads before the cadence is kept (§5, §6, §13).
-20. **2026-12-04, review finding 9, a `/clear` is not a continuation.** `former` is a hand-off's; the sessions spawned before a `/clear` stay with the conversation before it (§4), tested apart from a real hand-off.
-21. **2026-12-04, review finding 10, the cache could swallow the only signal of a local spawn.** §5's table: a dirty signal always reads; the freshness window is for asks alone; one queued read; a trailing read after a stamp; the projection re-run when the index catches up; `peers.changed` on failure and recovery. Acceptance 1's bound is 30 seconds, from the command's measured latency.
-22. **2026-12-04, review finding 11, M0 could weaken the cloud requirement.** No M0 answer edits an acceptance item; missing work becomes a milestone and is reported. M2 proves discovery, M3 the inverse edge and Open in tab, before M5's run across machines.
-23. **2026-12-04, agreed with Fleet View's holder.** One reader on a machine, owned by Peers' spine service and callable in process from the endpoint's sync; FV2's record carries §11's fields and the `appSessionId`; the edge nulled before upload, which S1's second part now does at the source (§11, Interfaces).
-24. **2026-12-04, agreed with the UX wave's session.** Find does not reach the side panel, and M3 adds the one case (§7; the first writing said find came free). With the peer's tab open the drill-in draws one line and no conversation. A released row is `stopped` with `released: true`. The tab's hand-off of a stopped thread is deliberate. The wake's outcomes. The drill-in counts as shown through the comment card's seam, which is all the memory rule needs. Layers is a risk, not a dependency.
+11. **2026-12-04, the owner's answers to the first forks** (R5 to R8). R5 reverses this document's recommendation: a row whose session spawned others gets a disclosure, one level at a time (§1, §6; `Peer.spawned`; acceptance 2).
+12. **2026-12-04, first review, finding 1, the machine's listing is not the reader's audience.** Added: §3's projection in main, commands only main may send, S1's second part so the edge itself is the published one, the sminos version floor. Removed: every row drawn without a target, the "Started by ‹alias›" text from `by`, and the "can't open here" row. The branch's review rung raised to xhigh.
+13. **2026-12-04, first review, finding 2, a bare engine id can open the wrong machine.** A row and a peer are named by machine and session together; a target is never taken from another machine's listing (§1, §3; acceptance 13). Its rule for resolving a spawner was replaced by entry 26.
+14. **2026-12-04, first review, finding 3, `sminos resume` stops a live turn.** The wake is `sminos send` (§9). M4 proves the race against a real sminos (acceptance 9).
+15. **2026-12-04, first review, finding 4, Open in tab brought back the takeover.** `acquireSession` asks where a marked thread stands: an ended peer's tab is read only, and a stopped thread's hand-off in a tab stays, by the UX wave's ruling, and is announced in both places (§9, §10; acceptance 10, 11). Tightened by entry 30.
+16. **2026-12-04, first review, finding 5, the panel's send skipped the consent safeguard.** One boundary, `sendToPeer`, with `neutraliseGrant` first (§8). Its refusal of command text was reversed by the owner (entry 25).
+17. **2026-12-04, first review, finding 6, the mounted transcript was neither read only nor the peer's.** §7's action policy and `TranscriptSlot`'s `mount` option.
+18. **2026-12-04, first review, finding 7, delivery could be recorded without a success.** Five states after Send (§8; acceptance 16). What settles a wake was replaced by entry 35.
+19. **2026-12-04, first review, finding 8, ended peers of other machines were lost and rows could not be ordered across machines.** A second read for history, and a time on every row from S1. The history's purpose was cut down by entry 28, and the time redefined by entry 37.
+20. **2026-12-04, first review, finding 9, a `/clear` is not a continuation.** The sessions spawned before a `/clear` stay with the conversation before it (§4).
+21. **2026-12-04, first review, finding 10, the cache could swallow the only signal of a local spawn.** §5's table: a dirty signal always reads; the freshness window is for asks alone.
+22. **2026-12-04, first review, finding 11, M0 could weaken the cloud requirement.** No M0 answer edits an acceptance item. Extended to every bound by entry 36.
+23. **2026-12-04, agreed with Fleet View's holder.** One reader on a machine, owned by Peers' service in `mawsd` and callable in process from the endpoint's sync; FV2's record carries §11's fields and the `appSessionId`; the edge nulled before upload, which S1's second part does at the source (§11, Interfaces).
+24. **2026-12-04, agreed with the UX wave's session.** Find does not reach the side panel, and M3 adds the one case (§7). With the peer's tab open the drill-in draws one line and no conversation. A released row is `stopped` with `released: true`. The tab's hand-off of a stopped thread is deliberate. The drill-in counts as shown through the comment card's seam. Layers is a risk, not a dependency.
+25. **2026-12-04, the owner's answers to the second forks** (R9 to R11). R10 reverses this document: a command typed in the panel runs, through the port as the tab's composer sends it, with `neutraliseGrant` kept (§8; acceptance 6). The text had refused it with "Commands run in its tab". *Decided here, the owner's rule not reaching it:* a command typed to a stopped thread is kept and not sent, and nothing is woken, because the wake is a sminos message that cannot carry a command and Peers sends no words the owner did not write (§8; acceptance 8). *Lost:* waking it with a message of Peers' own and then running the command.
+26. **2026-12-04, second review, finding 1, a cloud spawn could resolve to an unrelated parent.** S1's first part also records the spawner's machine, published and withheld with the session (`by_machine`). A spawner is looked for on one machine only, the one named or else the seat's own, and an edge whose source cannot be established is withheld. The text had looked on the seat's own machine first and then for a unique match elsewhere (§1, §13; acceptance 13, which now collides the parent's id).
+27. **2026-12-04, second review, finding 2, S1's audience rule failed open for a spawner on another machine.** An audience this machine's endpoint has not given is unknown, not the whole org: the edge is withheld on the `joined` and in the listing until it is known, and published then by sminos's own restatement (§13; S1's tests).
+28. **2026-12-04, second review, finding 3, a retired cloud peer has no listing, and the landing session's ruling on it.** Not built: the Ended fold holds the ended peers this Mac can still verify, its own, and another machine's only while that machine lists it. *Lost:* keeping a withdrawn listing, which is not safe, and listings of ended sessions a reader is authorized for, a new feature of the hub (§6, §12; acceptance 11). The history read, added for other machines' ended rows, is cut to the one case left: this Mac's ended session that spawned a seat (§5). The landing session tells the owner, since it narrows R6.
+29. **2026-12-04, second review, finding 4, a wake by id could reach the session that replaced the one meant.** S1's fourth part: `send --session` delivers only to the session named, under the lifecycle lock. A window asks for a wake by the peer's target; main takes the session from its own record and checks the projection before the act, which only main may send (§9, §13; `peers.wake`, `peers.send`; acceptance 17).
+30. **2026-12-04, second review, finding 5, the panel could still take a stopped seat over.** A send to a thread from the panel carries a no-acquire rule the send seam honours, so a port chosen from a record that just lost its holder starts nothing (§8; `HumanPromptOptions.acquire`). The tab's guard is answered from a read made for the ask, never from a kept listing (§9). `acquireSession` covers every start made from the renderer; the notification reply's start, in main, predates this work and is logged in `docs/tech-debt-tracker.md` (acceptance 9, 11).
+31. **2026-12-04, second review, finding 6, a withdrawn share did not clear the panel.** Every answer carries main's projection revision, raised when the reader's held listings change as much as when the reader does; a window drops what is stamped lower and closes a conversation whose peer left its answers. The text had fenced by member id (§3; `PeersRead.revision`, `peers.changed`; acceptance 12).
+32. **2026-12-04, second review, finding 7, the watch stopped at the process boundary.** The service is in `mawsd`; main reaches it by commands only main may send and an event only main hears, with a hold kept against the client and released at its end, and given back when `mawsd` streams again. The local join is made from main's mirrored records, not by a lookup the mirror does not have. M1 proves discovery and idle cost with a real `mawsd` (§5; Interfaces).
+33. **2026-12-04, second review, finding 8, another machine's session that MAWS runs there failed its own projection.** A window asks by `appSessionId`; main binds it to the engine id through its remote record, for the shown session and for a peer alike. The text had matched both ends on the engine id (§3, §4; acceptance 5, now with both kinds of spawner).
+34. **2026-12-04, second review, finding 9, Send again went round the boundary.** The panel uses the pending-sends presentation with a Send again of its own that calls `sendToPeer` (§8; `PendingSends.sendAgain`; acceptance 16).
+35. **2026-12-04, second review, finding 10, a running process is not a receipt.** A wake's message is sent only when a prompt carrying its id is in the conversation; until then it is shown as recorded. The text had settled it when the row stopped reading Stopped (§9; S1's fourth part prints the id; acceptance 16).
+36. **2026-12-04, second review, finding 11, M0 could still move the timing.** An arrival signal: a record new to main's mirror, or a listing new to the reader's, marks the listing dirty, with two follow-up reads. No acceptance bound rests on the stamp or on the time signal any more, and no milestone edits a bound (§5; M0; Constraints).
+37. **2026-12-04, second review, finding 12, the latest `joined` is not when a session was spawned.** S1's third part is `first_joined`, the thread's first, which a restatement does not move (§6, §13).
 
 ## Outcomes & Retrospective
 
