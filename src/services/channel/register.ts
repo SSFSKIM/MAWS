@@ -77,7 +77,8 @@ export function startChannel(deps: ChannelDeps): ProjectChannel {
     source.read(sheet.engineSessionId).then(
       (model) => {
         if (stopped) return;
-        const found = model === null ? null : sheetOutcomeOf(model, sheet.id);
+        // the record stored under the event's session, and no other the address resolves to (a keeper's own record)
+        const found = model === null || model.session !== sheet.engineSessionId ? null : sheetOutcomeOf(model, sheet.id);
         keep(found === null ? said : { ...said, text: sheetOutcomeWords(found.outcome) }, sheet);
       },
       (error: unknown) => {

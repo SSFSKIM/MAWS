@@ -423,6 +423,20 @@ describe('a sheet question and its outcome, told by both lanes', () => {
       expect(lanes.entries().map(({ kind, lane, text }) => [kind, lane, text])).toEqual([['answered', 'A', said('SQLite.')], ['question', 'A', QUESTION]]);
       expect(lanes.lines).toEqual([]);
     });
+
+    // The medium review: the read resolves an address, and may answer another record that names the session (one it
+    // keeps); only the record stored under the event's own session words its outcome
+    it('keeps sminos’s line where the read answers another record than the one the event names', async () => {
+      const f = await startEndpoint(org, started);
+      const lanes = bothLanes(f, ENGINE);
+      const s = await sminos(f);
+      await steps['A question']!(lanes, s);
+      const other = outcomes[0]!.record;
+      lanes.keep({ ...other, session: '5eed0000-0000-4000-8000-0000000000ff' } as SheetModel);
+      await fromSminos(lanes, s, { kind: 'answered', text: said('SQLite.'), src: `sheet:${ENGINE}:q1`, ts: at(3) });
+      await settled();
+      expect(lanes.entries().map(({ kind, lane, text }) => [kind, lane, text])).toEqual([['answered', 'A', said('SQLite.')], ['question', 'A', QUESTION]]);
+    });
   });
 
   // The control: a MAWS ask of one question, which lane B keys by the ask (`…/lane-b/<app>/ask/<askId>/<question>`) and

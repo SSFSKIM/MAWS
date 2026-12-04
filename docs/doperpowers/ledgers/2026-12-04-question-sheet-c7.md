@@ -81,7 +81,12 @@ Approved by the dispatcher on 2026-12-04 as written below, with the reading "eit
 
 ## Live runs
 
+- Medium, the rest of the branch (`da1f9e54a..6bcb8a6bc`: the prestart's mark, the keeper lookup, the wording, the recordings): four findings. Fixed: a lane A answer is worded only from the record stored under its event's own session, never another the read's address resolves to (a keeper's own record), with its case. Dismissed, the visibility's rule having superseded them: lane B winning the journal's insert while lane A's read is out (which row is kept no longer decides who sees it, and both lanes word it the same); a delivered answer worded with its full label where sminos's line cut it at 200 characters (MAWS's words are lane B's, which show the label whole to the same readers). Logged: the probe's sweep matching the run's own plugin copy.
+
 ## Logged instead of fixed
+
+- `docs/tech-debt-tracker.md`: lane B keys a sheet question by the keeper after a C8 move, sminos by the storage session, so a moved conversation's pair may stand twice (found by reading; the composite writer's).
+- `docs/tech-debt-tracker.md`: the floor's probe sweep kills any process naming the run's sminos copy (the copy is the run's own; run by hand).
 
 ## For the composite's writer
 
