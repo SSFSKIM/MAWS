@@ -1,7 +1,7 @@
 // Question sheet records for tests (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §E): a fixture of
 // the pinned set seeded under a scratch sminos home, and a fixture's outcome staged for the stand-in door
 // (test/support/fake-sminos-cli.mjs) to replay. The fixtures are read in place and never edited.
-import { copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, renameSync, truncateSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const SHEET_FIXTURES = join(__dirname, '../fixtures/sheet/set/fixtures');
@@ -10,6 +10,17 @@ export const FAKE_SMINOS = join(__dirname, 'fake-sminos-cli.mjs');
 export const fixtureCases = (): string[] => readdirSync(SHEET_FIXTURES).sort();
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'));
 export const fixtureSession = (name: string): string => (readJson(join(SHEET_FIXTURES, name, 'case.json')) as { session: string }).session;
+
+/**
+ * The model this build's reader computes from one side of a fixture (the question sheet's C10, §W11, J10): the case's
+ * `earlier.<side>.json` where the set publishes one, else its `show.<side>.json`. A case new in version 4 holds a
+ * press's line or what a press left, and its `show.*` is what a reader of that version prints; its `earlier.*` is what
+ * a reader of version 3, which this build's is, computes from the same record. Null where the side has no record.
+ */
+export function readerModel(name: string, side: 'before' | 'after'): unknown {
+  const earlier = join(SHEET_FIXTURES, name, `earlier.${side}.json`);
+  return readJson(existsSync(earlier) ? earlier : join(SHEET_FIXTURES, name, `show.${side}.json`));
+}
 
 /**
  * A seeded record: a fixture's `before` record under `<home>/sheet/`, its inbox cut to the offset its `state.json`
