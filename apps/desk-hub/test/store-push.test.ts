@@ -253,6 +253,23 @@ describe('a notice', () => {
     expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'task', 'q', 'notice-q-0002'), noticeTo(ownerTasks, m, 'task', 'q', 'notice-q-0002')]));
   });
 
+  it('made ready for a subscription that another member registers again meanwhile is not sent to it', async () => {
+    const m = await machine();
+    const moving = await agent('moving');
+    await storeSubscribe(owner, moving, ['task']);
+    await m.sync('task', []);
+    await hub.storePushHold();
+    const pushed = await pushesOf(async () => {
+      await m.sync('task', [task('r', 'notice-r-0001')]);
+      await hub.storePushHeld();
+      // The same endpoint, now the other's: the head and the certificates stay where they were.
+      await storeSubscribe(other, moving, ['task']);
+      await hub.storePushRelease();
+    }, 2);
+    expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'task', 'r', 'notice-r-0001'), noticeTo(ownerTasks, m, 'task', 'r', 'notice-r-0001')]));
+    expect(await other.browserFetch('/api/store/push', { method: 'DELETE', body: { v: 1, endpoint: moving.endpoint } })).toMatchObject({ status: 200, body: { v: 1 } });
+  });
+
   it('is pushed by no one, then or later, when the Registry fails the one call that would send it', async () => {
     const m = await machine();
     await m.sync('task', []);
