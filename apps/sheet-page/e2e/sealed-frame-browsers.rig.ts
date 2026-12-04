@@ -4,9 +4,10 @@
 //
 //   pnpm --filter sheet-page check:sealed-frame-browsers
 //
-// At the end of its case the rig ends the Safari session it opened (WebDriver's delete, which closes its automation
-// window) and stops the safaridriver it started, each wait bounded. It quits no Safari by name, so a Safari the Mac's
-// user opened is never touched; one the session's end leaves running is the queue's to quit.
+// At the end of its case the rig ends the Safari session it opened (WebDriver's delete) and stops the safaridriver it
+// started, then waits up to 10 s for the Safari that automation launched (`--automation`) to be gone. It kills nothing
+// it did not start: a Safari still in automation mode at the bound is named on standard error, with its pid, for
+// whoever runs the check to quit.
 //
 // For each browser: a daemon of the rig; the page at `http://sheet.localhost:<port>/` paired and given a minted frame,
 // which must load from `sealed-frame.localhost:<port>` and report its height; then a real press on the frame's link, and
@@ -23,7 +24,7 @@
 // --enable`) and runs headed only. The spec touches the page only where it must: one script that pairs, mints and
 // frames, then nothing (a press with the mouse, sleeps) until one read at the end, since a script run by an automation
 // can itself count as the user's.
-import { spawn, type ChildProcess } from 'node:child_process';
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createServer, type AddressInfo } from 'node:net';
 import { chromium } from '@playwright/test';
 import { expect, test } from './fixtures';
@@ -150,6 +151,15 @@ async function stopChild(child: ChildProcess, ms = 5_000): Promise<boolean> {
   return ended(child);
 }
 
+// The pids of any Safari running in automation mode, read only (pgrep exits 1 when nothing matches)
+function automationSafari(): number[] {
+  try {
+    return execFileSync('/usr/bin/pgrep', ['-f', '--', '/Safari\\.app/Contents/MacOS/Safari .*--automation'], { encoding: 'utf8' }).split('\n').filter(Boolean).map(Number);
+  } catch {
+    return [];
+  }
+}
+
 class WebDriver {
   private readonly base: string;
   private readonly driver: ChildProcess;
@@ -197,6 +207,9 @@ class WebDriver {
   async stop(): Promise<void> {
     await this.send('DELETE', '', undefined, 15_000).catch((error: unknown) => process.stderr.write(`sealed-frame-browsers: ending the Safari session: ${String(error)}\n`));
     if (!(await stopChild(this.driver))) process.stderr.write('sealed-frame-browsers: safaridriver did not end after SIGKILL\n');
+    let left = automationSafari();
+    for (const end = Date.now() + 10_000; left.length > 0 && Date.now() < end; left = automationSafari()) await pause(250);
+    if (left.length > 0) process.stderr.write(`sealed-frame-browsers: Safari was left in automation mode, pid ${left.join(', ')}; quit it by hand\n`);
   }
 }
 
