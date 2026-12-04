@@ -201,6 +201,9 @@ export interface EngineIpcDeps {
   // launch's message uuids in order; null when the transcript holds nothing before it; perf-under-load M12's review:
   // SEAM_READING while the transcript is still being read. Absent, a live answer has none.
   diskSeam?: (appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>) => Promise<EventId | null>;
+  // perf-under-load M12's confirming review: the transcript the session is bound to now (FsService.transcriptOf), which a
+  // still-reading cursor names. Absent, no transcript is named, and a rebind is not seen.
+  diskTranscript?: (appSessionId: AppSessionId) => string | null;
   // C4 end
   // W7: whether a foreign process holds the app session's engine session now, or held it at or after `since` (C4's
   // registry); absent, never
@@ -542,31 +545,61 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   const uuidsOf = (events: readonly SessionEvent[]): MessageUuid[] =>
     events.flatMap((event) => (event.agentId !== null ? [] : event.kind === 'command.lifecycle' ? [event.commandUuid] : (messageOf(event) ?? [])));
   // the page's messages and those the ring holds once the transcript is read, never the journal past the ring; a page
-  // cut short that names none places the seam only while the ring holds the launch whole. `pageOf` is read only once the
-  // transcript is, so a seam still being read costs no read of the stream (perf-under-load M12's review).
-  const journalOf = (stream: SessionStream, pageOf: () => Promise<EventsSnapshot>) => async (): Promise<readonly MessageUuid[] | null> => {
-    const page = await pageOf();
-    const held = uuidsOf(page.events);
+  // cut short that names none places the seam only while the ring holds the launch whole
+  const journalOf = (stream: SessionStream, held: readonly MessageUuid[], complete: boolean) => async (): Promise<readonly MessageUuid[] | null> => {
     const now = stream.held;
-    if (held.length === 0 && !page.complete && !now.whole) return null;
+    if (held.length === 0 && !complete && !now.whole) return null;
     return [...held, ...uuidsOf(now.events)];
   };
-  // perf-under-load M12's review: the page before a live first page's SEAM_READING. Still reading: no events, not
-  // complete, the same cursor, which the window's pager asks again. Read through: the pages before the seam, or none.
-  // With no live stream any more (the launch ended meanwhile), the cursor is lost and the window starts over from its
-  // newest window, as at any cursor the host no longer holds.
-  const beforeReading = async (id: AppSessionId, request: HistoryRequest): Promise<EventsSnapshot> => {
+  // perf-under-load M12's reviews: a live first page whose transcript is still being read (a long one, read again after
+  // its follow was let go) carries a cursor of its own, `history-seam-reading:<n>`. Its record names the session, the
+  // launch and the transcript that issued it, and keeps what the first page held, so the seam is placed later from that
+  // and the ring, as the first page would have placed it, never by replaying the launch. The page before it is "still
+  // reading" (no events, not complete, the same cursor; the window's pager asks again) until the read is through, then
+  // the pages before the seam. A relaunch, a transcript rebind or an engine stop, before the read or during it, loses
+  // the cursor ("unknown history cursor"), and the window starts over from its newest page. At most READINGS_PER_SESSION
+  // records per session, the oldest let go; a launch's are let go with the session's next.
+  type Reading = { appSessionId: AppSessionId; launchId: string; transcript: string | null; held: readonly MessageUuid[]; complete: boolean };
+  const READING = 'history-seam-reading:';
+  const READINGS_PER_SESSION = 8;
+  const readings = new Map<string, Reading>();
+  let readingsIssued = 0;
+  const issueReading = (record: Reading): EventId => {
+    const mine = [...readings].filter(([, other]) => other.appSessionId === record.appSessionId);
+    for (const [cursor, other] of mine) if (other.launchId !== record.launchId) readings.delete(cursor);
+    const kept = mine.filter(([, other]) => other.launchId === record.launchId);
+    for (const [cursor] of kept.slice(0, Math.max(0, kept.length - READINGS_PER_SESSION + 1))) readings.delete(cursor);
+    const cursor = `${READING}${++readingsIssued}`;
+    readings.set(cursor, record);
+    return cursor as EventId;
+  };
+  // the launch and the transcript that issued it, still the session's, and its engine not stopped
+  const stillIssuing = (id: AppSessionId, record: Reading): SessionStream | null => {
     const stream = streams.get(id);
-    if (!stream || !deps.diskSeam || !deps.diskEvents) throw new HostCommandError({ code: 'invalid_input', message: `${UNKNOWN_CURSOR}: ${SEAM_READING}` });
-    const seam = await deps.diskSeam(id, journalOf(stream, () => stream.snapshot(null, null, null))).catch(() => null);
-    if (seam === SEAM_READING) return { events: [], lastSeq: 0, complete: false, earlier: SEAM_READING };
+    const lifecycle = table.get(id)?.lifecycle;
+    if (!stream || stream.launchId !== record.launchId || lifecycle === undefined || lifecycle === 'exiting' || lifecycle === 'exited') return null;
+    return (deps.diskTranscript?.(id) ?? null) === record.transcript ? stream : null;
+  };
+  const beforeReading = async (id: AppSessionId, cursor: EventId, request: HistoryRequest): Promise<EventsSnapshot> => {
+    const lost = () => new HostCommandError({ code: 'invalid_input', message: `${UNKNOWN_CURSOR}: ${cursor}` });
+    const record = readings.get(cursor);
+    const stream = record?.appSessionId === id ? stillIssuing(id, record) : null;
+    if (!record || !stream || !deps.diskSeam || !deps.diskEvents) throw lost();
+    const seam = await deps.diskSeam(id, journalOf(stream, record.held, record.complete)).catch(() => null);
+    if (stillIssuing(id, record) === null) throw lost();
+    if (seam === SEAM_READING) return { events: [], lastSeq: 0, complete: false, earlier: cursor };
     if (seam === null) return { events: [], lastSeq: 0, complete: true };
-    return { ...(await deps.diskEvents(id, { ...request, before: seam }, true)), lastSeq: 0 };
+    const page = await deps.diskEvents(id, { ...request, before: seam }, true);
+    if (stillIssuing(id, record) === null) throw lost();
+    return { ...page, lastSeq: 0 };
   };
   const withEarlier = async (id: AppSessionId, page: EventsSnapshot, maxBytes: number | null): Promise<EventsSnapshot> => {
     if (!deps.diskSeam || page.historyUnavailable === true) return page;
-    const earlier = await deps.diskSeam(id, journalOf(streamOf(id), async () => page)).catch(() => null);
-    if (earlier === null) return page;
+    const stream = streamOf(id);
+    const held = uuidsOf(page.events);
+    const seam = await deps.diskSeam(id, journalOf(stream, held, page.complete)).catch(() => null);
+    if (seam === null) return page;
+    const earlier = seam === SEAM_READING ? issueReading({ appSessionId: id, launchId: stream.launchId, transcript: deps.diskTranscript?.(id) ?? null, held, complete: page.complete }) : seam;
     const answer = { ...page, earlier };
     return maxBytes === null || utf8Length(JSON.stringify(answer)) <= maxBytes ? answer : page;
   };
@@ -583,7 +616,7 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     // P5 O7 M4: `maxBytes`, the answer's UTF-8 JSON bound for a reader behind a bounded channel (acceptance 12)
     // 2026-11-24, tail-first: `provisional`, a newest window from the transcript's end while the follow reads it (fs service)
     const request: HistoryRequest = { before: (before ?? null) as EventId | null, limit, agentId: (agentId ?? null) as AgentId | null, ...(seek !== undefined && { seek: seek as MessageUuid }), ...(maxBytes !== undefined && { maxBytes }), ...(provisional === true && { provisional }) };
-    if (request.before === SEAM_READING) return beforeReading(id, request); // perf-under-load M12's review
+    if (request.before?.startsWith(READING)) return beforeReading(id, request.before, request); // perf-under-load M12's reviews
     if (deps.diskEvents && request.before !== null) return { ...(await deps.diskEvents(id, request, streams.has(id))), lastSeq: 0 };
     if (deps.diskEvents && !streams.has(id)) return { ...(await deps.diskEvents(id, request, false)), lastSeq: 0 };
     // C4 end

@@ -439,6 +439,12 @@ export class FsService {
     this.bindings.unbind(appSessionId);
   }
 
+  // perf-under-load M12's confirming review: the transcript the app session is bound to now (null: none), which a
+  // still-reading cursor names, so a rebind (a /clear's new transcript) loses the cursor
+  transcriptOf(appSessionId: AppSessionId): SessionId | null {
+    return this.bindings.sessionIdOf(appSessionId);
+  }
+
   // W7: whether a foreign process holds the app session's engine session now or held it at or after `since` (a MAWS
   // process's exit): from then on the transcript, as that process wrote it, is the session's history (C3's
   // `session.events` reads disk), also once the foreign process has gone.

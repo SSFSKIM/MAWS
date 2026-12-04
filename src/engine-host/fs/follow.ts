@@ -142,10 +142,9 @@ export const UNKNOWN_CURSOR = 'unknown history cursor';
 // in this log alone (a follow of another transcript, after a rebind, refuses it as unknown). Event ids derive from
 // transcript uuids and never take this form.
 const SEAM = 'history-seam:';
-// perf-under-load M12's review: the cursor a live first page carries while its transcript is still being read, so the
-// seam is not known yet. The page before it is "still reading" (no events, not complete, the same cursor) until the read
-// is through, then the pages before the seam; the window's pager already asks such a page again (older.ts `read`).
-// Not prefixed `history-seam:`, so no seam lookup ever reads it.
+// perf-under-load M12's review: what `historySeam` answers while the transcript is still being read, so the seam is not
+// known yet. The engine host turns it into a cursor of its own (ipc.ts, `history-seam-reading:<n>`) tied to the launch
+// and transcript that issued it. Not prefixed `history-seam:`, so no seam lookup ever reads it.
 export const SEAM_READING = 'history-seam-reading' as EventId;
 
 // The message uuid an event belongs to (`ofMessage`'s two fields), or null.
