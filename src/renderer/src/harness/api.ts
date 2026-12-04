@@ -29,9 +29,13 @@ export interface HarnessApi {
   expandAll(options?: { cells?: boolean }): Promise<void>; // every turn and group; with `cells`, every cell's detail too
   expandTurn(n: number): Promise<void>;
   scrollToTurn(n: number): Promise<void>;
-  // The list brought to a drawn row by its id, at `align`, the way a jump brings it (`scrollToIndex`), with find closed: the
-  // reference for a find jump's cost, which is the list mounting the rows at the new place (UX wave U3b, landing 2, step 1c)
+  // The list brought to a drawn row by its id, at `align`, the way a jump brings it (`scrollToIndex`), with find closed
+  // (UX wave U3b, landing 2, step 1c: where the keystroke scene's jump starts from)
   scrollToRow(id: string, align: 'start' | 'center' | 'end'): Promise<void>;
+  // The store's jump to a row or a cell (`jumpTo`), made as find makes it (centred, the keyboard left where it is, `turn` its
+  // turn when known), with find closed: it opens what holds the target and the list brings it in. The reference for a find
+  // jump's cost (UX wave U3b, landing 2, acceptance 26); not awaited, the scene watches the frames after it
+  jumpTo(id: string, turn: string | null): void;
   metrics(): HarnessMetrics;
   // The long-transcript window: the fixture as a long session's disk history, opened on its newest window, each older
   // page `delayMs` away (paged.ts); `turns` how many of its `total` turns the open drew
@@ -64,6 +68,9 @@ export interface HarnessApi {
   // The milliseconds of one derivation of the n-th turn with its work open (`expandedTurnRows`, the unit find's first pass
   // derives a turn by), against the store's state of the moment (acceptance 26's budget for one very large turn)
   deriveTurn(n: number): number;
+  // The milliseconds of find's one off-screen drawing of a drawn row (`drawnWordsOf` with no mounted row: the row drawn once
+  // in a document of its own), made afresh, against the store's row of the moment (acceptance 26's update budget)
+  drawnWords(id: string): Promise<number>;
 }
 
 export interface HarnessQuestion {

@@ -20,7 +20,7 @@ import { renderSessionRequest } from '../request-card'; // UX wave U1b
 import { useTranscriptStore } from '../stores/transcript';
 import { expandedTurnRows } from '../transcript/model/derive'; // UX wave U3b, landing 2 (M11)
 import { rowId } from '../transcript/model/keys';
-import type { Row, SubagentRef } from '../transcript/model/rows';
+import type { CellId, Row, RowId, SubagentRef, TurnId } from '../transcript/model/rows';
 import type { TranscriptSource } from '../transcript/source/types';
 import type { TranscriptActions, RewindInterface } from '../transcript/view/context';
 import { NO_ACTIONS } from '../transcript/view/context'; // E7
@@ -132,6 +132,9 @@ export function Harness() {
         listRef.current?.scrollToIndex(index, align);
         await painted();
       },
+      jumpTo: (id, turn) => {
+        useTranscriptStore.getState().jumpTo(current().key, id as RowId | CellId, { align: 'center', focus: false, ...(turn !== null && { turnId: turn as TurnId }) });
+      },
       metrics: (): HarnessMetrics => {
         const session = current();
         return {
@@ -198,6 +201,14 @@ export function Harness() {
         if (!state) throw new Error('the session is not attached');
         const started = performance.now();
         expandedTurnRows(state, session.turnId(n));
+        return performance.now() - started;
+      },
+      drawnWords: async (id) => {
+        const { drawnWordsOf } = await import('../transcript/view/find/words'); // find's chunk, loaded as the bar loads it
+        const row = current().rows().find((drawn) => drawn.id === id);
+        if (!row) throw new Error(`no drawn row ${id}`);
+        const started = performance.now();
+        drawnWordsOf(row, null);
         return performance.now() - started;
       },
     };
