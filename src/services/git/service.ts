@@ -17,6 +17,7 @@ import { commitNamed, defaultBaseRef, headCommit, mergeBaseWithHead } from './de
 import { gitIgnored } from './ignored';
 import { parseBranches, parseCurrentUpstream, parseLog, parseNumstat, parseRevParse, parseStatus, upstreamRemote } from './porcelain';
 import { createGitReader, createGitRunner, GitCommandError, GitTimeoutError, type ExecFileFn, type GitRead, type GitRun } from './runner';
+import type { MissMemory } from './miss-memory';
 import { GitWatcher, type WatchFn, type WatchOwner } from './watcher';
 
 // The repository a directory lies in: its top level (the watcher's key for a root), git dir and common dir.
@@ -28,6 +29,7 @@ export interface GitServiceOptions {
   execFile?: ExecFileFn;
   watch?: WatchFn;
   log?: (line: string) => void; // P5 O3-E: the watcher's root lines (GitWatcherDeps.log)
+  misses?: MissMemory; // perf-under-load M19: when this Mac last missed a file event (GitWatcherDeps.misses)
   countHooks?: CountHooks; // test-only: `changesSince`'s count of a new file, between its listing and its open (../fs/count-lines.ts)
 }
 
@@ -42,7 +44,7 @@ export class GitService {
     this.read = createGitReader({ env: options.env });
     this.countHooks = options.countHooks;
     // P5 O3-E M1: the watcher's prune on Linux reads what git ignores through this runner (`ls-files`, `check-ignore`).
-    this.watcher = new GitWatcher({ status: (directory) => this.status(directory), emit: options.emit ?? (() => {}), watch: options.watch, ignored: (root) => gitIgnored(this.run, root, this.read), log: options.log });
+    this.watcher = new GitWatcher({ status: (directory) => this.status(directory), emit: options.emit ?? (() => {}), watch: options.watch, ignored: (root) => gitIgnored(this.run, root, this.read), log: options.log, misses: options.misses });
   }
 
   async status(directory: string): Promise<GitStatus> {
@@ -183,13 +185,19 @@ export class GitService {
   }
 
   // Ref-counted per repository root and per owner (the requesting window); answers the directory's status.
-  watch(directory: string, owner?: WatchOwner): Promise<GitStatus> {
+  // perf-under-load M19: `shown`, whether the holder is shown (GitWatcher.watch).
+  watch(directory: string, owner?: WatchOwner, shown = true): Promise<GitStatus> {
     requireAbsolute(directory);
-    return this.watcher.watch(directory, owner);
+    return this.watcher.watch(directory, owner, shown);
   }
 
-  unwatch(directory: string, owner?: WatchOwner): void {
-    this.watcher.unwatch(directory, owner);
+  unwatch(directory: string, owner?: WatchOwner, shown = true): void {
+    this.watcher.unwatch(directory, owner, shown);
+  }
+
+  // perf-under-load M19: a session whose folders are these ended a turn: each held root they lie in is read once.
+  turnEnded(directories: readonly string[]): void {
+    this.watcher.turnEnded(directories);
   }
 
   // Every watch the owner still holds, as when its window closes or reloads.

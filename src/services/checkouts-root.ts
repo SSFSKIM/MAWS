@@ -23,7 +23,9 @@ import { FileLister, followSpineRoots, spineAdmitted, spineRoots } from './git/l
 import { createMutatingRunner } from './git/mutate';
 import { registerGitHandlers } from './git/register';
 import { createGitRunner } from './git/runner';
+import type { MissMemory } from './git/miss-memory';
 import { GitService } from './git/service';
+import { workingFolder } from '@shared/sessions/working-folder';
 import { registerScmHandlers } from './scm/register';
 import { ScmService } from './scm/service';
 import type { UploadRecords } from './fs/upload-roots';
@@ -56,6 +58,9 @@ export interface CheckoutsDeps {
   // and platform as `machine.folders.list` reads them, which another machine's outside acts walk under; absent: the
   // service's own (`machineHome`, this process's platform)
   where?: Home;
+  // perf-under-load M19 (board 951; Design §7a, DL-53): when this Mac last missed a file event, kept in mawsd's directory
+  // so a restart remembers it; absent: kept in memory alone
+  gitMisses?: MissMemory;
 }
 
 export interface CheckoutsRoot extends Settling {
@@ -63,10 +68,11 @@ export interface CheckoutsRoot extends Settling {
   stop(): void;
 }
 
-export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRoots, transcript, chain, grants, links, sent, own, where }: CheckoutsDeps): CheckoutsRoot {
+export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRoots, transcript, chain, grants, links, sent, own, where, gitMisses }: CheckoutsDeps): CheckoutsRoot {
   // The read-only git service (C4 M6): git.* for any directory in a repository, and git.changed for watched roots
-  const git = new GitService({ emit: (change) => void bus.emit('git.changed', change), log: (line) => console.log(line) }); // P5 O3-E: [git] lines in mawsd's log
+  const git = new GitService({ emit: (change) => void bus.emit('git.changed', change), log: (line) => console.log(line), ...(gitMisses !== undefined && { misses: gitMisses }) }); // P5 O3-E: [git] lines in mawsd's log
   registerGitHandlers(git, bus);
+  const unfollowTurns = followTurnEnds(view, git);
   // C7: the `@` menu's listing. Listable roots: the directories of every unarchived session, every setup intent and every
   // project row, through the view (reader R13), read again after any record, project or intent change it reports; UX wave
   // U8c-2: and, at each load outside them, the folders the records' facts name that the admission accepts then
@@ -131,6 +137,7 @@ export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRo
     // each part stopped whatever an earlier one threw (D21)
     stop: () =>
       stopParts('checkouts', [
+        ['git turns', unfollowTurns],
         ['git', () => git.dispose()],
         ['git.lsFiles roots', unfollowRoots],
         ['ignore check', () => void ignore.dispose()],
@@ -139,4 +146,21 @@ export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRo
         ['scm', () => scm.dispose()],
       ]),
   };
+}
+
+// perf-under-load M19 (Design §7a): a session that ends a turn (its digest's `lastTurnEndedAt` moves) has the held roots
+// of its folders read once (#908's first proposal): its working folder and the agent's folder. A digest first heard
+// (the view's start, a new session) is no turn's end.
+export function followTurnEnds(view: Pick<SpineView, 'on' | 'record'>, git: Pick<GitService, 'turnEnded'>): () => void {
+  const ended = new Map<string, string | null>();
+  return view.on('digest', (digest) => {
+    const before = ended.get(digest.appSessionId);
+    ended.set(digest.appSessionId, digest.lastTurnEndedAt);
+    if (before === undefined || digest.lastTurnEndedAt === null || digest.lastTurnEndedAt === before) return;
+    const record = view.record(digest.appSessionId);
+    if (record === null) return;
+    const folder = workingFolder(record);
+    const folders = [...new Set([folder.path, folder.cwd])].filter((path) => path !== '');
+    if (folders.length > 0) git.turnEnded(folders);
+  });
 }
