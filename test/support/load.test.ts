@@ -349,7 +349,7 @@ describe('the counted readings and their budget', () => {
     const allowed = Object.fromEntries(Object.entries(LOAD_COUNT_BUDGET).flatMap(([key, entry]) => ('allowance' in entry ? [[key, entry.allowance]] : [])));
     expect(allowed).toEqual({ 'files.list': 1 });
   });
-  test('the budget holds the counted run that first read the H4 counts and the holds gauges (8a2b626b1) as read: no miss, nothing left to record, pending only what M9 adds', () => {
+  test('the budget holds the counted run that first read the H4 counts and the holds gauges (8a2b626b1) as read: no miss, nothing left to record, nothing pending', () => {
     // that run's readings in the windows the budget names (e2e:load-counts, counts.json); files.list carries the release
     // grace's tail that DL-48 moved outside the clock, still under M1's ceiling
     const read = {
@@ -359,15 +359,14 @@ describe('the counted readings and their budget', () => {
     };
     const check = budgetCheck(read);
     expect(check.misses).toEqual([]);
-    expect(check.pending.map((line) => line.slice(0, line.indexOf(' in ')))).toEqual(['spawn.git.other']);
+    expect(check.pending).toEqual([]);
+    expect(check.reached).toEqual([]);
     // the first counted run (037356305) read no H4 count and no gauge: against the budget now, those are misses
     const first = budgetCheck({ ...read, stream: { ...read.stream, 'h4.unwanted.validations': null }, 'idle.panel-hidden': { ...read['idle.panel-hidden'], 'holds.panel': null } });
     expect(first.misses).toEqual(['h4.unwanted.validations in stream: not read', 'holds.panel in idle.panel-hidden: not read']);
   });
-  test('spawn.git.other has no per-minute ceiling until M9: the watcher passes more often on a faster machine, so it is held per pass', () => {
-    const entry = LOAD_COUNT_BUDGET['spawn.git.other']!;
-    expect(entry).toMatchObject({ window: 'idle.panel-hidden', target: 3 });
-    expect('pending' in entry && entry.pending).toMatch(/M9/);
+  test('spawn.git.other has no per-minute entry: M9 was cut, so the git work is held per pass (DL-49)', () => {
+    expect(LOAD_COUNT_BUDGET['spawn.git.other']).toBeUndefined();
     expect(LOAD_COUNT_BUDGET['spawn.git.status']).toMatchObject({ window: 'idle.panel-hidden', target: 12, max: 12 }); // the 5 s floor stays
   });
   test('the budget names a window and a target for every counted bound, and records no ceiling it has not read', () => {
