@@ -245,6 +245,23 @@ describe('signing an audience stream', () => {
     expect((t.sent(writer, 1)[0].attest as { origin: Record<string, unknown> }).origin.spawnerSession).toBe(S);
   });
 
+  // The Peers spec (S1's review): wherever the spawner's session is withheld, so is its machine, the `joined`'s top-level
+  // `by_machine` beside `origin`. Its attestation's origin carries no machine at all.
+  it('redacts a private spawner’s machine with its session from what is signed, and keeps both where the audience holds', async () => {
+    const t = await scene();
+    const joined = { ts: ts(), writer: `host/${K}`, seq: 1, kind: 'joined', session: K, alias: 'child', origin: { kind: 'sminos', spawnerSession: S }, by_machine: 'mac-a' };
+    await t.upload([joined]);
+    const [signed] = t.sent(`host/${K}`, 1);
+    expect([(signed.origin as { spawnerSession: unknown }).spawnerSession, signed.by_machine]).toEqual([null, null]);
+    expect((signed.attest as { origin: Record<string, unknown> }).origin).toEqual({ kind: 'sminos' });
+    expect(JSON.stringify(signed)).not.toContain('mac-a');
+    expect(await t.verifies(signed)).toBe(true);
+    await t.record(L2, 'open2', { access: 'private', shares: [{ member: t.B, grade: 'view' }], policyRev: 1, origin: { kind: 'sminos', spawnerSession: S } });
+    const writer = streamWriter(`host/${L2}`, sorted([t.A, t.B]));
+    await t.upload([{ ...joined, writer, session: L2 }]);
+    expect([(t.sent(writer, 1)[0].origin as { spawnerSession: unknown }).spawnerSession, t.sent(writer, 1)[0].by_machine]).toEqual([S, 'mac-a']);
+  });
+
   it('signs a void whose claimed audience hashes to its writer’s digest, and refuses any other', async () => {
     const t = await scene();
     // A revived human stream whose first position was refused: nothing of it was ever signed.

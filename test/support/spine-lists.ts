@@ -30,6 +30,7 @@ export const SPINE_COMMANDS = [
   'machineSettings.get', 'machineSettings.set', // P5 O3-D M5b (Interfaces §G): the machine half, for main's settings mirror
   'mods.list', 'mods.setFoldSummaries' /* UX wave U2b M4 */, 'mods.setSessionOverride',
   'ownerChannel.answered', 'ownerChannel.cancel', 'ownerChannel.folds' /* UX wave U2b M4 */, 'ownerChannel.markRead', 'ownerChannel.state',
+  'peers.dirty', 'peers.fresh', 'peers.history', 'peers.hold', 'peers.listing', // the Peers spec's M1: the machine's listing, only while the run holds spine.lock
   'scm.commit', 'scm.discard', 'scm.pr.create', 'scm.pr.plan', 'scm.pr.state', 'scm.push', 'scm.push.plan', 'scm.remote.cancel', 'scm.remote.last',
   'scm.stage', 'scm.status', 'scm.unstage',
   'session.acquire', 'session.appEvents', 'session.archive', 'session.archiveOlder', 'session.create', 'session.delete',
