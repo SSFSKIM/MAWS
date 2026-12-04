@@ -158,6 +158,24 @@ describe('the drill-in', () => {
     expect(conversation()?.dataset.session).toBe(SUB);
   });
 
+  // the review's finding 4: a reader raise drops the root's answer and the level's; the root's comes back first
+  it('waits for a nested peer’s own level after a reader raise, though the root’s answer lands first without it', async () => {
+    await mount(read(1, [peer(H, 'helper', { spawned: 1 })]));
+    fireEvent.click(document.querySelector(`[data-peer-row="${H}"] [data-part="under"]`)!);
+    await settle();
+    await act(() => fake.reply('peers.list', read(1, [peer(SUB, 'sub')])));
+    open(SUB);
+    await settle();
+    await act(async () => fake.event('peers.changed', { revision: 2, reader: true }));
+    await settle();
+    const asked = (fake.invoked('peers.list') as { appSessionId: AppSessionId }[]).slice(-fake.pending('peers.list'));
+    expect(asked.map((input) => input.appSessionId).sort()).toEqual([S, H].sort());
+    await act(() => fake.reply('peers.list', read(2, [peer(H, 'helper', { spawned: 1 })]), asked.findIndex((input) => input.appSessionId === S)));
+    expect(document.querySelector('[data-view="peer"]')?.getAttribute('aria-busy')).toBe('true'); // still waiting on sub's level
+    await act(() => fake.reply('peers.list', read(2, [peer(SUB, 'sub')])));
+    expect(screen.getByRole('heading', { name: 'sub' })).toBeTruthy();
+  });
+
   it('keeps the draft typed to a peer across Back', async () => {
     await mount();
     open(H);
@@ -178,6 +196,48 @@ describe('the input', () => {
     await settle();
     expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: 'app-helper', text: 'what are you doing?' }]);
     expect((field as HTMLTextAreaElement).value).toBe('');
+  });
+
+  // the review's finding 5: the flight is the tool's, kept by peer as the draft is, not the input's, which Back unmounts
+  it('sends nothing more to a peer while a send to it is in flight, across Back and reopen', async () => {
+    const slow = fakeClient({ 'session.acquire': { status: 'ready', appSessionId: 'app-helper', launched: true, joined: false } }); // laneA.send waits
+    window.maws = slow.client as unknown as PreloadBridge;
+    await mount();
+    open(H);
+    fireEvent.change(screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }), { target: { value: 'once' } });
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
+    await settle();
+    expect(slow.pending('laneA.send')).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.back }));
+    open(H);
+    fireEvent.change(screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }), { target: { value: 'twice' } });
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
+    await settle();
+    expect(slow.invoked('laneA.send')).toHaveLength(1);
+    await act(() => slow.reply('laneA.send', { key: null, state: 'entered', uuid: '11111111-1111-4111-8111-111111111111' }));
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
+    await settle();
+    expect(slow.invoked('laneA.send')).toEqual([{ appSessionId: 'app-helper', text: 'once' }, { appSessionId: 'app-helper', text: 'twice' }]);
+  });
+
+  // §8's table (the controller's item 9): a refused message, at once or late, puts its text back in an empty input
+  it('puts a late-refused message’s text back in the input when it is empty, once, and leaves a typed one alone', async () => {
+    const refuse = (seq: number) =>
+      act(() => useLaneA.setState((s) => ({ pendingSends: new Map(s.pendingSends).set(H, s.pendingSends.get(H)!.map((send) => (send.key.seq === seq ? { ...send, state: 'refused' as const, reason: 'the bridge went' } : send))) })));
+    await mount();
+    open(H);
+    const field = () => screen.getByRole('textbox', { name: PEERS_COPY.input('helper') }) as HTMLTextAreaElement;
+    act(() => holdPendingSend(H, { writer: 'w', seq: 1 }, 'carry on'));
+    refuse(1);
+    expect(field().value).toBe('carry on');
+    fireEvent.change(field(), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.back }));
+    open(H);
+    expect(field().value).toBe(''); // its refusal put it back once; the person cleared it
+    fireEvent.change(field(), { target: { value: 'my own words' } });
+    act(() => holdPendingSend(H, { writer: 'w', seq: 2 }, 'and then'));
+    refuse(2);
+    expect(field().value).toBe('my own words');
   });
 
   it('shows a late refusal of an unconfirmed send with its words; its Send again goes by the route as it is then, and starts no engine', async () => {

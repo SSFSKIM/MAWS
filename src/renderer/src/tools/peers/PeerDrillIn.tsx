@@ -16,7 +16,7 @@
 //   the reader may not converse with; Stopped for a thread of this Mac no bridge drives (its wake is M4's), and Stopped
 //   on ‹machine› for another machine's; otherwise the field, a Stop while its turn runs, a line for what a send came to,
 //   and the pending sends of a terminal session, whose Send again goes back through the boundary.
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { tabId } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
@@ -24,6 +24,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { Peer, PeersRead } from '@shared/peers/model';
 import { PendingSends } from '../../composer/PendingSends';
 import { ipc } from '../../ipc/client';
+import { useStopping } from '../../lane-b/stop-act';
 import { panelHost } from '../../panel/host';
 import { useSessionControls } from '../../session/controls/controls-for';
 import { openListed } from '../../sessions/remote-openers';
@@ -31,7 +32,7 @@ import { READER } from '../../sessions/share/copy';
 import { useCantRead, useReaderGrade, useWhomToAsk } from '../../sessions/share/reader';
 import { showPeerThread } from '../../side/card/store';
 import { selectPendingOf, useAttention } from '../../stores/attention';
-import { useLaneAState, type PendingSend } from '../../stores/lane-a';
+import { useLaneA, useLaneAState, type PendingSend } from '../../stores/lane-a';
 import { useLayout } from '../../stores/layout';
 import { isOpen } from '../../stores/layout-model';
 import { useMachines } from '../../stores/machines';
@@ -47,10 +48,11 @@ import type { PeersHandle } from './PeersTool';
 import { rowStateOf } from './row-state';
 import { keepLevel, showLevel, usePeers } from './store';
 
-// The peer `target` in the answer `from` (else in the shown session's, for a peer opened by params): undefined while that
-// answer is not held or could not be read, null once it is held without the peer.
-export function peerIn(answers: ReadonlyMap<AppSessionId, PeersRead>, session: AppSessionId, from: AppSessionId, target: AppSessionId): Peer | null | undefined {
-  const held = answers.get(from) ?? answers.get(session);
+// The peer `target` in the answer `from` (the shown session's for a peer opened by params): undefined while that answer
+// is not held or could not be read, null once it is held without the peer. That answer alone: after a reader raise the
+// shown session's can come back before a level's, and it lists the direct peers only.
+export function peerIn(answers: ReadonlyMap<AppSessionId, PeersRead>, from: AppSessionId, target: AppSessionId): Peer | null | undefined {
+  const held = answers.get(from);
   if (held === undefined || !held.ok) return undefined;
   const peers = [...(held.spawner?.kind === 'peer' ? [held.spawner.peer] : []), ...held.spawned];
   return peers.find((peer) => peer.target === target) ?? null;
@@ -73,7 +75,7 @@ interface Props {
 }
 
 export function PeerDrillIn({ appSessionId, target, from, handle, inView }: Props) {
-  const peer = usePeers((s) => peerIn(s.answers, appSessionId, from, target));
+  const peer = usePeers((s) => peerIn(s.answers, from, target));
   // the answer the peer came from stays while the drill-in is open: a level's is kept, and asked again while in view
   useEffect(() => (from === appSessionId ? undefined : keepLevel(from)), [from, appSessionId]);
   useEffect(() => (from !== appSessionId && inView ? showLevel(from) : undefined), [from, appSessionId, inView]);
@@ -191,10 +193,21 @@ type Line = { words: string; text: string; chooser?: true; again?: true };
 // session's pending sends (their Send again back through the boundary) and the last send's own line.
 function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRoute; handle: PeersHandle; alias: string }) {
   const { target } = peer;
-  const [text, setText] = useState(() => handle.draftOf(target));
+  // a message refused late while the input was elsewhere is offered back as it opens; one refused while it is open, then
+  const [text, setText] = useState(() => {
+    handle.refill(target, useLaneA.getState().pendingSends.get(target));
+    return handle.draftOf(target);
+  });
+  useEffect(
+    () =>
+      useLaneA.subscribe((state, before) => {
+        const sends = state.pendingSends.get(target);
+        if (sends !== before.pendingSends.get(target) && handle.refill(target, sends)) setText(handle.draftOf(target));
+      }),
+    [handle, target],
+  );
   const [line, setLine] = useState<Line | null>(null);
-  const sending = useRef(false); // a send in flight is not sent twice
-  const [busy, setBusy] = useState(false);
+  const busy = useSyncExternalStore(handle.subscribe, () => handle.snapshot().sending.has(target)); // the tool's, across Back
   const write = (next: string) => {
     setText(next);
     handle.setDraft(target, next);
@@ -211,16 +224,10 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
   };
 
   const send = async (words: string, retryOf?: PendingSend) => {
-    if (sending.current || words.trim() === '') return;
-    sending.current = true;
-    setBusy(true);
+    if (words.trim() === '' || handle.snapshot().sending.has(target)) return; // one in flight to the peer: nothing more
     if (retryOf === undefined && words === text) write('');
-    // `.finally`, not try/finally: the React Compiler refuses a try with no catch, and would leave this component uncompiled
-    const sent = await sendToPeer(peer, words, retryOf).finally(() => {
-      sending.current = false;
-      setBusy(false);
-    });
-    settle(sent, words);
+    const sent = await handle.sendOnce(target, () => sendToPeer(peer, words, retryOf));
+    if (sent !== undefined) settle(sent, words);
   };
 
   if (route.kind === 'ended') return null;
@@ -262,6 +269,7 @@ function Field({ peer, alias, text, busy, write, send }: { peer: Peer; alias: st
   const engineTurn = useSessions((s) => s.engine.get(peer.target)?.turn ?? null);
   const turn = controls?.turn() ?? null;
   const running = turn !== null ? turn.running : engineTurn !== null;
+  const stopping = useStopping(peer.target); // a Stop out past 300 ms
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -286,8 +294,8 @@ function Field({ peer, alias, text, busy, write, send }: { peer: Peer; alias: st
         className="max-h-[calc(4lh+0.5rem)] min-w-0 flex-1 resize-none rounded-sm border border-border bg-bg px-2 py-1 text-ui leading-snug outline-accent field-sizing-content read-only:text-fg-muted focus-visible:outline-2"
       />
       {running && (
-        <button type="button" onClick={() => void stopPeer(peer)} className={BUTTON}>
-          {PEERS_COPY.stop}
+        <button type="button" disabled={stopping} onClick={() => stopPeer(peer)} className={BUTTON}>
+          {stopping ? PEERS_COPY.stopping : PEERS_COPY.stop}
         </button>
       )}
       <button type="submit" disabled={busy || text.trim() === ''} className={BUTTON}>

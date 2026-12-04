@@ -3,7 +3,7 @@
 // (`sendToSession`, `controls-for.ts`), a fake client underneath, and the folder read for a second caller.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { consentMessage } from '@shared/engine/arrival';
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -14,11 +14,13 @@ import { expectNoGrantSent } from '../../../../../test/support/grant-readers';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
 import { laneACatalog, laneAState } from '../../lane-a/test-support/lane-a-state';
 import { resetLaneAWatches } from '../../lane-a/watches';
+import { resetStops } from '../../lane-b/stop-act';
+import { useNotices } from '../../stores/notices';
 import { resetQueueStore } from '../../stores/queue';
 import { applyLaneAState, holdPendingSend, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { PEERS_COPY } from './copy';
-import { routeOf, sendToPeer } from './boundary';
+import { routeOf, sendToPeer, stopPeer } from './boundary';
 
 const HELPER = at('app-helper' as AppSessionId);
 const peer = (over: Partial<Peer> = {}): Peer => ({
@@ -72,6 +74,16 @@ describe('the boundary', () => {
     expect(fake.invoked('laneA.compact')).toHaveLength(1);
   });
 
+  // the review's finding 8: the tab opens bare /mcp as its MCP chooser; its argument forms run as commands
+  it('on a lane A port: bare /mcp sends nothing and names the control with Open in tab; /mcp with a verb runs', async () => {
+    bridged();
+    const fake = client();
+    expect(await sendToPeer(peer(), '/mcp', undefined, fake.client)).toEqual({ state: 'refused', words: 'Use the mcp control', chooser: true });
+    expect(fake.calls.filter((call) => call.startsWith('invoke laneA.'))).toEqual([]);
+    expect(await sendToPeer(peer(), '/mcp enable docs', undefined, fake.client)).toEqual({ state: 'sent' });
+    expect(fake.invoked('laneA.command')).toEqual([{ appSessionId: HELPER, name: 'mcp', args: 'enable docs' }]);
+  });
+
   it('on a lane B port, sends /compact as the tab’s composer does', async () => {
     maws();
     const fake = client();
@@ -120,6 +132,23 @@ describe('no take-over from the panel', () => {
     expect(await sendToPeer(peer(), line.text, line, fake.client)).toEqual({ state: 'refused', words: PEERS_COPY.stopped });
     expect(launched(fake)).toEqual([]);
     expect(fake.invoked('laneA.send')).toEqual([]);
+  });
+});
+
+// the review's finding 7: the panel's Stop is followed as the tab's is (lane-b/stop-act.ts)
+describe('Stop', () => {
+  afterEach(() => resetStops());
+
+  it('makes one Stop while one is out, and says a failed one', async () => {
+    maws();
+    useNotices.setState({ notices: [] });
+    const fake = fakeClient({ 'session.queue.list': { entries: [], paused: false } }); // session.interrupt waits
+    stopPeer(peer({ thread: false }), fake.client);
+    stopPeer(peer({ thread: false }), fake.client);
+    await Promise.resolve();
+    expect(fake.invoked('session.interrupt')).toHaveLength(1);
+    await fake.fail('session.interrupt', 'no engine');
+    expect(useNotices.getState().notices.map((notice) => notice.text)).toEqual(['Not stopped: no engine']);
   });
 });
 

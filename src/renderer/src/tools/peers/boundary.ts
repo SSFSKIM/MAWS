@@ -15,8 +15,9 @@
 // A command (R10): to a stopped thread of this Mac it is not sent and nothing is woken (the wake is a sminos message,
 // which cannot carry one). Otherwise, on a port its bridge drives, it is classed as that port classes it
 // (`commandRoute`): one the app has a control for runs through that control on the peer's port (`/compact` compacts
-// the peer), a chooser's (the model selector) is answered in the port's words with Open in tab, and everything else
-// goes to the port's send as typed. On a session MAWS runs it goes as the tab's composer sends it, for the engine to read.
+// the peer), a chooser's (the model selector, and a bare `/mcp` as the tab opens it) is answered in the port's words
+// with Open in tab, and everything else goes to the port's send as typed. On a session MAWS runs it goes as the tab's
+// composer sends it, for the engine to read.
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { ControlResult, DeliveryKey } from '@shared/ipc/schema/lane-a';
@@ -26,6 +27,7 @@ import type { Catalog } from 'desk-hub/protocol';
 import { NOT_RUNNING, type HumanPromptOptions, type HumanPromptResult } from '../../composer/submit/send-human-prompt';
 import { ipc } from '../../ipc/client';
 import { commandRoute } from '../../lane-a/conversation/catalog';
+import { followStop } from '../../lane-b/stop-act';
 import { isRemoteLaneA, remoteMachineName } from '../../lane-a/remote-session';
 import { compactSession, sendToSession, sessionControls } from '../../session/controls/controls-for';
 import { closedWords, readerGradeOf, whomToAsk } from '../../sessions/share/reader';
@@ -126,12 +128,17 @@ async function port(peer: Peer, thread: boolean, words: string, client: MawsBrid
   return answerOf(result);
 }
 
+const BARE_CHOOSERS: ReadonlySet<string> = new Set(['mcp']); // the tab's MCP widget (session/controls/lane-a.ts `BACKED_WIDGETS`)
+
 // A command on a port its bridge drives, classed as the port classes it: a control's command through that control, a
 // chooser's in the port's words; null for one the port's send takes as typed.
 async function asTheBridgeClassesIt(peer: Peer, words: string, client: MawsBridge): Promise<PeerSend | null> {
   const typed = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(words.trim());
   if (typed === null) return null;
   const [, name = '', args = ''] = typed;
+  // a chooser the tab opens for the bare name (its widget) though the catalog calls it a terminal panel; its argument
+  // forms run as commands below
+  if (BARE_CHOOSERS.has(name) && args.trim() === '') return refused(`Use the ${name} control`, { chooser: true });
   const catalog = (useLaneA.getState().catalogs.get(peer.target) as Catalog | undefined) ?? null;
   const here = isRemoteLaneA(peer.target) && !useSessions.getState().records.has(peer.target) ? remoteMachineName(peer.target) : 'this Mac';
   const action = commandRoute(catalog, name, args, here);
@@ -161,7 +168,10 @@ function answerOf(result: HumanPromptResult): PeerSend {
   }
 }
 
-/** Stop of the peer's turn, beside the input while it runs: its port's interrupt, as its tab's Stop. */
-export async function stopPeer(peer: Peer, client: MawsBridge = ipc): Promise<void> {
-  await sessionControls(peer.target, client)?.interrupt({ cancelEngineQueued: false, holdEngineQueued: true });
+/**
+ * Stop of the peer's turn, beside the input while it runs: its port's interrupt, followed as its tab's Stop is
+ * (`followStop`): none while one is out for the peer, "Stopping…" past 300 ms, and a failed one said.
+ */
+export function stopPeer(peer: Peer, client: MawsBridge = ipc): void {
+  followStop(peer.target, () => sessionControls(peer.target, client)?.interrupt({ cancelEngineQueued: false, holdEngineQueued: true }));
 }

@@ -30,6 +30,7 @@ export const PEERS_COPY = {
   input: (alias: string) => `Message ${alias}`,
   send: 'Send',
   stop: 'Stop',
+  stopping: 'Stopping…', // the Stop while one is out past 300 ms, as the tab's
   stoppedCommand: 'Stopped. Send a message to wake it, then run the command', // a command typed to a stopped thread of this Mac
   stoppedOn: (machine: string) => `Stopped on ${machine}`, // the input's place, a stopped thread of another machine
   notSent: 'The message was not sent', // a refusal that named no reason
