@@ -6,6 +6,7 @@
 import { isStorePush } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { listing } from '../fake-machine/org';
+import { SILENCE_MS } from '../src/objects/store-times';
 import { ORG, startLocalHub, type LocalHub } from './support/local';
 import { revokedDevice } from './support/org';
 import { decrypt, userAgent, type UserAgent } from './support/push';
@@ -289,6 +290,22 @@ describe('a notice', () => {
       await m.sync('task', [task('h', 'notice-h-0001'), task('i', 'notice-i-0001')]);
     }, 2);
     expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'task', 'i', 'notice-i-0001'), noticeTo(ownerTasks, m, 'task', 'i', 'notice-i-0001')]));
+  });
+});
+
+describe('a machine thirty days silent', () => {
+  it('is asked for its lists at its next store-ready, and announces nothing of what returns: a record pushed before, and one new', async () => {
+    const m = await machine();
+    await m.sync('task', []);
+    const seen = task('s', 'notice-s-0001');
+    expect(await pushesOf(() => m.sync('task', [seen]), 2)).toHaveLength(2);
+    await hub.storeClock(m.ref, SILENCE_MS + 3_600_000);
+    expect(await m.ready()).toMatchObject({ lists: true });
+    expect(await pushesOf(() => m.sync('task', [seen, task('t', 'notice-t-0001')]), 0)).toEqual([]);
+    // That first sync whole, the kind has its baseline again, and the next notice is news.
+    expect(await pushesOf(() => m.sync('task', [seen, task('t', 'notice-t-0001'), task('u', 'notice-u-0001')]), 2)).toEqual(
+      byEndpoint([noticeTo(ownerAll, m, 'task', 'u', 'notice-u-0001'), noticeTo(ownerTasks, m, 'task', 'u', 'notice-u-0001')]),
+    );
   });
 });
 

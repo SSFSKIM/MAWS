@@ -10,6 +10,7 @@ import { ADMIN, ORG, startLocalHub, type LocalHub } from './support/local';
 import { TestOrg } from './support/rl1';
 import { entryOf, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
 import { StoreMember } from './support/store-member';
+import { storeRouteAnswers } from './support/store-off';
 
 const SITES = ['site.test'];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -457,7 +458,7 @@ describe('off, and still deleting', () => {
     await hub.restart({ store: null });
     try {
       await m.rl1.connect();
-      expect(await m.sendList(m.list('task', []))).toEqual({ status: 404, body: { error: 'not-found' } });
+      for (const [route, answer] of await storeRouteAnswers(m, member)) expect(answer, route).toEqual({ status: 404, error: 'not-found' });
       await hub.storeClock(m.ref, HOUR_MS + 1000);
       expect(await states(m)).toEqual([['t-off', 'erased']]);
       await hub.storeClock(m.ref, DAY_MS);

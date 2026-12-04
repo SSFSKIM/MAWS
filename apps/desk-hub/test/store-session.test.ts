@@ -3,7 +3,7 @@
 // request with its device's key; a request with neither, or with one under another member's Access identity, reads
 // nothing; and a session ends when the org's state stops listing its device with the passkey it was made under, at its
 // certificate's end, and at a sign-out, its feed closed with it.
-import { generateSigningKey, STORE_CALL_MAX_BYTES } from 'org-protocol';
+import { generateSigningKey, STORE_CALL_MAX_BYTES, storeCancelPath, storePressesPath, storePressPath, storeUploadPath } from 'org-protocol';
 import { SoftwareAuthenticator } from 'org-protocol/test-support';
 import { HubClient } from 'org-protocol/test-support';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -56,6 +56,12 @@ describe('with Access alone', () => {
       ['GET', `/api/store/machines/${machine.ref}/stream?kind=message&project=p&writer=w&after=0`],
       ['GET', `/api/store/machines/${machine.ref}/bytes/${'a'.repeat(64)}?kind=task&record=t-1`],
       ['PUT', `/api/store/machines/${machine.ref}/marks`, { v: 1, kind: 'message', project: 'p', writer: 'w', seq: 1 }],
+      ['PUT', storeUploadPath(machine.ref, 'a'.repeat(64)), 'the bytes'],
+      ['POST', storePressesPath(machine.ref), { v: 1, press: {} }],
+      ['GET', storePressPath(machine.ref, crypto.randomUUID())],
+      ['POST', storeCancelPath(machine.ref, crypto.randomUUID())],
+      ['PUT', '/api/store/push', { v: 1, endpoint: 'https://push.test/access-alone', keys: { p256dh: 'p', auth: 'a' }, kinds: ['task'] }],
+      ['DELETE', '/api/store/push', { v: 1, endpoint: 'https://push.test/access-alone' }],
     ];
     for (const [method, path, body] of routes) {
       const answered = await owner.browserFetch(path, { method, body, cookie: null });

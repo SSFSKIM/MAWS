@@ -1,0 +1,185 @@
+// The deploy tool's part of the hosted store (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, M5; acceptance
+// 13): a deployment's `store` decides what the wrangler configuration the tool deploys binds and sets. With "on" it binds
+// the bucket `<worker>-store` and sets the switch and the sites, which the deploy is given (`DESK_STORE_SITES`); with
+// "off" it binds the bucket and leaves the switch off; with neither it binds no bucket; with the store on and no sites
+// the tool refuses before anything is changed. The configuration is written for each run, under a name of its own, so
+// two runs at once each deploy their own. Stubs only: wrangler and Cloudflare's API are fakes, and the configurations
+// name hosts under `.test`.
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { DeployConfig } from '../../deploy/config.ts';
+import { deployHub, type WranglerRun } from '../../deploy/deploy.ts';
+
+process.env.DESK_HUB_APP ??= join(import.meta.dirname, '../..');
+const app = process.env.DESK_HUB_APP;
+
+/** wrangler.jsonc as the tool reads it. */
+const source = JSON.parse(readFileSync(join(app, 'wrangler.jsonc'), 'utf8').replace(/^\s*\/\/.*$/gm, '')) as Record<string, unknown>;
+const sourceVars = source.vars;
+/** Everything of it but the bucket and the variables, which a deploy's configuration sets. */
+const sourceRest = Object.fromEntries(Object.entries(source).filter(([key]) => key !== 'r2_buckets' && key !== 'vars'));
+
+/** A deployment of a Worker of its own, on a `.test` host. */
+const deployment = (worker: string, store?: unknown): DeployConfig => ({
+  account: 'account-test',
+  worker,
+  host: `${worker}.example.test`,
+  ownerEmail: 'owner@example.test',
+  sessionDuration: '720h',
+  org: { id: 'org-test', name: 'Test org' },
+  ...(store === undefined ? {} : { store: store as DeployConfig['store'] }),
+});
+
+const SECRETS = { CF_ACCESS_SETUP_TOKEN: 'setup-token', CF_DESK_HUB_SERVICE_TOKENS: 'service-tokens' };
+
+/** A web build to deploy, so a run never touches apps/desk-web/dist. */
+const assets = (() => {
+  const dir = mkdtempSync(join(tmpdir(), 'desk-store-deploy-test-'));
+  writeFileSync(join(dir, 'index.html'), '<!doctype html>');
+  return dir;
+})();
+
+/** An account with no Access objects yet, which makes each one it is asked for. */
+function fakeAccount() {
+  const calls: string[] = [];
+  let next = 0;
+  const fetcher = (async (url: string, init?: RequestInit) => {
+    const path = new URL(url).pathname.replace(/^\/client\/v4\/accounts\/[^/]+/, '');
+    const method = init?.method ?? 'GET';
+    calls.push(`${method} ${path}`);
+    const ok = (result: unknown) => new Response(JSON.stringify({ success: true, result }));
+    if (path === '/access/organizations') return ok({ auth_domain: 'team.example.test' });
+    if (method === 'GET') return ok([]);
+    if (method === 'POST') return ok({ ...(JSON.parse(String(init!.body)) as object), id: `id-${++next}`, aud: `aud-${next}` });
+    return new Response(JSON.stringify({ success: false, errors: [{ code: 0, message: `unexpected ${method} ${path}` }] }), { status: 400 });
+  }) as typeof fetch;
+  return { fetcher, calls };
+}
+
+type Call = { args: string[]; file: string; config: Record<string, unknown> };
+
+/** A fake wrangler that reads the configuration each call names, at the moment of the call. `deploy` runs `during`. */
+function fakeWrangler(during: (call: Call) => Promise<void> = async () => {}) {
+  const calls: Call[] = [];
+  const run: WranglerRun = async (args) => {
+    const file = args[args.indexOf('--config') + 1];
+    const call = { args, file, config: JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown> };
+    calls.push(call);
+    if (args[0] === 'deploy') await during(call);
+    return args[0] === 'secret' && args[1] === 'list' ? '[]' : 'ok';
+  };
+  return { run, calls };
+}
+
+/** Deploys `config` with fakes; the wrangler calls it made. */
+async function deployed(config: DeployConfig, sites?: string, wrangler = fakeWrangler()): Promise<Call[]> {
+  await deployHub(config, { ...SECRETS, ...(sites === undefined ? {} : { DESK_STORE_SITES: sites }) }, { assets, quiet: true }, { wrangler: wrangler.run, fetch: fakeAccount().fetcher });
+  return wrangler.calls;
+}
+
+/** The run configurations of `worker` left in the app's directory. */
+const leftOf = (worker: string) => readdirSync(app).filter((name) => name.startsWith(`wrangler.deploy.${worker}.`));
+
+describe('the configuration a deploy writes', () => {
+  it('with the store on, binds the bucket named for the Worker and sets the switch and the sites, and is named by every call of the run', async () => {
+    const calls = await deployed(deployment('hub-on', 'on'), 'site.test, other.site.test');
+    expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['deploy --assets', 'secret list', 'secret put', 'secret put']);
+    const [file] = new Set(calls.map((c) => c.file));
+    expect(calls.every((c) => c.file === file)).toBe(true);
+    expect(calls[0].config).toEqual({
+      ...sourceRest,
+      r2_buckets: [{ binding: 'STORE_BYTES', bucket_name: 'hub-on-store' }],
+      vars: { ...(sourceVars as object), STORE_ON: 'on', STORE_SITES: 'site.test,other.site.test' },
+    });
+    // Beside wrangler.jsonc, so the paths it holds resolve as that file's; under a name of the run's own, which git
+    // ignores; and gone once the run ends.
+    expect(dirname(file)).toBe(app);
+    expect(basename(file)).toMatch(/^wrangler\.deploy\.hub-on\.[0-9a-f]{16}\.json$/);
+    expect(spawnSync('git', ['-C', app, 'check-ignore', '-q', basename(file)]).status).toBe(0);
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('with the store off, binds the bucket and leaves the switch off', async () => {
+    const [deploy] = await deployed(deployment('hub-off', 'off'), 'site.test');
+    expect(deploy.config).toEqual({ ...sourceRest, r2_buckets: [{ binding: 'STORE_BYTES', bucket_name: 'hub-off-store' }], vars: sourceVars });
+  });
+
+  it('with no store, binds no bucket', async () => {
+    const [deploy] = await deployed(deployment('hub-none'));
+    expect(deploy.config).toEqual({ ...sourceRest, vars: sourceVars });
+  });
+
+  it('with the store on and no hosts at all, sets the sites empty: only a native device presses', async () => {
+    const [deploy] = await deployed(deployment('hub-nosite', 'on'), 'none');
+    expect(deploy.config.vars).toEqual({ ...(sourceVars as object), STORE_ON: 'on', STORE_SITES: '' });
+  });
+
+  it('is deleted when the run fails', async () => {
+    const failing: WranglerRun = async (args) => {
+      if (args[0] === 'deploy') throw new Error('wrangler deploy exited 1');
+      return '[]';
+    };
+    await expect(deployHub(deployment('hub-fails', 'on'), { ...SECRETS, DESK_STORE_SITES: 'site.test' }, { assets, quiet: true }, { wrangler: failing, fetch: fakeAccount().fetcher })).rejects.toThrow(/exited 1/);
+    expect(leftOf('hub-fails')).toEqual([]);
+  });
+});
+
+describe('a deploy with the store on', () => {
+  it('refuses before Access or the Worker is touched when it is given no sites, or sites the hub would not take', async () => {
+    const cases: Array<[string | undefined, RegExp]> = [
+      [undefined, /DESK_STORE_SITES is not given/],
+      ['', /DESK_STORE_SITES is not given/],
+      ['Site.test', /"Site\.test", not a host/],
+      ['https://site.test', /not a host/],
+      ['site.test:443', /not a host/],
+      ['site.test,', /"", not a host/],
+      ['site.test,site.test', /a host twice or more than 8/],
+      [Array.from({ length: 9 }, (_, i) => `s${i}.test`).join(','), /a host twice or more than 8/],
+    ];
+    for (const [sites, refused] of cases) {
+      const wrangler = fakeWrangler();
+      const account = fakeAccount();
+      const secrets = { ...SECRETS, ...(sites === undefined ? {} : { DESK_STORE_SITES: sites }) };
+      await expect(deployHub(deployment('hub-refused', 'on'), secrets, { assets, quiet: true }, { wrangler: wrangler.run, fetch: account.fetcher }), String(sites)).rejects.toThrow(refused);
+      expect(wrangler.calls, String(sites)).toEqual([]);
+      expect(account.calls, String(sites)).toEqual([]);
+    }
+    expect(leftOf('hub-refused')).toEqual([]);
+  });
+
+  it('is refused for a store that is neither on nor off', async () => {
+    const account = fakeAccount();
+    await expect(deployHub(deployment('hub-other', 'yes'), { ...SECRETS, DESK_STORE_SITES: 'site.test' }, { assets, quiet: true }, { wrangler: fakeWrangler().run, fetch: account.fetcher })).rejects.toThrow(/store is "yes", not "on" or "off"/);
+    expect(account.calls).toEqual([]);
+  });
+});
+
+describe('two runs at once, for two deployments', () => {
+  it('each deploy the configuration written for its own, though both were written before either deployed', async () => {
+    let arrived = 0;
+    let both!: () => void;
+    const met = new Promise<void>((resolve) => (both = resolve));
+    // Each run's deploy waits until the other's has begun: both configurations are on disk together, and each is read
+    // again after the other was written.
+    const reread: Record<string, Record<string, unknown>> = {};
+    const during = async (call: Call) => {
+      if (++arrived === 2) both();
+      await met;
+      reread[call.args[call.args.lastIndexOf('--name') + 1]] = JSON.parse(readFileSync(call.file, 'utf8')) as Record<string, unknown>;
+    };
+    const [on, off] = await Promise.all([deployed(deployment('hub-first', 'on'), 'site.test', fakeWrangler(during)), deployed(deployment('hub-second', 'off'), undefined, fakeWrangler(during))]);
+    expect(on[0].file).not.toBe(off[0].file);
+    for (const config of [on[0].config, reread['hub-first']]) {
+      expect(config.r2_buckets).toEqual([{ binding: 'STORE_BYTES', bucket_name: 'hub-first-store' }]);
+      expect(config.vars).toMatchObject({ STORE_ON: 'on', STORE_SITES: 'site.test' });
+    }
+    for (const config of [off[0].config, reread['hub-second']]) {
+      expect(config.r2_buckets).toEqual([{ binding: 'STORE_BYTES', bucket_name: 'hub-second-store' }]);
+      expect(config.vars).toEqual(sourceVars);
+    }
+    expect([...leftOf('hub-first'), ...leftOf('hub-second')]).toEqual([]);
+  });
+});

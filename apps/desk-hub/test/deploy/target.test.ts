@@ -67,8 +67,11 @@ function fakeAccount() {
   return { fetcher, calls, policies, apps, unchanged: () => production() === before };
 }
 
-/** What the guard appends to every call: the Worker, wrangler.jsonc by path, and no .env. */
-const pinned = (worker: string) => ['--name', worker, '--config', join(process.env.DESK_HUB_APP!, 'wrangler.jsonc'), '--env-file', '/dev/null'];
+/** What the guard appends to every call of a deploy: the Worker, the configuration the run wrote by path, and no .env. */
+const pinned = (worker: string, file: string) => ['--name', worker, '--config', file, '--env-file', '/dev/null'];
+/** The configuration a call names, which a deploy writes for its run beside wrangler.jsonc (store-deploy.test.ts). */
+const configOf = (args: string[]) => args[args.indexOf('--config') + 1];
+const RUN_CONFIG = /\/wrangler\.deploy\.desk-hub\.[0-9a-f]{16}\.json$/;
 
 const SECRETS = { CF_ACCESS_SETUP_TOKEN: 'setup-token', CF_DESK_HUB_SERVICE_TOKENS: 'service-tokens' };
 
@@ -125,8 +128,9 @@ describe("deploying with production's configuration", () => {
     expect(deploy.slice(0, 4)).toEqual(['deploy', '--assets', assets, '--define']);
     expect(deploy).toContain('ORG_ID:ssfskim');
     expect(deploy).toContain('ACCESS_AUD:aud-desk-hub');
-    expect(deploy.slice(-6)).toEqual(pinned('desk-hub'));
-    expect(list).toEqual(['secret', 'list', '--format', 'json', ...pinned('desk-hub')]);
+    expect(configOf(deploy)).toMatch(RUN_CONFIG);
+    expect(deploy.slice(-6)).toEqual(pinned('desk-hub', configOf(deploy)));
+    expect(list).toEqual(['secret', 'list', '--format', 'json', ...pinned('desk-hub', configOf(deploy))]);
     // Its own Access objects updated in place, nothing new made.
     expect(account.calls.filter((c) => c.startsWith('POST'))).toEqual([]);
   });
@@ -134,7 +138,7 @@ describe("deploying with production's configuration", () => {
   it('puts a missing secret on desk-hub alone, its value on stdin', async () => {
     const wrangler = fakeWrangler(['VAPID_KEY']);
     await deployHub(production, SECRETS, { assets, quiet: true }, { wrangler: wrangler.run, fetch: fakeAccount().fetcher });
-    expect(wrangler.calls[2]).toMatchObject({ args: ['secret', 'put', 'CF_API_TOKEN', ...pinned('desk-hub')], input: 'service-tokens' });
+    expect(wrangler.calls[2]).toMatchObject({ args: ['secret', 'put', 'CF_API_TOKEN', ...pinned('desk-hub', configOf(wrangler.calls[0].args))], input: 'service-tokens' });
   });
 });
 

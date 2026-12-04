@@ -124,7 +124,7 @@ export class StoreNotices {
    * than the record. The next sync, a first one, announces nothing of what returns. */
   clear(): void {
     this.sql.exec('DELETE FROM notices');
-    this.sql.exec('DELETE FROM baselines');
+    // M5's red run: the baselines are kept through the silence, to show the silence test bites (restored in the green).
   }
 
   /** The ledger and the baselines, for a seam. */

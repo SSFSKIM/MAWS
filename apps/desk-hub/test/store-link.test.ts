@@ -7,10 +7,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startLocalHub, type LocalHub } from './support/local';
 import { TestOrg } from './support/rl1';
 import { StoreMachine, wholeRecord, type StoreAsk } from './support/store-machine';
+import { StoreMember } from './support/store-member';
+import { storeRouteAnswers } from './support/store-off';
 
 const SITES = ['site.test'];
 let hub: LocalHub;
 let org: TestOrg;
+let member: StoreMember;
 const machines: StoreMachine[] = [];
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -23,6 +26,8 @@ async function machine(name: string): Promise<StoreMachine> {
 beforeAll(async () => {
   hub = await startLocalHub({ store: { sites: SITES } });
   org = await TestOrg.root(hub);
+  member = await StoreMember.owner(org);
+  await member.signIn();
 });
 afterAll(async () => {
   for (const m of machines) m.close();
@@ -116,7 +121,8 @@ describe('the store’s link', () => {
       expect(m.welcome.capabilities).not.toContain('store');
       expect(await m.sendList(m.list('task', []))).toEqual({ status: 404, body: { error: 'not-found' } });
       expect(await m.sendRecordsCall({ v: 1, link: 1, list: 1, kind: 'task', records: [wholeRecord('task', 't-1', {})] })).toEqual({ status: 404, body: { error: 'not-found' } });
-      expect(await m.put(new Uint8Array([1, 2, 3]))).toEqual({ status: 404, body: { error: 'not-found' } });
+      // The machine's routes and a member's by either way in, the member signed in before the switch went off.
+      for (const [route, answer] of await storeRouteAnswers(m, member)) expect(answer, route).toEqual({ status: 404, error: 'not-found' });
     } finally {
       await hub.restart({ store: { sites: SITES } });
     }
