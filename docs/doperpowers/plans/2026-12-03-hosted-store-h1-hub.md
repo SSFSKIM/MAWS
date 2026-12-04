@@ -26,7 +26,7 @@ It is the hub's whole half of the hosted store. H2 builds the Mac's half against
 - [x] (2026-12-03) The rulings on what this document proposed, all as it already read: H4 sends `cause` for a question and H5 for a message; M4's two accepted limits and M2's inline types stand; Fleet View's writer confirmed that the sign-in's `Origin` check is enough and that the index's press summaries, the stream's digest, the retried press and the session bound to its passkey fit FV1. The Access question of the owner's step 4 is settled (below).
 - [x] (2026-12-04) M1 — the store object and the machine's side. Reviewed clean after three fix rounds (eleven findings and the design holder's stream ruling, all fixed); static,unit green on `30f698c3a` (run 47264303520).
 - [x] (2026-12-04) M2 — who is asking, and what a member reads. Reviewed clean after two fix rounds (eleven findings fixed, one part dismissed: no frame for a member's own mark); static,unit green on `a20af57d7` (run 47392974509).
-- [ ] M3 — the inbox.
+- [x] (2026-12-04) M3 — the inbox, and the octet-stream ruling. Reviewed clean after two fix rounds (eight findings, then two, all fixed; a spent key kept for the Store's life by ruling); static,unit green on `ee260c058` (run 47414430204).
 - [ ] M4 — notices and push.
 - [ ] M5 — the deploy's part, and the acceptance.
 - [ ] The branch review (doperpowers:review-code, high).
