@@ -169,4 +169,8 @@ export const COMMAND_BUDGETS_MS: Readonly<Partial<Record<CommandName, number>>> 
   'peers.listing': 2 * PEERS_TIMING.readMs + 5_000,
   'peers.fresh': 2 * PEERS_TIMING.readMs + 5_000,
   'peers.history': PEERS_TIMING.readMs + 5_000,
+  // M4: the wake's send is bound by its own `sendMs`, with the command's finding and the transcript's look before it; its
+  // receipt finds the transcript and reads at most 16 MiB of it
+  'peers.send': PEERS_TIMING.sendMs + 15_000,
+  'peers.seen': 20_000,
 };

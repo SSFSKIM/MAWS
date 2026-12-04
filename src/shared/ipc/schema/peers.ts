@@ -11,10 +11,21 @@
 //
 // `peers.changed` tells every window main's projection revision moved, and whether what the reader may see could have
 // shrunk. Owned by `machine` in part, which the wire manifest carries, so a change here moves WIRE_MINOR.
+//
+// M4, the wake (§9): a window asks main to wake a stopped thread of this Mac by its target and the text
+// (`peers.wake`), and whether that message is in its conversation yet (`peers.receipt`); main checks the thread and
+// names the session to `mawsd` itself (`peers.send`, `peers.seen`, main's alone). A message is named by the id sminos
+// gave it, which names no session.
 import * as z from 'zod';
 import { AppSessionIdSchema } from '../../graph/ids';
 import { ListingReadSchema, PeersReadSchema } from '../../peers/model';
 import type { CommandSpec } from './common';
+
+const SessionSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i); // an engine session id, whole
+const MessageIdSchema = z.string().regex(/^[0-9a-f]{8}$/); // the id sminos gave a message (`send`'s `id:` line)
+const TextSchema = z.string().min(1).max(65_536); // the service holds it to 64 KiB of UTF-8
+/** What the wake's `sminos send` came to (§8, §10; M4's table); `words` sminos's, or MAWS's where sminos said none. */
+export const PeerSendOutcomeSchema = z.strictObject({ outcome: z.enum(['pending', 'held', 'refused', 'unknown']), words: z.string().max(1_000), id: MessageIdSchema.nullable() });
 
 export const commands = {
   // only main may send; `mawsd` answers
@@ -23,6 +34,10 @@ export const commands = {
   'peers.history': { input: z.void(), output: ListingReadSchema, owner: 'machine' }, // this machine's ended sessions, at most one read in ten minutes
   'peers.hold': { input: z.strictObject({ on: z.boolean() }), output: z.void(), owner: 'machine' }, // the asking client's, released at its end
   'peers.dirty': { input: z.strictObject({ why: z.enum(['turn-ended', 'arrival']), session: z.string().min(1).max(200).optional() }), output: z.void(), owner: 'machine' },
+  // M4: the wake's guarded `sminos send --session <session> -- <session> <text>`, and whether its message is in the
+  // session's conversation yet, read off its transcript
+  'peers.send': { input: z.strictObject({ session: SessionSchema, text: TextSchema }), output: PeerSendOutcomeSchema, owner: 'machine' },
+  'peers.seen': { input: z.strictObject({ session: SessionSchema, id: MessageIdSchema }), output: z.strictObject({ seen: z.boolean() }), owner: 'machine' },
   // a window may send; main answers
   'peers.list': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: PeersReadSchema, owner: 'main' }, // the shown session's, or a peer's target for its own level
   'peers.watch': { input: z.strictObject({ on: z.boolean(), appSessionId: AppSessionIdSchema }), output: z.void(), owner: 'main' }, // a Peers tool in view for that session, or no longer
@@ -30,6 +45,10 @@ export const commands = {
   // M3: where a thread Peers showed stands now, from a read made for the ask (never a kept listing), before a launching
   // command starts an engine for it (the renderer's command client, src/renderer/src/sessions/thread-standing.ts)
   'peers.standing': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.strictObject({ standing: z.enum(['live', 'stopped', 'ended', 'unknown']) }), owner: 'main' },
+  // M4: wake a stopped thread of this Mac with the text, the peer's target naming it; and whether a message the wake
+  // recorded is in its conversation yet
+  'peers.wake': { input: z.strictObject({ appSessionId: AppSessionIdSchema, text: TextSchema }), output: PeerSendOutcomeSchema, owner: 'main' },
+  'peers.receipt': { input: z.strictObject({ appSessionId: AppSessionIdSchema, id: MessageIdSchema }), output: z.strictObject({ seen: z.boolean() }), owner: 'main' },
 } as const satisfies Record<`peers.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

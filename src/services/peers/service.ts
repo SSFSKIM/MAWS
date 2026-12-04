@@ -114,7 +114,7 @@ export async function recordsStamp(home: string): Promise<string> {
 }
 
 /** The version the installed plugin's manifest states, beside the launcher (`<plugin>/bin/sminos`); null where none reads. */
-async function pluginVersion(command: string): Promise<string | null> {
+export async function pluginVersion(command: string): Promise<string | null> {
   try {
     const launcher = await realpath(command);
     const manifest = JSON.parse(await readFile(join(dirname(dirname(launcher)), '.claude-plugin', 'plugin.json'), 'utf8')) as { version?: unknown };

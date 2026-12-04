@@ -9,9 +9,13 @@ export const grades = {
   'peers.watch': 'client',
   'peers.touch': 'client',
   'peers.standing': 'client', // M3
+  'peers.wake': 'client', // M4
+  'peers.receipt': 'client', // M4
   'peers.listing': 'internal',
   'peers.fresh': 'internal',
   'peers.history': 'internal',
   'peers.hold': 'internal',
   'peers.dirty': 'internal',
+  'peers.send': 'internal', // M4
+  'peers.seen': 'internal', // M4
 } as const satisfies CommandGrades<'peers'>;
