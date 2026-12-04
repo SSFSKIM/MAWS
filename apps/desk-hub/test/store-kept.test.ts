@@ -370,8 +370,14 @@ describe('the bucket’s three orders', () => {
     await hub.storeClock(m.ref, DAY_MS + 1000);
     await hub.storeAlarm(m.ref);
     expect((await hub.storeView(m.ref)).files).toEqual([]);
+    expect((await hub.storeView(m.ref)).alarm).toBeNull();
     await hub.storeFault(m.ref, 'bucket');
+    await hub.storeHold(m.ref, 'delete');
     await hub.storeRelease(m.ref, 'admit');
+    // While the deletion is outstanding, the duty and the alarm that retries it are already stored.
+    await hub.storeHeld(m.ref, 'delete');
+    expect(await hub.storeView(m.ref)).toMatchObject({ files: [expect.objectContaining({ sha256: sha(file), state: 'leaving' })], alarm: expect.any(Number) });
+    await hub.storeRelease(m.ref, 'delete');
     expect(await late).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
     expect(await hub.bucketKeys(prefix(m))).toEqual([`${prefix(m)}${sha(file)}`]);
     expect((await hub.storeView(m.ref)).files).toEqual([expect.objectContaining({ sha256: sha(file), state: 'leaving' })]);
