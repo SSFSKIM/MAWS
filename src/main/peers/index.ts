@@ -4,8 +4,8 @@
 // - `peers.list` answers a window's ask for one session by its `appSessionId` (bare, with the machine the command went to):
 //   the kept listing from `mawsd` (`peers.listing`), and this machine's history (`peers.history`) only where the shown
 //   session is this Mac's and has no live row, or its spawner ran here and is in no live row; then the projection
-//   (./projection.ts). It reads only while some window watches (the hold), and looks again before the history read: a
-//   read nobody holds is `peers.fresh`'s, which a window does not send. `mawsd`'s own words for a failed route stay in
+//   (./projection.ts). It reads only while some window watches (the hold), answering `not-watching` otherwise, and looks
+//   again before the history read: a read nobody holds is `peers.fresh`'s, which a window does not send. `mawsd`'s own words for a failed route stay in
 //   main's log; a window is told a fixed sentence. Each
 //   answer is stamped with the revision as it stood when the ask began, so an answer whose inputs moved under it is
 //   stamped below the raise that said so, and the window drops it and asks again.
@@ -178,7 +178,7 @@ export function startPeers(deps: PeersDeps): Peers {
 
   async function list(machine: MachineRef, bare: string): Promise<PeersRead> {
     const at = revision; // the inputs read below are the ones of this revision or a later one: a later raise drops this answer
-    if (!held) return failure(at, 'Peers are read only for a session a window watches.');
+    if (!held) return { ok: false, revision: at, why: 'not-watching', detail: 'Peers are read only for a session a window watches.' };
     const answer = await deps.invoke('peers.listing', undefined);
     if (!answer.ok) {
       deps.log(`peers: the listing was not answered: ${answer.error.code}: ${answer.error.message}`);

@@ -11,7 +11,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import { startPeers, type PeersDeps } from './index';
 import { joinsOf, targetOf, type RemoteRecord } from './projection';
 import { RECORDED } from '@shared/peers/fixtures';
-import { cutRow } from '@shared/peers/model';
+import { cutRow, PeersReadSchema } from '@shared/peers/model';
 
 const LOCAL = 'local-machine-ref-0001' as MachineRef;
 const VM = 'vm-machine-ref-000002' as MachineRef;
@@ -438,7 +438,9 @@ describe('the hold and the signals', () => {
     const ended = ids(20);
     s.setLive([row({ session: HELPER, alias: 'helper', ...by(ended) })]);
     s.addRecord(record('app-helper', HELPER));
-    expect(await s.peers.list(LOCAL, 'app-helper')).toEqual({ ok: false, revision: expect.any(Number), why: 'failed', detail: 'Peers are read only for a session a window watches.' });
+    const unwatched = await s.peers.list(LOCAL, 'app-helper');
+    expect(unwatched).toEqual({ ok: false, revision: expect.any(Number), why: 'not-watching', detail: 'Peers are read only for a session a window watches.' });
+    expect(PeersReadSchema.safeParse(unwatched).success).toBe(true); // the wire carries it to the window
     expect(s.calls.filter((c) => c.name === 'peers.listing')).toHaveLength(0);
     const release = s.gateListing();
     const pending = s.list(LOCAL, 'app-helper'); // its spawner in no live row: it would read the history

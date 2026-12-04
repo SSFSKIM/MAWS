@@ -51,7 +51,7 @@ export type PeersWhy = 'not-installed' | 'too-old' | 'failed' | 'timeout' | 'unr
 
 export type PeersRead =
   | { ok: true; revision: number; readAt: string; spawner: Spawner; spawned: Peer[] }
-  | { ok: false; revision: number; why: PeersWhy; detail: string };
+  | { ok: false; revision: number; why: PeersWhy | 'not-watching'; detail: string }; // not-watching: asked with no watch held, nothing read
 
 // ---- the wire's shapes ----
 
@@ -105,7 +105,7 @@ export const SpawnerSchema = z
 const Revision = z.number().int().min(0);
 export const PeersReadSchema = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true), revision: Revision, readAt: z.string(), spawner: SpawnerSchema, spawned: z.array(PeerSchema) }),
-  z.strictObject({ ok: z.literal(false), revision: Revision, why: WhySchema, detail: z.string() }),
+  z.strictObject({ ok: z.literal(false), revision: Revision, why: z.enum([...PEERS_WHY, 'not-watching']), detail: z.string() }),
 ]) satisfies z.ZodType<PeersRead>;
 
 /** The machine's listing as main is handed it (`peers.listing`, `peers.fresh`, `peers.history`): rows cut to `SminosRow`. */
