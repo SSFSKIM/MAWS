@@ -9,10 +9,13 @@
 // default route, in `machine-route.json` beside it, under the same writer and the same refusal.
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, D4 and Interfaces §G): and the machine's default set
 // of MAWS's tools, in `machine-session-defaults.json` beside it, under the same writer and the same refusal.
+// Perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3 "One clock", DL-17): the
+// file's migrations (MACHINE_SETTINGS_MIGRATIONS) run at open, rewriting it at version 1 when one changes it, and
+// `machine-migrations.json` beside it records them applied.
 import { dirname, join } from 'node:path';
 import type { LegacyRoute, Route } from '@shared/engine/route';
-import { MACHINE_ROUTE_VERSION, MACHINE_SESSION_DEFAULTS_VERSION, MachineRouteSchema, MachineSessionDefaultsSchema, MachineSettingsSchema, type MachineRoute, type MachineSessionDefaults, type MachineSettings } from '@shared/ipc/schema/settings';
-import { applyMachinePatch, legacyDefaultRoute, machineSettingsDefaults, migrateMachineRoute, migrateMachineSessionDefaults, migrateMachineSettings, resolveDefaultRoute, resolveMawsTools } from '@shared/settings/defaults';
+import { MACHINE_MIGRATIONS_VERSION, MACHINE_ROUTE_VERSION, MACHINE_SESSION_DEFAULTS_VERSION, MachineMigrationsSchema, MachineRouteSchema, MachineSessionDefaultsSchema, MachineSettingsSchema, type MachineMigrations, type MachineRoute, type MachineSessionDefaults, type MachineSettings } from '@shared/ipc/schema/settings';
+import { applyMachinePatch, legacyDefaultRoute, MACHINE_SETTINGS_MIGRATIONS, machineSettingsDefaults, migrateMachineMigrations, migrateMachineRoute, migrateMachineSessionDefaults, migrateMachineSettings, migrateMachineSettingsFrom, resolveDefaultRoute, resolveMawsTools } from '@shared/settings/defaults';
 import { openSettingsFile, type SettingsFileRules, type SettingsFileStore } from '@shared/settings/file-store';
 import { SETTINGS_FILES } from '@shared/settings/paths';
 import type { MachineSettingsService } from '@shared/spine/machine-settings';
@@ -39,6 +42,14 @@ export const machineSessionDefaultsRules: SettingsFileRules<MachineSessionDefaul
   validate: (value) => MachineSessionDefaultsSchema.parse(value),
 };
 
+// Perf-under-load M14: null while the file is absent (no migration marked); a file this build cannot read stops the
+// migrations, since it may mark more than this build knows
+export const machineMigrationsRules: SettingsFileRules<MachineMigrations | null> = {
+  read: (raw) => ({ value: migrateMachineMigrations(raw) }),
+  defaults: () => null,
+  validate: (value) => MachineMigrationsSchema.parse(value),
+};
+
 export interface MachineSettingsOptions {
   refused: string | null;
   unsplit?: MachineSettings | null;
@@ -56,6 +67,7 @@ export function startMachineSettings(file: string, { refused, unsplit = null, le
   const store = openSettingsFile(file, rules, { refused });
   const routeStore = openSettingsFile(join(dirname(file), SETTINGS_FILES.route), machineRouteRules, { refused });
   const sessionDefaults = openSettingsFile(join(dirname(file), SETTINGS_FILES.sessionDefaults), machineSessionDefaultsRules, { refused }); // board ticket 421
+  migrateAtOpen(file, store, refused); // perf-under-load M14
   const listeners = new Set<(state: MachineSettings) => void>();
   const tell = () => {
     for (const listener of listeners) listener(store.value);
@@ -93,6 +105,25 @@ export function startMachineSettings(file: string, { refused, unsplit = null, le
       return resolveMawsTools(sessionDefaults.value);
     },
   };
+}
+
+// Perf-under-load M14: the migrations not yet applied run on the file at the spine's open, a file one changes is
+// rewritten, and `machine-migrations.json` then records them applied, so a value written later (by this build, or by an
+// older one during a rollback, which marks nothing) is never migrated. Nothing runs in a run refused the machine's files,
+// over a `machine-migrations.json` this build cannot read, or over a machine file that exists but could not be read or
+// was invalid (the store shows defaults for it, which are not the file's); a migration that cannot be written is recorded
+// nowhere, logged, and run again at the next start. A missing file (a first run) has nothing to migrate.
+function migrateAtOpen(file: string, store: SettingsFileStore<MachineSettings>, refused: string | null): void {
+  const marks = openSettingsFile(join(dirname(file), SETTINGS_FILES.migrations), machineMigrationsRules, { refused });
+  const readable = marks.opened !== 'defaults';
+  const applied = marks.value?.applied ?? 0;
+  if (refused !== null || !readable || applied >= MACHINE_SETTINGS_MIGRATIONS.length || store.opened === 'defaults') return;
+  try {
+    if (store.opened === 'file' && migrateMachineSettingsFrom(store.value, applied) !== store.value) store.update((current) => migrateMachineSettingsFrom(current, applied));
+    marks.update((current) => ({ ...current, version: MACHINE_MIGRATIONS_VERSION, applied: MACHINE_SETTINGS_MIGRATIONS.length }));
+  } catch (error) {
+    console.warn(`[settings] cannot migrate ${file}; the migration is tried again at the next start`, error);
+  }
 }
 
 // One write of the machine file and, when `change` chooses a route, of the route file: both or neither as far as the

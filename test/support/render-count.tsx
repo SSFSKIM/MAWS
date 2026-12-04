@@ -348,6 +348,7 @@ export function sceneMain(root: string): SceneMain {
     'layout.zoom': () => ({ factor: 1 }),
     'session.setVisible': () => undefined,
     'attention.viewing': () => undefined,
+    'attention.onScreen': () => undefined,
     'settings.usage': () => ({ available: false, dataDir: '/nowhere', readAt: T0, error: 'absent', drainTarget: null, drainTargetIsManual: false, accounts: [], pinsFor: {}, gateway: null, codex: null, activity: null }),
     'pty.list': () => ({ ptys: [] }),
     'engine.budget': () => ({ enabled: true, limitKiB: 8_388_608, totalKiB: 0, sampledAt: null, over: false, overWithoutCandidate: false, candidates: 0, settling: 0, releasing: null, blocked: [], lastRelease: null }),

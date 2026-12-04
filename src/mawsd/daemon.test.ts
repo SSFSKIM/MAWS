@@ -10,6 +10,7 @@ import { ENGINE_ROUTE_MACHINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL } f
 import * as z from 'zod';
 import { RELAY_URL } from '../engine-host/relay-url'; // P5 O7 M9
 import { WIRE_MINOR } from '@shared/ipc/wire';
+import { INTEREST_ATTENTION_MINOR } from '@shared/ipc/schema/host'; // perf-under-load M14
 import type { AppSessionId } from '@shared/graph/ids';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import { buildIdOf, procStartOf } from '../engine-host/supervisor-files';
@@ -489,16 +490,77 @@ describe('the interceptions', () => {
     const first = await scene.app();
     await first.request('host.interest', { sessions: ['a', 'b'] });
     const engine = scene.lastEngine();
-    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'] });
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'] }), 3_000, 'the welcome’s send'); // asked before the recycle's welcome, it goes up with it
     daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
     await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'] }));
     first.leave();
     await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['z'] }), 5_000, 'the departure’s union');
     const second = await scene.app();
     await second.request('host.interest', { sessions: ['c'] });
-    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['c', 'z'] });
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['c', 'z'] }), 3_000, 'the welcome’s send'); // asked before the recycle's welcome, it goes up with it
     // each recycled link starts with the union (an attach recycles)
     expect(engine.supervisor.connections.length).toBeGreaterThanOrEqual(4);
+  });
+
+  // perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, Interfaces §G): the
+  // app's shown and attended sets go upstream with the union; a remote viewer's sessions are shown and attended (no
+  // reader reports its page's visibility); an app that names no attended set, or an engine host of an earlier minor,
+  // gets the set alone, today's rule
+  it('host.interest: the app’s shown and attended sets go upstream with a remote viewer’s, which hold as attended', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a', 'b'], attended: ['a'] });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a', 'b'], attended: ['a'] }), 3_000, 'the welcome’s send'); // asked before the recycle's welcome, it goes up with it
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'b', 'z'], attended: ['a', 'z'] }));
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['b'], attended: [] }); // the window lost focus
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b', 'z'], shown: ['b', 'z'], attended: ['z'] });
+    await app.request('host.interest', { sessions: ['a'] }); // an older app: its whole set holds
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'z'] });
+  });
+
+  // the review's fourth item: the two fallbacks are independent (Interfaces §G): an app that names what it shows and
+  // not what it attends keeps its shown set through the relay, and its whole set still holds (no attended list)
+  it('host.interest: an app’s shown set without an attended one goes upstream as shown, with no attended list', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the welcome’s send');
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'z'] }));
+  });
+
+  // M14: interest asked while the engine host's link has no welcome is kept, answered at once and sent whole at the next
+  // welcome; nothing waits on the welcome, which a failed recycle never brings (the attach's recycle, its host gone and the
+  // relaunch silent), so no answer, and no relayed request's work hold, outlives it
+  it('host.interest: asked while the link has no welcome, it is answered at once, and goes upstream whole at the welcome', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    expect(daemon.hosts.peer('engine-host'), 'the attach’s recycle under way').toBeNull();
+    expect(await app.request('host.interest', { sessions: ['a'], shown: ['a'], attended: ['a'] }, 1_000)).toMatchObject({ ok: true });
+    await until(() => JSON.stringify(scene.lastEngine().named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a'], shown: ['a'], attended: ['a'] }), 3_000, 'the welcome’s send');
+  });
+
+  it('host.interest: a recycle that never welcomes leaves no request waiting on it', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    expect(daemon.hosts.peer('engine-host'), 'the attach’s recycle under way').toBeNull();
+    scene.engineSpawn = { answer: 'silent' };
+    await scene.lastEngine().supervisor.die({ keepLock: true }); // the recycle fails; the relaunch never welcomes
+    expect(await app.request('host.interest', { sessions: ['a'], shown: ['a'], attended: ['a'] }, 1_000)).toMatchObject({ ok: true });
+    expect(app.closed).toBe(false);
+    expect(daemon.hosts.peer('engine-host')).toBeNull();
+  });
+
+  it('host.interest: an engine host of an earlier minor is sent the set alone', async () => {
+    scene.engineSpawn = { minor: INTEREST_ATTENTION_MINOR - 1 };
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await until(() => daemon.hosts.peer('engine-host') !== null);
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'], attended: ['a'] });
+    expect(scene.lastEngine().named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'] });
   });
 
   it('host.stopAll parks the engine host (nothing respawns), and the next attach wakes a fresh one', async () => {

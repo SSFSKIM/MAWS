@@ -19,8 +19,9 @@
 // released row is exempt, so a released id never outlives its row and an archive (which main finds by the row) clears it.
 //
 // W7: the budget can be off (settings' `engine.memoryBudget.enabled`, in the policy). Off, sampling and evaluation go on,
-// so the state keeps the totals Session info shows, but nothing is over, so nothing is released and no banner flag rises:
-// engine processes never exit on their own (charter §4.4's pre-C12 rule). On again, a policy change evaluates at once.
+// so the state keeps the totals Session info shows, but nothing is over, so nothing is released for memory and no banner
+// flag rises. The idle release (E10, M14 below) does not read this switch (charter §4.4 as amended 2026-12-02). On again, a
+// policy change evaluates at once.
 // The exited-row cap is hygiene and holds either way.
 //
 // E10: the supervisor's idle-row release (E10 execution document, §Design 1 "Idle exit, and idle rows"; charter §4.4 as
@@ -57,7 +58,7 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { BudgetState } from '@shared/ipc/schema/engine';
 import type { ClientRef } from '@shared/ipc/client'; // P5 O2 M2
 import { defaultBudgetKiB, evaluate, EXITED_ROWS_MAX, type BudgetPolicy, type BudgetVerdict } from './budget';
-import { IdleRelease, type IdleReleasePolicy } from './idle-release'; // P5 O2 M2
+import { IdleRelease, type IdleReleasePolicy, type InterestAttention } from './idle-release'; // P5 O2 M2; M14: InterestAttention
 import type { LiveRow } from './live-ledger'; // E10
 import type { EngineSession } from './session';
 import { memoryMoved } from './session-status'; // perf-under-load M10
@@ -211,7 +212,7 @@ export class ProcessTable {
 
   // O16 M5: `gate`, the engine host's (absent: no observer, ever); `psSync`, the reap's step's tree read (by default `ps`
   // itself, or, when a test injects the sampler's `ps`, that sampler's last output: the test's process world)
-  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */ } = {}) {
+  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */; attentionGraceMs?: number /* perf-under-load M14: a test's grace */ } = {}) {
     this.ps = opts.ps ?? census;
     // perf-under-load M10: a test's injected `ps` is its whole process world, census and detail alike
     this.psDetail = opts.psDetail ?? (opts.ps ? null : readDetail);
@@ -229,7 +230,8 @@ export class ProcessTable {
     // C12 end
     this.idle = new IdleRelease({
       current: (session) => this.currentStatus(session), stateful: () => this.stateful, log: (line) => this.log(line), interestChanged: () => this.holdChanged(),
-      release: (session) => (this.isHiddenRow(session) ? this.hiddenDue(session, 'idle') : this.reapOf(session)?.due('idle')) /* O16 M5; ticket 851: a hidden row is ended, not released */,
+      ...(opts.attentionGraceMs !== undefined && { graceMs: opts.attentionGraceMs }), // perf-under-load M14
+      release: (session) => (this.isHiddenRow(session) ? (this.hiddenDue(session, 'idle'), false) : this.reapOf(session)?.due('idle') === true) /* O16 M5; ticket 851: a hidden row is ended, not released */,
       browserIdleDue: (appSessionId) => {
         if (this.hiddenIds.has(appSessionId)) return; // M2's review, finding 10: never a hidden id
         for (const listener of this.browserIdleListeners) this.safely('browser idle', () => listener(appSessionId));
@@ -454,9 +456,10 @@ export class ProcessTable {
     this.idle.setPolicy(policy);
   }
 
-  // P5 O2 M2: `host.interest`, a client connection's full set of the sessions it holds interest in
-  setInterest(holder: ClientRef, sessions: readonly AppSessionId[]): void {
-    this.idle.setInterest(holder, sessions);
+  // P5 O2 M2: `host.interest`, a client connection's full set of the sessions it holds interest in; perf-under-load M14:
+  // with what it shows and attends, where it says
+  setInterest(holder: ClientRef, sessions: readonly AppSessionId[], attention?: InterestAttention): void {
+    this.idle.setInterest(holder, sessions, attention);
   }
 
   // P5 Decision Log 124 (the supervisor's quiet): what holds the host beside its rows' status. Whether any client holds
@@ -644,7 +647,7 @@ export class ProcessTable {
       },
       now: () => Date.now(),
       log: (line) => this.log(line),
-      cancelled: (reason) => (reason === 'idle' ? this.idle.restart(session) : this.budgetReapEnded(session)),
+      cancelled: (reason, vetoedByInterest) => (reason === 'idle' ? this.idle.restart(session, vetoedByInterest ? 'interest' : 'other') /* M14: attention's veto keeps the clock */ : this.budgetReapEnded(session)),
       ignored: (reason) => {
         if (reason === 'budget') this.budgetReapEnded(session);
         this.idle.restart(session);

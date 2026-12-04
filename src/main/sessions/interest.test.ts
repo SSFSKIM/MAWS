@@ -5,7 +5,8 @@ import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
-import { appInterest, INTEREST_COALESCE_MS, interestSet, startInterest, type InterestDeps } from './interest';
+import { appInterest, attentionKnownBy, INTEREST_COALESCE_MS, interestSet, startInterest, type InterestDeps } from './interest';
+import { INTEREST_ATTENTION_MINOR } from '@shared/ipc/schema/host'; // M14
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}` as AppSessionId;
 const tab = (kind: 'session' | 'agent' | 'diff', appSessionId: AppSessionId) => ({ id: `${kind}:${appSessionId}`, kind, appSessionId, pinned: false, ...(kind === 'agent' && { agentId: 'a1' }), ...(kind === 'diff' && { ref: 'HEAD' }) });
@@ -140,6 +141,58 @@ describe('startInterest', () => {
     expect(sent).toEqual([[id(1)], [id(1)]]);
   });
 
+  // perf-under-load M14 (Design §3, Interfaces §G): what the pages show and attend, beside the set, to a host that knows them
+  describe('with what is on screen (perf-under-load M14)', () => {
+    let screen: { shown: AppSessionId[]; attended: AppSessionId[] };
+    let known: boolean;
+    let inputs: unknown[];
+    const withScreen = (): InterestDeps => ({ ...deps(), onScreen: () => screen, attentionKnown: () => known, dispatch: (input) => (inputs.push(input), answer() as never) });
+    beforeEach(() => {
+      screen = { shown: [id(1)], attended: [id(1)] };
+      known = true;
+      inputs = [];
+    });
+
+    it('sends the shown and attended sets beside the set, which holds every shown session, and sends a change of attention alone', async () => {
+      current = [id(1), id(2)];
+      screen = { shown: [id(3), id(1)], attended: [id(1)] }; // a side thread drawn in a window without focus is shown
+      startInterest(withScreen());
+      expect(inputs).toEqual([{ sessions: [id(1), id(2), id(3)], shown: [id(1), id(3)], attended: [id(1)] }]);
+      screen = { shown: [id(3), id(1)], attended: [] }; // the window lost focus
+      change();
+      await vi.advanceTimersByTimeAsync(INTEREST_COALESCE_MS);
+      expect(inputs.at(-1)).toEqual({ sessions: [id(1), id(2), id(3)], shown: [id(1), id(3)], attended: [] });
+    });
+
+    // the review's second item: a gain of attention or of what is shown goes at once, a session coming on screen must
+    // never wait for the coalescer while its release is due; a loss, and a change of tabs alone, are coalesced
+    it('sends a gain of attention or of what is shown at once, and coalesces a loss and a change of tabs alone', async () => {
+      startInterest(withScreen());
+      expect(inputs).toHaveLength(1);
+      screen = { shown: [id(1), id(2)], attended: [id(1)] }; // shown gained
+      change();
+      expect(inputs.at(-1)).toEqual({ sessions: [id(1), id(2)], shown: [id(1), id(2)], attended: [id(1)] });
+      screen = { shown: [id(1), id(2)], attended: [id(1), id(2)] }; // attended gained
+      change();
+      expect(inputs).toHaveLength(3);
+      screen = { shown: [id(1), id(2)], attended: [id(2)] }; // attended lost
+      change();
+      current = [id(1), id(4)]; // a tab opened
+      change();
+      expect(inputs).toHaveLength(3);
+      await vi.advanceTimersByTimeAsync(INTEREST_COALESCE_MS);
+      expect(inputs).toHaveLength(4);
+      expect(inputs.at(-1)).toEqual({ sessions: [id(1), id(2), id(4)], shown: [id(1), id(2)], attended: [id(2)] });
+    });
+
+    it('sends the set alone to a host that does not know them', async () => {
+      known = false;
+      screen = { shown: [id(3)], attended: [id(3)] };
+      startInterest(withScreen());
+      expect(inputs).toEqual([{ sessions: [id(1), id(3)] }]);
+    });
+  });
+
   it('stops: no send after its stop', async () => {
     const stop = startInterest(deps());
     current = [id(2)];
@@ -147,5 +200,18 @@ describe('startInterest', () => {
     stop();
     await vi.advanceTimersByTimeAsync(INTEREST_COALESCE_MS);
     expect(sent).toHaveLength(1);
+  });
+});
+
+// perf-under-load M14 (the review's third item): the writer's gate is the receiving mawsd's own minor, read from its
+// machine welcome. The engine-host link's welcome is the relay's reflection of the engine host's, so a minor-73 mawsd
+// relaying a minor-74 engine host would otherwise be sent lists it does not know (its intercept reads `sessions` alone
+// and forwards that, so the set is not lost, but the lists would be).
+describe('attentionKnownBy', () => {
+  it('is the mawsd’s own minor: of the lists’ minor or later; nothing before its welcome', () => {
+    expect(attentionKnownBy({ minor: INTEREST_ATTENTION_MINOR })).toBe(true);
+    expect(attentionKnownBy({ minor: INTEREST_ATTENTION_MINOR + 3 })).toBe(true);
+    expect(attentionKnownBy({ minor: INTEREST_ATTENTION_MINOR - 1 })).toBe(false); // new app, old mawsd (whatever engine it relays)
+    expect(attentionKnownBy(null)).toBe(false);
   });
 });

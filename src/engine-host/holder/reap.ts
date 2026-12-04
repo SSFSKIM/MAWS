@@ -46,6 +46,7 @@ export interface ReapView { state: ReapState; observer: ObserverState }
 export const LEASE_MS = 10_000;
 export const LEASE_MARGIN_MS = 1_000; // the host signals only within the lease less this, by its own clock
 export const REAP_TERM_MS = 5_000; // an idle reap's wait for the exit after its one SIGTERM (session.ts `reap`)
+const INTEREST_HELD = 'interest held'; // the veto `cancelled` names (M14: an attention-only hold keeps the row's clock)
 
 export interface ReapDeps {
   gate: GateChannel; // the row's channel
@@ -59,7 +60,7 @@ export interface ReapDeps {
   now(): number; // the wall clock
   monotonic?(): number; // performance.now() unless a test gives one
   log(line: string): void;
-  cancelled(reason: ReapReason): void; // the reap ended without a signal: the row's clock restarts, the budget's `releasing` clears
+  cancelled(reason: ReapReason, vetoedByInterest: boolean): void; // the reap ended without a signal: the row's clock restarts, the budget's `releasing` clears; M14: whether interest's veto ended it
   ignored(reason: ReapReason): void; // the engine ignored the reap: the row's clock restarts, the budget's `releasing` clears
   changed(view: ReapView): void; // the session's status carries it
   leaseMs?: number;
@@ -117,7 +118,7 @@ export class Reap {
     this.reason = reason;
     const veto = this.veto();
     if (veto !== null) {
-      this.end(`${reason} reap of ${this.label} held: ${veto}`);
+      this.end(`${reason} reap of ${this.label} held: ${veto}`, false, veto === INTEREST_HELD);
       return false;
     }
     if (this.observer === 'absent') this.signal();
@@ -189,7 +190,7 @@ export class Reap {
   // The linearization point: everything read again, the signal in the same synchronous step.
   private step(): void {
     const veto = this.veto() ?? (this.observer === 'healthy' ? null : `the observer is ${this.observer}`);
-    if (veto !== null) return this.end(`${this.reason} reap of ${this.label} cancelled at the step: ${veto}`);
+    if (veto !== null) return this.end(`${this.reason} reap of ${this.label} cancelled at the step: ${veto}`, false, veto === INTEREST_HELD);
     if (!this.confirmed()) return this.sendArm(); // renewed before any signal
     this.signal();
   }
@@ -260,7 +261,7 @@ export class Reap {
     if (this.fenced) this.deps.gate.disarm(this.fence);
     this.deps.log(`${this.reason} reap of ${this.label}: no SIGTERM: ${why}${this.observer === 'unhealthy' ? '; the observer is unhealthy' : ''}`);
     this.set('idle');
-    this.deps.cancelled(this.reason);
+    this.deps.cancelled(this.reason, false);
     confirming?.(false);
   }
 
@@ -289,7 +290,7 @@ export class Reap {
 
   // A reap that ends without a signal: disarmed (when anything was armed), idle, the row's clock restarted. A turn's
   // cancel writes its `disarm` after the turn's `proceed`, which the gate writes once this returns.
-  private end(line: string, afterAnswer = false): void {
+  private end(line: string, afterAnswer = false, vetoedByInterest = false): void {
     const armed = this.current === 'arming' || this.current === 'armed';
     this.clearTimers();
     if (armed) {
@@ -299,7 +300,7 @@ export class Reap {
     }
     this.deps.log(line);
     this.set('idle');
-    this.deps.cancelled(this.reason);
+    this.deps.cancelled(this.reason, vetoedByInterest);
   }
 
   private veto(): string | null {
@@ -307,7 +308,7 @@ export class Reap {
     if (status === null) return 'the row is gone';
     if (this.observer === 'unhealthy') return 'the observer seen on the process is silent or away';
     if (this.reason === 'idle' && status.kept === true) return 'kept running';
-    if (this.reason === 'idle' && this.deps.interest()) return 'interest held';
+    if (this.reason === 'idle' && this.deps.interest()) return INTEREST_HELD;
     const descendants = status.pid === null ? 0 : this.deps.descendants();
     if (!isVerifiedEmpty(status, this.deps.stateful(), descendants)) {
       if (descendants === 'unreadable') return 'the process tree under the engine cannot be read';
