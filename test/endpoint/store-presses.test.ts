@@ -758,7 +758,9 @@ describe('the review’s findings, third round (M3): a link carries the enrollme
     d.connect();
     await until(() => d.engine.link()?.fresh === true, 'the new link fresh');
     await d.idle();
-    expect(answersNaming(w, key)).toHaveLength(1);
+    // the one call that went failed before the double read it (`fail` keeps no body): the answer never reached a hub
+    expect(w.hub.calls('answers').map((c) => c.status)).toEqual([503]);
+    expect(answersNaming(w, key)).toEqual([]);
   });
 
   it('starts no sweep once another enrollment is written', async () => {
