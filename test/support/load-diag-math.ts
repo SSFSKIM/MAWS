@@ -1,7 +1,9 @@
 // The load diagnostics' arithmetic (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M1; Design §1): what a
 // replay moved in the stubs' counts, the check that the two halves of the *appends* contrast played one replay (the
 // same frames by kind, images and tool writes, so their difference is the transcript chain's alone), the content deltas
-// a stub delivered (the *retention* replay's x axis), and a least-squares slope.
+// a stub delivered (the *retention* replay's x axis), and a least-squares slope. perf-under-load M12: the outside readings
+// of an idle stretch by role, and the probe's own cost as the same stretch with the probe on against off.
+import { windowMetrics, type Sample } from './load';
 
 /** The fields of a stub's counts file the diagnostics read (load-profile.d.mts's LoadCounts). */
 export interface DiagCounts {
@@ -122,3 +124,27 @@ export function roundTripSummary(readings: readonly { ok: boolean; ms: number }[
   const medianMs = times.length === 0 ? null : times.length % 2 ? times[mid]! : (times[mid - 1]! + times[mid]!) / 2;
   return { medianMs, answered: times.length, failed: readings.length - times.length };
 }
+
+// ---- the probe's own cost (perf-under-load M12) ----------------------------------------------------------------------
+
+export type IdleReading = Record<string, { cpu: number | null; wakeups: number | null }>;
+
+/** Each role's CPU seconds and wakeups per minute over an idle stretch's outside readings; a role unread is null. */
+export function idleReading(samples: readonly Sample[], roles: readonly string[]): IdleReading {
+  const metrics = windowMetrics(samples);
+  return Object.fromEntries(roles.map((role) => [role, { cpu: metrics[`cpu.${role}`]?.value ?? null, wakeups: metrics[`wakeups.${role}`]?.value ?? null }]));
+}
+
+/**
+ * The probe's cost by role: the same idle stretch with the probe on and off, each side and on less off. One reading a
+ * side, from two launches of one build: a figure to name beside the readings taken with the probe on, not a verdict.
+ */
+export function probeCost(on: IdleReading, off: IdleReading) {
+  const less = (a: number | null, b: number | null) => (a === null || b === null ? null : round3(a - b));
+  return Object.fromEntries(Object.keys(on).map((role) => {
+    const o = on[role]!;
+    const f = off[role] ?? { cpu: null, wakeups: null };
+    return [role, { on: o, off: f, cost: { cpu: less(o.cpu, f.cpu), wakeups: less(o.wakeups, f.wakeups) } }];
+  }));
+}
+

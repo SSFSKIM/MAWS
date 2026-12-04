@@ -34,17 +34,17 @@ export function profileSummary(profile: CpuProfile, top = 40): { ms: number; fun
 }
 
 // perf-under-load M12's Mac diagnostic (main's CPU over the idle window): the same self time, by function and the file it
-// is in, kept only as a bundle's file name (`index-<hash>.js`) or a Node module (`node:internal/timers`): never a path, and
-// a name that is not a plain file name is `(other)`. No URL (V8's own labels, native code) is null.
-const BUNDLE_FILE = /^[\w.-]{1,80}\.(?:m?js|cjs)$/;
+// is in, kept only as the file name of a build output (a file of `out/main/` or its `chunks/`, `index-<hash>.js`) or a
+// Node module (`node:internal/timers`): never a path, and any other file, however plain its name, is `(other)`. No URL
+// (V8's own labels, native code) is null.
+const BUILD_OUTPUT = /\/out\/main\/(?:chunks\/)?([\w.-]{1,80}\.(?:m?js|cjs))$/;
 const NODE_MODULE = /^node:[\w/-]{1,80}$/;
 
 function fileOf(url: string): string | null {
   if (url === '') return null;
   if (NODE_MODULE.test(url)) return url;
-  if (!url.startsWith('file://')) return '(other)';
-  const base = url.slice(url.lastIndexOf('/') + 1);
-  return BUNDLE_FILE.test(base) ? base : '(other)';
+  const built = url.startsWith('file://') ? BUILD_OUTPUT.exec(url) : null;
+  return built === null ? '(other)' : built[1]!;
 }
 
 export function selfTimeTop(profile: CpuProfile, top = 25): { ms: number; functions: { name: string; file: string | null; selfMs: number; share: number }[] } {

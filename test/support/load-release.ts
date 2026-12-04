@@ -8,6 +8,7 @@ import type { Sample } from './load';
 
 export interface ReadEntry {
   read: 'historySeam' | 'eventsSnapshot';
+  page: 'first' | 'older'; // the page it was read for: a first page (a switch's) or one before a cursor (a scroll's)
   session: string;
   at: number; // ms since epoch, when the read began
   ms: number;
@@ -46,9 +47,16 @@ export function readThroughAfter(lines: readonly ReleaseLine[], session: string,
   return hostEntries(lines, 'backfills').find((b) => b.session === session && b.quiet && b.at >= since) ?? null;
 }
 
-/** `session`'s history reads that began between `from` and `to`, oldest first: the reads that served a switch. */
-export function servingReads(lines: readonly ReleaseLine[], session: string, from: number, to: number): ReadEntry[] {
-  return hostEntries(lines, 'reads').filter((r) => r.session === session && r.at >= from && r.at <= to);
+/**
+ * The reads of `session` in a switch from `from` (its click) to `to` (its live moment), oldest first: `serving`, its
+ * first-page reads that began after the click and ended by the live moment (`slackMs` for the rounding of two processes'
+ * clocks), which are what the switch waited on; `other`, the session's other reads in the span (an older page a scroll
+ * asked for, a read still running at live), reported apart and never counted as the switch's.
+ */
+export function servingReads(lines: readonly ReleaseLine[], session: string, from: number, to: number, slackMs = 50): { serving: ReadEntry[]; other: ReadEntry[] } {
+  const inSpan = hostEntries(lines, 'reads').filter((r) => r.session === session && r.at >= from && r.at <= to);
+  const serves = (r: ReadEntry) => r.page === 'first' && r.at + r.ms <= to + slackMs;
+  return { serving: inSpan.filter(serves), other: inSpan.filter((r) => !serves(r)) };
 }
 
 const median = (values: readonly number[]): number | null => {
@@ -86,16 +94,17 @@ export function switchBackSummary(switches: readonly { clickToLiveMs: number; re
 const mib = (kib: number) => Math.round((kib / 1_024) * 10) / 10;
 
 /**
- * `role`'s physical footprint around a release at `releaseAt`, from the sampler's readings: the last before it, the first
- * at least `afterMs` after it, their change, and every reading from `spanMs` before the release to the one after. A side
- * with no reading is null, never zero.
+ * `role`'s physical footprint around a release at `releaseAt`, from the sampler's readings: the last before it (within
+ * `beforeWithinMs` of it, so a stale reading is never taken for "just before"), the first at least `afterMs` after it,
+ * their change, and every reading from `spanMs` before the release to the one after. A side with no reading is null,
+ * never zero.
  */
-export function footprintAround(samples: readonly Sample[], role: string, releaseAt: number, afterMs: number, spanMs = 60_000) {
+export function footprintAround(samples: readonly Sample[], role: string, releaseAt: number, afterMs: number, { spanMs = 60_000, beforeWithinMs = Infinity }: { spanMs?: number; beforeWithinMs?: number } = {}) {
   const readings = samples.flatMap((s) => {
     const own = s.procs.filter((p) => p.role === role && p.footprintKiB !== null);
     return own.length === 0 ? [] : [{ at: s.at, kib: own.reduce((sum, p) => sum + p.footprintKiB!, 0) }];
   });
-  const before = readings.filter((r) => r.at <= releaseAt).at(-1) ?? null;
+  const before = readings.filter((r) => r.at <= releaseAt && r.at >= releaseAt - beforeWithinMs).at(-1) ?? null;
   const after = readings.find((r) => r.at >= releaseAt + afterMs) ?? null;
   const end = after?.at ?? releaseAt + afterMs;
   const point = (r: { at: number; kib: number } | null) => (r === null ? null : { at: r.at, footprintMiB: mib(r.kib) });

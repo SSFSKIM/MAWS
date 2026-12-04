@@ -37,7 +37,7 @@ describe('selfTimeTop (perf-under-load M12: main over the idle window)', () => {
       node(2, 'tick', 'file:///srv/somebody/secret/out/main/index-BN3FgO6y.js', [6]),
       node(3, 'listOnTimeout', 'node:internal/timers'),
       node(4, 'tick', 'file:///srv/somebody/other/out/main/app.js'),
-      node(5, 'readSecret', 'file:///srv/somebody/my secret notes.js'),
+      node(5, 'readSecret', 'file:///srv/somebody/notes.js'), // a plain file name, but no build output's
       node(6, '(garbage collector)', ''),
     ],
     startTime: 0,
@@ -45,7 +45,7 @@ describe('selfTimeTop (perf-under-load M12: main over the idle window)', () => {
     samples: [2, 2, 2, 3, 3, 4, 5, 6, 6, 1],
     timeDeltas: [0, ...new Array<number>(9).fill(100_000)], // the last sample runs to the end
   };
-  test('self ms and share by function and its bundle file name, highest first; never a path, nor a file name that is not a plain one', () => {
+  test('self ms and share by function and its bundle file name, highest first; never a path, nor the name of a file outside out/main', () => {
     const top = selfTimeTop(profile);
     expect(top.ms).toBe(1_000);
     expect(top.functions).toEqual([

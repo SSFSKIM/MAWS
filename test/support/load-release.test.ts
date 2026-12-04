@@ -7,7 +7,7 @@ import { followReleaseEnv, followRows, footprintAround, readThroughAfter, releas
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', at, ...fields });
-const read = (name: 'historySeam' | 'eventsSnapshot', at: number, ms: number, session = S, outcome = 'reading') => ({ read: name, session, at, ms, outcome });
+const read = (name: 'historySeam' | 'eventsSnapshot', at: number, ms: number, session = S, outcome = 'reading', page: 'first' | 'older' = 'first') => ({ read: name, page, session, at, ms, outcome });
 
 describe("the engine host's release entries", () => {
   const lines: ReleaseLine[] = [
@@ -30,9 +30,11 @@ describe("the engine host's release entries", () => {
     expect(readThroughAfter(lines, S, 11_051)).toBeNull();
   });
 
-  test('the reads of the session that started inside a switch, oldest first', () => {
-    const more = [...lines, line(13_000, { reads: [read('eventsSnapshot', 11_900, 4.1), read('historySeam', 11_000, 1, 'other'), read('historySeam', 10_900, 2)] })];
-    expect(servingReads(more, S, 11_000, 12_000)).toEqual([read('historySeam', 11_100, 2_004.2), read('eventsSnapshot', 11_900, 4.1)]);
+  test("a switch's first-page reads that began after its click and ended by its live moment serve it; the session's other reads in the span are apart", () => {
+    const scroll = read('eventsSnapshot', 11_900, 4.1, S, 'complete', 'older'); // a page before a cursor: a scroll's, not the switch's
+    const late = read('eventsSnapshot', 11_500, 1_900, S, 'complete'); // a first page that ended after live
+    const more = [...lines, line(13_000, { reads: [scroll, late, read('historySeam', 11_000, 1, 'other'), read('historySeam', 10_900, 2)] })];
+    expect(servingReads(more, S, 11_000, 13_200)).toEqual({ serving: [read('historySeam', 11_100, 2_004.2)], other: [late, scroll] });
   });
 });
 
@@ -73,6 +75,10 @@ describe('footprintAround', () => {
         { sFromRelease: 34, footprintMiB: 190 },
       ],
     });
+  });
+  test('a reading before the release older than `beforeWithinMs` is no reading of just before it', () => {
+    expect(footprintAround(samples, 'engine-host', 12_000, 30_000, { beforeWithinMs: 5_000 })).toMatchObject({ before: null, changeMiB: null });
+    expect(footprintAround(samples, 'engine-host', 12_000, 30_000, { beforeWithinMs: 7_000 })).toMatchObject({ before: { at: 5_000 } });
   });
   test('a side with no reading is null, never zero', () => {
     expect(footprintAround(samples, 'engine-host', 12_000, 60_000)).toMatchObject({ before: { footprintMiB: 480 }, after: null, changeMiB: null });
