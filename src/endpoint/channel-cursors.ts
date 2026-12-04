@@ -9,24 +9,29 @@
 // under the other half, the project as associated data. The same entry always seals to the same cursor, so a device
 // dedupes the feed's entries against history's by it, across restarts; a cursor opens only for its own project, and
 // nothing the endpoint did not seal opens at all. The session it carries lets a `before` be ranked (a member pages only
-// from an entry they view) without a read of the journal.
+// from an entry they view) without a read of the journal; a sheet entry's carries its pair's session too, a fourth field,
+// since a sheet entry is ranked by its pair (the question sheet's C7, channel-view.ts). A cursor of three fields (one sealed
+// before, or of any other entry) opens as it always did, and so each sheet entry's cursor changed once with that field.
 //
 // The key is 64 random bytes, `cursor-key` in the endpoint's state (its `channel/` subdirectory, 0600), made at the first
 // seal and kept: never in the journal, which the machine's other readers hold.
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import type { HostEntry } from '@shared/ipc/schema/channel';
+import { sheetOfSrc, type HostEntry } from '@shared/ipc/schema/channel';
 import { readPrivateText, writeAtomic } from './state/files';
 
-/** What a cursor names: its entry's journal id, and the entry's lane and session (lane A's engine session, lane B's app session). */
-export type CursorAt = { id: string; lane: 'A' | 'B'; session: string };
+/**
+ * What a cursor names: its entry's journal id, and the entry's lane and session (lane A's engine session, lane B's app
+ * session); and a sheet entry's pair session (`sheet`, its src's).
+ */
+export type CursorAt = { id: string; lane: 'A' | 'B'; session: string; sheet?: string };
 
 const KEY_FILE = 'cursor-key';
 /** A journal id's digits as sealed: an SQLite row id (a signed 64-bit integer) has at most 19. */
 const ID_DIGITS = 20;
 const NONCE = 12;
 const TAG = 16;
-/** A cursor's plaintext is at most a journal id, a lane and a session id (512): one longer is none sealed here. */
+/** A cursor's plaintext is at most a journal id, a lane, a session id (512) and a pair's session: one longer is none sealed here. */
 const CURSOR_MAX = 1024;
 
 export class ChannelCursors {
@@ -41,7 +46,8 @@ export class ChannelCursors {
   /** `entry`'s cursor. */
   seal(entry: HostEntry): string {
     const session = (entry.lane === 'A' ? entry.engineSessionId : entry.appSessionId) ?? '';
-    const plain = Buffer.from(`${entry.id.padStart(ID_DIGITS, '0')}\n${entry.lane}\n${session}`, 'utf8');
+    const sheet = sheetOfSrc(entry.src)?.engineSessionId;
+    const plain = Buffer.from(`${entry.id.padStart(ID_DIGITS, '0')}\n${entry.lane}\n${session}${sheet === undefined ? '' : `\n${sheet}`}`, 'utf8');
     const key = this.#keys();
     const nonce = this.#nonce(key, entry.project, plain);
     const cipher = createCipheriv('aes-256-gcm', key.seal, nonce);
@@ -67,9 +73,9 @@ export class ChannelCursors {
       return null;
     }
     if (!this.#nonce(key, project, plain).equals(nonce)) return null;
-    const [padded, lane, session, ...rest] = plain.toString('utf8').split('\n');
+    const [padded, lane, session, sheet, ...rest] = plain.toString('utf8').split('\n');
     if (rest.length > 0 || (lane !== 'A' && lane !== 'B') || !new RegExp(`^[0-9]{${ID_DIGITS}}$`).test(padded) || session === undefined) return null;
-    return { id: padded.replace(/^0+(?=[0-9])/, ''), lane, session };
+    return { id: padded.replace(/^0+(?=[0-9])/, ''), lane, session, ...(sheet === undefined ? {} : { sheet }) };
   }
 
   #nonce(key: { nonce: Buffer }, project: string, plain: Buffer): Buffer {

@@ -23,6 +23,11 @@
 // it waits for the next change of rights and reads once more, or ends `unavailable` past SNAPSHOT_SETTLE_MS or a read that
 // moved again: no page whose `more` it can't vouch for goes.
 //
+// A sheet entry is ranked by its pair (the question sheet's C7, channel-view.ts): its session's binding is looked up after
+// the entry came as a placement is read, it and the placements of every lane B session the pair is ranked on are what the
+// entry waits on (`waitsOn`), lane A rows' too, and a record heard naming the pair's session or its keeper under another
+// app session lets the binding go, so it is looked up again before anything ranked by it goes on.
+//
 // A lane B entry is ranked by its session's record as read after the entry came, and every record of it heard since
 // (channel-view.ts' `PlacementBook`); one that waited behind another output is read again when its turn comes, so what
 // goes is ranked by the record as it stood then, not a placement read before the record moved. An entry the member
@@ -48,7 +53,7 @@ import { HISTORY_LIMIT_MAX } from '@shared/ipc/schema/channel';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { SessionRanks } from './authorize';
 import type { ChannelCursors } from './channel-cursors';
-import { JOURNAL_ENTRIES, journalIds, PlacementBook, publish, readViewable, viewable, type EntrySession, type ViewableRead } from './channel-view';
+import { JOURNAL_ENTRIES, journalIds, PlacementBook, prepare, publish, rankedOn, readViewable, viewableNow, waitsOn, type EntrySession, type ViewableRead } from './channel-view';
 import { dispatchAs, type EndpointServices } from './services';
 import type { Subscription } from './subscriptions';
 import { recordedPlacement, type Placement } from './targets';
@@ -127,7 +132,6 @@ type Feed = {
 const SNAPSHOT = 'channel';
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= 512;
-const laneBOf = (entry: EntrySession): string | null => (entry.lane === 'B' && isId(entry.appSessionId) ? entry.appSessionId : null);
 
 export class ChannelFeeds {
   readonly #ctx: ChannelFeedsContext;
@@ -191,6 +195,7 @@ export class ChannelFeeds {
       for (const feed of this.#feeds.values()) if (feed.project === payload.project) this.#arrive(feed, entry);
     } else if (name === 'session.changed' && isObject(payload.record) && isId(payload.record.appId)) {
       this.#heard(payload.record.appId, recordedPlacement(payload.record.appId, payload.record));
+      if (isId(payload.record.engineSessionId)) this.#rebound(payload.record.appId, payload.record.engineSessionId);
     } else if (name === 'session.removed' && isId(payload.appSessionId)) {
       this.#heard(payload.appSessionId, null); // a removed record places the session nowhere: nobody views it
     }
@@ -207,6 +212,11 @@ export class ChannelFeeds {
       feed.book.heard(appSessionId, placement);
       if (reads) this.#settle(feed);
     }
+  }
+
+  /** The question sheet's C7: a record heard naming an engine session under an app session; a feed whose pair's binding it moves is settled. */
+  #rebound(appSessionId: string, engineSessionId: string): void {
+    for (const feed of this.#feeds.values()) if (feed.book.rebound(appSessionId, engineSessionId)) this.#settle(feed);
   }
 
   #arrive(feed: Feed, entry: HostEntry): void {
@@ -251,9 +261,9 @@ export class ChannelFeeds {
     feed.snapshot = snapshot;
     feed.reads++;
     const dispatch = dispatchAs(this.#ctx.dispatch, feed.sub.channel.client);
-    const place = (ids: string[]) => Promise.all(ids.map((id) => feed.book.ensure(id, snapshot.after, dispatch))).then(() => {});
+    const place = (entries: readonly HostEntry[]) => prepare(feed.book, entries, snapshot.after, dispatch);
     // Each page ranked by the member's ranks as they stand then (those it began with while they are re-read).
-    const views = (entry: HostEntry) => viewable(entry, feed.ranks ?? ranks, feed.book, snapshot.after);
+    const views = (entry: HostEntry) => viewableNow(entry, feed.ranks ?? ranks, feed.book, snapshot.after);
     readViewable(dispatch, { project: feed.project, limit: HISTORY_LIMIT_MAX }, views, place).then(
       (read) => {
         if (!this.#live(feed) || feed.snapshot !== snapshot) return;
@@ -276,9 +286,9 @@ export class ChannelFeeds {
     const catchUp: NonNullable<Feed['catchUp']> = { after: feed.book.mark(), ids: new Set(feed.letGo), read: null };
     feed.catchUp = catchUp;
     const dispatch = dispatchAs(this.#ctx.dispatch, feed.sub.channel.client);
-    const place = (ids: string[]) => Promise.all(ids.map((id) => feed.book.ensure(id, catchUp.after, dispatch))).then(() => {});
+    const place = (entries: readonly HostEntry[]) => prepare(feed.book, entries, catchUp.after, dispatch);
     const among = (entry: HostEntry) => catchUp.ids.has(entry.id) && !feed.known.has(entry.id);
-    const views = (entry: HostEntry) => viewable(entry, feed.ranks ?? ranks, feed.book, catchUp.after);
+    const views = (entry: HostEntry) => viewableNow(entry, feed.ranks ?? ranks, feed.book, catchUp.after);
     readViewable(dispatch, { project: feed.project, limit: CHANGES_HELD, pageBytes: Infinity, among }, views, place).then(
       (read) => {
         if (!this.#live(feed) || feed.catchUp !== catchUp) return;
@@ -316,31 +326,40 @@ export class ChannelFeeds {
     );
   }
 
-  /** A lane B session's record, read after `after` for the feed; settled again once it lands. */
-  #place(feed: Feed, appSessionId: string, after: number): void {
-    const read = feed.book.ensure(appSessionId, after, dispatchAs(this.#ctx.dispatch, feed.sub.channel.client));
-    if (feed.waiting.has(read)) return;
-    feed.waiting.add(read);
-    read.then(
-      () => {
-        feed.waiting.delete(read);
-        if (this.#live(feed)) this.#settle(feed);
-      },
-      (error: unknown) => {
-        feed.waiting.delete(read);
-        if (!this.#live(feed)) return;
-        this.#ctx.log(`endpoint: a channel feed could not place a session: ${(error as Error).message}`);
-        feed.sub.end('unavailable');
-      },
-    );
+  /**
+   * What `entry`'s rank waits on, read after `after` for the feed (a lane B session's record; a sheet pair's binding, then
+   * the records of the lane B sessions it names: channel-view.ts' `waitsOn`); settled again as each lands.
+   */
+  #place(feed: Feed, entry: EntrySession, after: number): void {
+    for (const read of waitsOn(feed.book, entry, after, dispatchAs(this.#ctx.dispatch, feed.sub.channel.client))) {
+      if (feed.waiting.has(read)) continue;
+      feed.waiting.add(read);
+      read.then(
+        () => {
+          feed.waiting.delete(read);
+          if (this.#live(feed)) this.#settle(feed);
+        },
+        (error: unknown) => {
+          feed.waiting.delete(read);
+          if (!this.#live(feed)) return;
+          this.#ctx.log(`endpoint: a channel feed could not place a session: ${(error as Error).message}`);
+          feed.sub.end('unavailable');
+        },
+      );
+    }
   }
 
   /** Whether the member views `entry` by what was seen since `after`; null while that can't be said (no ranks, its read out). */
   #views(feed: Feed, entry: EntrySession, after: number): boolean | null {
     if (feed.ranks === null) return null;
-    const app = laneBOf(entry);
-    if (app !== null && feed.book.seen(app, after) === undefined) return null;
-    return viewable(entry, feed.ranks, feed.book, after);
+    return viewableNow(entry, feed.ranks, feed.book, after);
+  }
+
+  /** `#views`, and what can't be said for want of a read (not of ranks) read: the feed settled again once it lands. */
+  #ranked(feed: Feed, entry: EntrySession, after: number): boolean | null {
+    const views = this.#views(feed, entry, after);
+    if (views === null && feed.ranks !== null) this.#place(feed, entry, after);
+    return views;
   }
 
   /**
@@ -357,7 +376,7 @@ export class ChannelFeeds {
       if (!this.#rank(feed)) return;
       if (feed.pending !== null) {
         const pending = feed.pending;
-        const stands = pending.kind === 'snapshot' ? this.#snapshotStands(feed, pending) : this.#views(feed, pending.change.entry, pending.after);
+        const stands = pending.kind === 'snapshot' ? this.#snapshotStands(feed, pending) : this.#ranked(feed, pending.change.entry, pending.after);
         if (stands === null) return void sub.hold();
         if (stands) {
           sub.unhold();
@@ -388,12 +407,12 @@ export class ChannelFeeds {
   #snapshotStands(feed: Feed, pending: Extract<Pending, { kind: 'snapshot' }>): boolean | null {
     let stands: boolean | null = true;
     for (const entry of pending.kept) {
-      const views = this.#views(feed, entry, pending.after);
+      const views = this.#ranked(feed, entry, pending.after);
       if (views === false) return false;
       if (views === null) stands = null;
     }
     for (const session of pending.skipped) {
-      const views = this.#views(feed, session, pending.after);
+      const views = this.#ranked(feed, session, pending.after);
       if (views === true) return false;
       if (views === null) stands = null;
     }
@@ -405,10 +424,9 @@ export class ChannelFeeds {
     if (feed.ranks !== null) {
       feed.changes = feed.changes.filter((change) => {
         if (change.ranked) return true;
-        const views = this.#views(feed, change.entry, change.after);
+        const views = this.#ranked(feed, change.entry, change.after);
         if (views === false) return false;
-        if (views === null) this.#place(feed, laneBOf(change.entry)!, change.after);
-        else change.ranked = true;
+        if (views !== null) change.ranked = true;
         return true;
       });
     }
@@ -537,11 +555,8 @@ export class ChannelFeeds {
       const change = feed.changes[0];
       if (!change.ranked) return false; // its read is out (`#rank` began it)
       change.deliverAfter ??= feed.book.mark();
-      const views = this.#views(feed, change.entry, change.deliverAfter);
-      if (views === null) {
-        this.#place(feed, laneBOf(change.entry)!, change.deliverAfter);
-        return false;
-      }
+      const views = this.#ranked(feed, change.entry, change.deliverAfter);
+      if (views === null) return false;
       feed.changes.shift();
       if (!views) continue;
       feed.pending = { kind: 'change', change, after: change.deliverAfter };
@@ -559,16 +574,18 @@ export class ChannelFeeds {
   #prune(feed: Feed): void {
     if (this.#readOut(feed)) return;
     const needs: Array<readonly [string, number]> = [];
+    const sheets: Array<readonly [string, number]> = [];
     const need = (entries: readonly EntrySession[], after: number) => {
       for (const entry of entries) {
-        const app = laneBOf(entry);
-        if (app !== null) needs.push([app, after]);
+        const { sheet, apps } = rankedOn(entry, feed.book, after);
+        for (const app of apps) needs.push([app, after]);
+        if (sheet !== null) sheets.push([sheet, after]);
       }
     };
     if (feed.snapshot?.read != null) need([...feed.snapshot.read.kept, ...feed.snapshot.read.skipped], feed.snapshot.after);
     if (feed.pending?.kind === 'snapshot') need([...feed.pending.kept, ...feed.pending.skipped], feed.pending.after);
     if (feed.pending?.kind === 'change') need([feed.pending.change.entry], feed.pending.after);
     for (const change of feed.changes) need([change.entry], change.after);
-    feed.book.prune(needs);
+    feed.book.prune(needs, sheets);
   }
 }
