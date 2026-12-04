@@ -148,7 +148,7 @@ export function listenForFrame(open: boolean | 'maws'): void {
     for (const element of [...spent]) if (event.target !== element) spent.delete(element);
   });
   addEventListener('message', (event: MessageEvent) => {
-    const element = [...document.querySelectorAll('iframe')].find((each) => each.contentWindow === event.source) ?? null;
+    const element = Array.from(document.querySelectorAll('iframe')).find((each) => each.contentWindow === event.source) ?? null;
     const data = (event.data ?? {}) as FrameRecord['data'];
     const activation = (navigator as { userActivation?: { isActive: boolean } }).userActivation;
     const record: FrameRecord = { at: Date.now(), frame: element?.id ?? null, fromFrame: element !== null, data, isActive: activation ? activation.isActive : null, activeIsFrame: element !== null && document.activeElement === element, spent: element !== null && spent.has(element), opened: false };

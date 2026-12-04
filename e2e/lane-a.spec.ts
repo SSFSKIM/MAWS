@@ -48,6 +48,7 @@ import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's
 import { TASKS } from '../src/renderer/src/task-board-app/copy'; // the Task Board's B3 M2
 import { frameDocument, linkAt, listenForFrame, outsideAt, PLACE, recordsOf, SECOND_PLACE, textAt, type FrameRecord } from '../apps/sheet-page/e2e/sealed-frame'; // the Task Board's B7 M4
 import { framePlacement, sealAndFrame, spinningDocument } from './support/sealed-frame-app'; // the Task Board's B7 M4
+import { latencyBudgets } from './support/latency'; // the Task Board's B7 M4: the load-aware bound
 
 function invoke<N extends CommandName>(page: Page, name: N, input: CommandInput<N>): Promise<CommandResult<N>> {
   return page.evaluate(([n, i]) => window.maws.invoke(n as never, i as never), [name as string, input as unknown] as const) as Promise<CommandResult<N>>;
@@ -3395,9 +3396,12 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
   });
 
   const SPIN_MS = 8_000;
+  // the app's page answers within this while a frame spins; a frame in the page's own process would hold it for SPIN_MS
+  const ANSWER_BUDGET_MS = 2_000;
 
   test('out of process, first: a sealed frame’s document runs in a process that is not the app page’s, and its busy loop leaves the app’s own interface answering (J6’s third)', async () => {
     test.setTimeout(120_000);
+    const budget = latencyBudgets(); // the load-aware bound, read on the machine the case runs on
     launched = await launchMaws();
     const { app, page } = launched;
     await expect(main(page)).toBeVisible({ timeout: 60_000 });
@@ -3452,8 +3456,8 @@ test.describe('the Task Board’s B7: a sealed frame in the app', () => {
     expect(spin.spun, 'the frame really ran its loop').toBeGreaterThanOrEqual(SPIN_MS);
     expect(busy.typed, 'the key reached the app’s field').toBe('ab');
     expect(busy.at, 'the app page answered while the frame was still in its loop').toBeLessThan(spin.spunAt);
-    expect(busy.input, 'an input’s round trip, while the frame spins').toBeLessThan(2_000);
-    expect(busy.frameMs, 'an animation frame of the app’s page, while the frame spins').toBeLessThan(2_000);
+    budget('sealed frame spinning: the app page’s input round trip', busy.input, ANSWER_BUDGET_MS, 'an input’s round trip, while the frame spins');
+    budget('sealed frame spinning: the app page’s animation frame', Math.round(busy.frameMs), ANSWER_BUDGET_MS, 'an animation frame of the app’s page, while the frame spins');
   });
 
   test('a press crosses the process boundary: a real press on a sealed frame’s link finds the app page’s activation live and opens the link once through the app’s open-link path; a post with no press, a second post after the same press and a post just after a press outside the frame open nothing', async () => {
