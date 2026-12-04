@@ -243,13 +243,7 @@ describe('readBody’s frames and tags (Y28, §36)', () => {
   });
 
   it('marks a block whose first tag is a listed inline element alone on its line as a frame, as any element of the standard (Y28)', () => {
-    const reading = read('<b>
-bold words
-</b>
-
-<span>
-a span
-</span>');
+    const reading = read('<b>\nbold words\n</b>\n\n<span>\na span\n</span>');
     expect(frameMarks(reading).map((mark) => [mark.n, mark.html])).toEqual([
       [1, '<b>\nbold words\n</b>'],
       [2, '<span>\na span\n</span>'],

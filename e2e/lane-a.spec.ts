@@ -2651,9 +2651,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(await card.locator('#report, #block, #growing, script').count()).toBe(0);
     // as tall as its content within two seconds of a change of it: the block's writing of its report
     await expect(first.contentFrame().locator('#report')).toContainText('"done":true', { timeout: 15_000 });
-    const written = Date.now();
     await expect.poll(async () => (await frameHeight(first)) === (await insideFrame(first)).height, { timeout: 2_000 }).toBe(true);
-    expect(Date.now() - written).toBeLessThan(2_500);
     await expect.poll(() => frameHeight(growing), { timeout: 15_000 }).toBe(1200);
     // the board's colors, and a theme changed makes each frame again in its own
     const light = await frameColors(page);
