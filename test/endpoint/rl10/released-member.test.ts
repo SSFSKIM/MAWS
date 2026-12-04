@@ -143,4 +143,23 @@ describe('a member held early at `restated` (the engine host not answering at st
       vi.useRealTimers();
     }
   });
+
+  it('forgets the kept join of a member a `gone` ends while it is held early, leaving no other trace', async () => {
+    vi.useFakeTimers();
+    try {
+      const disk = freshDisk();
+      const before = start(disk, { live: { [ENG]: APP } });
+      await before.members.member(memberFrame(ENG, { state: 'idle' }));
+      const after = start(disk, { away: true });
+      after.members.welcome();
+      await after.members.member(memberFrame(ENG)); // held early
+      await after.members.member({ t: 'member', session: ENG, gone: true });
+      expect(disk.joins).toEqual({});
+      await after.members.restated();
+      await vi.advanceTimersByTimeAsync(EARLY_HOLD_MS);
+      expect(after.members.appSessionId(ENG)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -420,7 +420,10 @@ export class Members implements RecordSource, CheckoutSource {
     const { restates } = how;
     if (frame.gone === true) {
       if (!isId(frame.session)) return;
-      if (this.#pins.drop(frame.session)) return void this.#unrestated?.delete(frame.session); // R4-6: held, so no trace
+      if (this.#pins.drop(frame.session)) {
+        this.#unrestated?.delete(frame.session); // R4-6: held, so no trace
+        return this.#forgetJoin(frame.session); // MAWS #974: but a kept join of a member gone goes, as `gone` forgets it
+      }
       return this.gone(frame.session);
     }
     const member = readMember(frame);
