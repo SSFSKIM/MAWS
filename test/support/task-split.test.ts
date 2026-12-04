@@ -37,4 +37,10 @@ describe('a window’s tasks split at find’s jump', () => {
     expect(split.gaps.map((gap) => [gap.at, gap.side])).toEqual([[5, 'find'], [30, 'find'], [59.5, 'jump'], [60, 'jump']]);
     expect([split.find, split.jump]).toEqual([17, 22]);
   });
+
+  it('reads a reference with no count from the gap of its first list command on, that gap whole, and no gap before it', () => {
+    const split = splitAtJump([{ at: 0, ms: 40 }, { at: 41, ms: 2 }, { at: 43, ms: 35 }], { jump: { at: 41, ms: 2 } });
+    expect([split.find, split.jump, split.mixed, split.toCount]).toEqual([40, 35, false, 0]);
+    expect(split.gaps.map((gap) => [gap.at, gap.side])).toEqual([[0, 'find'], [41, 'jump'], [43, 'jump']]);
+  });
 });
