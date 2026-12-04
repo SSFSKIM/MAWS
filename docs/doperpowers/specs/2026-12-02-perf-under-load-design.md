@@ -924,21 +924,23 @@ Merged into M18 (2026-12-03): M18's entry reading named the markdown parse as th
 
 **Proves:** the *owners* diagnostic after against before, each taken suspect's share gone (one `e2e:load-diag` run); P-mem for mawsd and the engine host in Landing 3's comparison; M17's second take for the real profile. Tests pin: a ring over its byte cap answers an older `afterSeq` from the journal with the same events. Groups: `e2e:supervisor-daemon`, `e2e:daemon-idle`, `e2e:daemon-idle-mawsd`, `e2e:daemon-idle-spine`, `e2e:transcript`.
 
-### M12 — The engine host's per-frame work, the append chain and the follow
+### M12 — The engine host lets go of a transcript's history when its session is not shown
 
-**Conditional** per item (Design §2). **After #940** is on master and merged in; its entry readings are taken then, with its counters and timing sites added first.
+**Taken on its entry reading** (DL-52): the follows hold 380.2 MiB of the engine host's 433.4 MiB heap in the seeded scene. M12's other items (the catalogue clone, the status signature, the append chain, the journal's write) read under the floor and are cut; Design §8 keeps their text as the design that was weighed.
 
-**Expected win:** `session.changed` per streaming session from one per append to at most one per 2 s; the engine host's attributed per-frame milliseconds down; a tabbed session's follow, 84 to 170 MB for a long transcript [M], released two minutes after it stops being shown.
+**Expected win:** a tabbed session's follow, 84 to 170 MB for a long transcript [M], released two minutes after it stops being shown, where today it lives as long as any client holds the session in interest (K11).
 
-**Touches:** `src/engine-host/session.ts`, `journal.ts`, `fs/service.ts`, `fs/summarize.ts`, `fs/follow.ts`; `src/services/index/sessions.ts`.
+**At its end:** the engine host holds a follow only for a session some client shows, or one it read in the last two minutes.
 
-**Interfaces:** consumes `host.interest`'s `shown` (M14).
+**Touches:** the `shown` half of M14, taken out of `a39c74594` and nothing else of it: `src/shared/ipc/schema/host.ts` (`host.interest`'s `shown`), `src/shared/ipc/wire.ts` with the regenerated manifest (the next free minor, 75 at this writing), what main and the renderer report as shown (`src/main/sessions/interest.ts`, `src/main/sessions/on-screen.ts`, `src/renderer/src/session/visibility.ts`, `src/main/app.ts`), mawsd's relay for remote readers (`src/mawsd/daemon.ts`), the engine host's interest table (`src/engine-host/process-table.ts`); then `src/engine-host/fs/service.ts`, whose release reads `shown` in place of the whole interest.
 
-**Decisions:** Design §8. A trailing emit always fires, so the last append's size and time are never lost. Anything but size and last-record time moving emits at once.
+**Interfaces:** §G's `shown` alone. `attended` stays M14's.
 
-**Does not touch:** the journal's row format; what a summary contains; the documents database.
+**Decisions:** Design §8's follow item, with DL-52. A client that sends no `shown` has all its interest treated as shown, which is today's behaviour; a writer sends `shown` only to a peer whose minor knows it. `FOLLOW_RELEASE_MS` (two minutes) stays the grace. A session shown again starts its follow as a first page does today.
 
-**Proves:** in the counted scene, `session.changed` and `fs.sessionChanged` per streaming session per minute. Tests pin: appends in one second yield one summary and one trailing emit carrying the final size; a title change emits at once; rows of one loop turn are on disk before that turn's ack; a session that stops being shown has no follow after the grace and gets one again when shown. The attributed timings after against before (one `e2e:load-diag` run). Groups: `e2e:supervisor-daemon`, `e2e:available`, `e2e:lane-a`, `e2e:layout`, `e2e:transcript`, `e2e:cross-build`.
+**Does not touch:** M14's idle release, its settings and its message sources; the follow's own reading and paging; the journal; which events exist.
+
+**Proves:** tests pin: a session in interest but not shown has no follow after the grace, and gets one again when shown; a client sending no `shown` keeps every follow in interest, as today; a writer never sends `shown` to an older peer; once a tabbed session's follow is released, its card, attention and status still update as they do for a session with no tab (a session the app follows from a terminal above all). If anything reaches the app only through the follow's events, the executor stops and tells the controller before choosing a mechanism. Measured: the switch back to a released session, the scene's longest transcript, from the switch to its first page, median of three; it is V7's number for the owner. The *owners* diagnostic after against before (one `e2e:load-diag` run). Groups: `e2e:supervisor-daemon`, `e2e:available`, `e2e:lane-a`, `e2e:layout`, `e2e:transcript`, `e2e:cross-build`, `e2e:remote`.
 
 ### M15 — Acceptance
 
