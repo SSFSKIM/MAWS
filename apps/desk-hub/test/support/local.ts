@@ -83,6 +83,7 @@ import {
   STORE_CLOCK_PATH,
   STORE_FAULT_PATH,
   STORE_HOLD_PATH,
+  type StoreHold,
   STORE_OWED_PATH,
   STORE_PURGE_PATH,
   STORE_VIEW_PATH,
@@ -660,13 +661,20 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     async storeAlarm(ref: string): Promise<StoreView> {
       return JSON.parse(await seam('STORE', ref, STORE_ALARM_PATH, {})) as StoreView;
     },
-    /** Holds a machine's Store at its next relay check (`link`), its next upload leave once given (`admit`), or its next
-     * bucket deletion (`delete`), until `storeRelease`. */
-    async storeHold(ref: string, hold: 'link' | 'admit' | 'delete') {
+    /** Holds a machine's Store at its next call at the gate `hold` (store-under-test.ts) until `storeRelease`. */
+    async storeHold(ref: string, hold: StoreHold) {
       await seam('STORE', ref, STORE_HOLD_PATH, { hold });
     },
+    /** Disarms a gate armed and not yet reached. */
+    async storeDisarm(ref: string, hold: StoreHold) {
+      await seam('STORE', ref, STORE_HOLD_PATH, { disarm: hold });
+    },
+    /** Whether the Store holds a call at `hold` now. */
+    async storeHolding(ref: string, hold: StoreHold): Promise<boolean> {
+      return (await seam('STORE', ref, STORE_HOLD_PATH, { held: hold })) === 'held';
+    },
     /** Waits until the Store holds a call at `hold`. */
-    async storeHeld(ref: string, hold: 'link' | 'admit' | 'delete') {
+    async storeHeld(ref: string, hold: StoreHold) {
       const deadline = Date.now() + 10_000;
       while ((await seam('STORE', ref, STORE_HOLD_PATH, { held: hold })) !== 'held') {
         if (Date.now() > deadline) throw new Error(`no ${hold} of the store of ${ref} was held`);
@@ -674,7 +682,7 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
       }
     },
     /** Releases the call the Store holds at `hold`. */
-    async storeRelease(ref: string, hold: 'link' | 'admit' | 'delete') {
+    async storeRelease(ref: string, hold: StoreHold) {
       if ((await seam('STORE', ref, STORE_HOLD_PATH, { release: hold })) !== 'released') throw new Error(`no ${hold} of the store of ${ref} was held`);
     },
     /** Fails a machine's Store's next `bytesHeld` (`held`) or next bucket deletion (`bucket`). */

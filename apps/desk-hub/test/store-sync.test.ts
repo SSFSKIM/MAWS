@@ -5,6 +5,7 @@
 import { STORE_FIXTURES, STORE_TRANSCRIPTS, type StoreTranscript } from 'org-protocol/vectors';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ORG, startLocalHub, type LocalHub } from './support/local';
+import { BUCKET_FAULT_HEADER } from './support/send-fault';
 import { TestOrg } from './support/rl1';
 import { entryOf, OFF, sha, StoreMachine, streamRecord, wholeRecord, type Called } from './support/store-machine';
 
@@ -27,6 +28,7 @@ const recordsOf = async (m: StoreMachine) => (await hub.storeView(m.ref)).record
 
 beforeAll(async () => {
   hub = await startLocalHub({ store: { sites: ['site.test'] } });
+  hub.expectRuntimeLog(/a failure the suite injected/);
   org = await TestOrg.root(hub);
 });
 afterAll(async () => {
@@ -58,6 +60,15 @@ describe('a file’s upload', () => {
     const stray = bytesOf(4, 64);
     expect(await m.put(stray)).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
     expect(await hub.bucketKeys(`${ORG}/${m.ref}/`)).toEqual([]);
+  });
+
+  it('is answered as the hub unavailable when the bucket fails midway, not as a malformed upload', async () => {
+    const m = await machine();
+    const file = bytesOf(12, 70_000);
+    await m.sync('task', [wholeRecord('task', 't-fail', { title: 'bucket fails' }, { bytes: [fileOf(file)] })]);
+    expect(await m.put(file, { headers: { [BUCKET_FAULT_HEADER]: 'put' } })).toMatchObject({ status: 503, body: { error: 'hub-unavailable' } });
+    expect((await m.put(file)).status).toBe(200);
+    expect(await recordsOf(m)).toEqual([{ kind: 'task', id: 't-fail', state: 'shown', seq: null }]);
   });
 });
 
@@ -97,6 +108,25 @@ describe('up, whole or not at all', () => {
     expect(now.records.map((r) => [r.state, r.digest])).toEqual([['shown', digestOf(after)]]);
     // The first file is named by nothing now: it is kept a day from this moment.
     expect(now.files.find((f) => f.sha256 === sha(first))).toMatchObject({ state: 'held', unnamed: expect.any(Number) });
+  });
+
+  it('makes whole only a record that gives its file the size its bytes have, before the upload and after', async () => {
+    const m = await machine();
+    const file = bytesOf(11, 600);
+    const right = wholeRecord('task', 't-right', { n: 1 }, { bytes: [fileOf(file)] });
+    const wrong = wholeRecord('task', 't-wrong', { n: 2 }, { bytes: [{ ...fileOf(file), size: 601 }] });
+    await m.sync('task', [right, wrong]);
+    expect((await m.put(file)).status).toBe(200);
+    expect(await recordsOf(m)).toEqual([
+      { kind: 'task', id: 't-right', state: 'shown', seq: null },
+      { kind: 'task', id: 't-wrong', state: 'arriving', seq: null },
+    ]);
+    // The file is held now: a record that gives it another size still lacks it.
+    const later = wholeRecord('task', 't-later', { n: 3 }, { bytes: [{ ...fileOf(file), size: 599 }] });
+    const list = m.list('task', [right, wrong, later]);
+    expect((await m.sendList(list)).status).toBe(200);
+    expect((await m.sendRecords(list, [later])).body.records).toEqual([{ id: 't-later', taken: true, digest: entryOf(later).digest, lacks: [sha(file)] }]);
+    expect((await recordsOf(m)).find((r) => r.id === 't-later')).toMatchObject({ state: 'arriving' });
   });
 });
 
@@ -222,6 +252,43 @@ describe('what a list does', () => {
     expect((await m.sendList(again)).body.want).toEqual([]);
     expect(await m.put(file)).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
     expect((await recordsOf(m)).map((r) => r.seq)).toEqual([1, 3]);
+  });
+
+  it('replaces a stream’s record sent again at its number under another digest, and shows it once whole', async () => {
+    const m = await machine();
+    const project = 'p-again';
+    const writer = 'mini/s-3';
+    const one = streamRecord('message', project, writer, 1, { text: 'one' });
+    const two = streamRecord('message', project, writer, 2, { text: 'two' });
+    await m.sync('message', [one, two], new Map(), { form: 'streams' });
+    const file = bytesOf(13, 256);
+    const changed = streamRecord('message', project, writer, 2, { text: 'two, again' }, { bytes: [fileOf(file)] });
+    const list = m.list('message', [one, changed], { form: 'streams' });
+    expect((await m.sendList(list)).status).toBe(200);
+    expect((await m.sendRecords(list, [changed])).body.records).toEqual([{ id: changed.envelope.id, taken: true, digest: entryOf(changed).digest, lacks: [sha(file)] }]);
+    const digests = async () => (await hub.storeView(m.ref)).records.map((r) => [r.seq, r.state, r.digest]);
+    // Shown as it was until the new copy is whole.
+    expect(await digests()).toEqual([
+      [1, 'shown', entryOf(one).digest],
+      [2, 'shown', entryOf(two).digest],
+      [2, 'arriving', entryOf(changed).digest],
+    ]);
+    expect((await m.put(file)).status).toBe(200);
+    expect(await digests()).toEqual([
+      [1, 'shown', entryOf(one).digest],
+      [2, 'shown', entryOf(changed).digest],
+    ]);
+  });
+
+  it('changes nothing for a stream’s record sent again as it was', async () => {
+    const m = await machine();
+    const one = streamRecord('message', 'p-same', 'mini/s-4', 1, { text: 'one' });
+    await m.sync('message', [one], new Map(), { form: 'streams' });
+    const before = (await hub.storeView(m.ref)).records;
+    const list = m.list('message', [one], { form: 'streams' });
+    expect((await m.sendList(list)).status).toBe(200);
+    expect((await m.sendRecords(list, [one])).body.records).toEqual([{ id: one.envelope.id, taken: true, digest: entryOf(one).digest, lacks: [] }]);
+    expect((await hub.storeView(m.ref)).records).toEqual(before);
   });
 
   it('wants a stream from above the highest number held, and all of one held under another whose', async () => {

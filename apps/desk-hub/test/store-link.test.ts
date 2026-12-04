@@ -52,6 +52,38 @@ describe('the store’s link', () => {
     expect((await m.sendList({ ...list, list: list.list + 1 })).body).toMatchObject({ error: 'stale-link' });
   });
 
+  it('answers a store-ready only on the connection that said it', async () => {
+    const m = await machine('link-late');
+    await m.ready();
+    // A second store-ready on this connection waits on the Store while the machine connects again and is answered there.
+    await hub.storeHold(m.ref, 'holds');
+    m.rl1.send([{ t: 'store-ready' } as never]);
+    await hub.storeHeld(m.ref, 'holds');
+    await m.reconnect();
+    const from = m.asks.length;
+    await hub.storeRelease(m.ref, 'holds');
+    await sleep(200);
+    expect(m.asks.slice(from)).toEqual([]);
+    expect((await m.sendList(m.list('task', []))).status).toBe(200);
+  });
+
+  it('refuses a link until its store-ask is sent', async () => {
+    const m = await machine('link-early');
+    const first = await m.ready();
+    m.rl1.drop();
+    await m.rl1.connect();
+    await hub.storeHold(m.ref, 'holds');
+    const from = m.rl1.frames.length;
+    m.rl1.send([{ t: 'store-ready' } as never]);
+    await hub.storeHeld(m.ref, 'holds');
+    // The relay numbers each connection of a ref one above the last.
+    const link = first.link + 1;
+    expect(await m.sendList(m.list('task', [], { link, list: 1 }))).toMatchObject({ status: 409, body: { error: 'stale-link' } });
+    await hub.storeRelease(m.ref, 'holds');
+    expect(await m.rl1.next((f) => (f.t as string) === 'store-ask', 'store-ask', from)).toMatchObject({ link });
+    expect((await m.sendList(m.list('task', [], { link, list: 1 }))).status).toBe(200);
+  });
+
   it('refuses a list until the link said store-ready, and a list naming another link', async () => {
     const m = await machine('link-c');
     // No store-ready yet on this connection: no link is the present one.

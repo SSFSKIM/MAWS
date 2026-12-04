@@ -133,9 +133,10 @@ export class StoreMachine {
     return this.call(STORE_PATHS.records, call);
   }
 
-  /** Uploads `bytes` under `name` (their own hash unless given); `chunked` sends them with no Content-Length. */
-  async put(bytes: Uint8Array, options: { name?: Hex64; chunked?: boolean } = {}): Promise<Called> {
-    const headers: Record<string, string> = { ...credentialHeaders(this.rl1.creds), 'content-type': 'application/octet-stream' };
+  /** Uploads `bytes` under `name` (their own hash unless given); `chunked` sends them with no Content-Length; `headers`
+   * are added (a seam's, BUCKET_FAULT_HEADER). */
+  async put(bytes: Uint8Array, options: { name?: Hex64; chunked?: boolean; headers?: Record<string, string> } = {}): Promise<Called> {
+    const headers: Record<string, string> = { ...credentialHeaders(this.rl1.creds), 'content-type': 'application/octet-stream', ...options.headers };
     const body = options.chunked
       ? new ReadableStream<Uint8Array>({
           start(controller) {

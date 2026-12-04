@@ -182,10 +182,16 @@ export const STORE_VIEW_PATH = '/__test/store-view';
 export const STORE_CLOCK_PATH = '/__test/store-clock';
 /** Where the suites' `Store` runs its alarm as the runtime would, and answers what it holds after. */
 export const STORE_ALARM_PATH = '/__test/store-alarm';
-/** Where the suites' `Store` is armed to hold (`{hold}`) its next relay check's answer (`link`), its next upload's leave
- * once given (`admit`), or its next deletion from the bucket (`delete`), or releases the one held (`{release}`; answers
- * `released`, or `none` while none is held). */
+/** A call the suites' `Store` holds at its gate until released (store-under-test.ts). */
+export type StoreHold = 'link' | 'holds' | 'admit' | 'confirm' | 'delete' | 'purge';
+/** Where the suites' `Store` is armed to hold (`{hold}`) its next call at a gate, says whether one is held there
+ * (`{held}`), disarms a gate not yet reached (`{disarm}`), or releases the one held (`{release}`; answers `released`,
+ * or `none` while none is held). */
 export const STORE_HOLD_PATH = '/__test/store-hold';
+/** Where the suites' `Store` passes a deletion of the Worker's through its `delete` gate (`{gate}`). */
+export const STORE_GATE_PATH = '/__test/store-gate';
+/** A request header the suites' Worker reads on a store route: `put` fails its bucket write midway. */
+export const BUCKET_FAULT_HEADER = 'x-desk-test-bucket-fault';
 /** Where the suites' `Store` is armed to fail its next `bytesHeld` (`held`, as a Worker that died after the bucket's
  * write never sends it) or its next deletion from the bucket (`bucket`). */
 export const STORE_FAULT_PATH = '/__test/store-fault';

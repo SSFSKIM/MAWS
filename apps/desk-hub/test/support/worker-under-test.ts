@@ -48,15 +48,12 @@
 //     fails, counting the calls it took; a
 //     `Registry` and a `Project` whose first retry of such a call waits another time than the deployed second; and a
 //     `Project` that says whether a retry of its report waits;
-//   - a `Store` whose clock is moved on, whose alarm is run by the suite (the runtime's then does nothing, so only what
-//     the suite does acts on the moved times), that answers what it holds and shows, that holds its next relay check,
-//     upload leave or bucket deletion until released, fails its next `bytesHeld` or bucket deletion, and purges on the
-//     suite's word; and a `Registry` that answers the machines the store served and the purges it owes, moves an owed
-//     purge's time back, and lacks `keepsStore`, as one on the code before the store.
+//   - the hosted store's `Store` and the Worker's bucket with their seams (store-under-test.ts); and a `Registry` that
+//     answers the machines the store served and the purges it owes, moves an owed purge's time back, and lacks
+//     `keepsStore`, as one on the code before the store.
 import { Machine as DeployedMachine, type Timing } from '../../src/objects/machine';
 import { Project as DeployedProject } from '../../src/objects/project';
 import { Registry as DeployedRegistry, type SummaryReport } from '../../src/objects/registry';
-import { Store as DeployedStore } from '../../src/objects/store';
 import type { DownFrame, UpFrame } from '../../src/protocol/machine';
 import type { MachineContext } from '../../src/objects/project';
 import type { Env } from '../../src/env';
@@ -127,17 +124,15 @@ import {
   WRAPPED_KEY_SEED_PATH,
   PROJECT_RPCS_PATH,
   PHASE_ONE_SINK_PATH,
-  STORE_ALARM_PATH,
-  STORE_CLOCK_PATH,
-  STORE_FAULT_PATH,
-  STORE_HOLD_PATH,
   STORE_OWED_PATH,
-  STORE_PURGE_PATH,
-  STORE_VIEW_PATH,
 } from './send-fault';
 import { lacksMethod } from '../../src/objects/retry';
 
-export { default } from '../../src/worker';
+import worker from '../../src/worker';
+import { withStoreBucket } from './store-under-test';
+
+export default withStoreBucket(worker);
+export { Store } from './store-under-test';
 
 /** An armed fault: the throws still armed, and the calls taken since it was armed. */
 type Fault = { remaining: number; calls: number };
@@ -496,108 +491,6 @@ export class Registry extends DeployedRegistry {
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
     this.ctx.storage.sql.exec('INSERT OR IGNORE INTO members (id, email, role, created) VALUES (?, ?, ?, ?)', id, email.toLowerCase(), role, new Date().toISOString());
     return new Response('added');
-  }
-}
-
-/** A gate the suite holds a call at: armed, the next call waits until the suite releases it. */
-type Hold = { armed: boolean; release?: () => void };
-type HoldName = 'link' | 'admit' | 'delete';
-
-/** The hosted store's object for one machine, with the suites' clock, alarm, holds and faults (STORE_*_PATH). */
-export class Store extends DeployedStore {
-  private readonly holds_ = new Map<HoldName, Hold>();
-
-  protected now(): number {
-    return Date.now() + (this.ctx.storage.kv.get<number>('clock-ahead') ?? 0);
-  }
-
-  /** Waits at `name`'s gate when it is armed, once. */
-  private async gate(name: HoldName): Promise<void> {
-    const hold = this.holds_.get(name);
-    if (!hold?.armed) return;
-    hold.armed = false;
-    await new Promise<void>((resolve) => (hold.release = resolve));
-  }
-
-  protected async relayLink(): Promise<number | null> {
-    const link = await super.relayLink();
-    await this.gate('link');
-    return link;
-  }
-
-  async admitBytes(sha256: string, length: number | null): ReturnType<DeployedStore['admitBytes']> {
-    const admitted = await super.admitBytes(sha256, length);
-    if (admitted.ok) await this.gate('admit');
-    return admitted;
-  }
-
-  async bytesHeld(sha256: string, size: number): ReturnType<DeployedStore['bytesHeld']> {
-    if (this.ctx.storage.kv.delete('fault-held')) throw new Error('a failure the suite injected into bytesHeld');
-    return super.bytesHeld(sha256, size);
-  }
-
-  /** The bucket, its deletions held or failed when the suite armed them. */
-  protected bucket(): R2Bucket | undefined {
-    const real = super.bucket();
-    if (!real) return real;
-    return {
-      list: (options?: R2ListOptions) => real.list(options),
-      delete: async (keys: string | string[]) => {
-        await this.gate('delete');
-        if (this.ctx.storage.kv.delete('fault-bucket')) throw new Error('a failure the suite injected into a bucket deletion');
-        return real.delete(keys);
-      },
-    } as unknown as R2Bucket;
-  }
-
-  /** Once the suite drives the clock or the alarm, the runtime's alarm does nothing: only what the suite does acts. */
-  async alarm(): Promise<void> {
-    if (this.ctx.storage.kv.get<boolean>('alarm-by-suite')) return;
-    return super.alarm();
-  }
-
-  async fetch(request: Request): Promise<Response> {
-    const url = new URL(request.url);
-    const body = request.method === 'POST' ? ((await request.json()) as Record<string, unknown>) : {};
-    const view = async () => {
-      this.copy.due(this.now());
-      const alarm = await this.ctx.storage.getAlarm();
-      return Response.json({ ...this.viewCopy(), now: this.now(), alarm: alarm === null ? null : alarm - Date.now() + this.now() });
-    };
-    if (url.pathname === STORE_VIEW_PATH) return view();
-    if (url.pathname === STORE_CLOCK_PATH) {
-      this.ctx.storage.kv.put('alarm-by-suite', true);
-      this.ctx.storage.kv.put('clock-ahead', (this.ctx.storage.kv.get<number>('clock-ahead') ?? 0) + (body.ms as number));
-      return Response.json({ now: this.now() });
-    }
-    if (url.pathname === STORE_ALARM_PATH) {
-      this.ctx.storage.kv.put('alarm-by-suite', true);
-      await super.alarm();
-      return view();
-    }
-    if (url.pathname === STORE_HOLD_PATH) {
-      if (typeof body.hold === 'string') {
-        this.holds_.set(body.hold as HoldName, { armed: true });
-        return new Response('armed');
-      }
-      const name = (body.release ?? body.held) as HoldName;
-      const hold = this.holds_.get(name);
-      if (body.held !== undefined) return new Response(hold?.release ? 'held' : 'none');
-      const release = hold?.release;
-      if (hold) hold.release = undefined;
-      release?.();
-      return new Response(release ? 'released' : 'none');
-    }
-    if (url.pathname === STORE_FAULT_PATH) {
-      this.ctx.storage.kv.put(`fault-${body.fault as string}`, true);
-      return new Response('armed');
-    }
-    if (url.pathname === STORE_PURGE_PATH) {
-      this.ctx.storage.kv.put('alarm-by-suite', true);
-      await this.purge();
-      return view();
-    }
-    return new Response('not found', { status: 404 });
   }
 }
 
