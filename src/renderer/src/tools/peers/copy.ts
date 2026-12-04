@@ -28,6 +28,7 @@ export const PEERS_COPY = {
   openInItsTab: 'Open in its tab', // a tab of the peer is open in this window
   goToTab: 'Go to tab',
   input: (alias: string) => `Message ${alias}`,
+  inputToWake: (alias: string) => `Message ${alias} to wake it`, // M4: the input, a stopped thread of this Mac
   send: 'Send',
   stop: 'Stop',
   stopping: 'Stopping…', // the Stop while one is out past 300 ms, as the tab's
@@ -35,6 +36,8 @@ export const PEERS_COPY = {
   stoppedOn: (machine: string) => `Stopped on ${machine}`, // the input's place, a stopped thread of another machine
   notSent: 'The message was not sent', // a refusal that named no reason
   held: 'Held: delivered when it next runs',
+  recorded: 'Recorded: sminos delivers it', // M4: a wake's message sminos recorded, until its receipt is seen
+  discard: 'Discard', // an unknown message's line
   mayBeOnItsWay: 'It may already be on its way',
   sendAgain: 'Send again',
   dismiss: 'Dismiss',

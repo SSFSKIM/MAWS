@@ -10,7 +10,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { tabId } from '@shared/ipc/schema/layout';
 import type { Peer, PeersRead } from '@shared/peers/model';
-import { record } from '../../../../../test/support/builders';
+import { digest, record } from '../../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
 import { laneAState } from '../../lane-a/test-support/lane-a-state';
@@ -96,15 +96,15 @@ describe('the drill-in', () => {
     expect(useCommentCard.getState().shownPeers.has(H)).toBe(false);
   });
 
-  it('mounts a stopped thread read only, says its tab hands it over to MAWS, and gives no input', async () => {
+  it('mounts a stopped thread read only, says its tab hands it over to MAWS, and gives an input that wakes it (M4)', async () => {
     useSessions.setState({ records: new Map([[H, record(H, { holder: { kind: 'none' } })]]) });
     applyLaneAState(H, laneAState(H, { bridge: 'none' }));
     await mount(read(1, [peer(H, 'helper', { state: 'stopped' })]));
     open(H);
     expect(conversation()?.dataset.mount).toBe('peer-read-only');
     expect(screen.getByText(PEERS_COPY.tabRestarts)).toBeTruthy();
-    expect(screen.queryByRole('textbox')).toBeNull();
-    expect(document.querySelector('[data-part="input-place"]')?.textContent).toBe(PEERS_COPY.stopped);
+    expect(screen.getByRole('textbox', { name: PEERS_COPY.inputToWake('helper') })).toBeTruthy();
+    expect(document.querySelector('[data-part="input-place"]')).toBeNull();
   });
 
   it('draws no conversation while a tab of the peer is open, one line with Go to tab', async () => {
@@ -314,5 +314,98 @@ describe('the input', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send again' }));
     await settle();
     expect(fake.calls.filter((call) => /invoke (session\.(acquire|start|send|launch|takeOver)|laneA\.send)$/.test(call))).toEqual([]);
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', text: 'carry on' }]); // M4: by the wake
+  });
+});
+
+// M4: a stopped thread of this Mac, woken from the panel (§8's states, §9's receipt; acceptance 8's last sentence, 16)
+describe('the wake', () => {
+  const RECORDED = { outcome: 'pending', words: 'recorded thismac/human:13 for helper; the endpoint decides its delivery', id: 'ebd5fd84' };
+  const field = () => screen.getByRole('textbox', { name: PEERS_COPY.inputToWake('helper') }) as HTMLTextAreaElement;
+  const recordedLine = () => document.querySelector('[data-part="recorded-line"]');
+  const sendLine = () => document.querySelector('[data-part="send-line"]');
+  async function stoppedPeer() {
+    useSessions.setState({ records: new Map([[H, record(H, { holder: { kind: 'none' } })]]) });
+    applyLaneAState(H, laneAState(H, { bridge: 'none' }));
+    await mount(read(1, [peer(H, 'helper', { state: 'stopped' })]));
+    open(H);
+  }
+  async function type(text: string) {
+    fireEvent.change(field(), { target: { value: text } });
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.send }));
+    await settle();
+  }
+
+  it('wakes it with what is typed, and shows the message as recorded until the message itself is in its conversation, whatever else wakes it', async () => {
+    await stoppedPeer();
+    await type('are you there?');
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: 'app-helper', text: 'are you there?' }]);
+    await act(() => fake.reply('peers.wake', RECORDED));
+    await settle();
+    expect(recordedLine()?.textContent).toContain('are you there?');
+    expect(recordedLine()?.textContent).toContain(PEERS_COPY.recorded);
+    expect(field().value).toBe('');
+    expect(fake.invoked('peers.receipt')).toEqual([{ appSessionId: 'app-helper', id: 'ebd5fd84' }]);
+    await act(() => fake.reply('peers.receipt', { seen: false }));
+    // another message wakes it: it runs and its digest moves, while this message is still only recorded
+    act(() => useSessions.setState({ digests: new Map([[H, digest(H, { phase: 'working', revision: 2 })]]) }));
+    await settle();
+    expect(fake.invoked('peers.receipt')).toHaveLength(2);
+    await act(() => fake.reply('peers.receipt', { seen: false }));
+    expect(recordedLine()).toBeTruthy();
+    act(() => useSessions.setState({ digests: new Map([[H, digest(H, { phase: 'idle', revision: 3 })]]) }));
+    await settle();
+    await act(() => fake.reply('peers.receipt', { seen: true }));
+    await settle();
+    expect(recordedLine()).toBeNull();
+    expect(fake.invoked('peers.receipt').every((input) => (input as { id: string }).id === 'ebd5fd84')).toBe(true); // only its own id settles it
+  });
+
+  it('keeps a recorded message until dismissed when no receipt comes, and sends nothing again', async () => {
+    await stoppedPeer();
+    await type('are you there?');
+    await act(() => fake.reply('peers.wake', RECORDED));
+    await settle();
+    await act(() => fake.reply('peers.receipt', { seen: false }));
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.dismiss }));
+    expect(recordedLine()).toBeNull();
+    expect(fake.invoked('peers.wake')).toHaveLength(1);
+  });
+
+  it('shows a held message with sminos’s reason, never as sent', async () => {
+    await stoppedPeer();
+    await type('are you there?');
+    await act(() => fake.reply('peers.wake', { outcome: 'held', words: 'MAWS stopped the session to save memory; it gets this once MAWS runs it again', id: '9e8d7c6b' }));
+    await settle();
+    expect(sendLine()?.textContent).toContain(PEERS_COPY.held);
+    expect(sendLine()?.textContent).toContain('MAWS stopped the session to save memory');
+    expect(recordedLine()).toBeNull();
+  });
+
+  it('shows sminos’s refusal in its words and puts the text back, and a wake whose fate is unknown sends nothing again until Send again', async () => {
+    await stoppedPeer();
+    await type('are you there?');
+    await act(() => fake.reply('peers.wake', { outcome: 'refused', words: 'no send: session 6d000000 does not fill seat work/helper, which holds 6d000000; nothing was recorded', id: null }));
+    await settle();
+    expect(sendLine()?.textContent).toContain('no send: session 6d000000 does not fill seat work/helper');
+    expect(field().value).toBe('are you there?');
+    await type('are you there?');
+    await act(() => fake.reply('peers.wake', { outcome: 'unknown', words: 'sminos did not answer in time; the message may already be recorded.', id: null }));
+    await settle();
+    expect(sendLine()?.textContent).toContain(PEERS_COPY.mayBeOnItsWay);
+    expect(screen.getByRole('button', { name: PEERS_COPY.discard })).toBeTruthy();
+    await settle();
+    expect(fake.invoked('peers.wake')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: PEERS_COPY.sendAgain }));
+    await settle();
+    expect(fake.invoked('peers.wake')).toHaveLength(3);
+  });
+
+  it('sends no command through the wake: the draft stays, and it says to wake it with a message first', async () => {
+    await stoppedPeer();
+    await type('/compact');
+    expect(fake.invoked('peers.wake')).toEqual([]);
+    expect(sendLine()?.textContent).toContain(PEERS_COPY.stoppedCommand);
+    expect(field().value).toBe('/compact');
   });
 });

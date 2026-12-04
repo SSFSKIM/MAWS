@@ -49,8 +49,14 @@ export interface PeersState {
   inputs: ReadonlyMap<AppSessionId, PeerInputState>; // M3: each peer's input, by its target
 }
 
-/** What a send came to, drawn above the input until dismissed: `chooser`, with Open in tab; `again`, with Send again. */
-export type SendLine = { words: string; text: string; chooser?: true; again?: true };
+/**
+ * What a send came to, drawn above the input until dismissed: `chooser`, with Open in tab; `again`, with Send again and
+ * Discard; `detail`, sminos's own words under it (a held message's reason, M4).
+ */
+export type SendLine = { words: string; text: string; chooser?: true; again?: true; detail?: string };
+
+/** M4: a message the wake had sminos record, by the id sminos gave it, drawn until its receipt is seen or it is dismissed. */
+export type RecordedSend = { id: string; text: string };
 
 /**
  * M3: a peer's input, kept by the tool so it survives Back, a pinned tab's follow and a send that settles while the
@@ -60,8 +66,9 @@ export interface PeerInputState {
   draft: string;
   refilledFrom: DeliveryKey | null;
   line: SendLine | null;
+  recorded: readonly RecordedSend[]; // M4
 }
-const NO_INPUT: PeerInputState = { draft: '', refilledFrom: null, line: null };
+const NO_INPUT: PeerInputState = { draft: '', refilledFrom: null, line: null, recorded: [] };
 
 const LIST: PeersView = { kind: 'list' };
 const AT_FIRST = { view: LIST, endedOpen: false, endedShown: ENDED_AT_FIRST, scrollTop: 0 } as const;
@@ -106,7 +113,7 @@ export class PeersHandle {
   private setInput(target: AppSessionId, patch: Partial<PeerInputState>): void {
     const next = { ...this.inputOf(target), ...patch };
     const inputs = new Map(this.state.inputs);
-    if (next.draft === '' && next.refilledFrom === null && next.line === null) inputs.delete(target);
+    if (next.draft === '' && next.refilledFrom === null && next.line === null && next.recorded.length === 0) inputs.delete(target);
     else inputs.set(target, next);
     this.update({ inputs });
   }
@@ -115,6 +122,18 @@ export class PeersHandle {
   setDraft = (target: AppSessionId, text: string) => this.setInput(target, { draft: text, refilledFrom: null });
 
   setLine = (target: AppSessionId, line: SendLine | null) => this.setInput(target, { line });
+
+  /** M4: the wake's message sminos recorded, pending until its receipt. */
+  recorded = (target: AppSessionId, send: RecordedSend) => {
+    const { recorded } = this.inputOf(target);
+    if (!recorded.some((each) => each.id === send.id)) this.setInput(target, { recorded: [...recorded, send] });
+  };
+
+  /** M4: the message `id` is in the peer's conversation (its receipt), or the person dismissed its line. */
+  received = (target: AppSessionId, id: string) => {
+    const { recorded } = this.inputOf(target);
+    if (recorded.some((each) => each.id === id)) this.setInput(target, { recorded: recorded.filter((each) => each.id !== id) });
+  };
 
   /** §8: a message refused late puts its text back in the peer's input if that is empty, once per refusal. */
   refill = (target: AppSessionId, sends: readonly PendingSend[] | undefined): void => {
