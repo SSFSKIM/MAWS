@@ -73,7 +73,8 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 }
 /* Markdown's remark-breaks supplies each single newline as <br>; pre-wrap would render its following text newline too. */
 .transcript-user-bubble:not([data-open]) > .transcript-user-content { max-height: calc(19 * var(--lh-prose) * var(--text-prose)); overflow: hidden; }
-.transcript-user-bubble[data-collapsed] > .transcript-user-content { mask-image: linear-gradient(to bottom, var(--fg) 80%, transparent); }
+/* --find-fade: the share of the preview its fade hides, which find's reveal counts as hidden (UX wave U3b, landing 2's panel, scalpel-2#5) */
+.transcript-user-bubble[data-collapsed] > .transcript-user-content { --find-fade: 0.2; mask-image: linear-gradient(to bottom, var(--fg) calc((1 - var(--find-fade)) * 100%), transparent); }
 .transcript-user-content > div > * + * { margin-top: 8px; }
 .transcript-user-bubble > .transcript-quiet-button { display: block; margin-top: 6px; }
 .transcript-attachments { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -93,7 +94,9 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 .transcript-quiet-button:hover { color: var(--fg); }
 /* W2's overlay: time and Copy beside the bubble's foot on hover or focus, reserving no line under it. Only the desk's
    own chat bubble draws it now (it writes this markup by hand: an actions group inside the bubble's body); MAWS's
-   message draws the line below (UX wave U3b, decision 10). */
+   message draws the line below (UX wave U3b, decision 10). Where nothing can point (board 842) they are drawn at rest,
+   in the flow on a line of their own under the bubble, at the bubble's side as its row aligns it: beside it, a narrow
+   column or another human's bubble (drawn on the left) put them past the pane's edge. */
 .transcript-user-body > .transcript-user-actions {
   position: absolute;
   right: 100%;
@@ -110,12 +113,17 @@ button.transcript-chip:hover { background: var(--bg-hover); }
   transition: opacity 0.12s;
 }
 .transcript-user:hover .transcript-user-body > .transcript-user-actions, .transcript-user:focus-within .transcript-user-body > .transcript-user-actions { opacity: 1; }
+@media (hover: none) {
+  .transcript-user-body:has(> .transcript-user-actions) { display: flex; flex-direction: column; align-items: inherit; }
+  .transcript-user-body > .transcript-user-actions { position: static; margin: 0; opacity: 1; }
+}
 .transcript-user-body > .transcript-user-actions button:hover { color: var(--fg); }
 /* UX wave U3b (O-02; decision 10, R12 to R14, R20 to R22): one line under the bubble, at its side, laid out in the 16 px
    the message already has there, so the row is the bubble's height plus 16 px in every state: the time, Copy and Edit,
    shown on hover or focus within, then the caption, always shown and flush with the bubble's edge. At rest the controls
    take no width (they stay in the tab order: Tab reaches Copy and shows them), so the caption has the whole line and
    never moves; where the line cannot fit, the caption is what shrinks, cut with an ellipsis (its title holds it whole).
+   Where nothing can point (board 842) the controls are shown at rest, as on hover, and the caption has what is left.
    Copy and Edit keep 16 px of text height and overhang the line to 24 px targets, 7 px up into the bubble's bottom
    padding and 1 px down, 1 px clear of the turn line's button (which starts 2 px into its row) so a row placed up to
    0.5 px early by the list's rounding still leaves them apart (R21, amended 2026-11-17); their focus rings sit on those
@@ -140,6 +148,10 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 .transcript-user-line-actions { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 8px; width: 0; overflow: hidden; opacity: 0; transition: opacity 0.12s; }
 .transcript-user:hover .transcript-user-line-actions, .transcript-user:focus-within .transcript-user-line-actions { width: auto; overflow: visible; opacity: 1; }
 .transcript-user:hover .transcript-user-line-actions:not(:last-child), .transcript-user:focus-within .transcript-user-line-actions:not(:last-child) { margin-right: 8px; }
+@media (hover: none) {
+  .transcript-user-line-actions { width: auto; overflow: visible; opacity: 1; }
+  .transcript-user-line-actions:not(:last-child) { margin-right: 8px; }
+}
 .transcript-user-line-actions button { padding: 7px 2px 1px; margin: -7px -2px -1px; }
 .transcript-user-line-actions button:hover { color: var(--fg); }
 .transcript .transcript-user-line-actions button:focus-visible { outline-offset: 0; }
@@ -155,10 +167,12 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 .transcript-answer { padding: 4px 0 12px; line-height: var(--lh-prose); overflow-wrap: anywhere; }
 /* UX wave U3b (decision 12, Interfaces §C; ruled R15 and R22): the action row under the answer its mount placed it on:
    Copy, Fork from here and the time, always laid out, so hovering moves nothing, and shown on hover or focus within the
-   row. 20 px tall, it stands 12 px up in the answer's own bottom padding with 8 px under it: an answer that carries it is
-   16 px taller. Its controls' focus rings sit on their boxes, clear of the answer's last line and the next bubble. */
+   row, and always where nothing can point (board 842: a phone's desk gives neither). 20 px tall, it stands 12 px up in the
+   answer's own bottom padding with 8 px under it: an answer that carries it is 16 px taller. Its controls' focus rings
+   sit on their boxes, clear of the answer's last line and the next bubble. */
 .transcript-answer-actions { display: flex; align-items: center; gap: 8px; height: 20px; margin: -12px 0 8px; color: var(--fg-muted); font-size: var(--text-ui-sm); line-height: 20px; white-space: nowrap; opacity: 0; transition: opacity 0.12s; }
 .transcript-row:hover > .transcript-answer-actions, .transcript-row:focus-within > .transcript-answer-actions { opacity: 1; }
+@media (hover: none) { .transcript-answer-actions { opacity: 1; } }
 .transcript-answer-actions button:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); }
 .transcript-answer-actions button:disabled, .transcript-answer-actions button[aria-disabled="true"] { color: var(--fg-faint); } /* the word cut (N120): a greyed Fork keeps the keyboard */
 .transcript .transcript-answer-actions button:focus-visible { outline-offset: 0; }
@@ -215,8 +229,8 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 .transcript-prose [data-streamdown="code-block-copy-button"] { padding: 5px; }
 /* UX wave U3b (O-08; decision 8, R9 to R11): a table has one frame, Streamdown's wrapper, with one ground. The row that
    holds the copy control takes no height: the control stands at the frame's top right on the code control's ground,
-   shown on hover or focus within; the inner scroller keeps its sideways and downward scroll (and the 320 px bound) and
-   loses its border and ground. Cells wrap as before. */
+   shown on hover or focus within, and always where nothing can point (board 842); the inner scroller keeps its sideways
+   and downward scroll (and the 320 px bound) and loses its border and ground. Cells wrap as before. */
 .transcript-prose [data-streamdown="table-wrapper"] { position: relative; }
 .transcript-prose [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) {
   position: absolute;
@@ -233,6 +247,13 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 }
 .transcript-prose [data-streamdown="table-wrapper"]:hover > div:first-child:not(:last-child),
 .transcript-prose [data-streamdown="table-wrapper"]:focus-within > div:first-child:not(:last-child) { opacity: 1; }
+/* Where nothing can point, the control is drawn at rest, so it leaves the overlay for a line of its own above the
+   table, at its right, and covers no header cell (board 842). */
+@media (hover: none) {
+  .transcript-prose [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) {
+    position: static; display: flex; justify-content: flex-end; margin-bottom: 4px; padding: 0; border: 0; background: none; backdrop-filter: none; opacity: 1;
+  }
+}
 .transcript-prose [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) > div > button { padding: 5px; }
 .transcript-prose [data-streamdown="table-wrapper"] > div:last-child { border: 0; border-radius: 0; background: transparent; }
 .transcript-prose a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
@@ -404,6 +425,11 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 /* UX wave U1c (Design 6; Interfaces §E): a blocked row whose line names the grant's subject whole wraps it, its white space
    kept, so the whole command is on the line at any width; "Approve and retry" under it, or under the subject's block */
 .transcript-cell[data-names-whole] .transcript-cell-label { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* UX wave U3b, landing 2 (M10; decision 28): a call's label that holds find's current match is drawn whole while its
+   disclosure `label:<cell id>` is open (find alone opens it), wrapped as a names-whole label is; its line's glyph and
+   chevron keep to its first line */
+.transcript-cell-label[data-whole] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.transcript-cell-line:has(> .transcript-cell-label[data-whole]) { align-items: flex-start; }
 .transcript-blocked { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 2px 0 8px 19px; font-size: var(--text-ui-sm); }
 .transcript-tool-block .transcript-blocked { margin: 0 12px 12px; }
 .transcript-blocked-subject {
@@ -544,6 +570,7 @@ button.transcript-chip:hover { background: var(--bg-hover); }
 .transcript-receipt-top strong { font-weight: 500; }
 .transcript-receipt-review { margin-left: auto; color: var(--fg-muted); font-size: var(--text-ui-sm); opacity: 0; }
 .transcript-receipt:hover .transcript-receipt-review, .transcript-receipt:focus-within .transcript-receipt-review { opacity: 1; }
+@media (hover: none) { .transcript-receipt-review { opacity: 1; } } /* board 842: where nothing can point, always drawn */
 .transcript-receipt-review:hover { color: var(--fg); }
 .transcript-receipt-files { margin: 0; padding: 0; list-style: none; }
 .transcript-receipt-file { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; padding: 4px 14px; font-size: var(--text-ui-sm); text-align: left; }
@@ -643,6 +670,11 @@ button.transcript-glyph-overflow:hover { color: var(--fg); background: var(--bg-
 .transcript-boundary-words:focus-visible { outline-width: 2px; outline-style: solid; outline-offset: 2px; } /* the word cut (T50): its sentence's owner */
 .transcript-boundary .transcript-quiet-button { margin-top: 0; }
 .transcript-row[data-muted] { opacity: 0.55; }
+/* UX wave U3b, landing 2 (M7; decision 24): the bubble a prompt chord brought to the pane's top, tinted with the accent and
+   fading back over 1.2 s; none under reduced motion */
+.transcript-row[data-tint] .transcript-user-bubble { animation: transcript-prompt-tint 1.2s ease-out; }
+@keyframes transcript-prompt-tint { from { background-color: var(--accent-soft); } }
+@media (prefers-reduced-motion: reduce) { .transcript-row[data-tint] .transcript-user-bubble { animation: none; } }
 .transcript-not-in-context { padding-top: 6px; color: var(--fg-faint); font-size: var(--text-ui-sm); }
 
 /* Trouble: retries, reconnects, process exit, notices, errors */
@@ -888,3 +920,34 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-jump[data-state="input"] { width: auto; gap: 6px; padding: 0 12px; border-radius: 16px; color: var(--fg); font-size: var(--text-ui-sm); white-space: nowrap; }
 .transcript-jump-mark { color: var(--warning); }
 /* UX wave U1b end */
+
+/* UX wave U3b, landing 2 (M10; decisions 31 and 32, card 1's place A). The marks: every match and the current one, two
+   named highlights coloured from tokens; a marked word takes the mark's text colour, so a word in code loses its syntax
+   colour while marked (decision 31's accepted cost). */
+::highlight(transcript-find) { background-color: var(--find-mark); color: var(--fg); }
+::highlight(transcript-find-current) { background-color: var(--find-current); color: var(--bg-raised); }
+/* The pane's top, over the list: the pager's line across it, then the find bar at its right. The dock takes no press
+   where it draws nothing. */
+.transcript-top { position: absolute; inset: 0 0 auto; z-index: 10; display: flex; flex-direction: column; pointer-events: none; }
+.transcript-top > * { pointer-events: auto; }
+/* The bar: a box at the transcript's top right, Claude Desktop's 320 by 44 over the text, with the in-app browser's
+   bar's parts and tokens (tools/browser/chrome/FindBar.tsx): a 28 px field on the strong edge, the count in 12 px muted
+   tabular figures, 28 px glyph buttons 2 px apart. */
+.transcript-find { align-self: flex-end; width: 320px; max-width: calc(100% - 16px); margin: 8px 8px 0 0; padding: 0 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-overlay); box-shadow: var(--shadow-strip); color: var(--fg); font-family: var(--font-ui); font-size: var(--text-ui); }
+.transcript-find-row { display: flex; align-items: center; gap: 2px; height: 42px; }
+.transcript-find-field { flex: 1 1 auto; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg); color: var(--fg); font: inherit; outline-color: var(--accent); }
+.transcript-find-field::placeholder { color: var(--fg-faint); }
+.transcript-find-field:focus-visible { outline-width: 2px; outline-style: solid; }
+/* The count's slot: as wide as the wider of its widest count and "Searching…", the value right-aligned in it, so the field
+   keeps one width in every state */
+.transcript-find-count { display: grid; flex: none; justify-items: end; padding: 0 6px; color: var(--fg-muted); font-size: var(--text-ui-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.transcript-find-count::before { content: attr(data-widest); grid-area: 1 / 1; visibility: hidden; }
+.transcript-find-count::after { content: attr(data-searching); grid-area: 1 / 1; visibility: hidden; }
+.transcript-find-count > span:not(.sr-only) { grid-area: 1 / 1; }
+/* Earlier messages, a row of the box's own under the field: decision 33's button, sessions/ui.ts SECONDARY at the bar's
+   12 px, or the words while it asks */
+.transcript-find-more { display: flex; align-items: center; height: 28px; margin-bottom: 8px; }
+.transcript-find-earlier { flex: none; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--fg); font-size: var(--text-ui-sm); line-height: 18px; white-space: nowrap; }
+.transcript-find-earlier:hover { background: var(--bg-hover); }
+.transcript-find-earlier:focus-visible { outline: 2px solid var(--accent); }
+.transcript-find-searching { padding: 0 6px; color: var(--fg-muted); font-size: var(--text-ui-sm); white-space: nowrap; }

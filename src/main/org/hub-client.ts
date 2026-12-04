@@ -163,7 +163,7 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
  */
 export const ERROR_CODES: ReadonlySet<string> = new Set([
   'bad-link', 'bad-name', 'bad-shape', 'bad-signature', 'busy', 'confirmed', 'conflict', 'contested', 'credential-taken', 'different-key',
-  'expired', 'fence-failed', 'genesis-member', 'hub-unavailable', 'hub-updating', 'key-exhausted', 'key-expired', 'key-held', 'key-posted',
+  'expired', 'fence-failed', 'foreign-site', 'genesis-member', 'hub-unavailable', 'hub-updating', 'key-exhausted', 'key-expired', 'key-held', 'key-posted',
   'key-purged', 'key-revoked', 'last-key', 'malformed', 'method-not-allowed', 'mint-failed', 'name-taken', 'no-endpoint', 'no-key',
   'no-member', 'no-ref', 'no-state', 'not-a-member', 'not-active', 'not-admin', 'not-bound', 'not-configured', 'not-enrolled', 'not-found',
   'not-head', 'not-key-holder', 'not-listed', 'not-on-rl1', 'not-org-admin', 'not-renewed', 'not-retired', 'not-yours', 'prefix-mismatch', 'ref-taken', 'removed',

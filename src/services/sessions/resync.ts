@@ -5,6 +5,7 @@
 // filter, which drops for the fold what it already holds. Every other listener of `session.eventBatch`, and the windows,
 // still receive every batch: for them the burst's events are new.
 import type { SessionEvent } from '@shared/graph/events';
+import { liveEventIdOf } from '@shared/graph/event-id';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { EventsSnapshot } from '@shared/ipc/schema/session';
@@ -24,13 +25,9 @@ export interface FoldPosition {
 // The launch an event of `appSessionId` belongs to, read from its id (`${appSessionId}:${launchId}:${seq}:${i}`, the
 // normaliser's form); null for an event that is not a launch's (main's own, `seq: null`, or another id form).
 export function launchOf(appSessionId: AppSessionId, event: SessionEvent): string | null {
-  const prefix = `${appSessionId}:`;
-  if (event.seq === null || !event.id.startsWith(prefix)) return null;
-  const rest = event.id.slice(prefix.length);
-  const index = rest.lastIndexOf(':');
-  const seqAt = index > 0 ? rest.lastIndexOf(':', index - 1) : -1;
-  if (seqAt <= 0 || rest.slice(seqAt + 1, index) !== String(event.seq)) return null;
-  return rest.slice(0, seqAt);
+  if (event.seq === null || !event.id.startsWith(`${appSessionId}:`)) return null;
+  const live = liveEventIdOf(event.id); // the one reading of the form (UX wave U3b, landing 2)
+  return live !== null && live.seq === event.seq && event.id === `${appSessionId}:${live.launchId}:${live.seq}:${live.n}` ? live.launchId : null;
 }
 
 // Per row, the position the fold reached, advanced over every event it lets through (the resync's pages, the burst,

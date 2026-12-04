@@ -68,6 +68,7 @@ import { openChosenFor } from './open-chosen';
 import { folderFromEnd, measureIn } from './path-cut';
 import { FILES_ROW_HEIGHT, indent, rowFonts, useWidth } from './row-metrics';
 import { listingKey, useFiles } from './store';
+import { useHoldsWhileShown, useShown } from '../../../app/shown'; // perf-under-load M7
 import { closeAnswered, fileKey, fileOfTab, FILES_TOOL_ID, keep, sideFileOf, type FilesTabParams } from './tabs';
 import { basename, expandTo, firstRoot, roleOf, rootsFor, rowsOf, sameFile, workingRoot, type ListedRow, type RootRole, type TreeRow } from './tree';
 import { FILE_WIDTH_MIN, treeOf, treePlace, TREE_WIDTH_DEFAULT, TREE_WIDTH_MIN, useTreeState } from './tree-state';
@@ -399,25 +400,38 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
   // is listed then.
   const unstarted = useSetup((s) => (session ? '' : unstartedRootsKey(s.intents.get(appSessionId))));
   const declared = session ? [...rootsFor(session).map((c) => c.path), folder?.launch, folder?.path].join('\0') : unstarted; // U8c-2: and when the launch or the working folder changes
-  useEffect(() => useFiles.getState().list(appSessionId, null), [appSessionId, declared]);
+  // perf-under-load M7, Landing 2 confirming review (board 951): only while the tree is shown; a change made while it is
+  // hidden is listed once when it is shown again
+  const onScreen = useShown();
+  const rootsListed = useRef<string | null>(null); // the session and directories the roots were last listed for
+  useEffect(() => {
+    const asked = `${appSessionId}\n${declared}`;
+    if (!onScreen || rootsListed.current === asked) return;
+    rootsListed.current = asked;
+    useFiles.getState().list(appSessionId, null);
+  }, [appSessionId, declared, onScreen]);
   // Watches follow the expanded directories that are shown: one under a collapsed parent keeps its expansion in memory
   // but is not watched (nor listed) while hidden. Declared before the listing effect, so a first listing waits for its
   // watch.
   const shown = rows.flatMap((row) => (row.kind !== 'notice' && row.expanded ? [row.path] : [])).join('\0'); // NUL: the one byte no path holds
+  // perf-under-load M7 (board 951): and only while the tool itself is shown; hidden (a collapsed panel, a page over it, a
+  // hidden window) it holds no watch past the grace, keeps what it drew, and lists again on return
+  useHoldsWhileShown(shown === '' ? [] : shown.split('\0').map((path) => listingKey(appSessionId, path)), (key) => {
+    const hold = useFiles.getState().watch(appSessionId, key.slice(key.indexOf('\n') + 1), 'files');
+    return (keep) => hold.release(keep);
+  });
+  // perf-under-load M7, group C fix (board 951): and again when the tool is shown again, for a folder whose listing went
+  // while it was hidden (invalidated in the grace), so no expanded folder is left blank
   useEffect(() => {
-    const holds = shown === '' ? [] : shown.split('\0').map((path) => useFiles.getState().watch(appSessionId, path));
-    return () => holds.forEach((hold) => hold.release());
-  }, [appSessionId, shown]);
-  useEffect(() => {
-    if (shown === '') return;
+    if (shown === '' || !onScreen) return;
     for (const path of shown.split('\0')) if (!useFiles.getState().listing(appSessionId, path)) useFiles.getState().list(appSessionId, path);
-  }, [appSessionId, shown]);
+  }, [appSessionId, shown, onScreen]);
 
   // UX wave U6b-3a (M2 decision 1): the git store's watch of the working folder, the drawn tree's while it is drawn, and
   // the status it holds; none: no Changed group and no mark (decision 3).
   const machine = machineFor(appSessionId);
   const working = folder?.path || null; // '' is a session with no folder: no checkout
-  useEffect(() => (working === null ? undefined : useGit.getState().watch(machine, working, appSessionId)), [machine, working, appSessionId]);
+  useHoldsWhileShown(working === null ? [] : [`${checkoutKey(machine, working)}\n${appSessionId}`], () => useGit.getState().watch(machine, working!, appSessionId, 'files', { diff: false })); // perf-under-load M7: while shown
   const gitKey = working === null ? null : checkoutKey(machine, working);
   const status = useGit((s) => (gitKey === null ? null : (s.entries.get(gitKey)?.status ?? null)));
   const changes = useMemo(() => (status === null ? [] : changedRows(status)), [status]);
@@ -437,13 +451,15 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
   // sweep): the trees of one session draw the same directories.
   const seen = useRef<{ key: string; set: string } | null>(null);
   useEffect(() => {
-    if (status === null || gitKey === null) return;
+    // perf-under-load M7, Landing 2 confirming review (board 951): hidden, the tree takes no status in, whoever else holds
+    // its folders; shown again, it compares the status then with the last it drew from, and lists once if the set moved
+    if (status === null || gitKey === null || !onScreen) return;
     const set = statusSet(status);
     const last = seen.current;
     seen.current = { key: gitKey, set };
     if (last === null || last.key !== gitKey || last.set === set || shown === '' || !firstToRelist(status, appSessionId)) return;
     for (const path of shown.split('\0')) if (pathUnder(status.repoRoot, path) !== null) useFiles.getState().list(appSessionId, path);
-  }, [status, gitKey, shown, appSessionId]);
+  }, [status, gitKey, shown, appSessionId, onScreen]);
 
   // A Changed row's click (decision 6): a file on disk opens as a tree row's does; a folder opens in the tree; a row with
   // nothing on disk, and one outside every listed root (R6), opens Review on Uncommitted at its entry.

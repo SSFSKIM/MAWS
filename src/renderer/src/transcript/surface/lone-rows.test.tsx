@@ -75,7 +75,7 @@ async function session(b: ReturnType<typeof builder>) {
 // The bridge's status event, as main sends it, for the connection that re-asks after a reload
 function statusBridge() {
   const listeners = new Map<string, (payload: unknown) => void>();
-  const bridge = { on: (name: string, listener: (payload: unknown) => void) => { listeners.set(name, listener); return () => listeners.delete(name); } } as unknown as MawsBridge;
+  const bridge = { on: (name: string, listener: (payload: unknown) => void) => { listeners.set(name, listener); return () => listeners.delete(name); }, onSessionEvents: () => () => {} } as unknown as MawsBridge;
   return { bridge, emit: (appSessionId: AppSessionId) => act(() => listeners.get('session.status')?.({ appSessionId, status: useSessions.getState().engine.get(appSessionId) })) };
 }
 const lone = (name: string) => {

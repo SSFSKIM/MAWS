@@ -23,6 +23,7 @@ import { ChannelError, connectChannel, isSignedOrgState, readMessage, SUB_CREDIT
 import { backoff } from '../hub/socket';
 import { laneACard, laneACards, laneBCards, type Card, type CardSession, type Raised } from './cards';
 import { machineSocket, type MachineSocket } from './carrier';
+import { SHEET_WITHDRAWN } from '@shared/sheet/cards';
 import type { DeviceRecord } from './device-store';
 
 export type { CardSession } from './cards';
@@ -35,7 +36,7 @@ const BUILD = `desk-web/${(import.meta.env.VITE_DESK_WEB_BUILD as string | undef
 
 /** The channel identity of this browser's `web-cards` device in `org`. */
 export function cardsIdentity(org: string, record: DeviceRecord): DeviceIdentity {
-  return { org, member: record.member, device: record.deviceId, clientClass: 'web-cards', channelKey: { privateKey: record.channelKey, pub: record.channelPub }, build: BUILD, capabilities: ['rl2.sheet-cards'] };
+  return { org, member: record.member, device: record.deviceId, clientClass: 'web-cards', channelKey: { privateKey: record.channelKey, pub: record.channelPub }, build: BUILD, capabilities: ['rl2.sheet-cards', SHEET_WITHDRAWN] };
 }
 
 const sockets = new Map<string, MachineSocket>();

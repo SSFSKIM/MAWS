@@ -62,3 +62,14 @@ describe('sheetItemsOf', () => {
     ]);
   });
 });
+
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4, N21): a record a
+// moved conversation keeps stays under its storage session's directory.
+describe('sheetItemsOf, of a record another session keeps (the question sheet’s C8, M4)', () => {
+  it('keeps the storage session’s id and names the keeper as the item’s session', () => {
+    const KEEPER = '5eed0000-0000-4000-8000-0000000000c8';
+    const items = sheetItemsOf(APP, { ...model([question('q1')]), keeper: KEEPER, keeperGen: 1 } as SheetModel);
+    expect(items.map((one) => [one.id, one.sessionId])).toEqual([[`sheet:${SESSION}:q1`, KEEPER]]);
+    expect(questionOfItem(items[0]!.id)).toEqual({ session: SESSION, questionId: 'q1' });
+  });
+});

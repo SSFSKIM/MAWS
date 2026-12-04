@@ -487,6 +487,8 @@ describe('sheet.list (A2, N18, N23)', () => {
     const [a, b] = [await w.open(a1, A), await w.open(b1, B)];
     await a.whole(T1); // a read of an answerable sheet locates the door, the machine's state
     await until(() => w.service.door().known, 'the door located');
+    // C8 (M4's fix round): a record read while its seed was being written is unreadable, and withheld, until read again
+    await until(() => [T1, R1, T2, R2].every((id) => w.service.summary(id)?.unreadable === false), 'every record read whole');
     const listed = (answer: Awaited<ReturnType<typeof b.list>>) => {
       if (!answer.ok) return answer;
       const output = answer.output as { sessions: { session: string }[]; door: unknown };

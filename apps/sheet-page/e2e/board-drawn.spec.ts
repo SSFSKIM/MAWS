@@ -3,13 +3,14 @@
 // The stand-in replays the pin's own door steps and decides nothing, so a press's line is judged by what the stand-in
 // was handed and by the store it left. A card touched while its task reads Updated sends a `seen` (P13): where a test
 // presses an Updated task's card it sends that `seen` first, with nothing staged, before it stages the step it judges.
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import type { Page, Route } from '@playwright/test';
 import { storeOf } from '../../../test/support/task-board-records';
+import { drawnToolbar, toolbarRowsProblems } from '../../../test/support/task-toolbar';
 import { BAR } from './fixtures';
-import { ASKER, expect, test } from './board';
+import { ASKER, boardRead, expect, test } from './board';
 import type { Mawsd } from './rig';
 
 const THREAD = '7d000000-0000-4000-8000-0000000000b9'; // a thread for the asker, so a stopped one can be woken
@@ -20,6 +21,8 @@ const row = (page: Page, id: string) => page.locator(`[data-task-row="${id}"]`);
 const card = (page: Page, id: string) => page.locator(`[data-task-card="${id}"]`);
 const field = (page: Page, id: string) => page.getByLabel(`Your note on ${id}`);
 const press = (page: Page, id: string, name: string) => card(page, id).getByRole('button', { name, exact: true });
+const reasonField = (page: Page, id: string) => card(page, id).getByLabel(`Your reason to reopen ${id}`, { exact: true });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const lines = (call: { stdin: string }) => call.stdin.split('\n').filter((line) => line !== '');
 const lineOf = (call: { stdin: string }) => JSON.parse(lines(call)[0]!) as Record<string, unknown>;
 const storeTask = (mawsd: Mawsd, id: string) => (JSON.parse(mawsd.board.store()!) as { tasks: Record<string, { seenSeq: number; state: string }> }).tasks[id]!;
@@ -86,9 +89,9 @@ async function loseNextAnswer(page: Page, mawsd: Mawsd): Promise<void> {
   );
 }
 
-/** A store of the pin's `done-current` before its step, changed by `change`, put in place as the door replaces it. */
-function seedChanged(mawsd: Mawsd, change: (tasks: Record<string, Record<string, unknown>>) => void): void {
-  const store = JSON.parse(storeOf('done-current', 'before')!) as { tasks: Record<string, Record<string, unknown>> };
+/** A store of the pin's `done-current` before its step (or of the step named), changed by `change`, put in place as the door replaces it. */
+function seedChanged(mawsd: Mawsd, change: (tasks: Record<string, Record<string, unknown>>) => void, step = 'done-current'): void {
+  const store = JSON.parse(storeOf(step, 'before')!) as { tasks: Record<string, Record<string, unknown>> };
   change(store.tasks);
   mkdirSync(join(mawsd.home, 'tasks'), { recursive: true });
   const path = join(mawsd.home, 'tasks', 'state.json');
@@ -273,6 +276,8 @@ test.describe('the acts', () => {
     await expect(card(page, 't1').locator('[data-task-not-sent]')).toContainText('The answer to what you sent was not received.');
     await expect(card(page, 't1').locator('textarea')).toHaveCount(0);
     for (const name of ['Decline', 'Comment', 'Done']) await expect(press(page, 't1', name)).toHaveCount(0);
+    await expect(press(page, 't1', 'Reopen'), 'the unanswered Done comes first (B6’s W19)').toHaveCount(0);
+    await expect(reasonField(page, 't1')).toHaveCount(0);
     board.board.stage('same-line-twice');
     await press(page, 't1', 'Send again').click();
     await expect.poll(() => board.board.acts().length).toBe(3);
@@ -280,6 +285,17 @@ test.describe('the acts', () => {
     expect(second!.stdin).toBe(first!.stdin);
     await expect(card(page, 't1').locator('[data-task-not-sent]')).toHaveCount(0, { timeout: 10_000 });
     await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible();
+
+    // the Done answered with the verdict it first gave its key: the card offers Reopen, whose line goes under a new key
+    await expect(press(page, 't1', 'Reopen')).toBeVisible();
+    board.board.stage('reopen-a-done');
+    await reasonField(page, 't1').fill('the console still asks for a login');
+    await press(page, 't1', 'Reopen').click();
+    await expect.poll(() => board.board.acts().length).toBe(4);
+    const reopen = lineOf(board.board.acts()[3]!);
+    expect(reopen).toMatchObject({ act: 'reopen', task: 't1', revision: 2, text: 'the console still asks for a login' });
+    expect(reopen.key).not.toBe(lineOf(first!).key);
+    await expect(press(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
   });
 
   test('a task closed elsewhere while its card is open is drawn from the store, and an act on it leaves a note at the list’s head (K15)', async ({ page, board }) => {
@@ -299,7 +315,7 @@ test.describe('the acts', () => {
     await expect(page.locator('[data-task-second]')).toHaveCount(0);
   });
 
-  test('the Closed tab lists the closed tasks, and their cards offer no act (K6, K14)', async ({ page, board }) => {
+  test('the Closed tab lists the closed tasks, and their cards offer Reopen and no other act (K6, K14; B6’s K26)', async ({ page, board }) => {
     board.board.replace('done-current', 'after'); // t1 done
     await page.setViewportSize({ width: 1280, height: 860 });
     await open(page, board);
@@ -308,18 +324,19 @@ test.describe('the acts', () => {
     await expect(row(page, 't1').locator('[data-task-who]')).toHaveText('Done by you · quayside · session 5eed0000');
     await expect(page.getByText('A closed task is kept for 30 days.')).toBeVisible();
     await row(page, 't1').click();
-    await expect(card(page, 't1')).toContainText('The asker can reopen it. It is kept for 30 days.');
-    await expect(card(page, 't1').getByRole('button', { name: 'Done', exact: true })).toHaveCount(0);
+    await expect(press(page, 't1', 'Reopen')).toBeVisible({ timeout: 10_000 }); // the stand-in plays a door of the set's version 6
+    await expect(card(page, 't1').locator('[data-task-closing="done"] + p')).toHaveText('It is kept for 30 days.');
+    for (const name of ['Decline', 'Comment', 'Done']) await expect(press(page, 't1', name)).toHaveCount(0);
     await expect(card(page, 't1').locator('textarea')).toHaveCount(0);
   });
 
-  test('a tag chosen on a card filters the list, and its chip removes the filter (K17)', async ({ page, board }) => {
+  test('a tag chosen on a card sets the toolbar’s Tag filter, and Show all clears it (K17, B6’s K21)', async ({ page, board }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await open(page, board, '/tasks/t2');
     await card(page, 't2').getByRole('button', { name: 'keys' }).click();
     await expect(page.locator('[data-task-row]')).toHaveCount(1);
-    await expect(page.locator('[data-task-filter="keys"]')).toBeVisible();
-    await page.getByRole('button', { name: 'Show every task, not only keys' }).click();
+    await expect(page.locator('[data-task-toolbar]').getByRole('button', { name: 'Tag: keys' })).toHaveText('keys');
+    await page.locator('[data-task-hidden]').getByRole('button', { name: 'Show all' }).click();
     await expect(page.locator('[data-task-row]')).toHaveCount(2);
   });
 });
@@ -571,5 +588,634 @@ test.describe('a board that is empty, cannot be read, or is away (K16)', () => {
     await expect(body.locator('b')).toHaveCount(0);
     await expect(body).toContainText('<b>bold</b>');
     expect(remote).toEqual([]);
+  });
+});
+
+// The Task Board's B6, M4 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M4's Proves; F.e, F.f,
+// F.h; K19 to K25, W15 to W18): the times on a row and on the card's head, the toolbar's sorts, filters and search, what a
+// view hides, and what the page keeps of its view, over the stand-in at the set's version 6 and at 5.
+const MINUTE = 60_000;
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+/** A task unchanged since it was created: both times one instant, read once (two reads of the clock can differ by a millisecond, which a row draws as a change). */
+const unchanged = (at: string) => ({ createdAt: at, updatedAt: at });
+const FULL = String.raw`[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M`;
+const toolbar = (page: Page) => page.locator('[data-task-toolbar]');
+const control = (page: Page, name: 'project' | 'class' | 'tag' | 'sort') => toolbar(page).locator(`[data-task-view="${name}"]`);
+const searchField = (page: Page) => toolbar(page).getByRole('searchbox', { name: 'Search tasks' });
+const groups = (page: Page) => page.locator('[data-task-group]').evaluateAll((all) => all.map((group) => [group.getAttribute('data-task-group'), [...group.querySelectorAll('[data-task-row]')].map((entry) => entry.getAttribute('data-task-row'))]));
+const rowIds = (page: Page) => page.locator('[data-task-row]').evaluateAll((all) => all.map((entry) => entry.getAttribute('data-task-row')));
+const keptView = (page: Page) => page.evaluate(() => localStorage.getItem('maws.sheet.board-view'));
+
+async function choose(page: Page, name: 'project' | 'class' | 'tag' | 'sort', item: string): Promise<void> {
+  await control(page, name).click();
+  await page.getByRole('menuitemradio', { name: item, exact: true }).click();
+  await expect(page.getByRole('menu')).toHaveCount(0);
+}
+
+async function menuOf(page: Page, name: 'project' | 'class' | 'tag' | 'sort'): Promise<string[]> {
+  await control(page, name).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  const items = await page.getByRole('menuitemradio').allTextContents();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  return items;
+}
+
+/** The store as it stands, changed by `change` and put in place as the door replaces it (a revise from the shell, as far as the board can tell). */
+function changeStore(mawsd: Mawsd, change: (tasks: Record<string, Record<string, unknown>>) => void): void {
+  const store = JSON.parse(mawsd.board.store()!) as { seq: number; tasks: Record<string, Record<string, unknown>> };
+  change(store.tasks);
+  store.seq += 1;
+  const path = join(mawsd.home, 'tasks', 'state.json');
+  writeFileSync(`${path}.next`, JSON.stringify(store, null, 1));
+  renameSync(`${path}.next`, path);
+}
+
+/**
+ * done-current's two tasks with times of their own, and three more of t2's asker: t1 blocking, revised 5 minutes ago and
+ * Updated; t2 needed, unchanged since it was created 3 hours ago; t3 blocking, unchanged; t4 needed, earlier due and
+ * tagged fare, changed 30 minutes ago; t5 optional, its body the one place "paper" is written.
+ */
+function seedFive(mawsd: Mawsd): void {
+  seedChanged(mawsd, (tasks) => {
+    Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE) });
+    Object.assign(tasks.t2!, unchanged(ago(180 * MINUTE)));
+    tasks.t3 = { ...tasks.t2!, id: 't3', born: 3, class: 'blocking', title: 'Pay the proof invoice', due: null, tags: [], ...unchanged(ago(100 * MINUTE)) };
+    tasks.t4 = { ...tasks.t2!, id: 't4', born: 4, title: 'Renew the harbour key', due: '2026-12-20', tags: ['fare'], createdAt: ago(90 * MINUTE), updatedAt: ago(30 * MINUTE) };
+    tasks.t5 = { ...tasks.t2!, id: 't5', born: 5, class: 'optional', title: 'Order a proof', body: 'A paper proof of the harbour map.', due: null, tags: [], ...unchanged(ago(80 * MINUTE)) };
+  });
+}
+
+test.describe('the times, the toolbar and the kept view (B6: F.e, F.f; K19 to K25)', () => {
+  test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+  test('a row says when its task was created and, once it changed, when; the card’s head both in full; a seen moves no time; a revise does (K22, K23)', async ({ page, board }) => {
+    seedFive(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await expect(row(page, 't1').locator('.transcript-badge')).toHaveText(/^Updated [5-6]m$/);
+    await expect(row(page, 't4').locator('[data-task-changed]')).toHaveText(/^updated (30|31)m$/);
+    await expect(row(page, 't2').locator('[data-task-changed]'), 'unchanged since it was created').toHaveCount(0);
+    await expect(row(page, 't2').locator('[data-task-age]')).toHaveText('created 3h');
+    await expect(row(page, 't2').locator('[data-task-due]')).toHaveText(/^due Jan 5/);
+
+    // the card's head: both in full, equal for a task never changed
+    await row(page, 't2').click();
+    const times = card(page, 't2').locator('[data-task-times]');
+    await expect(times).toHaveText(new RegExp(`^Created ${FULL} · Updated ${FULL}$`));
+    const [created, updated] = (await times.textContent())!.replace(/^Created /, '').split(' · Updated ');
+    expect(updated, 'both drawn, though equal').toBe(created);
+
+    // a seen clears the badge and leaves the time: the row then says "updated" and the same age
+    await row(page, 't1').click();
+    await expect.poll(() => board.board.acts().length).toBe(1);
+    await expect(row(page, 't1').locator('.transcript-badge')).toHaveCount(0, { timeout: 5_000 });
+    await expect(row(page, 't1').locator('[data-task-changed]')).toHaveText(/^updated [5-6]m$/);
+    await expect(card(page, 't1').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL} · Updated ${FULL}$`));
+    const [t1Created, t1Updated] = (await card(page, 't1').locator('[data-task-times]').textContent())!.replace(/^Created /, '').split(' · Updated ');
+    expect(t1Updated).not.toBe(t1Created);
+
+    // revised from the shell: within two seconds its row says so
+    changeStore(board, (tasks) => void Object.assign(tasks.t2!, { revision: 2, agentSeq: 5, updatedAt: new Date().toISOString() }));
+    await expect(row(page, 't2').locator('[data-task-changed], .transcript-badge')).toHaveText(/^(updated|Updated) (now|\d+m)$/, { timeout: 2_000 });
+  });
+
+  test('each sort orders the rows under their headings; the Closed tab has its own, "Recently closed" its default (K20)', async ({ page, board }) => {
+    seedFive(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await expect(control(page, 'sort')).toHaveText('Sort: Board order');
+    await expect.poll(() => groups(page)).toEqual([['blocking', ['t1', 't3']], ['needed', ['t4', 't2']], ['optional', ['t5']]]);
+    expect(await menuOf(page, 'sort')).toEqual(['Board order', 'Recently updated', 'Newest', 'Oldest', 'Due date']);
+    await choose(page, 'sort', 'Newest');
+    await expect.poll(() => groups(page)).toEqual([['blocking', ['t3', 't1']], ['needed', ['t4', 't2']], ['optional', ['t5']]]);
+    await choose(page, 'sort', 'Oldest');
+    await expect.poll(() => groups(page)).toEqual([['blocking', ['t1', 't3']], ['needed', ['t2', 't4']], ['optional', ['t5']]]);
+    await choose(page, 'sort', 'Recently updated');
+    await expect.poll(() => groups(page)).toEqual([['blocking', ['t1', 't3']], ['needed', ['t4', 't2']], ['optional', ['t5']]]);
+    await choose(page, 'sort', 'Due date');
+    await expect.poll(() => groups(page)).toEqual([['blocking', ['t1', 't3']], ['needed', ['t4', 't2']], ['optional', ['t5']]]);
+    await expect(page.locator('[data-task-group="blocking"] h3')).toHaveText('□Blocking2');
+
+    // the Closed tab: three closed in another order than their ids'
+    changeStore(board, (tasks) => {
+      for (const [id, seq] of [['t2', 9], ['t3', 7], ['t5', 8]] as const) Object.assign(tasks[id]!, { state: 'done', closed: { how: 'done', seq, at: ago(seq * MINUTE), text: '' } });
+    });
+    await page.getByRole('tab', { name: 'Closed' }).click();
+    await expect(control(page, 'sort')).toHaveText('Sort: Recently closed');
+    await expect.poll(() => rowIds(page)).toEqual(['t2', 't5', 't3']);
+    await expect(row(page, 't2').locator('[data-task-age]')).toHaveText(/^created 3h · closed \d+m$/); // ages follow the board’s minute clock, which dates from before this closing
+    expect(await menuOf(page, 'sort')).toEqual(['Recently closed', 'Newest', 'Oldest']);
+    await choose(page, 'sort', 'Newest');
+    await expect.poll(() => rowIds(page)).toEqual(['t5', 't3', 't2']);
+  });
+
+  test('a class and a tag chosen narrow the list, the search further; the line under the toolbar counts what is hidden; Show all clears all four (K21, K24, K25)', async ({ page, board }) => {
+    seedFive(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await expect.poll(() => rowIds(page)).toHaveLength(5);
+    expect(await menuOf(page, 'project')).toEqual(['All', 'quayside']);
+    expect(await menuOf(page, 'class')).toEqual(['All', 'Blocking', 'Needed', 'Optional']);
+    expect(await menuOf(page, 'tag')).toEqual(['All', 'fare', 'keys']);
+    await choose(page, 'project', 'quayside');
+    await choose(page, 'class', 'Needed');
+    await expect.poll(() => rowIds(page)).toEqual(['t4', 't2']);
+    await expect(page.locator('[data-task-hidden]')).toHaveText('2 of 5 shown□2 blocking hiddenShow all');
+    await choose(page, 'tag', 'fare');
+    await expect.poll(() => rowIds(page)).toEqual(['t4']);
+    await searchField(page).fill('HARBOUR key');
+    await expect.poll(() => rowIds(page)).toEqual(['t4']);
+    await searchField(page).fill('paper');
+    await expect(page.locator('[data-task-list-note="no-match"]')).toHaveText('No task matches.Show all');
+    await expect(page.locator('[data-task-hidden]')).toHaveText('0 of 5 shown□2 blocking hidden');
+    await expect(page.getByRole('tab', { name: /Open/ })).toHaveText('Open5'); // the tab counts every open task
+    await page.locator('[data-task-list-note="no-match"]').getByRole('button', { name: 'Show all' }).click();
+    await expect.poll(() => rowIds(page)).toEqual(['t1', 't3', 't4', 't2', 't5']);
+    await expect(searchField(page)).toHaveValue('');
+    await expect(toolbar(page).getByRole('button')).toHaveText(['Project', 'Priority', 'Tag', 'Sort: Board order']);
+    await expect(page.locator('[data-task-hidden]')).toHaveCount(0);
+    await searchField(page).fill('paper');
+    await expect.poll(() => rowIds(page)).toEqual(['t5']);
+    await expect(page.locator('[data-task-hidden]')).toHaveText('1 of 5 shown□2 blocking hiddenShow all');
+    expect(board.board.acts(), 'nothing of the view wrote').toEqual([]);
+  });
+
+  test('the page keeps each tab’s sort and class across a reload, and nothing the board sent; an unreadable value is the default view; a refusal deletes nothing; Unpair deletes it (W17)', async ({ page, board }) => {
+    test.setTimeout(120_000);
+    seedFive(board);
+    const errors: string[] = []; // what the page threw
+    page.on('pageerror', (error) => void errors.push(error.message));
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await choose(page, 'project', 'quayside');
+    await choose(page, 'class', 'Needed');
+    await choose(page, 'tag', 'fare');
+    await choose(page, 'sort', 'Newest');
+    await searchField(page).fill('harbour');
+    await expect.poll(() => rowIds(page)).toEqual(['t4']);
+    await page.getByRole('tab', { name: 'Closed' }).click();
+    await choose(page, 'class', 'Blocking');
+    await choose(page, 'sort', 'Oldest');
+    const kept = await keptView(page);
+    expect(kept, 'the whole stored value, exactly').toBe(JSON.stringify({ version: 1, open: { class: 'needed', sort: 'newest' }, closed: { class: 'blocking', sort: 'oldest' } }));
+    for (const sent of ['fare', 'quayside', 'harbour', 't4', 'Renew']) expect(kept, `the kept value holds no ${sent}`).not.toContain(sent);
+
+    await page.reload();
+    await expect(page.locator('[data-task-list]')).toBeVisible({ timeout: 20_000 });
+    await expect(control(page, 'class')).toHaveText('Needed');
+    await expect(control(page, 'sort')).toHaveText('Sort: Newest');
+    await expect(control(page, 'tag'), 'a tag lasts for the tab’s life alone').toHaveText('Tag');
+    await expect(control(page, 'project')).toHaveText('Project');
+    await expect(searchField(page)).toHaveValue('');
+    await expect.poll(() => groups(page)).toEqual([['needed', ['t4', 't2']]]);
+    await page.getByRole('tab', { name: 'Closed' }).click();
+    await expect(control(page, 'class')).toHaveText('Blocking');
+    await expect(control(page, 'sort')).toHaveText('Sort: Oldest');
+
+    // a value that cannot be read: the default view, and no error
+    await page.evaluate(() => localStorage.setItem('maws.sheet.board-view', '{ not json'));
+    await page.reload();
+    await expect(page.locator('[data-task-list]')).toBeVisible({ timeout: 20_000 });
+    await expect(toolbar(page).getByRole('button')).toHaveText(['Project', 'Priority', 'Tag', 'Sort: Board order']);
+    await expect.poll(() => rowIds(page)).toEqual(['t1', 't3', 't4', 't2', 't5']);
+    expect(errors).toEqual([]);
+
+    // mawsd refuses this browser: the pairing screen, and the kept view stands
+    await choose(page, 'sort', 'Due date');
+    const value = await keptView(page);
+    const [browser] = await board.browsers();
+    expect((await board.cli('sheet', 'unpair', browser!.id)).code).toBe(0);
+    await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible({ timeout: 20_000 });
+    expect(await keptView(page), 'a refusal deletes nothing').toBe(value);
+
+    // paired again, the view as kept; the person's Unpair deletes it with every key of the page's prefix
+    await board.pair(page);
+    await expect(control(page, 'sort')).toHaveText('Sort: Due date', { timeout: 20_000 });
+    await page.getByRole(BAR).getByRole('button', { name: 'Menu' }).click();
+    await page.getByRole('menuitem', { name: 'Unpair this browser' }).click();
+    await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible();
+    expect(await keptView(page)).toBeNull();
+  });
+});
+
+test.describe('over a sminos older than the set’s version 6 (B6: F.h; W18)', () => {
+  test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } }, boardSet: 5 });
+
+  test('a store a newer sminos wrote: no row says when it changed, the card’s head says when it was created alone, no reopen is drawn, and no sort is by update', async ({ page, board }) => {
+    seedChanged(board, (tasks) => {
+      Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE), reopens: [{ seq: 2, at: ago(6 * MINUTE), text: 'the console still asks for a login', was: { how: 'done', seq: 1, at: ago(60 * MINUTE), text: 'logged in' } }] });
+      Object.assign(tasks.t2!, { createdAt: ago(180 * MINUTE), updatedAt: ago(30 * MINUTE) });
+    });
+    expect(readFileSync(join(board.home, 'tasks', 'state.json'), 'utf8')).toContain('"reopens"');
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board);
+    await expect(row(page, 't2')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-task-changed]')).toHaveCount(0);
+    await expect(row(page, 't1').locator('.transcript-badge')).toHaveText('Updated');
+    await expect(row(page, 't2').locator('[data-task-age]')).toHaveText('created 3h');
+    await row(page, 't2').click();
+    await expect(card(page, 't2').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL}$`));
+    await page.goto(`${board.url}/tasks/t1`);
+    await expect(card(page, 't1').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL}$`), { timeout: 20_000 });
+    await expect(card(page, 't1')).not.toContainText('the console still asks for a login');
+    await expect(card(page, 't1')).not.toContainText(/reopen/i);
+    expect(await menuOf(page, 'sort')).toEqual(['Board order', 'Newest', 'Oldest', 'Due date']);
+  });
+});
+
+// The Task Board's B6, M5 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §28; F.g, F.h; K26 to
+// K28; W19): a closed card's Reopen over the stand-in staged with the pin's reopen steps. The stand-in decides nothing:
+// a line must be the step's own, so a case whose card must show another revision than the step's `before` seeds a store
+// of its own that reads at the line's revision, and the step's `after` then takes its place, as the door's write would.
+test.describe('Reopen on the closed card (B6: F.g; K26 to K28)', () => {
+  test.describe('a done task', () => {
+    test.use({ boardOptions: { targets: { [ASKER]: RUNNING } } });
+
+    test('Reopen with a typed reason hands the door exactly one line; within two seconds the task is under Open, its card the open card once read, its history the reopen with its reason (K26, K27)', async ({ page, board }) => {
+      // the pin's `reopen-a-done` before its step, t1 seen: a closed card drawn from the closed list is never current
+      // (P21), so a seen for it goes only once its own read lands, which would meet the staged step first
+      seedChanged(board, (tasks) => void Object.assign(tasks.t1!, { seenSeq: tasks.t1!.agentSeq }), 'reopen-a-done');
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board);
+      await page.getByRole('tab', { name: 'Closed' }).click();
+      await expect(row(page, 't1')).toBeVisible({ timeout: 10_000 });
+      await row(page, 't1').click();
+      await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible();
+      await expect(card(page, 't1').locator('[data-task-closing="done"] + p')).toHaveText('It is kept for 30 days.');
+      await expect(reasonField(page, 't1')).toHaveAttribute('placeholder', 'Why you reopen it (optional)');
+      board.board.stage('reopen-a-done');
+      const before = board.board.acts().length;
+      await reasonField(page, 't1').fill('the console still asks for a login');
+      await press(page, 't1', 'Reopen').click();
+      const by = Date.now() + 2_000;
+      await expect.poll(() => board.board.acts().length).toBe(before + 1);
+      const call = board.board.acts().at(-1)!;
+      expect(lines(call)).toHaveLength(1);
+      expect(lineOf(call)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'reopen', task: 't1', revision: 2, text: 'the console still asks for a login' });
+      expect(Object.keys(lineOf(call)), 'the door’s order, and no wake').toEqual(['v', 'key', 'act', 'task', 'revision', 'text']);
+      expect(storeTask(board, 't1').state).toBe('open');
+
+      // under Open within two seconds: the Open tab counts it with t2, which is what its list draws
+      await expect(page.getByRole('tab', { name: /Open/ })).toHaveText('Open2', { timeout: Math.max(1, by - Date.now()) });
+      await expect(press(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByRole('tab', { name: 'Closed' }), 'the tab it was chosen under stays').toHaveAttribute('aria-selected', 'true');
+      await expect(row(page, 't1'), 'gone from the closed tasks').toHaveCount(0, { timeout: 5_000 });
+      const reopened = card(page, 't1').locator('[data-task-event]').last();
+      await expect(reopened).toContainText('You');
+      await expect(reopened).toContainText('reopened it');
+      await expect(reopened).toContainText('the console still asks for a login');
+      await expect(card(page, 't1').locator('[data-task-closing]')).toHaveCount(0);
+      await page.getByRole('tab', { name: /Open/ }).click();
+      await expect(row(page, 't1')).toBeVisible();
+    });
+  });
+
+  test.describe('a declined task', () => {
+    test.use({ boardOptions: { store: 'reopen-a-declined', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('Reopen with no reason: its line’s text is empty, the task is under Open within two seconds, and its history says the human reopened it', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t2');
+      await expect(card(page, 't2').locator('[data-task-closing="declined"]')).toBeVisible({ timeout: 10_000 });
+      board.board.stage('reopen-a-declined');
+      await press(page, 't2', 'Reopen').click();
+      const by = Date.now() + 2_000;
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      expect(lineOf(board.board.acts()[0]!)).toEqual({ v: 1, key: expect.stringMatching(UUID), act: 'reopen', task: 't2', revision: 1, text: '' });
+      await expect(page.getByRole('tab', { name: /Open/ })).toHaveText('Open2', { timeout: Math.max(1, by - Date.now()) });
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
+      const events = card(page, 't2').locator('[data-task-event]');
+      await expect(events).toHaveCount(2);
+      await expect(events.nth(0)).toContainText('declined it');
+      await expect(events.nth(1)).toContainText('reopened it');
+      await page.getByRole('tab', { name: /Open/ }).click();
+      await expect(row(page, 't2')).toBeVisible();
+    });
+
+    test('a reopen the stand-in was told to fail is offered again, and the second call is handed the first’s line byte for byte (P11)', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t2');
+      board.board.stage('reopen-a-declined');
+      board.board.fail(1);
+      await press(page, 't2', 'Reopen').click();
+      await expect(card(page, 't2').locator('[data-task-not-sent]')).toContainText('The answer to what you sent was not received.', { timeout: 10_000 });
+      await expect(press(page, 't2', 'Reopen')).toHaveCount(0);
+      await expect(reasonField(page, 't2')).toHaveCount(0);
+      await press(page, 't2', 'Send again').click();
+      await expect.poll(() => board.board.acts().length).toBe(2);
+      const [first, second] = board.board.acts();
+      expect(second!.stdin).toBe(first!.stdin);
+      expect(lineOf(second!)).toMatchObject({ act: 'reopen', task: 't2', revision: 1, text: '' });
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
+    });
+
+    test('Reopen is offered only where a read of the present connection says the door takes it; a reopen pressed before a restart and not answered is held until one does, then goes again as its bytes (W19, X2)', async ({ page, board, playSet }) => {
+      test.setTimeout(150_000);
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t2');
+      await expect(press(page, 't2', 'Reopen')).toBeVisible({ timeout: 10_000 });
+      const reopens: string[] = [];
+      page.on('request', (request) => {
+        if (new URL(request.url()).pathname === '/api/tasks/act' && (request.postData() ?? '').includes('reopen')) reopens.push(request.postData()!);
+      });
+      const noSet = (read: { ok: boolean; board?: object }) => read.ok && read.board !== undefined && !('set' in read.board);
+      const atSix = (read: { ok: boolean; board?: object }) => read.ok && read.board !== undefined && (read.board as { set?: number }).set === 6;
+
+      // the daemon restarted over a door moved to 5, the new connection's first board read held: no Reopen
+      let reads = await holdReads(page);
+      await board.stop();
+      playSet(5);
+      let heldBefore = reads.held();
+      await board.restart();
+      await expect.poll(() => reads.held(), { timeout: 20_000 }).toBeGreaterThan(heldBefore);
+      await expect(press(page, 't2', 'Reopen')).toHaveCount(0, { timeout: 10_000 });
+      await expect(reasonField(page, 't2')).toHaveCount(0);
+      await expect(card(page, 't2').locator('[data-task-closing="declined"]')).toBeVisible();
+      // the read released, and the one after it: the door said nothing of a reopen, and none is offered
+      const released = boardRead(page, noSet, 20_000);
+      await reads.release();
+      await released;
+      await boardRead(page, noSet, 20_000);
+      await expect(press(page, 't2', 'Reopen')).toHaveCount(0);
+      // moved back to 6 and read again: offered
+      const six = boardRead(page, atSix, 20_000);
+      playSet(6);
+      await six;
+      await expect(press(page, 't2', 'Reopen')).toBeVisible({ timeout: 10_000 });
+      expect(reopens, 'no request carried a reopen while none was offered').toEqual([]);
+
+      // a reopen pressed and never answered; the daemon restarted, the new connection's first read held: Send again sends
+      // nothing to a door not known to take it, the line kept under its key; the read released on 6, it goes again as it was
+      board.board.stage('reopen-a-declined');
+      board.board.fail(1);
+      await press(page, 't2', 'Reopen').click();
+      await expect(card(page, 't2').locator('[data-task-not-sent]')).toBeVisible({ timeout: 10_000 });
+      reads = await holdReads(page);
+      await board.stop();
+      heldBefore = reads.held();
+      await board.restart();
+      await expect.poll(() => reads.held(), { timeout: 20_000 }).toBeGreaterThan(heldBefore);
+      await expect(press(page, 't2', 'Send again')).toBeVisible();
+      await expect(reasonField(page, 't2'), 'the retry stands alone, the door not known on this connection').toHaveCount(0);
+      await expect(press(page, 't2', 'Reopen')).toHaveCount(0);
+      await press(page, 't2', 'Send again').click();
+      await expect(card(page, 't2').locator('[data-task-not-sent]'), 'answered by the host, not the door').toContainText('Reading the board again before a Reopen can be sent.', { timeout: 10_000 });
+      expect(board.board.acts(), 'no call reached the door').toHaveLength(1);
+      expect(reopens, 'no request carried it').toHaveLength(1);
+      const sixAgain = boardRead(page, atSix, 20_000);
+      await reads.release();
+      await sixAgain;
+      await press(page, 't2', 'Send again').click();
+      await expect.poll(() => board.board.acts().length).toBe(2);
+      const [first, second] = board.board.acts();
+      expect(second!.stdin, 'the same line, byte for byte, under its key').toBe(first!.stdin);
+      expect(reopens).toHaveLength(2);
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
+    });
+  });
+
+  test.describe('a withdrawn task', () => {
+    test.use({ boardOptions: { store: 'reopen-a-withdrawn', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('Reopen: its history has the withdrawal with its reason, then the reopen with its own (K27)', async ({ page, board }) => {
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t2');
+      await expect(card(page, 't2').locator('[data-task-closing="withdrawn"]')).toContainText('Withdrawn by its session', { timeout: 10_000 });
+      await expect(card(page, 't2').locator('[data-task-closing="withdrawn"] + p')).toHaveText('It is kept for 30 days.');
+      board.board.stage('reopen-a-withdrawn');
+      await reasonField(page, 't2').fill('it is needed after all'); // the pin's step carries this reason
+      await press(page, 't2', 'Reopen').click();
+      const by = Date.now() + 2_000;
+      await expect.poll(() => board.board.acts().length).toBe(1);
+      expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'reopen', task: 't2', revision: 1, text: 'it is needed after all' });
+      await expect(page.getByRole('tab', { name: /Open/ })).toHaveText('Open2', { timeout: Math.max(1, by - Date.now()) });
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
+      const events = card(page, 't2').locator('[data-task-event]');
+      await expect(events).toHaveCount(2);
+      await expect(events.nth(0)).toHaveAttribute('data-task-event', 'withdrawn');
+      await expect(events.nth(0)).toContainText('Withdrawn by its session');
+      await expect(events.nth(0)).toContainText('not needed after all');
+      await expect(events.nth(1)).toContainText('reopened it');
+      await expect(events.nth(1)).toContainText('it is needed after all');
+    });
+  });
+
+  test.describe('what the door answered', () => {
+    test.use({ boardOptions: { targets: { [ASKER]: RUNNING } } });
+
+    test('open: the task was reopened already, and the list’s head says so (K28)', async ({ page, board }) => {
+      // the card reads t1 done at revision 3, as the pin's `reopen-open` line names it; its door finds it open
+      seedChanged(board, (tasks) => void Object.assign(tasks.t1!, { state: 'done', closed: (tasks.t1!.reopens as { was: unknown }[])[0]!.was, seenSeq: tasks.t1!.agentSeq }), 'reopen-open');
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      board.board.stage('reopen-open');
+      await press(page, 't1', 'Reopen').click();
+      await expect(page.locator('[data-task-second="t1"]')).toHaveText('t1 was already reopened', { timeout: 10_000 });
+      expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'reopen', task: 't1', revision: 3, text: '' });
+      await expect(press(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
+    });
+
+    test('stale: the task was reopened and closed again since the card was read, and the card says so (K28)', async ({ page, board }) => {
+      // the card reads t1 done at revision 1, as the pin's `reopen-stale` line names it; its door finds it at 2
+      seedChanged(board, (tasks) => void Object.assign(tasks.t1!, { revision: 1, seenSeq: tasks.t1!.agentSeq }), 'reopen-stale');
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await open(page, board, '/tasks/t1');
+      board.board.stage('reopen-stale');
+      await press(page, 't1', 'Reopen').click();
+      await expect(card(page, 't1').locator('[data-task-stale]')).toHaveText('The task changed before your Reopen arrived, so nothing was applied. Read it again, then choose Reopen.', { timeout: 10_000 });
+      expect(lineOf(board.board.acts()[0]!)).toMatchObject({ act: 'reopen', task: 't1', revision: 1 });
+      await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible();
+      await expect(press(page, 't1', 'Reopen'), 'a new press is a new act, at the revision read again').toBeEnabled();
+    });
+  });
+});
+
+test.describe('Reopen over a sminos older than the set’s version 6 (B6: F.h; W18)', () => {
+  test.use({ boardOptions: { store: 'reopen-a-declined', side: 'before', targets: { [ASKER]: RUNNING } }, boardSet: 5 });
+
+  test('a closed card has no field and no Reopen, and the stand-in is handed no reopen (K14 as built)', async ({ page, board }) => {
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t2');
+    await expect(card(page, 't2').locator('[data-task-closing="declined"]')).toBeVisible({ timeout: 10_000 });
+    await expect(card(page, 't2').locator('[data-task-closing="declined"] + p')).toHaveText('It is kept for 30 days.');
+    await boardRead(page, undefined, 10_000); // a read of this connection landed, and still none is offered
+    await expect(press(page, 't2', 'Reopen')).toHaveCount(0);
+    await expect(card(page, 't2').locator('input, textarea')).toHaveCount(0);
+    expect(board.board.acts().filter((call) => call.stdin.includes('reopen'))).toEqual([]);
+  });
+});
+
+// The Task Board's B6, M6 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6's Decisions; F.j):
+// pictures of the built board for the owner's eye, each wide (1280 px: the list at its 340 px beside the card) and narrow
+// (480 px: the list alone, a card in its place). The toolbar with a filter chosen and the sort's menu open, and with long
+// chosen values; the rows with their times and what a view hides; a card's head with both times; a closed card with a
+// reason typed and the reopened card's history; a board over an older sminos. Each is written under the suite's output
+// directory, in `b6-pictures/`, which the gate keeps with the run's reports (gate.yml's e2e upload, under --evidence or a
+// failure); none is committed. What a picture shows is asserted before it is taken, so none is of a board that did not
+// draw it.
+async function picture(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: join(test.info().project.outputDir, 'b6-pictures', `page-${name}.png`), animations: 'disabled', caret: 'hide' });
+}
+
+/** The toolbar's two rows as drawn (K19, the owner's ruling of 2026-12-02; test/support/task-toolbar.ts). */
+async function twoRows(page: Page): Promise<void> {
+  expect(toolbarRowsProblems(await toolbar(page).evaluate(drawnToolbar)), 'the toolbar’s two rows (K19)').toEqual([]);
+}
+
+test.describe('the pictures for the owner (B6, M6; F.j)', () => {
+  const WIDE = { width: 1280, height: 860 };
+  const NARROW = { width: 480, height: 900 };
+  const allTasks = (page: Page) => page.getByRole(BAR).getByRole('link', { name: 'All tasks' });
+
+  test.describe('the toolbar, the rows and a card’s head', () => {
+    test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('a filter chosen and the sort’s menu open; the rows with their times and what the view hides; a card’s head with both times', async ({ page, board }) => {
+      seedFive(board);
+      await page.setViewportSize(WIDE);
+      await open(page, board);
+      await expect.poll(() => rowIds(page)).toHaveLength(5);
+      await choose(page, 'class', 'Needed');
+      await expect(page.locator('[data-task-hidden]')).toHaveText('2 of 5 shown□2 blocking hiddenShow all');
+      await row(page, 't4').click();
+      await expect(row(page, 't4').locator('[data-task-changed]')).toHaveText(/^updated \d+m$/);
+      await expect(row(page, 't2').locator('[data-task-age]')).toHaveText('created 3h');
+      await expect(card(page, 't4').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL} · Updated ${FULL}$`));
+      await control(page, 'sort').click();
+      await expect(page.getByRole('menu')).toBeVisible();
+      await picture(page, '1-wide-toolbar-filter-and-sort-menu');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      await picture(page, '2-wide-rows-times-hidden-and-card-head');
+
+      // narrow: the chosen card in the list's place, then the list alone, its view as the tab left it
+      await page.setViewportSize(NARROW);
+      await expect(row(page, 't2')).toHaveCount(0);
+      await expect(card(page, 't4').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL} · Updated ${FULL}$`));
+      await picture(page, '3-narrow-card-head');
+      await allTasks(page).click();
+      await expect(page).toHaveURL(/\/tasks$/);
+      await expect(page.locator('[data-task-hidden]')).toHaveText('2 of 5 shown□2 blocking hiddenShow all');
+      await twoRows(page);
+      await control(page, 'sort').click();
+      await expect(page.getByRole('menu')).toBeVisible();
+      await picture(page, '1-narrow-toolbar-filter-and-sort-menu');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      await picture(page, '2-narrow-rows-times-and-hidden');
+    });
+  });
+
+  test.describe('long chosen values', () => {
+    const LONG = { project: 'harbour-office-north-quayside', tag: 'quarterly-compliance-review' };
+    test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: { state: 'running', project_name: 'harbour-office-north-quayside' } } } });
+
+    test('the toolbar at the list’s 340 px with a long project, a long tag and the longest sort chosen, in two rows, each value read whole on hover; the Closed tab’s sort (K19)', async ({ page, board }) => {
+      seedFive(board);
+      changeStore(board, (tasks) => void Object.assign(tasks.t4!, { tags: [LONG.tag] }));
+      await page.setViewportSize(WIDE);
+      await open(page, board);
+      await expect.poll(() => rowIds(page)).toHaveLength(5);
+      await choose(page, 'project', LONG.project);
+      await choose(page, 'class', 'Needed');
+      await choose(page, 'tag', LONG.tag);
+      await choose(page, 'sort', 'Recently updated');
+      await expect.poll(() => rowIds(page)).toEqual(['t4']);
+      await expect(control(page, 'project')).toHaveAccessibleName(`Project: ${LONG.project}`);
+      await expect(control(page, 'tag')).toHaveAccessibleName(`Tag: ${LONG.tag}`);
+      await twoRows(page);
+      await expect(control(page, 'project')).toHaveAttribute('title', LONG.project);
+      await expect(control(page, 'tag')).toHaveAttribute('title', LONG.tag);
+      await expect(control(page, 'sort')).toHaveAttribute('title', 'Sort: Recently updated');
+      await row(page, 't4').click();
+      await expect(card(page, 't4').locator('[data-task-times]')).toBeVisible();
+      await picture(page, '4-wide-340px-long-chosen-values');
+      // the Closed tab's own toolbar: its filters as they stand, its sort "Recently closed"
+      await page.getByRole('tab', { name: 'Closed' }).click();
+      await expect(control(page, 'sort')).toHaveText('Sort: Recently closed');
+      await twoRows(page);
+      await picture(page, '4-wide-340px-closed-tab-sort');
+      await page.setViewportSize(NARROW);
+      await allTasks(page).click();
+      await expect(control(page, 'sort')).toHaveText('Sort: Recently closed');
+      await twoRows(page);
+      await picture(page, '4-narrow-closed-tab-sort');
+      await page.getByRole('tab', { name: /^Open/ }).click();
+      await expect.poll(() => rowIds(page)).toEqual(['t4']);
+      await twoRows(page);
+      await picture(page, '4-narrow-long-chosen-values');
+    });
+  });
+
+  test.describe('a done task reopened', () => {
+    test.use({ boardOptions: { targets: { [ASKER]: RUNNING } } });
+
+    test('its closed card with a reason typed, and its card once reopened, the reopen in its history', async ({ page, board }) => {
+      // the pin's `reopen-a-done` before its step, t1 seen (as the Reopen cases above)
+      seedChanged(board, (tasks) => void Object.assign(tasks.t1!, { seenSeq: tasks.t1!.agentSeq }), 'reopen-a-done');
+      await page.setViewportSize(WIDE);
+      await open(page, board);
+      await page.getByRole('tab', { name: 'Closed' }).click();
+      await row(page, 't1').click();
+      await expect(card(page, 't1').locator('[data-task-closing="done"]')).toBeVisible({ timeout: 10_000 });
+      await reasonField(page, 't1').fill('the console still asks for a login');
+      await picture(page, '5-wide-closed-card-reason-typed');
+      await page.setViewportSize(NARROW);
+      await expect(reasonField(page, 't1')).toHaveValue('the console still asks for a login');
+      await picture(page, '5-narrow-closed-card-reason-typed');
+      await page.setViewportSize(WIDE);
+      board.board.stage('reopen-a-done');
+      await press(page, 't1', 'Reopen').click();
+      await expect(press(page, 't1', 'Done')).toBeVisible({ timeout: 10_000 });
+      await expect(card(page, 't1').locator('[data-task-event]').last()).toContainText('the console still asks for a login');
+      await expect(row(page, 't1'), 'the list drawn from the read the card was: t1 gone from Closed').toHaveCount(0, { timeout: 10_000 });
+      await picture(page, '6-wide-reopened-card-history');
+      await page.setViewportSize(NARROW);
+      await expect(press(page, 't1', 'Done')).toBeVisible();
+      await picture(page, '6-narrow-reopened-card-history');
+    });
+  });
+
+  test.describe('a withdrawn task reopened', () => {
+    test.use({ boardOptions: { store: 'reopen-a-withdrawn', side: 'before', targets: { [ASKER]: RUNNING } } });
+
+    test('its card once reopened: the withdrawal with its reason, then the reopen with its own', async ({ page, board }) => {
+      await page.setViewportSize(WIDE);
+      await open(page, board, '/tasks/t2');
+      await expect(card(page, 't2').locator('[data-task-closing="withdrawn"]')).toBeVisible({ timeout: 10_000 });
+      board.board.stage('reopen-a-withdrawn');
+      await reasonField(page, 't2').fill('it is needed after all'); // the pin's step carries this reason
+      await press(page, 't2', 'Reopen').click();
+      await expect(press(page, 't2', 'Done')).toBeVisible({ timeout: 10_000 });
+      await expect(card(page, 't2').locator('[data-task-event]')).toHaveCount(2);
+      await picture(page, '7-wide-reopened-withdrawn-history');
+      await page.setViewportSize(NARROW);
+      await expect(card(page, 't2').locator('[data-task-event="withdrawn"]')).toBeVisible();
+      await picture(page, '7-narrow-reopened-withdrawn-history');
+    });
+  });
+
+  test.describe('over a sminos older than the set’s version 6', () => {
+    test.use({ boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } }, boardSet: 5 });
+
+    test('no row says when it changed, and a card’s head says when it was created alone', async ({ page, board }) => {
+      seedChanged(board, (tasks) => {
+        Object.assign(tasks.t1!, { createdAt: ago(120 * MINUTE), updatedAt: ago(5 * MINUTE), reopens: [{ seq: 2, at: ago(6 * MINUTE), text: 'the console still asks for a login', was: { how: 'done', seq: 1, at: ago(60 * MINUTE), text: 'logged in' } }] });
+        Object.assign(tasks.t2!, { createdAt: ago(180 * MINUTE), updatedAt: ago(30 * MINUTE) });
+      });
+      await page.setViewportSize(WIDE);
+      await open(page, board);
+      await row(page, 't2').click();
+      await expect(card(page, 't2').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL}$`), { timeout: 10_000 });
+      await expect(page.locator('[data-task-changed]')).toHaveCount(0);
+      await picture(page, '8-wide-older-sminos');
+      await page.setViewportSize(NARROW);
+      await expect(card(page, 't2').locator('[data-task-times]')).toHaveText(new RegExp(`^Created ${FULL}$`));
+      await picture(page, '8-narrow-older-sminos-card');
+      await allTasks(page).click();
+      await expect(row(page, 't1')).toBeVisible();
+      await picture(page, '8-narrow-older-sminos-list');
+    });
   });
 });

@@ -1,24 +1,29 @@
 // One task's card (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md, "The look", K7 to K14, K16; P12,
 // P21). From its top: the id, the class (a blocking one in the warning tone), the due date, "Updated"; the title; who
-// asked, the subagent, the project and the tags as chips; a stale refusal's note (K12); the body as Markdown with each
+// asked, the subagent, the project and the tags as chips; when the task was created and last changed, in full (the Task
+// Board's B6, K23), or when it was created alone where the read it is drawn from does not say (W18); a stale refusal's
+// note (K12); the body as Markdown with each
 // web link's host beside it; the history, each of the person's acts with one faint line on what was sent (K13); then,
 // on an open task, the one field, what the card says of the asker with the wake's box where there is a choice, and the
-// three acts. A closed task's card is read-only: what became of it, by whom and when, and how long it is kept (K14), and an
-// act of the person's that was not sent, which may be the act that closed it, offered again under its key.
+// three acts. A closed task's card: what became of it, by whom and when, and how long it is kept (K14), and an act of
+// the person's that was not sent, which may be the act that closed it or a Reopen, offered again under its key, alone;
+// and once no act waits, where the surface's host says the door takes a reopen (`canReopen`; B6's K26, W19), the
+// one-line field for a reason and Reopen. A closed card's Reopen is not held to P21: it shows no choice the asker's state could move, and the
+// door's revision check is its guard.
 //
 // The card draws what the door answered and never a verdict of its own. Its three acts cannot be pressed while the
 // task is not current (P21: not yet read on the connection a line would go out on) or while a line is out; a line that
 // was not sent is offered again as it was (P11). Where no act can be sent the reason stands in the buttons' place (K16).
 // Its state is the surface's (the memory, and what the door last said of an act), so a remount forgets nothing.
 import { Checkbox } from 'radix-ui';
-import type { BoardTask } from '@shared/task-board/model';
+import { setTakesReopen, type BoardTask } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { type TaskMemory, wakeChoice } from './memory';
 import { TaskMarkdown } from './TaskMarkdown';
-import { askerName, askerSentence, closingOf, dueOf, historyOf, projectOf, sentLine, subagentOf, whenOf } from './words';
+import { askerName, askerSentence, closingOf, dueOf, fullOf, historyOf, projectOf, sentLine, subagentOf, whenOf } from './words';
 
-export type TaskAct = 'done' | 'decline' | 'comment';
+export type TaskAct = 'done' | 'decline' | 'comment' | 'reopen';
 export const NOTE_MAX = 10_000; // the door's bound on a line's text, in code points
 
 export interface TaskCardProps {
@@ -26,11 +31,13 @@ export interface TaskCardProps {
   memory: TaskMemory;
   host: TaskBoardHost;
   current: boolean; // P21: read on the connection a line would go out on
+  set?: number; // the `set` of the read the task is drawn from, where its reader printed one (B6's W18)
   updated: boolean; // "Updated" stands on the card for this viewing (K11)
   since: number; // an agent's comment after this seq is new (K11)
   cannot: string | null; // why no act can be sent from here (K16), or null
   trouble: string | null; // why the last act was not sent, where it was not
   unanswered?: boolean; // no verdict came for the act not sent (its answer may be lost after the door applied it)
+  canReopen?: boolean; // B6's W19: the host says the door takes a reopen (`takesReopen`); a closed card then offers one
   now: number;
   onNote(note: string): void;
   onWake(wake: boolean): void;
@@ -102,8 +109,18 @@ function Who({ task, onTag }: { task: BoardTask; onTag(tag: string): void }) {
   );
 }
 
-function History({ task, since, now }: { task: BoardTask; since: number; now: number }) {
-  const entries = historyOf(task, since);
+// When the task was created and when it last changed (K23), both in full and both drawn, equal or not; "Created" alone
+// over a sminos older than the set's version 6, whose `updatedAt` is not kept current
+function Times({ task, set }: { task: BoardTask; set: number | undefined }) {
+  return (
+    <p data-task-times="" className="m-0 text-ui-sm text-fg-muted tabular-nums">
+      {setTakesReopen(set) ? `${W.createdAt(fullOf(task.createdAt))} · ${W.updatedAt(fullOf(task.updatedAt ?? task.createdAt))}` : W.createdAt(fullOf(task.createdAt))}
+    </p>
+  );
+}
+
+function History({ task, since, now, set }: { task: BoardTask; since: number; now: number; set: number | undefined }) {
+  const entries = historyOf(task, since, set);
   if (entries.length === 0) return null;
   return (
     <ol className="m-0 flex list-none flex-col gap-3 border-t border-border p-0 pt-3" aria-label={W.history}>
@@ -115,6 +132,8 @@ function History({ task, since, now }: { task: BoardTask; since: number; now: nu
                 <span className="font-medium text-fg">{entry.who}</span>
                 {entry.isNew && <span data-task-new="" className="font-medium text-accent">{W.new}</span>}
               </>
+            ) : entry.kind === 'withdrawn' ? (
+              <span className="font-medium text-fg">{W.closedHow.withdrawn}</span>
             ) : (
               <>
                 <span className="font-medium text-fg">{W.you}</span>
@@ -135,7 +154,9 @@ function History({ task, since, now }: { task: BoardTask; since: number; now: nu
   );
 }
 
-function Closing({ task, now }: { task: BoardTask; now: number }) {
+// What became of a closed task, and how long it is kept: where the card offers Reopen, the same sentence for the three
+// closings (B6's K26), the asker's own reopen of a done task being no longer the only way back
+function Closing({ task, now, reopenable }: { task: BoardTask; now: number; reopenable: boolean }) {
   const closing = closingOf(task);
   if (closing === null) return null;
   return (
@@ -152,7 +173,7 @@ function Closing({ task, now }: { task: BoardTask; now: number }) {
           </p>
         )}
       </div>
-      <p className="m-0 text-ui-sm text-fg-muted">{closing.how === 'done' ? W.keptDone : W.kept}</p>
+      <p className="m-0 text-ui-sm text-fg-muted">{closing.how === 'done' && !reopenable ? W.keptDone : W.kept}</p>
     </>
   );
 }
@@ -172,17 +193,49 @@ function NotSent({ lead = W.notSent, why, onAgain }: { lead?: string; why: strin
   );
 }
 
-// What the door's last verdict on this card says, where it refused or found nothing to apply (K12)
+// What the door's last verdict on this card says, where it refused or found nothing to apply (K12; a Reopen's, K28)
 function refusalOf(memory: TaskMemory): string | null {
   const verdict = memory.verdict;
   if (verdict === null) return null;
   if (verdict.verdict === 'stale') return W.stale[verdict.act];
   if (verdict.verdict === 'unknown') return W.unknownTask;
-  if (verdict.verdict === 'refused') return W.keyReused;
+  if (verdict.verdict === 'refused') return verdict.reason === 'too-many-open' ? W.tooManyOpen : W.keyReused;
   return null;
 }
 
-function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, onNote, onWake, onAct, onAgain }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag'>) {
+// A closed card's Reopen (B6's K26): the one-line field for the reason, which is the memory's note, and Reopen drawn as
+// Comment is. Drawn only for a new act: a Reopen pressed and not answered is offered again as it was by its own Send
+// again, the reason kept in the memory (P11)
+function Reopen({ task, memory, cannot, trouble, onNote, onAct }: Pick<TaskCardProps, 'task' | 'memory' | 'cannot' | 'trouble' | 'onNote' | 'onAct'>) {
+  return (
+    <div className="flex flex-col gap-2.5 border-t border-border pt-3" data-task-reopen="">
+      <input
+        type="text"
+        aria-label={W.reopenFieldName(task.id)}
+        placeholder={W.reopenField}
+        value={memory.note}
+        onChange={(event) => onNote(event.target.value)}
+        className="w-full rounded-sm border border-border-strong bg-bg px-2 py-1.5 text-fg outline-accent placeholder:text-fg-faint focus-visible:outline-2"
+      />
+      {cannot !== null ? (
+        <p data-task-cannot="" className="m-0 text-ui-sm text-fg-muted">
+          {cannot}
+        </p>
+      ) : (
+        <>
+          {trouble !== null && <p className="m-0 text-ui-sm text-fg-muted">{W.refused(trouble)}</p>}
+          <div className="flex items-center justify-end gap-2">
+            <button type="button" onClick={() => onAct('reopen')} className={SECONDARY}>
+              {W.reopen}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, onNote, onWake, onAct, onAgain }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen'>) {
   const choice = wakeChoice(task, memory, host.wakesMawsSessions);
   const pending = memory.pending;
   const busy = pending !== null || !current;
@@ -260,28 +313,46 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
 }
 
 export function TaskCard(props: TaskCardProps) {
-  const { task, memory, host, updated, since, now, onTag } = props;
+  const { task, memory, host, updated, since, now, onTag, set, canReopen = false } = props;
   const refusal = refusalOf(memory);
+  // a Reopen's refusal is said on the closed card it was pressed on, any other act's on an open one
+  const refused = refusal !== null && (memory.verdict?.act === 'reopen') === (task.state !== 'open');
+  // an unanswered act of the person's comes first (W19): while one waits, a Reopen's among them, its Send again stands
+  // alone, whatever the door is known to take; the field and Reopen are a new act's, where the door takes one
+  const pending = memory.pending;
+  const reopenable = pending === null && canReopen;
+  // the same sentence for the three closings wherever the card offers a Reopen, or holds one pressed (K26)
+  const reopens = reopenable || pending?.line.act === 'reopen';
   return (
     <article data-task-card={task.id} className="@container flex min-w-0 flex-col gap-3 rounded-md border border-border bg-bg-raised p-3 text-ui text-fg">
       <div className="flex min-w-0 flex-col gap-1">
         <Head task={task} updated={updated} now={now} />
         <h2 className="m-0 text-[15px] leading-[1.35] font-semibold [overflow-wrap:anywhere]">{task.title}</h2>
         <Who task={task} onTag={onTag} />
+        <Times task={task} set={set} />
       </div>
-      {refusal !== null && task.state === 'open' && (
+      {refused && (
         <p role="status" data-task-stale="" className="m-0 rounded-sm border border-warning px-2.5 py-1.5 text-fg">
           {refusal}
         </p>
       )}
       {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} />}
-      <History task={task} since={since} now={now} />
+      <History task={task} since={since} now={now} set={set} />
       {task.state === 'open' ? (
         <Acts {...props} />
       ) : (
         <>
-          <Closing task={task} now={now} />
-          {memory.pending?.state === 'not-sent' && <NotSent lead={W.answerLost} why={props.cannot ?? props.trouble} onAgain={props.onAgain} />}
+          <Closing task={task} now={now} reopenable={reopens} />
+          {reopenable && <Reopen {...props} />}
+          {pending?.state === 'not-sent' && (
+            <NotSent
+              // a Reopen's says whether the door answered at all, as an open card's act does; any other act on a card
+              // that reads closed may be the act that closed it, its answer lost
+              lead={pending.line.act !== 'reopen' || (props.unanswered !== false && props.cannot === null) ? W.answerLost : W.notSent}
+              why={props.cannot ?? props.trouble}
+              onAgain={props.onAgain}
+            />
+          )}
         </>
       )}
     </article>

@@ -1,10 +1,10 @@
 // UX wave U3b (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decisions 12 to 15, Interfaces §C
 // and §D; ruled R15, R16 and R22): under the answer its mount placed it on, Copy, "Fork from here" and the answer's time,
-// always laid out and shown on hover or focus within. Copy reads the store's whole turn at the press. Fork is the mount's
-// act (`forkFrom`), drawn only where the entry allows it and the mount gives one, for a session's own transcript: while
-// it is out the button is disabled and busy, and the act opens the fork's tab or shows its refusal itself. The word cut
-// (N119, N120): Fork carries no sentence about how a fork works; greyed, it is `aria-disabled` and keeps the keyboard,
-// its reason its tooltip and its description.
+// always laid out and shown on hover or focus within, and always where nothing can point (board 842; transcript.css).
+// Copy reads the store's whole turn at the press. Fork is the mount's act (`forkFrom`), drawn only where the entry allows
+// it and the mount gives one, for a session's own transcript: while it is out the button is disabled and busy, and the
+// act opens the fork's tab or shows its refusal itself. The word cut (N119, N120): Fork carries no sentence about how a
+// fork works; greyed, it is `aria-disabled` and keeps the keyboard, its reason its tooltip and its description.
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { formatClock } from '@shared/app/date-format';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -30,7 +30,7 @@ export function AnswerActions({ row }: { row: Extract<Row, { kind: 'assistant_te
   // a subagent's rows are not the session's prompts: a child's transcript forks nothing
   const forkFrom = entry.fork && variant === 'session' && session !== null ? actions.forkFrom : undefined;
   return (
-    <div className="transcript-answer-actions">
+    <div className="transcript-answer-actions" data-find-skip="">
       <button type="button" onClick={copy}>
         {ANSWER_ACTIONS.copy}
       </button>

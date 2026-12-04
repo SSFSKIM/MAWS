@@ -21,7 +21,7 @@ function AssistantInk({ text, live }: { text: string; live: boolean }) {
  */
 export function MarkedText({ text, live }: { text: string; live: boolean }) {
   if (useReportOnly()) return <HeadMessages text={text} live={live} />;
-  return <Markdown markdown={unglued(text, live)} live={live} decorate={live ? liveMessageInk : messageInk} />;
+  return <Markdown markdown={unglued(text, live)} live={live} decorate={live ? liveMessageInk : messageInk} cache={!live} />; // perf-under-load M18 (board 951)
 }
 
 // A closed stretch's head (UX wave U2b; the architect's direction of 2026-11-15): exactly the one reading's message
@@ -35,7 +35,8 @@ function HeadMessages({ text, live }: { text: string; live: boolean }) {
       {markedSpans(text, live).map((span, i) => (
         <div key={i} className="owner-message-ink">
           <MessageLabel first={i === 0} open={span.isOpen} />
-          <Markdown markdown={span.text} live={false} decorate={messageInk} />
+          {/* perf-under-load M18 (board 951): a live text's spans still grow, so only a finished text's are cached */}
+          <Markdown markdown={span.text} live={false} decorate={messageInk} cache={!live} />
         </div>
       ))}
     </>

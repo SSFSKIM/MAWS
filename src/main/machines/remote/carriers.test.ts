@@ -67,6 +67,28 @@ describe('the direct race', () => {
     await expect(raceDirect(['ws://a'], 20, () => new Promise(() => {}))).rejects.toThrow(/within 20 ms/);
   });
 
+  // The 12-03 mini swap: every dial failed, and the log said nothing of why. The words name no address: lines are shared.
+  it('says how many addresses it dialled and how each failed, naming none of them', async () => {
+    const answering = await serve({ verify: () => 503 });
+    const gone = createServer();
+    await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve));
+    const closed = `ws://127.0.0.1:${(gone.address() as AddressInfo).port}`;
+    await new Promise<void>((resolve) => gone.close(() => resolve()));
+    const failed = await raceDirect([answering.url, closed], 2000, dialDirect).catch((error: Error) => error.message);
+    expect(failed).toBe('no direct address opened (2 dialled: answered 503, ECONNREFUSED)');
+
+    const refused = Object.assign(new Error('connect ECONNREFUSED 100.64.1.2:47830'), { code: 'ECONNREFUSED' });
+    const late = await raceDirect(['ws://100.64.1.1:47830', 'ws://100.64.1.2:47830'], 20, (url) => (url.includes('1.2:') ? Promise.reject(refused) : new Promise(() => {}))).catch((error: Error) => error.message);
+    expect(late).toBe('no direct address opened within 20 ms (2 dialled: timed out, ECONNREFUSED)');
+
+    // only known words pass: an uncoded error, or an odd code, may hold a URL, and is `failed`
+    const invalid = new SyntaxError('Invalid URL: ws://100.64.1.2:99999');
+    const odd = Object.assign(new Error('x'), { code: 'at ws://100.64.1.2:47830' });
+    const unknown = await raceDirect(['ws://100.64.1.1:47830', 'ws://100.64.1.2:47830'], 2000, (url) => Promise.reject(url.includes('1.1:') ? invalid : odd)).catch((error: Error) => error.message);
+    expect(unknown).toBe('no direct address opened (2 dialled: failed, failed)');
+    for (const words of [failed, late, unknown]) expect(words).not.toMatch(/127\.0\.0\.1|100\.64|ws:|47830/);
+  });
+
   it('carries binary messages both ways over a real socket, and reports its end as `carrier`', async () => {
     const hub = await serve();
     const carrier = await dialDirect(hub.url, 1000);

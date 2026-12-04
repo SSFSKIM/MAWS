@@ -1,5 +1,5 @@
 cua backend spikes S1 (dialogs) and S2 (file chooser), run 2026-10-08 in worktree MAWS-wt-13 (branch e13-cua-in-app-browser)
-with the repository's Electron 44.4.5 (Chrome 152.0.7977.130), macOS 26 (Darwin 25.6.0). Own userData under a mkdtemp in
+with the repository's Electron 44.4.5 (Chrome 152.0.7977.130), macOS 26 (Darwin xx.x.x). Own userData under a mkdtemp in
 /tmp; page served from 127.0.0.1 on a random port; every run self-exits (hard timeout 30 s / 15 s); no window is ever shown.
 Each probe runs two views: "placed" (a WebContentsView in a hidden BaseWindow, show: false, 1000 x 700 / 800 x 600) and
 "unplaced" (a WebContentsView never added to any window, so no owner window). The debugger is the tab's webContents.debugger,

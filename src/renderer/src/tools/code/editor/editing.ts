@@ -4,10 +4,12 @@
 // Loaded with CodeView, never in the main chunk. No keymap here binds Mod-s: ⌘S is the application menu's `file.save`.
 // UX wave U6b-5a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, decision 17; B8): nor Mod-[ and
 // Mod-] (CodeMirror's indent less and more), which are Back and Forward; Tab and ⇧Tab indent.
+// Board 973: the editing set allows several selections, so the default keymap's ⌥⌘↑ and ⌥⌘↓ and ⌘-click add a caret
+// rather than move the one there is, and ⌥-drag selects a rectangle (as Claude Desktop's editor; no crosshair pointer).
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { bracketMatching, indentOnInput } from '@codemirror/language';
 import { Annotation, Compartment, EditorState, type Extension, type Text } from '@codemirror/state';
-import { drawSelection, dropCursor, EditorView, keymap } from '@codemirror/view';
+import { drawSelection, dropCursor, EditorView, keymap, rectangularSelection } from '@codemirror/view';
 import { lineBreakOf } from '../viewer/viewer-store';
 
 // Module-level, as CodeView's other compartments, so a state left behind reconfigures under the tab's next view.
@@ -35,11 +37,13 @@ export function editingExtensions(editable: boolean, readOnlyTitle: string | nul
   return [
     EditorState.readOnly.of(false),
     EditorView.editable.of(true),
+    EditorState.allowMultipleSelections.of(true),
     history(),
     keymap.of([...editingKeymap, ...historyKeymap, indentWithTab]),
     indentOnInput(),
     bracketMatching(),
     drawSelection(),
+    rectangularSelection(),
     dropCursor(),
     EditorView.updateListener.of((update) => {
       if (update.docChanged && !update.transactions.some((tr) => tr.annotation(fromStore))) onEdit(update.state.doc);

@@ -346,6 +346,7 @@ test.describe('the sheet on the cards screen', () => {
   });
 
   test('a Send that never reached the machine is told so after a reload, and Send again leaves under the same key', async () => {
+    test.setTimeout(90_000); // the wait for Send again below is up to 60 s, past the default 30 s for a whole test
     await openCards(page, world, NEVER);
     await expect(card(page, 'q1')).toBeVisible({ timeout: 20_000 });
     const before = await gestures(phone);

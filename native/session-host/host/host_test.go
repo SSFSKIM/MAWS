@@ -533,13 +533,29 @@ func TestARosterWriteFailureAfterTheSpawnIsReportedAndRetried(t *testing.T) {
 func TestExitIsTerminalForOutput(t *testing.T) {
 	hs := start(t, func(l *Limits) { l.ExitDrain = 200 * time.Millisecond })
 	w := hs.writer(1)
-	// sh exits at once; the subshell it leaves holds stdout and writes after the drain has given up on it
-	hs.launchCat(w, "/bin/sh", "-c", "(sleep 0.6; echo late) & echo early")
+	// sh exits at once; the subshell it leaves holds stdout until the test has seen the exit, then writes. A fixed
+	// sleep let a slow runner's reap come after the write (2 sightings, 11-24 and 12-03).
+	dir := t.TempDir()
+	gate, wrote := filepath.Join(dir, "gate"), filepath.Join(dir, "wrote")
+	t.Cleanup(func() { os.WriteFile(gate, nil, 0o600) }) // a failed test still lets the subshell end
+	script := fmt.Sprintf("(trap '' PIPE; while [ ! -e '%s' ]; do sleep 0.02; done; echo late; touch '%s') & echo early", gate, wrote)
+	hs.launchCat(w, "/bin/sh", "-c", script)
 	if out := w.expect("out"); string(out.Data) != "early" {
 		t.Fatalf("first record %q", out.Data)
 	}
 	w.expect("exit", "out")
-	w.quiet(1200 * time.Millisecond)
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(wrote); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the subshell never wrote its late line")
+		}
+	}
+	w.quiet(300 * time.Millisecond)
 	hs.h.mu.Lock()
 	last := hs.h.ring.LastSeq()
 	hs.h.mu.Unlock()

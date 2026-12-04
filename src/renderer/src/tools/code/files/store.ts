@@ -11,23 +11,34 @@ import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { FilesChanged } from '@shared/ipc/schema/files';
+import { WATCH_GRACE_MS } from '@shared/files/timing';
+import { gauge } from '@shared/perf/counters';
 import { ipc } from '../../../ipc/client';
 import { failureOf } from '../viewer/notice'; // UX wave U6b-4b
 import { basename, dirname, sameFile, type Listing } from './tree';
 
-export const WATCH_GRACE_MS = 5000;
+export { WATCH_GRACE_MS };
 
+// perf-under-load M7 (board 951; the spec's Design §6): a hold names its owner, the surface that holds it, and the load
+// probe reads the holds by owner (`files.holds.<owner>`), so a panel surface that is not shown is seen to hold nothing. A
+// surface that is hidden releases with `keep`: after the grace the watch goes and the listing stays as it was drawn, no
+// longer kept current, until the directory is watched again (which lists it again, the old one drawn until the answer);
+// a release without `keep`, even after one with it, drops the listing as before when nobody holds the directory.
 export interface WatchHold {
   readonly ready: Promise<void>; // settles when the watch has answered (installed or refused); after an `invalidated`, the re-install
-  release(): void;
+  // perf-under-load M7: the folder's watch this hold joined, numbered each time a watch of the folder begins. A holder that
+  // finds a number other than the one it gave back missed whatever changed while nobody watched the folder.
+  readonly generation: number;
+  release(keep?: boolean): void;
 }
 
 export interface FilesStore {
   listings: Map<string, Listing>; // by listingKey(appSessionId, path); the roots listing's path is null
   listing(appSessionId: AppSessionId, path: string | null): Listing | undefined;
   list(appSessionId: AppSessionId, path: string | null): void; // (re-)lists; a listing already held stays shown until the answer
-  watch(appSessionId: AppSessionId, path: string): WatchHold;
+  watch(appSessionId: AppSessionId, path: string, owner?: string): WatchHold;
   holders(appSessionId: AppSessionId, path: string): number; // the holds on a directory now (diagnostics and tests)
+  holds(): Record<string, number>; // the holds by owner now (the load probe's gauges)
   applyChanged(event: FilesChanged): void;
   reset(): void; // tests: forget every listing and hold without unwatching
 }
@@ -43,6 +54,8 @@ interface Watched {
   ready: Promise<void>;
   listAfter: boolean; // a listing was asked for while installing
   reinstall: boolean; // invalidated while installing: installed again once the in-flight install answers
+  generation: number; // perf-under-load M7: this watch's number (`WatchHold.generation`)
+  missed: boolean; // perf-under-load M7: a listing was asked while nobody held the folder (its grace): listed when it is held again
 }
 
 // A bridge that throws is a failure with its message, so nothing stays in flight (as the git store does).
@@ -58,6 +71,17 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
   const graceMs = options.graceMs ?? WATCH_GRACE_MS;
   const watched = new Map<string, Watched>();
   const inflight = new Map<string, { again: boolean }>();
+  const kept = new Set<string>(); // listings a hidden surface's release kept past their watch, no longer kept current
+  // review round 1: by key, the hold handles given back with `keep` and not yet given back plainly. Each hidden surface
+  // owns its keep, apart from who holds the watch, so another surface's plain release never drops what it kept.
+  const keepers = new Map<string, number>();
+  let generations = 0; // the last watch's number, over every folder
+  const keeping = (key: string) => (keepers.get(key) ?? 0) > 0;
+  const owners = new Map<string, number>(); // holds by owner
+  const own = (owner: string, by: number) => {
+    if (!owners.has(owner)) gauge(`files.holds.${owner}`, () => owners.get(owner) ?? 0);
+    owners.set(owner, (owners.get(owner) ?? 0) + by);
+  };
   let generation = 0; // bumped by reset, so answers to a forgotten call land nowhere
 
   return create<FilesStore>()((set, get) => {
@@ -72,6 +96,14 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
     const list = (appSessionId: AppSessionId, path: string | null) => {
       const key = listingKey(appSessionId, path);
       const w = watched.get(key);
+      // perf-under-load M7, group C fix (board 951): nobody draws a folder in its grace, nor a kept listing, so neither is
+      // listed (a watch answering after its holder hid, a change, a new git status). A folder in its grace is listed once
+      // when it is held again; a kept listing, when its folder is watched again.
+      if (kept.has(key)) return;
+      if (w !== undefined && w.count === 0) {
+        w.missed = true;
+        return;
+      }
       if (w?.state === 'installing') {
         w.listAfter = true;
         if (!get().listings.has(key)) put(key, { status: 'loading' });
@@ -129,35 +161,59 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
 
       list,
 
-      watch(appSessionId, path) {
+      watch(appSessionId, path, owner = 'other') {
         const key = listingKey(appSessionId, path);
         let w = watched.get(key);
+        kept.delete(key); // watched again: listed again once the watch answers (`install`), the kept listing drawn till then
+        own(owner, 1);
         if (w) {
           w.count += 1;
           if (w.grace !== null) clearTimeout(w.grace);
           w.grace = null;
           if (w.state === 'failed') install(key, w); // a refused watch is tried again by the next holder
+          if (w.missed) {
+            w.missed = false;
+            list(appSessionId, path);
+          }
         } else {
-          w = { appSessionId, path, count: 1, grace: null, state: 'installing', ready: Promise.resolve(), listAfter: false, reinstall: false };
+          w = { appSessionId, path, count: 1, grace: null, state: 'installing', ready: Promise.resolve(), listAfter: false, reinstall: false, generation: ++generations, missed: false };
           watched.set(key, w);
           install(key, w);
         }
         const held = w;
-        let released = false;
+        let released: 'no' | 'kept' | 'yes' = 'no';
         return {
+          generation: held.generation,
           get ready() {
             return held.ready;
           },
-          release() {
-            if (released) return;
-            released = true;
+          release(keep = false) {
+            if (released === 'kept' && !keep) {
+              // a kept handle given back plainly: the listing goes once no handle keeps it, unless it is watched again
+              released = 'yes';
+              const left = (keepers.get(key) ?? 1) - 1;
+              if (left > 0) keepers.set(key, left);
+              else keepers.delete(key);
+              if (left <= 0 && kept.has(key) && !watched.has(key)) {
+                kept.delete(key);
+                drop(key);
+              }
+              return;
+            }
+            if (released !== 'no') return;
+            released = keep ? 'kept' : 'yes';
+            if (keep) keepers.set(key, (keepers.get(key) ?? 0) + 1);
+            own(owner, -1);
             if (--held.count > 0) return;
             held.grace = setTimeout(() => {
               held.grace = null;
               if (held.count > 0 || watched.get(key) !== held) return;
               watched.delete(key);
               inflight.delete(key);
-              drop(key); // unwatched, so no longer kept current: listed afresh on the next expand
+              // unwatched, so no longer kept current: listed afresh on the next expand; a hidden surface's listing stays
+              // as it was drawn until it is watched again (or given back plainly)
+              if (keeping(key)) kept.add(key);
+              else drop(key);
               void held.ready.then(() => {
                 if (held.state === 'installed') void settled(client.invoke('files.unwatch', { appSessionId, path }));
               });
@@ -167,6 +223,8 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
       },
 
       holders: (appSessionId, path) => watched.get(listingKey(appSessionId, path))?.count ?? 0,
+
+      holds: () => Object.fromEntries(owners),
 
       applyChanged(event) {
         if (event.kind === 'invalidated') {
@@ -197,7 +255,7 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         for (const key of get().listings.keys()) {
           const cut = key.indexOf('\n');
           const path = key.slice(cut + 1);
-          if (key.slice(0, cut) !== event.appSessionId || path === '') continue;
+          if (key.slice(0, cut) !== event.appSessionId || path === '' || kept.has(key)) continue; // a kept listing is not kept current
           if (path === parent || path === event.path || (beneath !== null && path.startsWith(beneath))) list(event.appSessionId, path);
         }
       },
@@ -207,6 +265,8 @@ export function createFilesStore(client: MawsBridge, options: { graceMs?: number
         for (const w of watched.values()) if (w.grace !== null) clearTimeout(w.grace);
         watched.clear();
         inflight.clear();
+        kept.clear();
+        keepers.clear();
         set({ listings: new Map() });
       },
     };

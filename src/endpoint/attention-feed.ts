@@ -49,13 +49,21 @@
 // again on the backoff, as is a session with an item withheld (what was judged of it goes meanwhile). The snapshot's sessions, and which of several due changes goes first, are in
 // attention's order (sheet-handover.ts' `firstAsked`: the earliest item the device is sent, ties by the session's id),
 // never the order the machine first heard of each, which a hidden item can set.
+//
+// A blocking task's mark (MAWS #994, board-mark.ts) goes only to one of the machine's owners, as the ranks in hand say
+// (none in hand: nobody's). For anyone else every list is read without its marks before anything is judged of it: what
+// is cut, which sessions need a placement, and whether a change is about anything the device holds. A change that moved
+// only marks is, to them, about nothing at all: no frame, nothing ended, and nothing of the session worked out sooner
+// (a sheet item held back goes on its retry). A queued output holding a mark is taken back once the member no longer
+// owns the machine, and a placement read only a mark needed, failing after that, ends nothing.
 import { randomBytes } from 'node:crypto';
 import { BACKLOG_BYTES } from '@shared/host/stream-catchup';
 import type { SessionRanks } from './authorize';
+import { isMark, marksFor } from './board-mark';
 import type { RemoteChannel } from './channels';
 import { dispatchAs, type EndpointServices } from './services';
-import { Deferral, firstAsked, inAskedOrder, prepareOver, sheetSessionOf, standsAtTake, VIEWED, VIEWED_RUN, type Admits } from './sheet-handover';
-import { prepareSheetStanding, type SheetStanding } from './sheet-standing';
+import { admitsItem, Deferral, firstAsked, inAskedOrder, prepareOver, sheetSessionOf, standsAtTake, VIEWED, VIEWED_RUN, type Admits } from './sheet-handover';
+import { prepareSheetStanding, unavailableWhy, type SheetStanding } from './sheet-standing';
 import { NO_RECORDS, type RecordSource } from './sources';
 import type { Subscription } from './subscriptions';
 import { NO_SHEET_BINDINGS, placeRecorded, recordedPlacement, type Placement, type SheetBindingSource } from './targets';
@@ -144,8 +152,8 @@ type Feed = {
   full: boolean;
 };
 
-/** How one session's items are cut now: what is due, and what the sheet's check could not judge. */
-type Cut = { due: Items | null; deferred: boolean; heldUnjudged: boolean; moved: boolean };
+/** How one session's items are cut now: what is due, and what the sheet's check could not judge (`why`, A-T5: for the log). */
+type Cut = { due: Items | null; deferred: boolean; heldUnjudged: boolean; moved: boolean; why?: string };
 
 const SNAPSHOT = 'attention';
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -200,7 +208,9 @@ export class AttentionFeeds {
       const items: Items = payload.items;
       const silent = silentOf(payload.silent);
       for (const feed of this.#feeds.values()) {
-        const confined = feed.items !== null && this.#confined(feed, [feed.items.get(id) ?? [], feed.silent.get(id) ?? new Set<string>()], [items, silent]);
+        const before: [Items, ReadonlySet<string>] = [feed.items?.get(id) ?? [], feed.silent.get(id) ?? new Set<string>()];
+        const marksAlone = feed.items !== null && this.#marksAlone(feed, before, [items, silent]);
+        const confined = feed.items !== null && this.#confined(feed, before, [items, silent]);
         if (feed.items === null) {
           feed.early.set(id, items);
           feed.earlySilent.set(id, silent);
@@ -211,6 +221,8 @@ export class AttentionFeeds {
           feed.items.set(id, items);
           feed.silent.set(id, silent);
         }
+        // MAWS #994: only marks this member is not sent moved: kept for a later change of ownership, and nothing worked out
+        if (marksAlone) continue;
         // A session nobody could rank is placed again at its next change (its record may name its engine session now).
         if (feed.placed.get(id)?.includes(null) === true) feed.placed.delete(id);
         if (confined) {
@@ -257,7 +269,20 @@ export class AttentionFeeds {
       const session = sheetSessionOf(item);
       return session === null || held.has(session);
     };
-    const shown = ([items, quiet]: [Items, ReadonlySet<string>]) => JSON.stringify(items.filter(kept).map((item) => [item, quiet.has(idOf(item) ?? '')]));
+    const shown = ([items, quiet]: [Items, ReadonlySet<string>]) => JSON.stringify(this.#sent(feed, items).filter(kept).map((item) => [item, quiet.has(idOf(item) ?? '')]));
+    return shown(before) === shown(after);
+  }
+
+  /**
+   * MAWS #994: whether a change of one session's items (`[items, silent ids]`, before and after) moved only marks this
+   * member is not sent: the ranks in hand current and not an owner's, a mark on either side, and alike once the marks are
+   * left out. A list with no mark is never so, so a change without marks is judged as before.
+   */
+  #marksAlone(feed: Feed, before: [Items, ReadonlySet<string>], after: [Items, ReadonlySet<string>]): boolean {
+    const ranks = feed.ranks;
+    if (!feed.snapshotted || ranks === null || !ranks.current() || ranks.ownsMachine()) return false;
+    if (!before[0].some(isMark) && !after[0].some(isMark)) return false;
+    const shown = ([items, quiet]: [Items, ReadonlySet<string>]) => JSON.stringify(marksFor(items, false).map((item) => [item, quiet.has(idOf(item) ?? '')]));
     return shown(before) === shown(after);
   }
 
@@ -343,6 +368,8 @@ export class AttentionFeeds {
       placement = await placeRecorded(id, dispatchAs(this.#ctx.dispatch, feed.sub.channel.client));
     } catch (error) {
       if (feed.placing.get(id) !== reading || this.#feeds.get(feed.sub) !== feed) return;
+      // MAWS #994: a read only a mark needed, begun for an owner of the machine who no longer is one: placed again if they are
+      if (!this.#needsPlacement(feed).has(id) && this.#needsPlacement(feed, true).has(id)) return void feed.placing.delete(id);
       this.#ctx.log(`endpoint: an attention feed could not place a session: ${(error as Error).message}`);
       return void feed.sub.end('unavailable');
     }
@@ -414,13 +441,15 @@ export class AttentionFeeds {
 
   /**
    * Whether the queued output still stands under the rights now: `unknown` while the ranks or a placement are read. The
-   * question sheet's C6.1: a sheet item in it stands while the sheet's check admits it now; any other item while its
-   * session's placements do.
+   * question sheet's C6.1: a sheet item in it stands while the sheet's check admits it now, on the keeper it names
+   * (`admitsItem`); any other item while its session's placements do.
    */
   #stands(feed: Feed, pending: Pending): 'stands' | 'withdrawn' | 'unknown' {
     if (pending.kind === 'change' && pending.items === null) return 'stands'; // emptying a session tells nothing
     if (feed.ranks === null || feed.standing === null) return 'unknown';
     const entries: Array<[string, Items]> = pending.kind === 'snapshot' ? [...pending.sessions] : [[pending.appSessionId, pending.items!]];
+    // MAWS #994: a mark queued for one of the machine's owners, who no longer is one
+    if (!feed.ranks.ownsMachine() && entries.some(([, items]) => items.some(isMark))) return 'withdrawn';
     if (entries.some(([id, items]) => !feed.placed.has(id) && !items.every((item) => sheetSessionOf(item) !== null))) return 'unknown';
     const admits = this.#admits(feed);
     let stands = true;
@@ -433,7 +462,9 @@ export class AttentionFeeds {
         }
         const verdict = feed.standing(session, 'view');
         if (verdict.is === 'moved') return 'unknown';
-        if (!admits(verdict)) stands = false;
+        // the branch review: on the keeper the item names, as a cut judges it, so an item queued under the old keeper's
+        // group is taken back at a keeper change
+        if (!admitsItem(admits, verdict, item)) stands = false;
       }
     }
     return stands ? 'stands' : 'withdrawn';
@@ -445,12 +476,13 @@ export class AttentionFeeds {
   }
 
   /**
-   * One session's items cut now: a sheet item where the sheet's check admits it, any other where the member views the
-   * session. A cut that keeps every item is the list itself, so a session holding no sheet item is cut as before. A sheet
+   * One session's items cut now: a sheet item where the sheet's check admits it on the item's own keeper (`admitsItem`),
+   * any other where the member views the session. A cut that keeps every item is the list itself, so a session holding no sheet item is cut as before. A sheet
    * item the check cannot judge (the bindings cannot be read) is withheld: `heldUnjudged` where the device holds it,
    * `deferred` where it does not.
    */
-  #cut(feed: Feed, id: string, items: Items): Cut {
+  #cut(feed: Feed, id: string, listed: Items): Cut {
+    const items = this.#sent(feed, listed);
     const step = feed.standing!;
     const admits = this.#admits(feed);
     const held = new Set((feed.given.get(id) ?? []).map(idOf));
@@ -465,10 +497,12 @@ export class AttentionFeeds {
       }
       const verdict = step(session, 'view');
       if (verdict.is === 'moved') cut.moved = true;
-      else if (admits(verdict)) kept.push(item);
+      else if (admitsItem(admits, verdict, item)) kept.push(item);
       else if (verdict.is === 'unavailable') {
-        if (held.has(idOf(item))) cut.heldUnjudged = true;
-        else cut.deferred = true;
+        if (held.has(idOf(item))) {
+          cut.heldUnjudged = true;
+          cut.why ??= unavailableWhy(verdict);
+        } else cut.deferred = true;
       }
     }
     cut.due = kept.length === 0 ? null : kept.length === items.length ? items : kept;
@@ -559,7 +593,7 @@ export class AttentionFeeds {
         continue;
       }
       if (cut.heldUnjudged) {
-        this.#ctx.log("endpoint: an attention feed ended: the index's bindings could not be read for a sheet item it holds");
+        this.#ctx.log(`endpoint: an attention feed ended: a sheet item it holds cannot be judged: ${cut.why}`);
         sub.end('unavailable');
         return false;
       }
@@ -609,16 +643,27 @@ export class AttentionFeeds {
    * so a sheet the member cannot view never waits for, nor fails on, a read the same list without it would not make (N23).
    */
   #placeMissing(feed: Feed): void {
+    for (const id of this.#needsPlacement(feed)) if (!feed.placed.has(id) && !feed.placing.has(id)) void this.#place(feed, id);
+  }
+
+  /** The sessions whose listed or queued items hold an item not of a sheet, of those the member is sent (`marks`: and their marks). */
+  #needsPlacement(feed: Feed, marks = false): Set<string> {
     const pending = feed.pending;
     const queued: Array<[string, Items | null]> = pending === null ? [] : pending.kind === 'snapshot' ? [...pending.sessions] : [[pending.appSessionId, pending.items]];
     const wanted = new Set<string>();
-    for (const [id, items] of [...feed.items!, ...queued]) if (holdsOrdinary(items)) wanted.add(id);
-    for (const id of wanted) if (!feed.placed.has(id) && !feed.placing.has(id)) void this.#place(feed, id);
+    for (const [id, items] of [...feed.items!, ...queued]) if (items !== null && holdsOrdinary(marks ? items : this.#sent(feed, items))) wanted.add(id);
+    return wanted;
   }
 
   /** The session's listed items need its placement, and it is not read yet. */
   #unplaced(feed: Feed, id: string): boolean {
-    return holdsOrdinary(feed.items!.get(id)) && !feed.placed.has(id);
+    const items = feed.items!.get(id);
+    return items !== undefined && holdsOrdinary(this.#sent(feed, items)) && !feed.placed.has(id);
+  }
+
+  /** A list as the member may be sent it: without its marks, unless the ranks in hand say they own the machine (MAWS #994). */
+  #sent(feed: Feed, items: Items): Items {
+    return marksFor(items, feed.ranks?.ownsMachine() === true);
   }
 
   /** One session's items as they go on the wire: the items, and where both sides listed `rl2.sheet` their silent ids. */

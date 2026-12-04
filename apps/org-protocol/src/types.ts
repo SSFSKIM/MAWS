@@ -21,6 +21,10 @@ export const SIGNING_DOMAINS = {
   historyAttest: 'smns-history-attest-v1',
   /** A machine's projects record: its declared locations (projects.ts; the project registry, Interfaces §A). */
   projects: 'smns-projects-v1',
+  /** The hosted store's press: an owner's act as a door will take it, signed by a device or a key it certified (store-press.ts). */
+  storePress: 'smns-store-press-v1',
+  /** The certificate a passkey makes for a browser's press key: its assertion's challenge (store-press.ts). */
+  storeCert: 'smns-store-cert-v1',
 } as const;
 
 export type DeviceClass = 'native-mac' | 'web-cards';

@@ -46,6 +46,8 @@ export interface HubScene {
   A: string;
   B: string;
   MEMBER_B: string;
+  /** A's Mac (a native device, the org's first) and B's. */
+  a1: TestDevice;
   b1: TestDevice;
   /** A's phone, its passkey and the org's chain it was added in. */
   aw: TestDevice;
@@ -126,6 +128,7 @@ export async function startHubScene(): Promise<HubScene> {
     A,
     B,
     MEMBER_B,
+    a1,
     b1,
     aw,
     passkey,

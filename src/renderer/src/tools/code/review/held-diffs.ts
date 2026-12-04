@@ -67,10 +67,17 @@ export interface HeldDiffSpec<T> {
   kept?(target: T): boolean;
   // Decision Log 49: whether a new read of the target may be asked now; absent, always. A read it refuses is owed (`resume`)
   may?(target: T): boolean;
+  // perf-under-load M7, review round 2: settles once the status watch of the target's checkout has answered. A target held
+  // again after a kept release reads after it, so the watch's changed status is that read; absent, after the refresh window
+  answered?(target: T): Promise<void>;
 }
 
+// perf-under-load M7 (board 951; the spec's Design §6): a hold given back with `keep` (a surface that is hidden) lets its
+// target go from the held ones, so no new status reads it again, and leaves what it read drawn; held again, it is read
+// once, the kept answer drawn until then (and a `refresh` asked with it is that same read); given back plainly, even
+// after `keep`, it is forgotten as before when nobody holds it.
 export interface HeldDiffs<T> {
-  hold(target: T): () => void; // ref-counted; the first reads, the last forgets
+  hold(target: T): (keep?: boolean) => void; // ref-counted; the first reads, the last forgets
   refresh(target: T): void; // re-read now, if held
   reread(match: (target: T) => boolean): void; // every held target that matches, trailing
   // one file of a held scope past its cap; `input`, the file's own read where it is not the scope's (an untracked file)
@@ -96,6 +103,8 @@ interface Held<T> {
   answered: boolean; // it answered once: a kept target is not read again (UX wave U5b-2)
   failed: boolean; // its last read failed (UX wave U5b-2: what `retryFailed` and a kept target's refresh ask again)
   owed: boolean; // a read `may` refused (Decision Log 49), asked by `resume`
+  returned: boolean; // held again after a kept release, its read due or in flight: a refresh asked with it is that read (M7)
+  waiting: boolean; // held again, its read waiting for the checkout's watch to answer (`answered`): a new status is that read
 }
 
 // A bridge that throws (not a command's failure answer) is a failure too, so nothing stays in flight.
@@ -145,6 +154,10 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
   const fileLoads = new Map<string, symbol>();
   const failedFiles = new Map<string, { path: string; read: DiffRead }>(); // by file key: an own read that failed, for `retryFailed`
   const owedFiles = new Map<string, { path: string; read: DiffRead }>(); // by file key: an own read `may` refused, for `resume`
+  const kept = new Set<string>(); // by diff key: what a hidden surface's release kept drawn, no longer held (M7)
+  // review round 1: by diff key, the hold handles given back with `keep` and not yet given back plainly. Each hidden
+  // surface owns its keep, apart from who holds the diff, so another surface's plain release never drops what it kept.
+  const keepers = new Map<string, number>();
   const fileOf = (key: string) => (k: string) => k.startsWith(`${key}${keys.fileSep}`);
 
   const readOf = (target: T, path?: string): DiffRead => spec.read?.(target, path) ?? { name: 'git.diff', input: spec.input(target, path) };
@@ -166,6 +179,7 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
     h.reading = true;
     const result = await settled(invokeRead(client, readOf(h.target), pathTarget(h.target.machine, h.target.session)));
     h.reading = false;
+    h.returned = false;
     if (held.get(key) !== h) return; // released meanwhile
     if (result.ok) h.answered = true;
     h.failed = !result.ok;
@@ -187,6 +201,16 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
       h.timer = null;
       void read(key);
     }, HELD_DIFF_REFRESH_MS);
+  };
+
+  // a released target's diff and its files, gone from what is drawn
+  const forget = (key: string) => {
+    kept.delete(key);
+    const ofKey = fileOf(key);
+    for (const k of [...fileLoads.keys()]) if (ofKey(k)) fileLoads.delete(k);
+    for (const k of [...failedFiles.keys()]) if (ofKey(k)) failedFiles.delete(k);
+    for (const k of [...owedFiles.keys()]) if (ofKey(k)) owedFiles.delete(k);
+    set((s) => ({ diffs: mapWithout(s.diffs, (k) => k === key), files: mapWithout(s.files, ofKey) }));
   };
 
   const loadFile = (target: T, path: string, input?: GitDiffInput | DiffRead): void => {
@@ -218,16 +242,41 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
       let h = held.get(key);
       if (h) h.holders.push(holder);
       else {
-        h = { target, holders: [holder], timer: null, reading: false, again: false, answered: false, failed: false, owed: false };
+        const returned = kept.delete(key); // a hidden surface's, shown again: what it read stays drawn until this read answers
+        h = { target, holders: [holder], timer: null, reading: false, again: false, answered: false, failed: false, owed: false, returned, waiting: false };
         held.set(key, h);
-        set((s) => ({ diffs: mapWith(s.diffs, key, { status: 'loading' }) }));
-        void read(key);
+        if (!returned) {
+          set((s) => ({ diffs: mapWith(s.diffs, key, { status: 'loading' }) }));
+          void read(key);
+        } else if (spec.answered === undefined) schedule(h, key);
+        else {
+          // review round 2: after the checkout's watch, taken again in the same commit, has answered (a microtask later, so
+          // every effect of that commit has asked its watch), however long it takes: its changed status (an edit made while
+          // hidden) is this same read and not a second one
+          const mine = h;
+          mine.waiting = true;
+          void Promise.resolve()
+            .then(() => spec.answered!(mine.target))
+            .then(() => {
+              mine.waiting = false;
+              if (held.get(key) === mine) void read(key);
+            });
+        }
       }
       const mine = h;
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
+      let released: 'no' | 'kept' | 'yes' = 'no';
+      return (keep = false) => {
+        if (released === 'kept' && !keep) {
+          released = 'yes';
+          const left = (keepers.get(key) ?? 1) - 1;
+          if (left > 0) keepers.set(key, left);
+          else keepers.delete(key);
+          if (left <= 0 && kept.has(key) && !held.has(key)) forget(key); // no handle keeps it, and nobody holds it: forgotten
+          return;
+        }
+        if (released !== 'no') return;
+        released = keep ? 'kept' : 'yes';
+        if (keep) keepers.set(key, (keepers.get(key) ?? 0) + 1);
         mine.holders.splice(mine.holders.indexOf(holder), 1);
         if (mine.holders.length > 0) {
           mine.target = mine.holders[0].target; // addressed by a holder still there (Decision Log 50)
@@ -236,22 +285,21 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
         if (mine.timer !== null) clearTimeout(mine.timer);
         if (held.get(key) !== mine) return; // forgotten meanwhile (`clear`): a later hold of the key is not this one
         held.delete(key);
-        const ofKey = fileOf(key);
-        for (const k of [...fileLoads.keys()]) if (ofKey(k)) fileLoads.delete(k);
-        for (const k of [...failedFiles.keys()]) if (ofKey(k)) failedFiles.delete(k);
-        for (const k of [...owedFiles.keys()]) if (ofKey(k)) owedFiles.delete(k);
-        set((s) => ({ diffs: mapWithout(s.diffs, (k) => k === key), files: mapWithout(s.files, ofKey) }));
+        if ((keepers.get(key) ?? 0) > 0) kept.add(key); // drawn as it is; a read in flight lands nowhere (`read`'s check)
+        else forget(key);
       };
     },
 
     refresh(target) {
       const key = keys.diff(target);
       const h = held.get(key);
+      if (h?.returned && (h.waiting || h.reading || h.timer !== null)) return; // held again after a kept release: its read is this one
       if (h && (!keeps(h) || h.failed)) void read(key); // a kept target only when its read failed
     },
 
     reread(match) {
-      for (const [key, h] of held) if (match(h.target) && !keeps(h)) schedule(h, key); // a kept target never on a new status
+      // a kept target never on a new status; one waiting for its watch's answer reads after it anyway
+      for (const [key, h] of held) if (match(h.target) && !keeps(h) && !h.waiting) schedule(h, key);
     },
 
     loadFile,
@@ -292,6 +340,8 @@ export function createHeldDiffs<T extends { machine: MachineRef; session?: AppSe
     clear() {
       for (const h of held.values()) if (h.timer !== null) clearTimeout(h.timer);
       held.clear();
+      kept.clear();
+      keepers.clear();
       fileLoads.clear();
       failedFiles.clear();
       owedFiles.clear();

@@ -10,7 +10,22 @@ export interface SynthOptions {
   turns: number;
   seed: number;
   streamLast?: boolean;
+  // UX wave U3b, landing 2 (M11; acceptance 26): a session with one unit find's pass cannot split. `bigTurn`: that turn's
+  // work is `calls` tool calls in runs of twenty, each run after a line of commentary, every tenth call a shell call
+  // described "Sweep gauge <k>" (k its number in the turn), and no agents. `bigAnswer`: that turn's answer is sections of
+  // markdown (a heading, prose, a list, a table, a fence) until it holds at least `chars` characters, every tenth section
+  // closed by the paragraph "North gauge reading <k>." (k the section's number), streamed in deltas of a few thousand
+  // characters. Neither phrase is in any other text the fixture writes, so a scene knows the count find must reach.
+  bigTurn?: { turn: number; calls: number };
+  bigAnswer?: { turn: number; chars: number };
 }
+
+export const BIG_TURN_RUN = 20; // calls per run of the big turn
+// The harness's `synthetic/<turns>/big-turn` and `synthetic/<turns>/big-answer` (acceptance 26): the big unit stands at the
+// middle turn, at the sizes the acceptance names.
+export const BIG_TURN_CALLS = 2_000;
+export const BIG_ANSWER_CHARS = 200_000;
+export const bigUnitAt = (turns: number): number => Math.ceil(turns / 2);
 
 export const STREAM_BATCH_INTERVAL_MS = 1000 / 60;
 
@@ -55,7 +70,7 @@ const CODE: Record<(typeof LANGUAGES)[number], (n: number) => string> = {
   sh: (n) => `for i in $(seq 1 ${n % 9 + 1}); do\n  echo "row $i"\ndone | wc -l`,
 };
 
-export function synthesise({ turns, seed, streamLast = false }: SynthOptions): SessionEvent[] {
+export function synthesise({ turns, seed, streamLast = false, bigTurn, bigAnswer }: SynthOptions): SessionEvent[] {
   const random = prng(seed);
   const events: SessionEvent[] = [];
   let clock = START;
@@ -217,10 +232,27 @@ export function synthesise({ turns, seed, streamLast = false }: SynthOptions): S
     const nextApi = () => `msg_${turn}_${message++}` as ApiMessageId;
     block(nextApi(), 0, 'thinking', paragraph(random.int(2, 4)), [10, 30]);
 
-    const groups = random.int(0, 3);
+    // The big turn: its runs alone, every tenth call a shell call named by its number
+    if (turn === bigTurn?.turn) {
+      for (let first = 0; first < bigTurn.calls; first += BIG_TURN_RUN) {
+        const api = nextApi();
+        block(api, 0, 'text', sentence(5, 12), [10, 30]); // commentary before the run
+        for (let c = 0; c < Math.min(BIG_TURN_RUN, bigTurn.calls - first); c += 1) {
+          const k = first + c + 1;
+          const id = `toolu_${turn}_big_${k}` as ToolUseId;
+          if (k % 10 === 0) {
+            const stdout = sentence(3, 10);
+            toolCall(api, c + 1, id, 'Bash', { command: `gauge --sweep ${k}`, description: `Sweep gauge ${k}` }, { content: stdout, structured: { stdout, stderr: '', interrupted: false, isImage: false, noOutputExpected: false } });
+          } else toolCall(api, c + 1, id, ...tool(random.pick([0, 2, 3, 5, 6]), turn));
+        }
+      }
+    }
+    // the big turn does no ordinary work: no group, no receipt, no denial (and no agents, below)
+    const big = turn === bigTurn?.turn;
+    const groups = big ? 0 : random.int(0, 3);
     const categories: number[] = [];
-    if (turn % 5 === 0) categories.push(2); // a receipt every fifth turn
-    let denied = turn % 40 === 0; // a denial every fortieth turn
+    if (turn % 5 === 0 && !big) categories.push(2); // a receipt every fifth turn
+    let denied = turn % 40 === 0 && !big; // a denial every fortieth turn
     const denials: { toolName: string; toolUseId: ToolUseId; toolInput: unknown }[] = [];
     for (let g = 0; g < Math.max(groups, categories.length, denied ? 1 : 0); g += 1) {
       const api = nextApi();
@@ -237,7 +269,7 @@ export function synthesise({ turns, seed, streamLast = false }: SynthOptions): S
         } else toolCall(api, c + 1, id, name, input, result);
       }
     }
-    if (turn % 10 === 0) subagents(turn, nextApi(), 0);
+    if (turn % 10 === 0 && !big) subagents(turn, nextApi(), 0);
 
     const api = nextApi();
     if (last && streamLast) {
@@ -258,6 +290,15 @@ export function synthesise({ turns, seed, streamLast = false }: SynthOptions): S
         messageUuid: `${api}-u0` as MessageUuid, apiMessageId: api, blockIndex: 0, model: MODEL, supersedes: [], aborted: false,
         userMessageUuids: [], block: { type: 'text', text },
       });
+    } else if (turn === bigAnswer?.turn) {
+      const sections: string[] = [];
+      let length = 0;
+      for (let k = 1; length < bigAnswer.chars; k += 1) {
+        const section = k % 10 === 0 ? `${answer(turn + k, 1)}\n\nNorth gauge reading ${k}.` : answer(turn + k, 1);
+        sections.push(section);
+        length += section.length + 2;
+      }
+      block(api, 0, 'text', sections.join('\n\n'), [2_000, 4_000]);
     } else block(api, 0, 'text', answer(turn, random.int(1, 2)), [12, 30]);
 
     tick(100, 400);

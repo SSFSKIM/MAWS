@@ -60,12 +60,42 @@ test('prepare fetches the one commit, checks it out as a worktree, installs it a
   assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n'), [`pnpm install --frozen-lockfile --prefer-offline in ${into}`, 'e2e-build plain cache=[] key=[]']);
 });
 
-test('prepare refuses anything but a full sha and a directory', (t) => {
+// A PEER_NAMED_E2E group's peer is built as the group builds this tree (gate-plan.mjs's `peer_variant`, harness for the
+// load scene); a PEER_E2E group's stays plain, the variant gate.yml passes when the entry names none.
+test('prepare builds the peer through its own e2e-build.sh with the variant named, plain or harness, and plain when none is', (t) => {
+  for (const [variant, built] of [[[], 'plain'], [['plain'], 'plain'], [['harness'], 'harness']]) {
+    const { dir, env, git } = scratch(t);
+    const work = join(dir, 'work');
+    git('init', '--quiet', '-b', 'master', work);
+    mkdirSync(join(work, 'scripts'));
+    writeFileSync(join(work, 'scripts/e2e-build.sh'), '#!/usr/bin/env bash\necho "e2e-build $*" >>"$CALLS"\nmkdir -p out/main\n');
+    chmodSync(join(work, 'scripts/e2e-build.sh'), 0o755);
+    git('-C', work, 'add', '-A');
+    git('-C', work, 'commit', '--quiet', '-m', 'peer');
+    const peer = git('-C', work, 'rev-parse', 'HEAD');
+    git('-C', work, 'commit', '--quiet', '--allow-empty', '-m', 'tested');
+    const origin = join(dir, 'origin.git');
+    git('clone', '--quiet', '--bare', work, origin);
+    const checkout = join(dir, 'checkout');
+    git('clone', '--quiet', '--depth=1', `file://${origin}`, checkout);
+    writeFileSync(join(dir, 'bin/pnpm'), '#!/usr/bin/env bash\necho "pnpm $*" >>"$CALLS"\n');
+    chmodSync(join(dir, 'bin/pnpm'), 0o755);
+    const calls = join(dir, 'calls');
+    const into = join(dir, 'runner-temp/maws-peer');
+    const run = spawnSync('bash', [script, 'prepare', peer, into, ...variant], { cwd: checkout, encoding: 'utf8', env: { ...env, CALLS: calls } });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.match(run.stdout, new RegExp(`^gate-peer: ${peer} built at ${into}/out$`, 'm'));
+    assert.deepEqual(readFileSync(calls, 'utf8').trim().split('\n'), ['pnpm install --frozen-lockfile --prefer-offline', `e2e-build ${built}`], variant.join(' '));
+  }
+});
+
+test('prepare refuses anything but a full sha, a directory and a variant of plain or harness', (t) => {
   const { dir, env } = scratch(t);
-  for (const args of [['prepare', 'abc123', join(dir, 'p')], ['prepare', 'f'.repeat(40)], ['stop'], ['restart', dir]]) {
+  const sha = 'f'.repeat(40);
+  for (const args of [['prepare', 'abc123', join(dir, 'p')], ['prepare', sha], ['prepare', sha, join(dir, 'p'), 'dev'], ['prepare', sha, join(dir, 'p'), 'Harness'], ['prepare', sha, join(dir, 'p'), ''], ['prepare', sha, join(dir, 'p'), 'harness', 'plain'], ['stop'], ['restart', dir]]) {
     const run = spawnSync('bash', [script, ...args], { cwd: dir, encoding: 'utf8', env });
     assert.equal(run.status, 2, args.join(' '));
-    assert.equal(run.stderr, 'usage: gate-peer.sh prepare <sha> <dir> | stop <dir>\n');
+    assert.equal(run.stderr, 'usage: gate-peer.sh prepare <sha> <dir> [plain|harness] | stop <dir>\n');
   }
 });
 

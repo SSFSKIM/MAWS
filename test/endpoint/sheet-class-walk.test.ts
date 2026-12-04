@@ -155,6 +155,7 @@ describe.each(KINDS)('a $kind session’s sheet the phone’s member does not ow
       walks.push(k);
       const { A, B } = k.org;
       const verified = k.w.service.readVerified;
+      const verifiedBody = k.w.service.verifiedBody; // C8 (M4's fix round): a phone's body comes of its own verified read
       for (const [n, scene] of SCENES.entries()) {
         for (const fail of scene.fail) {
           kind.place(k.w, S, { owners: [B] });
@@ -163,11 +164,16 @@ describe.each(KINDS)('a $kind session’s sheet the phone’s member does not ow
           const held: Held = k.w.hold(name, nth);
           let fired = false;
           if (fail === 'rejects') k.w.rejects.add(name);
-          if (fail === 'not fresh')
+          if (fail === 'not fresh') {
             (k.w.service as { readVerified: SheetService['readVerified'] }).readVerified = async () => {
               fired = true;
               return { fresh: false };
             };
+            (k.w.service as { verifiedBody: SheetService['verifiedBody'] }).verifiedBody = async () => {
+              fired = true;
+              return { fresh: false };
+            };
+          }
           const throwsBefore = k.fired.get('binding throws') ?? 0;
           await k.step(`${scene.what}, ${fail}`, async () => {
             const word = scene.run(k, `held-${n}-${fail.replace(' ', '-')}`);
@@ -184,7 +190,7 @@ describe.each(KINDS)('a $kind session’s sheet the phone’s member does not ow
               k.w.rejects.delete(name);
             }
           });
-          if (fail === 'not fresh') (k.w.service as { readVerified: SheetService['readVerified'] }).readVerified = verified;
+          if (fail === 'not fresh') Object.assign(k.w.service, { readVerified: verified, verifiedBody });
           if (fail === 'binding throws') fired = (k.fired.get('binding throws') ?? 0) > throwsBefore;
           expect(k.segments.at(-1)!.word, `${scene.what}, ${fail}`).toBe(scene.word);
           if (fail !== 'none') expect(fired, `${scene.what}: the fault ${fail} fired`).toBe(true);

@@ -6,7 +6,9 @@ import type { BoardRead } from '@shared/task-board/model';
 import { EMPTY_BOARD_MEMORY } from '../../../../src/renderer/src/task-board';
 import { PIN_LIST, pinTask } from '../../../../src/renderer/src/task-board/test-support/pin';
 import type { BoardAnswer, TaskAnswer } from '../api';
+import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import { BOARD_EVERY_MS, cardOf, chosenOf, createBoardStore, wakesMawsOf, type BoardState, type BoardStore } from './store';
+import { BOARD_VIEW_KEY } from './view';
 
 type Held<T> = { done(answer: T): void };
 let reads: { board: Held<BoardAnswer>[]; closed: Held<BoardAnswer>[]; task: (Held<TaskAnswer> & { id: string })[] };
@@ -480,11 +482,76 @@ describe('what the page’s host reads of it', () => {
     expect(wakesMawsOf(store.state())).toBe(false);
   });
 
+  it('takesReopen: a snapshot read of the present connection carrying the set’s version 6 or more says so; an end of the connection, a reset or an older door unsays it (B6’s W19)', async () => {
+    const six = (seq: number): BoardAnswer => ({ ok: true, read: { ok: true, board: { v: 1, seq, tasks: PIN_LIST.tasks, set: 6 } } });
+    expect(store.takesReopen()).toBe(false);
+    onBoard();
+    reads.board[0]!.done(six(3));
+    await flush();
+    expect(store.takesReopen()).toBe(true);
+    store.ended();
+    expect(store.takesReopen(), 'the board kept, its door not vouched for').toBe(false);
+    store.opened();
+    store.board('-');
+    expect(store.takesReopen(), 'the next connection’s first read held').toBe(false);
+    reads.board[1]!.done(snapshot(3)); // an older door now: no `set`
+    await flush();
+    expect(store.takesReopen()).toBe(false);
+    store.board('a');
+    reads.board[2]!.done(six(4));
+    await flush();
+    expect(store.takesReopen()).toBe(true);
+    store.reset();
+    expect(store.takesReopen()).toBe(false);
+  });
+
   it('remember keeps the memory the surface hands it, and tells its listeners', () => {
     const heard = vi.fn();
     store.subscribe(heard);
     store.remember((memory) => ({ ...memory, second: [{ task: 't3', state: 'withdrawn' }] }));
     expect(store.state().memory.second).toEqual([{ task: 't3', state: 'withdrawn' }]);
     expect(heard).toHaveBeenCalled();
+  });
+});
+
+// The Task Board's B6, M4 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §27, W17): the page's
+// view lives in its store for the tab's life, and what the browser keeps of it is each tab's class and sort alone
+describe('the view (W17)', () => {
+  const CHOSEN: BoardView = { open: { filters: { project: 'quayside', class: 'needed', tag: 'keys' }, sort: 'newest' }, closed: { filters: { project: null, class: null, tag: 'fare' }, sort: 'oldest' } };
+  const storage = () => {
+    const map = new Map<string, string>();
+    return { map, getItem: (key: string) => map.get(key) ?? null, setItem: (key: string, value: string) => void map.set(key, value) };
+  };
+  const viewing = (kept: ReturnType<typeof storage>) => createBoardStore({ api, storage: kept, visible: () => true, watchVisibility: () => () => {} });
+
+  it('opens on the default view where nothing is kept, and on the class and sort kept where they are', () => {
+    expect(viewing(storage()).state().view).toEqual(DEFAULT_BOARD_VIEW);
+    const kept = storage();
+    kept.setItem(BOARD_VIEW_KEY, JSON.stringify({ version: 1, open: { class: 'blocking', sort: 'due' }, closed: { class: null, sort: 'newest' } }));
+    expect(viewing(kept).state().view).toEqual({ open: { filters: { project: null, class: 'blocking', tag: null }, sort: 'due' }, closed: { filters: { project: null, class: null, tag: null }, sort: 'newest' } });
+  });
+
+  it('holds the whole view chosen for the tab’s life, tells its listeners, and keeps in the browser nothing the board sent', () => {
+    const kept = storage();
+    const viewed = viewing(kept);
+    const heard = vi.fn();
+    viewed.subscribe(heard);
+    viewed.setView(CHOSEN);
+    expect(viewed.state().view).toEqual(CHOSEN);
+    expect(heard).toHaveBeenCalled();
+    expect(JSON.parse(kept.getItem(BOARD_VIEW_KEY)!)).toEqual({ version: 1, open: { class: 'needed', sort: 'newest' }, closed: { class: null, sort: 'oldest' } });
+    expect([...kept.map.keys()]).toEqual([BOARD_VIEW_KEY]);
+    for (const sent of ['quayside', 'keys', 'fare']) expect(kept.getItem(BOARD_VIEW_KEY)).not.toContain(sent);
+  });
+
+  it('a pairing’s end reads the view kept again: a project or a tag chosen under it goes with it', () => {
+    const kept = storage();
+    const viewed = viewing(kept);
+    viewed.setView(CHOSEN);
+    viewed.reset();
+    expect(viewed.state().view).toEqual({ open: { filters: { project: null, class: 'needed', tag: null }, sort: 'newest' }, closed: { filters: { project: null, class: null, tag: null }, sort: 'oldest' } });
+    kept.map.clear(); // the person's Unpair, which forgot every key of the page's prefix
+    viewed.reset();
+    expect(viewed.state().view).toEqual(DEFAULT_BOARD_VIEW);
   });
 });

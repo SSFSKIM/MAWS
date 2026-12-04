@@ -80,9 +80,21 @@
 // `grade`, as does one whose session's binding could not be read once the bindings were ready (V1) (sheet-standing.ts'
 // `classFloor` and `refusedAs`, the one place that knows either).
 //
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, N21, N28, §T7): a
+// sheet act is judged on its record's keeper, and a put carries the keeper and generation it was judged on (`judged`,
+// set here over whatever the device sent), which the door appends under only while they are the record's. A put the
+// door refused for a keeper that moved (`moved`, read before `why`) is judged again on the newer of the keeper it names
+// and the record's now, and sent once more with that pair, as an operation of its own (`movedOpId`: the ledger answers a
+// known id with what it kept), never again with the old one and never a third time; a caller who does not stand on the
+// keeper then hears what a caller who lost its standing hears. No caller is told `moved`: its outcome says `busy`.
+// M4's fix round: the outcome told is judged on the latest keeper the door named (a second `moved` included), and names
+// a successor only as `successorsAsSeen` lets it (fix round 2: `outcomeAsSeen`, no session the caller does not view, judged on
+// the record as the disk holds it at the hand-over).
+//
 // Each action in flight holds `mawsd` (`hold('op')`) until its result is recorded: lane B's and the endpoint's until
 // their answer, lane A's until sminos's result or its channel's close (sminos keeps its result, and a reconnecting device
 // asks). `stop()` takes no action more (`restart`) and waits up to STOP_WAIT_MS for those in flight.
+import { createHash } from 'node:crypto';
 import { actionFingerprint, type ActMessage, type RefusalReason } from 'org-protocol';
 import { DRAIN_REPLIES } from '@shared/host/host-supervisor'; // UX wave U9: a completion's act reads no status
 import type { HostResponse } from '@shared/ipc/host-protocol';
@@ -99,8 +111,9 @@ import type { Rl10, RpcResult } from './rl10/link';
 import { readSendUploads } from './send-uploads';
 import { dispatchAs, type EndpointServices } from './services';
 import type { SessionSafe } from './session-safe';
-import { classFloor, prepareSheetStanding, refusedAs, type SheetStanding, type SheetStandingContext } from './sheet-standing';
-import { SheetUnavailable } from './targets';
+import { outcomeAsSeen } from './sheet-handover';
+import { classFloor, prepareSheetStanding, refusedAs, type SheetKept, type SheetStanding, type SheetStandingContext, type SheetVerdict } from './sheet-standing';
+import { SheetUnavailable, verifiedSheet } from './targets';
 
 export const STOP_WAIT_MS = 2000;
 
@@ -165,6 +178,27 @@ export function closedLedgerOf(value: unknown): string | null {
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** C8 (N28): the keeper and generation a put's outcome says the record moved to (the door's exit 6), or null. */
+export function movedOf(outcome: unknown): SheetKept | null {
+  if (!isObject(outcome) || outcome.state !== 'done' || !isObject(outcome.result)) return null;
+  const { ok, why, moved } = outcome.result;
+  if (ok !== false || why !== 'busy' || !isObject(moved)) return null;
+  const { keeper, keeperGen } = moved;
+  return typeof keeper === 'string' && keeper !== '' && typeof keeperGen === 'number' && Number.isSafeInteger(keeperGen) && keeperGen >= 0 ? { keeper, keeperGen } : null;
+}
+
+/** C8 (N28): an outcome as a device is told it: a put's `moved` taken off, so it says `busy`, a word every caller knows. */
+export function withoutMoved(outcome: unknown): unknown {
+  if (!isObject(outcome) || !isObject(outcome.result) || !('moved' in outcome.result)) return outcome;
+  const { moved: _moved, ...result } = outcome.result;
+  void _moved;
+  return { ...outcome, result };
+}
+
+/** C8 (N28): the operation id a put sent again after `moved` goes under, one per operation (the ledger's id form). */
+export const movedOpId = (opId: string): string => createHash('sha256').update(`sheet-moved:${opId}`).digest('base64url').slice(0, 43);
+
 /** P5 O7 M5c: the run a `delivery.send` or `delivery.cancel` names, or null. */
 const runIdOf = (args: unknown): string | null => (isObject(args) && typeof args.runId === 'string' ? args.runId : null);
 
@@ -186,6 +220,20 @@ export class Actions {
   readonly #decideAgain = new WeakMap<ActMessage, () => void>();
   /** P5 O7 M5c review 1: each received `delivery.send` still pending (leases.ts' `pendRun`), until it is admitted or refused. */
   readonly #pending = new WeakSet<ActMessage>();
+  /**
+   * C8 (the branch review): the puts whose act is still running, by `<member>\n<opId>`: from before the first send until
+   * the act ends, so a `moved` the ledger already holds may still be sent again (`retrying`). Counted per key: a reseal
+   * shares its original's member and op id, and the original may still be running when the reseal ends.
+   */
+  readonly #running = new Map<string, number>();
+
+  /**
+   * C8 (the branch review): whether `member`'s put `opId` is still running here, so a second send after a `moved` may
+   * still come (a query tells it in flight, not the first refusal as final).
+   */
+  retrying(member: string, opId: string): boolean {
+    return (this.#running.get(`${member}\n${opId}`) ?? 0) > 0;
+  }
 
   constructor(private readonly ctx: ActionsContext) {
     this.#laneA = new LaneA({
@@ -389,15 +437,20 @@ export class Actions {
       if (runId !== null && (decision.artifact?.artifactId == null || this.ctx.leases?.reserveRun(channel, runId, decision.artifact.artifactId) !== true)) return refuse('busy');
       // The sheet's admission, in the step the act is accepted and sent: a decision that moved, or ranks that did, decide
       // the act again (once); the binding, the kind and the rank as they are now hold `converse`, or the act is `grade`
+      // C8 (N28): a put goes with the keeper and generation it was judged on, set over whatever the device sent
+      let judged: SheetKept | undefined;
       if (sheet !== undefined && standing !== undefined) {
         const verdict = standing(sheet, classFloor(channel.clientClass, 'converse'));
         if (decision.stands?.() === false || verdict.is === 'moved') return this.#again(m, refuse);
         if (verdict.is !== 'holds') return refuse(refusedAs(channel.clientClass, verdict));
+        if (action.action === 'sheet.put') judged = { keeper: verdict.keeper, keeperGen: verdict.keeperGen };
       }
       this.#pending.delete(m);
       accept();
       const release = this.#hold();
       let ended = false;
+      const running = judged === undefined ? null : `${who.member}\n${action.opId}`;
+      if (running !== null) this.#running.set(running, (this.#running.get(running) ?? 0) + 1);
       try {
         const kept = row.executor === 'pty-host' || KEPT_WITHOUT_ACTION.has(action.action) ? {} : { action };
         const target = onArtifact ? { target: artifactTarget(decision.artifact!) } : {};
@@ -405,7 +458,8 @@ export class Actions {
         // sealed action keeps what was signed. The project registry: its other args go as signed (`addFolder`'s `into` and
         // `own`, `relocate`'s row), and the acts that read in the directory take the opens (M9's review 1, F1).
         const setupInput = decision.setup === undefined ? action.args : { ...action.args, directory: decision.setup.directory, ...(OPENED_ACTS.has(action.action) ? { opened: decision.setup.opened } : {}) };
-        const input = decision.opened === undefined ? setupInput : { ...setupInput, opened: decision.opened }; // a link's (Fix 1c)
+        const opened = decision.opened === undefined ? setupInput : { ...setupInput, opened: decision.opened }; // a link's (Fix 1c)
+        const input = judged === undefined ? opened : { ...opened, judged };
         // the question sheet's C6.1 (N9): every machine act's claim says the asking device's class; `pty.op`'s takes none
         const claimed = row.executor === 'machine' ? { clientClass: channel.clientClass, ...(sheet === undefined ? {} : { sheet }) } : {};
         const op = { opId: action.opId, opCreated: action.opCreated, claim: { ...who, fingerprint, ...target, ...claimed }, name: action.action, input, ...kept };
@@ -420,12 +474,44 @@ export class Actions {
         const outcome = answer.ok ? answered(answer.value) : row.executor === 'pty-host' && answer.error.code === 'unknown_command' ? { state: 'refused', reason: 'unavailable' } : { state: 'unknown', reason: answer.error.code };
         // the run ended when its op did (its send answered) or never ran; anything else may still be running
         ended = answer.ok && isObject(answer.value) && (answer.value.state === 'done' || answer.value.state === 'refused');
-        if (sheet !== undefined) await this.#sheetDone(channel, action.opId, sheet, outcome, dispatch);
-        else {
+        if (sheet !== undefined) {
+          // C8 (N28): a put the keeper's move overtook, judged again on the keeper the door named and sent once more
+          const moved = judged === undefined ? null : movedOf(outcome);
+          if (judged !== undefined && moved !== null) {
+            // the branch review: the second send's own entry, read without a tombstone and taken only where its claim is
+            // this act's, for a copy the ledger answered from an earlier one. Its target is left out of the match: the
+            // copy is placed on the keeper now, where the first was placed on the session it named then, and the member
+            // and the action's fingerprint already say whose act it is. Told as the query tells it (its re-review): the
+            // entry's own outcome, or `in-progress`; `in-progress` too while no entry is there and another copy of the act
+            // still runs here, so it may still send; `unknown` for a lookup that failed or an entry left unfinished
+            // (`expired`); and null, the first refusal final, only where the second send is known not to have run (no
+            // entry and no other copy running, or another operation's entry, which refused it)
+            const derived = async (): Promise<unknown> => {
+              const uncertain = { state: 'unknown', reason: 'unavailable' };
+              const found = await dispatch('machine', 'machine.opQuery', { opId: movedOpId(op.opId), opCreated: op.opCreated, tombstoneIfAbsent: false }).catch(() => null);
+              if (found?.ok !== true || !isObject(found.value)) return uncertain;
+              const entry = found.value;
+              if (entry.state === 'not-received') return (this.#running.get(running!) ?? 0) > 1 ? { state: 'in-progress' } : null;
+              const claim: Record<string, unknown> = { member: who.member, device: who.device, fingerprint, name: action.action };
+              const mine = Object.keys(claim).every((field) => entry[field] === claim[field]);
+              if (entry.state === 'done') return mine ? outcomeOf(entry.outcome) : null;
+              if (entry.state === 'in-progress') return mine ? { state: 'in-progress' } : null;
+              return uncertain;
+            };
+            const again = await this.#putMoved(channel, action.opId, sheet, outcome, judged, moved, dispatch, (pair) => dispatch('machine', 'machine.op', { ...op, opId: movedOpId(op.opId), input: { ...opened, judged: pair } }).catch(unanswered), derived);
+            // M4's fix round: a second `moved` is the latest evidence of the keeper, judged as any (never a third send)
+            if (again !== null) await this.#sheetDone(channel, action.opId, sheet, withoutMoved(again.outcome), dispatch, movedOf(again.outcome) ?? again.kept);
+          } else await this.#sheetDone(channel, action.opId, sheet, outcome, dispatch);
+        } else {
           const told = onArtifact ? (await this.#sessionSafe(who.member, action.action, outcome, dispatch))() : outcome;
           if (!channel.closed) channel.send(doneMessage(channel, action.opId, told));
         }
       } finally {
+        if (running !== null) {
+          const left = (this.#running.get(running) ?? 1) - 1;
+          if (left > 0) this.#running.set(running, left);
+          else this.#running.delete(running);
+        }
         if (runId !== null) this.ctx.leases?.sendEnded(channel, runId, ended);
         release();
       }
@@ -514,6 +600,37 @@ export class Actions {
     }
   }
 
+  /**
+   * C8 (N28): a put the door refused as judged for a keeper that no longer keeps the record. It is judged again at
+   * `converse` on the newer of the keeper the door named and the record's now (`moved` prepares the check again, once);
+   * where it holds on another pair than the one it was sent with, it is sent once more (`send`) with that pair, and its
+   * outcome is the act's, a second `moved` among them (no third send); where it holds on the same pair, nothing is sent and
+   * the first outcome stands. Null: the caller does not stand on the keeper, and has been told what one who lost its
+   * standing is told (nothing goes to the machine again). The branch review: the same pair means the ledger answered
+   * this copy from an earlier one (a reseal), whose second send may have run: its own entry (`derived`) is the act's
+   * outcome where there is one, and the door is not asked.
+   */
+  async #putMoved(channel: RemoteChannel, opId: string, sheet: string, first: unknown, judged: SheetKept, moved: SheetKept, dispatch: EndpointServices['dispatch'], send: (kept: SheetKept) => Promise<HostResponse>, derived: () => Promise<unknown>): Promise<{ outcome: unknown; kept: SheetKept } | null> {
+    const floor = classFloor(channel.clientClass, 'converse');
+    let verdict: SheetVerdict = { is: 'moved' };
+    for (let attempt = 0; attempt < 2 && verdict.is === 'moved'; attempt++) {
+      try {
+        verdict = (await this.#sheetStanding(channel.member, dispatch))(sheet, floor, moved);
+      } catch (error) {
+        this.ctx.log(`endpoint: a put the keeper's move overtook on channel ${channel.key} not judged again: ${(error as Error).message}`);
+        verdict = { is: 'unavailable' };
+      }
+    }
+    if (verdict.is !== 'holds') {
+      if (!channel.closed) channel.send(doneMessage(channel, opId, { state: 'unknown', reason: verdict.is === 'moved' ? 'unavailable' : refusedAs(channel.clientClass, verdict) }));
+      return null;
+    }
+    const kept: SheetKept = { keeper: verdict.keeper, keeperGen: verdict.keeperGen };
+    if (kept.keeper === judged.keeper && kept.keeperGen === judged.keeperGen) return { outcome: (await derived()) ?? first, kept };
+    const answer = await send(kept);
+    return { outcome: answer.ok ? answered(answer.value) : { state: 'unknown', reason: answer.error.code }, kept };
+  }
+
   /** The question sheet's C6.1: a sheet act's standing check for `member`, over the act's own dispatch. */
   #sheetStanding(member: string, dispatch: EndpointServices['dispatch']): Promise<SheetStanding> {
     return prepareSheetStanding(member, { ranks: (who) => this.ctx.ranks(who), dispatch, bindings: this.ctx.bindings, records: this.ctx.records });
@@ -523,9 +640,10 @@ export class Actions {
    * The question sheet's C6.1 (N22): a sheet act's `done`, a publication of its own. The check is prepared once the
    * machine answered, and judged in the step `done` is sent: the outcome as the ledger said it to a sender who views the
    * session; `{state: 'unknown', reason: 'grade'}` to one below `view`; `unavailable` while the bindings cannot be read,
-   * or when the ranks moved twice. Nothing goes to the machine again whichever: the door ran once.
+   * or when the ranks moved twice. Nothing goes to the machine again whichever: the door ran once. C8: `kept`, the pair a
+   * put sent again went with, judged as an answer's (the newer of it and the record's).
    */
-  async #sheetDone(channel: RemoteChannel, opId: string, session: string, outcome: unknown, dispatch: EndpointServices['dispatch']): Promise<void> {
+  async #sheetDone(channel: RemoteChannel, opId: string, session: string, outcome: unknown, dispatch: EndpointServices['dispatch'], kept?: SheetKept): Promise<void> {
     const unknown = (reason: string) => ({ state: 'unknown', reason });
     const send = (told: unknown) => void (channel.closed || channel.send(doneMessage(channel, opId, told)));
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -537,9 +655,21 @@ export class Actions {
         this.ctx.log(`endpoint: a sheet act's outcome on channel ${channel.key} not told: ${(error as Error).message}`);
         return send(unknown('unavailable'));
       }
-      const verdict = standing(session, classFloor(channel.clientClass, 'view'));
+      // M4's fix round 2: judged on the record as the disk holds it at the hand-over too (the newer of it and `kept`); fix
+      // round 3: a record that cannot be verified then is judged on nothing older (an adoption may have overtaken both
+      // the inventory and the door's evidence): `unavailable`, and the door is not asked again
+      let now: SheetKept;
+      try {
+        now = await verifiedSheet(session, dispatch);
+      } catch (error) {
+        if (!(error instanceof SheetUnavailable)) throw error;
+        this.ctx.log(`endpoint: a sheet act's outcome on channel ${channel.key} not told: ${error.message}`);
+        return send(unknown('unavailable'));
+      }
+      const latest = kept !== undefined && kept.keeperGen > now.keeperGen ? kept : now;
+      const verdict = standing(session, classFloor(channel.clientClass, 'view'), latest);
       if (verdict.is === 'moved') continue;
-      return send(verdict.is === 'holds' ? outcome : unknown(refusedAs(channel.clientClass, verdict)));
+      return send(verdict.is === 'holds' ? outcomeAsSeen(standing, outcome, classFloor(channel.clientClass, 'view')) : unknown(refusedAs(channel.clientClass, verdict)));
     }
     send(unknown('unavailable'));
   }

@@ -21,7 +21,8 @@ import { itemFor, permission } from '../../../request-card/test-requests';
 import { useAttention } from '../../../stores/attention';
 import { useSessions } from '../../../stores/sessions';
 import { A as HOST_A, panelOf, resetPanelStores } from '../../../test-support/panel';
-import { ipcSource, registerTranscriptActions, useTranscriptStore, type SubagentRef } from '../../../transcript';
+import { ipcSource, registerTranscriptActions, useTranscriptStore, type SubagentRef, type TranscriptSource } from '../../../transcript';
+import { DETACHED_KEPT } from '../../../stores/transcript'; // board 951
 import { builder, request, tool } from '../../../transcript/model/test-events';
 import { setAgentWorkClient } from '../client';
 import { fakeAgentWorkClient, type FakeAgentWorkClient } from '../fake-work-client';
@@ -406,7 +407,7 @@ describe('subagents lists', () => {
       'Teammates (2):', '  researcher [9c1f00]  ·  Explore  ·  in-process  ·  joined 1m ago', '  tester  ·  general-purpose  ·  idle  ·  joined 2m ago',
     ].join('\n'));
     const listedAt = b.events.find((e) => e.kind === 'tool.use')!.at;
-    vi.setSystemTime(Date.parse(listedAt) + 120_000);
+    vi.setSystemTime(Date.parse(listedAt) + 121_000); // perf-under-load M7: the rows' clock reads to the whole second
     await act(() => useTranscriptStore.getState().attach(A, { subscribe: () => () => {}, snapshot: () => Promise.resolve(b.events) }));
     const [one] = sidecarsOf('subagent-sidecars');
     await mount({ events: [started('solo', 1), started(one.agentId, 2)], sidecars: [{ ...one, meta: { ...one.meta!, name: 'researcher' } }] });
@@ -655,6 +656,34 @@ describe('drill-in', () => {
     expect(attach.mock.calls[0][1]).toBe(ipcSource(A, child));
     expect(document.querySelector('[data-view="agent"] .transcript')).not.toBeNull();
     attach.mockRestore();
+  });
+
+  // Landing 2 confirming review (board 951): the transcript store lets an evicted key's agent lookup go, so the drill-in
+  // pushes the session's agents into its child's key as the transcript slot does; a message to a sibling is named, also
+  // when the child is opened again after its key was evicted
+  it('names a sibling agent from the session’s task graph, also when reopened after the child’s key was evicted', async () => {
+    const child = 'lookupchild' as AgentId;
+    const key = `${A}:${child}`;
+    const b = builder();
+    b.turn('u1', 'Coordinate');
+    b.toolUse('s1', 'SendMessage', { to: 'sib1', message: 'ready?' });
+    b.end(['u1']);
+    installBridge(parentStream(child, b.events));
+    const { handle } = await mount({ events: [started(child, 1), started('sib1', 2, { description: 'Survey src' })], params: { agentId: child } });
+    const sent = () => {
+      act(() => useTranscriptStore.getState().expandAll(key));
+      return useTranscriptStore.getState().rows(key).find((row) => row.kind === 'agent_message')?.text;
+    };
+    await waitFor(() => expect(sent()).toBe('Survey src: ready?'));
+    fireEvent.click(screen.getByRole('button', { name: '‹ Agents' }));
+    const fixed: TranscriptSource = { subscribe: () => () => {}, snapshot: () => Promise.resolve([]) };
+    for (let n = 0; n <= DETACHED_KEPT; n++) {
+      await act(() => useTranscriptStore.getState().attach(`other-${n}`, fixed));
+      act(() => useTranscriptStore.getState().detach(`other-${n}`));
+    }
+    expect(useTranscriptStore.getState().entries[key], 'evicted').toBeUndefined();
+    act(() => subagentsTool.open!(handle, { agentId: child }));
+    await waitFor(() => expect(sent()).toBe('Survey src: ready?'));
   });
 
   it('renders C7’s inline card for a permission the child asks for, with the registered actions', async () => {
@@ -1166,7 +1195,7 @@ describe('relay composer', () => {
     fireEvent.change(box(), { target: { value: 'ping' } });
     fireEvent.click(sendButton());
     await act(() => fake.answer('steer', { messageUuid: 'steer-hidden' }));
-    expect(vi.getTimerCount()).toBe(2); // the header's elapsed and the line's
+    expect(vi.getTimerCount()).toBe(1); // the header's elapsed and the line's, on the rows' one clock (perf-under-load M7)
     rerender(<Mounted state={handle} visible={false} />);
     expect(vi.getTimerCount()).toBe(0);
   });

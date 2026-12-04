@@ -628,6 +628,7 @@ export const LayoutKeySchema = z.union([
   z.literal('files.tree'), // UX wave U6b-1 (M3): FilesTreeSchema
   z.literal('window.zoom'), // UX wave U6b-5b: WindowZoomSchema, main's own key
   z.literal('btw.size'), // the owner, 2026-12-01: BtwSizeSchema
+  z.literal('taskBoard.view'), // the Task Board's B6 M4: BoardViewSchema (src/shared/task-board/view.ts), the board's list's filters and sort; an older build never asks for it
 ]);
 // P5 O8 M5 (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, "The People toggle"): the sidebar rows (org projects'
 // and machines' row keys) whose People toggle is on, written by `stores/people.ts`; an absent key means every toggle off.

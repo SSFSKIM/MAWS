@@ -306,7 +306,7 @@ describe('the rows the probe asked one by one', () => {
     b.thinking('m1', 0, SEED_TEXT.thought);
     b.text('m1', 1, '<message>Sorted.</message>');
     b.end(['u1']);
-    const off = connectEngineSurface(main.bridge as unknown as MawsBridge); // the page's bridge, as the connection hears main
+    const off = connectEngineSurface({ ...main.bridge, onSessionEvents: () => () => {} } as unknown as MawsBridge); // the page's bridge, as the connection hears main; no batch here (perf-under-load M3)
     attach('2026-11-16T10:00:00.000Z');
     act(() => main.emit('session.status', { appSessionId: KEY, status: useSessions.getState().engine.get(KEY)! }));
     let step = 'alone, first ask';

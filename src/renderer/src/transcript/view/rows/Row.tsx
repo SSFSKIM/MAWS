@@ -3,8 +3,9 @@
 // for tests and the harness, and is focusable so a jump can land on it. A row of a rewound branch the reader revealed
 // is muted and marked not in context. W8: a work-area row's wrapper runs the shared disclosure motion when its divider
 // opens or folds the work area (motion.ts); board ticket 850: so does a row of a stretch its record line opens or folds,
-// and of a branch its rewind's line reveals or hides.
-import { useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
+// and of a branch its rewind's line reveals or hides. UX wave U3b, landing 2 (M10): and it registers the row's find
+// marks once find has loaded.
+import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { useDisclosureMotion } from '../../../ui/disclosure';
 import { NOT_IN_CONTEXT } from '../../model/copy';
@@ -37,8 +38,11 @@ import { SheetRow } from './SheetRow'; // the question sheet's C3 M5
 import { SubagentRow } from './Subagent';
 import { TimeRow } from './Time';
 import { ToHumanMessageRow } from '../../../owner/to-human/MessageRow'; // P4-R7
+import { isMessageStop } from '../../model/navigation'; // UX wave U3b, landing 2 (M7): the arrows read the mark alone
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
-function body(row: Row) {
+export function body(row: Row) {
   switch (row.kind) {
     case 'time': return <SurfaceFollower row={row}><TimeRow row={row} /></SurfaceFollower>; // UX wave U2b (§E): drawn while the row after it is
     case 'user': return <SurfaceUserRow row={row} />;
@@ -98,16 +102,26 @@ export function RowView({ row }: { row: Row }) {
   );
 }
 
-function RowFrame({ row, frameRef, children }: { row: Row; frameRef?: Ref<HTMLDivElement>; children: ReactNode }) {
-  const { idPrefix, storeKey } = useTranscriptContext();
-  const mark = useTranscriptStore((state) => {
+const NO_MARKS = () => () => {};
+const NONE = () => null;
+
+function RowFrame({ row, frameRef, children }: { row: Row; frameRef: RefObject<HTMLDivElement | null>; children: ReactNode }) {
+  const { idPrefix, storeKey, findMarks } = useTranscriptContext();
+  // UX wave U3b, landing 2 (M10; decision 31): once the mount's find has loaded, the row's matches are marked in its
+  // drawing while it stays mounted
+  const attach = useSyncExternalStore(findMarks?.subscribe ?? NO_MARKS, findMarks?.attach ?? NONE);
+  useLayoutEffect(() => {
+    const element = frameRef.current;
+    return attach === null || element === null ? undefined : attach(row.id, element);
+  }, [attach, row.id, frameRef]);
+  const mark = useWhileShown(transcriptStore, (state) => {
     const entry = state.entries[storeKey];
     if (row.turnId === null || !(entry?.state.hidden?.turns.includes(row.turnId) ?? false)) return null;
     return opensTurn(row, entry?.rows) ? 'opens' : 'muted';
   });
   const muted = mark !== null;
   return (
-    <div ref={frameRef} id={rowElementId(idPrefix, row.id)} className="thread-column transcript-row" data-kind={row.kind} data-turn-id={row.turnId ?? undefined} data-muted={muted ? '' : undefined} tabIndex={-1}>
+    <div ref={frameRef} id={rowElementId(idPrefix, row.id)} className="thread-column transcript-row" data-kind={row.kind} data-turn-id={row.turnId ?? undefined} data-muted={muted ? '' : undefined} data-message={isMessageStop(row) ? '' : undefined} tabIndex={-1}>
       {mark === 'opens' && <div className="transcript-not-in-context">{NOT_IN_CONTEXT}</div>}
       {children}
     </div>

@@ -10,6 +10,7 @@ import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { daemonLink } from '../test-support/daemon-link';
 import { hostStatus } from '../test-support/host-status';
 import { pinTask } from '../task-board/test-support/pin';
+import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import { BOARD_SHOWN_MS, cardOf, chosenOf, connectTaskBoard, resetTaskBoardStore, taskBoard, useTaskBoard, wakesMawsOf } from './task-board';
 
 const ON = (seq: number, counts = { open: 2, blocking: 1 }, wakesMaws = false): BoardState => ({ on: true, seq, counts, why: null, wakesMaws });
@@ -125,6 +126,20 @@ describe('the page’s reads', () => {
     fake.event('taskBoard.changed', ON(4)); // and recovering, nothing written
     fake.event('taskBoard.changed', ON(4, { open: 1, blocking: 0 })); // the seq applied, whatever its counts say
     expect(fake.pending('taskBoard.board')).toBe(0);
+  });
+
+  // perf-under-load M7 (board 951): a read that finds the board as it was keeps the snapshot, so nothing re-derives
+  it('keeps the snapshot it holds when a read answers the same board, and takes one that differs', async () => {
+    await linked();
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', read([T1, T2], 3));
+    const held = s().board;
+    fake.event('taskBoard.changed', ON(4));
+    await fake.reply('taskBoard.board', read([T1, T2], 3));
+    expect(s().board).toBe(held);
+    fake.event('taskBoard.changed', ON(5));
+    await fake.reply('taskBoard.board', read([T1], 5));
+    expect(s().board).toEqual(read([T1], 5));
   });
 
   it('reads every BOARD_SHOWN_MS while the window is visible and the page open, and once when it is shown again', async () => {
@@ -337,6 +352,25 @@ describe('a card, and whether it is current (Q5)', () => {
     expect(taskBoard.current('t1')).toBe(true);
   });
 
+  it('takes a reopen only on a snapshot read of the link’s present generation carrying the set’s version 6 or more (B6’s W19)', async () => {
+    const six = (seq: number): BoardRead => ({ ok: true, board: { v: 1, seq, tasks: [T1], set: 6 } });
+    await linked();
+    expect(taskBoard.takesReopen()).toBe(false);
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', six(3));
+    expect(taskBoard.takesReopen()).toBe(true);
+    fake.event('machines.changed', daemonLink(false));
+    expect(taskBoard.takesReopen(), 'the link that read it is gone').toBe(false);
+    fake.event('machines.changed', daemonLink(true));
+    expect(taskBoard.takesReopen(), 'back, and its first read held').toBe(false);
+    await fake.reply('taskBoard.state', ON(3));
+    await fake.reply('taskBoard.board', read([T1], 3)); // an older door now: no `set`
+    expect(taskBoard.takesReopen()).toBe(false);
+    fake.event('taskBoard.changed', ON(4));
+    await fake.reply('taskBoard.board', six(4));
+    expect(taskBoard.takesReopen()).toBe(true);
+  });
+
   it('reads nothing while the link is not ready', async () => {
     await linked();
     fake.event('machines.changed', daemonLink(false));
@@ -355,5 +389,51 @@ describe('the memory', () => {
     expect(s().memory.second).toEqual([{ task: 't1', state: 'done' }, { task: 't2', state: 'declined' }]);
     fake.event('machines.changed', daemonLink(false));
     expect(s().memory.second).toHaveLength(2);
+  });
+});
+
+// The Task Board's B6, M4 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §27, W16, W17): the app
+// keeps the whole view, its filters and its sort, under the layout key `taskBoard.view`, and never the search
+describe('the view', () => {
+  const CHOSEN: BoardView = { open: { filters: { project: 'quayside', class: 'needed', tag: 'keys' }, sort: 'newest' }, closed: { filters: { project: null, class: null, tag: 'fare' }, sort: 'oldest' } };
+
+  it('is read once, from taskBoard.view, when the page first opens; what was kept is the window’s view', async () => {
+    expect(s().view).toEqual(DEFAULT_BOARD_VIEW);
+    expect(fake.invoked('layout.get'), 'nothing read before the page opens').toEqual([]);
+    taskBoard.show({ task: null });
+    taskBoard.show(null);
+    taskBoard.show({ task: 't1' });
+    expect(fake.invoked('layout.get')).toEqual([{ key: 'taskBoard.view' }]);
+    await fake.reply('layout.get', { value: { version: 1, ...CHOSEN } });
+    expect(s().view).toEqual(CHOSEN);
+  });
+
+  it('nothing kept, a value of another shape, or a read not answered, is the default view', async () => {
+    for (const kept of [null, { version: 1, ...CHOSEN, search: 'proof' }, { ...CHOSEN }]) {
+      resetTaskBoardStore();
+      off();
+      off = connectTaskBoard(fake.client, { visible: () => true, watchVisibility: () => () => {} });
+      taskBoard.show({ task: null });
+      await fake.reply('layout.get', { value: kept });
+      expect(s().view, JSON.stringify(kept)).toEqual(DEFAULT_BOARD_VIEW);
+    }
+    resetTaskBoardStore();
+    off();
+    off = connectTaskBoard(fake.client, { visible: () => true, watchVisibility: () => () => {} });
+    taskBoard.show({ task: null });
+    const failed = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await fake.fail('layout.get', 'the layout could not be read');
+    expect(s().view).toEqual(DEFAULT_BOARD_VIEW);
+    expect(failed).toHaveBeenCalledTimes(1);
+    failed.mockRestore();
+  });
+
+  it('a view chosen is the window’s at once and is written whole under taskBoard.view; one chosen before the read answered wins', async () => {
+    taskBoard.show({ task: null });
+    taskBoard.setView(CHOSEN);
+    expect(s().view).toEqual(CHOSEN);
+    expect(fake.invoked('layout.set')).toEqual([{ key: 'taskBoard.view', value: { version: 1, ...CHOSEN } }]);
+    await fake.reply('layout.get', { value: { version: 1, ...DEFAULT_BOARD_VIEW, open: { ...DEFAULT_BOARD_VIEW.open, sort: 'due' } } });
+    expect(s().view, 'the person’s choice stands').toEqual(CHOSEN);
   });
 });

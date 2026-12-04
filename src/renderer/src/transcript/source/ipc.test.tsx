@@ -8,6 +8,7 @@ import type { CommandName, CommandResult, EventName, EventPayload, EventSource, 
 import { act, render } from '@testing-library/react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
+import { sessionEventsOver } from '../../../../../test/support/fake-client'; // perf-under-load M3
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { useTranscriptStore } from '../../stores/transcript';
@@ -19,7 +20,7 @@ import { builder, tool, uuid } from '../model/test-events';
 import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../view/context';
 import { RowView } from '../view/rows/Row';
 import { Transcript } from '../view/Transcript';
-import { ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNREACHABLE_REASK_MS } from './ipc';
+import { ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNATTACHED_SOURCE_MS, UNREACHABLE_REASK_MS } from './ipc';
 import type { TranscriptSource } from './types';
 import { HISTORY_GAP, HISTORY_OMITTED, HISTORY_TOO_LARGE } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED
 import { useMachines } from '../../stores/machines'; // P5 O7 M2
@@ -58,6 +59,7 @@ function fakeClient() {
       listeners.set(name, set);
       return () => set.delete(listener);
     }) as MawsBridge['on'],
+    onSessionEvents: (interest, listener) => sessionEventsOver(client.on as never)(interest, listener), // perf-under-load M3
     pathForFile: () => '', // C7: MawsBridge gained pathForFile
   };
   const emit = <N extends EventName>(name: N, payload: EventPayload<N>, machine: MachineRef = TEST_MACHINE) => {
@@ -1396,6 +1398,9 @@ describe('child source provenance', () => {
     answer(fake, 'fs.agentEvents', { events: disk, complete: true });
     await expect(snapshot).resolves.toEqual(disk);
     expect(fake.calls.map((call) => call.name)).toEqual(['session.events', 'session.events', 'fs.agentEvents', 'fs.agentEvents']);
+    // the source cache's grace for a source the store never attached is the one timer left (perf-under-load M4)
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(UNATTACHED_SOURCE_MS);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -2638,7 +2643,7 @@ describe('ipcSource after the engine host is lost (E10)', () => {
     useTranscriptStore.getState().detach(source.key!);
     let listened = 0;
     const listen = fake.client.on;
-    fake.client.on = ((name: EventName, listener: never) => ((listened += name === 'host.status' ? 1 : 0), listen(name, listener))) as MawsBridge['on'];
+    fake.client.on = ((name: EventName, listener: never) => ((listened += name === 'host.status' ? 1 : 0), listen(name as never, listener))) as MawsBridge['on'];
     table(fake, []); // it answers after the cleanup, empty
     await flush();
     expect(listened, 'no wait listens').toBe(0);
@@ -3318,7 +3323,8 @@ describe('a history read of a session on this Mac that failed for a transport re
     expect(appReads(), 'no app events read for a key let go').toBe(0);
   });
 
-  it('says the first read’s failure in main’s log, once, by its key and code, and nothing for a read again', async () => {
+  // board 972: and the later read that succeeds, once, by its key, the failure's code and the whole ms since the failure
+  it('says the first read’s failure in main’s log, once, by its key and code, and the read that later succeeds with the time since', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {});
     onTestFinished(() => info.mockRestore());
     const { fake, hydrated } = await opened();
@@ -3328,6 +3334,52 @@ describe('a history read of a session on this Mac that failed for a transport re
     await advance(UNREACHABLE_REASK_MS[1]);
     reads(fake)[2]!.answer(conversation());
     await hydrated;
+    expect(info.mock.calls).toEqual([[`[page] transcript: first read of ${APP} failed: timeout`], [`[page] transcript: ${APP} read after timeout in 3000 ms`]]);
+  });
+
+  it('says nothing in main’s log of a first read that succeeds (board 972)', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    onTestFinished(() => info.mockRestore());
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(conversation());
+    await hydrated;
+    expect(info.mock.calls).toEqual([]);
+  });
+
+  it('says the read after the failure once, at the first read that succeeds, not at a second (board 972)', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    onTestFinished(() => info.mockRestore());
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(timedOut as never);
+    await advance(UNREACHABLE_REASK_MS[0]);
+    reads(fake)[1]!.answer({ ok: true, value: { events: [], lastSeq: 0, complete: false } } as never); // the host still reads it through
+    await advance(500);
+    fake.emit('session.eventBatch', batch([])); // its window, read through
+    await advance(0);
+    expect(reads(fake)).toHaveLength(3);
+    reads(fake)[2]!.answer(conversation());
+    await hydrated;
+    expect(entry().phase).toBe('live');
+    expect(info.mock.calls).toEqual([[`[page] transcript: first read of ${APP} failed: timeout`], [`[page] transcript: ${APP} read after timeout in 1000 ms`]]);
+  });
+
+  it('says no read after the failure for a key let go before a read succeeded, a late answer and a later attachment’s read included (board 972)', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    onTestFinished(() => info.mockRestore());
+    const { fake, hydrated } = await opened();
+    reads(fake)[0]!.answer(timedOut as never);
+    await advance(UNREACHABLE_REASK_MS[0]);
+    expect(reads(fake)).toHaveLength(2);
+    act(() => useTranscriptStore.getState().detach(APP));
+    reads(fake)[1]!.answer(conversation()); // the read again, out when the key was let go
+    await hydrated;
+    await advance(0);
+    const again = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
+    await advance(0);
+    expect(reads(fake)).toHaveLength(3);
+    reads(fake)[2]!.answer(conversation());
+    await again;
+    expect(entry().phase).toBe('live');
     expect(info.mock.calls).toEqual([[`[page] transcript: first read of ${APP} failed: timeout`]]);
   });
 });

@@ -257,6 +257,17 @@ describe('the index continues a session on one record', () => {
       expect(list()).toHaveLength(1);
     });
 
+    // The question sheet's C8 (N2): the launch asks whether a session ever went on in another, whatever it wrote since
+    it('answers an edge from X joined, and still once it is set apart, where the joined read answers none; none for a session with no edge', () => {
+      rowOf(X);
+      s().continueSession(X, Y, 'registry', { holder: CUSTODY });
+      expect(s().anyContinuationFrom(X)).toMatchObject({ from: X, to: Y, state: 'joined' });
+      s().setApart(X, Y, moved(X, Y, { continuedThenWrote: true, size: 800 }));
+      expect(s().continuationFrom(X)).toBeNull();
+      expect(s().anyContinuationFrom(X)).toMatchObject({ from: X, to: Y, state: 'apart' });
+      expect(s().anyContinuationFrom(N)).toBeNull();
+    });
+
     it('setApart of an edge never recorded records it apart and leaves X\'s row as it is', () => {
       const { record } = rowOf(X);
       expect(s().setApart(X, Y, null)?.appId).toBe(record.appId);

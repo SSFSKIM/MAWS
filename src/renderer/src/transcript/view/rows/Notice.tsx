@@ -9,11 +9,13 @@ import { duration } from '../../model/time';
 import { NOTICE, noticeLine } from '../../model/copy';
 import type { Row } from '../../model/rows';
 import { useActions, useDisclosure, useRowSession } from '../context';
+import { useSearched } from '../searched'; // UX wave U3b, landing 2 (decision 27)
 import { ArrivalBody, ArrivalLine } from './Line';
 
 type NoticeData = Extract<Row, { kind: 'notice' }>;
 
 export function NoticeRow({ row }: { row: NoticeData }) {
+  const searched = useSearched();
   const appSessionId = useRowSession();
   const actions = useActions();
   const [open, toggle] = useDisclosure(`line:${row.id}`);
@@ -28,8 +30,9 @@ export function NoticeRow({ row }: { row: NoticeData }) {
       </div>
       <ArrivalBody open={open}>
         <div className="transcript-notice-detail">
-          <p className="transcript-peer-body">{noticeLine(row)}</p>
-          {row.detail !== null && <p className="transcript-peer-body">{row.detail}</p>}
+          {/* UX wave U3b, landing 2 (decision 27): the searched parts of a notice, its whole sentence and its detail */}
+          <p className="transcript-peer-body" data-find-part={searched ? 'sentence' : undefined}>{noticeLine(row)}</p>
+          {row.detail !== null && <p className="transcript-peer-body" data-find-part={searched ? 'detail' : undefined}>{row.detail}</p>}
           {openOutput !== null && (
             <button type="button" className="transcript-quiet-button" onClick={() => openOutput({ taskId: row.taskId, path: row.outputFile!, title: row.text })}>
               {NOTICE.openOutput}

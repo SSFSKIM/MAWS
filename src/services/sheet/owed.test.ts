@@ -213,6 +213,15 @@ describe('the table', () => {
     expect(owedOf(A, m)).toEqual({ appSessionId: A, main: ['k-main-0001'], rest: ['k-agent-0001', 'k-queued-0001'] });
   });
 
+  // The question sheet's C8 (N22): an answer held at a keeper change is in no envelope until its delivery before the
+  // change is settled, and one the fallback marked not delivered never is: MAWS rings for neither
+  it('an answer held at a keeper change and one marked not delivered are in neither', () => {
+    const m = model(S1, [answer('k-main-0001'), answer('k-held-00001'), answer('k-gone-00001', { agentId: 'agent-1' })]);
+    const marks = [{}, { seam: 1 }, { notDelivered: { at: AT, successor: S2, sent: true } }];
+    const marked = { ...m, pending: m.pending.map((outcome, i) => ({ ...outcome, ...marks[i] })) } as SheetModel;
+    expect(owedOf(A, marked)).toEqual({ appSessionId: A, main: ['k-main-0001'], rest: [] });
+  });
+
   it('a terminal’s session and an archived one have no row; a running session’s row is told', async () => {
     const t = harness();
     t.host.welcome = { capabilities: [ENGINE_QUESTION_SHEET_CAPABILITY] };

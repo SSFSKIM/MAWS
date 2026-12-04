@@ -91,6 +91,9 @@ import { useMachineMawsTools } from '../settings-tab/maws-tools-default'; // boa
 import { isBusy, PLACEHOLDER_BOTH, PLACEHOLDER_ENTER, submitState } from './submit/submit-state';
 import { SubmitControl } from './submit/SubmitControl';
 import { ViewSwitch } from '../owner/view/Switch'; // UX wave U2b
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 // P5 O7 M4: a New chat tab back on this Mac with files dropped for another machine, which have no path here.
 export const FILES_FOR_ANOTHER_MACHINE = (names: readonly string[]): string => `${names.join(', ')} can go only to another machine; remove ${names.length === 1 ? 'it' : 'them'}, or choose that machine again`;
@@ -108,7 +111,7 @@ export interface ComposerProps {
 // The session's C3 status: the shell's store (fed by `session.status` events), read once on mount when the store has
 // none yet (a composer mounted after the last event), never over an event that arrived meanwhile.
 function useSessionStatus(appSessionId: AppSessionId, client: MawsBridge) {
-  const status = useSessions((s) => s.engine.get(appSessionId) ?? null);
+  const status = useWhileShown(sessionsStore, (s) => s.engine.get(appSessionId) ?? null);
   useEffect(() => {
     if (useSessions.getState().engine.has(appSessionId)) return;
     let live = true;
@@ -220,7 +223,7 @@ function useLiveReads(
 export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProps) {
   const hook = useSetupIntent(appSessionId);
   const bar = useContext(ComposerBarContext); // UX wave U10b (O-43, §F.3): the float's bar, the box alone
-  const record = useSessions((s) => s.records.get(appSessionId) ?? null);
+  const record = useWhileShown(sessionsStore, (s) => s.records.get(appSessionId) ?? null);
   const status = useSessionStatus(appSessionId, client);
   // Unstarted while C10 has an intent and C3 no status; the binding swaps when the status appears, without a remount.
   // C10: also while there is no record (C5's pane rule): a failed setup keeps its tab, and C3 the failed launch's
@@ -262,7 +265,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
   const controls = useSessionControls(appSessionId, { client, frame: { status, reads, availability } });
   // P5 O7 M4: a New chat tab whose machine menu chose another machine spawns there on Send (sessions/remote-spawn.ts)
   const setupProject = setup?.project?.projectId ?? null;
-  const projectKey = useSessions((s) => (setupProject === null ? null : (s.projects.get(setupProject)?.org?.key ?? null)));
+  const projectKey = useWhileShown(sessionsStore, (s) => (setupProject === null ? null : (s.projects.get(setupProject)?.org?.key ?? null)));
   const spawnTarget = useSpawnTarget(appSessionId, projectKey);
   // Board ticket 421 (D11, §H): the Tools submenu only where its choice is honoured: a new chat's intent, on a spine that
   // knows the choice (read once, for such an intent alone), starting on this machine and not spawned on another
@@ -329,7 +332,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
 
   // ---- the docked swap: a card another child docks, and the notice above the frame (UX wave U1b, decision 14) ---------
   const cards = useDockedCards(appSessionId);
-  const items = useAttention((s) => selectPendingOf(s, appSessionId));
+  const items = useWhileShown(attentionStore, (s) => selectPendingOf(s, appSessionId));
   const notice = useMemo(() => noticeOf(items), [items]);
   const card = cards[0] ?? null;
   const docked = card !== null;

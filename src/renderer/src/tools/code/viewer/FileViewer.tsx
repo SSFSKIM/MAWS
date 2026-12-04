@@ -49,6 +49,7 @@ import type { TabRef } from '@shared/ipc/schema/layout';
 import { opensExternally } from '@shared/ipc/schema/files';
 import { ChevronDownIcon } from '../../../app/IconButton';
 import { useMainAreaOnScreen } from '../../../app/shell-view'; // UX wave U6b-2 (Decision Log 35)
+import { useShown } from '../../../app/shown'; // perf-under-load M7
 import { EDITOR_COPY, NOTICE_COPY, OPEN_FILE_COPY, VIEWER_COPY } from '../copy';
 import '../code.css';
 import { EditorControls, SaveFailure } from '../editor/EditorControls';
@@ -475,6 +476,10 @@ export function FileBody({ tabId, appSessionId, path, line = null, readOnly = fa
     () => useViewer.getState().mount(tabId, { appSessionId, path, line, readOnly, agent, ...(artifactId !== undefined && revision !== undefined && artifactMachine !== undefined && { artifact: { artifactId, revision, machine: artifactMachine } }) }),
     [tabId, appSessionId, path, line, readOnly, agent, artifactId, revision, artifactMachine],
   );
+  // perf-under-load M7 (board 951): a body kept mounted out of view, under a page or in a hidden window gives its folder's
+  // watch back, and reads once when shown again
+  const showing = useShown() && inView;
+  useEffect(() => (showing ? undefined : useViewer.getState().hide(tabId)), [showing, tabId]);
   const entry = found && found.appSessionId === appSessionId && found.path === path ? found : null;
   // Decision Log 18 and 19: the bound on the request, from the moment the view is ready, again each time it is
   const needsEditor = entry !== null && entry.status === 'ready' && entry.kind !== 'frame' && showsCode(entry);

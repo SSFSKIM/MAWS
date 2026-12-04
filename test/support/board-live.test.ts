@@ -13,7 +13,11 @@ import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import {
   bashCallsFrom, boardLiveConfig, boundFrom, commandProblems, DEFAULT_PORT, doneNoticeProblems, DOPERPOWERS_SOURCE, envHas, envValue, firstMessageFrom, hookContextFrom, inertProblems, installPathOf, isNoticeTo, jsonLines, LAST_STEP, modelCalls,
   newEvents, outcomeProblems, pinnedCommit, pluginDirs, pluginProblems, RELAY_TOKEN, rowsDiagnostic, runKind, scratchRefusal, CAPTURE_SHELL, daemonEntryChanges, daemonEnvProblems, daemonLogNames, doorEnvProblems, engineDaemonEntry, parseEnv0, pinnedModelProblems, preWakeDaemonProblems, redacted, type DoorEnvDeps, spendBreach, spendOf, taskLine, textsOf, transcriptRows, within, type ConfigDeps, type LogEvent, type Row,
+  readerSetProblem, reopenMadeProblems, SET_B6, sendingsOf, standInRecord, startHookCommands, startPayload, tasksNotices,
+  LIVE_LAST_STEP, latencyVerdict, logControlProblems, memberProblem, partialOf, recordedOf, showHistoryProblem, withdrawnThenReopenedProblem,
+  reopenEvidence, softFailure, writerAliases, doneFromCard, namingProcesses,
 } from './board-live';
+import { SET_REOPENS } from '@shared/task-board/model';
 
 const deps = (over: Partial<ConfigDeps> = {}): ConfigDeps => ({
   root: '/work/maws',
@@ -89,9 +93,15 @@ describe('the run’s variables', () => {
     expect(() => runKind({ MAWS_LIVE: '', BOARD_LIVE_DRY: '' })).toThrow(/neither is set/);
   });
 
-  it('reads a run that stops before the last step as partial', () => {
-    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LAST_STEP - 1) }, deps()).partial).toBe(true);
-    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LAST_STEP) }, deps()).partial).toBe(false);
+  it('reads a run that stops before its kind’s last step as partial: a live run’s is 11, B6’s steps being the dry run’s alone', () => {
+    expect(LIVE_LAST_STEP).toBe(11);
+    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LAST_STEP - 1), BOARD_LIVE_DRY: '1' }, deps()).partial).toBe(true);
+    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LAST_STEP), BOARD_LIVE_DRY: '1' }, deps()).partial).toBe(false);
+    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LIVE_LAST_STEP - 1) }, deps()).partial).toBe(true);
+    expect(boardLiveConfig({ BOARD_LIVE_UNTIL: String(LIVE_LAST_STEP) }, deps()).partial, 'the full live run').toBe(false);
+    expect(boardLiveConfig({}, deps()).partial).toBe(false);
+    expect(partialOf(8, false, { live: 8, dry: 14 })).toBe(false);
+    expect(partialOf(8, true, { live: 8, dry: 14 })).toBe(true);
   });
 
   it('reads a model variable that names no credential as no route of its own: the relay', () => {
@@ -110,7 +120,7 @@ describe('the run’s variables', () => {
     [{ BOARD_LIVE_BUDGET: '0' }, /positive/],
     [{ BOARD_LIVE_BUDGET: 'lots' }, /positive/],
     [{ BOARD_LIVE_UNTIL: '2.5' }, /whole number/],
-    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 11/],
+    [{ BOARD_LIVE_UNTIL: '99' }, /from 0 to 19/],
     [{ BOARD_LIVE_OUT: '/home/someone/evidence' }, /test-results\/ \(ignored by git\) or a temporary directory/],
     [{ BOARD_LIVE_OUT: 'docs/evidence' }, /test-results/],
     [{ BOARD_LIVE_OUT: '/tmp' }, /test-results/],
@@ -614,5 +624,197 @@ describe('step 9’s evidence', () => {
     const declined = { key: 't3.1', kind: 'declined', text: 'not mine', wake: false, shown: { session: 'S' }, send: null };
     expect(outcomeProblems(declined, { key: 't3.1', kind: 'declined', text: 'not mine', session: 'S', woke: false })).toEqual([]);
     expect(outcomeProblems(declined, { key: 't3.1', kind: 'done', text: 'not mine', session: 'S', woke: false })).toHaveLength(1);
+  });
+});
+
+// The Task Board's B6, M6 (docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md, M6's Decisions and
+// Concrete Steps): what both rigs decide of their B6 steps without running anything.
+describe('B6’s steps: the installed reader’s set, the asker made a member by the plugin’s start hooks, what a reopen did not make', () => {
+  it('runs on a reader whose set is 6 or more, a later set among them, and names why another cannot', () => {
+    expect(SET_B6, 'the board’s own version of a door that takes a reopen').toBe(SET_REOPENS);
+    expect(readerSetProblem('{"v":1,"set":6,"seq":0,"tasks":[]}')).toBeNull();
+    expect(readerSetProblem('{"v":1,"set":7,"seq":3,"tasks":[]}\n')).toBeNull();
+    expect(readerSetProblem('{"v":1,"set":5,"seq":0,"tasks":[]}')).toMatch(/set 5/);
+    expect(readerSetProblem('{"v":1,"seq":0,"tasks":[]}')).toMatch(/no set/);
+    expect(readerSetProblem('{"v":1,"set":"6","seq":0,"tasks":[]}')).toMatch(/no set/);
+    expect(readerSetProblem('usage: sminos task')).toMatch(/not JSON/);
+  });
+
+  // the sminos plugin's hooks.json as it reads at the set's version 6, a hook of another type beside its own
+  const hooks = {
+    modules: ['./mods/register.tsx'],
+    hooks: {
+      SessionStart: [
+        { matcher: 'startup|resume|clear|fork', hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/smns-record.sh"' }] },
+        { matcher: 'startup|resume|clear|compact|fork', hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/smns-guide.sh"', timeout: 10 }] },
+        { matcher: 'startup|resume|clear|compact|fork', hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/smns-tasks.sh"', timeout: 30 }, { type: 'prompt', prompt: 'not a command' }] },
+        { matcher: 'compact', hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/smns-derive.sh"', timeout: 10 }] },
+      ],
+      Stop: [{ hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/smns-record.sh"' }] }],
+    },
+  };
+
+  it('takes the start hooks the engine runs for a source, each matcher read whole as a pattern, the command hooks alone and in order', () => {
+    const at = (name: string) => `"\${CLAUDE_PLUGIN_ROOT}/hooks/${name}"`;
+    expect(startHookCommands(hooks, 'startup')).toEqual([at('smns-record.sh'), at('smns-guide.sh'), at('smns-tasks.sh')]);
+    expect(startHookCommands(hooks, 'compact')).toEqual([at('smns-guide.sh'), at('smns-tasks.sh'), at('smns-derive.sh')]);
+    expect(startHookCommands(hooks, 'start'), 'a part of a name is no match').toEqual([]);
+    expect(startHookCommands({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'a' }] }, { matcher: '*', hooks: [{ type: 'command', command: 'b' }] }, { matcher: '', hooks: [{ type: 'command', command: 'c' }] }] } }, 'startup'), 'no matcher, "*" and "" match every source').toEqual(['a', 'b', 'c']);
+    expect(startHookCommands({}, 'startup')).toEqual([]);
+    expect(startHookCommands(null, 'startup')).toEqual([]);
+  });
+
+  it('stands in for the engine’s record of a running session and for its start’s payload, as sminos reads them', () => {
+    expect(standInRecord({ pid: 4242, session: 'S', cwd: '/tmp/b2l.x/work', startedAt: 1_700_000_000_000 })).toEqual({ pid: 4242, sessionId: 'S', cwd: '/tmp/b2l.x/work', startedAt: 1_700_000_000_000, kind: 'interactive', entrypoint: 'cli', status: 'idle' });
+    expect(JSON.parse(startPayload({ session: 'S', transcript: '/tmp/b2l.x/home/.stand-in/S.jsonl', cwd: '/tmp/b2l.x/work', source: 'startup' }))).toEqual({ session_id: 'S', transcript_path: '/tmp/b2l.x/home/.stand-in/S.jsonl', cwd: '/tmp/b2l.x/work', hook_event_name: 'SessionStart', source: 'startup' });
+  });
+
+  // three tasks as `sminos task show --json` reads them: a done waiting for its asker, a decline, and one with none
+  const done = { key: 't1.1', kind: 'done', text: 'logged in', wake: false, shown: null, send: null, retold: null };
+  const declined = { key: 't2.1', kind: 'declined', text: 'not mine', wake: false, shown: null, send: null, retold: null };
+  const tasks = [{ id: 't1', outcomes: [done] }, { id: 't2', outcomes: [declined] }, { id: 't3', outcomes: [] }];
+  const notice: LogEvent = { writer: 'm/1', seq: 4, kind: 'human', notice: 'tasks', to: [{ session: 'S' }], text: '[tasks v2] …' };
+  const joined: LogEvent = { writer: 'm/1', seq: 3, kind: 'joined' };
+  const before = { sendings: sendingsOf(tasks), log: [joined, notice] };
+
+  it('reads each task’s outcomes by key with what was sent for each, and the log’s notices of the board whoever they are to', () => {
+    expect(Object.keys(sendingsOf(tasks))).toEqual(['t1', 't2', 't3']);
+    expect(Object.keys(sendingsOf(tasks).t1!)).toEqual(['t1.1']);
+    expect(sendingsOf([{ id: 't9' }]), 'a task with no outcomes field').toEqual({ t9: {} });
+    expect(tasksNotices([joined, notice, { ...notice, seq: 5, to: [{ session: 'T' }] }, { ...notice, seq: 6, notice: undefined }])).toEqual([notice, { ...notice, seq: 5, to: [{ session: 'T' }] }]);
+  });
+
+  it('finds nothing a reopen made where every outcome has the keys it had with what was sent for it, and the log no new notice, whatever else it gained', () => {
+    const after = { sendings: sendingsOf(tasks), log: [notice, joined, { writer: 'm/1', seq: 9, kind: 'say', text: 'hello' }] };
+    expect(reopenMadeProblems(before, after)).toEqual([]);
+  });
+
+  it('names an outcome key a task did not have, one it lost, a sending, showing or retelling that moved, and a notice the log did not hold', () => {
+    const changed = (over: Record<string, unknown>) => sendingsOf([{ id: 't1', outcomes: [{ ...done, ...over }] }, tasks[1]!, tasks[2]!]);
+    expect(reopenMadeProblems(before, { ...before, sendings: sendingsOf([{ id: 't1', outcomes: [done, { ...done, key: 't1.2' }] }, tasks[1]!, tasks[2]!]) })).toEqual(['t1 has an outcome it did not have: t1.2']);
+    expect(reopenMadeProblems(before, { ...before, sendings: sendingsOf([{ id: 't1', outcomes: [done] }, { id: 't2', outcomes: [] }, tasks[2]!]) })).toEqual(['t2 no longer has its outcome t2.1']);
+    expect(reopenMadeProblems(before, { ...before, sendings: sendingsOf([tasks[0]!, tasks[2]!]) })).toEqual(['t2 no longer has its outcome t2.1']);
+    expect(reopenMadeProblems(before, { ...before, sendings: sendingsOf([...tasks, { id: 't4', outcomes: [{ ...done, key: 't4.1' }] }]) })).toEqual(['t4 has an outcome it did not have: t4.1']);
+    expect(reopenMadeProblems(before, { ...before, sendings: changed({ send: { state: 'due' } }) })[0]).toMatch(/^t1\.1: what was sent for it moved/);
+    expect(reopenMadeProblems(before, { ...before, sendings: changed({ shown: { session: 'S' } }) })[0]).toMatch(/^t1\.1: what was sent for it moved/);
+    expect(reopenMadeProblems(before, { ...before, sendings: changed({ retold: '2026-12-01T00:00:00.000Z' }) })[0]).toMatch(/^t1\.1: what was sent for it moved/);
+    expect(reopenMadeProblems(before, { ...before, sendings: changed({ text: 'another note', wake: true }) }), 'only the sending record is held, not the note').toEqual([]);
+    expect(reopenMadeProblems(before, { ...before, log: [joined, notice, { ...notice, seq: 7 }] })).toEqual(['the log holds a tasks notice it did not hold: m/1#7']);
+  });
+});
+
+describe('B6’s steps, held to what they claim: the stopped member, the log reader calibrated, the two seconds judged, the history in order', () => {
+  it('reads strictly where a dropped line would hide an event: a line that does not parse is an error naming it', () => {
+    expect(jsonLines('{"a":1}\n\n{"b":2}\n', { strict: true })).toEqual([{ a: 1 }, { b: 2 }]);
+    expect(() => jsonLines('{"a":1}\nnot json\n', { strict: true })).toThrow(/line 2 .*does not parse: not json/);
+    expect(jsonLines('{"a":1}\nnot json\n'), 'the transcripts’ reader still leaves a broken line out').toEqual([{ a: 1 }]);
+  });
+
+  it('reads the writer and seq `sminos say` recorded, a writer holding a colon or a slash included', () => {
+    expect(recordedOf('recorded host.local/human:1 in work\n')).toEqual({ writer: 'host.local/human', seq: 1 });
+    expect(recordedOf('recorded a:b/human:12 in work\n')).toEqual({ writer: 'a:b/human', seq: 12 });
+    expect(recordedOf('nothing recorded\n')).toBeNull();
+  });
+
+  it('holds the log reader to the rig’s own message: absent from the baseline, present after by writer and seq, its text whole', () => {
+    const control = { writer: 'm/human', seq: 4, text: 'the rig’s own line' };
+    const said: LogEvent = { writer: 'm/human', seq: 4, kind: 'human', text: control.text };
+    const other: LogEvent = { writer: 'm/s1', seq: 2, kind: 'say', text: 'x' };
+    expect(logControlProblems([other], [other, said], control)).toEqual([]);
+    expect(logControlProblems([other], [other], control)).toEqual(['the log reader did not see the rig’s own message m/human#4: what it reads proves nothing about a notice']);
+    expect(logControlProblems([], [], control)).toHaveLength(1);
+    expect(logControlProblems([said], [said], control)).toEqual(['the baseline already held the rig’s own message m/human#4, written after it was read']);
+    expect(logControlProblems([], [{ ...said, text: 'another' }], control)).toEqual(['m/human#4 reads “another”, not the rig’s own message']);
+  });
+
+  it('finds the asker a stopped member, or says what it is', () => {
+    const sid = '5eed0000-0000-4000-8000-0000000000b6';
+    expect(memberProblem([{ session: sid, state: 'stopped' }], sid)).toBeNull();
+    expect(memberProblem([{ session: 'other', state: 'stopped' }], sid)).toBe(`${sid} is no member of the scratch project`);
+    expect(memberProblem([{ session: sid, state: 'idle' }], sid)).toBe(`${sid} is a member but idle, not stopped: a human’s act on its tasks would not wait for its next start`);
+  });
+
+  it('judges a measured time against the load-aware budget: the bound on a quiet machine, its loose ceiling on a loaded one', () => {
+    const quiet = { load: 0.5, cores: 8 };
+    const loaded = { load: 40, cores: 8 };
+    expect(latencyVerdict('under Open', 1_200, 2_000, quiet, 0, {})).toEqual({ ms: 1_200, ceiling: 2_000, loosened: null, problem: null });
+    expect(latencyVerdict('under Open', 2_400, 2_000, quiet, 0, {}).problem).toBe('under Open: 2400 ms, past 2000 ms');
+    const late = latencyVerdict('under Open', 2_400, 2_000, loaded, 0, {});
+    expect(late.problem, 'within the loaded ceiling').toBeNull();
+    expect(late.ceiling).toBe(10_000);
+    expect(late.loosened).toMatch(/^under Open: 2400 ms against 2000 ms, held to 10000 ms at load 40/);
+  });
+
+  it('holds a reopened withdrawal’s history to both events, in order, the withdrawal’s reason kept', () => {
+    const want = { reason: 'not needed now', reopened: 'reopened it' };
+    const withdrawn = { kind: 'withdrawn', text: 'Withdrawn: not needed now' };
+    const reopened = { kind: 'person', text: 'You reopened it' };
+    expect(withdrawnThenReopenedProblem([{ kind: 'person', text: 'a note' }, withdrawn, reopened], want)).toBeNull();
+    expect(withdrawnThenReopenedProblem([reopened], want), 'the reopen alone').toBe('the history ends person, not withdrawn then the reopen');
+    expect(withdrawnThenReopenedProblem([reopened, withdrawn], want)).toBe('the history ends person, withdrawn, not withdrawn then the reopen');
+    expect(withdrawnThenReopenedProblem([{ ...withdrawn, text: 'Withdrawn' }, reopened], want)).toBe('the withdrawal does not keep its reason, “not needed now”');
+    expect(withdrawnThenReopenedProblem([withdrawn, { ...reopened, text: 'a comment' }], want)).toBe('the last event is not the reopen');
+  });
+
+  it('holds `sminos task show`’s text to a withdrawn line, its reason, then a reopened line', () => {
+    const text = 't3 optional "Order a proof"\n  withdrawn  2026-12-02 08:00  not needed now\n  reopened  2026-12-02 08:05\n';
+    expect(showHistoryProblem(text, 'not needed now')).toBeNull();
+    expect(showHistoryProblem('t3\n  reopened  2026-12-02 08:05\n', 'not needed now')).toBe('no withdrawn line');
+    expect(showHistoryProblem('t3\n  withdrawn  x  not needed now\n', 'not needed now')).toBe('no reopened line');
+    expect(showHistoryProblem('t3\n  reopened  y\n  withdrawn  x  not needed now\n', 'not needed now')).toBe('the withdrawn line is not before the reopened one');
+    expect(showHistoryProblem('t3\n  withdrawn  x\n  reopened  y\n', 'not needed now')).toBe('the withdrawn line does not keep its reason, “not needed now”');
+  });
+});
+
+describe('the log’s writer ids in evidence that leaves the machine: aliased, never raw', () => {
+  const HOST = 'harbour-mini.example';
+  const human = `${HOST}/human`;
+  const asker = `${HOST}/5eed0000-0000-4000-8000-0000000000b6`;
+  const log: LogEvent[] = [
+    { writer: asker, seq: 2, kind: 'say', text: 'joined' },
+    { writer: human, seq: 1, kind: 'human', notice: 'tasks', text: 'a notice' },
+  ];
+
+  it('gives each writer one alias for the run, the human’s its own name, and rewrites a text naming a writer or its machine', () => {
+    const writers = writerAliases();
+    expect(writers.events(log).map((e) => e.writer)).toEqual(['session-writer-1', 'human-writer']);
+    expect(writers.of(asker), 'the same alias on every read').toBe('session-writer-1');
+    expect(writers.of(`${HOST}/another`)).toBe('session-writer-2');
+    expect(writers.text(`the log holds a tasks notice it did not hold: ${human}#1, from ${HOST}`)).toBe('the log holds a tasks notice it did not hold: human-writer#1, from this-machine');
+    expect(writers.text('nothing of the log'), 'a text naming no writer as it was').toBe('nothing of the log');
+  });
+
+  it('writes a reopen step’s evidence with no raw writer id and no machine name, its aliases those of the diagnostics', () => {
+    const writers = writerAliases();
+    const sendings = { t1: { 't1.1': JSON.stringify({ state: 'sent', how: 'notice', writer: human, project: 'local-work' }) } };
+    const ownLine = { writer: human, seq: 3, text: 'the run’s own line' };
+    const written = reopenEvidence(writers, { sendings, log }, { sendings, log: [...log, { writer: human, seq: 3, kind: 'human', text: ownLine.text }] }, ownLine);
+    expect(written).not.toContain(HOST);
+    expect(written).not.toContain(human);
+    expect(written).not.toContain(asker);
+    expect(JSON.parse(written).ownLine).toEqual({ writer: 'human-writer', seq: 3, text: ownLine.text });
+    expect(writers.text(logControlProblems(log, log, ownLine)[0]!)).toBe('the log reader did not see the rig’s own message human-writer#3: what it reads proves nothing about a notice');
+  });
+});
+
+describe('a run’s recorded verdict', () => {
+  it('counts the soft checks that failed, each by its first line, so a run red in its report is red in its steps’ record too', () => {
+    expect(softFailure([])).toBeNull();
+    expect(softFailure([{ message: 'Error: S a stopped member of the scratch project\n\nexpect(received).toBeNull()' }])?.message).toBe('1 soft check failed: Error: S a stopped member of the scratch project');
+    expect(softFailure([{ message: 'a\nb' }, {}])?.message).toBe('2 soft checks failed: a; (no message)');
+  });
+});
+
+describe('a Done pressed on the card of a stopped asker', () => {
+  it('asks for what the card drew: a box cleared asks no wake and is told at the next start; no box, a held asker’s, leaves the wake to the class', () => {
+    expect(doneFromCard(true)).toEqual({ wake: false, told: 'next-start' });
+    expect(doneFromCard(false)).toEqual({ wake: null, told: 'wake' });
+  });
+
+  it('finds the processes whose command line names a session, the rig’s own reader aside', () => {
+    const sid = '5eed0000-0000-4000-8000-0000000000b6';
+    const ps = ` 101 /bin/sleep 300\n 202 claude --resume ${sid} --print\n 303 /bin/ps -Ao pid=,command=\n`;
+    expect(namingProcesses(ps, sid)).toEqual([`202 claude --resume ${sid} --print`]);
+    expect(namingProcesses(' 101 /bin/sleep 300\n', sid)).toEqual([]);
   });
 });

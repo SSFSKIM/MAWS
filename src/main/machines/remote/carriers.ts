@@ -89,6 +89,27 @@ const bytesOf = (data: RawData): Uint8Array => new Uint8Array(Array.isArray(data
 /** What an aborted open rejects with: the signal's reason when it gave one. */
 const abortReason = (signal: AbortSignal): unknown => signal.reason ?? new Error('the open was aborted');
 
+/** A direct dial's own failure: its message names the URL, its `words` say why without it. */
+class DialFailed extends Error {
+  constructor(
+    message: string,
+    readonly words: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Why one dial failed, naming no address: these lines are shared (the 12-03 mini swap). Only known words pass: a
+ * DialFailed's, or a socket error's code (`ECONNREFUSED`); anything else, whose message may hold a URL (ws's
+ * `Invalid URL …`), is `failed`.
+ */
+function dialWords(error: unknown): string {
+  if (error instanceof DialFailed) return error.words;
+  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+  return typeof code === 'string' && /^E[A-Z0-9_]+$/.test(code) ? code : 'failed';
+}
+
 /**
  * One `ws://` WebSocket, binary messages; rejects past `timeoutMs`. P5 O15 M2b §F: `signal` aborted before the open
  * terminates the socket and rejects; after it, the carrier is its holder's to close.
@@ -100,7 +121,7 @@ export function dialDirect(url: string, timeoutMs: number, signal?: AbortSignal)
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
       socket.terminate();
-      reject(new Error(`${url} did not open within ${timeoutMs} ms`));
+      reject(new DialFailed(`${url} did not open within ${timeoutMs} ms`, 'timed out'));
     }, timeoutMs);
     const onAbort = () => {
       clearTimeout(timer);
@@ -112,7 +133,7 @@ export function dialDirect(url: string, timeoutMs: number, signal?: AbortSignal)
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       socket.terminate();
-      reject(new Error(`${url} answered ${response.statusCode}`));
+      reject(new DialFailed(`${url} answered ${response.statusCode}`, `answered ${response.statusCode}`));
     });
     socket.once('error', (error) => {
       clearTimeout(timer);
@@ -137,19 +158,22 @@ export function dialDirect(url: string, timeoutMs: number, signal?: AbortSignal)
 
 /**
  * Every address dialled at once: the first WebSocket to open within `timeoutMs` wins and the rest are closed, as each
- * opens or fails. Rejects when none opens in time.
+ * opens or fails. Rejects when none opens in time, saying how many were dialled and how each failed, in address order
+ * and naming none (`dialWords`; one still dialling at the timeout `timed out`).
  */
 export function raceDirect(addresses: readonly string[], timeoutMs: number, dial: (url: string, timeoutMs: number) => Promise<ByteDuplex>): Promise<{ url: string; carrier: ByteDuplex }> {
   return new Promise((resolve, reject) => {
     let settled = false;
     let failed = 0;
     if (addresses.length === 0) return reject(new Error('no direct address'));
+    const why: Array<string | null> = addresses.map(() => null);
+    const dialled = () => `(${addresses.length} dialled: ${why.map((words) => words ?? 'timed out').join(', ')})`;
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      reject(new Error(`no direct address opened within ${timeoutMs} ms`));
+      reject(new Error(`no direct address opened within ${timeoutMs} ms ${dialled()}`));
     }, timeoutMs);
-    for (const url of addresses) {
+    addresses.forEach((url, i) => {
       dial(url, timeoutMs).then(
         (carrier) => {
           if (settled) return carrier.close('lost the race');
@@ -157,15 +181,17 @@ export function raceDirect(addresses: readonly string[], timeoutMs: number, dial
           clearTimeout(timer);
           resolve({ url, carrier });
         },
-        () => {
+        (error: unknown) => {
           failed += 1;
-          if (settled || failed < addresses.length) return;
+          if (settled) return;
+          why[i] = dialWords(error);
+          if (failed < addresses.length) return;
           settled = true;
           clearTimeout(timer);
-          reject(new Error('no direct address opened'));
+          reject(new Error(`no direct address opened ${dialled()}`));
         },
       );
-    }
+    });
   });
 }
 

@@ -202,10 +202,14 @@ env:
   # prestart-engine also runs what a release costs (perf-under-load M16, e2e/release-cost.spec.ts): the same engine and
   # stand-in, resumed after the idle release at 1 MB and 100 MB, five times each, recorded with no bound in
   # test-results/release-cost.json (about 10 more minutes).
+  # load, load-stress, load-ab, load-ab-idle and load-ab-stream (perf-under-load M1, e2e/load.spec.ts under
+  # MAWS_LOAD_PERF) are the measured load scene: ten live sessions' CPU, footprint and frames sampled over its windows and
+  # recorded with no bound, the -ab groups comparing the base build, this tree and the base again in one job
+  # (PEER_NAMED_E2E below); load-diag (MAWS_LOAD_DIAG) replays the scene's diagnostics. All read in the bounds' posture.
   # A group with a timing bound turns its timed cases on with a switch, MAWS_<name>_PERF or MAWS_<name>_SCALE set to 1 in
   # its package script, each such spec skipping without it or asserting its bounds only under it (presentations-drag's
   # one class-1 trial in e2e:presentations logs its p95), and is on this list: ci-kit's VM contract above rests on it.
-  MEASURED_E2E: artifacts-perf daemon-idle daemon-idle-floor daemon-idle-mawsd daemon-idle-enrolled daemon-idle-spine daemon-idle-mawsd-spine daemon-idle-render daemon-idle-session-host dashboard-scale design-scale document-scale document-scale-repeat local-latency-daemon prestart-engine prestart-latency presentations-drag presentations-scale remote-latency tool-time-heavy-live
+  MEASURED_E2E: artifacts-perf daemon-idle daemon-idle-floor daemon-idle-mawsd daemon-idle-enrolled daemon-idle-spine daemon-idle-mawsd-spine daemon-idle-render daemon-idle-session-host dashboard-scale design-scale document-scale document-scale-repeat local-latency-daemon prestart-engine prestart-latency presentations-drag presentations-scale remote-latency tool-time-heavy-live load load-stress load-ab load-ab-idle load-ab-stream load-diag
   # A group whose own run needs more than its class's minutes (30; a measured group's 45, or 60 when its script builds
   # out/): name=minutes, before the Mac wait is added (gate-plan.mjs); the plan refuses an entry that is not a positive
   # whole number of minutes for a group with a package script. p1-live runs every sitting in one invocation (S3, S6's twenty resumes, A-47, S2's three cases): about 5 minutes at
@@ -217,7 +221,12 @@ env:
   # past the 30 a job on the guest's own label gets.
   # board-live's steps stop at 50 minutes and its teardown is bounded within its test's 60, after the page's build;
   # board-app-live's at 55, within its test's 65, after the app's build.
-  E2E_MINUTES: daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80
+  # The load scene's groups (perf-under-load M1): each cap is its test's own timeout (e2e/load.spec.ts: a pass of the
+  # windows it plays and 8 minutes of setup, three passes for an A/B/A, 20 for a pinned product's own build, and 10 more;
+  # the diagnostics' 90), its builds (the peer's too for an A/B/A) and room for the load rule's settle waits. A repeat
+  # plays the windows before its own unrecorded, so -stream plays seventeen minutes a pass. load-counts, the counted scene, is a macOS lane's
+  # ordinary job after its build.
+  E2E_MINUTES: daemon-idle-render=90 p1-live=45 default=45 board-live=70 board-app-live=80 load=75 load-stress=85 load-ab=170 load-ab-idle=110 load-ab-stream=140 load-diag=110 load-counts=40
   # The Mac jobs that may run beside another: e2e groups, and `unit:darwin`, that ask for ci-kit's shared instances
   # ([ci-kit-mac-shared], their only label), which run two jobs at a time on the mini's one desktop (ci-kit's mac-lane
   # concurrency spec, SSFSKIM/ci-kit docs/doperpowers/specs/2026-10-21-mac-lane-concurrency-design.md). Every other Mac
@@ -372,6 +381,13 @@ env:
   # commit, checks it out under RUNNER_TEMP with an install of its own and builds its out/ (.github/scripts/gate-peer.sh),
   # and stops every supervisor of either build whatever happened. EC2 on the mirror route; eligible on direct.
   PEER_E2E: cross-build
+  # The groups that check this tree against its peer only when a run names them (Gates:, its Peer: trailer naming the
+  # peer), never added by the plan: the load scene's A/B/A (perf-under-load M1, e2e/load.spec.ts), up to two hours of the
+  # measured instance each, which no wire bump may queue. For every other purpose each is the MEASURED_E2E group it also
+  # is, on the mini's exclusive instance; its peer is built as its own script builds this tree (the plan's
+  # `peer_variant`, harness), where a PEER_E2E group's stays plain. ci-gate.sh admits one at an equal wire only under
+  # --peer-exact, as a named PEER_E2E group.
+  PEER_NAMED_E2E: load-ab load-ab-idle load-ab-stream
 
 defaults:
   run:
@@ -494,7 +510,9 @@ jobs:
         run: .github/scripts/gate-run.sh '^held by run ' node .github/scripts/gate-peer-wait.mjs
 
   # The docs check runs on every run that selects static: alone in its place on a docs-only change, which still earns a
-  # real green run on this head/tree, and beside it otherwise. No dependency install is needed.
+  # real green run on this head/tree, and beside it otherwise. No dependency install is needed. The home-path check
+  # rides here for that reason: a home-folder path is mostly added in docs and fixtures, which a docs-only change
+  # carries, and it needs only git, with the full history its merge base with master reads (as the plan job's checkout).
   docs:
     needs: plan
     if: needs.plan.outputs.docs == 'true'
@@ -503,12 +521,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          fetch-depth: 0
           sparse-checkout: |
             .github/scripts
             docs/tech-debt-tracker.md
             docs/doperpowers/plans/2026-10-27-p5-org.md
           sparse-checkout-cone-mode: false
       - run: node .github/scripts/gate-docs.mjs
+      - run: node .github/scripts/gate-home-paths.mjs
 
   # On the pool, gate-bg already overlaps checks; on the Mac it protects the shared memory budget.
   static-local:
@@ -976,14 +996,16 @@ jobs:
           key: e2e-build-${{ runner.os }}-${{ github.sha }}-${{ matrix.cached }}
       - if: matrix.build
         run: .github/scripts/gate-run.sh 'built in|error' pnpm build
-      # A PEER_E2E group's peer (the plan's `peer`, the commit the `Peer:` trailer names): that commit alone fetched, checked
-      # out under RUNNER_TEMP, installed against the runner's pnpm store and built as its own e2e groups build it; its root
-      # reaches the spec as MAWS_E2E_PEER_ROOT below.
+      # A peer group's peer (the plan's `peer`, the commit the `Peer:` trailer names): that commit alone fetched, checked
+      # out under RUNNER_TEMP, installed against the runner's pnpm store and built as its own e2e groups build it, plain,
+      # or as the entry's `peer_variant` says (a PEER_NAMED_E2E group's); its root reaches the spec as MAWS_E2E_PEER_ROOT
+      # below.
       - id: peer
         if: matrix.peer
         env:
           PEER: ${{ matrix.peer }}
-        run: .github/scripts/gate-run.sh 'built in|error|^gate-peer' .github/scripts/gate-peer.sh prepare "$PEER" "$RUNNER_TEMP/maws-peer"
+          PEER_VARIANT: ${{ matrix.peer_variant || 'plain' }}
+        run: .github/scripts/gate-run.sh 'built in|error|^gate-peer' .github/scripts/gate-peer.sh prepare "$PEER" "$RUNNER_TEMP/maws-peer" "$PEER_VARIANT"
       # P4-AGG M1 (docs/doperpowers/specs/2026-10-24-plugin-aggregator-design.md): the Discover group runs the real engine
       # 2.1.309, provisioned here, before its offline test phase: the official build, verified against the checksum
       # committed in scripts/engine-checksums.txt and cached by version under the runner's user directory; the script

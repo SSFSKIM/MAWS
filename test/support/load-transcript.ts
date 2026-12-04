@@ -6,21 +6,22 @@
 // are set apart: `bytes` is the file, `tailBytes` the context after the last compaction, and the stretches before it are
 // `segmentBytes` each. A turn is a prompt, a Bash call, its result (kept twice, as the engine keeps a tool's result in the
 // message and in `toolUseResult`) and a reply ending the turn. Synthetic content only: nothing here comes from a real
-// transcript.
+// transcript. M1's scene asks by size, session and folder alone: the title and the tail then take the defaults below.
 import { closeSync, openSync, writeSync } from 'node:fs';
 
 export interface LoadTranscriptOptions {
   sessionId: string;
   cwd: string; // the session's folder, as the records name it (the project directory the file sits under is its slug)
-  title: string; // the first prompt, which names the session
+  title?: string; // the first prompt, which names the session; default DEFAULT_TITLE
   bytes: number; // the file's size, at least (by at most one turn and a compaction more)
-  tailBytes: number; // the context after the last compaction, at least (by at most one turn more)
+  tailBytes?: number; // the context after the last compaction, at least (by at most one turn more); default an eighth of the file, at most 4 MiB
   segmentBytes?: number; // each compacted stretch before it; default 2 MiB
   version?: string; // the engine version the records carry; default the pinned engine's
 }
 
 export interface LoadTranscript {
   bytes: number;
+  records: number; // lines written
   tailBytes: number; // the bytes after the last compact_boundary line
   compactions: number;
   turns: number;
@@ -40,13 +41,16 @@ function filler(seed: number, n: number): string {
   }
   return out.join(' ');
 }
+export const DEFAULT_TITLE = 'Load scene: a long session';
+const tailOf = (opts: LoadTranscriptOptions) => opts.tailBytes ?? Math.min(4 * 1024 * 1024, Math.floor(opts.bytes / 8));
 const RESULT_BYTES = 2_000;
 const SUMMARY_BYTES = 2_000;
 
 function* records(opts: LoadTranscriptOptions, done: (line: string, place: 'head' | 'boundary' | 'tail') => void): Generator<string> {
   const version = opts.version ?? '2.1.309';
   const segmentBytes = opts.segmentBytes ?? 2 * 1024 * 1024;
-  if (opts.tailBytes >= opts.bytes) throw new Error(`the tail (${opts.tailBytes} bytes) must be smaller than the whole (${opts.bytes})`);
+  const tailBytes = tailOf(opts);
+  if (tailBytes >= opts.bytes) throw new Error(`the tail (${tailBytes} bytes) must be smaller than the whole (${opts.bytes})`);
   let n = 0;
   const uuid = () => `00000000-0000-4000-8000-${(++n).toString(16).padStart(12, '0')}`;
   const base = (at: number) => ({ isSidechain: false, userType: 'external', cwd: opts.cwd, sessionId: opts.sessionId, version, timestamp: new Date(START + at * STEP_MS).toISOString() });
@@ -90,7 +94,7 @@ function* records(opts: LoadTranscriptOptions, done: (line: string, place: 'head
   let head = 0;
   let segment = 0;
   let first = true;
-  while (head < opts.bytes - opts.tailBytes) {
+  while (head < opts.bytes - tailBytes) {
     if (segment >= segmentBytes) {
       const [boundary, summary] = compaction();
       for (const l of [boundary, summary]) {
@@ -100,7 +104,7 @@ function* records(opts: LoadTranscriptOptions, done: (line: string, place: 'head
         yield l;
       }
     }
-    for (const l of turnLines(first ? opts.title : `Step ${turn + 1}: run the next part of the build and report what changed.`)) {
+    for (const l of turnLines(first ? (opts.title ?? DEFAULT_TITLE) : `Step ${turn + 1}: run the next part of the build and report what changed.`)) {
       head += size(l);
       segment += size(l);
       done(l, 'head');
@@ -114,7 +118,7 @@ function* records(opts: LoadTranscriptOptions, done: (line: string, place: 'head
   let tail = size(summary);
   done(summary, 'tail');
   yield summary;
-  while (tail < opts.tailBytes) {
+  while (tail < tailBytes) {
     for (const l of turnLines(`Step ${turn + 1}: run the next part of the build and report what changed.`)) {
       tail += size(l);
       done(l, 'tail');
@@ -128,7 +132,7 @@ export function loadTranscriptLines(opts: LoadTranscriptOptions): LoadTranscript
   const tally = { bytes: 0, tailBytes: 0, compactions: 0 };
   const count = counter(tally);
   const lines = [...records(opts, count)];
-  return { lines, ...tally, turns: turnsOf(lines) };
+  return { lines, ...tally, records: lines.length, turns: turnsOf(lines) };
 }
 
 /** The transcript written to `file` (created or replaced), in batches, so a 100 MB one is never held whole. */
@@ -136,12 +140,14 @@ export function writeLoadTranscript(file: string, opts: LoadTranscriptOptions): 
   const tally = { bytes: 0, tailBytes: 0, compactions: 0 };
   const count = counter(tally);
   let turns = 0;
+  let lines = 0;
   const fd = openSync(file, 'w', 0o600);
   try {
     let batch: string[] = [];
     let batchBytes = 0;
     for (const l of records(opts, count)) {
       if (l.includes('"stop_reason":"end_turn"')) turns += 1;
+      lines += 1;
       batch.push(l);
       batchBytes += l.length;
       if (batchBytes >= 1 << 20) {
@@ -154,7 +160,7 @@ export function writeLoadTranscript(file: string, opts: LoadTranscriptOptions): 
   } finally {
     closeSync(fd);
   }
-  return { ...tally, turns };
+  return { ...tally, records: lines, turns };
 }
 
 function counter(tally: { bytes: number; tailBytes: number; compactions: number }) {
