@@ -23,6 +23,10 @@ class Sub {
   queue: Out[] = [];
   sent: Out[] = [];
   held = false;
+  /** A sending a message's condition held: it goes on once unheld, as the real one's window does where it has room. */
+  resume = false;
+  /** Another subscription filled the transport window: nothing goes, held or not, until it has room again. */
+  stalled = false;
   endedWith: string | null = null;
   midSnapshot = false;
   get ended(): boolean {
@@ -36,6 +40,9 @@ class Sub {
   }
   unhold(): void {
     this.held = false;
+    if (!this.resume) return;
+    this.resume = false;
+    this.#send();
   }
   subbed(_mode: string, at: { seq: number }): void {
     this.queue.push({ t: 'subbed', seq: at.seq });
@@ -59,17 +66,24 @@ class Sub {
   }
   /** The device takes what is queued, unless it is held: each message with a condition only while it holds, as the real one sends. */
   take(): void {
-    while (!this.held && this.queue.length > 0) {
+    if (this.held) return;
+    this.#send();
+    queueMicrotask(() => this.onRoom?.());
+  }
+  #send(): void {
+    while (!this.held && !this.stalled && this.queue.length > 0) {
       const head = this.queue[0]!;
       const stands = head.stands?.();
-      if (this.held) break;
+      if (this.held) {
+        this.resume = true;
+        break;
+      }
       if (stands === false) {
         this.end('behind');
         break;
       }
       this.sent.push(this.queue.shift()!);
     }
-    queueMicrotask(() => this.onRoom?.());
   }
   evs(): Array<{ seq: number; text: string }> {
     return this.sent.filter((out) => out.t === 'ev').map((out) => ({ seq: out.seq!, text: (out.body as { entry: HostEntry }).entry.text }));
@@ -887,6 +901,31 @@ describe('a sheet row on the feed, as what it is ranked on moves', () => {
     await settle();
     expect(sub.queue.map((out) => out.t)).toEqual(['ev']); // judged viewable, queued, not taken
     m.records[X] = 'eng-private'; // no event of its own before the device's credit comes
+    for (let i = 0; i < 4; i++) {
+      sub.take();
+      await settle();
+    }
+    expect(sub.evs().map((out) => out.text)).not.toContain(TEXT);
+  });
+
+  // The fifth review: a clearance is spent in the turn it is granted, or not at all
+  it('spends no clearance granted while another subscription filled the transport window: judged afresh when it can go', async () => {
+    const m = pairSpine();
+    const who = pairMember();
+    const { sub, record } = start(m, who);
+    await settle();
+    sub.take();
+    await settle();
+    record(row());
+    await settle();
+    expect(sub.queue.map((out) => out.t)).toEqual(['ev']); // queued for the device's credit
+    sub.take(); // the credit came: its sending asks a verdict, the stream held while it is read
+    expect(sub.held).toBe(true);
+    sub.stalled = true; // meanwhile another subscription fills the transport window
+    await settle(); // the verdict: viewable, cleared, unheld, and the window has no room
+    expect(sub.evs()).toEqual([]);
+    m.records[X] = 'eng-private'; // no event of its own before the window has room again
+    sub.stalled = false;
     for (let i = 0; i < 4; i++) {
       sub.take();
       await settle();
