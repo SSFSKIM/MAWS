@@ -3,7 +3,10 @@
 //
 // - `peers.list` answers a window's ask for one session by its `appSessionId` (bare, with the machine the command went to):
 //   the kept listing from `mawsd` (`peers.listing`), and this machine's history (`peers.history`) only where the shown
-//   session is this Mac's and its row or its spawner's is in no live row; then the projection (./projection.ts). Each
+//   session is this Mac's and has no live row, or its spawner ran here and is in no live row; then the projection
+//   (./projection.ts). It reads only while some window watches (the hold), and looks again before the history read: a
+//   read nobody holds is `peers.fresh`'s, which a window does not send. `mawsd`'s own words for a failed route stay in
+//   main's log; a window is told a fixed sentence. Each
 //   answer is stamped with the revision as it stood when the ask began, so an answer whose inputs moved under it is
 //   stamped below the raise that said so, and the window drops it and asks again.
 // - The revision rises whenever an answer could differ: the listing changed (`peers.listingChanged`), a record entered or
@@ -171,12 +174,16 @@ export function startPeers(deps: PeersDeps): Peers {
 
   // ---- the answer ----
 
-  const failure = (at: number, why: 'failed', detail: string): PeersRead => ({ ok: false, revision: at, why, detail });
+  const failure = (at: number, detail: string): PeersRead => ({ ok: false, revision: at, why: 'failed', detail });
 
   async function list(machine: MachineRef, bare: string): Promise<PeersRead> {
     const at = revision; // the inputs read below are the ones of this revision or a later one: a later raise drops this answer
+    if (!held) return failure(at, 'Peers are read only for a session a window watches.');
     const answer = await deps.invoke('peers.listing', undefined);
-    if (!answer.ok) return failure(at, 'failed', answer.error.message);
+    if (!answer.ok) {
+      deps.log(`peers: the listing was not answered: ${answer.error.code}: ${answer.error.message}`);
+      return failure(at, 'MAWS could not reach the listing.');
+    }
     const listing = answer.value;
     heard(listing);
     if (!listing.ok) return { ok: false, revision: at, why: listing.why, detail: listing.detail };
@@ -185,7 +192,7 @@ export function startPeers(deps: PeersDeps): Peers {
     let rows: readonly SminosRow[] = listing.rows;
     let made = read();
     let shown = shownOf(made, machine, bare, rows);
-    if (shown !== null && wantsHistory(rows, shown)) {
+    if (shown !== null && held && wantsHistory(rows, shown)) {
       const history = await deps.invoke('peers.history', undefined);
       if (history.ok && history.value.ok) rows = withHistory(listing.rows, history.value.rows);
       made = read();

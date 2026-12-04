@@ -46,9 +46,11 @@ function client(id: string): ClientRef & { end(): void } {
   };
 }
 
-/** main's peers over stand-ins the test moves. */
+/** main's peers over stand-ins the test moves. `list` asks as a window does, with the session watched first. */
 function scene() {
   let live: SminosRow[] = [];
+  let listingGate: Promise<void> | null = null;
+  let unreachable = false;
   let history: SminosRow[] = [];
   let listingAnswer: WireListingRead | null = null;
   const records: SessionRecord[] = [];
@@ -70,6 +72,8 @@ function scene() {
     local: LOCAL,
     invoke: (async (name: string, input: unknown) => {
       calls.push({ name, input });
+      if (unreachable) return { ok: false, error: { code: 'unavailable', message: 'mawsd at /Users/someone/.maws/mawsd.sock is gone' } };
+      if (name === 'peers.listing' && listingGate !== null) await listingGate;
       if (name === 'peers.listing') return { ok: true, value: listingAnswer ?? { ok: true, readAt: 'now', sminos: '1.81.0', rows: live } };
       if (name === 'peers.history') return { ok: true, value: { ok: true, readAt: 'now', sminos: '1.81.0', rows: history } };
       return { ok: true, value: undefined };
@@ -91,6 +95,7 @@ function scene() {
     log: () => {},
   };
   const peers = startPeers(deps);
+  const reader = client('reader');
   const each = (set: Set<() => void>) => () => [...set].forEach((l) => l());
   return {
     peers,
@@ -123,7 +128,21 @@ function scene() {
     },
     listingChanged: each(listingListeners),
     streaming: each(streamingListeners),
-    list: (machine: MachineRef, bare: string) => peers.list(machine, bare),
+    /** Holds the next listings until the returned release. */
+    gateListing() {
+      let open!: () => void;
+      listingGate = new Promise<void>((resolve) => (open = resolve));
+      return () => {
+        listingGate = null;
+        open();
+      };
+    },
+    unreachable: () => void (unreachable = true),
+    watch: (machine: MachineRef, bare: string, on = true) => handlers.get('peers.watch')!({ on, appSessionId: bare } as never, { client: reader, target: machine } as never),
+    list(machine: MachineRef, bare: string) {
+      handlers.get('peers.watch')!({ on: true, appSessionId: bare } as never, { client: reader, target: machine } as never);
+      return peers.list(machine, bare);
+    },
   };
 }
 
@@ -221,6 +240,18 @@ describe('the projection', () => {
     expect(await s.list(MAC2, FAR)).toMatchObject({ ok: true, spawner: { kind: 'withheld' } });
   });
 
+  it('shows another machine’s continued session MAWS runs there only once sminos lists its current id, never through the id it continued', async () => {
+    const s = scene();
+    const now = ids(10);
+    s.setLive([row({ session: LEAD, alias: 'mac-lead', machine: 'mac-c', local: false, kind: 'interactive' }), row({ session: FAR, alias: 'seat', machine: 'mac-c', local: false, ...by(LEAD) })]);
+    s.setHeld([listingRow(MAC2, 'remote-app', 'B'), listingRow(MAC2, FAR)]);
+    s.addRemote({ machine: MAC2, appSessionId: 'remote-app', engineSessionId: now, continuedFrom: [LEAD] });
+    // sminos still lists the id before the continuation: that row has no listing of its own, and shows nothing
+    expect(await s.list(MAC2, 'remote-app')).toEqual({ ok: true, revision: expect.any(Number), readAt: 'now', spawner: null, spawned: [] });
+    s.setLive([row({ session: now, alias: 'mac-lead', machine: 'mac-c', local: false, kind: 'interactive', former: [LEAD] }), row({ session: FAR, alias: 'seat', machine: 'mac-c', local: false, ...by(LEAD) })]);
+    expect(aliasesOf(await s.list(MAC2, 'remote-app'))).toEqual(['seat']); // the current row's own `former` keeps what it spawned
+  });
+
   it('puts the ended after the rest, newest first', async () => {
     const s = scene();
     const kid = (n: number, state: string, at: string) => row({ session: ids(n), alias: `k${n}`, state, first_joined: at, ...by(LEAD) });
@@ -246,11 +277,46 @@ describe('the projection', () => {
     expect(s.calls.filter((c) => c.name === 'peers.history')).toHaveLength(1);
   });
 
+  it('reads the history for a seat of another machine whose spawner, named on this Mac by `by_machine`, has ended here', async () => {
+    const s = scene();
+    const ended = ids(20);
+    s.setLive([row({ session: LEAD, alias: 'lead' }), row({ session: FAR, alias: 'far', machine: 'vm-b', local: false, ...by(ended, { by_machine: 'ThisMac' }) }), row({ session: SUB, alias: 'sub', machine: 'vm-b', local: false, ...by(HELPER, { by_machine: 'mac-c' }) })]);
+    s.setHistory([row({ session: ended, alias: 'person', state: 'gone', kind: 'interactive' })]);
+    s.addRecord(record('app-ended', ended));
+    s.setHeld([listingRow(VM, FAR), listingRow(VM, SUB)]);
+    expect(await s.list(VM, SUB)).toMatchObject({ ok: true, spawner: { kind: 'withheld' } }); // its spawner is another machine's: no history
+    expect(s.calls.filter((c) => c.name === 'peers.history')).toHaveLength(0);
+    expect(await s.list(VM, FAR)).toMatchObject({ ok: true, spawner: { kind: 'peer', peer: { alias: 'person', state: 'ended', target: `${LOCAL}/app-ended` } } });
+    expect(s.calls.filter((c) => c.name === 'peers.history')).toHaveLength(1);
+  });
+
+  it('takes no spawn from the history’s own rows, whose publication may have changed since: an ended row’s spawner reads withheld', async () => {
+    const s = scene();
+    const child = ids(22);
+    s.setLive([row({ session: LEAD, alias: 'lead' })]);
+    s.setHistory([row({ session: child, alias: 'child', state: 'gone', ...by(LEAD) })]);
+    s.addRecord(record('app-lead', LEAD));
+    s.addRecord(record('app-child', child));
+    const read = await s.list(LOCAL, 'app-child');
+    expect(s.calls.filter((c) => c.name === 'peers.history')).toHaveLength(1);
+    expect(read).toMatchObject({ ok: true, spawner: { kind: 'withheld' }, spawned: [] });
+    expect(JSON.stringify(read)).not.toContain('lead');
+  });
+
   it('answers the listing’s failure in its words', async () => {
     const s = scene();
     s.setListing({ ok: false, why: 'too-old', detail: 'Peers needs sminos 1.81.0 or newer.' });
     s.addRecord(record('app-lead', LEAD));
     expect(await s.list(LOCAL, 'app-lead')).toEqual({ ok: false, revision: expect.any(Number), why: 'too-old', detail: 'Peers needs sminos 1.81.0 or newer.' });
+  });
+
+  it('answers a fixed reason, never the route’s own words, when `mawsd` does not answer', async () => {
+    const s = scene();
+    s.addRecord(record('app-lead', LEAD));
+    s.unreachable();
+    const read = await s.list(LOCAL, 'app-lead');
+    expect(read).toEqual({ ok: false, revision: expect.any(Number), why: 'failed', detail: 'MAWS could not reach the listing.' });
+    expect(JSON.stringify(read)).not.toContain('/Users');
   });
 });
 
@@ -356,6 +422,21 @@ describe('the hold and the signals', () => {
     s.addRecord(record('app-y', ids(31)));
     s.setHeld([listingRow(VM, ids(32)), listingRow(MAC2, 'lane-b-app', 'B')]);
     expect(dirty()).toEqual([{ why: 'turn-ended' }, { why: 'arrival', session: ids(31) }, { why: 'arrival', session: ids(32) }, { why: 'arrival' }]);
+  });
+
+  it('reads nothing for an ask while no window watches, and starts no history read once the last watch has gone', async () => {
+    const s = scene();
+    const ended = ids(20);
+    s.setLive([row({ session: HELPER, alias: 'helper', ...by(ended) })]);
+    s.addRecord(record('app-helper', HELPER));
+    expect(await s.peers.list(LOCAL, 'app-helper')).toEqual({ ok: false, revision: expect.any(Number), why: 'failed', detail: 'Peers are read only for a session a window watches.' });
+    expect(s.calls.filter((c) => c.name === 'peers.listing')).toHaveLength(0);
+    const release = s.gateListing();
+    const pending = s.list(LOCAL, 'app-helper'); // its spawner in no live row: it would read the history
+    s.watch(LOCAL, 'app-helper', false);
+    release();
+    expect(await pending).toMatchObject({ ok: true });
+    expect(s.calls.filter((c) => c.name === 'peers.history')).toHaveLength(0);
   });
 
   it('sends no arrival for a session the kept listing already has', async () => {

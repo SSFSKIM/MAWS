@@ -10,12 +10,14 @@
 //   exactly its machine's ref (its name mapped through the org state to one ref, or the row is dropped) and its session,
 //   or through a remote record on that machine with the row's engine id and a held listing under its `appSessionId`.
 //   Anything else is dropped, with no word of it. A spawner that does not pass reads `withheld`, as one sminos withheld.
+//   The shown session of another machine is its row under its current id, which must pass as any other row does; the ids
+//   it continued from are its row's own `former`, as sminos gives them, never the record's.
 // - A target is that machine's address and never another's: the same engine id on another machine opens nothing here.
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import type { OrgRows } from '@shared/ipc/schema/org';
 import type { AppSessionId } from '@shared/graph/ids';
-import { deriveEdges } from '@shared/peers/derive';
+import { deriveEdges, machineKey, type MachineSelector } from '@shared/peers/derive';
 import { peerStateOf, type Peer, type SminosRow, type Spawner } from '@shared/peers/model';
 
 /** A held lane's record of another machine's session MAWS runs there (main's remote lane B adapter). */
@@ -34,8 +36,8 @@ export interface ProjectionInputs {
   refOf(name: string): MachineRef | null;
 }
 
-/** The shown session: its machine, the sminos name its rows carry there ('local' for this Mac), and its conversation's ids. */
-export type Shown = { machine: MachineRef; name: string | 'local'; ids: string[] };
+/** The shown session: its machine, the machine its rows are on, and its conversation's ids. */
+export type Shown = { machine: MachineRef; on: MachineSelector; ids: string[] };
 
 /** The joins an answer reads, made once per answer. */
 export interface Joins {
@@ -62,20 +64,20 @@ export function shownOf(joins: Joins, machine: MachineRef, bare: string, rows: r
   if (machine === inputs.local) {
     const record = inputs.records.find((r) => r.appId === bare);
     if (record === undefined || record.engineSessionId === null) return null;
-    return { machine, name: 'local', ids: [record.engineSessionId, ...(record.continuedFrom ?? [])] };
+    return { machine, on: { local: true }, ids: [record.engineSessionId, ...(record.continuedFrom ?? [])] };
   }
   const listing = joins.held.get(`${machine}/${bare}`);
   if (listing === undefined) return null;
-  let ids: string[];
-  if (listing.lane === 'A') ids = [bare];
+  let id: string;
+  if (listing.lane === 'A') id = bare;
   else {
     const record = inputs.remote.find((r) => r.machine === machine && r.appSessionId === bare);
     if (record === undefined || record.engineSessionId === null) return null;
-    ids = [record.engineSessionId, ...record.continuedFrom];
+    id = record.engineSessionId;
   }
-  // the name its rows carry: the one of a row of the conversation whose name maps to exactly this machine
-  const named = rows.find((row) => !row.local && ids.includes(row.session) && inputs.refOf(row.machine) === machine);
-  return named === undefined ? null : { machine, name: named.machine, ids };
+  // its row: the current id's, on a machine whose name maps to exactly this one, and one this reader may see
+  const own = rows.find((row) => !row.local && row.session === id && inputs.refOf(row.machine) === machine && targetOf(joins, row)?.machine === machine);
+  return own === undefined ? null : { machine, on: { name: own.machine }, ids: [id] };
 }
 
 /** A row as this reader may see it, with its target; null where MAWS does not already show the reader that session. */
@@ -93,7 +95,7 @@ export function targetOf(joins: Joins, row: SminosRow): { target: AppSessionId; 
   return null;
 }
 
-const selfOf = (row: SminosRow) => ({ machine: row.local ? ('local' as const) : row.machine, sessions: [row.session] });
+const selfOf = (row: SminosRow) => ({ machine: row.local ? ({ local: true } as const) : { name: row.machine }, sessions: [row.session] });
 
 /** A row as a peer, its own spawned sessions counted; null where the reader may not see it. */
 function peerOf(joins: Joins, rows: readonly SminosRow[], row: SminosRow, shownMachine: MachineRef): Peer | null {
@@ -118,7 +120,7 @@ function peerOf(joins: Joins, rows: readonly SminosRow[], row: SminosRow, shownM
 
 /** The answer's body for the shown session: its spawner, and what it spawned in §6's order (the ended after, newest first). */
 export function project(joins: Joins, rows: readonly SminosRow[], shown: Shown): { spawner: Spawner; spawned: Peer[] } {
-  const edges = deriveEdges(rows, { machine: shown.name, sessions: shown.ids });
+  const edges = deriveEdges(rows, { machine: shown.on, sessions: shown.ids });
   let spawner: Spawner = null;
   if (edges.spawner === 'withheld') spawner = { kind: 'withheld' };
   else if (edges.spawner !== null) {
@@ -132,21 +134,36 @@ export function project(joins: Joins, rows: readonly SminosRow[], shown: Shown):
 }
 
 /**
- * Whether the answer needs this machine's history (§5): the shown session is this Mac's, and its own row, or the row of
- * the spawner it names on this Mac, is in no row of the live listing (a person's session that has ended).
+ * Whether the answer needs this machine's history (§5): the shown session is this Mac's and has no live row; or its
+ * spawner ran on this Mac (its row names no `by_machine` and is this Mac's, or its `by_machine` is this Mac's name) and
+ * is in no row of the live listing (a person's session that has ended). This Mac's name is the one its live rows carry;
+ * with none live it is not known, and the history is read (at most once in ten minutes, and only its rows are taken).
  */
 export function wantsHistory(rows: readonly SminosRow[], shown: Shown): boolean {
-  if (shown.name !== 'local') return false;
-  const edges = deriveEdges(rows, { machine: 'local', sessions: shown.ids });
-  if (edges.self === null) return true;
+  const edges = deriveEdges(rows, { machine: shown.on, sessions: shown.ids });
+  if (edges.self === null) return 'local' in shown.on;
   const id = edges.self.origin?.spawnerSession;
-  if (typeof id !== 'string' || (edges.self.by_machine ?? null) !== null) return false;
+  if (typeof id !== 'string') return false;
+  const by = edges.self.by_machine ?? null;
+  const here = rows.find((row) => row.local)?.machine ?? null;
+  const spawnedHere = by === null ? edges.self.local : here === null || machineKey(by) === machineKey(here);
+  if (!spawnedHere) return false;
   return !rows.some((row) => row.local && (row.session === id || row.former.includes(id)));
 }
 
-/** The live rows with this machine's ended rows from the history beside them; a session the live listing has keeps its live row. */
+/**
+ * The live rows with this machine's ended rows from the history beside them; a session the live listing has keeps its
+ * live row. A history row is taken as a spawner, a target and the shown session's own row, never for its own spawn: the
+ * history is kept for ten minutes, and the spawner's publication sminos decided when it was read may since have been
+ * withdrawn (§2), so a history row's spawner reads withheld. A spawn that no session made stays one.
+ */
 export function withHistory(live: readonly SminosRow[], history: readonly SminosRow[]): SminosRow[] {
   const known = new Set(live.map((row) => row.session));
-  return [...live, ...history.filter((row) => row.local && !known.has(row.session))];
+  const ended = history.filter((row) => row.local && !known.has(row.session));
+  const decided = (row: SminosRow): SminosRow => {
+    const origin = row.origin;
+    return origin === null || origin.spawnerSession === undefined ? row : { ...row, origin: { ...origin, spawnerSession: null } };
+  };
+  return [...live, ...ended.map(decided)];
 }
 

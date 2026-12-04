@@ -26,7 +26,8 @@ interface Index {
 }
 
 const indexes = new WeakMap<readonly SminosRow[], Index>();
-const machineKey = (name: string): string => name.toLowerCase(); // a machine name is unique in the org without regard to case
+/** A machine name as it is compared: a machine name is unique in the org without regard to case. */
+export const machineKey = (name: string): string => name.toLowerCase();
 
 function indexOf(rows: readonly SminosRow[]): Index {
   const known = indexes.get(rows);
@@ -94,18 +95,25 @@ export function bySpawnOrder(a: SminosRow, b: SminosRow): number {
   return a.alias < b.alias ? -1 : a.alias > b.alias ? 1 : a.session < b.session ? -1 : a.session > b.session ? 1 : 0;
 }
 
+/**
+ * The machine whose rows `deriveEdges` looks on: this machine's (the rows marked `local`, whatever its name), or the one
+ * a sminos machine name names. Tagged, since any string, `local` included, can be an enrolled machine's name.
+ */
+export type MachineSelector = { local: true } | { name: string };
+
 /** Who spawned whom among `rows`, for the session `self` names. Pure; knows nothing of readers or refs. */
 export function deriveEdges(
   rows: readonly SminosRow[],
-  self: { machine: string | 'local'; sessions: readonly string[] }, // a sminos machine name, or this machine's rows
+  self: { machine: MachineSelector; sessions: readonly string[] },
 ): { self: SminosRow | null; spawner: SminosRow | 'withheld' | null; spawned: SminosRow[] } {
   const index = indexOf(rows);
-  const machine = self.machine === 'local' ? index.localMachine : machineKey(self.machine);
+  const here = 'local' in self.machine;
+  const machine = 'name' in self.machine ? machineKey(self.machine.name) : index.localMachine;
   const on = machine === null ? [] : (index.byMachine.get(machine) ?? []);
   // the conversation's row: the first of its ids that has one (the record's current id comes first)
   let selfRow: SminosRow | null = null;
   for (const id of self.sessions) {
-    selfRow = on.find((row) => row.session === id && (self.machine !== 'local' || row.local)) ?? null;
+    selfRow = on.find((row) => row.session === id && (!here || row.local)) ?? null;
     if (selfRow !== null) break;
   }
   if (selfRow === null) return { self: null, spawner: null, spawned: [] };
