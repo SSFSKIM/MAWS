@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { HostEntry } from '@shared/ipc/schema/channel';
+import { sheetSrc, type HostEntry } from '@shared/ipc/schema/channel';
 import { ChannelCursors } from '../../src/endpoint/channel-cursors';
 
 const dirs: string[] = [];
@@ -58,6 +58,16 @@ describe('channel cursors', () => {
     const lengths = ['7', '41', '123456', '9007199254740991'].map((id) => cursors.seal(entry(id)).length);
     expect(new Set(lengths).size).toBe(1);
     expect(cursors.open(cursors.seal(entry('7')), 'proj-1')).toEqual({ id: '7', lane: 'B', session: 'app-1' });
+  });
+
+  // The question sheet's C7: a sheet entry is ranked by its pair's session, so a `before` naming one must carry it
+  it('seals a sheet entry’s pair session as a fourth field, and opens a cursor of three as before', () => {
+    const cursors = new ChannelCursors(dir);
+    const S = '55555555-5555-4555-8555-555555555555';
+    const sheet = entry('9', { lane: 'A', appSessionId: null, engineSessionId: 'eng-w' as never, src: sheetSrc('proj-1', S, 'q1', 'answered') });
+    expect(cursors.open(cursors.seal(sheet), 'proj-1')).toEqual({ id: '9', lane: 'A', session: 'eng-w', sheet: S });
+    expect(cursors.open(cursors.seal({ ...sheet, src: 'proj-1/mini/9' }), 'proj-1')).toEqual({ id: '9', lane: 'A', session: 'eng-w' });
+    expect(cursors.open(cursors.seal(entry('41')), 'proj-1')).toEqual({ id: '41', lane: 'B', session: 'app-1' });
   });
 
   it('opens nothing it did not seal: an id, a tampered cursor, a truncated one, garbage', () => {

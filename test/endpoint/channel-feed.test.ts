@@ -16,14 +16,16 @@ import { gradeOf } from '@shared/ipc/grades';
 import { sheetSrc, type HostEntry, type NewHostEntry } from '@shared/ipc/schema/channel';
 import type { OrgKey } from '@shared/machine/org-key';
 import type { SheetModel, SheetSummary } from '@shared/sheet/model';
+import { ChannelCursors } from '../../src/endpoint/channel-cursors';
 import { OFFERS } from '../../src/endpoint/offers';
+import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { startChannel, type ProjectChannel } from '../../src/services/channel/register';
 import { Index } from '../../src/services/index/index';
 import type { SheetListener } from '../../src/services/sheet/service';
 import { summary, tempDir } from '../support/index-fixture';
 import { fakeServices } from './fake-services';
-import { evs, laneAMember, makeOrg, of, openRemote, plane, PROJECT, sminos, snapshot, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
+import { evs, laneAMember, makeOrg, of, openRemote, plane, PROJECT, Records, sminos, snapshot, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote, type StartOptions } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -739,5 +741,245 @@ describe('the channel feed: a project’s entries, live', () => {
     await until(() => changed(b, 'ch').length >= 2, 'the next change');
     await settle();
     expect(changed(b, 'ch')).toEqual(['B first', 'next A']);
+  });
+});
+
+/**
+ * Records whose lane B record of a session in `withheld` is read as members.ts reads one whose hand-off mark is not durable
+ * yet: none under an app session, the member's under none (`peek`).
+ */
+class Withholding extends Records {
+  readonly withheld = new Set<string>();
+  peek(target: SessionTarget): SessionRecord | null {
+    return target.lane === 'B' && target.appSessionId !== '' && this.withheld.has(target.session) ? null : this.record(target);
+  }
+}
+
+// The question sheet's C7 (a pair's visibility; the ledger's rule, docs/doperpowers/ledgers/2026-12-04-question-sheet-c7.md):
+// what a member who does not hold a sheet question's session is shown of it and its outcome is decided by the pair, its
+// session S (the src's) and the spine's binding of S (the record's keeper K, the app session X the index joins K to), on
+// every identity a lane's rule applies to, not by the lane of the row the journal kept. Each case tells four pairs, the
+// journal keeping lane A's or lane B's row of each half in every combination, and reads them by history, by the feed's
+// snapshot, then live on the feed.
+describe('a sheet pair, to a member who does not hold its session', () => {
+  const S = '55555555-5555-4555-8555-555555555555';
+  const K = '66666666-6666-4666-8666-666666666666';
+  const X = 'app-sheet';
+  type Lane = 'A' | 'B';
+  const ORDERS: Array<[question: Lane, outcome: Lane]> = [['A', 'A'], ['B', 'B'], ['A', 'B'], ['B', 'A']];
+  type Writers = { question: string; answered: string };
+  let minute = 100;
+
+  /** Pair `id` told by both lanes, the journal keeping `order`'s lane of each half; lane A's rows name `writers`' sessions. */
+  function tell(channel: ProjectChannel, id: string, order: [Lane, Lane], writers: Writers = { question: S, answered: S }): void {
+    for (const [kind, first] of [['question', order[0]], ['answered', order[1]]] as const) {
+      const said = { project: PROJECT, kind, text: `${id} ${kind}`, at: at(++minute), src: sheetSrc(PROJECT, S, id, kind) };
+      const a: NewHostEntry = { ...said, appSessionId: null, engineSessionId: writers[kind] as SessionId, lane: 'A' };
+      const b: NewHostEntry = { ...said, appSessionId: X as AppSessionId, engineSessionId: S as SessionId, lane: 'B' };
+      for (const entry of first === 'A' ? [a, b] : [b, a]) channel.record(entry);
+    }
+  }
+  const isPair = (text: string) => / (question|answered)$/.test(text);
+  const pairs = (from: number) => ORDERS.flatMap((_, n) => [`q${from + n} question`, `q${from + n} answered`]).sort();
+  const SHOWN = { history: pairs(1), snapshot: pairs(1), live: pairs(5) };
+  const HIDDEN = { history: [], snapshot: [], live: [] };
+
+  /** The spine's binding of S (`sheet.session`): the record's keeper where it moved, and the app session the index joins it to. */
+  function bind(f: Fixture, binding: { keeper?: string; app: string | null }): { asked: () => number } {
+    let asked = 0;
+    f.spine.handle('sheet.session', () => {
+      asked++;
+      return { placement: binding.app === null ? null : { appSessionId: binding.app }, ...(binding.keeper === undefined ? {} : { keeper: binding.keeper }) };
+    });
+    return { asked: () => asked };
+  }
+  /** A terminal session as sminos states it (a lane A member), shared with B at `view` where `viewed`. */
+  const terminal = (session: string, viewed: boolean) => laneAMember({ session, alias: `t-${session.slice(0, 4)}`, title: session.slice(0, 4), launch: `L-${session.slice(0, 4)}`, ...(viewed ? { shares: [{ member: org.B, grade: 'view' }] } : {}) });
+  /** X's record in the spine, placed on `engine`, and its lane B record, shared with B at `view` where `viewed`. */
+  function maws(f: Fixture, engine: string, viewed: boolean): void {
+    f.spine.set(X, engine, { appId: X });
+    f.records.set({ lane: 'B', session: engine, owners: ['@machine'], ...(viewed ? { shares: [{ member: org.B, grade: 'view' }] } : {}) }, X);
+  }
+  async function start(options: StartOptions = {}) {
+    const f = await startEndpoint(org, started, options);
+    const channel = journal(f);
+    shared(f, 'app-1', 'view');
+    return { f, channel, b: await openRemote(f, org.b1, org.B) };
+  }
+  /** The four orders' pairs as each reader is given them: by history and the feed's snapshot, then four more pairs live. */
+  async function given(channel: ProjectChannel, readers: Remote[], writers?: Writers) {
+    ORDERS.forEach((order, n) => tell(channel, `q${n + 1}`, order, writers));
+    const seen: Array<{ history: string[]; snapshot: string[]; live: string[] }> = [];
+    for (const reader of readers) {
+      const history = texts(await call(reader, 'channel.history', { project: PROJECT })).filter(isPair).sort();
+      await channelFeed(reader, 'ch', PROJECT);
+      const snap = ((await snapshot(reader, 'ch')).body.entries as HostEntry[]).map((entry) => entry.text).filter(isPair).sort();
+      seen.push({ history, snapshot: snap, live: [] });
+    }
+    ORDERS.forEach((order, n) => tell(channel, `q${n + 5}`, order, writers));
+    channel.record(laneB('app-1', ++minute, 'after the pairs'));
+    for (const [n, reader] of readers.entries()) {
+      await until(() => changed(reader, 'ch').includes('after the pairs'), 'the entry after the live pairs');
+      seen[n]!.live = changed(reader, 'ch').filter(isPair).sort();
+    }
+    return seen;
+  }
+
+  for (const viewed of [true, false]) {
+    const what = viewed ? 'shown to a member who views' : 'hidden from a member only listed on';
+    it(`of a MAWS-run session: ${what} its app session, whichever lane’s rows were kept`, async () => {
+      const { f, channel, b } = await start();
+      maws(f, S, viewed);
+      bind(f, { app: X });
+      expect(await given(channel, [b])).toEqual([viewed ? SHOWN : HIDDEN]);
+    });
+
+    it(`of a terminal session the index joins to an app session: ${what} its lane A record, whichever lane’s rows were kept`, async () => {
+      const { f, channel, b } = await start();
+      await sminos(f, [terminal(S, viewed)]);
+      f.spine.set(X, S, { appId: X }); // X's record places S, a lane A member: no lane B record ranks it
+      bind(f, { app: X });
+      expect(await given(channel, [b])).toEqual([viewed ? SHOWN : HIDDEN]);
+    });
+  }
+
+  const views: Array<[name: string, views: string[], shown: boolean]> = [['its storage session alone', ['S'], false], ['its keeper alone', ['K'], false], ['both', ['S', 'K'], true]];
+  for (const [name, viewing, shown] of views) {
+    it(`of a record moved from one terminal session to another, lane A members both: ${shown ? 'shown' : 'hidden'} to a member who views ${name}, whichever lane’s rows were kept`, async () => {
+      const { f, channel, b } = await start();
+      await sminos(f, [terminal(S, viewing.includes('S')), terminal(K, viewing.includes('K'))]);
+      f.spine.set(X, K, { appId: X }); // X's record places K, a lane A member: no lane B record ranks it
+      bind(f, { keeper: K, app: X });
+      expect(await given(channel, [b], { question: S, answered: K })).toEqual([shown ? SHOWN : HIDDEN]);
+    });
+
+    const named = name.replace('its keeper', 'its app session');
+    it(`of a record moved from a terminal session into MAWS, lane A on the one and lane B on the other: ${shown ? 'shown' : 'hidden'} to a member who views ${named}, whichever lane’s rows were kept`, async () => {
+      const { f, channel, b } = await start();
+      await sminos(f, [terminal(S, viewing.includes('S'))]);
+      maws(f, K, viewing.includes('K'));
+      bind(f, { keeper: K, app: X });
+      expect(await given(channel, [b], { question: S, answered: K })).toEqual([shown ? SHOWN : HIDDEN]);
+    });
+  }
+
+  it('of a session no lane holds a record of: shown to nobody, the machine’s owner neither', async () => {
+    const { f, channel, b } = await start();
+    f.spine.set(X, S, { appId: X });
+    bind(f, { app: X });
+    const a = await openRemote(f, org.a1, org.A);
+    expect(await given(channel, [b, a])).toEqual([HIDDEN, HIDDEN]);
+  });
+
+  it('of a record whose lane B record is withheld for its hand-off mark: lane B applies and fails, so hidden though the member views both records', async () => {
+    const records = new Withholding();
+    const { f, channel, b } = await start({ records });
+    await sminos(f, [terminal(S, true)]);
+    maws(f, K, true);
+    records.withheld.add(K);
+    bind(f, { keeper: K, app: X });
+    expect(await given(channel, [b], { question: S, answered: K })).toEqual([HIDDEN]);
+  });
+
+  it('of a session whose binding the spine can’t give: never shown, history answering `unavailable` and the feed ending `unavailable`', async () => {
+    const { f, channel, b } = await start();
+    maws(f, S, true);
+    f.spine.handle('sheet.session', () => {
+      throw new Error('The index is unavailable: no session is placed.');
+    });
+    ORDERS.forEach((order, n) => tell(channel, `q${n + 1}`, order));
+    expect(await call(b, 'channel.history', { project: PROJECT })).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(await channelFeed(b, 'ch', PROJECT)).toMatchObject({ t: 'ended', reason: 'unavailable' });
+    expect(of(b, 'ch').filter((m) => m.t === 'snap' || m.t === 'ev')).toEqual([]);
+  });
+
+  it('holds a lane A row of a MAWS-run session’s pair until its app session is placed, then sends it', async () => {
+    const { f, channel, b } = await start();
+    maws(f, S, true);
+    bind(f, { app: X });
+    await channelFeed(b, 'ch', PROJECT);
+    await snapshot(b, 'ch');
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    let asked = false;
+    f.spine.handle('session.get', async (input) => {
+      const app = (input as { appSessionId: string }).appSessionId;
+      if (app === X) {
+        asked = true;
+        await gate;
+      }
+      return f.spine.records.get(app) ?? null;
+    });
+    tell(channel, 'q1', ['A', 'A']);
+    await until(() => asked, 'the app session’s placement asked');
+    await settle();
+    expect(changed(b, 'ch')).toEqual([]);
+    go();
+    await until(() => changed(b, 'ch').length >= 2, 'the pair once placed');
+    expect(changed(b, 'ch')).toEqual(['q1 question', 'q1 answered']);
+  });
+
+  it('pages on from a lane A row of a MAWS-run session’s pair; a cursor of three fields is ranked as before; a forged one costs one placement read and no binding', async () => {
+    const { f, channel, b } = await start();
+    maws(f, S, true);
+    const binding = bind(f, { app: X });
+    channel.record(laneB('app-1', ++minute, 'older'));
+    tell(channel, 'q1', ['A', 'A']);
+    const first = await call(b, 'channel.history', { project: PROJECT, limit: 1 });
+    expect(first).toMatchObject({ ok: true, output: { more: true } });
+    expect(texts(first)).toEqual(['q1 answered']);
+    const [answered] = (first.output as { entries: HostEntry[] }).entries;
+    const second = await call(b, 'channel.history', { project: PROJECT, limit: 1, before: answered!.id });
+    expect(texts(second)).toEqual(['q1 question']);
+    const third = await call(b, 'channel.history', { project: PROJECT, limit: 1, before: (second.output as { entries: HostEntry[] }).entries[0]!.id });
+    expect(texts(third)).toEqual(['older']);
+    // the same row's cursor as sealed before a sheet entry's carried its pair: ranked by its own lane, nobody's here
+    const row = channel.index.channel.history({ project: PROJECT, limit: 10 }, Date.now()).entries.find((entry) => entry.text === 'q1 answered')!;
+    const old = new ChannelCursors(() => join(f.services.machine.stateDir, 'channel')).seal({ ...row, src: `${PROJECT}/mini/${row.id}` });
+    expect(await call(b, 'channel.history', { project: PROJECT, before: old })).toMatchObject({ ok: true, output: { entries: [], more: false } });
+    const placements = () => f.host.calls.filter((c) => c.name === 'session.get').length;
+    const [reads, asked] = [placements(), binding.asked()];
+    const forged = `${answered!.id.startsWith('A') ? 'B' : 'A'}${answered!.id.slice(1)}`;
+    expect(await call(b, 'channel.history', { project: PROJECT, before: forged })).toMatchObject({ ok: true, output: { entries: [], more: false } });
+    expect([placements() - reads, binding.asked() - asked]).toEqual([1, 0]);
+  });
+
+  it('reads again when a share of the pair’s app session lands while the read is out, and shows the pair', async () => {
+    const { f, channel, b } = await start();
+    maws(f, S, false);
+    bind(f, { app: X });
+    shared(f, 'app-2', null);
+    for (let i = 0; i < 250; i++) channel.record(laneB('app-2', ++minute, `hidden ${i}`));
+    ORDERS.forEach((order, n) => tell(channel, `q${n + 1}`, order));
+    const page = f.spine.handlers.get('channel.history')!;
+    let pages = 0;
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    f.spine.handle('channel.history', async (input, context) => {
+      if (++pages === 2) await gate;
+      return page(input, context);
+    });
+    const answer = call(b, 'channel.history', { project: PROJECT });
+    await until(() => pages >= 2, 'the second page asked');
+    maws(f, S, true); // the share lands
+    go();
+    expect(texts(await answer).filter(isPair).sort()).toEqual(pairs(1));
+  });
+
+  it('answers a late copy of a half, inserted after the prune took the kept row, as it answered the row it replaces', async () => {
+    const { f, channel, b } = await start();
+    maws(f, S, true);
+    bind(f, { app: X });
+    const question = { project: PROJECT, kind: 'question' as const, text: 'q1 question', at: at(++minute), src: sheetSrc(PROJECT, S, 'q1', 'question') };
+    channel.record({ ...question, appSessionId: null, engineSessionId: S as SessionId, lane: 'A' });
+    channel.record({ ...question, kind: 'answered', text: 'q1 answered', at: at(++minute), src: sheetSrc(PROJECT, S, 'q1', 'answered'), appSessionId: null, engineSessionId: S as SessionId, lane: 'A' });
+    const before = texts(await call(b, 'channel.history', { project: PROJECT })).filter(isPair).sort();
+    // the age or capacity prune took the kept question; lane B's copy of it comes late, as a new row
+    (channel.index.channel as unknown as { db: { run(sql: string, ...args: unknown[]): number } }).db.run('DELETE FROM channel_entries WHERE src = ?', question.src);
+    channel.record({ ...question, appSessionId: X as AppSessionId, engineSessionId: S as SessionId, lane: 'B' });
+    expect(channel.index.channel.history({ project: PROJECT, limit: 10 }, Date.now()).entries.find((entry) => entry.text === 'q1 question')?.lane).toBe('B');
+    const after = texts(await call(b, 'channel.history', { project: PROJECT })).filter(isPair).sort();
+    expect(before).toEqual(['q1 answered', 'q1 question']);
+    expect(after).toEqual(before);
   });
 });
