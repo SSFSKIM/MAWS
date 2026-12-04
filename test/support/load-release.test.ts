@@ -3,7 +3,7 @@
 // switch-back summary, the footprint around a release, and the follow rows of the heap owners.
 import { describe, expect, test } from 'vitest';
 import type { Sample } from './load';
-import { followReleaseEnv, followRows, footprintAround, readThroughAfter, releasedAfter, servingReads, switchBackByKind, switchBackSummary, type ReleaseLine } from './load-release';
+import { followReleaseEnv, followRows, footprintAround, ownersHostChange, readThroughAfter, releasedAfter, servingReads, snapshotPid, switchBackByKind, switchBackSummary, type ReleaseLine } from './load-release';
 
 const S = 'app-300';
 const line = (at: number, fields: Partial<ReleaseLine> = {}): ReleaseLine => ({ role: 'engine-host', pid: 41, at, ...fields });
@@ -64,13 +64,32 @@ describe('switchBackByKind', () => {
   test('each kind of cycle summarised apart, never pooled: an intervention before the click is its own figure', () => {
     const byKind = switchBackByKind([sw('after-footprint-wait', 2_900), sw('after-heap-snapshot', 1_200), sw('ordinary', 2_300)]);
     expect(Object.keys(byKind)).toEqual(['after-footprint-wait', 'after-heap-snapshot', 'ordinary']);
-    expect(byKind.ordinary).toEqual(switchBackSummary([sw('ordinary', 2_300)]));
+    expect(byKind.ordinary).toEqual({ ...switchBackSummary([sw('ordinary', 2_300)]), invalid: 0 });
     expect(byKind['after-heap-snapshot']!.clickToLiveMs).toEqual({ median: 1_200, each: [1_200] });
   });
-  test("an invalid cycle is left out of its kind's figure, which then has none rather than another kind's", () => {
+  test('three ordinary cycles give the median of three, with each value', () => {
+    const byKind = switchBackByKind([sw('after-footprint-wait', 2_900), sw('after-heap-snapshot', 1_200), sw('ordinary', 2_300), sw('ordinary', 2_100), sw('ordinary', 2_600)]);
+    expect(byKind.ordinary).toMatchObject({ switches: 3, invalid: 0, clickToLiveMs: { median: 2_300, each: [2_300, 2_100, 2_600] } });
+  });
+  test("an invalid cycle drops out of its kind's median, and the count dropped is named; a kind left with none has no figure rather than another kind's", () => {
+    const three = switchBackByKind([sw('ordinary', 2_300), sw('ordinary', 9_000, 'the engine host changed'), sw('ordinary', 2_600)]);
+    expect(three.ordinary).toMatchObject({ switches: 2, invalid: 1, clickToLiveMs: { median: 2_450, each: [2_300, 2_600] } });
     const byKind = switchBackByKind([sw('ordinary', 2_300, 'the engine host changed'), sw('after-heap-snapshot', 1_200)]);
-    expect(byKind.ordinary).toEqual(switchBackSummary([]));
+    expect(byKind.ordinary).toEqual({ ...switchBackSummary([]), invalid: 1 });
     expect(byKind['after-heap-snapshot']!.switches).toBe(1);
+  });
+});
+
+describe("the owners snapshots' host", () => {
+  test('a snapshot names the pid of the process that wrote it in its file name', () => {
+    expect(snapshotPid('/x/probe/engine-host-4123-2.heapsnapshot')).toBe(4123);
+    expect(snapshotPid('engine-host-77-1.heapsnapshot')).toBe(77);
+    expect(snapshotPid('/x/probe/engine-host.heapsnapshot')).toBeNull();
+  });
+  test('both snapshots of the owners cycle come from the host that released, or the cycle is invalid and says so', () => {
+    expect(ownersHostChange(41, 41, 41)).toBeNull();
+    expect(ownersHostChange(41, 40, 41)).toBe('the engine host that released (pid 41) is not the one snapshotted before it (pid 40): a restarted host, so the cycle reads no release');
+    expect(ownersHostChange(41, 41, null)).toBe('the engine host that released (pid 41) is not the one snapshotted after it (pid unknown): a restarted host, so the cycle reads no release');
   });
 });
 

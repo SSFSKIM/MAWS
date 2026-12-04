@@ -102,11 +102,31 @@ export function switchBackSummary(switches: readonly { clickToLiveMs: number; re
  * The switches back, summarised by the kind of cycle each closed (switchBackSummary for each), never pooled: what was
  * done to the engine host between its release and the click (a wait for the footprint, a heap snapshot's forced GC) can
  * change what the switch finds, so each kind is its own figure. An invalid cycle (its `invalid` says why) is left out of
- * its kind's figure, and a kind left with none reads no median rather than borrowing another's.
+ * its kind's figure and counted in `invalid`, and a kind left with none reads no median rather than borrowing another's.
  */
-export function switchBackByKind(switches: readonly (Parameters<typeof switchBackSummary>[0][number] & { kind: string; invalid: string | null })[]): Record<string, ReturnType<typeof switchBackSummary>> {
+export function switchBackByKind(switches: readonly (Parameters<typeof switchBackSummary>[0][number] & { kind: string; invalid: string | null })[]): Record<string, ReturnType<typeof switchBackSummary> & { invalid: number }> {
   const kinds = [...new Set(switches.map((s) => s.kind))];
-  return Object.fromEntries(kinds.map((kind) => [kind, switchBackSummary(switches.filter((s) => s.kind === kind && s.invalid === null))]));
+  return Object.fromEntries(
+    kinds.map((kind) => {
+      const own = switches.filter((s) => s.kind === kind);
+      return [kind, { ...switchBackSummary(own.filter((s) => s.invalid === null)), invalid: own.filter((s) => s.invalid !== null).length }];
+    }),
+  );
+}
+
+/** The pid in a probe artifact's name (`<role>-<pid>-<n>.<extension>`, src/shared/perf/load-probe.ts), or null. */
+export function snapshotPid(path: string): number | null {
+  const found = /-(\d+)-\d+\.[a-z]+$/.exec(path);
+  return found === null ? null : Number(found[1]);
+}
+
+/**
+ * Why the owners cycle reads no release, or null: both heap snapshots around it must come from the engine host that
+ * released (`releasedPid`), or the before and after are two hosts, a restart's fresh heap read as a release's saving.
+ */
+export function ownersHostChange(releasedPid: number, beforePid: number | null, afterPid: number | null): string | null {
+  const others = ([['before', beforePid], ['after', afterPid]] as const).filter(([, pid]) => pid !== releasedPid);
+  return others.length === 0 ? null : `the engine host that released (pid ${releasedPid}) is not the one snapshotted ${others.map(([side, pid]) => `${side} it (pid ${pid ?? 'unknown'})`).join(' or ')}: a restarted host, so the cycle reads no release`;
 }
 
 const mib = (kib: number) => Math.round((kib / 1_024) * 10) / 10;
