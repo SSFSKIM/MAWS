@@ -321,22 +321,48 @@ describe('the count and the current match (acceptance 17; decision 30)', () => {
   });
 
   // The review of the merge with performance under load (2026-12-04): a pane covered while find jumped does not read the
-  // list's jump; shown again, the mount asks find to bring its current match into view once more
-  it('reveals the current match again when asked, as a jump after a count does, and nothing while closed or with no match', async () => {
+  // list's jump; shown again, find brings its current match into view once more. Only then: a pane merely hidden and
+  // shown again (another tab, a minimized window) keeps its scroll and its folds.
+  it('hidden then shown with no jump between moves nothing and opens nothing', async () => {
     const { controller, log, elements } = await harness(threeTurns());
     elements.set(text('m1'), drawnScope('text', 'The gauge reads north.'));
-    controller.revealCurrent();
     controller.open();
     await search(controller, 'gauge');
     expect(log).toEqual([`jump ${text('m1')}`, 'reveal “gauge”']);
-    controller.revealCurrent();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(log).toEqual([`jump ${text('m1')}`, 'reveal “gauge”', `jump ${text('m1')}`, 'reveal “gauge”']);
-    await search(controller, 'nothing like it');
     log.length = 0;
-    controller.revealCurrent();
+    controller.setShown(false);
+    controller.setShown(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log).toEqual([]);
+  });
+
+  it('a jump made while hidden is revealed once on show, and not again on a later hide and show', async () => {
+    const { controller, log, elements } = await harness(threeTurns());
+    elements.set(text('m1'), drawnScope('text', 'The gauge reads north.'));
+    controller.open();
+    controller.setShown(false);
+    await search(controller, 'gauge');
+    expect(log).toEqual([`jump ${text('m1')}`, 'reveal “gauge”']);
+    log.length = 0;
+    controller.setShown(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log, 'revealed on show').toEqual([`jump ${text('m1')}`, 'reveal “gauge”']);
+    log.length = 0;
+    controller.setShown(false);
+    controller.setShown(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(log, 'no new jump, no second reveal').toEqual([]);
+  });
+
+  it('a jump owed to a hidden pane is dropped when the bar closes before it is shown', async () => {
+    const { controller, log, elements } = await harness(threeTurns());
+    elements.set(text('m1'), drawnScope('text', 'The gauge reads north.'));
+    controller.open();
+    controller.setShown(false);
+    await search(controller, 'gauge');
+    log.length = 0;
     controller.close();
-    controller.revealCurrent();
+    controller.setShown(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(log).toEqual([]);
   });
