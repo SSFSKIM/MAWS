@@ -268,8 +268,8 @@ describe('shell focus actions from native browser views', () => {
 
   it.each([
     'region.focusNext', 'region.focusPrevious', 'sidebar.focus', 'tab.stripNext', 'tab.stripPrevious', 'pane.focusOther', 'shortcuts.open', 'palette.open', 'file.open', 'files.goToFile',
-    // UX wave U6b-5a (M1, decision 1): every surface's action, the six with no default chord too (a person can bind them)
-    'surface.terminal', 'surface.review', 'surface.files', 'surface.browser', 'surface.source-control', 'surface.subagents', 'surface.background', 'surface.session-info', 'surface.ask-sheet',
+    // UX wave U6b-5a (M1, decision 1): every surface's action, those with no default chord too (a person can bind them)
+    'surface.terminal', 'surface.review', 'surface.files', 'surface.browser', 'surface.source-control', 'surface.subagents', 'surface.peers', 'surface.background', 'surface.session-info', 'surface.ask-sheet',
     // UX wave U6b-5a (M3): a step shows a tab, a page or the Overview, which a browser page's keyboard must leave for
     'go.back', 'go.forward',
   ])(
@@ -611,7 +611,7 @@ describe('the menus drawn from the table', () => {
       'Comments ▸', 'Appearance ▸', 'Usage', '—', 'Developer ▸', '—', 'togglefullscreen',
     ]), shape(view).join(' · ')).toBe(true);
     expect(shape(submenuOf(view, 'Tabs'))).toEqual(Array.from({ length: 9 }, (_, i) => `Select Tab ${i + 1}`));
-    expect(shape(submenuOf(view, 'More surfaces'))).toEqual(['Source control', 'Agents', 'Background', 'Session info', 'Questions'] /* the word cut: the surfaces' names (T152, T153) */);
+    expect(shape(submenuOf(view, 'More surfaces'))).toEqual(['Source control', 'Agents', 'Peers', 'Background', 'Session info', 'Questions'] /* the word cut: the surfaces' names (T152, T153) */);
     expect(shape(submenuOf(view, 'Comments'))).toEqual(['Expand comments', 'Minimize comments', 'Hide comments']);
     expect(shape(submenuOf(view, 'Developer'))).toEqual(['reload', 'forceReload', 'toggleDevTools']);
     // U6b-5a (M3; B13): Back and Forward lead Go, a group of their own

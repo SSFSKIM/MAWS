@@ -437,7 +437,8 @@ function GlyphButton(props: { label: string; tip: string; pressed?: boolean; dis
 }
 
 // The §5.6 order "+" lists tools in; any other registered tool follows in registration order.
-const MENU_ORDER: readonly string[] = ['subagents', 'review', 'terminal', 'files', 'background', 'session-info'];
+// Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6) follows Agents.
+const MENU_ORDER: readonly string[] = ['subagents', 'peers', 'review', 'terminal', 'files', 'background', 'session-info'];
 
 // "+": every registered tool offered from the menu, in the §5.6 order then registration order, less a single-instance
 // tool that already has a tab here. With no session shown there is nothing for a tool to read, so it is disabled. R2:

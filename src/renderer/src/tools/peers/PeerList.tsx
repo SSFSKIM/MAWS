@@ -1,0 +1,161 @@
+// The Peers list (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6; R5, R6, R8), top to bottom:
+// **Started by**, one row, the shown session's spawner, or R8's one line where the reader may not see it (absent when no
+// session spawned it); **Started · N**, the sessions it spawned that have not ended, in the order they were spawned
+// (main's order, by `first_joined`), never reordered as states change; **Ended · N**, folded at first, newest first,
+// ten and then more. A row whose peer has spawned sessions of its own opens them beneath it, indented, one level at a
+// time, each answered by its own `peers.list` (so main's projection holds at every depth) and read only once opened;
+// under a disclosure only the sessions that have not ended are drawn, the ones N counts. The spawner's row has no
+// disclosure: what it spawned is the shown session and its siblings, which its own Peers lists.
+//
+// Nothing is drawn before the first answer; a listing that could not be read says which failure it is, with Try again
+// (none for a sminos older than S1, which an update mends, and the list returns by itself); it never shows an empty
+// list for a list it could not read. Empty, the tool says so in words.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { Peer, PeersRead } from '@shared/peers/model';
+import { PEERS_COPY } from './copy';
+import { openPeersOf, useOpenPeers } from './open-peers';
+import { PeerRow } from './PeerRow';
+import { keepLevel, retryPeers, showLevel, usePeers } from './store';
+import type { PeersHandle } from './PeersTool';
+
+export const ENDED_AT_FIRST = 10; // the Ended fold's rows before "more"
+
+interface Props {
+  appSessionId: AppSessionId;
+  handle: PeersHandle;
+  endedOpen: boolean;
+  endedShown: number;
+  scrollTop: number;
+  inView: boolean;
+  onOpen?: (peer: Peer) => void; // the drill-in's hook (M3)
+}
+
+// What one row of the tree needs besides its peer: the shown session (whose opened rows are kept), whether the tool is
+// in view (a level is asked for only then), the set of opened rows, and the drill-in's hook.
+interface Tree {
+  appSessionId: AppSessionId;
+  inView: boolean;
+  open: ReadonlySet<AppSessionId>;
+  onOpen?: (peer: Peer) => void;
+}
+
+export function PeerList({ appSessionId, handle, endedOpen, endedShown, scrollTop, inView, onOpen }: Props) {
+  const answer = usePeers((s) => s.answers.get(appSessionId));
+  const open = useOpenPeers((s) => openPeersOf(s, appSessionId));
+  const scroller = useRef<HTMLDivElement>(null);
+  const [restoreTo] = useState(scrollTop); // a remount returns to where the list was
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = restoreTo;
+  }, [restoreTo]);
+
+  if (answer === undefined) return <div data-view="list" aria-busy="true" className="h-full" />;
+  if (!answer.ok) return <Failure read={answer} retry={() => retryPeers(appSessionId, appSessionId)} />;
+  const tree: Tree = { appSessionId, inView, open, ...(onOpen && { onOpen }) };
+  const started = answer.spawned.filter((peer) => peer.state !== 'ended');
+  const ended = answer.spawned.filter((peer) => peer.state === 'ended');
+  if (answer.spawner === null && answer.spawned.length === 0) {
+    return <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{PEERS_COPY.empty}</p>;
+  }
+  return (
+    <div data-view="list" ref={scroller} onScroll={(e) => handle.setScrollTop(e.currentTarget.scrollTop)} className="flex h-full min-h-0 flex-col overflow-auto">
+      {answer.spawner !== null && (
+        <Section name="spawner" heading={PEERS_COPY.startedBy}>
+          {answer.spawner.kind === 'peer' ? (
+            <PeerRow peer={answer.spawner.peer} depth={0} under={null} {...(onOpen && { onOpen })} />
+          ) : (
+            <p data-part="withheld" className="px-3.5 py-2 text-ui-sm text-fg-muted">
+              {PEERS_COPY.withheld}
+            </p>
+          )}
+        </Section>
+      )}
+      {started.length > 0 && (
+        <Section name="started" heading={PEERS_COPY.started(started.length)}>
+          {started.map((peer) => (
+            <PeerTree key={peer.target} peer={peer} depth={0} tree={tree} />
+          ))}
+        </Section>
+      )}
+      {ended.length > 0 && (
+        <Section name="ended" heading={PEERS_COPY.ended(ended.length)} fold={{ open: endedOpen, onToggle: handle.toggleEnded }}>
+          {endedOpen && (
+            <>
+              {ended.slice(0, endedShown).map((peer) => (
+                <PeerTree key={peer.target} peer={peer} depth={0} tree={tree} />
+              ))}
+              {ended.length > endedShown && (
+                <button type="button" onClick={() => handle.showMoreEnded(ended.length)} className="ml-12 h-7 self-start rounded-sm px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover focus-visible:outline-2">
+                  {PEERS_COPY.showMore(ended.length - endedShown)}
+                </button>
+              )}
+            </>
+          )}
+        </Section>
+      )}
+    </div>
+  );
+}
+
+function Section({ name, heading, fold, children }: { name: string; heading: string; fold?: { open: boolean; onToggle: () => void }; children: React.ReactNode }) {
+  return (
+    <section data-section={name} aria-label={heading} className="flex shrink-0 flex-col border-b border-border pb-1 last-of-type:border-b-0">
+      <h3 className="flex h-9 items-center px-3.5 text-ui font-semibold">
+        {fold === undefined ? (
+          heading
+        ) : (
+          <button type="button" aria-expanded={fold.open} onClick={fold.onToggle} className="rounded-sm outline-accent focus-visible:outline-2">
+            {heading}
+          </button>
+        )}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+// A row and, while its disclosure is open, its own level beneath it.
+function PeerTree({ peer, depth, tree }: { peer: Peer; depth: number; tree: Tree }) {
+  const opened = tree.open.has(peer.target);
+  const under = peer.spawned > 0 || opened ? { open: opened, onToggle: () => useOpenPeers.getState().toggle(tree.appSessionId, peer.target) } : null;
+  return (
+    <>
+      <PeerRow peer={peer} depth={depth} under={under} {...(tree.onOpen && { onOpen: tree.onOpen })} />
+      {opened && <Level target={peer.target} depth={depth + 1} tree={tree} />}
+    </>
+  );
+}
+
+// One peer's own spawned sessions: kept while the disclosure is open, asked for while the tool is in view.
+function Level({ target, depth, tree }: { target: AppSessionId; depth: number; tree: Tree }) {
+  const answer = usePeers((s) => s.answers.get(target));
+  useEffect(() => keepLevel(target), [target]);
+  useEffect(() => (tree.inView ? showLevel(target) : undefined), [target, tree.inView]);
+  if (answer === undefined) return null;
+  if (!answer.ok) return <Failure read={answer} depth={depth} retry={() => retryPeers(tree.appSessionId, target)} />;
+  return answer.spawned.filter((peer) => peer.state !== 'ended').map((peer) => <PeerTree key={peer.target} peer={peer} depth={depth} tree={tree} />);
+}
+
+function Failure({ read, retry, depth }: { read: Extract<PeersRead, { ok: false }>; retry: () => void; depth?: number }) {
+  const tooOld = read.why === 'too-old';
+  const nested = depth !== undefined;
+  return (
+    <div
+      data-view="failed"
+      data-why={read.why}
+      role="status"
+      style={nested ? { marginInlineStart: depth * 24 } : undefined}
+      className={nested ? 'flex flex-col gap-1 border-l border-border-strong px-3.5 py-2' : 'flex h-full flex-col items-center justify-center gap-1.5 p-4 text-center'}
+    >
+      <p className="text-ui">{tooOld ? PEERS_COPY.tooOld : PEERS_COPY.failed}</p>
+      <p data-part="detail" className="text-ui-sm text-fg-muted">
+        {read.detail}
+      </p>
+      {!tooOld && (
+        <button type="button" onClick={retry} className={`${nested ? 'self-start' : ''} mt-1 h-7 rounded-sm border border-border px-2 text-ui-sm outline-accent hover:bg-bg-hover focus-visible:outline-2`}>
+          {PEERS_COPY.tryAgain}
+        </button>
+      )}
+    </div>
+  );
+}
