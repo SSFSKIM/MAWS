@@ -19,6 +19,18 @@
 // within the channel's message limit and a feed's backlog; an entry is at most ~640 KiB (the journal's cuts), so a page
 // always holds its first.
 //
+// A sheet entry (a sheet question or its outcome, `sheetOfSrc`; the question sheet's C7, the rule in
+// docs/doperpowers/ledgers/2026-12-04-question-sheet-c7.md, "A pair's visibility") is ranked by its pair, never by the lane
+// of the row the journal kept (it keeps the first lane's row of each half): by the pair's session S, the src's, and the
+// spine's binding of S (`sheet.session`: the record's keeper K, S where it never moved; the app session X the index joins
+// K to), looked up after the reader's mark. Its identities are S and K on lane A (and a lane A row's own writer), X on lane B
+// (and a lane B row's own app session). A lane's rule applies on an identity where a record ranks it (`ranks.placed`, a
+// lane B record withheld for its hand-off mark included); the entry is viewable iff some identity applies and the member
+// passes every applying one, each by that lane's rule as below. So both rows of a pair get one answer whenever their
+// identities agree (a record that never moved, a binding that did not move between them), and no row is ever shown past
+// its own lane's rule where that rule has a record to rank on. A binding not yet looked up, or a lane B identity not yet
+// placed, can't be said (null): history reads both first (`prepare`), the feed holds the entry and reads (`waitsOn`).
+//
 // A lane B session is ranked at every placement a reader saw of it from its mark on (`PlacementBook`): the spine's record
 // read after the mark, and every record heard since the mark, before that read too, a removed record placing nobody.
 // Placements only narrow within a read: none heard can widen what the member views. A page is published only while
@@ -46,10 +58,11 @@
 //     the index and the journal answer only asynchronously, where the feed asks its reach at every step;
 //   - the hub's registry, which admits a member to a project's socket: a hub read on the machine's path, and where the
 //     org's project list comes from is still open (MAWS board #521).
-import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
-import type { SessionRanks } from './authorize';
+import { HISTORY_LIMIT_MAX, sheetOfSrc, type HostEntry } from '@shared/ipc/schema/channel';
+import { isSheetSession } from '@shared/sheet/model';
+import type { LaneASession, SessionRanks } from './authorize';
 import type { EndpointServices } from './services';
-import { placeRecorded, type Placement } from './targets';
+import { askSheetSession, placeRecorded, type Placement } from './targets';
 
 /** The most a page of entries is, in bytes of JSON: within RL2's message limit and plane B's backlog. */
 export const CHANNEL_PAGE_BYTES = 1024 * 1024;
@@ -70,13 +83,14 @@ export const HEARD_MAX = 32;
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= 512;
 
-/** The lane B app sessions `entries` name: the placements their cut needs. */
-export function laneBSessions(entries: readonly HostEntry[]): string[] {
-  return [...new Set(entries.flatMap((entry) => (entry.lane === 'B' && isId(entry.appSessionId) ? [entry.appSessionId] : [])))];
-}
-
 type Read = { start: number; placement: Placement; landed: boolean; promise: Promise<void> };
 type Heard = { at: number; placement: Placement };
+/**
+ * The question sheet's C7: the spine's binding of a sheet pair's session S (`sheet.session`): the keeper of the record S
+ * has a role on (S where it never moved), and the app session the index joins that keeper to, or null.
+ */
+export type SheetBinding = { keeper: string; app: string | null };
+type Bound = { start: number; binding: SheetBinding | null; promise: Promise<void> };
 
 const samePlacement = (a: Placement, b: Placement): boolean =>
   a === null || b === null ? a === b : a.target.session === b.target.session && a.target.appSessionId === b.target.appSessionId && a.launchedBy?.member === b.launchedBy?.member;
@@ -95,6 +109,7 @@ export class PlacementBook {
   readonly #reads = new Map<string, Read[]>();
   readonly #heard = new Map<string, Heard[]>();
   readonly #next = new Map<string, Promise<void>>();
+  readonly #bound = new Map<string, Bound[]>();
 
   /** A reader's mark: what it ranks by is read, or heard, after it. */
   mark(): number {
@@ -135,8 +150,64 @@ export class PlacementBook {
     return [...landed.map((read) => read.placement), ...(this.#heard.get(appSessionId) ?? []).filter((h) => h.at > after).map((h) => h.placement)];
   }
 
-  /** Lets go of every landed read and every hearing but those a reader still ranks by: per session, those after its oldest mark. */
-  prune(needs: Iterable<readonly [string, number]>): void {
+  /** A lookup of sheet session `session`'s binding begun after `after`, held or out, or one begun for it; throws as `askSheetSession` does. */
+  ensureSheet(session: string, after: number, dispatch: EndpointServices['dispatch']): Promise<void> {
+    const reads = this.#bound.get(session) ?? [];
+    const fresh = reads.find((read) => read.start > after);
+    if (fresh !== undefined) return fresh.promise;
+    const read: Bound = { start: ++this.#clock, binding: null, promise: Promise.resolve() };
+    this.#bound.set(session, [...reads, read]);
+    read.promise = askSheetSession(session, dispatch).then(
+      ({ indexed, keeper }) => {
+        read.binding = { keeper, app: indexed?.appSessionId ?? null };
+      },
+      (error: unknown) => {
+        const left = (this.#bound.get(session) ?? []).filter((r) => r !== read);
+        if (left.length === 0) this.#bound.delete(session);
+        else this.#bound.set(session, left);
+        throw error;
+      },
+    );
+    return read.promise;
+  }
+
+  /** The binding of sheet session `session` its newest lookup landed since `after` gave; undefined while none did. */
+  sheet(session: string, after: number): SheetBinding | undefined {
+    const landed = (this.#bound.get(session) ?? []).filter((read) => read.binding !== null && read.start > after);
+    return landed[landed.length - 1]?.binding ?? undefined;
+  }
+
+  /**
+   * A record heard naming engine session `engineSessionId` under app session `appSessionId`: every lookup of a sheet
+   * session that is it, or whose keeper is, and that bound another app session (or is out, of that session itself) is let
+   * go of, to be looked up again when next asked. True when any was.
+   */
+  rebound(appSessionId: string, engineSessionId: string): boolean {
+    let dropped = false;
+    for (const [session, reads] of this.#bound) {
+      const stale = (read: Bound) => (read.binding === null ? session === engineSessionId : (session === engineSessionId || read.binding.keeper === engineSessionId) && read.binding.app !== appSessionId);
+      const kept = reads.filter((read) => !stale(read));
+      if (kept.length === reads.length) continue;
+      dropped = true;
+      if (kept.length === 0) this.#bound.delete(session);
+      else this.#bound.set(session, kept);
+    }
+    return dropped;
+  }
+
+  /**
+   * Lets go of every landed read and every hearing but those a reader still ranks by: per session, those after its oldest
+   * mark; and of every landed binding but those after the oldest mark of a reader that ranks a pair of that sheet session.
+   */
+  prune(needs: Iterable<readonly [string, number]>, sheets: Iterable<readonly [string, number]> = []): void {
+    const bound = new Map<string, number>();
+    for (const [session, after] of sheets) bound.set(session, Math.min(bound.get(session) ?? Infinity, after));
+    for (const [session, reads] of this.#bound) {
+      const after = bound.get(session);
+      const kept = reads.filter((read) => read.binding === null || (after !== undefined && read.start > after));
+      if (kept.length === 0) this.#bound.delete(session);
+      else this.#bound.set(session, kept);
+    }
     const oldest = new Map<string, number>();
     for (const [id, after] of needs) oldest.set(id, Math.min(oldest.get(id) ?? Infinity, after));
     for (const [id, reads] of this.#reads) {
@@ -182,18 +253,95 @@ export class PlacementBook {
   }
 }
 
-/** What names an entry's session: its lane, and that lane's id (an entry's, or a cursor's: channel-cursors.ts). */
-export type EntrySession = { lane: string; appSessionId: string | null; engineSessionId: string | null };
+/**
+ * What names an entry's session: its lane, and that lane's id (an entry's, or a cursor's: channel-cursors.ts); and, for a
+ * sheet entry, its pair's session (`sheet`, the src's S: an entry carries it in its `src`).
+ */
+export type EntrySession = { lane: string; appSessionId: string | null; engineSessionId: string | null; sheet?: string };
+
+/** A sheet entry's pair session S (its src's, or the `sheet` a cursor or a passed-by session carries); null for any other. */
+export function sheetSessionOf(entry: EntrySession): string | null {
+  if ('src' in entry && typeof entry.src === 'string') return sheetOfSrc(entry.src)?.engineSessionId ?? null;
+  return entry.sheet ?? null;
+}
+
+/** The lane B app sessions an entry is ranked on: a lane B row's own, and its pair's bound one where it has a binding. */
+function laneBOn(entry: EntrySession, binding: SheetBinding | undefined): string[] {
+  const own = entry.lane === 'B' && isId(entry.appSessionId) ? [entry.appSessionId] : [];
+  return [...new Set([...own, ...(binding !== undefined && binding.app !== null && isId(binding.app) ? [binding.app] : [])])];
+}
+
+/** What ranking `entry` since `after` rests on in `book`: its pair's sheet session (null for none) and its lane B sessions. */
+export function rankedOn(entry: EntrySession, book: PlacementBook, after: number): { sheet: string | null; apps: string[] } {
+  const sheet = sheetSessionOf(entry);
+  const pair = sheet !== null && isSheetSession(sheet) ? sheet : null;
+  return { sheet: pair, apps: laneBOn(entry, pair === null ? undefined : book.sheet(pair, after)) };
+}
 
 /**
- * Whether `ranks`' member views `entry`'s session now: a lane A one by sminos's record, a lane B one at every placement
- * `book` saw of it since `after` (none read yet: not viewable).
+ * Everything ranking `entries` since `after` needs read: the binding of each sheet entry's pair session, then the placement
+ * of every lane B session they are ranked on, a pair's bound app session included (lane A rows too). Throws as a lookup
+ * or a placement read does.
  */
-export function viewable(entry: EntrySession, ranks: SessionRanks, book: PlacementBook, after: number): boolean {
+export async function prepare(book: PlacementBook, entries: readonly EntrySession[], after: number, dispatch: EndpointServices['dispatch']): Promise<void> {
+  const sheets = new Set(entries.flatMap((entry) => (rankedOn(entry, book, after).sheet ?? [])));
+  await Promise.all([...sheets].map((session) => book.ensureSheet(session, after, dispatch)));
+  const apps = new Set(entries.flatMap((entry) => rankedOn(entry, book, after).apps));
+  await Promise.all([...apps].map((app) => book.ensure(app, after, dispatch)));
+}
+
+/** The reads `entry`'s rank since `after` waits on: its pair's binding while it isn't looked up, else each lane B session not placed. */
+export function waitsOn(book: PlacementBook, entry: EntrySession, after: number, dispatch: EndpointServices['dispatch']): Promise<void>[] {
+  const { sheet, apps } = rankedOn(entry, book, after);
+  if (sheet !== null && book.sheet(sheet, after) === undefined) return [book.ensureSheet(sheet, after, dispatch)];
+  return apps.filter((app) => book.seen(app, after) === undefined).map((app) => book.ensure(app, after, dispatch));
+}
+
+/**
+ * Whether `ranks`' member views `entry`'s session now: a sheet entry by its pair (`pairViewable`), a lane A one by sminos's
+ * record, a lane B one at every placement `book` saw of it since `after`. Null where that can't be said yet: a lane B
+ * session not placed since `after`, a pair's binding not looked up.
+ */
+export function viewableNow(entry: EntrySession, ranks: SessionRanks, book: PlacementBook, after: number): boolean | null {
+  const sheet = sheetSessionOf(entry);
+  if (sheet !== null) return pairViewable(entry, sheet, ranks, book, after);
   if (entry.lane === 'A') return isId(entry.engineSessionId) && ranks.holds({ target: { lane: 'A', session: entry.engineSessionId } }, 'view');
   if (entry.lane !== 'B' || !isId(entry.appSessionId)) return false;
   const placements = book.seen(entry.appSessionId, after);
-  return placements !== undefined && placements.length > 0 && placements.every((placement) => ranks.holds(placement, 'view'));
+  if (placements === undefined) return null;
+  return placements.length > 0 && placements.every((placement) => ranks.holds(placement, 'view'));
+}
+
+/** `viewableNow`, what can't be said yet not viewable. */
+export function viewable(entry: EntrySession, ranks: SessionRanks, book: PlacementBook, after: number): boolean {
+  return viewableNow(entry, ranks, book, after) === true;
+}
+
+/**
+ * A sheet entry of pair session `sheet`, by the pair (the question sheet's C7, the header): false for a session that is no
+ * sheet session's and where no lane applies; null while its binding or a lane B identity's placement since `after` is unread.
+ */
+function pairViewable(entry: EntrySession, sheet: string, ranks: SessionRanks, book: PlacementBook, after: number): boolean | null {
+  if (!isSheetSession(sheet)) return false;
+  const binding = book.sheet(sheet, after);
+  if (binding === undefined) return null;
+  const placed = (placement: Placement | LaneASession) => ranks.placed?.(placement) === true;
+  const laneA = new Set([sheet, binding.keeper, ...(entry.lane === 'A' && isId(entry.engineSessionId) ? [entry.engineSessionId] : [])]);
+  let applies = false;
+  for (const session of laneA) {
+    const placement: LaneASession = { target: { lane: 'A', session } };
+    if (!placed(placement)) continue;
+    applies = true;
+    if (!ranks.holds(placement, 'view')) return false;
+  }
+  for (const app of laneBOn(entry, binding)) {
+    const placements = book.seen(app, after);
+    if (placements === undefined) return null;
+    if (!placements.some(placed)) continue;
+    applies = true;
+    if (!placements.every((placement) => ranks.holds(placement, 'view'))) return false;
+  }
+  return applies;
 }
 
 /** A journal page, read for what the cut relies on: an entry is kept as the spine's schema gave it, an id and a lane present. */
@@ -211,7 +359,7 @@ export type ViewableRead = { kept: HostEntry[]; skipped: EntrySession[]; full: b
 
 /**
  * A project's journal from before `before` (a journal id; none: the newest), ranked page by page as it is read: `place`
- * reads the placements of the lane B sessions a journal page names, then `views` keeps what the member views of it. It
+ * reads what ranking a journal page's entries needs (`prepare`), then `views` keeps what the member views of it. It
  * stops once one entry past `limit` (or past `pageBytes` of them, CHANNEL_PAGE_BYTES unless given) is kept, or at the
  * journal's end. Given `among`, an entry outside it is passed over: neither placed, ranked nor counted as passed by.
  * Throws when the spine can't answer, answers no page, or the journal runs past SCAN_ENTRIES.
@@ -219,8 +367,8 @@ export type ViewableRead = { kept: HostEntry[]; skipped: EntrySession[]; full: b
 export async function readViewable(
   dispatch: EndpointServices['dispatch'],
   ask: { project: string; before?: string; limit: number; pageBytes?: number; among?: (entry: HostEntry) => boolean },
-  views: (entry: HostEntry) => boolean,
-  place: (appSessionIds: string[]) => Promise<void>,
+  views: (entry: HostEntry) => boolean | null,
+  place: (entries: readonly HostEntry[]) => Promise<void>,
 ): Promise<ViewableRead> {
   const kept: HostEntry[] = [];
   const skipped = new Map<string, EntrySession>();
@@ -228,11 +376,12 @@ export async function readViewable(
   let keptBytes = 0;
   for await (const all of journalPages(dispatch, ask.project, ask.before)) {
     const entries = ask.among === undefined ? all : all.filter(ask.among);
-    await place(laneBSessions(entries));
+    await place(entries);
     for (const entry of entries) {
-      if (!views(entry)) {
-        const session: EntrySession = { lane: entry.lane, appSessionId: entry.lane === 'B' ? entry.appSessionId : null, engineSessionId: entry.lane === 'A' ? entry.engineSessionId : null };
-        skipped.set(`${session.lane}\n${session.appSessionId ?? session.engineSessionId ?? ''}`, session);
+      if (views(entry) !== true) {
+        const sheet = sheetSessionOf(entry);
+        const session: EntrySession = { lane: entry.lane, appSessionId: entry.lane === 'B' ? entry.appSessionId : null, engineSessionId: entry.lane === 'A' ? entry.engineSessionId : null, ...(sheet === null ? {} : { sheet }) };
+        skipped.set(`${session.lane}\n${session.appSessionId ?? session.engineSessionId ?? ''}${sheet === null ? '' : `\n${sheet}`}`, session);
         continue;
       }
       kept.push(entry);
@@ -283,10 +432,10 @@ function page(entries: readonly HostEntry[], limit: number, seal: (entry: HostEn
 
 /**
  * The page a read kept, as it goes: null (read it again) when anything it kept, the entry past the page too, is no
- * longer viewable, or a session it passed by is viewable now; else at most `limit` entries and CHANNEL_PAGE_BYTES of their
- * JSON, each as `seal` names it, `more` when a kept entry is left past them.
+ * longer viewable, or a session it passed by is viewable now, or either can't be said now (`views` null); else at most
+ * `limit` entries and CHANNEL_PAGE_BYTES of their JSON, each as `seal` names it, `more` when a kept entry is left past them.
  */
-export function publish(read: { kept: readonly HostEntry[]; skipped: readonly EntrySession[] }, limit: number, views: (entry: EntrySession) => boolean, seal: (entry: HostEntry) => HostEntry): ChannelPage | null {
-  if (!read.kept.every(views) || read.skipped.some(views)) return null;
+export function publish(read: { kept: readonly HostEntry[]; skipped: readonly EntrySession[] }, limit: number, views: (entry: EntrySession) => boolean | null, seal: (entry: HostEntry) => HostEntry): ChannelPage | null {
+  if (!read.kept.every((entry) => views(entry) === true) || read.skipped.some((session) => views(session) !== false)) return null;
   return page(read.kept, limit, seal);
 }

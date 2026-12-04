@@ -178,7 +178,7 @@ describe('a member’s read of the journal', () => {
     const book = new PlacementBook();
     const after = book.mark();
     const views = (entry: EntrySession) => viewable(entry, member, book, after);
-    return readViewable(s.dispatch, { project: PROJECT, ...ask }, views, (ids) => Promise.all(ids.map((id) => book.ensure(id, after, s.dispatch))).then(() => {})).then((r) => ({ ...r, views }));
+    return readViewable(s.dispatch, { project: PROJECT, ...ask }, views, (entries) => prepare(book, entries, after, s.dispatch)).then((r) => ({ ...r, views }));
   };
 
   it('keeps only the entries the member views, one past the page, and pages on past others’', async () => {
