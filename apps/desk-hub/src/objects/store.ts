@@ -235,15 +235,20 @@ export class Store extends DurableObject<Env> {
    * Deletes the bytes of an upload this object refused to confirm. One whose row is arriving or held is left: the key is
    * that row's, written or to be written by another upload of the same bytes, and the collector deletes it once no copy
    * names the file. During a purge they are deleted at once, and the purge's last look takes them if that fails. Else
-   * the duty is written down first as a leaving row (`StoreCopy.owe`), so `settle` deletes them under the same per-file
-   * wait as any deletion, and a failure leaves the row for the alarm to try again.
+   * the duty is written down first as a leaving row (`StoreCopy.owe`), with the alarm set for it, so `settle` deletes
+   * them under the same per-file wait as any deletion, and a failure leaves the row for the alarm to try again.
    */
   private async discard(sha: Hex64): Promise<void> {
     const bucket = this.bucket();
     if (!bucket) return;
     const state = this.copy.fileState(sha);
     if (this.purging === undefined && (state === 'arriving' || state === 'held')) return;
-    if (this.purging === undefined) this.copy.owe(sha);
+    if (this.purging === undefined) {
+      // The duty and the alarm that retries it are stored before the bucket is reached: a reset during a failing delete
+      // still leaves the alarm set.
+      this.copy.owe(sha);
+      await this.schedule();
+    }
     try {
       if (this.purging === undefined) await this.settle([sha]);
       else await (this.deleting.get(sha) ?? this.deleteBytes(bucket, [sha], () => {}));
