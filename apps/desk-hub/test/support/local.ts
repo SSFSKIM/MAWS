@@ -87,6 +87,7 @@ import {
   STORE_JUDGE_PATH,
   STORE_OWED_PATH,
   STORE_PRESS_CLOCK_PATH,
+  STORE_PUSH_HOLD_PATH,
   STORE_PURGE_PATH,
   STORE_VIEW_PATH,
 } from './send-fault';
@@ -702,10 +703,26 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     async storePurge(ref: string): Promise<StoreView> {
       return JSON.parse(await seam('STORE', ref, STORE_PURGE_PATH, {})) as StoreView;
     },
-    /** Makes the Registry's next judgement of whether a machine left the org come out unsettled (the state moving under
-     * every attempt). */
-    async storeUnsettled() {
-      await seam('REGISTRY', ORG, STORE_OWED_PATH, { unsettled: true });
+    /** Makes the Registry's next judgement of whether the machine `ref` left the org come out unsettled (the state
+     * moving under every attempt). */
+    async storeUnsettled(ref: string) {
+      await seam('REGISTRY', ORG, STORE_OWED_PATH, { unsettled: ref });
+    },
+    /** Holds the Registry's next store pushes once they are made ready, before they are judged for sending. */
+    async storePushHold() {
+      await seam('REGISTRY', ORG, STORE_PUSH_HOLD_PATH, { hold: true });
+    },
+    /** Waits until store pushes are held. */
+    async storePushHeld() {
+      const deadline = Date.now() + 10_000;
+      while (!(JSON.parse(await seam('REGISTRY', ORG, STORE_PUSH_HOLD_PATH, {})) as { held: boolean }).held) {
+        if (Date.now() > deadline) throw new Error('no store push was held');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    },
+    /** Lets the held store pushes go. */
+    async storePushRelease() {
+      await seam('REGISTRY', ORG, STORE_PUSH_HOLD_PATH, { release: true });
     },
     /** The Registry's judgements of a store request under the head since the count began, and whether one is held;
      * `hold` begins the count again and holds the n-th judgement from now (0: none), `release` lets the held one go. */

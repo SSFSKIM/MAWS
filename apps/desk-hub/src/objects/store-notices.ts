@@ -8,7 +8,8 @@
 // kind is off, so what a first sync brings up is never announced, the record that completes it included: a notice is
 // announced only where the kind had its baseline before the step began.
 //
-// The ledger: an id met on a shown copy, or carried by a list's private count, is written in that step, and, with a
+// The ledger: before a kind's baseline, an id on any record taken (whole, arriving or erased) is written and never
+// announced. An id met on a shown copy, or carried by a list's private count, is written in that step, and, with a
 // baseline, handed to the Registry once in the report that follows the step (`take`). It is written before it is sent:
 // an object's outgoing call waits for its earlier writes to be confirmed (the platform's output gate), and a call that
 // fails is not made again, so a notice is pushed at most once. An id leaves only when the machine dropped what carried
@@ -58,6 +59,13 @@ export class StoreNotices {
 
   private holds(kind: string, notice: string): boolean {
     return this.sql.exec('SELECT 1 FROM notices WHERE kind = ? AND notice = ? LIMIT 1', kind, notice).toArray().length > 0;
+  }
+
+  /** A record of `kind` was taken before the kind has its baseline, shown, arriving or erased: its notice is backlog
+   * (H0's "Notices before a baseline": every id sent before the baseline is as already pushed), written and announced
+   * never. With a baseline, a notice is met when its copy is shown (`shown`). */
+  taken(kind: string, record: string, notice: StoreNotice | undefined): void {
+    if (notice !== undefined && !this.had(kind)) this.sql.exec('INSERT OR IGNORE INTO notices (kind, notice, record) VALUES (?, ?, ?)', kind, notice.id, record);
   }
 
   /** A copy of `kind` became shown: its notice is written, and announced to `whose` where the id is new and the kind had

@@ -181,7 +181,7 @@ describe('a machine that goes', () => {
 
   it('is answered as for a moment, and served nothing, while whether it left cannot be settled', async () => {
     const m = await machine();
-    await hub.storeUnsettled();
+    await hub.storeUnsettled(m.ref);
     expect(await m.sendList(m.list('task', [wholeRecord('task', 't-unsettled', { n: 1 })]))).toMatchObject({ status: 503, body: { error: 'hub-unavailable' } });
     expect((await hub.storeView(m.ref)).lists).toEqual([]);
     expect((await m.sendList(m.list('task', []))).status).toBe(200);

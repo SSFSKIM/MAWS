@@ -44,7 +44,7 @@
 // which it has gone unlisted is the row's `unlisted`; a pass reads the records and applies it, at each record accepted
 // and at each sweep, and its registration reads the records already held, since a listing record can arrive first.
 import { DurableObject } from 'cloudflare:workers';
-import { hubConfig, MEMBER_HEADER, type Env, type HubConfig } from '../env';
+import { hubConfig, MEMBER_HEADER, storeConfig, type Env, type HubConfig } from '../env';
 import type { AccessIdentity } from '../identity/access';
 import { ServiceTokenApiError, serviceTokens } from '../identity/service-tokens';
 import { importVapidKey, pushRequest, type VapidKey } from '../push/web-push';
@@ -95,7 +95,7 @@ import { relayObjectName } from './relay';
 import { checkRequest, ProvisioningKeys, type KeyRow } from './provisioning-keys';
 import { lacksMethod, RETRY_ATTEMPTS, RETRY_BASE_MS, RETRY_CAP_MS, retryDelay } from './retry';
 import { StoreGate, type StoreCaller, type StoreReport, type StoreWay } from './store-gate';
-import { PUSH_SUBSCRIPTIONS_MAX, StorePushes, type Pushed } from './store-push';
+import { PUSH_SUBSCRIPTIONS_MAX, StorePushes, type PreparedPush, type Pushed } from './store-push';
 
 /** Who a request is. (O14 M5a marked a machine `v2` once its enrollment posted a machine key, to keep it off DX2; with
  * DX2 gone from the hub since M5b, nothing reads the mark.) */
@@ -229,7 +229,7 @@ export class Registry extends DurableObject<Env> {
   /** The hosted store's part (store-gate.ts): which machine a store call is, and the purge of a machine that left. */
   protected readonly storeGate: StoreGate;
   /** The subscriptions registered for the store, and the one decision of which road a notification goes by. */
-  private readonly storePushes: StorePushes;
+  protected readonly storePushes: StorePushes;
   /** The fill of `sessionPolicies` in flight in this object's life (an object restart starts it again). */
   private filling: Promise<void> | undefined;
   /** Per enrollment, an offline revocation the sweep began and has not seen complete, and when it last began: its fence
@@ -251,7 +251,11 @@ export class Registry extends DurableObject<Env> {
     this.chain = new OrgChain(ctx.storage);
     this.records = new OrgRecords(ctx.storage, this.chain);
     this.sessionPolicies = new Policies(ctx.storage);
-    this.storePushes = new StorePushes(ctx.storage, (targets, payload) => this.sendTo(targets, payload));
+    this.storePushes = new StorePushes(
+      ctx.storage,
+      { prepare: (targets, payload) => this.preparePushes(targets, payload), deliver: (prepared) => this.deliverPushes(prepared) },
+      () => true,
+    );
     this.storeGate = new StoreGate(
       ctx,
       env,
@@ -1085,20 +1089,32 @@ export class Registry extends DurableObject<Env> {
     return this.sendTo(this.subscriptionsOf(members, true), payload);
   }
 
-  /** One push of `payload` to each of `targets`. A push service that answers 404 or 410 has dropped the subscription,
-   * so the hub does too. */
-  private async sendTo(targets: PushSubscriptionRecord[], payload: PushNotice | OwnerNotice | StorePush): Promise<Pushed> {
-    if (targets.length === 0) return { sent: 0, gone: 0, failed: 0 };
+  /** One push of `payload` to each of `targets`. */
+  private async sendTo(targets: PushSubscriptionRecord[], payload: PushNotice | OwnerNotice): Promise<Pushed> {
+    return this.deliverPushes(await this.preparePushes(targets, payload));
+  }
+
+  /** A push of `payload` made ready for each of `targets`, encrypted and signed, not sent; one that could not be made is
+   * null, and fails when delivered. */
+  private async preparePushes(targets: PushSubscriptionRecord[], payload: PushNotice | OwnerNotice | StorePush): Promise<PreparedPush[]> {
+    if (targets.length === 0) return [];
     const vapid = await this.vapidKey();
     const subject = `mailto:${this.config.org.adminEmail}`;
+    return Promise.all(targets.map(async (target) => ({ endpoint: target.endpoint, request: await pushRequest(vapid, subject, target, payload).catch(() => null) })));
+  }
+
+  /** Sends pushes made ready. Every fetch begins before this first waits, so what its caller checked just before the
+   * call is what decided them. A push service that answers 404 or 410 has dropped the subscription, so the hub does too. */
+  private async deliverPushes(prepared: readonly PreparedPush[]): Promise<Pushed> {
     const outcomes = await Promise.all(
-      targets.map(async (target): Promise<'sent' | 'gone' | 'failed'> => {
+      prepared.map(async ({ endpoint, request }): Promise<'sent' | 'gone' | 'failed'> => {
+        if (request === null) return 'failed';
         try {
-          const response = await fetch(await pushRequest(vapid, subject, target, payload));
+          const response = await fetch(request);
           await response.arrayBuffer().catch(() => {});
           if (response.status === 404 || response.status === 410) {
-            this.sql.exec('DELETE FROM push_subscriptions WHERE endpoint = ?', target.endpoint);
-            this.storePushes.forget(target.endpoint);
+            this.sql.exec('DELETE FROM push_subscriptions WHERE endpoint = ?', endpoint);
+            this.storePushes.forget(endpoint);
             return 'gone';
           }
           return response.ok ? 'sent' : 'failed';

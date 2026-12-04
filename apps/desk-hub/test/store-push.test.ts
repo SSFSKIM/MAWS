@@ -226,6 +226,33 @@ describe('a notice', () => {
     expect((await hub.storeView(m.ref)).notices.map((n) => n.notice)).toEqual(['notice-m-0001', 'notice-m-0003', 'notice-m-0004']);
   });
 
+  it('taken before the baseline is backlog however it was taken: one that arrived already lapsed is not pushed when shown later', async () => {
+    const m = await machine();
+    const lapsed = task('o', 'notice-o-0001', { title: 'o' }, { lapses: new Date((await hub.storeView(m.ref)).now - 60_000).toISOString() });
+    expect(await pushesOf(() => m.sync('task', [lapsed]), 0)).toEqual([]);
+    expect(await hub.storeView(m.ref)).toMatchObject({ baselines: ['task'], records: [{ id: 'o', state: 'erased' }] });
+    // The record comes back under the same notice, now whole and shown: still the backlog's. Another one is news.
+    expect(await pushesOf(() => m.sync('task', [task('o', 'notice-o-0001', { title: 'o, again' }), task('p', 'notice-p-0001')]), 2)).toEqual(
+      byEndpoint([noticeTo(ownerAll, m, 'task', 'p', 'notice-p-0001'), noticeTo(ownerTasks, m, 'task', 'p', 'notice-p-0001')]),
+    );
+  });
+
+  it('made ready while a new state drops an owner is not sent to that owner', async () => {
+    const m = await machine({ owners: [org.admin, other.id] });
+    await m.sync('task', []);
+    await hub.storePushHold();
+    const pushed = await pushesOf(async () => {
+      await m.sync('task', [task('q', 'notice-q-0002')]);
+      await hub.storePushHeld();
+      // The other's device stays listed; only their ownership goes.
+      await org.accept((s) => {
+        s.machines.find((x) => x.ref === m.ref)!.owners = [org.admin];
+      });
+      await hub.storePushRelease();
+    }, 2);
+    expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'task', 'q', 'notice-q-0002'), noticeTo(ownerTasks, m, 'task', 'q', 'notice-q-0002')]));
+  });
+
   it('is pushed by no one, then or later, when the Registry fails the one call that would send it', async () => {
     const m = await machine();
     await m.sync('task', []);
@@ -281,6 +308,22 @@ describe('one road', () => {
     expect((await pushesOf(() => m.sync('task', [task('j', 'notice-j-0001')]), 2)).map((p) => p.to)).toEqual([ownerAll, ownerTasks].map((u) => u.endpoint).sort());
     await listed(m, SESSION, [owner.id]);
     expect(await pushesOf(async () => notify(m, 'request'), 2)).toEqual(byEndpoint([older(moved, m), older(ownerPhone, m)]));
+  });
+});
+
+describe('the switch', () => {
+  it('turned off, leaves no owner quiet on the older road though the frame says its connection was store-ready', async () => {
+    const m = await machine({ ready: false });
+    const SESSION = '3b4c5d6e-7f8a-4b9c-8d0e-1f2a3b4c5d6e';
+    expect((await hub.registryRpc<{ ok: boolean }>('storeListing', await listing(m.rl1.machine, SESSION, 1, { owners: [owner.id], project: PROJECT, lane: 'B', state: 'waiting', title: 't' }))).ok).toBe(true);
+    const notice = { project: PROJECT, session: SESSION, kind: 'waiting', cause: 'question', storeReady: true };
+    expect(await pushesOf(() => hub.registryRpc('notify', m.ref, notice), 0)).toEqual([]);
+    await hub.restart({ store: null });
+    try {
+      expect(await pushesOf(() => hub.registryRpc('notify', m.ref, notice), 1)).toEqual([{ to: ownerPhone.endpoint, payload: { project: PROJECT, machine: m.ref, session: SESSION, kind: 'waiting' } }]);
+    } finally {
+      await hub.restart({ store: { sites: [SITE] } });
+    }
   });
 });
 

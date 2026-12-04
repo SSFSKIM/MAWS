@@ -12,9 +12,9 @@
 //   - a store notice of kind K goes to each member who may read its record, to their store subscriptions whose kinds
 //     include K, each bound to a device the head still lists for its member (the `devices` table, as the older road
 //     reads it); a private count goes to the members its owner set names, a task's only to those who own the machine;
-//   - a `notify` whose cause is a question or a message, from a connection that said `store-ready`, is left unsent by
-//     the older road to an owner who has such a subscription reading that kind (the machine sends that cause only for a
-//     kind it syncs to the store on that link); any other `notify` goes as before;
+//   - a `notify` whose cause is a question or a message, from a connection that said `store-ready`, while the store is
+//     on, is left unsent by the older road to an owner who has such a subscription reading that kind (the machine sends
+//     that cause only for a kind it syncs to the store on that link); any other `notify` goes as before;
 //   - the older road never sends to a store subscription, whose worker cannot draw its payload.
 import { isStorePushCall, STORE_KINDS, type MemberId, type NotifyCause, type StorePush } from 'org-protocol';
 import type { PushSubscriptionRecord } from '../protocol/identity';
@@ -27,10 +27,19 @@ export const PUSH_SUBSCRIPTIONS_MAX = 20;
 
 /** What a push did, for the suites and the logs. */
 export type Pushed = { sent: number; gone: number; failed: number };
-/** Sends `payload` to each of `targets` (the Registry's, which holds the push key). */
-export type PushSend = (targets: PushSubscriptionRecord[], payload: StorePush) => Promise<Pushed>;
+/** A push made ready for one subscription, not sent: the push service's request, or null for one that could not be made. */
+export type PreparedPush = { endpoint: string; request: Request | null };
+/** The Registry's push key at work: a push made ready for each of `targets`, and pushes made ready sent, every fetch begun
+ * before `deliver` first waits. */
+export type PushWire = {
+  prepare: (targets: PushSubscriptionRecord[], payload: StorePush) => Promise<PreparedPush[]>;
+  deliver: (prepared: readonly PreparedPush[]) => Promise<Pushed>;
+};
 /** A push a Store's report raises: its payload, and the subscriptions it goes to. */
 export type PlannedPush = { targets: PushSubscriptionRecord[]; payload: StorePush };
+
+/** How many members one query of their subscriptions names. */
+const READERS_CHUNK = 90;
 
 const SCHEMA = 'CREATE TABLE IF NOT EXISTS store_push (endpoint TEXT PRIMARY KEY, kinds TEXT NOT NULL);';
 
@@ -46,7 +55,9 @@ function storeKindOf(cause: NotifyCause | undefined, storeReady: boolean | undef
 export class StorePushes {
   constructor(
     private readonly storage: DurableObjectStorage,
-    private readonly send: PushSend,
+    private readonly wire: PushWire,
+    /** Whether the store's switch is on now (env.ts's `storeConfig`). */
+    private readonly on: () => boolean,
   ) {
     this.storage.sql.exec(SCHEMA);
   }
@@ -96,22 +107,28 @@ export class StorePushes {
 
   /** The store subscriptions of `members` that read `kind`, each bound to a device the head lists for its member. */
   private readers(members: readonly MemberId[], kind: string): PushSubscriptionRecord[] {
-    if (members.length === 0) return [];
-    const wanted = new Set(members);
-    return this.sql
-      .exec<{ endpoint: string; member: string; p256dh: string; auth: string; created: string; device: string; kinds: string }>(
-        'SELECT s.endpoint, s.member, s.p256dh, s.auth, s.created, s.device, p.kinds FROM push_subscriptions s JOIN store_push p ON p.endpoint = s.endpoint WHERE EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member) ORDER BY s.created, s.endpoint',
-      )
-      .toArray()
-      .filter((row) => wanted.has(row.member) && (JSON.parse(row.kinds) as string[]).includes(kind))
-      .map((row) => ({ member: row.member, endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth }, created: row.created, device: row.device }));
+    const found: PushSubscriptionRecord[] = [];
+    // A query takes at most 100 bound parameters (the platform's limit).
+    for (let at = 0; at < members.length; at += READERS_CHUNK) {
+      const chunk = members.slice(at, at + READERS_CHUNK);
+      for (const row of this.sql
+        .exec<{ endpoint: string; member: string; p256dh: string; auth: string; created: string; device: string; kinds: string }>(
+          `SELECT s.endpoint, s.member, s.p256dh, s.auth, s.created, s.device, p.kinds FROM push_subscriptions s JOIN store_push p ON p.endpoint = s.endpoint WHERE s.member IN (${chunk.map(() => '?').join(', ')}) AND EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member) ORDER BY s.created, s.endpoint`,
+          ...chunk,
+        )
+        .toArray()) {
+        if ((JSON.parse(row.kinds) as string[]).includes(kind)) found.push({ member: row.member, endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth }, created: row.created, device: row.device });
+      }
+    }
+    return found;
   }
 
-  /** Whether the older road leaves `member` unsent for a `notify` of `cause`: it came from a connection that said
-   * `store-ready`, its cause is a kind the store carries, and the member has a store subscription that reads that kind. */
+  /** Whether the older road leaves `member` unsent for a `notify` of `cause`: the store is on now, the frame came from a
+   * connection that said `store-ready`, its cause is a kind the store carries, and the member has a store subscription
+   * that reads that kind. A connection that outlived the switch's turning off says `store-ready` still. */
   quiets(member: MemberId, cause: NotifyCause | undefined, storeReady: boolean | undefined): boolean {
     const kind = storeKindOf(cause, storeReady);
-    return kind !== null && this.readers([member], kind).length > 0;
+    return kind !== null && this.on() && this.readers([member], kind).length > 0;
   }
 
   /**
@@ -136,10 +153,14 @@ export class StorePushes {
     return planned;
   }
 
-  /** Sends what `plan` planned; never again, whatever came of it. */
-  async push(planned: readonly PlannedPush[], report: Pick<StoreReport, 'notices' | 'privates'>): Promise<void> {
-    const done = await Promise.all(planned.map((p) => this.send(p.targets, p.payload)));
-    const sum = (key: keyof Pushed) => done.reduce((n, d) => n + d[key], 0);
-    console.log(JSON.stringify({ desk: 'registry', event: 'store-push', notices: report.notices.length, privates: report.privates.length, sent: sum('sent'), gone: sum('gone'), failed: sum('failed') }));
+  /** What `plan` planned, made ready to send and not sent: the caller judges again, synchronously, before `deliver`. */
+  async prepare(planned: readonly PlannedPush[]): Promise<PreparedPush[]> {
+    return (await Promise.all(planned.map((p) => this.wire.prepare(p.targets, p.payload)))).flat();
+  }
+
+  /** Sends what `prepare` made ready, every fetch begun before this first waits; never again, whatever came of it. */
+  async deliver(prepared: readonly PreparedPush[], report: Pick<StoreReport, 'notices' | 'privates'>): Promise<void> {
+    const done = await this.wire.deliver(prepared);
+    console.log(JSON.stringify({ desk: 'registry', event: 'store-push', notices: report.notices.length, privates: report.privates.length, ...done }));
   }
 }

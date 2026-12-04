@@ -60,7 +60,7 @@ import { described } from './project';
 import type { Principal, Result } from './registry';
 import { storeObjectName, type StoreAudience, type StoreCaller } from './store-copy';
 import { FEED_IDENTITY_HEADER, FEED_WAY_HEADER, StoreFeeds, type FeedAttachment, type FeedAudience } from './store-feed';
-import type { PlannedPush, StorePushes } from './store-push';
+import type { StorePushes } from './store-push';
 import { DAY_MS } from './store-times';
 
 export type { StoreAudience, StoreCaller } from './store-copy';
@@ -487,9 +487,11 @@ export class StoreGate {
   /**
    * What a Store's step changed, by audience, and the presses it moved, for their members (`StoreFeeds.changed`), and
    * the notices it announces, each pushed (`StorePushes.plan`): all with the machine's name and owners as the head reads
-   * them in the step that sends. A machine that left the org, or a judgement the state kept moving under, sends and
-   * pushes nothing, and a feed socket that no longer holds is closed either way. Never retried: a frame is a hint, and a
-   * notice is pushed at most once.
+   * them in the step that judges. A push is made ready after that step (the push key, the encryption), and is sent only
+   * from a step that finds the head and the certificates where they were judged, so a state or a certificate accepted
+   * meanwhile, which may drop an owner or a device, has the pushes judged again. A machine that left the org, or a
+   * judgement the state kept moving under, sends and pushes nothing, and a feed socket that no longer holds is closed
+   * either way. Never retried: a frame is a hint, and a notice is pushed at most once.
    */
   async storeChanged(ref: string, report: StoreReport): Promise<void> {
     const feeding = this.feeds.any() && (report.changed.length > 0 || report.presses.length > 0);
@@ -500,22 +502,29 @@ export class StoreGate {
       const now = Date.now();
       return (a: FeedAttachment) => this.feedHolds(a, state, now);
     };
-    const planned = await this.underHead(
-      async (state, certificates) => {
-        const name = await nameUnder(state, certificates, ref);
-        return name === null ? null : { name, owners: ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []) };
-      },
-      (machine, state): PlannedPush[] => {
-        if (feeding) this.feeds.changed(ref, report, machine?.owners ?? null, holdsUnder(state));
-        return machine === null || !pushing ? [] : this.pushes.plan({ ref, ...machine }, new Set(state.members.map((m) => m.id)), report);
-      },
-    );
-    if (planned === null || planned === undefined) {
-      if (feeding) this.feeds.changed(ref, report, null, holdsUnder(this.chain.head()?.state));
-      if (pushing) console.log(JSON.stringify({ desk: 'registry', event: 'store-push-unjudged', notices: report.notices.length, privates: report.privates.length }));
-      return;
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      const feeds = feeding && attempt === 0;
+      const judged = await this.underHead(
+        async (state, certificates) => {
+          const name = await nameUnder(state, certificates, ref);
+          return name === null ? null : { name, owners: ownerMembers(state, (await machineOwners(state, ref, certificates, new Date())) ?? []) };
+        },
+        (machine, state) => {
+          if (feeds) this.feeds.changed(ref, report, machine?.owners ?? null, holdsUnder(state));
+          const planned = machine === null || !pushing ? [] : this.pushes.plan({ ref, ...machine }, new Set(state.members.map((m) => m.id)), report);
+          return { planned, version: state.version, certs: this.records.certsVersion() };
+        },
+      );
+      if (judged === null || judged === undefined) {
+        if (feeds) this.feeds.changed(ref, report, null, holdsUnder(this.chain.head()?.state));
+        break;
+      }
+      if (!pushing) return;
+      const prepared = await this.pushes.prepare(judged.planned);
+      // What may leave is judged where it leaves: no await between this look and the fetches `deliver` begins.
+      return this.pushes.deliver(prepared, report);
     }
-    if (pushing) await this.pushes.push(planned, report);
+    if (pushing) console.log(JSON.stringify({ desk: 'registry', event: 'store-push-unjudged', notices: report.notices.length, privates: report.privates.length }));
   }
 
   /** The pass over the machines the store has served (see the header), after any pass already running. */

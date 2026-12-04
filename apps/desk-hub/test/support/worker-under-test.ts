@@ -128,6 +128,7 @@ import {
   STORE_JUDGE_PATH,
   STORE_OWED_PATH,
   STORE_PRESS_CLOCK_PATH,
+  STORE_PUSH_HOLD_PATH,
 } from './send-fault';
 import { lacksMethod } from '../../src/objects/retry';
 
@@ -151,15 +152,25 @@ export class Registry extends DeployedRegistry {
   private pageRelease: (() => void) | undefined;
   private passRelease: (() => void) | undefined;
   private judgeRelease: (() => void) | undefined;
+  private pushRelease: (() => void) | undefined;
   /** Set once an armed reset of the projects pushes began (`pushProjects`). */
   private resetting = false;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    // Armed (STORE_OWED_PATH, `unsettled`), the store's next judgement of a machine finds the org state moving under
-    // every attempt, as a state accepted during each would.
+    // Armed for a machine (STORE_OWED_PATH, `unsettled`), the store's next judgement of that machine finds the org state
+    // moving under every attempt, as a state accepted during each would; a judgement of another machine (the Registry's
+    // own pass) leaves it armed.
     const gone = this.storeGate.gone.bind(this.storeGate);
-    this.storeGate.gone = async (ref) => (this.ctx.storage.kv.delete('store-unsettled') ? null : gone(ref));
+    this.storeGate.gone = async (ref) => (this.ctx.storage.kv.delete(`store-unsettled:${ref}`) ? null : gone(ref));
+    // Armed (STORE_PUSH_HOLD_PATH), the next store pushes made ready wait for the suite's release before they are judged
+    // for sending: a state accepted meanwhile is one the pushes were not planned under.
+    const prepare = this.storePushes.prepare.bind(this.storePushes);
+    this.storePushes.prepare = async (planned) => {
+      const prepared = await prepare(planned);
+      if (this.ctx.storage.kv.delete('push-hold')) await new Promise<void>((resolve) => (this.pushRelease = resolve));
+      return prepared;
+    };
     // Moved on (STORE_PRESS_CLOCK_PATH), an arriving press is held to the present as the suite's clock reads it.
     this.storeGate.pressClock = () => Date.now() + (this.ctx.storage.kv.get<number>('press-clock-ahead') ?? 0);
     // Each judgement of a store request under the head is counted, and the one armed (STORE_JUDGE_PATH) waits, once it
@@ -525,15 +536,24 @@ export class Registry extends DeployedRegistry {
     }
     // Armed `store-feed`, the feed's path is one this Registry does not know, as a Registry on the code before the store.
     if (url.pathname === '/store-feed' && this.ctx.storage.kv.get<string>('lacks') === 'store-feed') return new Response('not found', { status: 404 });
+    if (url.pathname === STORE_PUSH_HOLD_PATH) {
+      const { hold, release } = (await request.json()) as { hold?: boolean; release?: boolean };
+      if (hold) this.ctx.storage.kv.put('push-hold', true);
+      if (release) {
+        this.pushRelease?.();
+        this.pushRelease = undefined;
+      }
+      return Response.json({ held: this.pushRelease !== undefined });
+    }
     if (url.pathname === STORE_PRESS_CLOCK_PATH) {
       const { ms } = (await request.json()) as { ms: number };
       this.ctx.storage.kv.put('press-clock-ahead', (this.ctx.storage.kv.get<number>('press-clock-ahead') ?? 0) + ms);
       return new Response('moved');
     }
     if (url.pathname === STORE_OWED_PATH) {
-      const { backdate, unsettled } = request.method === 'POST' ? ((await request.json()) as { backdate?: number; unsettled?: boolean }) : {};
-      if (unsettled) {
-        this.ctx.storage.kv.put('store-unsettled', true);
+      const { backdate, unsettled } = request.method === 'POST' ? ((await request.json()) as { backdate?: number; unsettled?: string }) : {};
+      if (unsettled !== undefined) {
+        this.ctx.storage.kv.put(`store-unsettled:${unsettled}`, true);
         return new Response('armed');
       }
       const sql = this.ctx.storage.sql;

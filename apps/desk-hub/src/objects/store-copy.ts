@@ -297,7 +297,9 @@ export class StoreCopy {
     for (const row of this.sql
       .exec<{ project: string; writer: string; whose: string; seq: number; replaced: number }>('SELECT project, writer, whose, seq, replaced FROM records WHERE kind = ? AND slot = ? AND seq IS NOT NULL', kind, HELD)
       .toArray()) {
-      held.set(streamKey(row), [...(held.get(streamKey(row)) ?? []), row]);
+      const copies = held.get(streamKey(row));
+      if (copies) copies.push(row);
+      else held.set(streamKey(row), [row]);
     }
     return this.streamRows(kind).every((s) => {
       const copies = held.get(streamKey(s)) ?? [];

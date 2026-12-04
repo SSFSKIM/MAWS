@@ -203,3 +203,6 @@ export const STORE_JUDGE_PATH = '/__test/store-judge';
 /** Where the suites' `Registry` moves on the clock an arriving press is held to the present by (`{ms}`, added to what
  * it was moved before). */
 export const STORE_PRESS_CLOCK_PATH = '/__test/store-press-clock';
+/** Where the suites' `Registry` holds its next store pushes once they are made ready and before they are judged for
+ * sending: `{ hold: true }` arms it, `{ release: true }` lets them go; every call answers `{ held }`. */
+export const STORE_PUSH_HOLD_PATH = '/__test/store-push-hold';
