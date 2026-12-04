@@ -37,7 +37,8 @@ import { addSurfaceSeedEchoes, ownerMarkedText, r3Output, r3Question, recordedSu
 const test = base.extend<{ harness: MawsLaunch }>({
   // eslint-disable-next-line no-empty-pattern -- Playwright requires the fixtures argument to be destructured
   harness: async ({}, use) => {
-    const maws = await launchMaws({ env: { MAWS_HARNESS: '1' } });
+    // precise heap readings for the warm-up's line (Proof 14); the harness alone, every other spec launches as before
+    const maws = await launchMaws({ env: { MAWS_HARNESS: '1' }, chromiumSwitches: ['--enable-precise-memory-info'] });
     try {
       await use(maws);
     } finally {
@@ -4612,7 +4613,8 @@ test('find: the bar is 320 by 44 at the transcript’s top right, its field one 
   // is drawn until it ends
   await findFieldIn(page).fill(FRAME_PHRASE);
   await findFieldIn(page).press('Enter');
-  await expect.poll(() => drawnCount(page)).toMatch(/^\d+ \/ 33$/);
+  // the first pass over 500 turns: about 1.6 s on the Mac mini, 4.5 s on a hosted Mac (run 47289063862), past poll's 5 s default
+  await expect.poll(() => drawnCount(page), { timeout: 20_000 }).toMatch(/^\d+ \/ 33$/);
   // a one-digit and a two-digit current: stepped until both were drawn (the list at its end starts on the last match)
   const digits = new Set<number>();
   for (let n = 0; n < 34 && digits.size < 2; n += 1) {
@@ -4681,7 +4683,8 @@ test('find: on a list at its first rows the first row’s match comes out whole 
   const firstRow = await page.locator('[data-transcript-scroller] [data-row-id]').first().getAttribute('data-row-id');
   await harnessKey(page, 'transcript.find');
   await findFieldIn(page).fill(query);
-  await expect.poll(() => drawnCount(page)).toMatch(/^1 \/ \d+$/);
+  // the first pass over 500 turns: about 1.6 s on the Mac mini, 4.5 s on a hosted Mac (run 47289063862), past poll's 5 s default
+  await expect.poll(() => drawnCount(page), { timeout: 20_000 }).toMatch(/^1 \/ \d+$/);
   const match = await expectCurrentInView(page, query, 'the first row’s match is whole below the bar');
   const barBottom = (await boxOf(findBarIn(page))).bottom;
   expect(match.rect.top, 'the match is below the bar, not under it').toBeGreaterThanOrEqual(barBottom - 0.5);
