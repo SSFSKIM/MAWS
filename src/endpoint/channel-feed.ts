@@ -527,7 +527,8 @@ export class ChannelFeeds {
    * The question sheet's C7: the condition a queued output carrying a sheet row goes on, asked at each of its sendings (the
    * subscription's `stands`): cleared in the epoch that stands, it goes, spending the clearance; else it is held while each
    * of its sheet rows is judged afresh (an attempt begun after this sending), and the settle that follows clears it to go or
-   * takes it back. So no sheet row goes on a verdict older than its sending's ask.
+   * takes it back. A clearance not spent in the turn it was granted (the transport window had no room) is let go of. So no
+   * sheet row goes on a verdict older than its sending's ask.
    */
   #sendCheck(feed: Feed, pending: Pending): () => boolean {
     return () => {
@@ -564,11 +565,14 @@ export class ChannelFeeds {
         if (stands === null) return void sub.hold();
         if (stands) {
           if (pending.send.asked) {
-            // judged afresh since its sending asked: cleared to go in this epoch
+            // judged afresh since its sending asked: cleared to go in this epoch, in this turn
             pending.send.asked = false;
             pending.send.cleared = feed.epoch.now;
           }
           sub.unhold();
+          // a clearance is spent in the turn it is granted, or not at all: still queued (another subscription filled the
+          // transport window), its next sending asks afresh
+          if (sub.backlog > 0) pending.send.cleared = -1;
           return void this.#prune(feed);
         }
         if (!this.#takeBack(feed)) return;
