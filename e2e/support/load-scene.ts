@@ -49,6 +49,9 @@ const LONG_TRANSCRIPTS = [
   { sessionId: '10ad0000-0000-4000-8000-000000000300', bytes: 300 * 1_048_576 },
 ];
 const BOARD_TASKS = 50;
+// perf-under-load M12: the release grace in the diagnostics' launch, against the product's two minutes. A quiet follow is
+// let go at the engine host's next 30 s pass after it, so within 50 s of its session being unshown.
+export const DIAG_FOLLOW_RELEASE_MS = 20_000;
 const SEC = 1_000;
 
 export interface SceneSession {
@@ -57,6 +60,7 @@ export interface SceneSession {
   role: 'shown' | 'background' | 'untabbed' | 'resumed' | 'idle';
   tab: boolean;
   directives: number; // the `load:` directives it was given
+  transcriptMiB?: number; // a resumed session's: the size of the long transcript it resumes from (100 or 300)
 }
 
 export interface Scene {
@@ -193,6 +197,9 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
       // perf-under-load M3: a sampled run's page shares event values unfrozen, as a packaged app's and the base arm's do;
       // the counted scene's freezes them as every other e2e launch's (src/preload/event-freeze.ts)
       ...(o.config.mode !== 'counted' && { MAWS_LOAD_SAMPLED: '1' }),
+      // perf-under-load M12: the diagnostics' follow-release step waits out a shorter grace (a test launch's switch, read
+      // under MAWS_E2E=1 alone; src/engine-host/fs/service.ts followReleaseMsOf); every other run keeps the product's
+      ...(o.config.mode === 'diag' && { MAWS_E2E_FOLLOW_RELEASE_MS: String(DIAG_FOLLOW_RELEASE_MS) }),
     },
     // the checkout trusted under its key and the default mode `default`, so a start asks no trust question and a launch
     // runs no trust bootstrap and no auto-mode fallback
@@ -339,7 +346,7 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
         return found.id;
       }, { timeout: 120 * SEC, message: `the ${t.bytes / 1_048_576} MB transcript indexed` })
       .not.toBeNull();
-    resumed.push(await make(found.id!, 'resumed'));
+    resumed.push({ ...(await make(found.id!, 'resumed')), transcriptMiB: t.bytes / 1_048_576 });
   }
   for (const s of resumed) await openTab(page, s);
   for (const s of resumed) await start(page, s.id, null);
