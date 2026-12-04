@@ -320,7 +320,11 @@ describe('the switch', () => {
     expect(await pushesOf(() => hub.registryRpc('notify', m.ref, notice), 0)).toEqual([]);
     await hub.restart({ store: null });
     try {
-      expect(await pushesOf(() => hub.registryRpc('notify', m.ref, notice), 1)).toEqual([{ to: ownerPhone.endpoint, payload: { project: PROJECT, machine: m.ref, session: SESSION, kind: 'waiting' } }]);
+      // The owner's older subscriptions (an earlier test gave them another), each the older payload; no store one.
+      const pushed = await pushesOf(() => hub.registryRpc('notify', m.ref, notice), 1);
+      expect(pushed.map((p) => p.to)).toContain(ownerPhone.endpoint);
+      expect(pushed.map((p) => p.to)).not.toContain(ownerAll.endpoint);
+      for (const p of pushed) expect(p.payload).toEqual({ project: PROJECT, machine: m.ref, session: SESSION, kind: 'waiting' });
     } finally {
       await hub.restart({ store: { sites: [SITE] } });
     }
