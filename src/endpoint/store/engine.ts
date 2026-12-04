@@ -4,10 +4,16 @@
 //
 // The link, for the whole engine:
 //   off    a welcome that lists `store`: `store-ready` is sent (ready); one that does not: nothing (off)
-//   ready  a `store-ask`: the link and `sites` are taken, every kind's pass is forced, the org's state is read (named)
+//   ready  a `store-ask`: the link, `sites` and the enrollment's target are taken, every kind's pass is forced, the org's
+//          state is read (named)
 //   named  a `store-ask` of the same link: `sites` taken, `lists` forces every pass; of another link: as an end, then as
 //          ready's; the org's state read afresh on the link and caught up: fresh
 //   any    the link ended: the epoch rises, the link, `sites` and fresh are cleared, list numbers start again (off)
+// A named link carries the enrollment it was named under: every call of it is made with that target, and from the moment
+// the enrollment written is another (`target()`, read at every look at the link, with no await) the link is not the
+// present one: the engine acts at once as on `enrollmentChanged`, and the endpoint's own call of it, once the new key is
+// imported, finds nothing more to drop. An enrollment is written before its key is imported, and nothing of the old one
+// (a pass, a sweep, an answer kept in memory) goes to the new one's hub, or the old one's, in between.
 // No call is made in off or ready. Lists, records and files go in named, fresh or not: they are the machine's own
 // records and prove nothing of a member. The presses call and every door wait for fresh: a sweep (road.ts) is asked for
 // when the state becomes fresh on a link, by a `store-ask` that says `presses`, and by its own retry.
@@ -84,7 +90,14 @@ export function answeredIn(state: () => EndpointState | null): StoreEngineDeps['
   };
 }
 
-type LinkState = { at: 'off' } | { at: 'ready' } | { at: 'named'; link: number; sites: readonly string[]; fresh: boolean } | { at: 'stopped' };
+type Named = { at: 'named'; link: number; sites: readonly string[]; fresh: boolean; target: HubTarget | null };
+type LinkState = { at: 'off' } | { at: 'ready' } | Named | { at: 'stopped' };
+
+/** The same enrollment as the store's calls see it: its hub, its machine and its credentials (or none on either side). */
+const sameTarget = (a: HubTarget | null, b: HubTarget | null) =>
+  a === null || b === null
+    ? a === b
+    : a.hub === b.hub && a.ref === b.ref && a.credentials.clientId === b.credentials.clientId && a.credentials.clientSecret === b.credentials.clientSecret;
 
 export class StoreEngine {
   readonly #deps: StoreEngineDeps;
@@ -121,12 +134,15 @@ export class StoreEngine {
           kind,
           timing: this.#timing,
           http: deps.http,
-          target: () => deps.target(),
+          target: () => this.#named()?.target ?? null,
           readOnly: () => deps.readOnly(),
           hold: (reason) => deps.hold(reason),
           now: () => deps.now(),
           log: (line) => deps.log(line),
-          link: () => (this.#state.at === 'named' ? { epoch: this.#epoch, link: this.#state.link } : null),
+          link: () => {
+            const named = this.#named();
+            return named === null ? null : { epoch: this.#epoch, link: named.link };
+          },
           nextList: () => ++this.#lists,
           staleLink: (epoch) => this.#staleLink(epoch),
           saved: () => this.#save(),
@@ -140,8 +156,10 @@ export class StoreEngine {
       check: deps.check,
       book: this.#book,
       http: deps.http,
-      target: () => deps.target(),
-      link: () => (this.#state.at === 'named' ? { epoch: this.#epoch, fresh: this.#state.fresh } : null),
+      link: () => {
+        const named = this.#named();
+        return named === null ? null : { epoch: this.#epoch, fresh: named.fresh, target: named.target };
+      },
       scratch: () => deps.scratch(),
       hold: (reason) => deps.hold(reason),
       log: (line) => deps.log(line),
@@ -175,6 +193,7 @@ export class StoreEngine {
 
   /** The hub's `store-ask`, already held to `isStoreAsk`. */
   asked(frame: StoreAskFrame): void {
+    this.#named(); // a link named under an enrollment no longer written ends first
     const state = this.#state;
     if (state.at === 'off' || state.at === 'stopped') {
       if (!this.#oddAsk) this.#deps.log('endpoint: the hub sent `store-ask` to a connection that has not said it is ready; ignored');
@@ -190,7 +209,7 @@ export class StoreEngine {
     if (state.at === 'named') this.#end('ready');
     this.#load();
     this.#epoch += 1;
-    this.#state = { at: 'named', link: frame.link, sites: frame.sites, fresh: false };
+    this.#state = { at: 'named', link: frame.link, sites: frame.sites, fresh: false, target: this.#deps.target() };
     this.#each((sync) => sync.request({ forced: true, lists: frame.lists }));
     this.#readOrg(this.#epoch);
   }
@@ -219,13 +238,26 @@ export class StoreEngine {
 
   /** Whether `kind` is synced on the present link: a list of it sent on this link was answered, and said it is on. */
   syncs(kind: string): boolean {
-    return this.#state.at === 'named' && this.#syncs.get(kind)?.syncsOn(this.#epoch) === true;
+    return this.#named() !== null && this.#syncs.get(kind)?.syncsOn(this.#epoch) === true;
   }
 
   /** The link named and the org's state read afresh on it (M3's presses wait for it); null while no link is named. */
   link(): { epoch: number; fresh: boolean; sites: readonly string[] } | null {
+    const state = this.#named();
+    return state === null ? null : { epoch: this.#epoch, fresh: state.fresh, sites: state.sites };
+  }
+
+  /**
+   * The named link, while the enrollment written is the one it was named under; where it is not, the link ends now, as
+   * at `enrollmentChanged`, and null is answered. Every look at the link goes through here, so no call starts after.
+   */
+  #named(): Named | null {
     const state = this.#state;
-    return state.at === 'named' ? { epoch: this.#epoch, fresh: state.fresh, sites: state.sites } : null;
+    if (state.at !== 'named') return null;
+    if (sameTarget(this.#deps.target(), state.target)) return state;
+    this.#deps.log('endpoint: the store\'s link was named under an enrollment no longer written; it ends, and what was held of it is dropped');
+    this.enrollmentChanged();
+    return null;
   }
 
   async stop(): Promise<void> {

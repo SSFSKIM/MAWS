@@ -34,9 +34,9 @@
 // Work started under one enrollment never lands under another: the record of answers has a generation that an
 // enrollment's change moves, and a press's answer, a verdict read and a confirmation are each kept only under the
 // generation they began in. A door that finishes after a reconnect of the same enrollment is still recorded (it applied
-// the press); one that finishes after the enrollment changed is dropped. Every hand-over is made only while the link the
-// sweep began on is the present one and the enrollment it began under is the one written (`target()`, read with no
-// await), checked in the step of the hand-over itself: an enrollment is written before the engine is told of it.
+// the press); one that finishes after the enrollment changed is dropped. Every hand-over and every call is made only
+// while the link the sweep or the send began on is the present one, checked in the step of the hand-over itself; a link
+// carries the enrollment it was named under, and is no longer the present one once another is written (engine.ts).
 //
 // What is kept is owned: a receipt or a verdict is copied through its canonical form when it is taken, which refuses
 // what is not plain JSON (a non-finite number, an object not plain) rather than mending it, and that copy is what is
@@ -78,9 +78,12 @@ export type RoadDeps = {
   check: PressCheckContext;
   book: AnswerBook;
   http: HubDeps;
-  target(): HubTarget | null;
-  /** The named link and whether the org's state was read afresh on it; null while none is named. */
-  link(): { epoch: number; fresh: boolean } | null;
+  /**
+   * The named link, whether the org's state was read afresh on it, and the enrollment's target it was named under (every
+   * call of the link is made with it); null while none is named, and from the moment the written enrollment is not the
+   * link's (engine.ts).
+   */
+  link(): { epoch: number; fresh: boolean; target: HubTarget | null } | null;
   /** A private directory for a press's fetched files. */
   scratch(): string;
   hold(reason: string): () => void;
@@ -88,7 +91,7 @@ export type RoadDeps = {
   timing: StoreTiming;
 };
 
-/** What a sweep runs under: its link, and the enrollment's target as it was when it began. */
+/** What a sweep or a send runs under: its link, and the enrollment's target that link was named under. */
 type Sweep = { epoch: number; target: HubTarget };
 /** What a press's attempt began under: its sweep, and the record of answers' enrollment. */
 type Begun = Sweep & { generation: number };
@@ -105,10 +108,6 @@ const plain = (detail: unknown): string | undefined => (typeof detail === 'strin
 const refusalOf = (refusal: PressRefusal, detail?: string): Refused => (detail === undefined ? { refusal } : { refusal, detail });
 /** A press's place in the hub's order, `(recorded, key)`. */
 const placeOf = (handed: HandedPress) => `${handed.recorded}\n${handed.press.key}`;
-
-/** The same enrollment: its hub, its machine and its credentials. */
-const sameTarget = (a: HubTarget | null, b: HubTarget) =>
-  a !== null && a.hub === b.hub && a.ref === b.ref && a.credentials.clientId === b.credentials.clientId && a.credentials.clientSecret === b.credentials.clientSecret;
 
 /**
  * An owned copy of a kind's JSON object, made through its canonical form, or null where it is not plain JSON: a
@@ -242,13 +241,9 @@ export class PressRoad {
     return new Date(this.#deps.check.now()).toISOString();
   }
 
-  #live(epoch: number): boolean {
-    return !this.#stopped && this.#deps.link()?.epoch === epoch;
-  }
-
-  /** The sweep's link is the present one, and its enrollment the one written: read with no await. */
+  /** The sweep's link is the present one, under the enrollment written: read with no await. */
   #on(sweep: Sweep): boolean {
-    return this.#live(sweep.epoch) && sameTarget(this.#deps.target(), sweep.target);
+    return !this.#stopped && this.#deps.link()?.epoch === sweep.epoch;
   }
 
   #once(key: string, line: string): void {
@@ -282,9 +277,8 @@ export class PressRoad {
     if (org === null) return;
     // a head too old holds every press back: none is asked for, and the sweep is tried again until a newer one is held
     if (org.tooOld) return this.#armPresses();
-    const target = this.#deps.target();
-    if (target === null) return;
-    const sweep: Sweep = { epoch: at.epoch, target };
+    if (at.target === null) return;
+    const sweep: Sweep = { epoch: at.epoch, target: at.target };
     if (this.#pressTimer !== null) clearTimeout(this.#pressTimer);
     this.#pressTimer = null;
     const release = this.#deps.hold('the hosted store presses');
@@ -563,10 +557,9 @@ export class PressRoad {
 
   async #sendOnce(): Promise<void> {
     const at = this.#deps.link();
-    const target = this.#deps.target();
     // as the presses, the answers wait for the state read afresh on the link; a sweep sends them once it is
-    if (at === null || !at.fresh || target === null) return;
-    const sweep: Sweep = { epoch: at.epoch, target };
+    if (at === null || !at.fresh || at.target === null) return;
+    const sweep: Sweep = { epoch: at.epoch, target: at.target };
     const book = this.#deps.book;
     book.prune();
     const tried = new Set<PressAnswer>();
