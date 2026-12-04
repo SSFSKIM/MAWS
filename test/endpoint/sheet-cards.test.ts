@@ -8,19 +8,20 @@ import type { EndpointMessage } from 'org-protocol';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import * as z from 'zod';
 import { endableClientRef } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { questionDigest } from '@shared/sheet/bind';
 import { SHEET_WITHDRAWN, SheetCardsBodySchema, type SheetCardsBody } from '@shared/sheet/cards';
 import type { SheetLine, SheetQuestion } from '@shared/sheet/model';
-import { SheetViewPageSchema, type SheetViewPage, type SheetViewWhole } from '@shared/sheet/view';
+import { SheetViewItemSchema, SheetViewPageSchema, type SheetViewPage, type SheetViewWhole } from '@shared/sheet/view';
 import type { SessionRanks } from '../../src/endpoint/authorize';
 import type { RemoteChannel } from '../../src/endpoint/channels';
 import { Interest } from '../../src/endpoint/interest';
 import { SheetCards } from '../../src/endpoint/sheet-cards';
 import type { SessionRecord } from '../../src/endpoint/sources';
 import { Subscriptions, type Plane, type SessionSubscription } from '../../src/endpoint/subscriptions';
-import { asked, revised, rewriteState, seedRecord } from '../support/sheet-records';
+import { asked, revised, rewriteState, seedRecord, type StoredState } from '../support/sheet-records';
 import { BIND_VECTORS } from '../support/sheet-bind-vectors';
 import type { SheetDevice } from '../support/sheet-device';
 import { sheetWorld, stopSheetWorlds, type SheetWorld } from './sheet-world';
@@ -38,6 +39,8 @@ async function until(check: () => boolean, what: string, ms = 10_000): Promise<v
   throw new Error(`never: ${what}`);
 }
 const seed = (w: SheetWorld, id: string, fixture = 'references') => seedRecord(w.home, fixture, 'before', id);
+/** A-F1: a record as a newer sminos writes it, a closing of a kind this build does not read in it. */
+const byNewerSminos = (state: StoredState): StoredState => ({ ...state, closed: { ...state.closed, q9: { how: 'expired', at: AT, revision: 1, asker: 'main' } } });
 const ids = (device: SheetDevice, sub: string) => device.part(sub).whole?.items.map((item) => (item.part === 'open' ? item.question.id : item.part)) ?? null;
 
 // The two kinds and their states: a terminal session (sminos's lane A record) whose bridge runs (its member's launch) or
@@ -301,12 +304,43 @@ describe('the sheet part, held to the member’s ownership as each page is taken
     expect(JSON.stringify(phone.parts('c'))).not.toContain('x'.repeat(1000));
   });
 
-  // C8 (M4's fix round): a record that cannot be read names no keeper, so its session's standing cannot be judged: the
-  // part withholds it, as a session whose binding cannot be read, and is worked out again later
-  it('withholds an unreadable sheet: nothing of it is sent', async () => {
+  // The C6 recomposition (A-F1): a record a newer sminos wrote still names its keeper in its state. Its standing is
+  // judged on that keeper, and the part says only that it cannot be read, which the page draws as "This sheet was
+  // written by a newer sminos." (C6.3's look)
+  it('says a sheet a newer sminos wrote is unreadable, and sends nothing else of it', async () => {
     const w = await sheetWorld();
     const { B, bw } = w.org;
     const S = session(0x925);
+    seed(w, S);
+    rewriteState(w.home, S, byNewerSminos);
+    w.records.set({ lane: 'A', session: S, owners: [B] });
+    const phone = await w.open(bw, B, CARDS);
+    await phone.cards('c', { lane: 'A', id: S });
+    await until(() => phone.part('c').whole !== null, 'the part');
+    expect(phone.part('c')).toMatchObject({ unreadable: true, unavailable: false, whole: { session: S, exists: false, items: [] } });
+    expect(JSON.stringify(phone.parts('c'))).not.toMatch(/README|Session check|Ship the migration/);
+  });
+
+  it('says a moved sheet a newer sminos wrote is unreadable on its keeper’s cards', async () => {
+    const w = await sheetWorld();
+    const { B, bw } = w.org;
+    const [X, Y] = [session(0x92a), session(0x92b)];
+    seed(w, X);
+    rewriteState(w.home, X, (state) => byNewerSminos({ ...state, keeper: Y, keeperGen: 1 }));
+    w.records.set({ lane: 'A', session: Y, owners: [B] });
+    await until(() => w.service.summary(X)?.unreadable === true, 'the service holds the record unreadable');
+    const phone = await w.open(bw, B, CARDS);
+    expect((await phone.cards('c', { lane: 'A', id: Y })).t).toBe('subbed');
+    await until(() => phone.part('c').whole !== null, 'the part');
+    expect(phone.part('c')).toMatchObject({ unreadable: true, whole: { session: Y, exists: false, items: [] } });
+  });
+
+  // C8 (M4's fix round): a record whose state is not JSON names no keeper, so its session's standing cannot be judged: the
+  // part withholds it, as a session whose binding cannot be read, and is worked out again later
+  it('withholds a sheet whose state is not JSON: nothing of it is sent', async () => {
+    const w = await sheetWorld();
+    const { B, bw } = w.org;
+    const S = session(0x92c);
     seed(w, S);
     writeFileSync(join(w.home, 'sheet', S, 'state.json'), '{ not json');
     w.records.set({ lane: 'A', session: S, owners: [B] });
@@ -392,6 +426,45 @@ describe('the questions a fallback withdrew, on a phone’s page', () => {
     for (const page of older!.pages) expect(OLDER_PAGE.safeParse(page).success, JSON.stringify(page)).toBe(true);
     expect(newer!.whole?.withdrawn).toEqual([{ id: 'q1', revision: 1, at: '2026-11-23T10:00:00.000Z', header: 'Auth method' }]);
   });
+
+  // The C6 recomposition (B-F1): C8 also added `seam` and `notDelivered` to a pending outcome's stub. A phone page built
+  // before C8 (C6.3's, which production serves) parses each message strictly and drops one that holds either.
+  it('go without the stub fields C8 added to a phone that did not list rl2.sheet-withdrawn, so a page of C6.3’s build takes every message', async () => {
+    // C6.3's message schema: its page strict with no `withdrawn`, and its pending stub strict with neither field
+    const [pending, hidden, sent, open, openStub, pendingStub] = SheetViewItemSchema.options;
+    const C63_ITEM = z.union([pending, hidden, sent, open, openStub, pendingStub.omit({ seam: true, notDelivered: true })]);
+    const C63_PAGE = OLDER_PAGE.extend({ items: z.array(C63_ITEM) });
+    const C63_BODY = z.strictObject({ sheet: z.discriminatedUnion('state', [z.strictObject({ state: z.literal('page'), page: C63_PAGE, unreadable: z.boolean(), fresh: z.boolean() }), z.strictObject({ state: z.literal('unavailable') })]) });
+    // two accepted answers too large for a page (thousands of options), one held at a keeper change, one not delivered
+    const options = Array.from({ length: 3000 }, (_, i) => `${i} ${'o'.repeat(190)}`);
+    const large = (key: string, id: string, more: Record<string, unknown>) => ({
+      key, id, kind: 'answer', revision: 1, by: 'page', at: AT, acceptedAt: AT, recipient: 'main', taken: false, acrossStop: false, images: [], picks: [], text: 'Yes',
+      question: { askedAt: AT, asker: 'main', header: 'Large', multiSelect: false, options, question: 'Which of these?' },
+      ...more,
+    });
+    const stubs: Record<string, unknown>[][] = [];
+    for (const capabilities of [CARDS, [...CARDS, SHEET_WITHDRAWN]]) {
+      const w = await sheetWorld();
+      const { B, bw } = w.org;
+      const S = session(0x9a2);
+      seed(w, S);
+      rewriteState(w.home, S, (state) => ({ ...state, pending: [large('page-0009a201', 'q7', { seam: 1 }), large('page-0009a202', 'q8', { notDelivered: { at: AT } })] }));
+      w.records.set({ lane: 'A', session: S, owners: [B] });
+      const phone = await w.open(bw, B, capabilities);
+      expect((await phone.cards('c', { lane: 'A', id: S })).t).toBe('subbed');
+      await until(() => phone.part('c').whole !== null, 'the sheet part');
+      if (capabilities === CARDS) for (const body of phone.parts('c')) expect(C63_BODY.safeParse(body).success, JSON.stringify(body).slice(0, 2000)).toBe(true);
+      stubs.push(phone.part('c').whole!.items.filter((item) => item.part === 'stub' && item.of === 'pending') as unknown as Record<string, unknown>[]);
+      await stopSheetWorlds();
+    }
+    const [older, newer] = stubs;
+    expect(older!.map((stub) => stub.key)).toEqual(['page-0009a201', 'page-0009a202']);
+    for (const stub of older!) {
+      expect(stub).not.toHaveProperty('seam');
+      expect(stub).not.toHaveProperty('notDelivered');
+    }
+    expect(newer).toMatchObject([{ key: 'page-0009a201', seam: 1 }, { key: 'page-0009a202', notDelivered: { at: AT } }]);
+  }, 30_000);
 });
 
 describe('a page that did not list `rl2.sheet-cards`, and an endpoint that withholds it (V10, B16)', () => {

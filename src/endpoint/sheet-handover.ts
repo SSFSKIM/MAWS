@@ -74,10 +74,18 @@ export function successorsAsSeen<T>(step: SheetStanding, value: T, floor: SheetF
 }
 
 /**
+ * The fields of a door's result that hold an inbox key, never a session id: a line's `key`, a retraction's `target`, a
+ * batch's id, and the retraction that took back a line before it arrived (`by`, of an `unseen` verdict). A surface mints
+ * keys, and the key grammar admits one shaped like a session id (a bare UUID).
+ */
+const KEY_FIELDS: ReadonlySet<string> = new Set(['key', 'target', 'batch', 'by']);
+
+/**
  * The question sheet's C8 (M4's fix round 2): a sheet act's outcome as its caller is told it: every successor as
  * `successorsAsSeen` lets it, and no other session id the caller does not view (a door's result is a loose object, and
  * may name a keeper or a pair): that field left out. `floor`: the caller's own on a sheet (the branch review: the
- * phone's is ownership, `classFloor`), so a session's id shows only where the caller's standing admits its sheet.
+ * phone's is ownership, `classFloor`), so a session's id shows only where the caller's standing admits its sheet. The C6
+ * recomposition (A-F3): a field that holds an inbox key (`KEY_FIELDS`) is kept whatever it looks like.
  */
 export function outcomeAsSeen<T>(step: SheetStanding, outcome: T, floor: SheetFloor = 'view'): T {
   const viewed = new Map<string, boolean>();
@@ -90,7 +98,7 @@ export function outcomeAsSeen<T>(step: SheetStanding, outcome: T, floor: SheetFl
     if (Array.isArray(node)) return node.map(walk);
     if (typeof node !== 'object' || node === null) return node;
     const out: Record<string, unknown> = {};
-    for (const [key, field] of Object.entries(node)) if (!(typeof field === 'string' && isSheetSession(field) && !admitted(field))) out[key] = walk(field);
+    for (const [key, field] of Object.entries(node)) if (KEY_FIELDS.has(key) || !(typeof field === 'string' && isSheetSession(field) && !admitted(field))) out[key] = walk(field);
     return out;
   };
   return walk(successorsAsSeen(step, outcome, floor)) as T;
@@ -98,6 +106,17 @@ export function outcomeAsSeen<T>(step: SheetStanding, outcome: T, floor: SheetFl
 
 /** Whether a verdict lets a message of the sheet go: `view` held, and (a path that admits one kind) the kind it admits. */
 export type Admits = (verdict: SheetVerdict) => boolean;
+/**
+ * The C6 recomposition (A-F2): whether a sheet item goes. The step must admit it, and the keeper the step judged must be
+ * the item's own session (`sessionId`, the keeper when the item was made). At a keeper change the endpoint hears the
+ * record's new keeper before the attention service moves the item to the new keeper's app session, so an item that
+ * still names the earlier keeper waits for that move. The moved item is then sent on its own, under its new group.
+ */
+export function admitsItem(admits: Admits, verdict: SheetVerdict, item: unknown): boolean {
+  const named = typeof item === 'object' && item !== null ? (item as { sessionId?: unknown }).sessionId : undefined;
+  return admits(verdict) && verdict.is === 'holds' && verdict.keeper === named;
+}
+
 /** Any session the member views. */
 export const VIEWED: Admits = (verdict) => verdict.is === 'holds';
 /** A MAWS-run session the member views (§P7's first column: a channel where not both sides listed `rl2.sheet`). */
