@@ -19,6 +19,7 @@ import type { ForeignHolder } from '@shared/graph/session';
 import type { HostEmit } from '@shared/host/runtime';
 import type { ClientId, ClientRef } from '@shared/ipc/client'; // P5 O7 M8: an agent's follow held per client
 import { TRANSCRIPT_MISSING } from '@shared/ipc/schema/fs'; // board 940
+import { count, lineEntry, probing, sessionTag } from '@shared/perf/load-probe'; // perf-under-load M12's Mac diagnostic
 import type {
   FsHoldersAnswer,
   FsHoldersQuery,
@@ -75,6 +76,13 @@ export const READ_LISTS_CAP = 256;
 // events is held for the whole interest as before: the attention service's turn errors and the owner channel's marks
 // of a session written elsewhere reach the app only through its batches.
 export const FOLLOW_RELEASE_MS = 2 * 60_000;
+// perf-under-load M12's Mac diagnostic: a test launch's shorter grace, MAWS_E2E_FOLLOW_RELEASE_MS, read under MAWS_E2E=1
+// only, so the load diagnostics can watch a release without waiting two minutes each time. Never a setting: undefined
+// (FOLLOW_RELEASE_MS) unless both are set and the value is a whole number of milliseconds.
+export function followReleaseMsOf(env: Record<string, string | undefined>): number | undefined {
+  const value = env.MAWS_E2E_FOLLOW_RELEASE_MS;
+  return env.MAWS_E2E === '1' && value !== undefined && /^[1-9]\d*$/.test(value) ? Number(value) : undefined;
+}
 // The least time between two passes a session's agent-file changes drive: a change after a quiet spell is read at once
 // (a followed transcript's next `Agent` tool result looks its child's meta up), and what changes while a pass runs or
 // within this of its end gathers into one more. A workflow writing many agents at once costs a pass per window, and each
@@ -477,6 +485,25 @@ export class FsService {
   // when the tail answers first; the follow's `following` then says its own window is there to be read.
   async eventsSnapshot(appSessionId: AppSessionId, agentId: AgentId | null, request: HistoryRequest = {}, quiet = false): Promise<HistoryPage> {
     if (agentId !== null) return this.agentEvents(appSessionId, agentId, request);
+    return this.probedRead('eventsSnapshot', appSessionId, () => this.historyPage(appSessionId, request, quiet), (page) => (page.complete ? 'complete' : 'reading'));
+  }
+
+  // perf-under-load M12's Mac diagnostic: with the load probe on, a read of a session's history is counted by name
+  // (`fs.<read>`, and its wall milliseconds in `fs.<read>.ms`) and listed on the next line under `reads` with its
+  // session's tag, start and outcome, so a tab switch can be paired with the read that served it. Off, it only runs.
+  private async probedRead<T>(read: 'eventsSnapshot' | 'historySeam', appSessionId: AppSessionId, run: () => Promise<T>, outcome: (value: T) => string): Promise<T> {
+    if (!probing()) return run();
+    const at = Date.now();
+    const started = performance.now();
+    const value = await run();
+    const ms = performance.now() - started;
+    count(`fs.${read}`);
+    count(`fs.${read}.ms`, ms);
+    lineEntry('reads', { read, session: sessionTag(appSessionId), at, ms: Math.round(ms * 10) / 10, outcome: outcome(value) });
+    return value;
+  }
+
+  private async historyPage(appSessionId: AppSessionId, request: HistoryRequest, quiet: boolean): Promise<HistoryPage> {
     const replay = this.replays?.snapshot(appSessionId);
     if (replay) return replay;
     this.locatedOrListed(appSessionId); // #913
@@ -516,6 +543,10 @@ export class FsService {
   // holds has reached the stream by then, so the seam is never past it; null when they cannot place it.
   async historySeam(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>): Promise<EventId | null> {
     if (this.replays?.snapshot(appSessionId)) return null;
+    return this.probedRead('historySeam', appSessionId, () => this.seamOf(appSessionId, journal), (seam) => (seam === SEAM_READING ? 'reading' : seam === null ? 'none' : 'cursor'));
+  }
+
+  private async seamOf(appSessionId: AppSessionId, journal: () => Promise<readonly MessageUuid[] | null>): Promise<EventId | null> {
     const follow = await this.historyFollow(appSessionId, true);
     await backfilled(follow);
     // perf-under-load M12's review: still reading (a long transcript, read again after its follow was let go) is not "no
@@ -623,6 +654,11 @@ export class FsService {
       if (now - entry.usedAt < this.releaseMs) continue;
       this.drop(key, entry, FOLLOW_RELEASED); // a source still attached knows to read the history again
       if (entry.quiet && entry.agentId === null && this.interested.has(entry.follow.appSessionId)) this.quietReleased.add(entry.follow.appSessionId); // M12's review
+      // perf-under-load M12's Mac diagnostic: the release itself, so a run confirms one happened rather than assume it
+      if (probing() && entry.agentId === null) {
+        count(entry.quiet ? 'fs.release.quiet' : 'fs.release.follow');
+        lineEntry('releases', { session: sessionTag(entry.follow.appSessionId), quiet: entry.quiet, at: now });
+      }
     }
   }
 
@@ -972,6 +1008,15 @@ export class FsService {
       emit: this.send,
     };
     const follow = quiet ? new QuietFollow(options) : new Follow(options); // perf-under-load M12: named apart in a heap snapshot
+    // perf-under-load M12's Mac diagnostic: how long a session's own follow took to read its transcript through, which is
+    // the re-read a switch back to a released session waits on (a read answers once it is done or SNAPSHOT_WAIT_MS passes)
+    if (probing() && agent === null) {
+      const at = Date.now();
+      const started = performance.now();
+      void follow.started.then(() => {
+        if (follow.backfillDone) lineEntry('backfills', { session: sessionTag(appSessionId), quiet, at, ms: Math.round(performance.now() - started) });
+      });
+    }
     return { follow, sessionId, agentId: agent?.agentId ?? null, location, polled: path, workflows: new Map(), workflowIds: new Map(), workflowWork: Promise.resolve(), usedAt: Date.now(), quiet, holds: new Map() };
   }
 
