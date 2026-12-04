@@ -728,7 +728,7 @@ export function unanswered(starts: readonly { launch: string }[], counts: readon
  * until refused, and the sessions' asks run in step from their attach, so a single read at a fixed moment can find every
  * unshown session's latest ask open at once; one never answered stays open to the bound and the check says so.
  */
-export async function drainedCounts<T>(read: () => Promise<T>, drained: (counts: T) => boolean, o: { byMs: number; pauseMs: number; sleep: (ms: number) => Promise<void>; now?: () => number }): Promise<T> {
+export async function drainedCounts<T>(read: () => Promise<T>, drained: (counts: T) => boolean, o: { byMs: number; pauseMs: number; sleep: (ms: number) => Promise<unknown>; now?: () => number }): Promise<T> {
   const now = o.now ?? Date.now;
   const by = now() + o.byMs;
   let counts = await read();
