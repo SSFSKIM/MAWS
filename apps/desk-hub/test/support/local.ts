@@ -84,6 +84,7 @@ import {
   STORE_FAULT_PATH,
   STORE_HOLD_PATH,
   type StoreHold,
+  STORE_JUDGE_PATH,
   STORE_OWED_PATH,
   STORE_PURGE_PATH,
   STORE_VIEW_PATH,
@@ -697,6 +698,19 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
      * every attempt). */
     async storeUnsettled() {
       await seam('REGISTRY', ORG, STORE_OWED_PATH, { unsettled: true });
+    },
+    /** The Registry's judgements of a store request under the head since the count began, and whether one is held;
+     * `hold` begins the count again and holds the n-th judgement from now (0: none), `release` lets the held one go. */
+    async storeJudge(change: { hold?: number; release?: boolean } = {}): Promise<{ judged: number; held: boolean }> {
+      return JSON.parse(await seam('REGISTRY', ORG, STORE_JUDGE_PATH, change));
+    },
+    /** Waits until the Registry holds a judgement `storeJudge` armed. */
+    async storeJudged() {
+      const deadline = Date.now() + 10_000;
+      while (!(JSON.parse(await seam('REGISTRY', ORG, STORE_JUDGE_PATH, {})) as { held: boolean }).held) {
+        if (Date.now() > deadline) throw new Error('no store judgement was held');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
     },
     /** The machines the store served, and the purges the Registry owes; with `backdate`, each owed purge's times moved
      * that many ms back first. */

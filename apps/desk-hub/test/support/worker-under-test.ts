@@ -49,8 +49,9 @@
 //     `Registry` and a `Project` whose first retry of such a call waits another time than the deployed second; and a
 //     `Project` that says whether a retry of its report waits;
 //   - the hosted store's `Store` and the Worker's bucket with their seams (store-under-test.ts); and a `Registry` that
-//     answers the machines the store served and the purges it owes, moves an owed purge's time back, and lacks
-//     `keepsStore`, as one on the code before the store.
+//     answers the machines the store served and the purges it owes, moves an owed purge's time back, counts and holds
+//     the store's judgements under the head, and lacks `keepsStore` and the feed's path, as one on the code before the
+//     store.
 import { Machine as DeployedMachine, type Timing } from '../../src/objects/machine';
 import { Project as DeployedProject } from '../../src/objects/project';
 import { Registry as DeployedRegistry, type SummaryReport } from '../../src/objects/registry';
@@ -124,6 +125,7 @@ import {
   WRAPPED_KEY_SEED_PATH,
   PROJECT_RPCS_PATH,
   PHASE_ONE_SINK_PATH,
+  STORE_JUDGE_PATH,
   STORE_OWED_PATH,
 } from './send-fault';
 import { lacksMethod } from '../../src/objects/retry';
@@ -147,6 +149,7 @@ export class Registry extends DeployedRegistry {
   private leaveRelease: (() => void) | undefined;
   private pageRelease: (() => void) | undefined;
   private passRelease: (() => void) | undefined;
+  private judgeRelease: (() => void) | undefined;
   /** Set once an armed reset of the projects pushes began (`pushProjects`). */
   private resetting = false;
 
@@ -156,6 +159,22 @@ export class Registry extends DeployedRegistry {
     // every attempt, as a state accepted during each would.
     const gone = this.storeGate.gone.bind(this.storeGate);
     this.storeGate.gone = async (ref) => (this.ctx.storage.kv.delete('store-unsettled') ? null : gone(ref));
+    // Each judgement of a store request under the head is counted, and the one armed (STORE_JUDGE_PATH) waits, once it
+    // is made, for the suite's release before the gate looks at the head again: a request in its last wait.
+    const gate = this.storeGate as unknown as { underHead: (judge: (...args: unknown[]) => Promise<unknown>, ...rest: unknown[]) => Promise<unknown> };
+    const underHead = gate.underHead.bind(this.storeGate);
+    gate.underHead = (judge, ...rest) =>
+      underHead(async (...args: unknown[]) => {
+        const judged = await judge(...args);
+        const kv = this.ctx.storage.kv;
+        const count = (kv.get<number>('judge-count') ?? 0) + 1;
+        kv.put('judge-count', count);
+        if (kv.get<number>('judge-hold') === count) {
+          kv.delete('judge-hold');
+          await new Promise<void>((resolve) => (this.judgeRelease = resolve));
+        }
+        return judged;
+      }, ...rest);
   }
 
   /** Armed, the org-state head a `Project` reads to check a v2 event fails, as an unreachable Registry's would. */
@@ -480,6 +499,22 @@ export class Registry extends DeployedRegistry {
       this.ctx.storage.sql.exec('UPDATE org SET key_check = ?', check);
       return Response.json({ id });
     }
+    if (url.pathname === STORE_JUDGE_PATH) {
+      const { hold, release } = (await request.json()) as { hold?: number; release?: boolean };
+      const kv = this.ctx.storage.kv;
+      if (hold !== undefined) {
+        kv.put('judge-count', 0);
+        if (hold > 0) kv.put('judge-hold', hold);
+        else kv.delete('judge-hold');
+      }
+      if (release) {
+        this.judgeRelease?.();
+        this.judgeRelease = undefined;
+      }
+      return Response.json({ judged: kv.get<number>('judge-count') ?? 0, held: this.judgeRelease !== undefined });
+    }
+    // Armed `store-feed`, the feed's path is one this Registry does not know, as a Registry on the code before the store.
+    if (url.pathname === '/store-feed' && this.ctx.storage.kv.get<string>('lacks') === 'store-feed') return new Response('not found', { status: 404 });
     if (url.pathname === STORE_OWED_PATH) {
       const { backdate, unsettled } = request.method === 'POST' ? ((await request.json()) as { backdate?: number; unsettled?: boolean }) : {};
       if (unsettled) {

@@ -5,8 +5,11 @@
 // certificate's end, and at a sign-out, its feed closed with it.
 import { generateSigningKey } from 'org-protocol';
 import { SoftwareAuthenticator } from 'org-protocol/test-support';
+import { HubClient } from 'org-protocol/test-support';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ORG, startLocalHub, type LocalHub } from './support/local';
+import { listing } from '../fake-machine/org';
+import { GridClient } from './support/clients';
+import { ADMIN, credentials, ORG, startLocalHub, type LocalHub } from './support/local';
 import { endorsed, newDevice, revokedDevice } from './support/org';
 import { TestOrg } from './support/rl1';
 import { StoreMachine, wholeRecord } from './support/store-machine';
@@ -67,6 +70,70 @@ describe('with Access alone', () => {
     const bare = await hub.fetchAs(owner.email, index());
     expect(bare.status).toBe(403);
     expect(await bare.json()).toMatchObject({ error: 'foreign-site' });
+  });
+});
+
+describe('a refusal of the way in', () => {
+  const noSession = (detail: string) => ({ status: 401, body: { error: 'no-session', message: expect.any(String), detail } });
+
+  it('names why in its detail: no cookie, a session ended or never made, another member’s, and a session asked by the app', async () => {
+    expect(await owner.browserFetch(index(), { cookie: null })).toEqual({ ...noSession('missing'), headers: expect.anything() });
+    await owner.signIn();
+    const ended = owner.token!;
+    expect((await owner.browserFetch('/api/store/session', { method: 'DELETE' })).status).toBe(200);
+    expect(await owner.browserFetch(index(), { cookie: ended })).toEqual({ ...noSession('ended'), headers: expect.anything() });
+    expect(await owner.browserFetch(index(), { cookie: 'A'.repeat(43) })).toEqual({ ...noSession('ended'), headers: expect.anything() });
+    await owner.signIn();
+    expect(await owner.browserFetch(index(), { as: other.email })).toEqual({ ...noSession('not-yours'), headers: expect.anything() });
+    expect(await owner.browserFetch('/api/store/session', { method: 'DELETE', as: other.email })).toEqual({ ...noSession('not-yours'), headers: expect.anything() });
+    expect(await owner.appFetch('/api/store/session')).toEqual({ ...noSession('browser-only'), headers: expect.anything() });
+    expect(await owner.appFetch('/api/store/session', { method: 'DELETE' })).toEqual({ ...noSession('browser-only'), headers: expect.anything() });
+  });
+
+  it('answers a body that is not JSON 400 bad-shape on every route, and JSON that is not the call’s shape 400 but at the sign-in', async () => {
+    await owner.signIn();
+    const badShape = { status: 400, body: { error: 'bad-shape', message: expect.any(String) }, headers: expect.anything() };
+    const records = `/api/store/machines/${machine.ref}/records`;
+    const marks = `/api/store/machines/${machine.ref}/marks`;
+    expect(await owner.browserFetch(records, { body: '{"v":1,' })).toEqual(badShape);
+    expect(await owner.browserFetch(marks, { method: 'PUT', body: 'not json' })).toEqual(badShape);
+    expect(await owner.appFetch(records, { body: '{"v":1,' })).toEqual(badShape);
+    expect(await owner.browserFetch('/api/store/session', { body: '{"v":1,', cookie: null })).toEqual(badShape);
+    expect(await owner.browserFetch(records, { body: { v: 1, kind: 'task' } })).toEqual(badShape);
+    expect(await owner.browserFetch(marks, { method: 'PUT', body: {} })).toEqual(badShape);
+    // A sign-in's call the check refuses is not admitted, whatever is wrong with it.
+    expect(await owner.browserFetch('/api/store/session', { body: { v: 1 }, cookie: null })).toEqual({ ...noSession('malformed'), headers: expect.anything() });
+  });
+});
+
+describe('checked under the head', () => {
+  it('refuses a request whose session ends during the last judgement it waits on: the machines, an index, the feed', async () => {
+    const requests: Array<[string, () => Promise<number>]> = [
+      ['the machines', async () => (await owner.browserFetch('/api/store/machines')).status],
+      ['an index', async () => (await owner.browserFetch(index())).status],
+      [
+        'the feed',
+        async () => {
+          const feed = await owner.feed('browser', { road: 'site' });
+          if (typeof feed === 'number') return feed;
+          feed.close();
+          return 101;
+        },
+      ],
+    ];
+    for (const [what, request] of requests) {
+      await owner.signIn();
+      await hub.storeJudge({ hold: 0 });
+      expect(await request(), what).toBe(what === 'the feed' ? 101 : 200);
+      const { judged } = await hub.storeJudge();
+      expect(judged, what).toBeGreaterThan(0);
+      await hub.storeJudge({ hold: judged });
+      const answered = request();
+      await hub.storeJudged();
+      expect((await owner.browserFetch('/api/store/session', { method: 'DELETE' })).status, what).toBe(200);
+      await hub.storeJudge({ release: true });
+      expect(await answered, what).toBe(401);
+    }
   });
 });
 
@@ -151,19 +218,41 @@ describe('the feed', () => {
     expect(await hubOrigin.json()).toMatchObject({ error: 'foreign-site' });
   });
 
-  it('answers ping with pong, and is sent nothing of the grid’s or the app’s', async () => {
+  it('answers ping with pong, and is sent nothing of the grid’s or the app’s: a summary, a state, a listing', async () => {
     await owner.signIn();
     const browser = kept(await owner.feed('browser', { road: 'site' }));
     const app = kept(await owner.feed('app'));
     browser.send('ping');
     for (let i = 0; i < 100 && !browser.texts.includes('pong'); i++) await sleep(20);
     expect(browser.texts).toEqual(['pong']);
-    // A new machine's confirmation sends the grid a summary; an accepted state sends the app's sockets its notice.
+    const grid = await GridClient.open(hub, ADMIN);
+    const appSocket = await new HubClient(hub.url, credentials(ADMIN)).registry();
+    const gridFrom = grid.frames.length;
+    const appFrom = appSocket.frames.length;
+    // A new machine's confirmation sends the grid a summary; an accepted state sends the app's sockets its notice; a
+    // session's listing is relayed to the app's sockets.
     const extra = await StoreMachine.listed(org, 'session-quiet');
+    const project = '3b8e2f4a-6c1d-4e5f-8a9b-0c1d2e3f4a5c';
+    await extra.rl1.endpoint.project(project, 'session-quiet');
+    const listed = await listing(extra.rl1.machine, 'a6b5c4d3-e2f1-4a0b-9c8d-7e6f5a4b3c2e', 1, { owners: [owner.id], project, lane: 'B', state: 'working', title: 'the feed hears none of it' });
+    extra.rl1.endpoint.listing(listed);
+    await grid.next((f) => grid.frames.indexOf(f) >= gridFrom, 'the summary at the grid');
+    await appSocket.next((f) => f.t === 'state', 'the state at the app', appFrom);
+    await appSocket.next((f) => f.t === 'listing', 'the listing at the app', appFrom);
     extra.close();
+    grid.close();
+    appSocket.close();
     await sleep(300);
     expect(browser.texts).toEqual(['pong']);
     expect(app.texts).toEqual([]);
+  });
+
+  it('answers 503 hub-updating from a Registry on the code before the feed', async () => {
+    await owner.signIn();
+    await hub.registryLacks('store-feed');
+    const answered = await owner.browserFetch('/api/store/socket', { headers: { Upgrade: 'websocket', Origin: SITE_ORIGIN, 'Sec-Fetch-Site': null } });
+    await hub.registryLacks(null);
+    expect(answered).toMatchObject({ status: 503, body: { error: 'hub-updating' } });
   });
 });
 
@@ -220,5 +309,17 @@ describe('a session ends', () => {
     expect((await feed.ended()).code).toBe(4403);
     expect(feed.frames).toEqual([]);
     expect(await member.browserFetch(index())).toMatchObject({ status: 401 });
+  });
+
+  it('and a feed of a session that ended, whose first event after a hibernation is a ping, is closed and sent no pong', async () => {
+    const member = await StoreMember.join(org, 'pinged@example.com');
+    const from = Date.now() - 60_000;
+    await member.signIn({ certified: await member.certify(member.certificate({ from: new Date(from).toISOString(), until: new Date(Date.now() + 3_000).toISOString() })) });
+    const feed = kept(await member.feed('browser'));
+    await sleep(3_500);
+    await hub.evict('Registry', ORG, 'hibernate');
+    feed.send('ping');
+    expect((await feed.ended()).code).toBe(4403);
+    expect(feed.texts).toEqual([]);
   });
 });

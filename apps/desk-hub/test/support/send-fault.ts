@@ -197,3 +197,6 @@ export const STORE_FAULT_PATH = '/__test/store-fault';
 export const STORE_PURGE_PATH = '/__test/store-purge';
 /** Where the suites' `Registry` answers the machines the store served and the purges it owes. */
 export const STORE_OWED_PATH = '/__test/store-owed';
+/** Where the suites' `Registry` counts the store's judgements under the head and holds one: `{ hold: n }` counts from
+ * zero and holds the n-th from now (0: none), `{ release: true }` lets it go; every call answers `{ judged, held }`. */
+export const STORE_JUDGE_PATH = '/__test/store-judge';
