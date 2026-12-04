@@ -87,6 +87,8 @@ export class FleetReader implements ThreadSource {
   #trailTimer: Timer | null = null;
   /** Each kind's last stamp: the N and the enrollment it was taken under, which its read is bound to (null: none taken). */
   readonly #stamped: Record<Kind, { n: number; epoch: number } | null> = { session: null, channel: null };
+  /** The session stamp calls begun: a call that another began after answers null and binds nothing (see `sessionStamp`). */
+  #sessionCalls = 0;
   /** The follow-ups' timers, armed from what is kept (`follow`), so a restart before one is due still reads for it. */
   #followTimers: Record<Kind, Timer | null> = { session: null, channel: null };
   readonly #logged = new Set<string>();
@@ -163,12 +165,17 @@ export class FleetReader implements ThreadSource {
 
   // ---- the stamps ---------------------------------------------------------------------------------------------------
 
-  /** `session`'s stamp: U, the churn mark as last let through, and its counter; null while not linked. */
+  /**
+   * `session`'s stamp: U, the churn mark as last let through, and its counter; null while not linked. A call that
+   * another began after while it awaited the owner lookup (a replacement link's pass starts without waiting for the old
+   * one's) answers null and leaves the binding of the newer call's read alone: its pass is gone.
+   */
   async sessionStamp(): Promise<string | null> {
+    const call = ++this.#sessionCalls;
     this.#stamped.session = { n: this.#n, epoch: this.#epoch };
     if (this.#link !== 'linked') return null;
     const owners = this.#setMachine(await this.#deps.machineOwners().owners);
-    if (this.#link !== 'linked' || this.#stopped) return null;
+    if (call !== this.#sessionCalls || this.#link !== 'linked' || this.#stopped) return null;
     const { u, c } = this.#digests(owners);
     const pace = this.#paceNow(c);
     const now = this.#deps.now();
@@ -308,17 +315,19 @@ export class FleetReader implements ThreadSource {
     throw new ChannelUnavailable('moved');
   }
 
-  /** Null while not linked; else N and the listing `of` answers from, which is none while the rows in hand are of an older N. */
+  /** N and the listing `of` answers from; null while not linked, or while the rows in hand are not of the present N. */
   mark(): string | null {
-    if (!this.#isLinked()) return null;
-    const rows = this.#rows;
-    return `${this.#n}:${rows !== null && rows.tag === this.#n ? rows.listing : 'none'}`;
+    const rows = this.#answering();
+    return rows === null ? null : `${this.#n}:${rows.listing}`;
   }
 
+  /** Null where `mark` is null as well (no rows of the present N), so the two never answer from different listings. */
   of(thread: string): { session: string } | null {
+    const rows = this.#answering();
+    if (rows === null) return null;
     let found: string | null = null;
     let count = 0;
-    for (const raw of this.#rows?.rows ?? []) {
+    for (const raw of rows.rows) {
       const r = raw as Record<string, unknown> | null;
       if (r === null || typeof r !== 'object' || r.local !== true || r.thread !== thread || typeof r.session !== 'string' || typeof r.state !== 'string' || ENDED.has(r.state)) continue;
       found = r.session;
@@ -328,6 +337,12 @@ export class FleetReader implements ThreadSource {
   }
 
   // ---- inside -------------------------------------------------------------------------------------------------------
+
+  /** The rows `mark` and `of` answer from: the ones in hand where linked and of the present N, else none. */
+  #answering(): Rows | null {
+    const rows = this.#rows;
+    return this.#isLinked() && rows !== null && rows.tag === this.#n ? rows : null;
+  }
 
   /** The link, the listing and the head's owners, awaited; null where a read is not to be made now. */
   async #prepare(epoch: number, n: number): Promise<{ rows: Rows; stands: () => boolean } | null> {

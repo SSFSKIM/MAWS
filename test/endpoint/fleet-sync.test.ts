@@ -34,8 +34,8 @@ async function machine(options: MachineOptions = {}) {
   const hub = options.hub ?? new StoreHub();
   const records = options.records ?? new FakeRecords();
   const source = options.source ?? new FakeSource();
-  /** `gate`: where set, the owner lookup awaits it (a head read still pending). */
-  const owners: { value: string[]; gate: Promise<void> | null } = { value: options.owners ?? [OWNER], gate: null };
+  /** `gate`: where set, the owner lookup awaits it (a head read still pending); `calls`: the lookups begun. */
+  const owners: { value: string[]; gate: Promise<void> | null; calls: number } = { value: options.owners ?? [OWNER], gate: null, calls: 0 };
   const lines: string[] = [];
   const start = (on = options.on ?? true) => {
     let d: ReturnType<typeof daemon> | null = null;
@@ -43,7 +43,10 @@ async function machine(options: MachineOptions = {}) {
       ? new FleetReader({
           source,
           records,
-          machineOwners: () => ({ owners: (owners.gate ?? Promise.resolve()).then(() => owners.value), stands: () => true }),
+          machineOwners: () => {
+            owners.calls += 1;
+            return { owners: (owners.gate ?? Promise.resolve()).then(() => owners.value), stands: () => true };
+          },
           kept: keptIn(() => d?.state.current ?? null),
           now: options.now ?? Date.now,
           log: (line) => void lines.push(line),
@@ -712,5 +715,65 @@ describe('M2’s review', () => {
     m.records.link();
     second.d.connect();
     await until(() => channelsHeld(m.hub).length === 2 && sessionsHeld(m.hub).length === 4, 'both follow-ups read after the restart');
+  });
+  it('a replacement link’s pass is not given the generation of the old link’s stamp, finished during a public turn', async () => {
+    const m = await machine({ timing: { rowsMs: 1 } });
+    standard(m);
+    const turn = (access: 'private' | null) => m.records.put(member(2, { state: 'stopped', channels: [cid(1), cid(2)], ...(access === null ? {} : { access }) }));
+    turn('private');
+    const { d } = m.start();
+    m.records.link();
+    d.connect();
+    await until(() => sessionsHeld(m.hub).length === 2, 'the private state synced');
+    await d.idle();
+    // the old link's session pass: its stamp waits on an owner lookup held from here
+    const old = gate();
+    m.owners.gate = old.promise;
+    const begun = m.owners.calls;
+    turn(null);
+    await until(() => m.owners.calls > begun, 'the old pass’s owner lookup');
+    turn('private');
+    m.owners.gate = null;
+    // a replacement link, on a hub holding nothing: the held private list is sent, and its answer asks for records
+    const list = m.hub.hold('list', SESSION_KIND);
+    m.hub.wipe();
+    d.drop();
+    d.connect();
+    await list.reached;
+    // public while the old stamp call finishes; the delayed read for the private stamp comes after it
+    turn(null);
+    old.open();
+    await sleep(30);
+    const records = m.hub.hold('records', SESSION_KIND);
+    list.release();
+    await Promise.race([records.reached, sleep(300)]); // a read moved on to the public moment uploads its records
+    turn('private');
+    await sleep(60);
+    records.release();
+    await sleep(100);
+    await d.idle();
+    expect(sessionsHeld(m.hub).map((r) => r.envelope.id)).not.toContain(sid(2));
+    const lists = m.hub.calls('list').filter((c) => JSON.stringify(c.body).includes(SESSION_KIND));
+    expect(JSON.stringify(lists.at(-1)!.body)).not.toContain(sid(2));
+  });
+
+  it('a change after ask() settles and before the mark is taken leaves no mark and no lookup until the next ask', async () => {
+    const m = await machine();
+    m.records.put(member(1));
+    m.source.rows = [row(1)];
+    const { reader } = m.start();
+    m.records.link();
+    await sleep(40);
+    await reader!.ask();
+    expect(reader!.mark()).not.toBeNull();
+    expect(reader!.of(tid(1))).toEqual({ session: sid(1) });
+    // the thread's seat refilled after the ask settled: the rows in hand are the old seat's
+    m.records.put(member(5));
+    m.source.rows = [row(5, { thread: tid(1) })];
+    expect(reader!.mark()).toBeNull();
+    expect(reader!.of(tid(1))).toBeNull();
+    await reader!.ask();
+    expect(reader!.mark()).not.toBeNull();
+    expect(reader!.of(tid(1))).toEqual({ session: sid(5) });
   });
 });

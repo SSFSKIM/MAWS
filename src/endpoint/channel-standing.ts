@@ -10,8 +10,9 @@ export interface ThreadSource {
    *  rule for rows). Rejects ChannelUnavailable while sminos is not linked, and when the listing cannot be read. */
   ask(): Promise<void>;
   /** Null while the reader is not linked (the pace's word: a link ended, or a restatement not yet done), read in the
-   *  step that asks: the endpoint's records are then what the link left behind, and prove nothing. Else a mark of `N`
-   *  and of which listing `of` answers from: it moves whenever either does. */
+   *  step that asks: the endpoint's records are then what the link left behind, and prove nothing. Null too while the
+   *  listing in hand is older than the last change (one landed after `ask` settled), where `of` answers null as well.
+   *  Else a mark of `N` and of which listing `of` answers from: it moves whenever either does. */
   mark(): string | null;
   /** The session this machine's listing holds for the thread: the one local row, not ended, whose `thread` it is. Null: none, or more than one. */
   of(thread: string): { session: string } | null;
