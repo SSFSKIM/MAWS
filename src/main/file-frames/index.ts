@@ -25,6 +25,12 @@
 //   owner's answer to card 2), read from the same head as its `Content-Type`, so the tab can say the page is shown without
 //   them. Never for another kind.
 //
+// - The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, J5): `layout.sealedFrame` issues
+//   the asking page a sealed token for a document the page composed, served from memory at
+//   `maws-artifact://<token>/frame.html` as `text/html; charset=utf-8` under the sealed frame's policy, and owned, bounded and
+//   released as any token. Main reads nothing of the document; the request filter lets a sealed frame reach the public
+//   network (`sealedOf`, ../../render/policies.ts).
+//
 // Main writes no token to a log and names a frame by its session, never by its path; the one exception is the e2e seam
 // (`seam`, under MAWS_E2E=1), whose `frame-entry` lines the request filter's `frame-decision` lines are walked against.
 import { randomBytes } from 'node:crypto';
@@ -38,16 +44,21 @@ import { ipcError, type IpcError } from '@shared/ipc/errors';
 import type { CommandOutput } from '@shared/ipc/schema';
 import { REMOTE_COPY_MAX_BYTES } from '@shared/ipc/schema/remote';
 import type { MachineRef } from '@shared/machine/ref';
+import { SEALED_FRAME_POLICY } from '@shared/sealed-frame/policy'; // the Task Board's B7
 import { STORE_FRAME_CSP, type SchemeResponder } from '../../render/store-serving';
 import type { registerMainHandler } from '../ipc/router';
 import { FRAME_HEAD_BYTES, htmlContentType } from './charset';
 import { neighboursOf } from './neighbours';
 import { fileFrameResponder } from './responder';
-import { copySource, localSource, type ByteSource, type FrameAsk, type RawRead } from './source';
-import { createFrameTokens, type FrameTokens } from './tokens';
+import { copySource, localSource, memorySource, type ByteSource, type FrameAsk, type RawRead } from './source';
+import { createFrameTokens, type FrameFixed, type FrameToken, type FrameTokens } from './tokens';
 
 // Under the profile's data folder; holds a name only for the instant between a sink's creation and its unlink.
 export const FRAME_COPIES_DIR = 'frame-copies';
+
+// The Task Board's B7: the one name a sealed token answers at, and the type it is served as.
+export const SEALED_FRAME_NAME = 'frame.html';
+export const SEALED_FRAME_TYPE = 'text/html; charset=utf-8';
 
 type Copied = { ok: true; value: { written: number } | 'too-large' } | { ok: false; error: IpcError };
 
@@ -84,15 +95,19 @@ export function startFileFrames(deps: FileFramesDeps): { tokens: FrameTokens; re
   const fixedBy = (framed: FramedKind, mime: string, head: Uint8Array): { type: string; neighbours?: boolean } =>
     framed === 'html' ? { type: htmlContentType(head), neighbours: neighboursOf(head) } : { type: mime };
 
-  // The token recorded for the asking page, if it still lives and holds fewer than the bound; else `source` is closed.
+  // The token recorded for the asking page, if it still lives and holds fewer than the bound; else `fixed.source` is closed
+  // and the command fails with main's words.
+  async function record(command: 'layout.frameFile' | 'layout.sealedFrame', client: ClientRef, fixed: FrameFixed): Promise<FrameToken> {
+    const page = deps.page(client);
+    const issued = page === null ? 'gone' : tokens.issue(client, page.id, fixed);
+    if (issued !== 'full' && issued !== 'gone') return issued;
+    await fixed.source.close();
+    return issued === 'full' ? fail('invalid_input', `${command}: too many file frames in this window`) : fail('internal', `${command}: the window that asked has gone`);
+  }
+
   async function issue(client: ClientRef, path: string, framed: FramedKind, { type: mime, neighbours }: { type: string; neighbours?: boolean }, source: ByteSource): Promise<FrameAnswer> {
     const name = posix.basename(path);
-    const page = deps.page(client);
-    const issued = page === null ? 'gone' : tokens.issue(client, page.id, { name, framed, mime, csp: framed === 'pdf' ? null : STORE_FRAME_CSP, source });
-    if (issued === 'full' || issued === 'gone') {
-      await source.close();
-      return issued === 'full' ? fail('invalid_input', 'layout.frameFile: too many file frames in this window') : fail('internal', 'layout.frameFile: the window that asked has gone');
-    }
+    const issued = await record('layout.frameFile', client, { name, framed, mime, csp: framed === 'pdf' ? null : STORE_FRAME_CSP, source });
     return { status: 'ready', token: issued.token, url: frameUrl(issued.token, name), framed, ...(neighbours !== undefined && { neighbours }) };
   }
 
@@ -155,6 +170,12 @@ export function startFileFrames(deps: FileFramesDeps): { tokens: FrameTokens; re
     const session = appSessionId as AppSessionId; // the router validated it against AppSessionIdSchema
     // another machine's copy is read for this page since U6f, the tab's mark and its `open` riding the act alone
     return target === deps.local ? onThisMac(client, session, path, frameAskOf(agent)) : fromMachine(client, target, session, path, frameAskOf(agent), open);
+  });
+  // The Task Board's B7: a sealed frame's document, held as the page handed it (the schema bounds it as UTF-8)
+  deps.register('layout.sealedFrame', async ({ document: html }, { client }) => {
+    const source = memorySource(new TextEncoder().encode(html));
+    const issued = await record('layout.sealedFrame', client, { name: SEALED_FRAME_NAME, framed: 'html', mime: SEALED_FRAME_TYPE, csp: SEALED_FRAME_POLICY, source, sealed: true });
+    return { token: issued.token, url: frameUrl(issued.token, SEALED_FRAME_NAME) };
   });
   deps.register('layout.releaseFrame', ({ token }, { client }) => {
     if (!tokens.release(token, client)) fail('invalid_input', 'layout.releaseFrame: no frame of this window');

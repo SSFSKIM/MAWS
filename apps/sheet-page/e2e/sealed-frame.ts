@@ -1,6 +1,6 @@
 // The sealed frame in a real browser (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md
-// §33, Y27, M3's Proves): what the browser suite (sealed-frame.spec.ts) and the Mac check of Chrome and Safari
-// (sealed-frame-browsers.rig.ts) share. No page of the bundle frames anything before B7's M6, so the specs stand in for
+// §33, Y27, M3's Proves): what the browser suite (sealed-frame.spec.ts), the Mac check of Chrome and Safari
+// (sealed-frame-browsers.rig.ts) and the app's own witnesses (e2e/lane-a.spec.ts, M4) share. No page of the bundle frames anything before B7's M6, so the specs stand in for
 // the two parts M6 builds: the frame's document, whose script reports what it could reach and posts its height and each
 // link pressed (`frameDocument`), and the frame component's listener on the parent page (`listenForFrame`), which acts on
 // a post only from its own frame's window and records what the browser said of the press when the post arrived.
@@ -14,6 +14,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
+import type { Page } from '@playwright/test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -46,6 +47,7 @@ export interface FrameDocument {
   // aimed at `<https>/form`, which the rig's server would record if the frame could submit it
   unasked?: { after: number; open: string }; // a post of an address its script makes with no press, this long after load
   onBlur?: string; // where each blur of its window posts an address, `<onBlur>/blur-<k>`: a post just after a press outside it
+  burst?: true; // a press on its link posts the address twice: a burst of posts after one press
 }
 
 /**
@@ -77,6 +79,7 @@ export function frameDocument(doc: FrameDocument): string {
     if (link === null) return;
     event.preventDefault();
     tell({ open: link.href });
+    if (doc.burst) tell({ open: link.href });
   });
   let blurs = 0;
   if (doc.onBlur) addEventListener('blur', () => { blurs += 1; tell({ open: doc.onBlur + '/blur-' + blurs }); });
@@ -130,12 +133,13 @@ export interface FrameRecord {
 
 /**
  * The frame component's stand-in, run in the parent page before anything else of the test (Chrome: an init script;
- * Safari: the first script run). With `open`, an address passes as Y27 reads it (from the frame's own window; `http:`
- * or `https:`; not a loopback, `.localhost` or IP-literal host, the cut of the local test M6 makes with
- * `isLocalAddress`; a live activation; the frame the active element; and the frame not spent since its last open, which
- * focus elsewhere in the page clears) and is opened as a new tab with no opener and no referrer.
+ * Safari: the first script run; the app: the one evaluation that frames). With `open`, an address passes as Y27 reads it
+ * (from the frame's own window; `http:` or `https:`; not a loopback, `.localhost` or IP-literal host, the cut of the
+ * local test M6 makes with `isLocalAddress`; a live activation; the frame the active element; and the frame not spent
+ * since its last open, which focus elsewhere in the page clears) and is opened: `true`, as a new tab with no opener and
+ * no referrer; `'maws'`, in the app, by the app's open-link path (`layout.openExternal`), as the board's host opens one.
  */
-export function listenForFrame(open: boolean): void {
+export function listenForFrame(open: boolean | 'maws'): void {
   if (window.top !== window) return; // an init script runs in every frame: the parent's alone
   const records: FrameRecord[] = [];
   (window as unknown as { __sealedRecords: FrameRecord[] }).__sealedRecords = records;
@@ -160,12 +164,43 @@ export function listenForFrame(open: boolean): void {
       if (url !== null && (url.protocol === 'https:' || url.protocol === 'http:') && !local && record.isActive === true && record.activeIsFrame && !record.spent) {
         spent.add(element);
         record.opened = true;
-        window.open(url.href, '_blank', 'noopener,noreferrer');
+        if (open === 'maws') void (window as unknown as { maws: { invoke(name: string, input: unknown): Promise<unknown> } }).maws.invoke('layout.openExternal', { url: url.href });
+        else window.open(url.href, '_blank', 'noopener,noreferrer');
       }
     }
     records.push(record);
     console.log(`sealed-frame-record ${JSON.stringify(record)}`); // RECORD, written out: this function runs in the page
   });
+}
+
+/**
+ * Each record the parent's listener writes to its console, and a wait for the first that passes `check`, made with no
+ * evaluation in the page (an evaluation would give the page a user activation of its own).
+ */
+export function recordsOf(page: Page): { all: FrameRecord[]; next(check: (record: FrameRecord) => boolean, ms?: number): Promise<FrameRecord> } {
+  const all: FrameRecord[] = [];
+  const waiters: (() => void)[] = [];
+  page.on('console', (message) => {
+    const text = message.text();
+    if (!text.startsWith(RECORD)) return;
+    all.push(JSON.parse(text.slice(RECORD.length)) as FrameRecord);
+    for (const wake of waiters.splice(0)) wake();
+  });
+  return {
+    all,
+    async next(check, ms = 20_000) {
+      const end = Date.now() + ms;
+      for (;;) {
+        const found = all.find(check);
+        if (found) return found;
+        if (Date.now() > end) throw new Error(`no such record in ${ms} ms; heard: ${JSON.stringify(all)}`);
+        await new Promise<void>((wake) => {
+          waiters.push(wake);
+          setTimeout(wake, 200);
+        });
+      }
+    },
+  };
 }
 
 /**

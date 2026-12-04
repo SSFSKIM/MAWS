@@ -10,39 +10,11 @@
 // presses with the mouse, and the first frame's unasked post comes 9 s after its load, past any activation of the
 // spec's. The press outside is tried on the second frame, which has opened nothing: the parent's only reason to refuse
 // its post is that the frame is not the active element.
-import type { Browser, Page } from '@playwright/test';
+import type { Browser } from '@playwright/test';
 import { expect, test } from './fixtures';
-import { frameDocument, httpServer, httpsServer, linkAt, listenForFrame, mintAndFrame, outsideAt, PLACE, RECORD, SECOND_PLACE, textAt, type FrameRecord, type Place, type RigServer } from './sealed-frame';
+import { frameDocument, httpServer, httpsServer, linkAt, listenForFrame, mintAndFrame, outsideAt, PLACE, recordsOf, SECOND_PLACE, textAt, type Place, type RigServer } from './sealed-frame';
 
 const PUBLIC = 'public.example'; // a public-looking name the browser is told is 127.0.0.1, served over https by the rig
-
-// Each record the parent's listener writes to its console, and a wait for the first that passes `check`, made with no
-// evaluation in the page
-function recordsOf(page: Page): { all: FrameRecord[]; next(check: (record: FrameRecord) => boolean, ms?: number): Promise<FrameRecord> } {
-  const all: FrameRecord[] = [];
-  const waiters: (() => void)[] = [];
-  page.on('console', (message) => {
-    const text = message.text();
-    if (!text.startsWith(RECORD)) return;
-    all.push(JSON.parse(text.slice(RECORD.length)) as FrameRecord);
-    for (const wake of waiters.splice(0)) wake();
-  });
-  return {
-    all,
-    async next(check, ms = 20_000) {
-      const end = Date.now() + ms;
-      for (;;) {
-        const found = all.find(check);
-        if (found) return found;
-        if (Date.now() > end) throw new Error(`no such record in ${ms} ms; heard: ${JSON.stringify(all)}`);
-        await new Promise<void>((wake) => {
-          waiters.push(wake);
-          setTimeout(wake, 200);
-        });
-      }
-    },
-  };
-}
 
 test.describe('a sealed frame on the page', () => {
   let browser: Browser;

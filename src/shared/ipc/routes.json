@@ -72,6 +72,7 @@
   "layout.releaseFrame",
   "layout.saveAllDone",
   "layout.saveTextFile",
+  "layout.sealedFrame",
   "layout.set",
   "layout.setEnabledActions",
   "layout.unsavedFiles",

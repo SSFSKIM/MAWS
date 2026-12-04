@@ -14,7 +14,8 @@
 // before and after a reload; a prompt its terminal settles leaves its receipt at the end for SETTLED_MS.
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process'; // the Task Board's B3 M2: the board's stand-in read as the command prints
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { answerLines } from './support/answer-lines'; // board ticket 815
@@ -45,6 +46,8 @@ import { drawnToolbar, toolbarRowsProblems } from '../test/support/task-toolbar'
 import { TASK_MARK } from '../src/shared/task-board/counts'; // the Task Board's B3 M2
 import { boardOrder } from '../src/shared/task-board/order'; // the Task Board's B3 M2
 import { TASKS } from '../src/renderer/src/task-board-app/copy'; // the Task Board's B3 M2
+import { frameDocument, linkAt, listenForFrame, outsideAt, PLACE, recordsOf, SECOND_PLACE, textAt, type FrameRecord } from '../apps/sheet-page/e2e/sealed-frame'; // the Task Board's B7 M4
+import { framePlacement, sealAndFrame, spinningDocument } from './support/sealed-frame-app'; // the Task Board's B7 M4
 
 function invoke<N extends CommandName>(page: Page, name: N, input: CommandInput<N>): Promise<CommandResult<N>> {
   return page.evaluate(([n, i]) => window.maws.invoke(n as never, i as never), [name as string, input as unknown] as const) as Promise<CommandResult<N>>;
@@ -3368,5 +3371,144 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     for (const id of hiddenIds) await expect(sidebarOf(page).locator(`[role="treeitem"][data-menu="session:${await addressed(page, id)}"]`), 'still out of its project’s list').toHaveCount(0);
     for (const id of [ids.get(pairs[0]!.y)!, ids.get(pairs[1]!.x)!]) await expect(await sidebarRow(page, { appSessionId: id }), 'the other row of each pair still listed').toHaveCount(1);
     expect(c.maws.consoleErrors()).toEqual([]);
+  });
+});
+
+// The Task Board's B7, M4 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, M4's Proves, "Out of process,
+// first" and "In the app"; J6's third condition; the composite's writer's ruling of 2026-12-02 that a press must cross the
+// process boundary). The app's page stands in for the frame component M6 builds: it asks main for a sealed token
+// (`layout.sealedFrame`) and frames its address, and the listener of the page's browser suite
+// (apps/sheet-page/e2e/sealed-frame.ts) acts on the frame's posts as Y27 says, opening through the app's open-link path.
+//
+// A Playwright evaluation in a page runs as the user's gesture (CDP's `userGesture`) and leaves that page a live
+// activation for about 5 s (§33, "A trap for every later witness of a press"). So the press case runs one evaluation in
+// the page, the one that frames, and then only reads the page's console, reads main (whose evaluations are no page's),
+// waits and presses with the mouse; its first post with no press comes 9 s after the frame's load.
+test.describe('the Task Board’s B7: a sealed frame in the app', () => {
+  let launched: MawsLaunch | null = null;
+  let scratch: string | null = null;
+  test.afterEach(async () => {
+    await launched?.cleanup();
+    launched = null;
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+    scratch = null;
+  });
+
+  const SPIN_MS = 8_000;
+
+  test('out of process, first: a sealed frame’s document runs in a process that is not the app page’s, and its busy loop leaves the app’s own interface answering (J6’s third)', async () => {
+    test.setTimeout(120_000);
+    launched = await launchMaws();
+    const { app, page } = launched;
+    await expect(main(page)).toBeVisible({ timeout: 60_000 });
+    // the page hears the frame's three messages, and holds a text field for an input's round trip; then the frame
+    await page.evaluate(() => {
+      const w = window as unknown as { __spin: { loaded: boolean; spinningAt: number | null; spunAt: number | null; spun: number | null } };
+      w.__spin = { loaded: false, spinningAt: null, spunAt: null, spun: null };
+      addEventListener('message', (event: MessageEvent) => {
+        const data = event.data as { loaded?: true; spinning?: true; spun?: number } | null;
+        if (data?.loaded) w.__spin.loaded = true;
+        if (data?.spinning) w.__spin.spinningAt = Date.now();
+        if (typeof data?.spun === 'number') Object.assign(w.__spin, { spunAt: Date.now(), spun: data.spun });
+      });
+      const field = document.createElement('input');
+      field.id = 'sealed-frame-probe';
+      field.style.cssText = 'position: fixed; left: 40px; top: 400px; width: 200px; z-index: 2147483647;';
+      document.body.append(field);
+    });
+    const url = await page.evaluate(sealAndFrame, { document: spinningDocument(SPIN_MS), place: PLACE });
+    expect(url).toMatch(/^maws-artifact:\/\/[0-9a-f]{32}\/frame\.html$/);
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __spin: { loaded: boolean } }).__spin.loaded), { message: 'the sealed frame loaded and its script ran', timeout: 20_000 }).toBe(true);
+    const placed = await framePlacement(app, url);
+    expect(placed, 'the sealed frame is in the window’s frame tree').not.toBeNull();
+    test.info().annotations.push({ type: 'sealed frame placement', description: JSON.stringify({ samePid: placed!.frame.pid === placed!.page.pid, sameProcess: placed!.frame.process === placed!.page.process }) });
+    // J6's third condition: where this fails, the frame shares the app's renderer process, and M4 stops here for the
+    // composite's writer and ux-wave to decide ("The answers", J6)
+    expect(placed!.frame.pid, 'STOP (J6’s third): the sealed frame shares the app page’s renderer process').not.toBe(placed!.page.pid);
+    expect(placed!.frame.process).not.toBe(placed!.page.process);
+
+    // the app page's answers: an input's round trip (a key into its field, and the field's value read back) and an
+    // animation frame, each timed from here; and the page's own clock when they were in
+    const probe = page.locator('#sealed-frame-probe');
+    const answers = async (key: string) => {
+      const started = Date.now();
+      await probe.press(key);
+      const typed = await probe.inputValue();
+      const input = Date.now() - started;
+      const frameMs = await page.evaluate(() => new Promise<number>((done) => { const at = performance.now(); requestAnimationFrame(() => done(performance.now() - at)); }));
+      const at = await page.evaluate(() => Date.now());
+      return { typed, input, frameMs, at };
+    };
+    const quiet = await answers('a');
+    expect(quiet.typed).toBe('a');
+
+    // the frame spins: its message says so before its loop, and its last one after
+    await page.evaluate(() => (document.getElementById('sealed-frame') as HTMLIFrameElement).contentWindow!.postMessage('spin', '*'));
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __spin: { spinningAt: number | null } }).__spin.spinningAt), { message: 'the frame says it spins', timeout: 10_000 }).not.toBeNull();
+    const busy = await answers('b');
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __spin: { spunAt: number | null } }).__spin.spunAt), { message: 'the frame’s loop ended', timeout: SPIN_MS + 20_000 }).not.toBeNull();
+    const spin = await page.evaluate(() => (window as unknown as { __spin: { spinningAt: number; spunAt: number; spun: number } }).__spin);
+    test.info().annotations.push({ type: 'the app page while a sealed frame spins', description: JSON.stringify({ quiet, busy, spin }) });
+    expect(spin.spun, 'the frame really ran its loop').toBeGreaterThanOrEqual(SPIN_MS);
+    expect(busy.typed, 'the key reached the app’s field').toBe('ab');
+    expect(busy.at, 'the app page answered while the frame was still in its loop').toBeLessThan(spin.spunAt);
+    expect(busy.input, 'an input’s round trip, while the frame spins').toBeLessThan(2_000);
+    expect(busy.frameMs, 'an animation frame of the app’s page, while the frame spins').toBeLessThan(2_000);
+  });
+
+  test('a press crosses the process boundary: a real press on a sealed frame’s link finds the app page’s activation live and opens the link once through the app’s open-link path; a post with no press, a second post after the same press and a post just after a press outside the frame open nothing', async () => {
+    test.setTimeout(120_000);
+    scratch = mkdtempSync(join(tmpdir(), 'maws-e2e-sealed-'));
+    const openLog = join(scratch, 'open.log');
+    writeFileSync(openLog, '');
+    launched = await launchMaws({ env: { MAWS_E2E_OPEN_LOG: openLog } });
+    const { app, page } = launched;
+    await expect(main(page)).toBeVisible({ timeout: 60_000 });
+    const records = recordsOf(page);
+    const WEB = 'https://example.com';
+    const link = `${WEB}/sealed-frame-press`;
+    // the first frame posts its link twice on one press, and once, 9 s after its load, an address with no press
+    const first = frameDocument({ n: 1, link, burst: true, unasked: { after: 9_000, open: `${WEB}/unasked` } });
+    // the second has opened nothing; each blur of its window posts an address at once
+    const second = frameDocument({ n: 2, link: `${WEB}/second`, onBlur: WEB });
+    const openings = () => readFileSync(openLog, 'utf8').split('\n').filter((line) => line.startsWith('openExternal '));
+    const windows = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+    const before = await windows();
+
+    // the page's one evaluation: the listener (opening through the app's open-link path), and both frames
+    const framing = (document: string, place: typeof PLACE) => `(${sealAndFrame.toString()})(${JSON.stringify({ document, place })})`;
+    const [url, secondUrl] = (await page.evaluate(`(async () => { (${listenForFrame.toString()})('maws'); return [await ${framing(first, PLACE)}, await ${framing(second, SECOND_PLACE)}]; })()`)) as [string, string];
+    for (const address of [url, secondUrl]) {
+      await expect.poll(() => framePlacement(app, address), { message: 'the sealed frame is in the window’s frame tree', timeout: 20_000 }).not.toBeNull();
+      const placed = (await framePlacement(app, address))!;
+      expect(placed.frame.pid, 'the press is witnessed across the process boundary: the frame is not in the app page’s process').not.toBe(placed.page.pid);
+    }
+
+    // a post the frame's script makes with no press finds no activation, and opens nothing
+    const unasked = await records.next((record) => record.data.open === `${WEB}/unasked`);
+    expect(unasked).toMatchObject({ frame: PLACE.id, fromFrame: true, isActive: false, opened: false });
+
+    // a real press on the frame's link (an input event the harness sends, routed to the frame's process by the browser):
+    // its first post finds the press live in the app page and the frame the active element, and opens the link through
+    // the app's open-link path; its second, after the same press, finds the frame spent and opens nothing
+    await page.mouse.click(linkAt(PLACE).x, linkAt(PLACE).y);
+    await expect.poll(() => records.all.filter((record) => record.data.open === link).length, { message: 'both posts of the press', timeout: 10_000 }).toBe(2);
+    const [pressed, again] = records.all.filter((record) => record.data.open === link) as [FrameRecord, FrameRecord];
+    expect(pressed, 'STOP (the composite’s writer, 2026-12-02): the press’s activation must reach the app page’s renderer').toMatchObject({ frame: PLACE.id, fromFrame: true, isActive: true, activeIsFrame: true, spent: false, opened: true });
+    expect(again).toMatchObject({ frame: PLACE.id, isActive: true, activeIsFrame: true, spent: true, opened: false });
+    await expect.poll(openings, { message: 'one opening of the link', timeout: 10_000 }).toEqual([`openExternal ${link}`]);
+
+    // the second frame takes focus from a press on its text (no link, so no post); a press on the page just outside it
+    // blurs its window, and its script posts at once. The outside press is live and the frame unspent, so only "the frame
+    // is not the active element" keeps the post from opening
+    await page.mouse.click(textAt(SECOND_PLACE).x, textAt(SECOND_PLACE).y);
+    await page.mouse.click(outsideAt(SECOND_PLACE).x, outsideAt(SECOND_PLACE).y);
+    const outside = await records.next((record) => record.frame === SECOND_PLACE.id && (record.data.open ?? '').startsWith(`${WEB}/blur-`));
+    expect(outside).toMatchObject({ fromFrame: true, isActive: true, activeIsFrame: false, spent: false, opened: false });
+
+    await page.waitForTimeout(1_000);
+    expect(records.all.filter((record) => record.opened).map((record) => record.data.open), 'one post opened, the press’s first').toEqual([link]);
+    expect(openings(), 'the seam log holds that one opening and nothing else').toEqual([`openExternal ${link}`]);
+    expect(await windows(), 'no window of the app’s was made').toBe(before);
   });
 });

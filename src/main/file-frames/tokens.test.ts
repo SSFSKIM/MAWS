@@ -89,6 +89,32 @@ describe('ownerOf', () => {
   });
 });
 
+// The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, J6): what the request filter
+// asks of a host is whether it is a held sealed token
+describe('sealedOf', () => {
+  it('is true for a held sealed token’s host, and false for a file’s token, a released one, an artifact’s id and any other string', () => {
+    const tokens = createFrameTokens();
+    const owner = page(1);
+    const sealed = tokens.issue(owner, 1, { ...fixed(source(), 'frame.html'), framed: 'html', mime: 'text/html; charset=utf-8', csp: STORE_FRAME_CSP, sealed: true });
+    const file = tokens.issue(owner, 1, fixed());
+    if (typeof sealed === 'string' || typeof file === 'string') throw new Error('not issued');
+    expect(tokens.sealedOf(sealed.token)).toBe(true);
+    expect(tokens.ownerOf(sealed.token)).toBe(1); // owned as any token
+    expect(tokens.sealedOf(file.token)).toBe(false);
+    for (const other of ['00000000-0000-4000-8000-000000000001', sealed.token.toUpperCase(), `${sealed.token}0`, '', 'ffffffffffffffffffffffffffffffff']) expect(tokens.sealedOf(other), other).toBe(false);
+    tokens.release(sealed.token, owner);
+    expect(tokens.sealedOf(sealed.token)).toBe(false);
+  });
+
+  it('counts a sealed token against the page’s bound as any token', () => {
+    const tokens = createFrameTokens();
+    const owner = page(1);
+    for (let n = 0; n < FRAME_TOKENS_MAX - 1; n++) expect(typeof tokens.issue(owner, 1, fixed())).toBe('object');
+    expect(typeof tokens.issue(owner, 1, { ...fixed(), sealed: true })).toBe('object');
+    expect(tokens.issue(owner, 1, { ...fixed(), sealed: true })).toBe('full');
+  });
+});
+
 describe('release', () => {
   it('a release by its owner ends the token and closes its source', () => {
     const tokens = createFrameTokens();

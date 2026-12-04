@@ -4,6 +4,9 @@
 // type and policy; its source of bytes) and the page's web contents, which the request filter's owner's check compares
 // with the asker's (M4). A token is released by its page, at the page's end (closed, crashed, reloaded) and at the app's
 // quit; a release closes its source, which for a copy of another machine's file is the copy's end, since it has no name.
+// The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, J5, J6): a sealed frame's token is
+// one more kind of token in the same table, marked `sealed`, owned, bounded and released as any; `sealedOf` is what the
+// request filter asks of a host, beside `ownerOf`.
 import { randomBytes } from 'node:crypto';
 import { FRAME_TOKEN, type FramedKind } from '@shared/files/framed';
 import type { ClientRef } from '@shared/ipc/client';
@@ -20,6 +23,7 @@ export interface FrameFixed {
   mime: string;
   csp: string | null;
   source: ByteSource;
+  sealed?: true; // a sealed frame's document, handed by its page (B7); absent for a file a session's path names
 }
 
 export interface FrameToken extends FrameFixed {
@@ -35,6 +39,8 @@ export interface FrameTokens {
   get(token: string): FrameToken | null;
   // undefined: no token's shape (an artifact's id); null: a token nobody holds; else the owning web contents' id
   ownerOf(host: string): number | null | undefined;
+  // true for a host that is a held sealed token, false for anything else: a file's token, one released, an artifact's id
+  sealedOf(host: string): boolean;
   // false: not this page's, known or not (the same answer for both)
   release(token: string, by: ClientRef): boolean;
   releaseAll(owner: ClientRef): void; // the page's end
@@ -93,6 +99,7 @@ export function createFrameTokens(random: () => string = drawToken): FrameTokens
       if (!FRAME_TOKEN.test(host)) return undefined;
       return byToken.get(host)?.contentsId ?? null;
     },
+    sealedOf: (host) => FRAME_TOKEN.test(host) && byToken.get(host)?.sealed === true,
     release(token, by) {
       if (byToken.get(token)?.owner.id !== by.id) return false;
       drop(token);
