@@ -178,6 +178,17 @@ describe('session.acquire: the lifecycle table', () => {
     expect(launchesOf(record.appId)).toEqual([]);
   });
 
+  it('the holder is read again before the no-output retry too: a terminal that took the session meanwhile is answered held, nothing relaunched', async () => {
+    const record = recordAt();
+    h.host.script = () => {
+      h.host.hold(record.engineSessionId!, { kind: 'terminal', pid: 44 }, h.work);
+      h.index.sessions.setHolder(record.engineSessionId!, { kind: 'terminal', pid: 44 });
+      return { exit: { error: 'The engine gave no output.', code: 'no_output' } };
+    };
+    expect(await h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true })).toMatchObject({ status: 'held', holder: { kind: 'terminal', pid: 44 } });
+    expect(launchesOf(record.appId)).toHaveLength(1);
+  });
+
   // MAWS #974: the held reader names the engine session sminos holds for; a record that runs another one now (a /clear,
   // a continuation) is not started for it
   it('an acquisition bound to an engine session refuses a record that names another one, and launches nothing', async () => {
@@ -185,6 +196,26 @@ describe('session.acquire: the lifecycle table', () => {
     expect(await h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true }, { engineSessionId: sessionIdFor(0xdead) })).toMatchObject({ status: 'refused', reason: 'no_engine_session' });
     expect(launchesOf(record.appId)).toEqual([]);
     expect(await h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true }, { engineSessionId: record.engineSessionId! })).toMatchObject(ready(true));
+  });
+
+  // MAWS #974: the held reader counts the processes an acquisition of its own launched, the no-output retry's included
+  it('a bound acquisition is told of each process its resume launches: the no-output retry is a second, a join none', async () => {
+    const record = recordAt();
+    const bound = (seen: string[]) => ({ engineSessionId: record.engineSessionId!, onLaunched: () => void seen.push('launched') });
+    let launch = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    h.host.script = () => ((launch += 1) === 1 ? { exit: { error: 'The engine gave no output.', code: 'no_output' } } : { onReady: () => gate });
+    const own: string[] = [];
+    const joiner: string[] = [];
+    const first = h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true }, bound(own));
+    await h.until(() => launchesOf(record.appId).length === 2);
+    const second = h.service.acquire(record.appId, 'resume', { requireEmptyMessage: true }, bound(joiner));
+    release();
+    expect(await first).toMatchObject(ready(true, false));
+    expect(await second).toMatchObject(ready(true, true));
+    expect(own).toEqual(['launched', 'launched']);
+    expect(joiner).toEqual([]);
   });
 
   it('an archived session is answered archived; nothing is unarchived and nothing launches', async () => {

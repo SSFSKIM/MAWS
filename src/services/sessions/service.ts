@@ -108,6 +108,9 @@ function startState(intent: SetupIntent): string {
 // P2-A: what an acquisition that ran nothing leaves: the record and its conversation as they were.
 const UNTOUCHED: SetupResources = { worktree: null, record: 'kept', transcript: 'kept' };
 
+/** MAWS #974: the engine session an acquisition acts for, and who is told of each process its own resume launches. */
+export type AcquireBound = { engineSessionId: string; onLaunched?: () => void };
+
 export class SessionService {
   private setup: Setup | null = null;
   private readyPromise: Promise<void> | null = null;
@@ -1063,8 +1066,9 @@ export class SessionService {
   // gestures call it (nothing on mount, on a poll or on a timer); `reason` is logged and nothing branches on it.
   // MAWS #974: `bound`, the engine session the caller acts for (the held reader's, sminos's word names it): a launch of
   // this acquisition's own is refused, under the id's lock, where the record names another one now (a /clear, a
-  // continuation), since that session's messages are not the ones held
-  acquire(appSessionId: AppSessionId, reason: AcquireReason, options: StartOptions = {}, bound?: { engineSessionId: string }): Promise<AcquireOutcome> {
+  // continuation), since that session's messages are not the ones held; `onLaunched` is told of each process this
+  // acquisition's own resume launches (a join, or a session already ready, launches none)
+  acquire(appSessionId: AppSessionId, reason: AcquireReason, options: StartOptions = {}, bound?: AcquireBound): Promise<AcquireOutcome> {
     this.log(`acquire ${appSessionId} (${reason})`);
     return this.acquireOrJoin(appSessionId, options, false, bound);
   }
@@ -1079,7 +1083,7 @@ export class SessionService {
     return this.acquireOrJoin(appSessionId, options, true);
   }
 
-  private acquireOrJoin(appSessionId: AppSessionId, options: StartOptions, elsewhere: boolean, bound?: { engineSessionId: string }): Promise<AcquireOutcome> {
+  private acquireOrJoin(appSessionId: AppSessionId, options: StartOptions, elsewhere: boolean, bound?: AcquireBound): Promise<AcquireOutcome> {
     const entry = this.inflight.get(appSessionId);
     if (entry === undefined) return this.acquirable(appSessionId) ? this.acquireOnce(appSessionId, options, elsewhere, bound) : this.refuseUnknown(appSessionId);
     const own = canonicalOptions(options);
@@ -1115,7 +1119,7 @@ export class SessionService {
   // steps run, and the answer remembered when it is a card, a missing directory or a failure. Board 951: a speculative
   // one (a keystroke's, ahead of Send) shows only that it is in flight: it clears the last answer only by reaching ready
   // and remembers none, so nothing it meets reaches the digest before Send asks for itself.
-  private async acquireOnce(appSessionId: AppSessionId, options: StartOptions, elsewhere: boolean, bound?: { engineSessionId: string }): Promise<AcquireOutcome> {
+  private async acquireOnce(appSessionId: AppSessionId, options: StartOptions, elsewhere: boolean, bound?: AcquireBound): Promise<AcquireOutcome> {
     const speculative = options.speculative === true;
     if (!speculative) this.lastAttempt.delete(appSessionId);
     const registration = this.inflight.open(appSessionId, 'acquire', options);
@@ -1135,7 +1139,7 @@ export class SessionService {
     return outcome;
   }
 
-  private async acquisition(appSessionId: AppSessionId, options: StartOptions, registration: Registration, elsewhere: boolean, bound?: { engineSessionId: string }): Promise<AcquireOutcome> {
+  private async acquisition(appSessionId: AppSessionId, options: StartOptions, registration: Registration, elsewhere: boolean, bound?: AcquireBound): Promise<AcquireOutcome> {
     const s = await this.ready();
     if (!this.acquirable(appSessionId)) return this.refusal(appSessionId); // the intents are loaded only once ready
     // the watch before the reservation read, so a ready status landing between the two is not missed
@@ -1162,7 +1166,7 @@ export class SessionService {
   // The guarded resume under the id's lock and the `starting` mark, the record read again first: an archive or a delete
   // holds the same lock and may have run while the steps above waited. Nothing is retained (no message), so a card's
   // continuation is the caller's own next acquisition.
-  private async resumeForAcquisition(appSessionId: AppSessionId, options: StartOptions, registration: Registration, elsewhere: boolean, bound?: { engineSessionId: string }): Promise<AcquireOutcome> {
+  private async resumeForAcquisition(appSessionId: AppSessionId, options: StartOptions, registration: Registration, elsewhere: boolean, bound?: AcquireBound): Promise<AcquireOutcome> {
     const release = await this.lock(appSessionId);
     this.starting.add(appSessionId);
     if (this.unrecovered !== null) this.startedSince.add(appSessionId); // E10
@@ -1172,7 +1176,7 @@ export class SessionService {
       if (bound !== undefined && record.engineSessionId !== bound.engineSessionId) return { status: 'refused', appSessionId, reason: 'no_engine_session', message: `the session runs engine session ${record.engineSessionId ?? 'none'} now, not ${bound.engineSessionId}` }; // MAWS #974
       const captured = capturingSetup(this.s, appSessionId, registration.tagged); // its phases stream tagged: the reply tells its end
       const setup = elsewhere ? heldToCeiling(captured.setup, appSessionId) : captured.setup; // observation set 4's review
-      const [guard, run] = await guardResumeStart(setup, record, { message: null, options }, this.resumeMessages);
+      const [guard, run] = await guardResumeStart(setup, record, { message: null, options, ...(bound?.onLaunched && { onLaunched: bound.onLaunched }) }, this.resumeMessages);
       registration.guard(guard);
       if (run === null) return acquireOutcomeOfGuard(guard);
       await run();

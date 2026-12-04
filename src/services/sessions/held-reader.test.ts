@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { fakeClock, fakeSessions } from '../../../test/support/board-waker';
+import { fakeClock, fakeSessions, ready } from '../../../test/support/board-waker';
 import { heldKey, type HeldEntry, type HeldTaken } from '../sheet/held';
 import { START_RETRIES_MS } from '../sheet/owed';
 import { Work } from '../work';
@@ -21,6 +21,8 @@ function harness(disk: { taken: HeldTaken } = { taken: { started: {}, passed: []
   const calls: string[] = [];
   const { fake, sessions, host } = fakeSessions(calls);
   const bound: (string | undefined)[] = [];
+  const launches: number[] = []; // the processes each acquisition launches, scripted; else one for a `ready` that launched
+  let writes = 0;
   const clock = fakeClock();
   let listing: HeldEntry[] | null = [];
   let change: (() => void) | null = null;
@@ -39,9 +41,21 @@ function harness(disk: { taken: HeldTaken } = { taken: { started: {}, passed: []
     sessions: {
       byEngineId: sessions.byEngineId,
       onChange: sessions.onChange,
-      acquire: (appSessionId, reason, options, to) => (bound.push(to.engineSessionId), sessions.acquire(appSessionId, reason, options)),
+      acquire: async (appSessionId, reason, options, to) => {
+        bound.push(to.engineSessionId);
+        const scripted = launches.shift();
+        const launched = (n: number) => Array.from({ length: n }, () => to.onLaunched());
+        try {
+          const outcome = await sessions.acquire(appSessionId, reason, options);
+          launched(scripted ?? (outcome.status === 'ready' && outcome.launched ? 1 : 0));
+          return outcome;
+        } catch (error) {
+          launched(scripted ?? 0);
+          throw error;
+        }
+      },
     },
-    taken: { read: async () => disk.taken, write: async (taken) => void (disk.taken = taken) },
+    taken: { read: async () => disk.taken, write: async (taken) => void ((writes += 1), (disk.taken = taken)) },
     host: { want: async () => host.want!('board') },
     work,
     clock,
@@ -54,7 +68,8 @@ function harness(disk: { taken: HeldTaken } = { taken: { started: {}, passed: []
     }
   };
   return {
-    fake, calls, clock, logs, reader, settle, disk, bound,
+    fake, calls, clock, logs, reader, settle, disk, bound, launches,
+    writes: () => writes,
     publish: async (next: HeldEntry[] | null) => {
       listing = next;
       change?.();
@@ -126,6 +141,7 @@ describe('the held reader', () => {
     expect(Object.keys(h.disk.taken.started)).toHaveLength(2);
     const other = harness({ taken: { started: { [heldKey(entry(S1, 1))]: 2 }, passed: [] } });
     other.fake.add(A, S1);
+    other.rewrite([entry(S1, 1)]);
     await other.settle();
     await other.publish([entry(S1, 1), entry(S1, 1, { project: 'q' })]);
     expect(other.acquired(), 'the other project’s event').toEqual([A]);
@@ -150,6 +166,7 @@ describe('the held reader', () => {
     h.reader.stop();
     const next = harness({ taken: { started: { [heldKey(entry(S1, 1))]: 2 }, passed: [] } }); // started twice in an earlier load
     next.fake.add(A, S1);
+    next.rewrite([entry(S1, 1)]); // still listed when it loads
     await next.settle();
     await next.publish([entry(S1, 1)]);
     expect(next.acquired()).toEqual([]);
@@ -234,5 +251,81 @@ describe('the held reader', () => {
     expect(h.clock.armed()).toEqual([]);
     expect(h.disk.taken.passed).toEqual([heldKey(entry(S1, 1))]);
   });
-});
 
+  const crashed = (h: ReturnType<typeof harness>) => h.fake.set(S1, { holder: { kind: 'none' } as SessionRecord['holder'] });
+
+  it('counts the processes a start launched: one that joined another start or found the session up counts none, a no-output retry counts', async () => {
+    const h = harness();
+    h.fake.add(A, S1);
+    h.fake.outcomes.push(ready(A, { launched: false, joined: true }));
+    await h.publish([entry(S1, 1)]);
+    expect(h.disk.taken.started, 'a join launched nothing').toEqual({});
+    crashed(h);
+    await h.settle();
+    crashed(h);
+    await h.settle();
+    crashed(h);
+    await h.settle();
+    expect(h.acquired()).toEqual([A, A, A]);
+    const retried = harness();
+    retried.fake.add(A, S1);
+    retried.launches.push(2); // its first process gave no output, and the start launched another
+    await retried.publish([entry(S1, 1)]);
+    expect(retried.disk.taken.started).toEqual({ [heldKey(entry(S1, 1))]: 2 });
+    crashed(retried);
+    await retried.settle();
+    expect(retried.acquired()).toEqual([A]);
+  });
+
+  it('counts a failed start that launched a process, and puts only a start that launched nothing on the failure ladder', async () => {
+    const h = harness();
+    h.fake.add(A, S1);
+    h.fake.outcomes.push({ status: 'failed', message: 'exited before ready' } as never, new Error('it crashed'), { status: 'failed', message: 'no' } as never);
+    h.launches.push(1, 1);
+    await h.publish([entry(S1, 1)]);
+    expect(h.clock.armed(), 'a process it launched crashed: no retry of the ladder').toEqual([]);
+    expect(h.disk.taken.started).toEqual({ [heldKey(entry(S1, 1))]: 1 });
+    h.fake.change(A); // its process gone
+    await h.settle();
+    expect(h.acquired()).toEqual([A, A]);
+    expect(h.disk.taken).toEqual({ started: { [heldKey(entry(S1, 1))]: 2 }, passed: [] });
+    h.fake.change(A);
+    await h.settle();
+    expect(h.acquired(), 'never a third process').toEqual([A, A]);
+    expect(h.clock.armed()).toEqual([]);
+  });
+
+  it('forgets an event sminos no longer lists, in memory as in what it keeps, and writes what it keeps only when it changed', async () => {
+    const h = harness();
+    h.fake.add(A, S1);
+    await h.publish([entry(S1, 1)]);
+    crashed(h);
+    await h.settle();
+    expect(h.acquired()).toEqual([A, A]);
+    await h.publish([]); // delivered
+    expect(h.disk.taken).toEqual({ started: {}, passed: [] });
+    crashed(h);
+    const writes = h.writes();
+    await h.publish([]);
+    await h.publish([]);
+    expect(h.writes(), 'nothing changed').toBe(writes);
+    await h.publish([entry(S1, 1)]); // the same key again, listed anew: nothing of it is remembered
+    expect(h.acquired()).toEqual([A, A, A]);
+  });
+
+  it('arms no retry for a failed start whose session became one it will not run during the call', async () => {
+    const h = harness();
+    h.fake.add(A, S1);
+    let answer!: (outcome: never) => void;
+    h.fake.outcomes.push(new Promise((resolve) => (answer = resolve)));
+    const reading = h.publish([entry(S1, 1)]);
+    for (let i = 0; i < 6 && answer === undefined; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    h.fake.set(S1, { archived: true });
+    answer({ status: 'failed', message: 'no' } as never);
+    await reading;
+    await h.settle();
+    expect(h.clock.armed()).toEqual([]);
+    expect(h.disk.taken.passed).toEqual([heldKey(entry(S1, 1))]);
+  });
+});
