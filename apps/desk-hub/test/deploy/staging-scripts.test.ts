@@ -269,7 +269,7 @@ exit 0
     const git = (...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' });
     for (const args of [['init', '-q', '-b', 'o13-m4'], ['add', '-A'], ['commit', '-q', '-m', 'one']]) expect(git(...args).status).toBe(0);
     const head = git('rev-parse', '--short=8', 'HEAD').stdout.trim();
-    const deploy = () => {
+    const deployed = () => {
       const run = spawnSync('zsh', [join(dir, 'apps/desk-hub/deploy/staging-deploy.sh')], {
         encoding: 'utf8',
         env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, LANG: 'C', DESK_STAGING_SECRETS: secrets, DESK_STAGING_DIR: state },
@@ -278,13 +278,13 @@ exit 0
       return readFileSync(join(root, 'stdin'), 'utf8');
     };
     const tokens = 'CF_ACCESS_SETUP_TOKEN=setup-SYNTHETIC\nCF_DESK_HUB_SERVICE_TOKENS=service-SYNTHETIC\n';
-    expect(deploy()).toBe(tokens);
+    expect(deployed()).toBe(tokens);
     const label = `o13-m4.${head}`;
     expect(readFileSync(join(root, 'label'), 'utf8').trim()).toBe(label);
     const args = readFileSync(join(root, 'deploy-args'), 'utf8').trim().split('\n');
     expect(args[args.indexOf('--web') + 1]).toBe(label);
     writeFileSync(join(secrets, 'STORE_SITES'), 'none\n');
-    expect(deploy()).toBe(`${tokens}DESK_STORE_SITES=none\n`);
+    expect(deployed()).toBe(`${tokens}DESK_STORE_SITES=none\n`);
   });
 });
 
