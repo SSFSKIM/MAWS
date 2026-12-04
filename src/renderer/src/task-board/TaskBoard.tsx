@@ -198,13 +198,18 @@ export function TaskBoard(props: TaskBoardProps) {
     if (result.ok) onActed?.(line.task);
   }
 
-  function act(task: BoardTask, kind: TaskAct, minted?: string): void {
+  function act(task: BoardTask, kind: TaskAct): void {
     // A Reopen asks the host again at the press whether the door takes one (B6's W19); a reopened task keeps the tab it
     // was chosen under, as a task that closes under its card does (P17), and the list shows it under Open
     if (kind === 'reopen') {
       if (taskMemory(memory, task.id).pending === null && !host.takesReopen) return;
       setPicked({ tab, chosen: task.id });
     }
+    pressed(task, kind);
+  }
+
+  // A press's line, built and sent; `minted`, the key of a press that waited for its files (B7)
+  function pressed(task: BoardTask, kind: TaskAct, minted?: string): void {
     const kept = taskMemory(memory, task.id);
     // a press while files attach waits for them (§37), its key minted now
     if (kind !== 'reopen' && kept.pending === null && kept.queued === null && kept.files.some((file) => file.state === 'attaching')) {
@@ -253,7 +258,7 @@ export function TaskBoard(props: TaskBoardProps) {
       if (ready === 'go' && !fired.current.has(kept.queued!.key)) {
         fired.current.add(kept.queued!.key);
         const drawn = card(id);
-        if (drawn !== null && drawn !== 'none' && 'task' in drawn && drawn.task.state === 'open') act(drawn.task, kept.queued!.act, kept.queued!.key);
+        if (drawn !== null && drawn !== 'none' && 'task' in drawn && drawn.task.state === 'open') pressed(drawn.task, kept.queued!.act, kept.queued!.key);
         else onMemory((current) => unqueue(current, id));
       }
       const pending = kept.pending;
@@ -302,6 +307,7 @@ export function TaskBoard(props: TaskBoardProps) {
           trouble={failed !== undefined && !failed.cannot ? failed.message : null}
           unanswered={failed === undefined || !failed.answered}
           canReopen={host.takesReopen}
+          canAttach={host.stage !== undefined && host.takesFiles}
           now={now}
           onNote={(note) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), note: cutTo(note, NOTE_MAX) } } }))}
           onWake={(wake) => onMemory((current) => ({ ...current, tasks: { ...current.tasks, [task.id]: { ...taskMemory(current, task.id), wake } } }))}

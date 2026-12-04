@@ -56,6 +56,7 @@ export interface TaskCardProps {
   trouble: string | null; // why the last act was not sent, where it was not
   unanswered?: boolean; // no verdict came for the act not sent (its answer may be lost after the door applied it)
   canReopen?: boolean; // B6's W19: the host says the door takes a reopen (`takesReopen`); a closed card then offers one
+  canAttach?: boolean; // B7's Y23: the host stages files and says its connection takes them (`takesFiles`); an open card then offers Attach
   files?: boolean; // B7's Y23: the read the task is drawn from allows its files (its `set` 7 or more and the service's `files`)
   now: number;
   onNote(note: string): void;
@@ -276,7 +277,7 @@ function Reopen({ task, memory, cannot, trouble, onNote, onAct }: Pick<TaskCardP
   );
 }
 
-function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {} }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen'>) {
+function Acts({ task, memory, host, current, cannot, trouble, unanswered = true, canAttach = false, onNote, onWake, onAct, onAgain, onAttach = () => {}, onDetach = () => {} }: Omit<TaskCardProps, 'updated' | 'since' | 'now' | 'onTag' | 'set' | 'canReopen'>) {
   const choice = wakeChoice(task, memory, host.wakesMawsSessions);
   const pending = memory.pending;
   // an act out, or one pressed and waiting for its files' stagings: nothing of the draft moves
@@ -284,7 +285,6 @@ function Acts({ task, memory, host, current, cannot, trouble, unanswered = true,
   const busy = locked || !current;
   const hasText = memory.note.length > 0; // whitespace is text, as the door reads it
   const chosen = memory.files.filter((file) => file.state !== 'refused').length;
-  const canAttach = host.stage !== undefined && host.takesFiles; // B7's Y23, on the connection a line would go out on
   const sentence = askerSentence(task, choice.box);
   return (
     <div className="flex flex-col gap-2.5 border-t border-border pt-3" data-task-acts="">

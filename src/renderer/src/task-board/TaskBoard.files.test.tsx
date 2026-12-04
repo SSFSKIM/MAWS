@@ -52,13 +52,16 @@ function filesHost() {
   return host;
 }
 
-const snapshot = (tasks: BoardTask[]): BoardRead => ({ ok: true, board: { v: 1, seq: 3, tasks, set: 7 }, files: true });
+// The snapshot as last read: the service's word that it takes files where the host says the connection does, as a
+// surface's own read moves both at once
+const snapshot = (tasks: BoardTask[], files: boolean): BoardRead => ({ ok: true, board: { v: 1, seq: 3, tasks, set: 7 }, ...(files && { files: true as const }) });
 
-// A surface: the memory and the chosen task kept outside the board, the card drawn from the snapshot
+// A surface: the memory and the chosen task kept outside the board, the card drawn from the snapshot, which is read
+// again as the host's word moves
 function Surface({ host, chosen: initial = 't1', tasks = [T1, T2] }: { host: TaskBoardHost; chosen?: string; tasks?: BoardTask[] }) {
   const [memory, setMemory] = useState<BoardMemory>(EMPTY_BOARD_MEMORY);
   const [chosen, setChosen] = useState<string | null>(initial);
-  const board = snapshot(tasks);
+  const board = snapshot(tasks, host.takesFiles);
   const card = (id: string) => {
     const task = tasks.find((entry) => entry.id === id);
     return task === undefined ? null : { task, seq: 3, set: 7, files: true as const };
