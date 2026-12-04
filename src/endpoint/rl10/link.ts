@@ -920,7 +920,9 @@ export class Rl10 {
    * event's `ts` (in UTC), else now. An entry no session is named for, which nobody could be ranked on, is not kept.
    * The question sheet's C5 (F25, §Z): a `question` or an `answered` whose own `src` is sminos's `sheet:<session>:<id>`
    * (its projection of a record to the project log) is recorded under the sheet's src for its kind (`sheetSrc`), the one
-   * lane B gives the same question and its outcome, so the journal keeps the first arrival of each.
+   * lane B gives the same question and its outcome, so the journal keeps the first arrival of each. The question sheet's
+   * C7: such an `answered` that closes its question without an answer names how (`closed`), handed as its structure
+   * (`outcome`), so the journal's boundary words it as it words lane B's; an answer's is read there from the record.
    */
   #journal(message: SessionLaneMessage): void {
     const channel = this.#ctx.channel;
@@ -936,8 +938,10 @@ export class Rl10 {
     const at = new Date(Number.isFinite(said) ? said : this.#ctx.now()).toISOString();
     const sheet = sheetOf(event.src);
     const src = kind === 'message' || sheet === null ? [message.project, writer, String(event.seq)].map(encodeURIComponent).join('/') : sheetSrc(message.project, sheet.session, sheet.id, kind);
+    const closing = event.closed;
+    const closed = kind === 'answered' && sheet !== null && (closing === 'dismissed' || closing === 'withdrawn' || closing === 'removed') ? closing : null;
     try {
-      channel.record({ project: message.project, appSessionId: null, engineSessionId: message.session as NewHostEntry['engineSessionId'], lane: 'A', kind, text, ...(choices.length > 0 ? { choices } : {}), at, src });
+      channel.record({ project: message.project, appSessionId: null, engineSessionId: message.session as NewHostEntry['engineSessionId'], lane: 'A', kind, text, ...(choices.length > 0 ? { choices } : {}), at, src, ...(closed === null ? {} : { outcome: { how: closed } }) });
     } catch (error) {
       this.#ctx.log(`endpoint: a host entry of ${message.project.slice(0, 64)} could not be handed to the channel: ${(error as Error).message}`);
     }
