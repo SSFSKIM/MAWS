@@ -98,7 +98,8 @@ export async function putFile(deps: HubDeps, target: HubTarget, file: { sha256: 
  * A press's file fetched to `path` (made new, private), streamed as it comes: `ok` with its size where its bytes are its
  * name's; `missing` where they will not come right (the hub has no such file, its bytes are not its name's, or it passes
  * `maxBytes`); `failed` for the network, a stall, a body cut short, a disk that refused the write, or any other answer.
- * Whatever was written is the caller's to remove.
+ * A file is `ok` only once every byte hashed was written whole to `path`; a local file that cannot be opened or written
+ * ends the fetch at once. Whatever was written is the caller's to remove.
  */
 export async function getFile(deps: HubDeps, target: HubTarget, sha256: Hex64, path: string, limits: { stallMs: number; maxBytes: number }): Promise<{ ok: true; size: number } | { ok: false; missing: 'not-found' | 'hash-mismatch' | 'too-large' } | { ok: false; failed: string }> {
   const controller = new AbortController();
@@ -137,14 +138,25 @@ export async function getFile(deps: HubDeps, target: HubTarget, sha256: Hex64, p
         return { ok: false, missing: 'too-large' };
       }
       hash.update(value);
-      await file.write(value);
+      // a write may take fewer bytes than it was given: the rest is written until the chunk is whole
+      for (let at = 0; at < value.byteLength; ) {
+        const { bytesWritten } = await file.write(value, at, value.byteLength - at);
+        if (bytesWritten <= 0) throw new Error('the disk took no byte');
+        at += bytesWritten;
+      }
     }
     if (length !== null && length !== size) return { ok: false, failed: 'the file was cut short' };
+    // closed before it is called whole: a close that fails is a write that failed
+    const written = file;
+    file = null;
+    await written.close();
     return hash.digest('hex') === sha256 ? { ok: true, size } : { ok: false, missing: 'hash-mismatch' };
   } catch (error) {
     return { ok: false, failed: controller.signal.aborted ? String((controller.signal.reason as Error | undefined)?.message ?? 'aborted') : (error as Error).message };
   } finally {
     clearTimeout(timer);
+    // whatever ended the attempt (a local file that could not be opened or written among it), the transfer ends with it
+    if (!controller.signal.aborted) controller.abort(new Error('the fetch ended'));
     await file?.close().catch(() => {});
   }
 }

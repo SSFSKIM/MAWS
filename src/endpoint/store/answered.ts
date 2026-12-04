@@ -10,6 +10,11 @@
 // It is a journal, written whole at every change (`store-answered.json`, which `EndpointState` keeps). Once the hub holds a
 // receipt it hands that press no more, so the lines still owed a verdict are known only here: a file that does not hold its
 // shape is moved aside, never written over, and the verdicts it owed are lost (a stated limit, docs/tech-debt-tracker.md).
+// Two generations fence what arrives late. The record's own (`generation`) moves at every change of enrollment: an answer,
+// a verdict or a confirmation begun under one is not kept under another, whose file and hub are not the same. A press's
+// send generation moves each time it is handed again: the hub's reply to a send made before is not taken as the reply to
+// the parts queued anew (`sends`, `disposed`).
+//
 // A part is kept `keepMs` after the hub confirmed it, and an entry no longer than `STORE_PRESS_MAX_AGE_MS` and `keepMs`
 // after its press was signed (or, out of shape, recorded), whatever the hub said, so the file is bounded with the hub away.
 import { answerRef, STORE_PRESS_MAX_AGE_MS, type PressAnswer, type PressAnswerRef } from 'org-protocol';
@@ -40,6 +45,9 @@ export class AnswerBook {
   #of: StoreOf | null = null;
   #presses: Record<string, AnsweredEntry> = {};
   #writeFailed = false;
+  #generation = 0;
+  /** Each press's send generation, by key (0 where never handed again in this process). */
+  readonly #rounds = new Map<string, number>();
 
   constructor(deps: AnswerBookDeps) {
     this.#deps = deps;
@@ -59,12 +67,19 @@ export class AnswerBook {
     this.#presses = { ...(held?.presses ?? {}) };
   }
 
-  /** The enrollment changed: nothing of the one before is held, or sent. */
+  /** The enrollment changed: nothing of the one before is held, or sent, and nothing begun under it is kept. */
   drop(): void {
+    this.#generation += 1;
     this.#loaded = false;
     this.#of = null;
     this.#presses = {};
+    this.#rounds.clear();
     this.#writeFailed = false;
+  }
+
+  /** The enrollment generation work begins under: what it brings back is kept only while it is still this one. */
+  get generation(): number {
+    return this.#generation;
   }
 
   get(key: string): AnsweredEntry | undefined {
@@ -75,8 +90,8 @@ export class AnswerBook {
    * A press's first answer, written before it is sent: true where it is written. Where it is not (no enrollment held, a
    * write refused), nothing of it is kept either, so the press stays unanswered and its door is asked again.
    */
-  first(key: string, entry: AnsweredEntry): boolean {
-    if (this.get(key) !== undefined || this.#of === null) return false;
+  first(key: string, entry: AnsweredEntry, generation: number): boolean {
+    if (generation !== this.#generation || this.get(key) !== undefined || this.#of === null) return false;
     const next = { ...this.#presses, [key]: entry };
     try {
       this.#deps.write({ v: 1, of: this.#of, presses: next });
@@ -93,6 +108,7 @@ export class AnswerBook {
   again(key: string): void {
     const entry = this.get(key);
     if (entry === undefined) return;
+    this.#rounds.set(key, (this.#rounds.get(key) ?? 0) + 1);
     const lines = 'shapeless' in entry ? null : Object.fromEntries(Object.entries(entry.lines).map(([line, part]) => [line, part === null ? null : { ...part, confirmed: null }]));
     this.#presses[key] = lines === null ? { ...entry, first: { ...entry.first, confirmed: null } } : { ...(entry as ShapedEntry), first: { ...entry.first, confirmed: null }, lines };
     this.#save();
@@ -109,7 +125,8 @@ export class AnswerBook {
   }
 
   /** A line's verdict read (its part, kept to be sent), or `never` (the wait for it ends). */
-  verdict(key: string, line: string, verdict: PressAnswer | 'never'): void {
+  verdict(key: string, line: string, verdict: PressAnswer | 'never', generation: number): void {
+    if (generation !== this.#generation) return;
     const entry = this.get(key);
     if (entry === undefined || 'shapeless' in entry || !Object.hasOwn(entry.lines, line) || entry.lines[line] !== null) return;
     const lines = { ...entry.lines };
@@ -131,20 +148,37 @@ export class AnswerBook {
     return [...firsts, ...verdicts];
   }
 
+  /** Whether `part` (one `unsent` gave) is still to be sent now: unconfirmed, still its entry's, a verdict only after its receipt was confirmed. */
+  owes(part: PressAnswer): boolean {
+    const entry = this.get(part.key);
+    if (entry === undefined) return false;
+    if (part.part !== 'verdict') return entry.first.answer === part && entry.first.confirmed === null;
+    if ('shapeless' in entry || entry.first.confirmed === null) return false;
+    const held = entry.lines[part.line];
+    return held !== null && held !== undefined && held.answer === part && held.confirmed === null;
+  }
+
+  /** The send generation of each press `parts` names, as the call that sends them goes: what `disposed` holds a reply to. */
+  sends(parts: readonly PressAnswer[]): ReadonlyMap<string, number> {
+    return new Map(parts.map((part) => [part.key, this.#rounds.get(part.key) ?? 0]));
+  }
+
   /**
    * The hub's answer to a call that sent `sent`: each `confirmed` part kept as it was sent, now confirmed; each `gone`
    * forgotten (a first part with its whole entry: a verdict whose receipt is gone is never sent). A part named in neither
    * stays as it is, to be sent again. An answer that names a part this call did not send is no answer to it: nothing is
-   * done, and false is answered.
+   * done, and false is answered. A part of a press handed again since the call went (`sends`, its send generation then)
+   * is not disposed of: the reply is to the send before, and the part queued anew goes again.
    */
-  disposed(sent: readonly PressAnswer[], confirmed: readonly PressAnswerRef[], gone: readonly PressAnswerRef[]): boolean {
+  disposed(sent: readonly PressAnswer[], confirmed: readonly PressAnswerRef[], gone: readonly PressAnswerRef[], sends: ReadonlyMap<string, number>): boolean {
     const names = new Set(sent.map((answer) => refName(answerRef(answer))));
     if (![...confirmed, ...gone].every((ref) => names.has(refName(ref)))) return false;
     const now = this.#deps.now();
+    const current = (key: string) => (this.#rounds.get(key) ?? 0) === sends.get(key);
     let moved = false;
     for (const ref of confirmed) {
       const entry = this.get(ref.key);
-      if (entry === undefined) continue;
+      if (entry === undefined || !current(ref.key)) continue;
       if (ref.part !== 'verdict') {
         if (entry.first.confirmed === null) this.#presses[ref.key] = { ...entry, first: { ...entry.first, confirmed: now } };
       } else if (!('shapeless' in entry) && ref.line !== undefined) {
@@ -155,7 +189,7 @@ export class AnswerBook {
     }
     for (const ref of gone) {
       const entry = this.get(ref.key);
-      if (entry === undefined) continue;
+      if (entry === undefined || !current(ref.key)) continue;
       if (ref.part !== 'verdict') delete this.#presses[ref.key];
       else if (!('shapeless' in entry) && ref.line !== undefined) {
         const lines = { ...entry.lines };

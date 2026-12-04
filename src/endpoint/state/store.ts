@@ -237,17 +237,28 @@ const StoreSyncedSchema = z.strictObject({
  * moved aside, never written over.
  */
 const AnsweredPartSchema = z.strictObject({ answer: custom<PressAnswer>(isPressAnswer), confirmed: z.number().int().nonnegative().nullable() });
-const StoreAnsweredSchema = z.strictObject({
-  v: z.literal(1),
-  of: StoreOfSchema,
-  presses: z.record(
-    z.string().min(1),
-    z.union([
-      z.strictObject({ fingerprint: Hex64Text, kind: z.string().min(1), record: z.string().min(1).nullable(), signed: z.string().min(1), first: AnsweredPartSchema, lines: z.record(z.string().min(1), AnsweredPartSchema.nullable()) }),
-      z.strictObject({ shapeless: z.literal(true), recorded: z.string().min(1), first: AnsweredPartSchema }),
-    ]),
-  ),
-});
+const AnsweredEntrySchema = z.union([
+  z.strictObject({ fingerprint: Hex64Text, kind: z.string().min(1), record: z.string().min(1).nullable(), signed: z.string().min(1), first: AnsweredPartSchema, lines: z.record(z.string().min(1), AnsweredPartSchema.nullable()) }),
+  z.strictObject({ shapeless: z.literal(true), recorded: z.string().min(1), first: AnsweredPartSchema }),
+]);
+/**
+ * Each part where it belongs: an entry's parts name its key; its first is a refusal or a receipt, a shapeless entry's a
+ * refusal; a line's part is that line's verdict; only a receipt is owed verdicts. Each part alone can hold its guard and
+ * still sit where nothing sends it right (a receipt for a press out of shape, a verdict as a first answer).
+ */
+function answeredCoherent(presses: Record<string, z.infer<typeof AnsweredEntrySchema>>): boolean {
+  return Object.entries(presses).every(([key, entry]) => {
+    const first = entry.first.answer;
+    if (first.key !== key || first.part === 'verdict') return false;
+    if ('shapeless' in entry) return first.part === 'refusal';
+    const lines = Object.entries(entry.lines);
+    if (lines.length > 0 && first.part !== 'receipt') return false;
+    return lines.every(([line, part]) => part === null || (part.answer.part === 'verdict' && part.answer.key === key && part.answer.line === line));
+  });
+}
+const StoreAnsweredSchema = z
+  .strictObject({ v: z.literal(1), of: StoreOfSchema, presses: z.record(z.string().min(1), AnsweredEntrySchema) })
+  .refine((file) => answeredCoherent(file.presses), 'a part is not where it belongs');
 
 /** `retire`'s durable record (O14 M1, Interfaces §B): the same signed record and `notAfter` on every rerun. */
 const RetirementSchema = z.strictObject({
