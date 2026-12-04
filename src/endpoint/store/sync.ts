@@ -325,12 +325,17 @@ export class KindSync {
     return retry.at + backoffMs(this.#ctx.timing.retry, retry.tries);
   }
 
-  /** The pass failed for `stamp`: its backoff grows and is kept; the pass's end sets its timer. */
+  /**
+   * The pass failed for `stamp`: its backoff grows and is kept, and its retry is armed now, from the wait just counted.
+   * The pass's end arms one only while the deadline is still ahead, so a slow write of what is kept between the two must
+   * not leave the failure with no retry at all.
+   */
   #fail(stamp: string | null, why: string, once?: string): void {
     const tries = this.#retry?.of === stamp ? this.#retry.tries + 1 : 1;
     this.#retry = { of: stamp, at: this.#ctx.now(), tries, what: 'pass' };
-    this.#ctx.saved();
     const wait = backoffMs(this.#ctx.timing.retry, tries);
+    this.#arm(wait);
+    this.#ctx.saved();
     if (once === undefined || this.#once(once)) this.#ctx.log(`endpoint: the store's ${this.#kind.name} pass: ${why}; tried again in ${Math.round(wait / 1000)} s`);
   }
 
@@ -341,7 +346,11 @@ export class KindSync {
     const epoch = this.#ctx.link()?.epoch;
     if (retry.what === 'read' && this.#readOwed !== epoch && !this.#reread) return;
     const wait = this.#due(retry) - this.#ctx.now();
-    if (wait <= 0) return;
+    if (wait > 0) this.#arm(wait);
+  }
+
+  /** A pass asked for in `wait` ms (with jitter), in place of any asked for before. */
+  #arm(wait: number): void {
     if (this.#timer !== null) clearTimeout(this.#timer);
     this.#timer = setTimeout(() => {
       this.#timer = null;
