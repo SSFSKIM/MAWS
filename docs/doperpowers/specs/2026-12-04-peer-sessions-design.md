@@ -32,7 +32,7 @@ To see it working: in a session open in MAWS, ask it to run `sminos spawn helper
 - [x] (2026-12-04 19:39Z) M0: the facts not yet observed. Questions 1 to 8 answered under M0 ("Answers so far"); question 3, and question 1's tab, are left for M5 to observe in the owner's app. The fixtures were recorded by M1's executor.
 - [x] (2026-12-04 19:53Z) M1: the read: the machine's listing in the daemon, and the reader's projection in main. Reviewed at medium in three rounds (findings fixed or logged as tech debt; last check clean at `abe41c4fc`). Landed on master as `58879d340` (branch head `9aac4878f`), 2026-12-04.
 - [x] (2026-12-04 21:37Z) M2: the Peers tool: the list, its disclosure and its states. Reviewed at medium (five findings fixed; the fix check clean at `858379a78` but one P3, a refresh at an engine's start, which M3 folds in). Landed on master as `b884eb0ab` (branch head `62fc455d5`), 2026-12-04.
-- [x] (2026-12-05 23:20Z) M3: the drill-in, the peer input and Open in tab. Reviewed at medium (eight findings and one spec divergence fixed, then two follow-ups; the last check clean at `fee0e5b36`). The find case is built (acceptance 18 checkable).
+- [x] (2026-12-04 23:20Z) M3: the drill-in, the peer input and Open in tab. Reviewed at medium (eight findings and one spec divergence fixed, then two follow-ups; the last check clean at `fee0e5b36`). The find case is built (acceptance 18 checkable).
 - [ ] M4: waking a stopped thread of this Mac.
 - [ ] M5: acceptance on the owner's machines.
 
