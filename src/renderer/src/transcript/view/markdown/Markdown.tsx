@@ -42,7 +42,7 @@ const STATIC_REMARK = [remarkParseCache, ...STREAMDOWN_OPTIONS.remarkPlugins];
 export function Markdown({ markdown: text, live, decorate, link, cache = false }: MarkdownProps) {
   const { offscreen } = useTranscriptContext();
   const markdown = useMemo(() => (live ? holdBackTable(text) : text), [text, live]);
-  const kept = cache && !live;
+  const kept = cache && !live && !offscreen; // find's off-screen drawing keeps the words it reads itself: it leaves the shared cache alone
   const remarkPlugins = useMemo(() => {
     const base = kept ? STATIC_REMARK : STREAMDOWN_OPTIONS.remarkPlugins;
     return decorate ? [decorate.source, ...base] : base;
