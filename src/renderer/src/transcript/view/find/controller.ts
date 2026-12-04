@@ -61,7 +61,7 @@ export interface FindController {
   stopEarlier(): void;
   matchesOf(row: RowId): readonly FindMatch[]; // the same array until it changes
   queueChanged(): void; // the mount's queue changed which stored rows it draws (`FindDeps.queueOnly`): count again
-  revealCurrent(): void; // the pane is shown again: bring the open bar's current match into view, as a jump after a count does
+  setShown(shown: boolean): void; // the pane is shown or hidden (`useShown`); shown again, a jump made while hidden is revealed once more
 }
 
 /** A paged transcript's pager, as find reads it: lane A's plane transcript tells its listeners of each change; a MAWS
@@ -180,6 +180,8 @@ export function createFindController(deps: FindDeps): FindController {
   let views = new Map<RowId, readonly FindMatch[]>();
   let hold: Held[] = [];
   let going = 0;
+  let shown = true;
+  let revealOwed = false; // a jump ran while the pane was hidden: a hidden list does not read it
   let walk: { known: Set<string>; asked: { source: unknown; installed: boolean } | null; counting: boolean; timer: ReturnType<typeof setTimeout> | null } | null = null;
 
   // Timers and the pump
@@ -629,6 +631,7 @@ export function createFindController(deps: FindDeps): FindController {
     const before = entry()?.state;
     const wasOpen = match.turnId !== null && before !== undefined && turnOpen(before, match.turnId);
     const folds = foldsOf(before);
+    if (!shown) revealOwed = true;
     store.getState().jumpTo(storeKey, match.target, { align: 'center', ...(match.turnId !== null && { turnId: match.turnId }), focus: false });
     const after = entry()?.state;
     if (after !== undefined) {
@@ -856,7 +859,10 @@ export function createFindController(deps: FindDeps): FindController {
       queued += 1; // a pass while the bar is closed would not see it: the next count is never the cached one
       askRecount();
     },
-    revealCurrent() {
+    setShown(next) {
+      shown = next;
+      if (!next || !revealOwed) return;
+      revealOwed = false;
       const match = counted?.matches[current];
       if (opened && match !== undefined) void goTo(match, 'later');
     },

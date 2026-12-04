@@ -47,6 +47,7 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
   const wantsFocus = useRef(false);
   const returnTo = useRef<Element | null>(null);
   const alive = useRef(true);
+  const shownNow = useRef(true);
 
   // The mount's controller for the store key of the moment, made once its chunk is in
   const ready = useCallback(async (): Promise<FindMount | null> => {
@@ -65,6 +66,7 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
       pages: () => latest.current.pages(),
       queueOnly: (row: Row) => latest.current.queueOnly(row),
     });
+    mount.controller.setShown(shownNow.current);
     current.current?.mount.controller.close();
     current.current = { chunk: module, mount, storeKey };
     latest.current.marks.set(mount.attach);
@@ -117,13 +119,12 @@ export function useFindHost(deps: FindHostDeps): { controls: FindControls; bar: 
     current.current?.mount.controller.queueChanged();
   }, [queueOnly]);
 
-  // The pane shown again after a page covered it (or the window came back): the list read no jump while it was not shown
-  // (perf-under-load M7's `useWhileShown`), so the open bar's current match is brought into view once more
+  // The list reads no jump while its pane is not shown (perf-under-load M7's `useWhileShown`): find is told when the pane
+  // hides and shows, and shown again it reveals a jump it made meanwhile
   const shown = useShown();
-  const wasShown = useRef(shown);
   useEffect(() => {
-    if (shown && !wasShown.current) current.current?.mount.controller.revealCurrent();
-    wasShown.current = shown;
+    shownNow.current = shown;
+    current.current?.mount.controller.setShown(shown);
   }, [shown]);
 
   // Esc in the pane while the bar is open (decision 32): first it stops a search of earlier messages, then it closes the
