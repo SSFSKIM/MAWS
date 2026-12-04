@@ -4,6 +4,8 @@
 // listed terminal session (its remote feed). The stores are the product singletons; the panel host's `addTool` is spied.
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { secondClockTimers } from '../../app/second-clock'; // perf-under-load M7
+import { SLOW_TICK_MS } from '../../tools/agents/subagents/shared';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { Job } from 'desk-hub/protocol';
 import { dateFormats } from '@shared/app/date-format';
@@ -275,7 +277,8 @@ describe('the Subagents card', () => {
     expect(addTool).toHaveBeenLastCalledWith('subagents', { appSessionId: A, params: { appSessionId: A, section: 'done' } });
   });
 
-  it('repaints its coarse elapsed time on the slow tick, not within 29 seconds, and arms no interval of one second', async () => {
+  // perf-under-load M7, review round 1 (board 951): the card rides the rows' one clock rather than a timer of its own
+  it('repaints its coarse elapsed time on the slow tick, not within 29 seconds, and arms no timer of its own', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.parse(at(110)));
     const intervals = vi.spyOn(globalThis, 'setInterval');
@@ -287,7 +290,8 @@ describe('the Subagents card', () => {
     expect(elapsed()).toBe(dateFormats().age(110_000));
     await act(async () => vi.advanceTimersByTimeAsync(1_000));
     expect(elapsed()).toBe(dateFormats().age(140_000));
-    expect(intervals.mock.calls.filter(([, ms]) => ms === 1000)).toEqual([]);
+    expect(intervals.mock.calls.filter(([, ms]) => ms === SLOW_TICK_MS), 'no slow timer of its own').toEqual([]);
+    expect(secondClockTimers(), 'the one shared clock').toBe(1);
   });
 });
 

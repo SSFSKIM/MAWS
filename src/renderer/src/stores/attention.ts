@@ -502,20 +502,24 @@ export function selectWaitingAgents(state: Pick<AttentionState, 'bySession'>, ap
 }
 
 // The Needs-you rows, recomputed only when either input's version moves, so a component gets the same array until
-// then. The memo is held per attention map (a store's own), so two stores never share an entry. P5 O7 M6: another
-// machine's listed rows stand in for records (`listed`, the sessions store's, memoised by identity), and the rows split
-// in two: `selectNeedsYou`'s are live, the ones every count and ⌘⇧J read; `selectGreyedNeedsYou`'s are a greyed
+// then. The memo is held per attention map (a store's own), so two stores never share an entry, and within it per
+// records map (perf-under-load M7, board 951): the sidebar passes its list's records with their own version while
+// Overview passes every record, and each keeps its own memo, so neither reading throws the other's away. P5 O7 M6:
+// another machine's listed rows stand in for records (`listed`, the sessions store's, memoised by identity), and the rows
+// split in two: `selectNeedsYou`'s are live, the ones every count and ⌘⇧J read; `selectGreyedNeedsYou`'s are a greyed
 // machine's, drawn after them and counted nowhere.
-type RecordsInput = { records: Map<AppSessionId, SessionRecord>; recordsVersion: number; listed?: ReadonlyMap<AppSessionId, ListedSession> };
+type RecordsInput = { records: ReadonlyMap<AppSessionId, SessionRecord>; recordsVersion: number; listed?: ReadonlyMap<AppSessionId, ListedSession> };
 type AttentionInput = Pick<AttentionState, 'bySession' | 'version' | 'greyed'>;
 interface RowsMemo { attention: number; records: number; listed: RecordsInput['listed']; live: NeedsYouRow[]; greyed: NeedsYouRow[] }
-const rowsMemo = new WeakMap<object, RowsMemo>();
+const rowsMemo = new WeakMap<object, WeakMap<RecordsInput['records'], RowsMemo>>(); // attention map, then records map
 function needsYouRows(state: AttentionInput, sessions: RecordsInput): RowsMemo {
-  const memo = rowsMemo.get(state.bySession);
+  let byRecords = rowsMemo.get(state.bySession);
+  if (!byRecords) rowsMemo.set(state.bySession, (byRecords = new WeakMap()));
+  const memo = byRecords.get(sessions.records);
   if (memo && memo.attention === state.version && memo.records === sessions.recordsVersion && memo.listed === sessions.listed) return memo;
   const rows = needsYou(state.bySession, sessions.records, { listed: sessions.listed, greyed: state.greyed });
   const next = { attention: state.version, records: sessions.recordsVersion, listed: sessions.listed, live: rows.filter((r) => !r.greyed), greyed: rows.filter((r) => r.greyed) };
-  rowsMemo.set(state.bySession, next);
+  byRecords.set(sessions.records, next);
   return next;
 }
 export const selectNeedsYou = (state: AttentionInput, sessions: RecordsInput): NeedsYouRow[] => needsYouRows(state, sessions).live;

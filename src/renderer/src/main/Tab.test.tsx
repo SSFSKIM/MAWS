@@ -24,7 +24,7 @@ import { SHOW_IN_PANEL_COPY, Tab, useTabLabel } from './Tab';
 import { accessibleDescription } from '../test-support/accessible-text';
 import { hover, unhover } from '../test-support/pointing'; // board 939
 import type { SessionRecord } from '@shared/graph/session';
-import { record, remoteRow } from '../../../../test/support/builders';
+import { digest, record, remoteRow } from '../../../../test/support/builders';
 import { laneAState } from '../lane-a/test-support/lane-a-state'; // P5 O9
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a'; // P5 O9
 import { useSessions } from '../stores/sessions';
@@ -33,6 +33,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import type { MachineState } from '@shared/ipc/schema/machines'; // the UX wave, U9
 import { useMachines } from '../stores/machines'; // the UX wave, U9
+import { setDocumentHidden } from '../test-support/document-hidden'; // perf-under-load M7
 
 const DECK = '00000000-0000-4000-8000-000000000001';
 const ARTIFACT: TabRef = { id: tabId({ kind: 'artifact', artifactId: DECK, machine: TEST_MACHINE }), kind: 'artifact', artifactId: DECK, machine: TEST_MACHINE, pinned: false };
@@ -198,6 +199,26 @@ describe('a remote lane B session tab’s glyph', () => {
     act(() => useSessions.setState({ listed: listed('idle') }));
     expect(result.current.glyph?.label).toBe('Idle');
     act(() => useSessions.setState({ records: new Map(), listed: new Map() }));
+  });
+});
+
+// perf-under-load M7, review round 1 (board 951): while the window is hidden a tab's label holds still, a digest's new
+// phase included, and reads the session as it is once the window shows again
+describe('a session tab’s label while the window is hidden', () => {
+  it('holds its glyph, and draws the latest one when shown again', () => {
+    const onA = addressOf(TEST_MACHINE, 'a1' as AppSessionId);
+    useSessions.setState({ records: new Map([[onA, record(onA)]]), digests: new Map([[onA, digest(onA)]]) });
+    const { result } = renderHook(() => useTabLabel({ id: `session:${onA}`, kind: 'session', appSessionId: onA, pinned: false, title: 'a1' }));
+    expect(result.current.glyph?.label).toBe('Idle');
+    act(() => setDocumentHidden(true));
+    try {
+      act(() => useSessions.setState({ digests: new Map([[onA, digest(onA, { phase: 'working', revision: 2 })]]) }));
+      expect(result.current.glyph?.label, 'the new phase waits').toBe('Idle');
+    } finally {
+      act(() => setDocumentHidden(false));
+    }
+    expect(result.current.glyph?.label).toBe('Working');
+    act(() => useSessions.setState({ records: new Map(), digests: new Map() }));
   });
 });
 

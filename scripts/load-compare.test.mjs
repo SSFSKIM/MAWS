@@ -1,0 +1,151 @@
+// node --test scripts/load-compare.test.mjs. scripts/load-compare.mjs (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md,
+// M1; Design §1's stop rule): the verdict with each of its three tolerances in turn the greatest, the group that repeats
+// a flag in each window, and the table it prints from a summary of the contract in Interfaces §B, void and unavailable
+// windows included.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import process from 'node:process';
+import { test } from 'node:test';
+import { compare, floorOf, lines, repeatGroupOf, verdict } from './load-compare.mjs';
+
+const lower = (o) => verdict({ better: 'lower', baselineSpread: 0, floor: 0.3, ...o });
+
+test('the tolerance is the greatest of the baseline spread, the base arms gap and the floor', () => {
+  assert.deepEqual(lower({ a1: 10, a2: 10, b: 9, baselineSpread: 0.5 }), { verdict: 'win', tolerance: 0.5 });
+  assert.deepEqual(lower({ a1: 10, a2: 10.75, b: 9.9, baselineSpread: 0.5 }), { verdict: 'same', tolerance: 0.75 }); // the gap rules
+  assert.deepEqual(lower({ a1: 10, a2: 10.1, b: 9.8 }), { verdict: 'same', tolerance: 0.3 }); // the floor rules
+  assert.equal(lower({ a1: 10, a2: 10.1, b: 9.7 }).verdict, 'win'); // 10.05 - 9.7 = 0.35 > 0.3
+});
+
+test('a win is better than both base arms and than their mean by more than the tolerance; a flag the same the other way', () => {
+  assert.equal(lower({ a1: 10, a2: 12, b: 10.5 }).verdict, 'same'); // between the arms
+  assert.equal(lower({ a1: 10, a2: 12, b: 9.5 }).verdict, 'same'); // better than both, but 11 - 9.5 is under the gap 2
+  assert.equal(lower({ a1: 10, a2: 12, b: 8.9 }).verdict, 'win');
+  assert.equal(lower({ a1: 10, a2: 12, b: 13.1 }).verdict, 'flagged');
+  assert.equal(lower({ a1: 10, a2: 12, b: 12.5 }).verdict, 'same');
+  // higher is better (none of the primary metrics today, but the rule is symmetric)
+  assert.equal(verdict({ a1: 10, a2: 10, b: 11, better: 'higher', baselineSpread: 0, floor: 0.3 }).verdict, 'win');
+  assert.equal(verdict({ a1: 10, a2: 10, b: 9, better: 'higher', baselineSpread: 0, floor: 0.3 }).verdict, 'flagged');
+});
+
+test('each metric has its floor', () => {
+  assert.equal(floorOf('cpu.renderer'), 0.3);
+  assert.equal(floorOf('mem.maws'), 5);
+  assert.equal(floorOf('heap.renderer'), 5);
+  assert.equal(floorOf('frame.p95'), 2);
+  assert.equal(floorOf('longtasks.ms'), 50);
+  assert.equal(floorOf('longtasks.count'), 1);
+  assert.equal(floorOf('switch.median'), 20);
+  assert.throws(() => floorOf('something.else'), /no floor/);
+});
+
+test('a flag is repeated over its window, or over the whole scene when its reading depends on what ran before it', () => {
+  assert.equal(repeatGroupOf('idle', 'cpu.main'), 'e2e:load-ab-idle');
+  assert.equal(repeatGroupOf('idle.panel-hidden', 'cpu.main'), 'e2e:load-ab-idle');
+  assert.equal(repeatGroupOf('stream', 'cpu.renderer'), 'e2e:load-ab-stream');
+  assert.equal(repeatGroupOf('stream.burst', 'frame.p95'), 'e2e:load-ab-stream');
+  assert.equal(repeatGroupOf('stream.window-hidden', 'cpu.main'), 'e2e:load-ab-stream');
+  assert.equal(repeatGroupOf('cool', 'cpu.main'), 'e2e:load-ab');
+  assert.equal(repeatGroupOf('stream', 'mem.maws'), 'e2e:load-ab'); // read at the scene's end
+  assert.equal(repeatGroupOf('idle', 'heap.renderer'), 'e2e:load-ab');
+  assert.equal(repeatGroupOf('floor', 'cpu.main'), 'e2e:load-ab'); // no partial scene holds the floor
+});
+
+const window = (metrics, extra = {}) => ({ valid: true, void: [], metrics: Object.fromEntries(Object.entries(metrics).map(([k, [value, unit]]) => [k, { value, unit }])), ...extra });
+const arm = (build, order, windows, extra = {}) => ({ build, product: build === 'base' ? 'b'.repeat(40) : 'c'.repeat(40), driver: 'd'.repeat(40), order, probe: build === 'head', validity: [], windows, ...extra });
+const summaryOf = (arms, extra = {}) => ({ variant: { sessions: 10, tabs: 5, profile: 1, build: 'harness' }, arms, host: [], ...extra });
+
+test('the table: one line per primary metric, window and process, and nothing else on a clean run', () => {
+  const base = (cpu, mem) => ({
+    stream: window({ 'cpu.renderer': [cpu, 's/min'], 'cpu.mawsd': [2.1, 's/min'], 'longtasks.count': [3, 'count'], 'longtasks.ms': [400, 'ms'], 'switch.median': [120, 'ms'], 'frames.in': [999, 'count'] }),
+    cool: window({ 'cpu.renderer': [0.5, 's/min'], 'mem.tabs': [mem, 'MiB'], 'heap.renderer': [80, 'MiB'] }),
+  });
+  const head = {
+    stream: window({ 'cpu.renderer': [7.9, 's/min'], 'cpu.mawsd': [2.07, 's/min'], 'longtasks.count': [3, 'count'], 'longtasks.ms': [380, 'ms'], 'switch.median': [118, 'ms'], 'frames.in': [999, 'count'] }),
+    cool: window({ 'cpu.renderer': [0.5, 's/min'], 'mem.tabs': [118, 'MiB'], 'heap.renderer': [79, 'MiB'] }),
+  };
+  const summary = summaryOf([arm('base', 0, base(11.2, 690)), arm('head', 1, head), arm('base', 2, base(11.6, 684))], { baseline: { commit: 'e'.repeat(40), spreads: { 'stream/cpu.renderer': 0.55 } } });
+  const out = lines(summary);
+  assert.equal(out[0], `load-compare  base ${'b'.repeat(8)} (A1, A2)  head ${'c'.repeat(8)} (B)  variant 10x5 profile 1 harness`);
+  assert.deepEqual(out.slice(1), [
+    'P-idle    cool                  renderer      s/min      0.50     0.50     0.50  tol 0.30  same',
+    'P-stream  stream                renderer      s/min     11.20    11.60     7.90  tol 0.55  win',
+    'P-stream  stream                mawsd         s/min      2.10     2.10     2.07  tol 0.30  same',
+    'P-mem     cool                  tabs          MiB         690      684      118  tol 6     win',
+    'P-heap    cool                  renderer      MiB          80       80       79  tol 5     same',
+    'P-jank    stream                renderer      count         3        3        3  tol 1     same',
+    'P-jank    stream                renderer      ms          400      400      380  tol 50    same',
+    'P-switch  stream                renderer      ms          120      120      118  tol 20    same',
+  ]);
+});
+
+test('a flagged row names the group that repeats it; a void window says why; an unavailable reading is not compared', () => {
+  const at = (cpu, extra) => ({ stream: window({ 'cpu.renderer': [cpu, 's/min'] }), cool: window({ 'mem.maws': [100, 'MiB'] }, extra) });
+  const summary = summaryOf([arm('base', 0, at(5)), arm('head', 1, { stream: window({ 'cpu.renderer': [9, 's/min'] }), cool: window({ 'mem.maws': [100, 'MiB'] }, { valid: false, void: ['load 6.1 (30 s pair 5.2)'] }) }), arm('base', 2, at(5))]);
+  const rows = compare(summary);
+  assert.deepEqual(rows.map((r) => [r.id, r.window, r.process, r.verdict, r.repeat ?? null, r.reasons ?? null]), [
+    ['P-stream', 'stream', 'renderer', 'flagged', 'e2e:load-ab-stream', null],
+    ['P-mem', 'cool', 'maws', 'void', null, ['head: load 6.1 (30 s pair 5.2)']],
+  ]);
+  assert.match(lines(summary)[1], /flagged {2}repeat e2e:load-ab-stream$/);
+  assert.match(lines(summary)[2], /void {2}head: load 6\.1 \(30 s pair 5\.2\)$/);
+  const unavailable = summaryOf([arm('base', 0, { cool: window({ 'heap.renderer': [null, 'MiB'] }) }), arm('head', 1, { cool: window({ 'heap.renderer': [70, 'MiB'] }) }), arm('base', 2, { cool: window({ 'heap.renderer': [null, 'MiB'] }) })]);
+  assert.deepEqual(compare(unavailable).map((r) => r.verdict), ['unavailable']);
+  assert.match(lines(unavailable)[1], /n\/a +n\/a +70 .*unavailable$/);
+});
+
+test('a metric the base arms read and the tested arm lacks prints as a row that says so; a void window keeps its reason', () => {
+  const base = { cool: window({ 'cpu.renderer': [0.5, 's/min'], 'heap.renderer': [80, 'MiB'] }) };
+  const missing = summaryOf([arm('base', 0, base), arm('head', 1, { cool: window({}) }), arm('base', 2, base)]);
+  assert.deepEqual(compare(missing).map((r) => [r.id, r.metric, r.verdict]), [
+    ['P-idle', 'cpu.renderer', 'missing'],
+    ['P-heap', 'heap.renderer', 'missing'],
+  ]);
+  assert.deepEqual(lines(missing).slice(1), [
+    'P-idle    cool                  renderer      s/min      0.50     0.50      n/a  missing  head did not read it',
+    'P-heap    cool                  renderer      MiB          80       80      n/a  missing  head did not read it',
+  ]);
+  // the tested arm's CPU window void for want of a CPU reading, and none of its CPU rows: the reason is still printed
+  const voided = summaryOf([arm('base', 0, base), arm('head', 1, { cool: window({}, { valid: false, void: ['no CPU reading'] }) }), arm('base', 2, base)]);
+  assert.deepEqual(compare(voided).map((r) => [r.metric, r.verdict, r.reasons]), [
+    ['cpu.renderer', 'void', ['head: no CPU reading']],
+    ['heap.renderer', 'void', ['head: no CPU reading']],
+  ]);
+  assert.match(lines(voided)[1], /n\/a {2}void {2}head: no CPU reading$/);
+  // a void window where no arm read a primary metric: one row for it, with its reason
+  const bare = summaryOf([arm('base', 0, base), arm('head', 1, { ...base, stream: window({}, { valid: false, void: ['no CPU reading'] }) }), arm('base', 2, base)]);
+  assert.deepEqual(compare(bare).filter((r) => r.window === 'stream').map((r) => [r.id, r.metric, r.verdict, r.reasons]), [['P-stream', null, 'void', ['head: no CPU reading']]]);
+  assert.equal(lines(bare).at(-1), 'P-stream  stream                -                         n/a      n/a      n/a  void  head: no CPU reading');
+  const singleBare = summaryOf([arm('head', 0, { cool: window({}, { valid: false, void: ['no CPU reading'] }) })]);
+  assert.deepEqual(lines(singleBare).slice(1), ['P-idle    cool                  -                        n/a  void  no CPU reading']);
+  // a window the tested arm never recorded says so too
+  const absent = summaryOf([arm('base', 0, base), arm('head', 1, {}), arm('base', 2, base)]);
+  assert.deepEqual(compare(absent).map((r) => r.verdict), ['missing', 'missing']);
+  // a metric only one base arm read is unavailable, as before: the tested arm has it
+  const oneBase = summaryOf([arm('base', 0, base), arm('head', 1, base), arm('base', 2, { cool: window({ 'cpu.renderer': [0.5, 's/min'] }) })]);
+  assert.deepEqual(compare(oneBase).map((r) => [r.metric, r.verdict]), [['cpu.renderer', 'same'], ['heap.renderer', 'unavailable']]);
+});
+
+test('a single run prints its readings with no verdict, and a void window with its reason', () => {
+  const summary = summaryOf([arm('head', 0, { stream: window({ 'cpu.renderer': [7.9, 's/min'] }) })]);
+  assert.deepEqual(lines(summary), [`load-compare  single run  head ${'c'.repeat(8)}  variant 10x5 profile 1 harness`, 'P-stream  stream                renderer      s/min     7.90']);
+  const voided = summaryOf([arm('head', 0, { stream: { ...window({ 'cpu.renderer': [7.9, 's/min'] }), valid: false, void: ['load 6.1 (30 s pair 5.2)'] } })]);
+  assert.equal(lines(voided)[1], 'P-stream  stream                renderer      s/min     7.90  void  load 6.1 (30 s pair 5.2)');
+});
+
+test('the command prints the table and exits 0 whatever the verdicts; an unreadable summary exits 2', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'load-compare-'));
+  try {
+    const file = join(dir, 'summary.json');
+    const at = (cpu) => ({ stream: window({ 'cpu.renderer': [cpu, 's/min'] }) });
+    writeFileSync(file, JSON.stringify(summaryOf([arm('base', 0, at(5)), arm('head', 1, at(9)), arm('base', 2, at(5))])));
+    const out = execFileSync(process.execPath, [join(import.meta.dirname, 'load-compare.mjs'), file], { encoding: 'utf8' });
+    assert.match(out, /flagged {2}repeat e2e:load-ab-stream\n$/);
+    assert.throws(() => execFileSync(process.execPath, [join(import.meta.dirname, 'load-compare.mjs'), join(dir, 'missing.json')], { stdio: 'pipe' }), (error) => error.status === 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

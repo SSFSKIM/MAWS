@@ -391,6 +391,7 @@ test('a counter\'s name keeps only the probe\'s names and their known values', (
   assert.equal(metricName(`spawn.ps.${FILE}`), 'spawn.ps.other');
   assert.equal(metricName(`spawn.${WORD}.ms`), 'spawn.other.ms');
   assert.equal(metricName(`time.${WORD}`), 'time.other');
+  assert.equal(metricName('highlight.lines'), 'highlight.lines'); // perf-under-load M5a: the lines the code highlighter tokenized
   assert.equal(metricName(FILE), 'other');
 });
 

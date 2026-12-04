@@ -5,20 +5,49 @@
 // own press (B2's P13), so arriving at a task writes nothing. No `hrefOf`, the app having no address for a task, and no
 // `pairing`: what a lost link moves is the store's generation (Q5). While the board's switch is off the page says so.
 // The list's view is the store's, kept across launches under the layout key `taskBoard.view` (B6's W17).
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useLayout } from '../stores/layout';
-import { chosenOf, taskBoard, useTaskBoard } from '../stores/task-board';
-import { TaskBoard } from '../task-board';
+import { cardOf, chosenOf, takesReopenOf, taskBoard, useTaskBoard, wakesMawsOf } from '../stores/task-board';
+import { TaskBoard, type TaskBoardHost } from '../task-board';
 import { TASKS } from './copy';
 import { windowTaskBoardHost } from './host';
 
+// The window's host, answering what the board draws from the store with what the page read and subscribed to: whether
+// the chosen card's read is current, whether MAWS wakes its sessions, and whether the door takes a reopen. A new host
+// when any of them moves, so the board draws again for it.
+function withRead(base: TaskBoardHost, task: string | null, current: boolean, wakes: boolean, takesReopen: boolean): TaskBoardHost {
+  return {
+    newKey: () => base.newKey(),
+    act: (line) => base.act(line),
+    current: (id) => (id === task ? current : base.current(id)),
+    wakesMawsSessions: wakes,
+    takesReopen,
+    openLink: (url) => base.openLink(url),
+  };
+}
+
 export function TaskBoardPage({ task }: { task: string | null }) {
-  const state = useTaskBoard();
-  const host = windowTaskBoardHost();
+  // perf-under-load M7 (board 951): each value the page draws, apart, so a read that changes none of them (the read
+  // marks move with every read) commits nothing; the chosen task's card by its parts, which an equal board keeps
+  const on = useTaskBoard((s) => s.state?.on);
+  const board = useTaskBoard((s) => s.board);
+  const trouble = useTaskBoard((s) => s.trouble ?? (s.board === null ? s.stateTrouble : null));
+  const closed = useTaskBoard((s) => s.closed);
+  const closedTrouble = useTaskBoard((s) => s.closedTrouble);
+  const memory = useTaskBoard((s) => s.memory);
+  const chosenCard = useTaskBoard(useShallow((s) => (task === null ? null : chosenOf(s, task))));
+  // the card asks the host whether its read is current (Q5) and whether MAWS wakes its sessions (Q7). The page subscribes
+  // to both and hands the board a host that gives them, so the board draws again when either moves.
+  const chosenCurrent = useTaskBoard((s) => task !== null && (cardOf(s, task)?.current ?? false));
+  const wakes = useTaskBoard(wakesMawsOf);
+  const takesReopen = useTaskBoard(takesReopenOf);
+  const view = useTaskBoard((s) => s.view);
+  const host = useMemo(() => withRead(windowTaskBoardHost(), task, chosenCurrent, wakes, takesReopen), [task, chosenCurrent, wakes, takesReopen]);
   useEffect(() => taskBoard.show({ task }), [task]);
   useEffect(() => () => taskBoard.show(null), []);
 
-  if (state.state?.on === false) {
+  if (on === false) {
     return (
       <div data-task-board-off="" className="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-ui text-fg-muted">
         <p className="m-0">{TASKS.off}</p>
@@ -27,17 +56,17 @@ export function TaskBoardPage({ task }: { task: string | null }) {
   }
   return (
     <TaskBoard
-      board={state.board}
-      trouble={state.trouble ?? (state.board === null ? state.stateTrouble : null)}
-      closed={state.closed}
-      closedTrouble={state.closedTrouble}
-      card={(id) => chosenOf(state, id)}
+      board={board}
+      trouble={trouble}
+      closed={closed}
+      closedTrouble={closedTrouble}
+      card={(id) => (id === task ? chosenCard : chosenOf(useTaskBoard.getState(), id))}
       chosen={task}
       onChoose={(chosen) => useLayout.getState().openDestination({ kind: 'taskBoard', task: chosen })}
-      view={state.view}
+      view={view}
       onView={taskBoard.setView}
       host={host}
-      memory={state.memory}
+      memory={memory}
       onMemory={taskBoard.remember}
       onClosedShown={taskBoard.showClosed}
       onActed={taskBoard.acted}

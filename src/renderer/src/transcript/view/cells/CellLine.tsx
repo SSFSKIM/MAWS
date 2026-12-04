@@ -17,6 +17,9 @@ import { useRowSession, useTranscriptContext } from '../context';
 import { useFoldOnClick } from '../fold-on-click';
 import { Chevron, CodeText, LineCounts } from '../rows/parts';
 import { CellDetailView } from './CellDetail';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 const EDIT_COUNTS = / \+(\d+) −(\d+)$/;
 
@@ -80,7 +83,7 @@ export function CellLabel({ cell }: { cell: Cell }) {
 // The session is the row's (a subagent's transcript reads its parent's list); a transcript with no session reads none.
 function useWaitsForApproval(cell: Cell): boolean {
   const session = useRowSession();
-  return useAttention((state) => {
+  return useWhileShown(attentionStore, (state) => {
     if (session === null || cell.toolUseId === null) return false;
     const item = selectWaitingByCall(state, session).get(cell.toolUseId);
     return item?.kind === 'permission' && state.deliveries.get(item.id)?.phase !== 'closed';
@@ -92,7 +95,7 @@ function useWaitsForApproval(cell: Cell): boolean {
 // through the one list the card column's blocked calls are read from, so the row and the card never disagree.
 function useBlockedState(storeKey: string, cell: Cell): BlockedState | undefined {
   const blocked = isBlockedCell(cell);
-  return useTranscriptStore((state) => (blocked ? blockedCallsOf(state.entries[storeKey]).states.get(cell.id) : undefined));
+  return useWhileShown(transcriptStore, (state) => (blocked ? blockedCallsOf(state.entries[storeKey]).states.get(cell.id) : undefined));
 }
 
 // Board ticket 852: what a standalone call's line shows under it at rest, indented, while the line is closed: an image

@@ -51,9 +51,7 @@ function queuedDelivery(child: AppSessionId, queueId: string, signal: AbortSigna
     };
     if (signal.aborted) return abort();
     signal.addEventListener('abort', abort, { once: true });
-    off = client.on('session.eventBatch', (batch) => {
-      if (batch.appSessionId === child) observe(batch.events);
-    });
+    off = client.onSessionEvents({ appSessionId: child, kinds: ['queue.transition'] }, (batch) => observe(batch.events));
     void client.invoke('session.events', { appSessionId: child, afterSeq: null, limit: null }).then((result) => {
       if (inner.signal.aborted) return;
       if (result.ok) observe(result.value.events);

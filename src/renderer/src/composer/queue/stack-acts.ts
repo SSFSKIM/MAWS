@@ -26,10 +26,12 @@ import { toast } from '../../stores/notices';
 import { useQueueStore } from '../../stores/queue';
 import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore, type TranscriptEntry } from '../../stores/transcript';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 import { isBusy } from '../submit/submit-state';
 import { HOST_UPDATING, useHostHasThisWire } from './host-wire';
 import { STACK_WORDS, type Read, type StackRow, type TakenRow, type Unread, type WaitingRow } from './stack';
 import { recordSaysRead, storeRefusesStage, useStoreRefusesStage } from './take-back';
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
 // ---- what the transcript says (Interfaces G: the store the editor's recall reads) -----------------------------------
 
@@ -67,9 +69,9 @@ function readOfEntry(entry: TranscriptEntry | undefined): Read {
 
 /** What the session's transcript holds unread and started, read now. */
 export const readOf = (appSessionId: AppSessionId): Read => readOfEntry(useTranscriptStore.getState().entries[appSessionId]);
-/** The same, followed in a render. */
+/** The same, followed in a render while the composer is shown (perf-under-load M7, board 951: held while not, read on return). */
 export function useRead(appSessionId: AppSessionId): Read {
-  const entry = useTranscriptStore((s) => s.entries[appSessionId]);
+  const entry = useWhileShown(transcriptStore, (s) => s.entries[appSessionId]);
   return useMemo(() => readOfEntry(entry), [entry]);
 }
 

@@ -18,8 +18,9 @@ const diff = (insertions: number): GitDiff => ({ patch: '', files: [{ path: 'a.t
 const DELAY = 5;
 const wait = (ms = DELAY * 4) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function setup() {
-  const fake = fakeClient();
+// main answers an unwatch at once; `holdUnwatch` leaves each to the test (`fake.reply('git.unwatch', …)`)
+function setup({ holdUnwatch = false } = {}) {
+  const fake = fakeClient(holdUnwatch ? {} : { 'git.unwatch': undefined });
   const store = createGitStore(fake.client, { diffDelayMs: DELAY });
   return { fake, store, entry: () => store.getState().entries.get(checkoutKey(M, DIR)) };
 }
@@ -167,6 +168,92 @@ describe('git store', () => {
     expect(fake.invoked('git.diff')).toEqual([]); // nobody watches: no diff
   });
 
+  // perf-under-load M7, group C fix (board 951; scalpel-4#1): on an unwatch main ends the newest unit of the page's
+  // watches of the directory, and it has already removed the unit of a watch that failed. So a watch that replaces a
+  // released one is sent only once that release has been answered, and a failed watch is given back with no unwatch.
+  it('sends a watch that replaces a released one only after that release’s unwatch has been answered', async () => {
+    const { fake, store, entry } = setup({ holdUnwatch: true });
+    const hidden = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    hidden(true); // hidden before the watch answers: the unwatch waits for it
+    const shown = store.getState().watch(M, DIR, undefined, 'files', { diff: false }); // shown again at once
+    await wait();
+    expect(fake.invoked('git.watch'), 'the replacement waits').toHaveLength(1);
+    await fake.reply('git.watch', status());
+    await wait();
+    expect(fake.invoked('git.unwatch')).toEqual([{ directory: DIR }]);
+    expect(fake.invoked('git.watch'), 'still waiting for the unwatch to be answered').toHaveLength(1);
+    await fake.reply('git.unwatch', undefined);
+    await wait();
+    expect(fake.invoked('git.watch'), 'sent once the release has finished').toHaveLength(2);
+    await fake.reply('git.watch', status({ branch: 'next' }));
+    expect(entry()?.status?.branch).toBe('next');
+    shown();
+  });
+
+  // Landing 2 confirming review (board 951): a watch queued behind a slow release, whose holder let it go before it was
+  // sent, is never sent, so panel switches do not stack watch and unwatch round trips ahead of the last holder's watch
+  it('sends no queued watch whose holder let it go before it was sent, and the last holder’s right after the release', async () => {
+    const { fake, store, entry } = setup({ holdUnwatch: true });
+    const first = store.getState().watch(M, DIR, undefined, 'review', { diff: false });
+    await fake.reply('git.watch', status());
+    first(true); // hidden: its unwatch is slow
+    await wait();
+    expect(fake.invoked('git.unwatch')).toHaveLength(1);
+    const shown = store.getState().watch(M, DIR, undefined, 'review', { diff: false }); // shown: queued behind the release
+    shown(true); // hidden again before it was sent
+    const last = store.getState().watch(M, DIR, undefined, 'review', { diff: false }); // shown again
+    await wait();
+    expect(fake.invoked('git.watch'), 'nothing sent while the release is out').toHaveLength(1);
+    await fake.reply('git.unwatch', undefined);
+    await wait();
+    expect(fake.invoked('git.watch'), 'the last holder’s alone').toHaveLength(2);
+    expect(fake.invoked('git.unwatch'), 'nothing given back for the watch never sent').toHaveLength(1);
+    await fake.reply('git.watch', status({ branch: 'next' }));
+    expect(entry()?.status?.branch).toBe('next');
+    last();
+    await wait();
+    expect(fake.invoked('git.unwatch')).toHaveLength(2);
+  });
+
+  // board 951: the store is one per page, so tests start it over with `reset`. A release still waiting on a watch that
+  // never answered (a test's fake that holds it) is forgotten, so the next test's watch is not queued behind it.
+  it('forgets on reset a release waiting on an unanswered watch: the next watch goes at once', async () => {
+    const { fake, store, entry } = setup();
+    const stuck = store.getState().watch(M, DIR, undefined, 'review', { diff: false }); // never answered
+    stuck();
+    store.getState().reset();
+    expect(store.getState().holds()).toMatchObject({ review: 0 });
+    const next = store.getState().watch(M, DIR, undefined, 'review', { diff: false });
+    await wait();
+    expect(fake.invoked('git.watch'), 'sent at once').toHaveLength(2);
+    await fake.reply('git.watch', status({ branch: 'old' }), 0); // the forgotten watch's late answer lands nowhere
+    expect(entry()).toBeUndefined();
+    await fake.reply('git.watch', status({ branch: 'next' }));
+    expect(entry()?.status?.branch).toBe('next');
+    stuck(); // a release from before the reset touches nothing
+    next();
+    await wait();
+    expect(fake.invoked('git.unwatch')).toEqual([{ directory: DIR }]);
+  });
+
+  it('gives a failed watch back with no unwatch, so none can end the watch that replaces it', async () => {
+    const { fake, store, entry } = setup({ holdUnwatch: true });
+    const hidden = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    hidden(true);
+    const shown = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    await fake.fail('git.watch', 'machine did not answer git.watch within 40 s', 'timeout'); // main removed its unit
+    await wait();
+    expect(fake.invoked('git.unwatch'), 'nothing of it to give back').toEqual([]);
+    expect(fake.invoked('git.watch'), 'the replacement goes at once').toHaveLength(2);
+    await fake.reply('git.watch', status());
+    await wait();
+    expect(fake.invoked('git.unwatch')).toEqual([]);
+    expect(entry()?.status).toEqual(status());
+    shown();
+    await wait();
+    expect(fake.invoked('git.unwatch'), 'the replacement’s own').toEqual([{ directory: DIR }]);
+  });
+
   it('a released watcher’s disposer is idempotent', async () => {
     const { fake, store } = setup();
     const a = store.getState().watch(M, DIR);
@@ -280,5 +367,110 @@ describe('git store', () => {
     await fake.reply('git.watch', status());
     await wait();
     expect(fake.invoked('git.unwatch')).toEqual([{ directory: DIR }]);
+  });
+});
+
+// perf-under-load M7 (board 951; the spec's Design §6): what a surface that is not shown holds, and what it reads.
+describe('git store: holds by owner, a hidden surface’s release, and the diff read while nobody draws it', () => {
+  it('counts each owner’s holds, released or not', async () => {
+    const { store } = setup();
+    const files = store.getState().watch(M, DIR, undefined, 'files');
+    const cards = store.getState().watch(M, DIR, undefined, 'cards');
+    expect(store.getState().holds()).toEqual({ files: 1, cards: 1 });
+    files();
+    expect(store.getState().holds()).toEqual({ files: 0, cards: 1 });
+    cards();
+    expect(store.getState().holds()).toEqual({ files: 0, cards: 0 });
+  });
+
+  it('a release that keeps unwatches and leaves what was read, which the next watch replaces and a plain release drops', async () => {
+    const { fake, store, entry } = setup();
+    const release = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    await fake.reply('git.watch', status());
+    release(true);
+    await wait();
+    expect(fake.invoked('git.unwatch')).toEqual([{ directory: DIR }]);
+    expect(entry()?.status).toEqual(status());
+    store.getState().applyChanged({ repoRoot: '/work/repo', status: status({ branch: 'other' }), reason: 'worktree' }, M);
+    expect(entry()?.status?.branch, 'kept, not kept current').toBe('main');
+    const again = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    expect(entry()?.status?.branch, 'shown until the watch answers').toBe('main');
+    await fake.reply('git.watch', status({ branch: 'other' }));
+    expect(entry()?.status?.branch).toBe('other');
+    release(); // the kept hold given back plainly: the key is watched again, so nothing goes
+    expect(entry()?.status?.branch).toBe('other');
+    again(true);
+    again();
+    expect(entry()).toBeUndefined();
+  });
+
+  it('keeps the entry when a watch taken again answers the status it holds (its read time aside) and a diff the same files', async () => {
+    const { fake, store, entry } = setup();
+    const cards = store.getState().watch(M, DIR, undefined, 'cards');
+    await fake.reply('git.watch', status({ dirty: true }));
+    await fake.reply('git.diff', diff(3));
+    const held = entry();
+    cards(true); // hidden
+    await wait();
+    store.getState().watch(M, DIR, undefined, 'cards'); // shown again
+    await fake.reply('git.watch', status({ dirty: true, checkedAt: '2026-09-29T10:00:05.000Z' }));
+    expect(entry(), 'the same status, answered again').toBe(held);
+    await fake.reply('git.diff', diff(3));
+    expect(entry(), 'the same diff, read again').toBe(held);
+    // a change heard says something changed whatever its status (a content change to a dirty file): taken
+    store.getState().applyChanged({ repoRoot: '/work/repo', status: status({ dirty: true }), reason: 'worktree' }, M);
+    expect(entry()?.status).not.toBe(held?.status);
+  });
+
+  it('runs the diff only while a hold that draws it is current, and once when one is taken after a change', async () => {
+    const { fake, store, entry } = setup();
+    store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    await fake.reply('git.watch', status());
+    expect(fake.pending('git.diff'), 'nobody draws the change line').toBe(0);
+    const cards = store.getState().watch(M, DIR, undefined, 'cards');
+    expect(fake.pending('git.diff'), 'read now: the dirty tree has none read').toBe(1);
+    await fake.reply('git.diff', diff(3));
+    expect(entry()?.uncommitted?.files).toEqual(diff(3).files);
+    cards(true);
+    store.getState().applyChanged({ repoRoot: '/work/repo', status: status(), reason: 'worktree' }, M);
+    await wait();
+    expect(fake.pending('git.diff'), 'the read waits').toBe(0);
+    store.getState().watch(M, DIR, undefined, 'cards');
+    expect(fake.pending('git.diff'), 'once, on return').toBe(1);
+  });
+
+  // review round 1 (finding 2): what a hidden surface kept is its own, whichever hold goes last
+  it('keeps a hidden surface’s entry when another surface’s plain release is the last, in either order', async () => {
+    for (const order of ['kept first', 'plain first'] as const) {
+      const { fake, store, entry } = setup();
+      const hidden = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+      await fake.reply('git.watch', status());
+      const other = store.getState().watch(M, DIR, undefined, 'review', { diff: false });
+      if (order === 'kept first') {
+        hidden(true);
+        other();
+      } else {
+        other();
+        hidden(true);
+      }
+      await wait();
+      expect(entry()?.status, order).toEqual(status());
+      hidden();
+      expect(entry(), `${order}: given back plainly`).toBeUndefined();
+    }
+  });
+
+  it('keeps the entry while another hidden surface still keeps it, when an older kept hold is given back', async () => {
+    const { fake, store, entry } = setup();
+    const first = store.getState().watch(M, DIR, undefined, 'files', { diff: false });
+    await fake.reply('git.watch', status());
+    const second = store.getState().watch(M, DIR, undefined, 'review', { diff: false });
+    first(true);
+    second(true);
+    await wait();
+    first();
+    expect(entry()?.status, 'the second still keeps it').toEqual(status());
+    second();
+    expect(entry()).toBeUndefined();
   });
 });
