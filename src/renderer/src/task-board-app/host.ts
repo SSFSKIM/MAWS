@@ -23,8 +23,13 @@
 // (the bridge has no cancel), and its answer is let go. Bytes of another kind than the record's, or past the kind's bound, are `gone`; a page that
 // does not match the first, a call the wire did not carry, or a read the card ended, `failed`.
 //
+// A block of HTML (the Task Board's B7, §34, §36, Y26, Y27) is framed at a sealed token of main's file frames, minted for
+// its document with `layout.sealedFrame` and released with `layout.releaseFrame`, one a mount and none reused; a frame's
+// link, checked by the frame component, opens as a body's link does, in the system's browser.
+//
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
 import type { AttachedFileHost, AttachedFileLoad } from '@shared/attached-files/host';
+import type { SealedFrameHost, SealedFrameLoad } from '@shared/sealed-frame/host';
 import { ATTACHED_PAGE_BYTES, boundOf, type AttachedKind } from '@shared/attached-files/kinds';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { isUnsent } from '@shared/ipc/unsent';
@@ -114,7 +119,32 @@ async function readFile(client: MawsBridge, id: string, kind: AttachedKind, sign
   return { ok: true, url, release: () => URL.revokeObjectURL(url) };
 }
 
-export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore): TaskBoardHost & AttachedFileHost {
+// A sealed frame's token for a document, released at most once; a call the wire did not carry, or main refused, is none
+async function sealedFrame(client: MawsBridge, document: string): Promise<SealedFrameLoad> {
+  try {
+    const result = await client.invoke('layout.sealedFrame', { document });
+    if (!result.ok) return { ok: false };
+    const { token, url } = result.value;
+    let released = false;
+    return {
+      ok: true,
+      url,
+      release: () => {
+        if (released) return;
+        released = true;
+        void client.invoke('layout.releaseFrame', { token }).catch(() => {});
+      },
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardStore = theStore): TaskBoardHost & AttachedFileHost & SealedFrameHost {
+  const opening = (url: string) => {
+    if (!web(url)) return;
+    void client.invoke('layout.openExternal', { url }).catch(() => {});
+  };
   // Each key let go and not yet answered: the line it carried, the calls carrying it still out, and whether one may have
   // reached the door
   const unanswered = new Map<string, { line: BoardActLine; out: number; reached: boolean }>();
@@ -155,11 +185,10 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     get takesReopen() {
       return store.takesReopen();
     },
-    openLink(url) {
-      if (!web(url)) return;
-      void client.invoke('layout.openExternal', { url }).catch(() => {});
-    },
+    openLink: opening,
+    open: opening,
     file: (id, kind, signal) => readFile(client, id, kind, signal),
+    frame: (document) => sealedFrame(client, document),
   };
 }
 

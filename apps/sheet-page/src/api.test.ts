@@ -374,3 +374,27 @@ describe('a task’s file', () => {
     }
   });
 });
+
+// The Task Board's B7 (§33, §36, Y25): a sealed frame's ticket, minted with the credential for the document the page hands
+describe('a sealed frame’s ticket', () => {
+  const URL_OF_FRAME = `http://sealed-frame.localhost:4123/${'A'.repeat(43)}`;
+  const DOCUMENT = '<!doctype html>\n<p>a frame’s document</p>';
+
+  it('POSTs the document to /api/frames with the credential, and answers the frame host’s address', async () => {
+    const { api, calls, prove } = harness(json(200, { url: URL_OF_FRAME }));
+    prove(PAIRING);
+    expect(await api.frame(DOCUMENT)).toEqual({ ok: true, url: URL_OF_FRAME });
+    expect(calls.map((call) => [call.url, call.init.method, headersOf(call.init).get('authorization'), call.init.body, call.init.credentials])).toEqual([['/api/frames', 'POST', `Bearer ${CREDENTIAL}`, DOCUMENT, 'omit']]);
+  });
+
+  it('answers failed unproven (asking nothing), for a refusal, and for an address that is not the frame host’s', async () => {
+    const unproven = harness(json(200, { url: URL_OF_FRAME }));
+    expect(await unproven.api.frame(DOCUMENT)).toEqual({ ok: false, why: 'failed' });
+    expect(unproven.calls).toEqual([]);
+    for (const answer of [json(413, { why: 'too-large' }), json(503, {}), json(200, { url: 'http://sheet.localhost:4123/x' }), json(200, { url: 'https://example.com/x' }), json(200, { url: 'not an address' }), json(200, {}), async () => Promise.reject(new TypeError('failed'))]) {
+      const { api, prove } = harness(answer);
+      prove(PAIRING);
+      expect(await api.frame(DOCUMENT)).toEqual({ ok: false, why: 'failed' });
+    }
+  });
+});

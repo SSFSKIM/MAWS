@@ -8,7 +8,8 @@
 // 2026-11-28-task-board-b2-local-page.md §9, §12): the snapshot, the closed tasks, one task, and an act, whose body is
 // each line as `lineText` writes it, one a line, so the same line sent again is the same bytes (P10, P11). And a task's
 // file (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33, §35, Y18): its bytes with
-// the kind the service read from them, which the page draws from memory.
+// the kind the service read from them, which the page draws from memory. And a sealed frame's ticket (§33, §36, Y25): the
+// address the frame host serves a document at, which the page frames; never the board's own route, so the board on or off.
 import { DoorStateSchema, type DoorState } from '@shared/ipc/schema/sheet';
 import { SheetImageTypeSchema, SheetModelSchema, SheetPutResultSchema, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetLine, type SheetModel, type SheetPutResult } from '@shared/sheet/model';
 import type * as z from 'zod';
@@ -34,6 +35,8 @@ export type TaskAnswer = { ok: true; read: TaskRead } | { ok: false; why: 'unpro
 // A task's file: its bytes and the kind the service read from them, or `gone` (no such file, 404), or `failed` (no proven
 // connection, a failure, an answer of another kind or none, or a read ended by its signal)
 export type FileAnswer = { ok: true; kind: AttachedKind; bytes: Blob } | { ok: false; why: 'gone' | 'failed' };
+// A sealed frame's address on the frame host, or `failed`
+export type FrameAnswer = { ok: true; url: string } | { ok: false; why: 'failed' };
 
 export interface Api {
   pair(code: string): Promise<PairAnswer>;
@@ -51,11 +54,13 @@ export interface BoardApi {
   task(id: string): Promise<TaskAnswer>; // one task; an id that is no task's id is no such task, and nothing is asked
   act(lines: readonly BoardActLine[]): Promise<BoardActResult>; // not made, a failure, a 5xx or no answer in time: `failed`
   file(id: string, signal: AbortSignal): Promise<FileAnswer>; // a task's file's bytes; an id that is no file's id is `gone`, and nothing is asked
+  frame(document: string): Promise<FrameAnswer>; // a ticket for a sealed frame's document; not made, refused or not answered: `failed`
 }
 
 export const PUT_WAIT_MS = 30_000; // a Send with no answer by then failed, and is offered again under the same keys
 export const UNPAIR_WAIT_MS = 10_000; // an Unpair with no answer by then is not confirmed (the pairing is forgotten already)
 export const ACT_WAIT_MS = 30_000; // an act with no answer by then failed, and is offered again under the same key (P11)
+const FRAME_HOST = 'sealed-frame.localhost'; // the page server's frame host (src/mawsd/sheet-page/headers.ts)
 const sheetPath = (session: string) => `/api/sheets/${encodeURIComponent(session)}`;
 const bodyQuery = (of: SheetBodyRequest) => ('ref' in of ? `ref=${of.ref}` : 'text' in of ? `text=${of.text}` : `upload=${encodeURIComponent(of.upload.slice('uploads/'.length))}`);
 const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed', message });
@@ -215,6 +220,18 @@ export function createApi(deps: ApiDeps): Api & BoardApi {
         const kind = response.headers.get('Content-Type');
         if (response.status !== 200 || !ATTACHED_KINDS.includes(kind as AttachedKind)) return { ok: false, why: 'failed' };
         return { ok: true, kind: kind as AttachedKind, bytes: await response.blob() };
+      } catch {
+        return { ok: false, why: 'failed' };
+      }
+    },
+
+    async frame(document) {
+      try {
+        const response = await authorized('/api/frames', { method: 'POST', headers: { 'Content-Type': 'text/html; charset=utf-8' }, body: document });
+        if (response === 'unproven' || response.status !== 200) return { ok: false, why: 'failed' };
+        const { url } = await read(response);
+        // an address of the frame host and of nothing else, which the page's own policy alone would let it frame
+        return typeof url === 'string' && new URL(url).hostname === FRAME_HOST ? { ok: true, url } : { ok: false, why: 'failed' };
       } catch {
         return { ok: false, why: 'failed' };
       }

@@ -12,6 +12,7 @@
 @source "../../../../src/renderer/src/sheet";
 @source "../../../../src/renderer/src/task-board";
 @source "../../../../src/renderer/src/attached-files";
+@source "../../../../src/renderer/src/sealed-frame";
 @source "../../../../src/renderer/src/request-card";
 @source "../../../../src/renderer/src/transcript/view/markdown";
 

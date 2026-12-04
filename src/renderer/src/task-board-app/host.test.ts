@@ -280,3 +280,38 @@ describe('appTaskBoardHost’s files', () => {
     expect(await load).toEqual({ ok: false, why: 'failed' });
   });
 });
+
+// The Task Board's B7 (§34, §36, Y26, Y27): a frame at a sealed token of main's, minted for its document and released
+describe('appTaskBoardHost’s frames', () => {
+  const TOKEN = 'ab'.repeat(16);
+  const store = { current: () => true, wakesMaws: () => false, takesReopen: () => false };
+
+  it('asks main for a sealed token for each document, one a frame, answers its address, and releases the token once', async () => {
+    const fake = fakeClient({ 'layout.sealedFrame': { token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }, 'layout.releaseFrame': undefined });
+    const host = appTaskBoardHost(fake.client, store);
+    const first = await host.frame('<p>one</p>');
+    const second = await host.frame('<p>one</p>');
+    expect(fake.invoked('layout.sealedFrame')).toEqual([{ document: '<p>one</p>' }, { document: '<p>one</p>' }]); // none reused
+    expect(first).toMatchObject({ ok: true, url: `maws-artifact://${TOKEN}/frame.html` });
+    if (!first.ok || !second.ok) throw new Error('not framed');
+    first.release();
+    first.release();
+    expect(fake.invoked('layout.releaseFrame')).toEqual([{ token: TOKEN }]);
+  });
+
+  it('answers no address where main refused the token, or the wire did not carry the call', async () => {
+    const refused = fakeClient();
+    const host = appTaskBoardHost(refused.client, store);
+    const asked = host.frame('<p>one</p>');
+    await refused.fail('layout.sealedFrame', 'too many file frames in this window');
+    expect(await asked).toEqual({ ok: false });
+    const gone = appTaskBoardHost({ ...fakeClient().client, invoke: () => Promise.reject(new Error('the bridge is gone')) }, store);
+    expect(await gone.frame('<p>one</p>')).toEqual({ ok: false });
+  });
+
+  it('opens a frame’s link as a body’s, in the system’s browser', () => {
+    const fake = fakeClient({ 'layout.openExternal': undefined });
+    appTaskBoardHost(fake.client, store).open('https://example.com/a');
+    expect(fake.invoked('layout.openExternal')).toEqual([{ url: 'https://example.com/a' }]);
+  });
+});

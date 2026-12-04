@@ -1542,7 +1542,7 @@ test.describe('HTML on a card (B7 M6)', () => {
     await expect(body.locator('p b')).toHaveText('bold');
     for (const text of ['<span onclick="alert(1)">clicked</span>', '<img src="https://images.example.com/x.png">', '<a href="https://example.com/a">a link</a>', '<your-token>', '<to-human>', '</to-human>']) await expect(body).toContainText(text);
     await expect(body.locator('[onclick], img, a[href^="https://example.com"]')).toHaveCount(0);
-    await expect(body.locator('strong')).toHaveText('bold');
+    await expect(body.locator('[data-streamdown="strong"]')).toHaveText('bold');
     await expect(body.locator('iframe')).toHaveCount(12, { timeout: 15_000 });
     const notRun = body.locator('[data-frame-not-run]');
     await expect(notRun).toHaveCount(1);

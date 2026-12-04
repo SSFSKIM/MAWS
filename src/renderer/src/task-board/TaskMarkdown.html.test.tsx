@@ -63,7 +63,7 @@ describe('a block of HTML (Y28, Y29, K35)', () => {
     expect(view.container.querySelectorAll('script, [onclick], img')).toHaveLength(0);
     expect((window as { ranInTheBoard?: boolean }).ranInTheBoard).toBeUndefined();
     expect(view.container.textContent).not.toContain('ok'); // the block's text is the frame's, not the board's
-    expect(view.container.querySelector('strong')!.textContent).toBe('this'); // what follows the blank line is Markdown
+    expect(view.container.querySelector('[data-streamdown="strong"]')!.textContent).toBe('this'); // what follows the blank line is Markdown
     const paragraphs = [...view.container.querySelectorAll('p')].map((p) => p.textContent);
     expect(paragraphs).toEqual(['Before.', 'After this.']);
   });
@@ -78,7 +78,7 @@ describe('a block of HTML (Y28, Y29, K35)', () => {
   it('runs a frame to its blank line, and what follows is Markdown', async () => {
     const { view, minted } = await draw('<div>\nrow **one**\n\n**after**');
     expect(minted.map((document) => document.endsWith('<div>\nrow **one**'))).toEqual([true]);
-    expect([...view.container.querySelectorAll('strong')].map((strong) => strong.textContent)).toEqual(['after']);
+    expect([...view.container.querySelectorAll('[data-streamdown="strong"]')].map((strong) => strong.textContent)).toEqual(['after']);
   });
 
   it(`draws ${FRAMES_MAX} frames a body, and a further block as its source under "Not run here." (K37)`, async () => {
@@ -115,7 +115,7 @@ describe('what is not a frame (Y28)', () => {
     const one = await draw('<to-human>\nOne paragraph with **bold**\n</to-human>');
     expect(one.view.container.textContent).toContain('<to-human>');
     expect(one.view.container.textContent).toContain('</to-human>');
-    expect(one.view.container.querySelector('strong')!.textContent).toBe('bold');
+    expect(one.view.container.querySelector('[data-streamdown="strong"]')!.textContent).toBe('bold');
     cleanup();
     const two = await draw('<to-human>\nPara1\n\nPara2\n</to-human>');
     const paragraphs = [...two.view.container.querySelectorAll('p')].map((p) => p.textContent);

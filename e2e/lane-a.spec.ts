@@ -2663,8 +2663,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect.poll(async () => (await insideFrame(first)).color, { timeout: 10_000 }).toBe(other.fg);
     await page.evaluate((next) => void (document.documentElement.dataset.theme = next), theme);
     await expect.poll(async () => (await insideFrame(first)).color, { timeout: 10_000 }).toBe(light.fg);
-    // the unasked post (made at the frame's load, and again at the second load) opened nothing; presses on the mailto,
-    // the local and the tailnet link open nothing; the web link opens once, in the browser, and makes no window
+    // the unasked post (made 300 ms after each load of the frame) opened nothing; presses on the mailto, the local and
+    // the tailnet link open nothing; the web link opens once, in the browser, and makes no window
+    await page.waitForTimeout(1_000); // past the last load's unasked post, so it cannot meet a press
     expect(openings()).toEqual([]);
     const box = (await first.boundingBox())!;
     const press = (i: number) => page.mouse.click(box.x + linkPoint(i).x, box.y + linkPoint(i).y);

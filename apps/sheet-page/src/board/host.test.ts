@@ -16,7 +16,7 @@ const BUSY: BoardActResult = { ok: false, why: 'busy', message: 'The board is bu
 function harness(current: (task: string) => boolean = () => true, wakesMaws = () => false, answer: () => BoardActResult = () => APPLIED, takesReopen = () => true) {
   const sent: BoardActLine[][] = [];
   let pairing = 0;
-  const api = { act: vi.fn(async (lines: readonly BoardActLine[]) => (sent.push([...lines]), answer())), file: vi.fn() };
+  const api = { act: vi.fn(async (lines: readonly BoardActLine[]) => (sent.push([...lines]), answer())), file: vi.fn(), frame: vi.fn() };
   return { host: pageBoardHost({ api, current, pairing: () => pairing, wakesMaws, takesReopen }), api, sent, repair: () => void (pairing += 1) };
 }
 
@@ -149,7 +149,7 @@ describe('the page’s board host', () => {
 
   it('opens a link in a new tab with no opener and no referrer', () => {
     const open = vi.fn();
-    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn() }, current: () => true, pairing: () => 0, wakesMaws: () => false, takesReopen: () => false, open });
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn() }, current: () => true, pairing: () => 0, wakesMaws: () => false, takesReopen: () => false, open });
     host.openLink('https://console.example.com/login');
     expect(open).toHaveBeenCalledWith('https://console.example.com/login', '_blank', 'noopener,noreferrer');
   });
@@ -160,7 +160,7 @@ describe('the page’s board host’s files', () => {
   const ID = 'cd'.repeat(32);
   const files = (answer: Awaited<ReturnType<BoardApi['file']>>) => {
     const file = vi.fn(async () => answer);
-    return { host: pageBoardHost({ api: { act: vi.fn(), file }, current: () => true, pairing: () => 0, wakesMaws: () => false, takesReopen: () => false }), file };
+    return { host: pageBoardHost({ api: { act: vi.fn(), file, frame: vi.fn() }, current: () => true, pairing: () => 0, wakesMaws: () => false, takesReopen: () => false }), file };
   };
 
   it('asks the api for the file under the card’s signal and answers an object URL of its bytes, which release revokes', async () => {
@@ -183,5 +183,31 @@ describe('the page’s board host’s files', () => {
     expect(await files({ ok: true, kind: 'image/png', bytes: new Blob([new Uint8Array(16 * 1024 * 1024 + 1)]) }).host.file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
     expect(await files({ ok: false, why: 'gone' }).host.file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
     expect(await files({ ok: false, why: 'failed' }).host.file(ID, 'image/png', new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+  });
+});
+
+// The Task Board's B7 (§36, Y25, Y27): a frame at a ticket minted for its document, and a frame's link opened as a body's
+describe('the page’s board host’s frames', () => {
+  const URL_OF_FRAME = `http://sealed-frame.localhost:4123/${'A'.repeat(43)}`;
+
+  it('mints a ticket for each document it is handed, one call a frame, and answers its address; a refusal is no address', async () => {
+    const frame = vi.fn<BoardApi['frame']>(async () => ({ ok: true, url: URL_OF_FRAME }));
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame }, current: () => true, pairing: () => 0, wakesMaws: () => false, takesReopen: () => false });
+    const first = await host.frame('<p>one</p>');
+    const second = await host.frame('<p>one</p>');
+    expect(frame.mock.calls).toEqual([['<p>one</p>'], ['<p>one</p>']]); // none reused
+    expect(first).toMatchObject({ ok: true, url: URL_OF_FRAME });
+    if (first.ok) first.release(); // forgets it: nothing is asked of the page server
+    expect(second.ok).toBe(true);
+    expect(frame).toHaveBeenCalledTimes(2);
+    frame.mockResolvedValueOnce({ ok: false, why: 'failed' });
+    expect(await host.frame('<p>two</p>')).toEqual({ ok: false });
+  });
+
+  it('opens a frame’s link as a body’s: a new tab with no opener and no referrer', () => {
+    const open = vi.fn();
+    const host = pageBoardHost({ api: { act: vi.fn(), file: vi.fn(), frame: vi.fn() }, current: () => true, pairing: () => 0, wakesMaws: () => false, takesReopen: () => false, open });
+    host.open('https://example.com/a');
+    expect(open).toHaveBeenCalledWith('https://example.com/a', '_blank', 'noopener,noreferrer');
   });
 });

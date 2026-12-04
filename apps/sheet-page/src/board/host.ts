@@ -15,8 +15,13 @@
 // lower case from getRandomValues, which a page that is no secure context has (T21). A link opens in a new tab that has
 // no opener. A task's file (the Task Board's B7, §35, Y18) is fetched with the credential and drawn from an object URL of
 // its bytes, which the card releases; bytes the service read as another kind than the record's, or past the kind's
-// bound, are `gone`.
+// bound, are `gone`. A block of HTML (§36, Y25, Y27) is framed at a ticket the page mints for its document with the
+// credential (`POST /api/frames`), one a mount and none reused: a ticket the frame host has dropped (its credential's 64
+// are shared with the sheet's frames, the oldest dropped first) answers 404, and the frame mints again. Releasing a
+// ticket forgets it; the frame host drops it in its turn. A frame's link, checked by the frame component, opens as a
+// body's link does: a new tab with no opener and no referrer.
 import type { AttachedFileHost } from '@shared/attached-files/host';
+import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { boundOf } from '@shared/attached-files/kinds';
 import type { BoardActLine, BoardActResult } from '@shared/task-board/model';
 import { BOARD_WORDS, verdictFor, type TaskBoardHost } from '../../../../src/renderer/src/task-board';
@@ -40,13 +45,14 @@ function newKey(): string {
 const settled = (key: string, result: BoardActResult) => (result.ok ? verdictFor(result, key) !== undefined : result.why === 'refused');
 
 export function pageBoardHost(deps: {
-  api: Pick<BoardApi, 'act' | 'file'>;
+  api: Pick<BoardApi, 'act' | 'file' | 'frame'>;
   current(task: string): boolean; // the board's store's P21
   pairing(): number; // the board's store's pairing, which a line is kept under
   wakesMaws(): boolean; // the board's last snapshot read's word, false where absent (P12)
   takesReopen(): boolean; // the board's store's word that the door takes a reopen (B6's W19)
   open?: (url: string, target: string, features: string) => unknown;
-}): TaskBoardHost & AttachedFileHost {
+}): TaskBoardHost & AttachedFileHost & SealedFrameHost {
+  const opening = (url: string) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer'));
   const unanswered = new Map<string, BoardActLine>(); // each key let go and not yet answered, with the line it carried
   let under = deps.pairing();
   return {
@@ -74,7 +80,12 @@ export function pageBoardHost(deps: {
     get takesReopen() {
       return deps.takesReopen();
     },
-    openLink: (url) => void (deps.open ? deps.open(url, '_blank', 'noopener,noreferrer') : window.open(url, '_blank', 'noopener,noreferrer')),
+    openLink: opening,
+    open: opening,
+    async frame(document) {
+      const answer = await deps.api.frame(document);
+      return answer.ok ? { ok: true, url: answer.url, release: () => {} } : { ok: false };
+    },
     async file(id, kind, signal) {
       const answer = await deps.api.file(id, signal);
       if (!answer.ok) return answer;
