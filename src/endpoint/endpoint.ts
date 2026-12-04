@@ -342,11 +342,13 @@ export class Endpoint implements EndpointModule {
     const log = (line: string) => this.#services?.log(line);
     const sink = options.sheetReach;
     this.#reach = sink === undefined || !this.sheetCardsOffered() ? null : new SheetReachBeat({ sink, reach: () => this.#reachNow(), ...(options.sheetReachBeatMs === undefined ? {} : { beatMs: options.sheetReachBeatMs }), log });
-    const target = () => {
-      const enrollment = this.#state?.enrolled ? this.#state.enrollment : null;
-      if (enrollment?.state !== 'org-listed' || this.#services === null) return null;
-      return { hub: enrollment.hub, credentials: enrollment.credentials, ref: this.#services.machine.ref };
+    // the enrollment written, listed or not (what the hosted store's link is named under), and the same while listed
+    const enrollment = () => {
+      const written = this.#state?.enrolled ? this.#state.enrollment : null;
+      if (written === null || this.#services === null) return null;
+      return { hub: written.hub, credentials: written.credentials, ref: this.#services.machine.ref };
     };
+    const target = () => (this.#state?.enrollment?.state === 'org-listed' ? enrollment() : null);
     // The hosted store: its engine exists only where a kind was given, and the hello says `store` only then
     const kinds = options.store?.kinds ?? [];
     const byName = new Map(kinds.map((kind) => [kind.name, kind]));
@@ -383,6 +385,7 @@ export class Endpoint implements EndpointModule {
         : new StoreEngine({
             kinds,
             target,
+            enrollment,
             http: this.deps,
             send: (frame) => this.hub.send(frame),
             readOrg: () => this.#syncAfter().then((read) => read?.caughtUp === true),

@@ -4,16 +4,16 @@
 //
 // The link, for the whole engine:
 //   off    a welcome that lists `store`: `store-ready` is sent (ready); one that does not: nothing (off)
-//   ready  a `store-ask`: the link, `sites` and the enrollment's target are taken, every kind's pass is forced, the org's
-//          state is read (named)
+//   ready  a `store-ask`: the link, `sites` and the enrollment it is under are taken, every kind's pass is forced, the
+//          org's state is read (named)
 //   named  a `store-ask` of the same link: `sites` taken, `lists` forces every pass; of another link: as an end, then as
 //          ready's; the org's state read afresh on the link and caught up: fresh
 //   any    the link ended: the epoch rises, the link, `sites` and fresh are cleared, list numbers start again (off)
-// A named link carries the enrollment it was named under: every call of it is made with that target, and from the moment
-// the enrollment written is another (`target()`, read at every look at the link, with no await) the link is not the
-// present one: the engine acts at once as on `enrollmentChanged`, and the endpoint's own call of it, once the new key is
-// imported, finds nothing more to drop. An enrollment is written before its key is imported, and nothing of the old one
-// (a pass, a sweep, an answer kept in memory) goes to the new one's hub, or the old one's, in between.
+// A named link carries the enrollment it was named under (`enrollment()`, listed or not), and every call of it is made
+// with that hub, credential and ref. Every look at the link reads the enrollment written, with no await: another one
+// ends the link at once, as `enrollmentChanged` does (the endpoint tells the engine in the same step it writes one, and
+// this is the engine's own guard); the same one not listed now (`target()` null: a demotion) pauses it, no call made and
+// the link kept, and the passes and the sweep go on from where they were once it is listed again.
 // No call is made in off or ready. Lists, records and files go in named, fresh or not: they are the machine's own
 // records and prove nothing of a member. The presses call and every door wait for fresh: a sweep (road.ts) is asked for
 // when the state becomes fresh on a link, by a `store-ask` that says `presses`, and by its own retry.
@@ -34,8 +34,10 @@ import { backoffMs, jittered, STORE_TIMING, type StoreTiming } from './timing';
 
 export type StoreEngineDeps = {
   kinds: readonly StoreKind[];
-  /** The enrollment's hub, credential and ref, as HubLink's. */
+  /** The enrollment's hub, credential and ref, as HubLink's, while it is listed; null otherwise. */
   target(): HubTarget | null;
+  /** The same of the enrollment written, listed or not: what a link is named under. */
+  enrollment(): HubTarget | null;
   http: HubDeps;
   /** HubLink.send. */
   send(frame: StoreReadyFrame): boolean;
@@ -90,7 +92,7 @@ export function answeredIn(state: () => EndpointState | null): StoreEngineDeps['
   };
 }
 
-type Named = { at: 'named'; link: number; sites: readonly string[]; fresh: boolean; target: HubTarget | null };
+type Named = { at: 'named'; link: number; sites: readonly string[]; fresh: boolean; enrollment: HubTarget | null; paused: boolean };
 type LinkState = { at: 'off' } | { at: 'ready' } | Named | { at: 'stopped' };
 
 /** The same enrollment as the store's calls see it: its hub, its machine and its credentials (or none on either side). */
@@ -134,7 +136,7 @@ export class StoreEngine {
           kind,
           timing: this.#timing,
           http: deps.http,
-          target: () => this.#named()?.target ?? null,
+          target: () => this.#named()?.enrollment ?? null,
           readOnly: () => deps.readOnly(),
           hold: (reason) => deps.hold(reason),
           now: () => deps.now(),
@@ -158,7 +160,7 @@ export class StoreEngine {
       http: deps.http,
       link: () => {
         const named = this.#named();
-        return named === null ? null : { epoch: this.#epoch, fresh: named.fresh, target: named.target };
+        return named === null ? null : { epoch: this.#epoch, fresh: named.fresh, target: named.enrollment };
       },
       scratch: () => deps.scratch(),
       hold: (reason) => deps.hold(reason),
@@ -209,7 +211,7 @@ export class StoreEngine {
     if (state.at === 'named') this.#end('ready');
     this.#load();
     this.#epoch += 1;
-    this.#state = { at: 'named', link: frame.link, sites: frame.sites, fresh: false, target: this.#deps.target() };
+    this.#state = { at: 'named', link: frame.link, sites: frame.sites, fresh: false, enrollment: this.#deps.enrollment(), paused: false };
     this.#each((sync) => sync.request({ forced: true, lists: frame.lists }));
     this.#readOrg(this.#epoch);
   }
@@ -248,16 +250,34 @@ export class StoreEngine {
   }
 
   /**
-   * The named link, while the enrollment written is the one it was named under; where it is not, the link ends now, as
-   * at `enrollmentChanged`, and null is answered. Every look at the link goes through here, so no call starts after.
+   * The named link, while the enrollment written is the one it was named under and is listed. Another enrollment ends the
+   * link now, as `enrollmentChanged`; the same one not listed pauses it. Either way null is answered, and every look at
+   * the link goes through here, so no call starts after. A pause that ends asks the passes and the sweep again.
    */
   #named(): Named | null {
     const state = this.#state;
     if (state.at !== 'named') return null;
-    if (sameTarget(this.#deps.target(), state.target)) return state;
-    this.#deps.log('endpoint: the store\'s link was named under an enrollment no longer written; it ends, and what was held of it is dropped');
-    this.enrollmentChanged();
-    return null;
+    if (!sameTarget(this.#deps.enrollment(), state.enrollment)) {
+      this.#deps.log('endpoint: the store\'s link was named under an enrollment no longer written; it ends, and what was held of it is dropped');
+      this.enrollmentChanged();
+      return null;
+    }
+    if (this.#deps.target() === null) {
+      if (!state.paused) this.#deps.log('endpoint: the store\'s link waits: its enrollment is not listed now');
+      state.paused = true;
+      return null;
+    }
+    if (state.paused) {
+      state.paused = false;
+      const epoch = this.#epoch;
+      // asked once this look is answered: a pass or a sweep the pause cut off is not re-armed by itself
+      queueMicrotask(() => {
+        if (epoch !== this.#epoch || this.#state.at !== 'named') return;
+        this.#each((sync) => sync.request());
+        if (this.#state.fresh) this.#road.request();
+      });
+    }
+    return state;
   }
 
   async stop(): Promise<void> {

@@ -210,6 +210,9 @@ const samePins = (a: Pins, b: Pins) => a.recoveryPub === b.recoveryPub && a.root
  * enrollment record, then the org file with the code's pins, kept as it is when it is the same org's under the same
  * recovery key, so a re-enrollment never lowers the high-water mark. It runs in the org view's queue, the ledger it
  * keeps read there: a grant or an adoption that landed while the enrollment was at the hub is not written over.
+ *
+ * The key the endpoint will hold is imported before the first write, so the writes and `keyChanged` run in one step:
+ * nothing that awaits sees the new enrollment written with the old key, link or store still in place.
  */
 export function writeEnrollment(ctx: EnrollContext, key: SigningKey, keepLedger: boolean, enrollment: EnrollmentFile, pins: Pins): Promise<void> {
   return ctx.org.exclusive(async () => {
@@ -217,13 +220,15 @@ export function writeEnrollment(ctx: EnrollContext, key: SigningKey, keepLedger:
     refuseOtherOrg(state, enrollment.org, pins);
     const id = await keyId(key.pub);
     const jwk = (await crypto.subtle.exportKey('jwk', key.privateKey)) as JsonWebKey;
+    const held = await importSigningKey(jwk);
+    // nothing awaits from here to `keyChanged`
     if (state.claimRecords({ org: enrollment.org, hub: enrollment.hub, recoveryPub: pins.recoveryPub }, ctx.deps.now())) ctx.recordsMoved();
     const kept = keepLedger ? state.ledger : null;
     state.setMachineKey({ version: 1, keyId: id, jwk, created: new Date(ctx.deps.now()).toISOString() });
     state.setLedger(kept === null ? { version: 1, heldKeys: [id], grants: {}, highWater: {} } : { ...kept, heldKeys: [...kept.heldKeys.filter((k) => k !== id), id] });
     state.setEnrollment(enrollment);
     pinOrg(state, enrollment.org, pins);
-    ctx.keyChanged(await importSigningKey(jwk));
+    ctx.keyChanged(held);
   });
 }
 
