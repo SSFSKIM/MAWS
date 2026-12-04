@@ -309,16 +309,17 @@ export class Store extends DurableObject<Env> {
 
   /** The member's bytes are in the bucket for `admission` (`StoreCopy.held`, which also shows any copy of the machine's
    * that waited for them); a press of theirs may now bring the file. `not-wanted`, and what was written deleted, as for
-   * a machine's upload. */
+   * a machine's upload; and `not-wanted` too where the member's upload is no longer admitted (`StoreInbox.admitted`),
+   * the file's row and its day left as they are. */
   async uploadHeld(member: MemberId, sha256: Hex64, size: number, admission: string): Promise<Answer<StoreBytesAnswer>> {
     const now = this.now();
     this.applyDue(now);
-    const held = this.purging === undefined && this.copy.held(sha256, size, admission, now);
+    const held = this.purging === undefined && this.inbox.admitted(member, sha256) && this.copy.held(sha256, size, admission, now);
     if (held) this.inbox.uploaded(member, sha256, now);
     this.tell();
     if (!held) await this.discard(sha256);
     await this.schedule();
-    return held ? { ok: true, value: { v: 1, sha256, size } } : { ok: false, error: 'not-wanted', message: 'the file is being removed' };
+    return held ? { ok: true, value: { v: 1, sha256, size } } : { ok: false, error: 'not-wanted', message: 'the file is being removed, or the upload is no longer admitted: send it again' };
   }
 
   /**
