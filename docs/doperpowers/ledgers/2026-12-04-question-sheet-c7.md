@@ -77,6 +77,8 @@ Approved by the dispatcher on 2026-12-04 as written below, with the reading "eit
 
 ## Reviews
 
+- High, the visibility's build (`b44875dac..d9015ca89`), round 1: "incorrect", ten findings, all to fix (a fix wave on `question-sheet-c7-channel`). Paths that could show text: placement hearings dropped while a live entry's binding is unknown; a binding change not invalidating the keeper (which narrows the build's first departure: equal app ids are no proof of a current binding); a rebinding heard during an outstanding lookup with K ≠ S; placement-history overflow read as an absent lane; the history cursor checked once only; a legacy cursor with a newline opening as a sheet cursor. Paths that hide or fail availability: the snapshot's "not yet" turned to false at publish; catch-up forgetting unresolved entries; a live row ranked before every required placement is read; binding lookups not coalesced (which replaces the build's third departure). The build's second departure (a page with an unrankable entry is read again) stands.
+
 ## Live runs
 
 ## Logged instead of fixed
