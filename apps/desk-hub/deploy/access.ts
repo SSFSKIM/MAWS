@@ -161,10 +161,12 @@ type App = Named & { destinations?: Array<{ type?: string; uri?: string }> };
 export const destinationsOf = (app: { destinations?: Array<{ uri?: string }> }): string[] => (app.destinations ?? []).flatMap((d) => (typeof d.uri === 'string' ? [d.uri] : []));
 
 /** The site hosts the `<worker>` application lists beside the hub's own host, in its order; none while it does not
- * exist. Read before a plan is made, so that a deploy keeps every site a deploy before it added. */
+ * exist. Read before a plan is made, so that a deploy keeps every site a deploy before it added; read by id, so its
+ * destinations are certainly whole (a list's record is not relied on for them). */
 export async function listedSites(api: CfApi, worker: string, hubHost: string): Promise<string[]> {
-  const app = (await listAll<App>(api, '/access/apps')).find((a) => a.name === worker);
-  return app ? destinationsOf(app).filter((uri) => uri !== hubHost) : [];
+  const found = (await listAll<App>(api, '/access/apps')).find((a) => a.name === worker);
+  if (!found) return [];
+  return destinationsOf(await api.request<App>('GET', `/access/apps/${found.id}`)).filter((uri) => uri !== hubHost);
 }
 
 /** Joins the sites the application lists with the ones an input names: the listed first, in their order. */
