@@ -4,13 +4,9 @@
 // 'self' such a file could be loaded as a script, a worker or a service worker and would then press as the owner. A
 // policy's path stops counting once a request is redirected, so the site answers /assets/… and /sw.js with the file or
 // a 404, never a redirect (site.ts). Runtime-neutral: the site's suites and its deploy read these as the Workers do.
-
-/**
- * The sealed frame's policy, B7's `SEALED_FRAME_POLICY` (src/shared/sealed-frame/policy.ts) as its first landing holds
- * it, here until that file is on master: the milestone that first finds it there imports it and deletes this copy.
- */
-export const INTERIM_FRAME_POLICY =
-  "sandbox allow-scripts; default-src https: wss: data: blob: 'unsafe-inline' 'unsafe-eval'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+// The frame's policy is B7's one constant, imported by path as the Workers bundle the hub's shared code, so the frame
+// host serves a block under exactly the policy every other surface does.
+import { SEALED_FRAME_POLICY } from '../../../src/shared/sealed-frame/policy';
 
 /** On every answer the site's Worker makes itself (`host`: the site's own, `frameOrigin`: the frame host's origin). */
 export function siteHeaders(host: string, frameOrigin: string): Record<string, string> {
@@ -45,7 +41,7 @@ export function siteHeaders(host: string, frameOrigin: string): Record<string, s
 export function frameHeaders(siteOrigin: string): Record<string, string> {
   return {
     'Content-Type': 'text/html; charset=utf-8',
-    'Content-Security-Policy': `${INTERIM_FRAME_POLICY}; frame-ancestors ${siteOrigin}`,
+    'Content-Security-Policy': `${SEALED_FRAME_POLICY}; frame-ancestors ${siteOrigin}`,
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'Cache-Control': 'no-store',

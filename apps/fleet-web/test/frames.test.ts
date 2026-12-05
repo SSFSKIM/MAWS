@@ -5,7 +5,8 @@
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { startLocalHub, type LocalHub } from '../../desk-hub/test/support/local';
 import { frameDocument } from '../worker/frames';
-import { frameHeaders, INTERIM_FRAME_POLICY } from '../worker/policy';
+import { SEALED_FRAME_POLICY } from '../../../src/shared/sealed-frame/policy';
+import { frameHeaders } from '../worker/policy';
 import { FRAMES_ORIGIN, fleetSiblings, SITE_ORIGIN } from './support/site';
 
 let hub: LocalHub;
@@ -26,7 +27,7 @@ describe('the frame host', () => {
     expect(await answer.text()).toBe(frameDocument(SITE_ORIGIN));
     const headers = Object.fromEntries(answer.headers);
     for (const [name, value] of Object.entries(frameHeaders(SITE_ORIGIN))) expect(headers[name.toLowerCase()], name).toBe(value);
-    expect(headers['content-security-policy']).toBe(`${INTERIM_FRAME_POLICY}; frame-ancestors ${SITE_ORIGIN}`);
+    expect(headers['content-security-policy']).toBe(`${SEALED_FRAME_POLICY}; frame-ancestors ${SITE_ORIGIN}`);
     expect(headers['content-security-policy']).toMatch(/^sandbox allow-scripts;/);
     expect(headers['x-frame-options']).toBeUndefined();
     expect(frameDocument(SITE_ORIGIN)).toContain(JSON.stringify(SITE_ORIGIN));
