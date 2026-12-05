@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep } from '../../../test/support/task-board-records';
 import { BOARD_OUTPUT_MAX } from './cli';
-import { createTaskBoardService, type TaskBoardServiceDeps } from './service';
+import { createTaskBoardServiceWithStore, type TaskBoardServiceDeps } from './service';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -26,7 +26,7 @@ const KEY = '0b0a0d00-0000-4000-8000-000000000001';
 // The service over a scratch sminos home, with `cli` named in MAWS_SMINOS_CLI.
 function service(cli: string, { shell = {}, timing }: { shell?: Record<string, string>; timing?: TaskBoardServiceDeps['timing'] } = {}) {
   const home = tempDir();
-  const board = createTaskBoardService({
+  const board = createTaskBoardServiceWithStore({
     home: Promise.resolve(home),
     shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli, ...shell }),
     env: {},
