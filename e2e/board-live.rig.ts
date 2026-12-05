@@ -1583,7 +1583,14 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       page().on('console', (message) => void heard.push(`${message.type()}: ${message.text().slice(0, 600)}`));
       try {
         await openBoard();
-        await openTab().click();
+        // the relaunched board restores step 21's choice, the closed b7.shown, once its card is read, and a card chosen
+        // closed shows the Closed tab unless Open was pressed with that card chosen (TaskBoard's `tab`): a press before
+        // the restore lands is undone by it, so the press is made again until the Open tab stays and holds the row
+        await expect(async () => {
+          await openTab().click();
+          await expect(openTab()).toHaveAttribute('aria-selected', 'true', { timeout: 2_000 });
+          await expect(taskRow(page(), b7.plain)).toBeVisible({ timeout: 2_000 });
+        }).toPass({ timeout: 30_000 });
         await pick(b7.plain);
         await expect(noteField(page(), b7.plain)).toBeVisible({ timeout: 15_000 });
         await sleep(1_000); // a file the card would draw
