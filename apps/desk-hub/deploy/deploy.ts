@@ -95,7 +95,7 @@ const DEPLOY_REDIRECT = join('.wrangler', 'deploy', 'config.json');
  * JSONC as wrangler reads it: JSON with `//` and `/* *\/` comments anywhere outside a string, and a trailing comma
  * before a closing bracket. A string is kept whole, so a `//` in a URL is text. Throws where the rest is not JSON, and for
  * any carriage return: wrangler ends a `//` comment at CR or LF and this reader at LF alone, so with a CR a field could
- * be live to wrangler and commented out here.
+ * be live to wrangler and commented out here; and for a `__proto__`, `constructor` or `prototype` key at any depth.
  */
 export function parseJsonc(text: string): unknown {
   if (text.includes('\r')) throw new SyntaxError('it holds a carriage return (wrangler ends a // comment there, this reader does not): save it with LF line endings');
@@ -118,8 +118,16 @@ export function parseJsonc(text: string): unknown {
       // A trailing comma, comments between it and the bracket included: dropped.
     } else out += c;
   }
-  return JSON.parse(out);
+  return JSON.parse(out, (key, value: unknown) => {
+    if (UNSAFE_KEYS.has(key)) throw new SyntaxError(`it holds a key ${JSON.stringify(key)}: wrangler's own parser would read it as an object's __proto__, constructor or prototype, not as data`);
+    return value;
+  });
 }
+
+/** Keys wrangler's JSONC parser assigns onto plain objects, where `__proto__` sets the prototype (so a field read through
+ * it would be live to wrangler and absent here); `constructor` and `prototype` are refused beside it. Matched decoded,
+ * so an escaped spelling (`"\u005f_proto__"`) is the same key. */
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /** A wrangler configuration, read as JSONC; throws for anything that is not a JSON object. */
 const readWranglerJsonc = (path: string): Record<string, unknown> => {

@@ -140,6 +140,25 @@ describe('refused before wrangler starts', () => {
     expect(() => parseJsonc('{ "a": 1 // x\r, "b": 2 }')).toThrow(/carriage return/);
   });
 
+  it('a configuration with a __proto__, constructor or prototype key, at any depth, literal or escaped', () => {
+    // Wrangler's JSONC parser assigns each decoded key onto a plain object, so a `__proto__` key sets the prototype and
+    // wrangler reads `account_id` or a route through inheritance, where JSON.parse would keep it as plain data.
+    const lf = JSON.stringify(committed('site'), null, 2);
+    const cases: Array<[string, string]> = [
+      ['__proto__ at the top', lf.replace('"name": "fleet-web",', '"name": "fleet-web", "__proto__": { "account_id": "another-account" },')],
+      ['__proto__ escaped', lf.replace('"name": "fleet-web",', '"name": "fleet-web", "\\u005f_proto__": { "account_id": "another-account" },')],
+      ['__proto__ in the environment', lf.replace('"name": "fleet-web-staging",', '"name": "fleet-web-staging", "__proto__": { "routes": ["other.test/*"] },')],
+      ['constructor', lf.replace('"name": "fleet-web",', '"name": "fleet-web", "constructor": {},')],
+      ['prototype', lf.replace('"name": "fleet-web-staging",', '"name": "fleet-web-staging", "prototype": {},')],
+    ];
+    for (const [what, text] of cases) {
+      expect(text, what).not.toBe(lf);
+      const wrangler = never();
+      expect(() => fleetWrangler(targets, 'site', wrangler.run, () => {}, standInApp('site', () => {}, text)), what).toThrow(/__proto__, constructor or prototype/);
+      expect(wrangler.calls).toEqual([]);
+    }
+  });
+
   it('a configuration that cannot be read', () => {
     expect(() => fleetWrangler(targets, 'site', never().run, () => {}, standInApp('site', () => {}, '{ "name": '))).toThrow(/cannot be read as a wrangler configuration/);
   });

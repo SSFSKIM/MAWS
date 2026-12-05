@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isSiteHost } from 'org-protocol';
 import { accessPlan, cfApi, confirmSites, listedSites, reconcileAccess, type CfApi } from './access';
-import { checkTarget, readDeployConfig, type DeployConfig } from './config';
+import { checkTarget, checkTestTarget, readDeployConfig, type DeployConfig } from './config';
 import { readSecrets } from './deploy';
 import { openTerminal, type Terminal } from './terminal';
 
@@ -71,13 +71,15 @@ export async function main(argv: string[], io: WithdrawMainIo = DEFAULT_IO): Pro
   try {
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { deployment: { type: 'string', multiple: true } } });
     const named = values.deployment ?? [];
-    if (named.length !== 1 || !(named[0] in DEPLOYMENTS) || positionals.length !== 1) throw new Error('one deployment and one host');
+    if (named.length !== 1 || !Object.hasOwn(DEPLOYMENTS, named[0]) || positionals.length !== 1) throw new Error('one deployment and one host');
     [deployment, host] = [named[0], positionals[0]];
   } catch {
     console.error('usage: deployment withdraw-site <host> --deployment <staging|production>: one host, its deployment named');
     return 2;
   }
   const config = readDeployConfig(join(process.env.DESK_HUB_APP!, 'deploy', DEPLOYMENTS[deployment]));
+  // Staging's configuration proves itself staging's (its Worker, host and org) before any credential, name or Access is read.
+  if (deployment === 'staging') checkTestTarget(config, 'withdraw a site from staging');
   if (deployment === 'production') {
     const terminal = io.terminal();
     terminal.write(`Withdrawing ${host} from production's Access (${config.worker} and ${config.worker} public paths).\nType the host to go on: `);
