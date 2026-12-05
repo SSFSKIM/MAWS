@@ -15,6 +15,7 @@
 // any other exit, a timeout or a command that did not start (an older sminos with no `release` verb exits 2) is no answer.
 import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
+import { canonicalGitRoot, managedSettings, managedSettingsDir } from '../../engine-host/session-start-hooks';
 import { runSminos, type SminosCli, type SminosRun } from './door';
 import { locateCommand } from './locate';
 import { sminosHome } from '../lane-a/discovery';
@@ -50,9 +51,13 @@ export interface ReleaseLocateDeps {
  * `release` names one session, whose engine already runs the sminos it loaded, so it is found wherever that engine could
  * have loaded it: the name in MAWS_SMINOS_CLI (a full path); the session's own plugin roots; the user's enabled
  * installation (locate.ts `locateCommand`); then any other installation in the engine's registry that is not another
- * project's (a user-scope one, or a project's or a local one whose project is the session's directory or holds it). A
- * name that is not a full path is passed over for the other scopes, and is the lookup's failure if none finds one; so is
- * a registry or a candidate that cannot be read (anything but its absence).
+ * project's (a user-scope one, or a project's or a local one whose project is the session's directory or holds it) and
+ * that the settings the engine reads for the session's directory enable (`enabledAt`). A disabled installation is passed
+ * over (the L4 panel's scalpel-3#1): the engine did not load it, so nothing of sminos it holds addresses the session, and
+ * running it would run code that a project placed on the machine and nobody turned on. A name that is not a full path
+ * is passed over for the other scopes, and is the lookup's failure if none finds one; so is a registry, a settings file
+ * or a candidate that cannot be read (anything but its absence; a settings file that is not JSON sets nothing, as the
+ * engine reads it).
  */
 export async function locateReleaseCli(deps: ReleaseLocateDeps): Promise<Pick<SminosCli, 'path' | 'env'> | null> {
   const path = await releaseCommand(deps);
@@ -72,7 +77,7 @@ async function releaseCommand(deps: ReleaseLocateDeps): Promise<string | null> {
     const unnamed = <T extends Env>(from: T): T => Object.fromEntries(Object.entries(from).filter(([key]) => key !== 'MAWS_SMINOS_CLI')) as T;
     const found = await locateCommand({ env: unnamed(deps.env), shell: unnamed(deps.shell), configHome: deps.configHome, underTest: false, ...(deps.systemRoot !== undefined && { systemRoot: deps.systemRoot }) });
     if (!('reason' in found)) return found.path;
-    for (const installPath of await installationsOver(deps.configHome, deps.cwd ?? null)) if (await isFile(join(installPath, 'bin', PLUGIN))) return join(installPath, 'bin', PLUGIN);
+    for (const installPath of await installationsOver(deps, deps.cwd ?? null)) if (await isFile(join(installPath, 'bin', PLUGIN))) return join(installPath, 'bin', PLUGIN);
   }
   if (unusable !== null) throw new Error(unusable);
   return null;
@@ -93,12 +98,13 @@ async function isFile(path: string): Promise<boolean> {
   }
 }
 
-// The registry's installations of sminos that are not another project's, in its order: no registry is none; one that
-// cannot be read or parsed is the lookup's failure; one of another version names none MAWS can read
-async function installationsOver(configHome: string, cwd: string | null): Promise<string[]> {
+// The registry's installations of sminos that are not another project's and that the session's directory enables, in
+// its order: no registry is none; one that cannot be read or parsed is the lookup's failure; one of another version
+// names none MAWS can read
+async function installationsOver(deps: Pick<ReleaseLocateDeps, 'configHome' | 'systemRoot'>, cwd: string | null): Promise<string[]> {
   let text: string;
   try {
-    text = await readFile(join(configHome, 'plugins', 'installed_plugins.json'), 'utf8');
+    text = await readFile(join(deps.configHome, 'plugins', 'installed_plugins.json'), 'utf8');
   } catch (error) {
     if (absent(error)) return [];
     throw error;
@@ -106,16 +112,49 @@ async function installationsOver(configHome: string, cwd: string | null): Promis
   const registry = JSON.parse(text) as unknown;
   const plugins = isObject(registry) && registry.version === 2 && isObject(registry.plugins) ? registry.plugins : null;
   if (plugins === null) return [];
-  const paths: string[] = [];
+  const candidates: { id: string; installPath: string }[] = [];
   for (const [id, records] of Object.entries(plugins)) {
     if (id.split('@')[0] !== PLUGIN || !Array.isArray(records)) continue;
     for (const record of records) {
       if (!isObject(record) || typeof record.installPath !== 'string') continue;
       const project = typeof record.projectPath === 'string' ? record.projectPath : null;
-      if (project === null || (cwd !== null && holds(project, cwd))) paths.push(record.installPath);
+      if (project === null || (cwd !== null && holds(project, cwd))) candidates.push({ id, installPath: record.installPath });
     }
   }
-  return paths;
+  if (candidates.length === 0) return [];
+  const enabled = await enabledAt(deps, cwd);
+  return candidates.filter(({ id }) => enabled[id] === true || Array.isArray(enabled[id])).map(({ installPath }) => installPath);
+}
+
+// `enabledPlugins` as the engine merges it for a session in `cwd` (session-start-hooks.ts reads it the same way), the
+// later winning per plugin id: the user's settings, the project's (`<cwd>/.claude/settings.json`), the local ones (the
+// directory's, then its git root's `settings.local.json`), then the managed ones. A value of true or a list of version
+// constraints turns a plugin on.
+async function enabledAt(deps: Pick<ReleaseLocateDeps, 'configHome' | 'systemRoot'>, cwd: string | null): Promise<Record<string, unknown>> {
+  const root = cwd === null ? null : await canonicalGitRoot(cwd);
+  const files = [join(deps.configHome, 'settings.json'), ...(cwd === null ? [] : [join(cwd, '.claude', 'settings.json'), join(cwd, '.claude', 'settings.local.json')]), ...(root === null ? [] : [join(root, '.claude', 'settings.local.json')])];
+  const managedDir = deps.systemRoot === undefined ? managedSettingsDir() : join(deps.systemRoot, managedSettingsDir());
+  const sources = [...(await Promise.all([...new Set(files)].map(settingsFile))), ...(await managedSettings(managedDir))];
+  const enabled: Record<string, unknown> = {};
+  for (const source of sources) if (isObject(source) && isObject(source.enabledPlugins)) Object.assign(enabled, source.enabledPlugins);
+  return enabled;
+}
+
+// a settings file: absent or not JSON is nothing (the engine sets nothing from it); anything else unreadable is the
+// lookup's failure
+async function settingsFile(path: string): Promise<unknown> {
+  let text: string;
+  try {
+    text = await readFile(path, 'utf8');
+  } catch (error) {
+    if (absent(error)) return null;
+    throw error;
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);

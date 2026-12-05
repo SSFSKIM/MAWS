@@ -132,24 +132,60 @@ describe('the release call', () => {
   };
   const find = (over: { roots?: string[] | null; cwd?: string | null; home?: string | null } = {}) => locateReleaseCli({ env: { SMINOS_HOME: join(dir, 'home') }, shell: {}, configHome: dir, underTest: false, systemRoot: dir, ...over });
 
+  // the settings at a directory, as the engine reads them there (`<dir>/.claude/settings.json`, `settings.local.json`)
+  const settingsAt = (at: string, name: 'settings.json' | 'settings.local.json', enabledPlugins: Record<string, unknown>) => {
+    mkdirSync(join(at, '.claude'), { recursive: true });
+    writeFileSync(join(at, '.claude', name), JSON.stringify({ enabledPlugins }));
+  };
+
   it('finds sminos wherever the engine could have loaded it: the session’s own plugin root first, then the user’s, then a project’s or a local installation over the session’s directory', async () => {
     const own = installed('own');
     const user = installed('user');
     const project = installed('project');
     expect((await find({ roots: [own], cwd: join(dir, 'repo') }))?.path).toBe(join(own, 'bin', 'sminos'));
     registry([{ scope: 'project', installPath: project, projectPath: join(dir, 'repo') }]);
+    settingsAt(join(dir, 'repo', 'sub'), 'settings.json', { 'sminos@market': true });
     expect((await find({ roots: null, cwd: join(dir, 'repo', 'sub') }))?.path).toBe(join(project, 'bin', 'sminos'));
+    settingsAt(join(dir, 'elsewhere'), 'settings.json', { 'sminos@market': true });
     expect(await find({ roots: null, cwd: join(dir, 'elsewhere') }), 'another project’s installation is not this session’s').toBeNull();
     registry([{ scope: 'local', installPath: project, projectPath: join(dir, 'repo') }, { scope: 'user', installPath: user }]);
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'sminos@market': true } }));
     expect((await find({ roots: [], cwd: join(dir, 'repo') }))?.path, 'the user’s enabled installation before a project’s').toBe(join(user, 'bin', 'sminos'));
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: {} }));
-    expect((await find({ roots: [], cwd: join(dir, 'elsewhere') }))?.path, 'a user installation enabled nowhere the user’s settings say may be a project’s choice').toBe(join(user, 'bin', 'sminos'));
+    expect((await find({ roots: [], cwd: join(dir, 'elsewhere') }))?.path, 'a user installation the session’s directory enables').toBe(join(user, 'bin', 'sminos'));
+  });
+
+  // the L4 panel's scalpel-3#1: the registry's fallback runs only an installation the engine would have loaded for the
+  // session's directory, enabled in the settings it reads there; a disabled one is project code nobody turned on
+  it('never runs an installation the session’s directory does not enable: a project’s its settings leave off or turn off, any enabled nowhere', async () => {
+    const project = installed('project');
+    const user = installed('user');
+    const repo = join(dir, 'repo');
+    registry([{ scope: 'project', installPath: project, projectPath: repo }]);
+    expect(await find({ roots: null, cwd: repo }), 'a project’s installation its settings do not enable').toBeNull();
+    settingsAt(repo, 'settings.json', { 'sminos@market': false });
+    expect(await find({ roots: null, cwd: repo }), 'one its settings disable').toBeNull();
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'sminos@market': true } }));
+    expect(await find({ roots: null, cwd: repo }), 'the project’s `false` over the user’s `true`').toBeNull();
+    settingsAt(repo, 'settings.local.json', { 'sminos@market': true });
+    expect((await find({ roots: null, cwd: repo }))?.path, 'the local settings over the project’s').toBe(join(project, 'bin', 'sminos'));
+    rmSync(join(repo, '.claude'), { recursive: true });
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: {} }));
+    registry([{ scope: 'local', installPath: project, projectPath: repo }, { scope: 'user', installPath: user }]);
+    expect(await find({ roots: null, cwd: repo }), 'installations enabled nowhere').toBeNull();
+    settingsAt(repo, 'settings.json', { 'sminos@market': ['>=1.81.0'] });
+    expect((await find({ roots: null, cwd: repo }))?.path, 'a list of versions turns it on, as the engine reads it').toBe(join(project, 'bin', 'sminos'));
+    writeFileSync(join(repo, '.claude', 'settings.json'), '{');
+    expect(await find({ roots: null, cwd: repo }), 'a settings file that is not JSON sets nothing').toBeNull();
+    rmSync(join(repo, '.claude', 'settings.json'));
+    mkdirSync(join(repo, '.claude', 'settings.json'));
+    await expect(find({ roots: null, cwd: repo }), 'one that cannot be read: sminos could not be looked for').rejects.toThrow();
   });
 
   it('a failed lookup is no “not installed”: a name that is not a full path, or a registry it cannot read, rejects unless another scope finds sminos', async () => {
     const user = installed('user');
     registry([{ scope: 'user', installPath: user }]);
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'sminos@market': true } }));
     expect((await find({ env: { MAWS_SMINOS_CLI: 'sminos', SMINOS_HOME: join(dir, 'home') } } as never))?.path, 'the other scopes after a name it cannot run').toBe(join(user, 'bin', 'sminos'));
     rmSync(join(dir, 'plugins'), { recursive: true });
     await expect(find({ env: { MAWS_SMINOS_CLI: 'sminos', SMINOS_HOME: join(dir, 'home') } } as never)).rejects.toThrow(/full path/);
