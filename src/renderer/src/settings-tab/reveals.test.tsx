@@ -92,18 +92,17 @@ describe('a row’s note opens in the row, for the pointer and the keyboard (G13
     expect(screen.getByRole('group', { name: 'Hooks in sessions', description: /^Hooks come from your settings and your plugins\./ })).toBe(hooks);
   });
 
-  // board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, §H): the two rows of the machine's default set of
-  // MAWS's tools, each its label and its controls at rest, its note on focus and in its description at all times
-  // `first` is the row's first control in the page, `focused` the one Tab lands on (a radio group's checked radio)
-  it.each([
-    ['MAWS tools', 'switch', 'Artifacts', 'Artifacts', 'What a new session starts with. A session keeps its own.'],
-    ['Question tool', 'radio', 'Default', 'MAWS', "Default is the question sheet where sminos is installed: the session goes on working while you answer. Without it, Claude Code's own, which waits. A session keeps its own."],
-  ] as const)('%s keeps its note out of the resting text, opens it on its control’s focus and is described by it', async (label, role, first, focused, words) => {
+  // board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, §H): the row of the machine's default set of
+  // MAWS's tools, its label and its switches at rest, its note on focus and in its description at all times (the
+  // question tool's row went with the question sheet's C7)
+  it('MAWS tools keeps its note out of the resting text, opens it on its first switch’s focus and is described by it', async () => {
+    const words = 'What a new session starts with. A session keeps its own.';
     renderView();
-    const tools = await screen.findByRole('group', { name: label });
+    const tools = await screen.findByRole('group', { name: 'MAWS tools' });
     expect(accessibleText(tools)).not.toContain(words);
-    expect(screen.getByRole('group', { name: label, description: words })).toBe(tools);
-    await tabTo(stopBefore(within(tools).getByRole(role, { name: first })), within(tools).getByRole(role, { name: focused }));
+    expect(screen.getByRole('group', { name: 'MAWS tools', description: words })).toBe(tools);
+    const artifacts = within(tools).getByRole('switch', { name: 'Artifacts' });
+    await tabTo(stopBefore(artifacts), artifacts);
     expect(noteOpen(tools)).toBe(true);
     expect(accessibleText(tools)).toContain(words);
   });
