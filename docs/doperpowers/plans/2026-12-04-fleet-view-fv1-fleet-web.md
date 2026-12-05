@@ -27,8 +27,8 @@ It is the first part of Fleet Web. The fleet and the message inbox are FV4's and
 - [x] (2026-12-04) The owner's two confirmations, given (the composite's R31 and R32): the icon is a distinct variant of desk-web's mark, named "Fleet", designed with the designer skill from one source asset; light only for now.
 - [x] (2026-12-04) The build started: master `15b48ff9d` (H1 whole) merged in, the parent restamped, H1's landed behaviour folded ("H1 as it landed").
 - [x] (2026-12-04) M2 — The app, its two Workers, and the gates' wiring. `1490c2138`..`495162282`, review fix `e274a0e18`; gate run 47467656402 green on `static,unit,e2e:fleet-web`; reviewed clean.
-- [x] (2026-12-04) M3 — Pairing, and the Mac that refuses a passkey already listed. `0d4228652`..`963531dac`; gate run 47471003909 green on `static,unit,e2e:fleet-web`; reviewed clean, its three display findings logged in `docs/tech-debt-tracker.md`. `e2e:desk-web-hub` (the real `admin pair` under desk-web's `cards-device`) runs on the hosted Macs, run 47480245795, before the landing.
-- [ ] M4 — Signing in, and the store as the page reads it.
+- [x] (2026-12-04) M3 — Pairing, and the Mac that refuses a passkey already listed. `0d4228652`..`963531dac`; gate run 47471003909 green on `static,unit,e2e:fleet-web`; reviewed clean, its three display findings logged in `docs/tech-debt-tracker.md`. `e2e:desk-web-hub` (the real `admin pair` under desk-web's `cards-device`) green on the hosted Macs at `2a137a67c`, run 47480245795.
+- [ ] M4 — Signing in, and the store as the page reads it. Built (`e50dbbe65`; gate run 47482884762 green on `static,unit,e2e:fleet-web`); in review.
 - [ ] M5 — The shell, its places, push and install.
 - [ ] M6 — The deploy's part, and the first landing.
 - [ ] The first landing's branch review (doperpowers:review-code, high), its gates, its pull request, whose number goes to CI-opt for the gate's lines. The merge is the landing session's.
@@ -210,6 +210,8 @@ What H1 does that its plan did not say, read from its landing and binding here; 
 - **A press** is built from what a component's host hands over (the kind, the record, the bound, the lines, the files), with a key made for it alone, the session's device, member and org, and the time; `signPress` with the session's key and its certificate; the bytes posted are the bytes signed for. The hub takes a press within a minute of its signing, so the same bytes are sent again for at most that minute; after it the page asks for the press by its key, and one the hub never recorded is told to the owner as not sent.
 - **A press's fate** comes from the index's summaries (a rising `parts`: `0` while open), the feed's `press` frame and `GET …/presses/<key>`; `machine-gone` is an end the page shows as such ("H1 as it landed", 2 to 5). `waiting` and `handed` are both "Sent · waiting for ‹Mac›" (R28), `waiting` alone with a cancel. Drawing them is the components' (Z7); this milestone holds the state.
 - **A machine that is asleep** is the index's `silent`, `heard` and each kind's `listed`; `listed` is the copy's time D11 shows.
+
+- **As built in M4.** The page's whole state is one `FleetController` (`src/fleet.ts`), which the session suite drives against the real hub. `sessionAtStart(deps)` takes its dependencies, and `pressAct`, `cancelPress` and `upload` come from `pressing({ client, session, copy })`, bound to one session with the signatures below. A cancel the hub refuses as `handed` or `answered` returns the press's fate as it now stands. A sign-out marks the record unconfirmed before its `DELETE`, so an ending the hub never took is ended at the next start. The copy reads the index only of machines whose `store` is on, and of a summary and a fate read by key the one further along wins. The reload into Access happens at most once a minute per tab. The pairing screen offers "Paired already? Sign in with your passkey" for a browser whose storage was emptied. The feed's `4403` crosses the site's Worker as fast as the proxy road (workerd reports the close about ten seconds after the frame on both roads), so the suite and the browser each see it. A write that fails right after the cookie is set is proved in the suite alone: a browser cannot be made to fail an IndexedDB write. The sign-in screens' words have not yet been through ux-wave.
 
 **What it does not touch.** How a kind's record or bound is shaped (H3, H4). Any drawing of a task or a question. The read mark (messages are FV4's).
 
@@ -417,7 +419,7 @@ export type FleetSession = { member: MemberId; device: string; until: string; ke
 export type SessionAtStart = { kind: 'signed-in'; session: FleetSession } | { kind: 'signed-out' }
   | { kind: 'not-ended'; why: unknown }          // a session to end that the hub could not be reached to end
   | { kind: 'another-identity' };                // `not-yours`: alive at the hub under another Access sign-in
-export function sessionAtStart(): Promise<SessionAtStart>;                 // reconciles the hub's session with the stored one, ending what does not match
+export function sessionAtStart(deps): Promise<SessionAtStart>;  // deps: the client, the stored record, the passkey (M4)                 // reconciles the hub's session with the stored one, ending what does not match
 
 // store/client.ts — every call of Z4; a `401 no-session` from any of them empties the copy at once and is read by its `detail`
 export interface StoreClient { /* one method a route of Z4, by its path builder in store-member.ts */ }
@@ -431,7 +433,7 @@ export interface StoreCopy {
   bytesUrl(machine: string, kind: string, record: string, sha256: Hex64): string;
   subscribe(changed: () => void): () => void;
 }
-// store/press.ts
+// store/press.ts — the three below are returned by pressing({ client, session, copy }), bound to one session (M4)
 export function pressAct(act: { machine: string; kind: string; record: string | null; bound: Record<string, unknown> | null;
   lines: PressLine[]; bytes: Hex64[] }): Promise<{ key: string }>;
 export function cancelPress(machine: string, key: string): Promise<PressFate>;
