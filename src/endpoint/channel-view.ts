@@ -19,6 +19,21 @@
 // within the channel's message limit and a feed's backlog; an entry is at most ~640 KiB (the journal's cuts), so a page
 // always holds its first.
 //
+// A sheet entry (a sheet question or its outcome, `sheetOfSrc`; the question sheet's C7, the rule in
+// docs/doperpowers/ledgers/2026-12-04-question-sheet-c7.md, "A pair's visibility") is ranked by its pair, never by the lane
+// of the row the journal kept (it keeps the first lane's row of each half): by the pair's session S, the src's, and the
+// spine's binding of S (`sheet.session`: the record's keeper K, S where it never moved; the app session X the index joins
+// K to). Its identities are S and K on lane A (and a lane A row's own writer), X on lane B (and a lane B row's own app
+// session). A lane's rule applies on an identity where a record ranks it (`ranks.placed`, a lane B record withheld for its
+// hand-off mark included); the entry is viewable iff some identity applies and the member passes every applying one, each
+// by that lane's rule. Its verdict is always a fresh read (`judgeSheets`): an attempt takes its own mark, reads the
+// binding and the record of every lane B session after it, and counts only if nothing that could move them came between
+// (its reader's `Epoch`: any record changed or removed, any sheet record announced, a refresh of the reader's ranks) and
+// the ranks are current; otherwise it is spoiled, and a new attempt begins. Its verdicts carry the epoch they were taken
+// in, and a reader uses one only while its epoch stands. Nothing of a sheet row is kept between attempts. The property
+// this holds: the live feed never shows a sheet row wider than a `channel.history` read started at the attempt's mark
+// would (and history's answer is such a read). Non-sheet entries are ranked as below.
+//
 // A lane B session is ranked at every placement a reader saw of it from its mark on (`PlacementBook`): the spine's record
 // read after the mark, and every record heard since the mark, before that read too, a removed record placing nobody.
 // Placements only narrow within a read: none heard can widen what the member views. A page is published only while
@@ -46,10 +61,11 @@
 //     the index and the journal answer only asynchronously, where the feed asks its reach at every step;
 //   - the hub's registry, which admits a member to a project's socket: a hub read on the machine's path, and where the
 //     org's project list comes from is still open (MAWS board #521).
-import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
-import type { SessionRanks } from './authorize';
+import { HISTORY_LIMIT_MAX, sheetOfSrc, type HostEntry } from '@shared/ipc/schema/channel';
+import { isSheetSession } from '@shared/sheet/model';
+import type { LaneASession, SessionRanks } from './authorize';
 import type { EndpointServices } from './services';
-import { placeRecorded, type Placement } from './targets';
+import { askSheetSession, placeRecorded, type Placement } from './targets';
 
 /** The most a page of entries is, in bytes of JSON: within RL2's message limit and plane B's backlog. */
 export const CHANNEL_PAGE_BYTES = 1024 * 1024;
@@ -70,13 +86,31 @@ export const HEARD_MAX = 32;
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isId = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= 512;
 
-/** The lane B app sessions `entries` name: the placements their cut needs. */
-export function laneBSessions(entries: readonly HostEntry[]): string[] {
-  return [...new Set(entries.flatMap((entry) => (entry.lane === 'B' && isId(entry.appSessionId) ? [entry.appSessionId] : [])))];
-}
-
 type Read = { start: number; placement: Placement; landed: boolean; promise: Promise<void> };
 type Heard = { at: number; placement: Placement };
+/**
+ * The question sheet's C7: the spine's binding of a sheet pair's session S (`sheet.session`): the keeper of the record S
+ * has a role on (S where it never moved), and the app session the index joins that keeper to, or null.
+ */
+export type SheetBinding = { keeper: string; app: string | null };
+
+/** How many attempts in a row at a sheet row's verdict an event may spoil before its reader backs off (the feed) or gives up (history). */
+export const SHEET_ATTEMPTS = 4;
+
+/**
+ * The question sheet's C7: what a reader's verdicts on sheet rows are taken against. Every event that could move what a
+ * sheet row is ranked on (any record changed or removed, any sheet record announced), and every refresh of the reader's
+ * ranks, moves it; an attempt whose mark it moved past is spoiled.
+ */
+export class Epoch {
+  #now = 0;
+  get now(): number {
+    return this.#now;
+  }
+  move(): void {
+    this.#now++;
+  }
+}
 
 const samePlacement = (a: Placement, b: Placement): boolean =>
   a === null || b === null ? a === b : a.target.session === b.target.session && a.target.appSessionId === b.target.appSessionId && a.launchedBy?.member === b.launchedBy?.member;
@@ -182,18 +216,133 @@ export class PlacementBook {
   }
 }
 
-/** What names an entry's session: its lane, and that lane's id (an entry's, or a cursor's: channel-cursors.ts). */
-export type EntrySession = { lane: string; appSessionId: string | null; engineSessionId: string | null };
+/**
+ * What names an entry's session: its lane, and that lane's id (an entry's, or a cursor's: channel-cursors.ts); and, for a
+ * sheet entry, its pair's session (`sheet`, the src's S: an entry carries it in its `src`).
+ */
+export type EntrySession = { lane: string; appSessionId: string | null; engineSessionId: string | null; sheet?: string };
+
+/** A sheet entry's pair session S (its src's, or the `sheet` a cursor or a passed-by session carries); null for any other. */
+export function sheetSessionOf(entry: EntrySession): string | null {
+  if ('src' in entry && typeof entry.src === 'string') return sheetOfSrc(entry.src)?.engineSessionId ?? null;
+  return entry.sheet ?? null;
+}
+
+/** The lane B app sessions a sheet row is ranked on: a lane B row's own, and its pair's bound one. */
+function laneBOn(entry: EntrySession, binding: SheetBinding): string[] {
+  const own = entry.lane === 'B' && isId(entry.appSessionId) ? [entry.appSessionId] : [];
+  return [...new Set([...own, ...(binding.app !== null && isId(binding.app) ? [binding.app] : [])])];
+}
+
+/** A sheet row's verdict's key: what its verdict follows from (its pair's session, its lane and its own session); null for any other entry. */
+export function verdictKey(entry: EntrySession): string | null {
+  const sheet = sheetSessionOf(entry);
+  if (sheet === null) return null;
+  return JSON.stringify([sheet, entry.lane, entry.lane === 'A' ? entry.engineSessionId : entry.lane === 'B' ? entry.appSessionId : null]);
+}
+
+/** The lane B sessions `entries` that are not sheet rows are ranked on: the placements their cut needs. */
+function laneBSessions(entries: readonly EntrySession[]): string[] {
+  return [...new Set(entries.flatMap((entry) => (sheetSessionOf(entry) === null && entry.lane === 'B' && isId(entry.appSessionId) ? [entry.appSessionId] : [])))];
+}
+
+/** The placements ranking `entries` that are not sheet rows since `after` needs (sheet rows are read afresh: `judgeSheets`). */
+export async function prepare(book: PlacementBook, entries: readonly EntrySession[], after: number, dispatch: EndpointServices['dispatch']): Promise<void> {
+  await Promise.all(laneBSessions(entries).map((app) => book.ensure(app, after, dispatch)));
+}
+
+/** The reads a non-sheet entry's rank since `after` waits on: its lane B session's, while it isn't placed since. */
+export function waitsOn(book: PlacementBook, entry: EntrySession, after: number, dispatch: EndpointServices['dispatch']): Promise<void>[] {
+  return laneBSessions([entry]).filter((app) => book.seen(app, after) === undefined).map((app) => book.ensure(app, after, dispatch));
+}
 
 /**
  * Whether `ranks`' member views `entry`'s session now: a lane A one by sminos's record, a lane B one at every placement
- * `book` saw of it since `after` (none read yet: not viewable).
+ * `book` saw of it since `after`, a sheet row by its verdict (`verdict`, a fresh read's: none, it can't be said). Null
+ * where that can't be said yet: a lane B session not placed since `after`, a sheet row with no verdict.
  */
-export function viewable(entry: EntrySession, ranks: SessionRanks, book: PlacementBook, after: number): boolean {
+export function viewableNow(entry: EntrySession, ranks: SessionRanks, book: PlacementBook, after: number, verdict: (entry: EntrySession) => boolean | null = () => null): boolean | null {
+  if (sheetSessionOf(entry) !== null) return verdict(entry);
   if (entry.lane === 'A') return isId(entry.engineSessionId) && ranks.holds({ target: { lane: 'A', session: entry.engineSessionId } }, 'view');
   if (entry.lane !== 'B' || !isId(entry.appSessionId)) return false;
   const placements = book.seen(entry.appSessionId, after);
-  return placements !== undefined && placements.length > 0 && placements.every((placement) => ranks.holds(placement, 'view'));
+  if (placements === undefined) return null;
+  return placements.length > 0 && placements.every((placement) => ranks.holds(placement, 'view'));
+}
+
+/** `viewableNow`, what can't be said yet not viewable. */
+export function viewable(entry: EntrySession, ranks: SessionRanks, book: PlacementBook, after: number, verdict?: (entry: EntrySession) => boolean | null): boolean {
+  return viewableNow(entry, ranks, book, after, verdict) === true;
+}
+
+/**
+ * What one attempt at sheet rows' verdicts came to: the verdicts by verdict key, with the epoch they were taken in (good
+ * only while it stands); spoiled by a move of the epoch (`moved`: another attempt may do); or ranks no longer current
+ * (`stale`: none will, until the ranks are read again).
+ */
+export type Judged = { kind: 'verdicts'; epoch: number; verdicts: Map<string, boolean> } | { kind: 'moved' } | { kind: 'stale' };
+
+/**
+ * One attempt at the verdicts of `entries`' sheet rows (any other entry is passed over), by verdict key: everything they
+ * are ranked on read after the attempt's mark (each pair's binding, then the record of every lane B session the rows are
+ * ranked on), and the verdicts taken only if `ranks` are current and `epoch` did not move meanwhile. A pair whose session
+ * is no sheet session's is nobody's, asking nothing. Throws as a binding's lookup or a record's read does.
+ */
+export async function judgeSheets(entries: readonly EntrySession[], ranks: SessionRanks, dispatch: EndpointServices['dispatch'], epoch: Epoch): Promise<Judged> {
+  const mark = epoch.now;
+  const rows = new Map<string, { entry: EntrySession; sheet: string }>();
+  for (const entry of entries) {
+    const key = verdictKey(entry);
+    if (key !== null && !rows.has(key)) rows.set(key, { entry, sheet: sheetSessionOf(entry)! });
+  }
+  const sessions = [...new Set([...rows.values()].map((row) => row.sheet).filter(isSheetSession))];
+  const bindings = new Map(
+    await Promise.all(
+      sessions.map(async (session): Promise<[string, SheetBinding]> => {
+        const { indexed, keeper } = await askSheetSession(session, dispatch);
+        return [session, { keeper, app: indexed?.appSessionId ?? null }];
+      }),
+    ),
+  );
+  const apps = [...new Set([...rows.values()].flatMap((row) => (bindings.has(row.sheet) ? laneBOn(row.entry, bindings.get(row.sheet)!) : [])))];
+  const placements = new Map(await Promise.all(apps.map(async (app): Promise<[string, Placement]> => [app, await placeRecorded(app, dispatch)])));
+  if (!ranks.current()) return { kind: 'stale' };
+  if (epoch.now !== mark) return { kind: 'moved' };
+  const verdicts = new Map<string, boolean>();
+  for (const [key, row] of rows) {
+    const binding = bindings.get(row.sheet);
+    verdicts.set(key, binding !== undefined && verdictOf(row.entry, row.sheet, binding, placements, ranks));
+  }
+  return { kind: 'verdicts', epoch: mark, verdicts };
+}
+
+/** `judgeSheets` again while a move of the epoch spoils it, SHEET_ATTEMPTS times at most (then `moved`); stale ranks end it at once. */
+export async function judgeSheetsWithin(entries: readonly EntrySession[], ranks: SessionRanks, dispatch: EndpointServices['dispatch'], epoch: Epoch): Promise<Judged> {
+  for (let attempt = 0; attempt < SHEET_ATTEMPTS; attempt++) {
+    const judged = await judgeSheets(entries, ranks, dispatch, epoch);
+    if (judged.kind !== 'moved') return judged;
+  }
+  return { kind: 'moved' };
+}
+
+// A sheet row's verdict from what one attempt read: viewable iff some identity's lane applies and the member passes every
+// applying one (lane A by sminos's record of the session; lane B by the record its app session's read placed it on)
+function verdictOf(entry: EntrySession, sheet: string, binding: SheetBinding, placements: ReadonlyMap<string, Placement>, ranks: SessionRanks): boolean {
+  const placed = (placement: Placement | LaneASession) => ranks.placed?.(placement) === true;
+  let applies = false;
+  for (const session of new Set([sheet, binding.keeper, ...(entry.lane === 'A' && isId(entry.engineSessionId) ? [entry.engineSessionId] : [])])) {
+    const placement: LaneASession = { target: { lane: 'A', session } };
+    if (!placed(placement)) continue;
+    applies = true;
+    if (!ranks.holds(placement, 'view')) return false;
+  }
+  for (const app of laneBOn(entry, binding)) {
+    const placement = placements.get(app) ?? null;
+    if (!placed(placement)) continue;
+    applies = true;
+    if (!ranks.holds(placement, 'view')) return false;
+  }
+  return applies;
 }
 
 /** A journal page, read for what the cut relies on: an entry is kept as the spine's schema gave it, an id and a lane present. */
@@ -205,13 +354,15 @@ function journalPage(value: unknown): { entries: HostEntry[]; more: boolean } | 
 
 /**
  * What a member's read kept, newest first (the page's entries and the one past them), and the sessions of what it passed
- * by, each once: what `publish` checks again. `full`: it stopped at the page's bound, not the journal's end.
+ * by, each once: what `publish` checks again; `undecided`, the entries it passed by because their rank could not be said
+ * (a sheet row whose attempts an event spoiled), which a reader that must not lose an entry ranks again. `full`: it
+ * stopped at the page's bound, not the journal's end.
  */
-export type ViewableRead = { kept: HostEntry[]; skipped: EntrySession[]; full: boolean };
+export type ViewableRead = { kept: HostEntry[]; skipped: EntrySession[]; undecided: HostEntry[]; full: boolean };
 
 /**
  * A project's journal from before `before` (a journal id; none: the newest), ranked page by page as it is read: `place`
- * reads the placements of the lane B sessions a journal page names, then `views` keeps what the member views of it. It
+ * reads what ranking a journal page's entries needs (`prepare`), then `views` keeps what the member views of it. It
  * stops once one entry past `limit` (or past `pageBytes` of them, CHANNEL_PAGE_BYTES unless given) is kept, or at the
  * journal's end. Given `among`, an entry outside it is passed over: neither placed, ranked nor counted as passed by.
  * Throws when the spine can't answer, answers no page, or the journal runs past SCAN_ENTRIES.
@@ -219,28 +370,32 @@ export type ViewableRead = { kept: HostEntry[]; skipped: EntrySession[]; full: b
 export async function readViewable(
   dispatch: EndpointServices['dispatch'],
   ask: { project: string; before?: string; limit: number; pageBytes?: number; among?: (entry: HostEntry) => boolean },
-  views: (entry: HostEntry) => boolean,
-  place: (appSessionIds: string[]) => Promise<void>,
+  views: (entry: HostEntry) => boolean | null,
+  place: (entries: readonly HostEntry[]) => Promise<void>,
 ): Promise<ViewableRead> {
   const kept: HostEntry[] = [];
+  const undecided: HostEntry[] = [];
   const skipped = new Map<string, EntrySession>();
   const pageBytes = ask.pageBytes ?? CHANNEL_PAGE_BYTES;
   let keptBytes = 0;
   for await (const all of journalPages(dispatch, ask.project, ask.before)) {
     const entries = ask.among === undefined ? all : all.filter(ask.among);
-    await place(laneBSessions(entries));
+    await place(entries);
     for (const entry of entries) {
-      if (!views(entry)) {
-        const session: EntrySession = { lane: entry.lane, appSessionId: entry.lane === 'B' ? entry.appSessionId : null, engineSessionId: entry.lane === 'A' ? entry.engineSessionId : null };
-        skipped.set(`${session.lane}\n${session.appSessionId ?? session.engineSessionId ?? ''}`, session);
+      const verdict = views(entry);
+      if (verdict !== true) {
+        if (verdict === null) undecided.push(entry);
+        const sheet = sheetSessionOf(entry);
+        const session: EntrySession = { lane: entry.lane, appSessionId: entry.lane === 'B' ? entry.appSessionId : null, engineSessionId: entry.lane === 'A' ? entry.engineSessionId : null, ...(sheet === null ? {} : { sheet }) };
+        skipped.set(`${session.lane}\n${session.appSessionId ?? session.engineSessionId ?? ''}${sheet === null ? '' : `\n${sheet}`}`, session);
         continue;
       }
       kept.push(entry);
       keptBytes += Buffer.byteLength(JSON.stringify(entry));
-      if (kept.length > ask.limit || (kept.length > 1 && keptBytes > pageBytes)) return { kept, skipped: [...skipped.values()], full: true };
+      if (kept.length > ask.limit || (kept.length > 1 && keptBytes > pageBytes)) return { kept, skipped: [...skipped.values()], undecided, full: true };
     }
   }
-  return { kept, skipped: [...skipped.values()], full: false };
+  return { kept, skipped: [...skipped.values()], undecided, full: false };
 }
 
 /** Every id the journal holds of a project, read to its end. Throws as `readViewable` does. */
@@ -283,10 +438,10 @@ function page(entries: readonly HostEntry[], limit: number, seal: (entry: HostEn
 
 /**
  * The page a read kept, as it goes: null (read it again) when anything it kept, the entry past the page too, is no
- * longer viewable, or a session it passed by is viewable now; else at most `limit` entries and CHANNEL_PAGE_BYTES of their
- * JSON, each as `seal` names it, `more` when a kept entry is left past them.
+ * longer viewable, or a session it passed by is viewable now, or either can't be said now (`views` null); else at most
+ * `limit` entries and CHANNEL_PAGE_BYTES of their JSON, each as `seal` names it, `more` when a kept entry is left past them.
  */
-export function publish(read: { kept: readonly HostEntry[]; skipped: readonly EntrySession[] }, limit: number, views: (entry: EntrySession) => boolean, seal: (entry: HostEntry) => HostEntry): ChannelPage | null {
-  if (!read.kept.every(views) || read.skipped.some(views)) return null;
+export function publish(read: { kept: readonly HostEntry[]; skipped: readonly EntrySession[] }, limit: number, views: (entry: EntrySession) => boolean | null, seal: (entry: HostEntry) => HostEntry): ChannelPage | null {
+  if (!read.kept.every((entry) => views(entry) === true) || read.skipped.some((session) => views(session) !== false)) return null;
   return page(read.kept, limit, seal);
 }

@@ -102,9 +102,11 @@ const field = () => bar()!.querySelector<HTMLInputElement>('input')!;
 const count = () => bar()!.querySelector<HTMLElement>('[role="status"]')!;
 const shown = () => [...count().childNodes].filter((node) => !(node instanceof Element && node.classList.contains('sr-only'))).map((node) => node.textContent).join('');
 const spoken = () => count().querySelector('.sr-only')?.textContent ?? shown();
+// The file's first open imports find's chunk (find-host.tsx), whose transform under the React Compiler on a loaded
+// runner can pass waitFor's one-second default (a hosted unit shard, 2026-12-04); later opens find it loaded.
 async function opened(find: PaneControls['find']) {
   act(() => find!.open());
-  await waitFor(() => expect(bar()).not.toBeNull());
+  await waitFor(() => expect(bar()).not.toBeNull(), { timeout: 5000 });
 }
 async function typed(query: string) {
   fireEvent.change(field(), { target: { value: query } });

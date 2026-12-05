@@ -1776,6 +1776,137 @@ testB('question sheet C5 M2 W12: a person\'s frame queued behind a ring the hook
  assert.ok(o.findIndex(x=>x.outcome==='dropped_by_hook')<at('ring','completed'));
 });
 
+// Question sheet C7, phase 1 (docs/doperpowers/ledgers/2026-12-04-question-sheet-c7.md, Decision 4's floor and Decision
+// 9; findings-qsheet-c7.txt; scenarios/pass3/qsheet-c7.mjs): sminos 1.80.0 on MAWS's launch line, the stand-in model. Each
+// case reads its facts from the recording's own rows: the wire both ways, the stand-in's requests, the record's files
+// before and after, and the mod's debug lines.
+const loadQ7=n=>readFileSync(new URL('qsheet-c7-'+n+'.jsonl',dirQ5),'utf8').trim().split('\n').map(JSON.parse);
+const filesQ7=readdirSync(dirQ5).filter(f=>f.startsWith('qsheet-c7-')&&f.endsWith('.jsonl'));
+const CELLS_Q7=['floor-unread','floor-predecessor','predecessor-proof','prestart','prestart-unused'];
+const RESUMED_Q7=['floor-unread','floor-predecessor','predecessor-proof'];
+const QUESTION_Q7='Which colour should the chart use?',ASK_ID_Q7='toolu_c7_ask',SEARCH_ID_Q7='toolu_c7_search';
+const sheetQ7=rows=>metaQ5(rows,'qc7_debug')[0].lines.map(l=>(l.match(/\$\.ui\.log \(to debug\): (sheet: .*)$/)||[])[1]).filter(Boolean);
+const sessionQ7=rows=>{const a=rows[0].frame.args;const i=a.indexOf('--resume')>=0?a.indexOf('--resume'):a.indexOf('--session-id');return a[i+1];};
+const settingsQ7=rows=>{const a=rows[0].frame.args;return JSON.parse(a[a.indexOf('--settings')+1]);};
+const settledMsQ7=rows=>Number(metaQ5(rows,'qc7_debug')[0].lines.find(l=>/sminos@inline session\.start settled in/.test(l)).match(/settled in ([\d.]+)ms/)[1]);
+test('question sheet C7: every cell is recorded, each resumed cell with its first run',()=>{
+ for(const n of [...CELLS_Q7,...RESUMED_Q7.map(n=>n+'-first')])assert.ok(filesQ7.includes(`qsheet-c7-${n}.jsonl`),n);
+});
+for(const file of filesQ7)test(`qsheet/${file}: ordered, its replies correlated, contained under /tmp, nothing left running, no path or socket of the machine`,()=>{
+ const text=readFileSync(new URL(file,dirQ5),'utf8');const rows=text.trim().split('\n').map(JSON.parse);
+ assert.ok(!/\/Users\/[a-z]/.test(text),'no home path');assert.ok(!text.includes('sk-ant-'));assert.ok(!/cc-socks|\.sock\b/.test(text),'no socket path');
+ // The engine echoes the host's answer to its own can_use_tool back on the wire: an `in` response repeating an `out` one.
+ let seq=0;const pending=new Set(),answered=new Set();
+ for(const row of rows){assert.equal(row.seq,++seq);const f=row.frame;
+  if(f.type==='control_request')pending.add(row.direction+':'+f.request_id);
+  if(f.type==='control_response'){const id=f.response.request_id;
+   if(row.direction==='in'&&answered.has(id))continue;
+   assert.ok(pending.delete((row.direction==='in'?'out':'in')+':'+id),`seq ${row.seq}: a response to nothing pending`);
+   if(row.direction==='out')answered.add(id);}
+  assert.notEqual(f.event,'scenario_error');}
+ const prov=metaQ5(rows,'provenance')[0];assert.equal(prov.child,'C7');assert.match(prov.engineVersion,/^2\.1\.\d+$/);assert.match(prov.sminosRev,/^[0-9a-f]{40}$/);
+ assert.equal(prov.route,'stub');assert.ok(rows[0].frame.cwd.startsWith('/private/tmp/'));
+ assert.equal(metaQ5(rows,'exit')[0].code,0);assert.equal(pending.size,0);
+ for(const c of metaQ5(rows,'qc7_containment'))assert.deepEqual(c.instructionFiles,[]);
+ for(const s of metaQ5(rows,'qc7_sweep'))assert.deepEqual(s.left,[]);
+});
+test('question sheet C7: each resumed cell\'s session first ran as a sheet launch, and sminos made its record then',()=>{
+ for(const n of RESUMED_Q7){
+  const rows=loadQ7(n+'-first');const sid=sessionQ7(rows);
+  assert.ok(rows[0].frame.args.includes('--session-id'),n);
+  assert.deepEqual(sheetQ7(rows).filter(l=>/^sheet: (sheet|today|none)/.test(l)),['sheet: sheet (maws): MAWS_QUESTION_SHEET names this session in form 2'],n);
+  assert.ok(Object.hasOwn(metaQ5(rows,'qc7_verdict')[0].files,`${sid}/state.json`),n);
+  assert.equal(sessionQ7(loadQ7(n)),sid,n);
+ }
+});
+// The floor: the built-in listed, called and answered where sminos chose `none`, and the record neither made nor changed.
+for(const n of RESUMED_Q7)test(`question sheet C7 ${n}: sminos chooses none; the built-in is listed, loaded, called, raised to the host and answered; the record is unchanged`,()=>{
+ const rows=loadQ7(n);const sid=sessionQ7(rows);
+ assert.ok(rows[0].frame.args.includes('--resume'));
+ assert.match(sheetQ7(rows).find(l=>/^sheet: (sheet|today|none)/.test(l)),/^sheet: none: /);
+ // listed: the init frame names the built-in and not the sheet's tool; the first request names it a deferred tool
+ const init=inQ5(rows,f=>f.type==='system'&&f.subtype==='init')[0].frame;
+ assert.ok(init.tools.includes('AskUserQuestion'));assert.ok(!init.tools.includes('mcp__sminos__AskUserQuestion'));
+ const main=mainQ5(rows);
+ assert.ok(main[0].deferredAsk.includes('AskUserQuestion'));
+ // loaded: the ToolSearch the stand-in makes, as a model does, puts the engine's own schema into the next request
+ const loaded=main.find(x=>x.results.some(y=>y.tool_use_id===SEARCH_ID_Q7));
+ const ask=loaded.tools.find(t=>t.name==='AskUserQuestion');
+ assert.deepEqual(ask.properties,['questions','answers','annotations','metadata']);assert.ok(!ask.description.startsWith('Withdrawn'));
+ // called: the stand-in's call, and the engine's can_use_tool for it
+ const call=inQ5(rows,f=>f.type==='assistant'&&(f.message?.content??[]).some(b=>b.type==='tool_use'&&b.id===ASK_ID_Q7))[0].frame.message.content.find(b=>b.id===ASK_ID_Q7);
+ assert.equal(call.name,'AskUserQuestion');assert.equal(call.input.questions[0].question,QUESTION_Q7);
+ const req=inQ5(rows,f=>f.type==='control_request'&&f.request?.subtype==='can_use_tool');
+ assert.equal(req.length,1);assert.deepEqual([req[0].frame.request.tool_name,req[0].frame.request.tool_use_id,req[0].frame.request.requires_user_interaction],['AskUserQuestion',ASK_ID_Q7,true]);
+ // answered as MAWS's card answers (broker.ts toWire): the request's input with `answers`
+ const reply=rows.find(r=>r.direction==='out'&&r.frame.type==='control_response'&&r.frame.response.request_id===req[0].frame.request_id).frame.response.response;
+ assert.equal(reply.behavior,'allow');assert.deepEqual(reply.updatedInput.answers,{[QUESTION_Q7]:'Blue'});assert.deepEqual(reply.updatedInput.questions,call.input.questions);
+ // the result: on the wire and in the model's next request
+ const said=`"${QUESTION_Q7}"="Blue"`;
+ const result=inQ5(rows,f=>f.type==='user'&&Array.isArray(f.message?.content)&&f.message.content.some(b=>b.type==='tool_result'&&b.tool_use_id===ASK_ID_Q7))[0].frame.message.content.find(b=>b.tool_use_id===ASK_ID_Q7);
+ assert.ok(!result.is_error);assert.ok(JSON.stringify(result.content).includes(JSON.stringify(said).slice(1,-1)));
+ assert.ok(main.at(-1).results.some(x=>x.tool_use_id===ASK_ID_Q7&&x.text.includes(said)));
+ assert.equal(inQ5(rows,f=>f.type==='result').at(-1).frame.result,'ANSWER READ');
+ // no sheet record made or changed: sheet/ byte for byte before and after the launch
+ const [before,after]=metaQ5(rows,'qc7_sheet_files');
+ assert.ok(Object.hasOwn(before.files,`${sid}/state.json`));assert.deepEqual(after.files,before.files);
+});
+test('question sheet C7 floor-unread: under the proof, a record whose state.json is torn is probed again with the reason, for about 3 s in all, and the choice is none',()=>{
+ const rows=loadQ7('floor-unread');const prov=metaQ5(rows,'provenance')[0];
+ assert.deepEqual([prov.proof,prov.envKeys.includes('MAWS_QUESTION_SHEET')],[true,true]);assert.match(settingsQ7(rows).env.SMINOS_HOME,/\/home\/\.claude\/sminos$/);
+ const made=metaQ5(rows,'qc7_record_made')[0];
+ assert.equal(made.probe.role,'unknown');assert.match(made.probe.unknown,/^the record's state\.json could not be read: /);
+ const lines=sheetQ7(rows);const retries=lines.filter(l=>/: asked again$/.test(l));
+ assert.ok(retries.length>=2);
+ for(const l of retries)assert.equal(l,`sheet: the probe could not read this conversation's place on its sheet (${made.probe.unknown}): asked again`);
+ // the last ask, stopped at the bound, may give no answer: the choice names the last ask's
+ assert.match(lines.find(l=>/^sheet: (sheet|today|none)/.test(l)),/^sheet: none: this conversation's place on its sheet could not be read \(/);
+ // the time: the start settles about 3 s after it began (the first run's start, with no probe asked again, took under 1 s)
+ const ms=settledMsQ7(rows);assert.ok(ms>=2500&&ms<4000,String(ms));assert.ok(settledMsQ7(loadQ7('floor-unread-first'))<1000);
+ assert.ok(metaQ5(rows,'qc7_debug')[0].lines.some(l=>/initialize: the reply waited \d+ms for the session's start \(ended by: settled\)/.test(l)));
+});
+test('question sheet C7 floor-predecessor: launched as MAWS launches a predecessor (no proof, no home named), sminos takes no sheet and probes nothing',()=>{
+ const rows=loadQ7('floor-predecessor');const prov=metaQ5(rows,'provenance')[0];
+ assert.deepEqual([prov.proof,prov.envKeys.includes('MAWS_QUESTION_SHEET'),settingsQ7(rows).env],[false,false,undefined]);
+ const made=metaQ5(rows,'qc7_record_made')[0];
+ assert.deepEqual([made.state.keeper,made.state.keeperGen,made.probe.role,made.probe.keeper],[made.successor,1,'predecessor',made.successor]);
+ assert.deepEqual(sheetQ7(rows).filter(l=>/^sheet: (sheet|today|none)|asked again$/.test(l)),['sheet: none: not interactive']);
+});
+test('question sheet C7 predecessor-proof: under the proof, a predecessor\'s record gives none at once, naming its keeper, with no ask again',()=>{
+ const rows=loadQ7('predecessor-proof');const prov=metaQ5(rows,'provenance')[0];
+ assert.deepEqual([prov.proof,prov.envKeys.includes('MAWS_QUESTION_SHEET')],[true,true]);
+ const made=metaQ5(rows,'qc7_record_made')[0];assert.equal(made.probe.role,'predecessor');
+ assert.deepEqual(sheetQ7(rows).filter(l=>/^sheet: (sheet|today|none)|asked again$/.test(l)),[`sheet: none: this conversation's sheet is kept by ${made.successor.slice(0,8)}`]);
+ assert.ok(settledMsQ7(rows)<1000);
+});
+// The prestart (Decision 9): a New chat's engine MAWS starts ahead of use, as the engine host marks a hidden launch.
+const heldQ7=(rows,id8)=>{
+ const held=metaQ5(rows,'qc7_held')[0];
+ assert.deepEqual(held.lines,['sheet: sheet (maws): MAWS_QUESTION_SHEET names this session in form 2',`sheet: an engine MAWS started ahead of use (${id8}): its sheet starts when it is used`]);
+ assert.deepEqual([held.naming,held.modelCalls,held.transcript],[[],0,false]);
+ return held;
+};
+test('question sheet C7 prestart: held after initialize with nothing under sheet/ naming it, then its first user frame starts the sheet and the record is made',()=>{
+ const rows=loadQ7('prestart');const sid=sessionQ7(rows),id8=sid.slice(0,8);const prov=metaQ5(rows,'provenance')[0];
+ assert.ok(rows[0].frame.args.includes('--session-id')&&!rows[0].frame.args.includes('--resume'));
+ assert.deepEqual([prov.prestart,prov.envKeys.includes('MAWS_PRESTART'),prov.envKeys.includes('MAWS_QUESTION_SHEET')],[true,true,true]);
+ const held=heldQ7(rows,id8);
+ const heldAt=rows.find(r=>r.frame.event==='qc7_held').seq,firstFrame=rows.find(r=>r.direction==='out'&&r.frame.type==='user').seq;
+ assert.ok(heldAt<firstFrame);
+ const used=metaQ5(rows,'qc7_used')[0];
+ assert.ok(used.lines.includes(`sheet: the session is used (${id8}): its sheet starts`));
+ assert.ok(used.naming.includes(`${sid}/state.json`));assert.equal(held.files,null);
+ assert.equal(inQ5(rows,f=>f.type==='result').at(-1).frame.result,'HELLO');
+});
+test('question sheet C7 prestart-unused: held after initialize, ended with no user frame, the engine exits and nothing under sheet/ names it',()=>{
+ const rows=loadQ7('prestart-unused');const id8=sessionQ7(rows).slice(0,8);
+ heldQ7(rows,id8);
+ assert.ok(!rows.some(r=>r.direction==='out'&&r.frame.type==='user'));
+ assert.ok(rows.some(r=>r.direction==='out'&&r.frame.request?.subtype==='end_session'));
+ assert.deepEqual(metaQ5(rows,'qc7_after_exit')[0].naming,[]);
+ assert.ok(!sheetQ7(rows).some(l=>l.startsWith('sheet: the session is used')));
+});
+
 // The owner's observation set 4, item 2 (findings-uxwave-obs4-bypass.txt; scenarios/pass3/uxwave-obs4-bypass.mjs): MAWS's
 // launch line with `--allow-dangerously-skip-permissions`, against the scripted Messages API stand-in.
 const loadObs4=n=>readFileSync(new URL('./fixtures/uxwave/uxwave-obs4-bypass-'+n+'.jsonl',import.meta.url),'utf8').trim().split('\n').map(JSON.parse);

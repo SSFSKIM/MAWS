@@ -1,0 +1,79 @@
+{
+ "_note": "recorded by record.py: a spawner made private after it spawned, the seat outside its audience",
+ "rows": [
+  {
+   "active_age": null,
+   "alias": "hidden",
+   "by": "",
+   "by_machine": null,
+   "charge": "",
+   "charge_age": null,
+   "charge_source": "",
+   "cwd": "/scratch/work",
+   "first_joined": "2026-12-04T17:27:45.533Z",
+   "former": [],
+   "kind": "interactive",
+   "local": true,
+   "machine": "testhost",
+   "name_source": "derived",
+   "opened": "human",
+   "origin": {
+    "kind": "terminal"
+   },
+   "owners": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   "project": "work",
+   "project_id": "d6524b07-1391-40a4-927b-298a5febdf99",
+   "project_kind": "hub",
+   "repo": "work",
+   "seat": null,
+   "session": "5eed0000-0000-4000-8000-000000000006",
+   "short": "5eed0000",
+   "state": "idle",
+   "state_age": null,
+   "status": "",
+   "summary_age": null,
+   "thread": "202f6743-9c1d-4d29-9747-c9d4100d9da1",
+   "worktree": ""
+  },
+  {
+   "active_age": null,
+   "alias": "orphan",
+   "by": "",
+   "by_machine": null,
+   "charge": "",
+   "charge_age": null,
+   "charge_source": "",
+   "cwd": "/scratch/work",
+   "first_joined": "2026-12-04T17:27:45.541Z",
+   "former": [],
+   "kind": "interactive",
+   "local": true,
+   "machine": "testhost",
+   "name_source": "derived",
+   "opened": "human",
+   "origin": {
+    "kind": "sminos-spawn",
+    "spawnerSession": null
+   },
+   "owners": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   "project": "work",
+   "project_id": "d6524b07-1391-40a4-927b-298a5febdf99",
+   "project_kind": "hub",
+   "repo": "work",
+   "seat": null,
+   "session": "5eed0000-0000-4000-8000-000000000007",
+   "short": "5eed0000",
+   "state": "idle",
+   "state_age": null,
+   "status": "",
+   "summary_age": null,
+   "thread": "ce94fd29-b26e-4be8-b274-78d5ecb949dd",
+   "worktree": ""
+  }
+ ],
+ "sminos": "1.81.0"
+}

@@ -23,7 +23,7 @@ import type { HostResponse } from '@shared/ipc/host-protocol';
 import type { NewHostEntry } from '@shared/ipc/schema/channel';
 import type { MachineRef } from '@shared/machine/ref';
 import { enrollmentOnDisk, unloadedAnswer, UNENROLLED_STATUS } from '../endpoint/presence';
-import type { CheckoutSource, SheetBindingSource, SheetReachSink, SheetWaitingSource } from '../endpoint/index';
+import type { CheckoutSource, SheetBindingSource, SheetReachSink, SheetWaitingSource, StoreKind } from '../endpoint/index';
 import type { ProjectsSource, RegistryRead, RegistrySeam } from '@shared/machine/registry';
 import type { PortTarget, RemotePortHandle } from './client-port';
 import { lazyRegistry } from './projects-seam';
@@ -152,10 +152,11 @@ export function loadEndpointModule(build: string, extras: EndpointExtras = {}, r
 /**
  * What the daemon injects into the module besides its services: MAWS's own projects as checkouts, (the project
  * registry) what the endpoint reads of the index, (the question sheet's C6.1) the index's bindings of engine sessions,
- * (C6.3) what the sheet service holds with the watch outside the spine (sheet-seam.ts), beside the bindings, and (C6.4)
- * where the cards registration goes (sheet-reach.ts).
+ * (C6.3) what the sheet service holds with the watch outside the spine (sheet-seam.ts), beside the bindings, (C6.4)
+ * where the cards registration goes (sheet-reach.ts), and (the hosted store, H2) the kinds the machine keeps on the
+ * hub (store-seam.ts; none, and the store's engine does not exist).
  */
-export type EndpointExtras = { projects?: CheckoutSource; projectsSource?: ProjectsSource; sheetBindings?: SheetBindingSource; sheets?: SheetWaitingSource; sheetReach?: SheetReachSink };
+export type EndpointExtras = { projects?: CheckoutSource; projectsSource?: ProjectsSource; sheetBindings?: SheetBindingSource; sheets?: SheetWaitingSource; sheetReach?: SheetReachSink; store?: { kinds: readonly StoreKind[] } };
 export type { CheckoutSource };
 
 type Loaded = { createEndpoint(options: { build?: string } & EndpointExtras): EndpointModule };

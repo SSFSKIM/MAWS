@@ -363,7 +363,7 @@ module.exports = defineConfig(
   // fixtures and fake sminos), which reach inside the module, so it leaves out ENDPOINT_PATTERNS as the module's own
   // suites do; the rest of mawsd's block stands. Only the suite: mawsd's code reaches the module through its entry.
   {
-    files: ['src/mawsd/process-endpoint.test.ts', 'src/mawsd/sheet-quiet.test.ts'], // the question sheet's C6.3: the count's real notifier and source over mawsd's seam
+    files: ['src/mawsd/process-endpoint.test.ts', 'src/mawsd/sheet-quiet.test.ts', 'src/mawsd/store-quiet.test.ts'], // the question sheet's C6.3: the count's real notifier and source over mawsd's seam; the hosted store's H2: its engine over mawsd's seam
     rules: { 'no-restricted-imports': ['error', { paths: [{ name: 'electron', message: CLIENT_PORT }], patterns: [{ group: ['**/open-external'], message: CLIENT_PORT }, ...YJS_PATTERNS] }] },
   },
   // Outside src/: the suites (but the module's own) and the e2e specs reach the module through its entry too.

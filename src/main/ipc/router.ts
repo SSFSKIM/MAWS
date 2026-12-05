@@ -195,6 +195,10 @@ function routerOver<R extends WireRegistry>(registry: R): Omit<Router<R>, 'insta
   // UX wave U6b-2 (R8 c): a file frame of another machine's session, by main's handler with that machine as `ctx.target`,
   // which copies the file here over its link (src/main/file-frames/index.ts); its release names a token alone.
   const SAVED_HERE_FOR_ANY_MACHINE: ReadonlySet<string> = new Set(['library.saveAs', 'remote.openCopy', 'artifacts.downloadAsset', 'artifacts.holdDatasets', 'layout.frameFile']);
+  // The Peers spec's M1 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §3): a session's peers are main's
+  // projection of this machine's listing for this app's reader, for a session of any machine, by main's handlers with that
+  // session's machine as `ctx.target`; never offered remotely
+  const PEERS_HERE_FOR_ANY_MACHINE: ReadonlySet<string> = new Set(['peers.list', 'peers.watch', 'peers.touch']);
   const mainOnlyRefusal = (name: string): CommandResult<CommandName> => ({ ok: false, error: ipcError('forbidden_sender', `${name} may only be invoked by main`) });
 
   async function route(event: IpcMainInvokeEvent, name: string, rawInput: unknown, rawMachine: unknown, options: RouterOptions): Promise<CommandResult<CommandName>> {
@@ -244,7 +248,7 @@ function routerOver<R extends WireRegistry>(registry: R): Omit<Router<R>, 'insta
       }
       if (refusal !== undefined) return { ok: false, error: refusal };
     }
-    if (target !== local && !OPENED_HERE_FOR_ANY_MACHINE.has(name) && !BROWSER_TOOL_HERE_FOR_ANY_MACHINE.has(name) && !BROWSER_REMOTE_VIEW.has(name) && !SAVED_HERE_FOR_ANY_MACHINE.has(name)) {
+    if (target !== local && !OPENED_HERE_FOR_ANY_MACHINE.has(name) && !BROWSER_TOOL_HERE_FOR_ANY_MACHINE.has(name) && !BROWSER_REMOTE_VIEW.has(name) && !SAVED_HERE_FOR_ANY_MACHINE.has(name) && !PEERS_HERE_FOR_ANY_MACHINE.has(name)) {
       if (gradeOf(name) === 'client' && !ANSWERED_BY_ITS_LINK.has(name)) {
         if (name === 'attention.viewing') return { ok: true, value: undefined as CommandOutput<CommandName> };
         return { ok: false, error: ipcError('host_unavailable', `${name}: not available for a session on another machine yet`) };
