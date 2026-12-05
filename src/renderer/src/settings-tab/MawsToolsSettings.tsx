@@ -1,23 +1,23 @@
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, D4, D11 and §H): Settings › Sessions, the machine's
 // default set of MAWS's tools for a new session, after the launch profile's two rows. A new session's intent starts from
-// it (on this machine, the composer's and `session.spawn`'s alike); a session keeps its own. Two rows: the four groups,
-// each a switch beside its word, whose fact is its tooltip and description (the word cut's rule 5); and the question tool,
-// Default (the engine's own) or MAWS's. Documents and Dashboards need Artifacts: turning Artifacts off turns them off and
-// greys them, their word saying so, and turning it on turns both on (`withArtifacts`). The set is this machine's spine's
-// (`machineSettings.*`, read again whenever the settings change); a spine whose answer carries none predates the choice,
-// and neither row is drawn. An edit is made over the newest choice, which a read sent before its write settled never
-// takes back (the review of M4).
+// it (on this machine, the composer's and `session.spawn`'s alike); a session keeps its own. One row: the four groups,
+// each a switch beside its word, whose fact is its tooltip and description (the word cut's rule 5). The question tool is
+// no choice here since the question sheet's C7 (docs/doperpowers/specs/2026-11-23-question-sheet-design.md §9): every
+// launch is served the engine's, and a write carries the stored question tool as it was. Documents and Dashboards need
+// Artifacts: turning Artifacts off turns them off and greys them, their word saying so, and turning it on turns both on
+// (`withArtifacts`). The set is this machine's spine's (`machineSettings.*`, read again whenever the settings change); a
+// spine whose answer carries none predates the choice, and the row is not drawn. An edit is made over the newest choice,
+// which a read sent before its write settled never takes back (the review of M4).
 import { useEffect, useRef, useState } from 'react';
 import type { Settings } from '@shared/ipc/schema';
 import { withArtifacts, type MawsToolSet } from '@shared/maws/tool-set';
 import { toast } from '../stores/notices';
 import { MAWS_TOOLS } from './copy';
 import { chooseMawsTools, readMawsTools } from './maws-tools-default';
-import { Segment, Setting, Switch, TipWord, WORD_OWNER } from './parts';
+import { Setting, Switch, TipWord, WORD_OWNER } from './parts';
 
 type Group = keyof typeof MAWS_TOOLS.groups;
 const GROUPS = Object.keys(MAWS_TOOLS.groups) as Group[];
-const QUESTION_TOOLS = (['engine', 'maws'] as const).map((value) => ({ value, label: MAWS_TOOLS.questionTools[value] }));
 const NEEDS_ARTIFACTS: readonly Group[] = ['documents', 'dashboards'];
 
 export function MawsToolsSettings({ settings }: { settings: Settings }) {
@@ -50,26 +50,21 @@ export function MawsToolsSettings({ settings }: { settings: Settings }) {
   };
   const toggle = (group: Group, on: boolean) => void write(group === 'artifacts' ? withArtifacts(shown, on) : { ...shown, [group]: on });
   return (
-    <>
-      <Setting row="sessions.tools">
-        {GROUPS.map((group) => {
-          const greyed = NEEDS_ARTIFACTS.includes(group) && !shown.artifacts;
-          const { word, fact } = MAWS_TOOLS.groups[group];
-          return (
-            <span key={group} className="inline-flex items-center gap-1.5">
-              <Switch checked={shown[group]} label={word} disabled={greyed} onChange={(on) => toggle(group, on)} />
-              <TipWord tip={greyed ? MAWS_TOOLS.needsArtifacts : fact}>
-                <span tabIndex={0} className={`${greyed ? 'text-fg-muted' : 'text-fg'} ${WORD_OWNER}`}>
-                  {word}
-                </span>
-              </TipWord>
-            </span>
-          );
-        })}
-      </Setting>
-      <Setting row="sessions.question">
-        <Segment label={MAWS_TOOLS.question} value={shown.question} options={QUESTION_TOOLS} onChange={(question) => write({ ...shown, question })} />
-      </Setting>
-    </>
+    <Setting row="sessions.tools">
+      {GROUPS.map((group) => {
+        const greyed = NEEDS_ARTIFACTS.includes(group) && !shown.artifacts;
+        const { word, fact } = MAWS_TOOLS.groups[group];
+        return (
+          <span key={group} className="inline-flex items-center gap-1.5">
+            <Switch checked={shown[group]} label={word} disabled={greyed} onChange={(on) => toggle(group, on)} />
+            <TipWord tip={greyed ? MAWS_TOOLS.needsArtifacts : fact}>
+              <span tabIndex={0} className={`${greyed ? 'text-fg-muted' : 'text-fg'} ${WORD_OWNER}`}>
+                {word}
+              </span>
+            </TipWord>
+          </span>
+        );
+      })}
+    </Setting>
   );
 }

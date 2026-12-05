@@ -57,7 +57,7 @@ async function renderPage(initial: Settings, populated: boolean) {
 }
 
 type Drawn = { id: string; state: string; section: string };
-const PREDATES_THE_CHOICE = ['sessions.tools', 'sessions.question']; // board ticket 421: a spine whose answer carries no set
+const PREDATES_THE_CHOICE = ['sessions.tools']; // board ticket 421: a spine whose answer carries no set
 function drawnRows(): Drawn[] {
   return [...document.querySelectorAll<HTMLElement>('[data-settings-row]')].map((el) => ({
     id: el.dataset.settingsRow!,

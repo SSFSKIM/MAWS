@@ -702,8 +702,9 @@ test('an unstarted session binds the frame to the intent, holds a starting state
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, D11 and §H): a new chat's "+" menu offers Tools, the
 // set of MAWS's tools it starts with, once the machine's spine has answered that it knows the choice; driven by the
 // keyboard alone, a checkbox item toggles without closing the menu, Documents is refused while Artifacts is off and its
-// note says why on focus, and the question tool is a radio item, each choice a patch of the intent. A started tab offers
-// no Tools: its set is fixed (D1).
+// note says why on focus, each choice a patch of the intent. The question sheet's C7 (docs/doperpowers/specs/
+// 2026-11-23-question-sheet-design.md §9): the submenu is the four groups, the question tool no choice, and each patch
+// carries the intent's question tool as it stood. A started tab offers no Tools: its set is fixed (D1).
 test('an unstarted chat chooses its tools in the "+" menu by keyboard alone; a started tab offers none', async ({ editor }) => {
   const { page } = editor;
   const id = 'c7-tools';
@@ -733,19 +734,20 @@ test('an unstarted chat chooses its tools in the "+" menu by keyboard alone; a s
   await expect(documents).toHaveAttribute('aria-disabled', 'true');
   await expect(documents).toHaveAccessibleDescription('Needs Artifacts');
   await expect(documents.locator('[data-row-note]')).toBeVisible(); // its note, open at once on keyboard focus
-  const engine = page.getByRole('menuitemradio', { name: 'Default' });
   // each press lands before the next is made, and one that lands elsewhere says where: Dashboards (refused, yet reached),
-  // Auxiliary, then Default past the question's label
+  // then Auxiliary, the last row, where a further press stays: no question tool past it
   const focusedRow = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? `${document.activeElement?.tagName ?? 'nothing'} (no row)`);
-  for (const row of ['Dashboards', 'Auxiliary', 'Default']) {
+  for (const row of ['Dashboards', 'Auxiliary', 'Auxiliary']) {
     await page.keyboard.press('ArrowDown');
     await expect.poll(focusedRow, { message: `ArrowDown lands on ${row}` }).toBe(row);
   }
-  await expect(engine).toBeFocused();
-  await expect(engine).toHaveAccessibleDescription("The question sheet, or Claude Code's own");
+  const submenu = page.getByRole('menu').filter({ has: artifacts });
+  await expect(submenu.locator('[role^="menuitem"]')).toHaveCount(4);
+  await expect(submenu.getByRole('menuitemradio')).toHaveCount(0);
+  const auxiliary = page.getByRole('menuitemcheckbox', { name: 'Auxiliary' });
   await page.keyboard.press('Enter');
-  await expect.poll(async () => (await cards(page, 'patches')).filter((x) => 'mawsTools' in x.patch).at(-1)).toEqual({ appSessionId: id, patch: { mawsTools: { ...off, question: 'engine' } } });
-  await expect(engine).toHaveAttribute('aria-checked', 'true');
+  await expect.poll(async () => (await cards(page, 'patches')).filter((x) => 'mawsTools' in x.patch).at(-1)).toEqual({ appSessionId: id, patch: { mawsTools: { ...off, auxiliary: false } } });
+  await expect(auxiliary).toHaveAttribute('aria-checked', 'false');
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(tools).toHaveCount(0);
