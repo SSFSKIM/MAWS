@@ -93,6 +93,9 @@ export function startReleaseEnder(deps: ReleaseEnderDeps): ReleaseEnder {
     let answer: ReleaseAnswer | 'nothing';
     try {
       const cli = await deps.locate(entry.target);
+      // stopped while sminos was looked for (the spine unloading): the next load's ender replays it from what is kept, and
+      // this one starts nothing (the L4 panel's scalpel-2#9)
+      if (stopped) return;
       answer = cli === null ? 'nothing' : await call(cli, session, true).catch((): ReleaseAnswer => 'none');
     } catch {
       answer = 'none'; // sminos could not be looked for: asked again

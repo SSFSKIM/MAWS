@@ -119,6 +119,25 @@ describe('the release’s end on archive and delete', () => {
     expect(w.disk.kept).toEqual([]);
   });
 
+  // the L4 panel's scalpel-2#9: a spine that unloads while sminos is looked for leaves the end to its successor, which
+  // replays it from what is kept; the old ender starts no `--end` of its own after it was stopped
+  it('starts no call once stopped while sminos was being looked for', async () => {
+    const calls: string[] = [];
+    let found!: (cli: { path: string; env: Record<string, string> }) => void;
+    const ender = startReleaseEnder({
+      locate: () => new Promise((resolve) => (found = resolve)),
+      call: async (_cli, session, end) => (calls.push(`${session}${end ? ' --end' : ''}`), 'done'),
+      after: () => () => {},
+      log: () => {},
+    });
+    ender.end(at('s-1'));
+    for (let i = 0; i < 5 && found === undefined; i += 1) await Promise.resolve();
+    ender.stop();
+    found({ path: '/bin/sminos', env: {} });
+    await ender.idle();
+    expect(calls).toEqual([]);
+  });
+
   it('once stopped, takes nothing more and cancels what waits', async () => {
     const w = world(['refused']);
     w.ender.end(at('s-1'));
