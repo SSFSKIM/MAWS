@@ -78,6 +78,9 @@ export const SOURCE_READERS = [
   },
   // The service worker's import graph walked through fs.
   { trees: ['apps/desk-web/src/sw/'], suites: ['apps/desk-web/src/sw/sw-imports.test.ts'] },
+  // Fleet View FV1: Fleet Web's two Workers reach its suites as bundles, built with the hub's identity and protocol
+  // modules and the protocol package they import by path, by the support every such suite imports.
+  { trees: ['apps/fleet-web/worker/', 'apps/desk-hub/src/', 'apps/org-protocol/src/'], suites: ['apps/fleet-web/test/support/site.ts'] },
 ];
 
 const SCRIPT = /\.[cm]?[jt]sx?$/;

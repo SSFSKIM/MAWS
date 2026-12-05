@@ -1,0 +1,23 @@
+# fleet-web
+
+Fleet Web: the hosted site the owner opens on a phone to serve every Mac's sessions, a sleeping Mac's among them, through the hub's store. Its design is the Fleet View composite's D9 to D11 (doperpowers' `docs/doperpowers/specs/2026-11-28-fleet-view-design.md`); its execution is `docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md`.
+
+- `src/`: the page (React under the React Compiler, MAWS's tokens, light only). `src/frames/` is the page's half of a frame's hand-off.
+- `worker/`: two Workers. `site.ts` serves the built page and hands a fixed list of the hub's routes (`forwards`) to the hub's Worker through a service binding; `frames.ts` is the frame host, one document on another site in which a block of HTML from a task runs. `policy.ts` holds both header sets. The wrangler `main`s are `*.main.ts`, which export the handler alone: the runtime refuses any other named export of an entry module.
+- `test/`: suites on workerd, the site's Worker in front of the hub's in the hub's own Miniflare (`test/support/site.ts`; desk-hub's `startLocalHub` `siblings`), over an owned fixture of assets, never `dist/`. `e2e/`: browser specs in Playwright's Chromium at the site's own `https` origin through `e2e/rig.ts`, against the built page.
+
+## What the origin may run (V6, binding)
+
+Under R25 any code this origin runs can press as the owner, so this is the security boundary:
+
+- Scripts only from the page's own build, named by path in the site's policy (`/assets/`, `/sw.js`), never `'self'`: the store's files are served on this origin under `/api/store/` with a machine's media type. Those two paths answer their file or a 404, never a redirect (a redirect drops a policy's path check).
+- No text an agent wrote, and no file a machine stored, is run or drawn as HTML here; it goes to the frame host. Lint refuses HTML sinks and `eval` in `src/` (`test/lint.test.ts`).
+- Nothing frames the site; the site frames only the frame host.
+- A change to what the page bundles, a dependency or a component it mounts, is reviewed as a security change. `test/dependencies.test.ts` holds the list.
+- The site hands a request on untouched (the same `Request`), and never widens `forwards`: the hub's other member routes answer Access alone.
+
+## Conventions
+
+- `apps/desk-web/` is frozen: lift what is needed, with a line saying where from; never import it.
+- No host, domain, account or local path in any file: a site's host reaches every tool as the deploy input `DESK_STORE_SITES`. Fixture hosts end in `.test`.
+- On the Mac: one vitest file (`nice -n 19 pnpm vitest run apps/fleet-web/<file>`) or one browser spec (`pnpm --filter fleet-web build` first, then `nice -n 19 pnpm --filter fleet-web exec playwright test e2e/<spec>`) at a time. The gate's `e2e:fleet-web` runs them on Linux.

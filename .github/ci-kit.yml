@@ -4,13 +4,13 @@ setup:
   pnpm: true
   # desk-web is the browser consumer: Linux uses Playwright's Chromium; Macs use their installed Chrome.
   install: pnpm install --frozen-lockfile && if [ "$(uname -s)" = Linux ]; then pnpm --filter desk-web exec playwright install chromium webkit; fi
-  # apt: MAWS's own five, then the system libraries desk-web's Playwright (1.63) lists for Chromium and WebKit on
+  # apt: MAWS's own six (openssl: Fleet Web's browser rig makes its certificate at run time), then the system libraries desk-web's Playwright (1.63) lists for Chromium and WebKit on
   # Ubuntu 24.04 (playwright-core's nativeDeps, ubuntu24.04-x64: tools, chromium, webkit), so the image carries them
   # and the desk-web job no longer installs them with --with-deps (211 packages, 134 MB, from archive.ubuntu.com each
   # run). Bump this list with Playwright's minor version. A GitHub-hosted Linux job that starts no browser and no
   # Electron takes only what its own `apt` names from it (.github/actions/setup's `renders`): name a package such a job
   # needs there too.
-  apt: [zsh, fonts-noto-cjk, fonts-inter, fonts-jetbrains-mono, xvfb,
+  apt: [zsh, fonts-noto-cjk, fonts-inter, fonts-jetbrains-mono, xvfb, openssl,
     fonts-freefont-ttf, fonts-ipafont-gothic, fonts-liberation, fonts-noto-color-emoji, fonts-tlwg-loma-otf,
     fonts-unifont, fonts-wqy-zenhei, gstreamer1.0-libav, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-base,
     gstreamer1.0-plugins-good, libasound2t64, libatk-bridge2.0-0t64, libatk1.0-0t64, libatomic1, libatspi2.0-0t64,

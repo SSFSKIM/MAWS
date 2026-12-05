@@ -1,0 +1,6 @@
+/* The page's styles: MAWS's tokens and Tailwind theme as they stand, light only (the composite's R32), as
+   apps/sheet-page/src/styles/app.css imports them, and this app's own directory named for Tailwind. M7 adds the
+   stylesheets and the `@source` lines the Task Board's and the sheet's components ask of a consumer. */
+@import "../../../../src/renderer/src/styles/app.css";
+
+@source "../";
