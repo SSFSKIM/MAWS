@@ -181,11 +181,12 @@ test.describe('sessions available on demand (P2-A)', () => {
     // UX wave U2b: the summaries' value beside where the advertisement would stand, with the lane off as here
     expect((flags.env as Record<string, unknown> | undefined)?.[FOLD_SUMMARIES_ENV], 'the launch made with the summaries’ switch off').toBe(FOLD_SUMMARIES_OFF);
     expect(writtenUsers(maws, appId).map((r) => (r.frame as { message?: { content?: unknown } }).message?.content), 'sent once').toEqual(['Reply with OK']);
-    // board ticket 421 (A3): a discovered session holds no set of MAWS's tools, so it resumes at the full set, its line
-    // unchanged: MAWS's ask allowed and the native one withdrawn
-    expect(resumed.flatMap((arg, k) => (arg === '--disallowedTools' ? [resumed[k + 1]] : [])), 'the full set’s line').toEqual(['AskUserQuestion']);
-    expect(resumed.flatMap((arg, k) => (arg === '--allowedTools' ? [resumed[k + 1]] : []))).toEqual(['mcp__maws__ask']);
-    expect(spawns(maws, appId)[0]!.frame.mawsTools, 'the spawn row records the full set').toEqual(FULL_MAWS_TOOL_SET);
+    // board ticket 421 (A3): a discovered session holds no set of MAWS's tools, so it resumes at the full set. The question
+    // sheet's C7, the flip (src/services/sessions/served-set.ts): with the engine's question tool in place of MAWS's ask,
+    // so its line has neither ask flag; nothing is written back, so the record still holds none
+    expect(resumed, 'no --disallowedTools AskUserQuestion: the native ask stays').not.toContain('--disallowedTools');
+    expect(resumed, 'no --allowedTools mcp__maws__ask').not.toContain('--allowedTools');
+    expect(spawns(maws, appId)[0]!.frame.mawsTools, 'the spawn row records the full set with the engine’s question tool').toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
     expect(value(await invoke(page, 'session.get', { appSessionId: appId as never })), 'the record holds none').not.toHaveProperty('mawsTools');
 
     // stopped: what the engine reported is kept, labelled with when
