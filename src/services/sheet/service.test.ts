@@ -206,7 +206,7 @@ describe('what it holds, for the count (the question sheet’s C6.3, §Q5)', () 
     const held = service.held()!;
     expect(held.complete).toBe(true);
     expect([...held.records.keys()]).toEqual([TWO]);
-    expect(held.records.get(TWO)).toMatch(/^\d+:\d+\|\d+:\d+$|^\d+:\d+\|-$/);
+    expect(held.records.get(TWO)).toMatch(/^\d+:\d+\|(\d+:\d+|-)\|(\d+:\d+|-)$/); // the state, the inbox and (H4) the press file
     await sleep(150); // polls that change nothing tell nothing
     expect(inventories).toBe(1);
     seedRecord(home, 'references');

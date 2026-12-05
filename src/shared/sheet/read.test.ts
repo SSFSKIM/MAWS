@@ -14,17 +14,17 @@ const CASES = readdirSync(FIXTURES).sort();
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'));
 const sessionOf = (name: string): string => (readJson(join(FIXTURES, name, 'case.json')) as { session: string }).session;
 
-// One side of a fixture, read as a reader reads it: the record's state, and its inbox from the recorded offset on.
-function sideOf(name: string, side: 'before' | 'after'): { state: unknown; tail: Uint8Array } | null {
+// One side of a fixture, read as a reader reads it: the record's state, its inbox from the recorded offset on, and (the
+// set's version 4) its press file from the state's cursor on.
+function sideOf(name: string, side: 'before' | 'after'): { state: unknown; tail: Uint8Array; press: Uint8Array } | null {
   const record = join(FIXTURES, name, side, 'sheet', sessionOf(name));
   if (!existsSync(record)) return null;
-  const state = readJson(join(record, 'state.json')) as { inbox: { offset: number } };
-  const inbox = join(record, 'inbox.jsonl');
-  const tail = existsSync(inbox) ? new Uint8Array(readFileSync(inbox)).subarray(state.inbox.offset) : new Uint8Array();
-  return { state, tail };
+  const state = readJson(join(record, 'state.json')) as { inbox: { offset: number }; press?: { offset: number } };
+  const from = (file: string, offset: number) => (existsSync(join(record, file)) ? new Uint8Array(readFileSync(join(record, file))).subarray(offset) : new Uint8Array());
+  return { state, tail: from('inbox.jsonl', state.inbox.offset), press: from('press.jsonl', state.press?.offset ?? 0) };
 }
 
-const modelOfJson = (state: unknown, tail: Uint8Array = new Uint8Array()) => modelOf(SheetStateSchema.parse(state), tail, () => true);
+const modelOfJson = (state: unknown, tail: Uint8Array = new Uint8Array(), press?: Uint8Array) => modelOf(SheetStateSchema.parse(state), tail, () => true, press);
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 const clone = <T>(value: T): T => structuredClone(value);
 
@@ -35,8 +35,8 @@ describe('modelOf over the pinned fixtures', () => {
 
   for (const name of CASES) {
     for (const side of ['before', 'after'] as const) {
-      // C10 (§W11): a case of version 4 that publishes `earlier.<side>.json` is read as a reader of version 3 reads it
-      it(`${name}, ${side}: the model is the set's model of this reader`, () => {
+      // H4: a reader of the set's version 4, `show.<side>.json` for every case, the ten new in version 4 among them
+      it(`${name}, ${side}: the model is show.${side}.json`, () => {
         const want = readerModel(name, side);
         const got = sideOf(name, side);
         if (got === null) {
@@ -44,7 +44,7 @@ describe('modelOf over the pinned fixtures', () => {
           return;
         }
         // The fixtures' referenced files exist on no machine, so every reference reads changed.
-        const model = modelOfJson(got.state, got.tail);
+        const model = modelOfJson(got.state, got.tail, got.press);
         expect(model).toStrictEqual(want);
         expect(SheetModelSchema.safeParse(want).success).toBe(true);
       });

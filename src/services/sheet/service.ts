@@ -21,7 +21,7 @@ import type { DoorState } from '@shared/ipc/schema/sheet';
 import type { ServiceHandler } from '@shared/spine/bus';
 import type { EventPayload } from '@shared/ipc/schema';
 import { SheetBodyRequestSchema, SheetLineSchema, isSheetSession, keeperOf, type SheetBody, type SheetBodyRequest, type SheetImageType, type SheetJudged, type SheetLine, type SheetModel, type SheetPutResult, type SheetRecordRead, type SheetSummary } from '@shared/sheet/model';
-import { lineError, summaryOf } from '@shared/sheet/read';
+import { lineError, summaryOf, wireModel } from '@shared/sheet/read';
 import { SEND_MAX_LINES } from '@shared/sheet/words';
 import { watchTree, type WatchTreeHandle } from '@shared/fs/watch-tree';
 import { DOOR_NOT_STARTED, putLines } from './door';
@@ -675,7 +675,7 @@ export function registerSheet(service: SheetService, register: Register): void {
   register('sheet.read', async ({ session }, context) => {
     if (context.remote) return { model: null, door: NEUTRAL_DOOR };
     const model = await service.read(session);
-    return { model, door: service.door() };
+    return { model: model === null ? null : wireModel(model), door: service.door() }; // H4: as a peer of another build parses it
   });
   register('sheet.put', async ({ session, lines, bound, judged }, context) => {
     if (!context.remote) return service.put(session, lines.map((line) => ({ ...line, by: 'maws' as const }))); // a local caller's `bound` and `judged` are not read

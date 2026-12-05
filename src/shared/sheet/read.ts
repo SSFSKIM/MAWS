@@ -1,8 +1,26 @@
-// The reader's computation (C2's I4, steps 2 to 7): the model of a record from its `state.json` and the inbox's tail,
-// held to the pinned set's `show.*.json` (read.test.ts) and ported from sminos's own reader (`model`, `queued_lines`,
-// `line_error`, `pick_error`, `bounded` in sminos_sheet.py at the pin). Step 1, reading the pair, is the caller's
-// (src/services/sheet/reader.ts). Pure: no Node builtin, no DOM.
-import { isSheetSession, type SheetBy, type SheetModel, type SheetOutcome, type SheetQuestion, type SheetSent, type SheetState, type SheetSummary, type StoredOutcome, type StoredReference } from './model';
+// The reader's computation (C2's I4, steps 2 to 7): the model of a record from its `state.json`, the inbox's tail and
+// (the set's version 4) the press file's tail, held to the pinned set's `show.*.json` (read.test.ts, press.test.ts) and
+// ported from sminos's own reader (`model`, `queued_lines`, `line_error`, `press_error`, `bound_meets`, `pick_error`,
+// `bounded` in sminos_sheet.py at the pin). Step 1, reading the snapshot, is the caller's (src/services/sheet/reader.ts).
+// Pure: no Node builtin, no DOM.
+import { canonicalize } from 'org-protocol';
+import { sha256Hex } from '@shared/composer/sha256';
+import { boundQuestion } from './bind';
+import {
+  isSheetSession,
+  type SheetBy,
+  type SheetModel,
+  type SheetOutcome,
+  type SheetQuestion,
+  type SheetSent,
+  type SheetState,
+  type SheetSummary,
+  type SheetWireModel,
+  type SheetWireSent,
+  type StoredOutcome,
+  type StoredQuestion,
+  type StoredReference,
+} from './model';
 import { codePoints, cut, hasLoneSurrogate, wellFormed } from './text';
 
 const KEY = /^[A-Za-z0-9._:-]{8,128}$/;
@@ -12,6 +30,7 @@ const UPLOAD = /^uploads\/[A-Za-z0-9._-]{1,250}\.(png|jpg|jpeg|gif|webp)$/;
 const KINDS = ['answer', 'dismiss', 'retract', 'delivered'];
 const BYS = ['page', 'maws', 'desk', 'cli'];
 const FIELDS = ['v', 'key', 'kind', 'id', 'revision', 'picks', 'text', 'images', 'target', 'keys', 'batch', 'by', 'at'];
+const DIGEST = /^[0-9a-f]{64}$/;
 // What a pending outcome carries, each string at most (I4 step 7): an imported question has no input bounds.
 const CUT_QUESTION = 2000;
 const CUT_LABEL = 200;
@@ -77,6 +96,36 @@ export function lineError(line: unknown): string | null {
   return null;
 }
 
+/**
+ * Why a line is not a press's line (the set's `schema/press-line.schema.json` with the README's rules across fields,
+ * "A press's line"; C10's §W2), or null. `stamped`: a line of the press file, which carries the door's `at`; as a caller
+ * hands it, a press's line names none. Today's line's rules first, `press` and `bound` aside; then an answer, a
+ * dismissal or a retract, marked `press: {at}`; an answer or a dismissal bound to its own id (an answer at its own
+ * revision) by `{id, revision, digest}` exactly; a retract bound to nothing.
+ */
+export function pressLineError(line: unknown, stamped: boolean): string | null {
+  if (!isObject(line)) return 'a line is a JSON object';
+  const { press, bound, ...rest } = line;
+  const why = lineError(rest);
+  if (why !== null) return why;
+  if (!['answer', 'dismiss', 'retract'].includes(line.kind as string)) return "a press's line is an answer, a dismissal or a retract";
+  if (!(isObject(press) && sameKeys(press, ['at']) && holds(TIME, press.at))) return 'press is {at}, a UTC time with milliseconds';
+  if (stamped && !has(line, 'at')) return "a line of the press file carries the door's at";
+  if (!stamped && has(line, 'at')) return "a press's line names no at: the door stamps its own";
+  if (line.kind === 'retract') return has(line, 'bound') ? "a press's retract names no bound" : null;
+  if (!(isObject(bound) && sameKeys(bound, ['id', 'revision', 'digest']))) return `a press's ${String(line.kind)} carries bound {id, revision, digest}`;
+  if (!(holds(ID, bound.id) && bound.id === line.id)) return "bound.id is the line's id";
+  if (!isCount(bound.revision, 1)) return 'bound.revision is an integer from 1';
+  if (!holds(DIGEST, bound.digest)) return 'bound.digest is 64 lowercase hex digits';
+  if (line.kind === 'answer' && bound.revision !== line.revision) return "an answer's bound.revision is the line's revision";
+  return null;
+}
+
+const sameKeys = (value: Json, keys: readonly string[]): boolean => {
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => has(value, key));
+};
+
 function holdsLoneSurrogate(value: unknown): boolean {
   if (isString(value)) return hasLoneSurrogate(value);
   if (Array.isArray(value)) return value.some(holdsLoneSurrogate);
@@ -115,28 +164,52 @@ function linesOf(tail: Uint8Array): Uint8Array[] {
   return out;
 }
 
-// The tail's valid lines whose key has no verdict and did not occur earlier in the tail, in file order (I4 step 2).
-// A line is dropped when it is not valid UTF-8, is not JSON (NaN and the infinities are not, nor is a leading byte
-// order mark), fails the line's schema, holds a lone surrogate, or picks what its question at that revision does not
-// offer; a dropped line shadows no later line of its key.
-function queuedLines(state: SheetState, tail: Uint8Array): Json[] {
-  const seen = new Set(Object.keys(state.verdicts));
+// The question's digest (the set's README, "The digest"; MAWS's `questionDigest`, ./bind.ts), taken synchronously, over
+// the question as the reader prints it: a lone surrogate written as U+FFFD. A question the record's schema takes has
+// every number a safe integer and an agent asker's name, so it always has one.
+const digestOf = (question: StoredQuestion): string => sha256Hex(canonicalize(boundQuestion(printable(question))));
+
+// The open question a press's line names, where its bound meets it, revision and digest (`bound_meets`); else undefined.
+function boundMeets(line: Json, questions: SheetState['questions']): StoredQuestion | undefined {
+  const question = questions.find((q) => q.id === line.id);
+  const bound = line.bound as { revision: number; digest: string };
+  return question !== undefined && question.revision === bound.revision && digestOf(question) === bound.digest ? question : undefined;
+}
+
+// The tails' valid lines whose key has no verdict and did not occur earlier, the inbox's and then the press file's, as
+// the one sequence a drain reads (I4 step 2; the set's README, "The press file"; C10's §W4). A line is dropped when it
+// is not valid UTF-8, is not JSON (NaN and the infinities are not, nor is a leading byte order mark), fails its file's
+// line schema, or holds a lone surrogate; a dropped line shadows no later line of its key. An inbox line is dropped also
+// when it picks what its question at that revision does not offer. A press's answer is held to its question's labels
+// only where its bound meets that question, and after its key is taken, as the step skips it (§W4's 5c): it is listed
+// nowhere and still sets a later line of its key aside. One whose bound meets no question is queued, and reads `stale`
+// once a step judges it.
+function queuedLines(state: SheetState, tail: Uint8Array, pressTail: Uint8Array): Json[] {
+  const seen = new Set([...Object.keys(state.verdicts), ...Object.keys(state.laterVerdicts ?? {})]);
   const out: Json[] = [];
-  for (const raw of linesOf(tail)) {
+  const sequence = [...linesOf(tail).map((raw) => ({ raw, pressed: false })), ...linesOf(pressTail).map((raw) => ({ raw, pressed: true }))];
+  for (const { raw, pressed } of sequence) {
     let line: unknown;
     try {
       line = JSON.parse(utf8.decode(raw));
     } catch {
       continue;
     }
-    if (lineError(line) !== null || pickError(line as Json, state.questions) !== null) continue;
+    if (pressed ? pressLineError(line, true) !== null : lineError(line) !== null || pickError(line as Json, state.questions) !== null) continue;
     const key = (line as Json).key as string;
     if (seen.has(key)) continue;
     seen.add(key);
+    if (pressed && (line as Json).kind === 'answer') {
+      const question = boundMeets(line as Json, state.questions);
+      if (question !== undefined && pickError(line as Json, [question]) !== null) continue;
+    }
     out.push(line as Json);
   }
   return out;
 }
+
+// A key's verdict (§W1): `laterVerdicts`' first, then `verdicts`'.
+const verdictOf = (state: SheetState, key: string): Json => (state.laterVerdicts?.[key] ?? state.verdicts[key]) as Json;
 
 const cutAsker = <A>(asker: A): A => (isObject(asker) ? ({ ...asker, name: cut(String(asker.name ?? ''), CUT_NAME) } as A) : asker);
 
@@ -174,13 +247,17 @@ function printable<T>(value: T): T {
   return value;
 }
 
+const NO_BYTES = new Uint8Array();
+
 /**
- * The model of a record (C2's I4, steps 2 to 7) from a `state.json` and the inbox's bytes from `state.inbox.offset` to
- * the end of the file. `changedOf` says whether a reference's file differs from the one captured, or null where the
- * reader is not on the session's machine.
+ * The model of a record (C2's I4, steps 2 to 7) from a `state.json`, the inbox's bytes from `state.inbox.offset` to the
+ * end of the file, and (the set's version 4) the press file's from `state.press.offset` to its end: none where the record
+ * has no press file. `changedOf` says whether a reference's file differs from the one captured, or null where the reader
+ * is not on the session's machine. A press's line no step has judged reads queued, whatever its session is doing: a
+ * stopped session's lines stay queued until it runs (what the hosted store's `known` rests on).
  */
-export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (reference: StoredReference) => boolean | null): SheetModel {
-  const queued = queuedLines(state, tail);
+export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (reference: StoredReference) => boolean | null, pressTail: Uint8Array = NO_BYTES): SheetModel {
+  const queued = queuedLines(state, tail, pressTail);
   const retracted = new Set(queued.filter((line) => line.kind === 'retract').map((line) => line.target as string));
   const cancelled = new Set(
     queued.filter((line) => (line.kind === 'answer' || line.kind === 'dismiss') && retracted.has(line.key as string)).map((line) => line.key as string),
@@ -188,14 +265,14 @@ export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (referen
   const live = queued.filter((line) => !cancelled.has(line.key as string));
   const pendingKeys = new Set(state.pending.map((outcome) => outcome.key));
 
-  // Keys with a verdict sorted by code unit (keys are ASCII), then the queued lines in inbox order (I4 step 4).
-  const sent: Json[] = Object.keys(state.verdicts)
-    .sort()
-    .map((key) => {
-      const verdict = state.verdicts[key] as Json;
-      const st = pendingKeys.has(key) ? 'accepted' : verdict.verdict === 'applied' ? 'delivered' : verdict.verdict;
-      return { key, state: st, ...verdict };
-    });
+  // Keys with a verdict in either map, once, sorted by code unit (keys are ASCII), then the queued lines in the
+  // sequence's order (I4 step 4). A key's entry follows its verdict: only an applied key reads accepted (its outcome
+  // pending) or delivered, so a key `stale` in `laterVerdicts` reads stale even where an outcome under it is pending.
+  const sent: Json[] = [...new Set([...Object.keys(state.verdicts), ...Object.keys(state.laterVerdicts ?? {})])].sort().map((key) => {
+    const verdict = verdictOf(state, key);
+    const st = verdict.verdict === 'applied' ? (pendingKeys.has(key) ? 'accepted' : 'delivered') : verdict.verdict;
+    return { key, state: st, ...verdict };
+  });
   // A queued entry by its kind, as the show schema separates them: an answer or a dismissal names its question (and
   // reads cancelled where a queued retract names it), a retract its target, a `delivered` line neither, whatever other
   // field the line carried.
@@ -235,6 +312,7 @@ export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (referen
               revision: answer.revision as number,
               by: answer.by as SheetBy,
               ...(has(answer, 'at') ? { at: answer.at as string } : {}),
+              ...(has(answer, 'press') ? { press: answer.press } : {}), // version 4: the line was a press's
             },
           }),
     });
@@ -266,6 +344,14 @@ export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (referen
     ...(state.fallback === undefined ? {} : { fallback: state.fallback }),
   });
 }
+
+/**
+ * A model as the wire carries it (`sheet.read`; the set's README, "What a mix does", version 4; §W10's row 9): every
+ * entry of `sent` but a dismissal's `stale`, which no peer of before this reader has a shape for. A key so left out is
+ * one the record does not know, to that peer; no surface of this machine acts by such a key, a press's own.
+ */
+export const isWireSent = (entry: SheetSent): entry is SheetWireSent => !(entry.state === 'stale' && entry.kind === 'dismiss');
+export const wireModel = (model: SheetModel): SheetWireModel => ({ ...model, sent: model.sent.filter(isWireSent) });
 
 /** A record's summary: its counts from the model, and what the app's index knows of its session. */
 export function summaryOf(model: SheetModel, facts: Pick<SheetSummary, 'appSessionId' | 'title' | 'live'>): SheetSummary {

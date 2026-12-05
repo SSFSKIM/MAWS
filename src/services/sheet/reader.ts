@@ -1,7 +1,8 @@
 // Reading the question sheet's records on the machine that holds them (docs/doperpowers/plans/
 // 2026-11-23-question-sheet-c3-maws-app.md §C; C2's I1 and I4, step 1): which sessions under a sminos home have a
-// record, and each record's model, read as one verified pair of `state.json` and the inbox's tail. A reader takes no
-// lock and writes nothing; it reads only `<home>/sheet/<session>`, a real directory named by a session id.
+// record, and each record's model, read as one verified snapshot of `state.json`, the inbox's tail and (the set's
+// version 4, its README's "A reader's snapshot") the press file's tail. A reader takes no lock and writes nothing; it
+// reads only `<home>/sheet/<session>`, a real directory named by a session id.
 import { constants, statSync } from 'node:fs';
 import { lstat, open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,6 +10,14 @@ import { SheetStateSchema, isSheetSession, type SheetModel, type SheetState, typ
 import { modelOf } from '@shared/sheet/read';
 
 export const sheetRoot = (home: string): string => join(home, 'sheet');
+
+// A record's own file naming which record it is (the set's README, "A record's own file"): what its minter writes, 32 hex
+// digits and a newline, of which a reader reads at most as many bytes as sminos's does.
+const INCARNATION = '.incarnation';
+const NONCE = /^[0-9a-f]{32}\n?$/;
+const NONCE_READ = 64;
+/** A record's press file (the set's version 4): a press's lines, appended by the door alone. */
+const PRESS_FILE = 'press.jsonl';
 
 const codeOf = (error: unknown): unknown => (error as NodeJS.ErrnoException | null)?.code;
 const isAbsence = (error: unknown): boolean => codeOf(error) === 'ENOENT' || codeOf(error) === 'ENOTDIR';
@@ -27,6 +36,7 @@ export const UNREADABLE = {
   schema: 'The record’s state is not one this build reads.',
   session: 'The record’s state names another session.',
   inbox: 'The record’s inbox could not be read.',
+  press: 'The record’s press file could not be read.',
 } as const;
 export type UnreadableReason = (typeof UNREADABLE)[keyof typeof UNREADABLE];
 
@@ -65,10 +75,15 @@ export async function listRecords(home: string): Promise<string[]> {
  */
 export const pruneSheetDirectory = (dir: string): boolean => dir.includes('/') || !isSheetSession(dir);
 
+// The files a record's stamp is made of: its state, its inbox and (the set's version 4) its press file, which a press's
+// line grows with nothing else of the record moving.
+const STAMPED = ['state.json', 'inbox.jsonl', PRESS_FILE] as const;
+
 /**
- * A record's stamp: `state.json` and the inbox, each by size and modification time (`-` for one that is not there). It
- * says a record changed and nothing of what it holds. What the service's poll compares, and (C6.3, V18) what the watch
- * outside the spine compares with the stamp the notifier kept.
+ * A record's stamp: `state.json`, the inbox and the press file, each by size and modification time (`-` for one that is
+ * not there). It says a record changed and nothing of what it holds. What the service's poll compares, and (C6.3, V18)
+ * what the watch outside the spine compares with the stamp the notifier kept. A stamp kept under the two-part form of
+ * before H4 differs once from this one, which costs one read and tells nothing fresh.
  */
 export async function recordStamp(home: string, session: string): Promise<string> {
   const record = join(sheetRoot(home), session);
@@ -76,7 +91,9 @@ export async function recordStamp(home: string, session: string): Promise<string
     const st = await stat(join(record, name), { bigint: true }).catch(() => null);
     return st === null ? '-' : `${st.size}:${st.mtimeNs}`;
   };
-  return `${await one('state.json')}|${await one('inbox.jsonl')}`;
+  const parts: string[] = [];
+  for (const name of STAMPED) parts.push(await one(name));
+  return parts.join('|');
 }
 
 /**
@@ -93,7 +110,7 @@ export function recordStampSync(home: string, session: string): string {
       return '-';
     }
   };
-  return `${one('state.json')}|${one('inbox.jsonl')}`;
+  return STAMPED.map(one).join('|');
 }
 
 /** The file system as a reader touches it; a test moves a record under the reader through it. */
@@ -103,10 +120,15 @@ export interface RecordIo {
   /** A `state.json` decoded as UTF-8 and parsed; throws ENOENT when there is none, and `UnreadableFile` for a link, a
    * file that is not regular, bytes that are not UTF-8 and text that is not JSON. */
   readState(path: string): Promise<unknown>;
-  /** An inbox's bytes from `offset` to its end; none when there is no inbox or it ends before the offset. */
-  readTail(path: string, offset: number): Promise<Uint8Array>;
+  /** A tail file's bytes from `offset` to its end, and its size when read; none, and size 0, when there is no such
+   * file, and none when it ends before the offset (a file shorter than its cursor is read from its end). */
+  readTail(path: string, offset: number): Promise<{ tail: Uint8Array; size: number }>;
   /** A file's size and its modification time floored to a millisecond, following links; null when it cannot be read. */
   stat(path: string): Promise<{ size: number; mtimeMs: number } | null>;
+  /** Which record a directory is (the set's version 4): its device, its inode and the nonce in its `.incarnation`, read and
+   * never minted (empty where there is none, `?` where it holds no nonce or cannot be read); null when nothing can be
+   * looked at there. Two reads that differ span two records made at one path. */
+  identity(record: string): Promise<string | null>;
 }
 
 // A file of the record opened as itself: never through a link at its last component, never blocking on a special file.
@@ -162,7 +184,7 @@ export const recordIo: RecordIo = {
     try {
       opened = await openRegular(path);
     } catch (error) {
-      if (codeOf(error) === 'ENOENT') return new Uint8Array();
+      if (codeOf(error) === 'ENOENT') return { tail: new Uint8Array(), size: 0 };
       throw error;
     }
     const { handle, size } = opened;
@@ -174,7 +196,7 @@ export const recordIo: RecordIo = {
         if (bytesRead === 0) break; // the file was cut back while it was read
         done += bytesRead;
       }
-      return out.subarray(0, done);
+      return { tail: out.subarray(0, done), size };
     } finally {
       await handle.close();
     }
@@ -186,6 +208,25 @@ export const recordIo: RecordIo = {
     } catch {
       return null;
     }
+  },
+  async identity(record) {
+    const st = await lstat(record, { bigint: true }).catch(() => null);
+    if (st === null) return null;
+    let nonce: string;
+    try {
+      const { handle } = await openRegular(join(record, INCARNATION));
+      try {
+        const bytes = new Uint8Array(NONCE_READ);
+        const { bytesRead } = await handle.read(bytes, 0, NONCE_READ, 0);
+        const text = new TextDecoder('latin1').decode(bytes.subarray(0, bytesRead));
+        nonce = NONCE.test(text) ? text.slice(0, 32) : '?';
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      nonce = codeOf(error) === 'ENOENT' ? '' : '?';
+    }
+    return `${st.dev}:${st.ino}:${nonce}`;
   },
 };
 
@@ -247,11 +288,15 @@ async function readState(io: RecordIo, path: string, session: string): Promise<R
 }
 
 /**
- * A record's model, read as C2's I4 step 1 reads it: `state.json`, the inbox from its offset, `state.json` again, over
- * while `seq` moved, at most four times; when it moved every time, `busy`, and no pair that was not verified. Null
- * when the session has no record here, and for a name that is not a session id, before any path is made from it; a
- * record that is there and cannot be read is `unreadable`, with one of `UNREADABLE`'s sentences, never gone, and the
- * keeper its state still names where it names one (`kept`).
+ * A record's model, read as one snapshot (the set's README, "A reader's snapshot"; C10's J16): the record's identity,
+ * `state.json`, the inbox from its offset and its size, the press file from its cursor, the inbox's size again,
+ * `state.json` again and the identity again, over while the identity, `seq` or the inbox's size moved, at most four
+ * times; when one moved every time, `busy`, and no snapshot that was not verified. The inbox only grows, so where its
+ * size held, the two tails are the record as it stood when the press file was read; the identity keeps a record made
+ * again at the path, whose `seq` and inbox size can be the old one's, from being paired with it. A record with no press
+ * file takes no second look at its inbox. Null when the session has no record here, and for a name that is not a
+ * session id, before any path is made from it; a record that is there and cannot be read is `unreadable`, with one of
+ * `UNREADABLE`'s sentences, never gone, and the keeper its state still names where it names one (`kept`).
  */
 export async function readRecord(home: string, session: string, io: RecordIo = recordIo): Promise<{ model: SheetModel } | Unreadable | { busy: true } | null> {
   if (!isSheetSession(session)) return null;
@@ -264,18 +309,34 @@ export async function readRecord(home: string, session: string, io: RecordIo = r
   }
   if (kind !== 'directory') return null;
   const statePath = join(record, 'state.json');
+  const inboxPath = join(record, 'inbox.jsonl');
+  const pressPath = join(record, PRESS_FILE);
   for (let attempt = 0; attempt < 4; attempt += 1) {
+    const identity = await io.identity(record);
     const first = await readState(io, statePath, session);
     if (first === null || 'unreadable' in first) return first;
-    let tail: Uint8Array;
+    let inbox: { tail: Uint8Array; size: number };
     try {
-      tail = await io.readTail(join(record, 'inbox.jsonl'), first.state.inbox.offset);
+      inbox = await io.readTail(inboxPath, first.state.inbox.offset);
     } catch (error) {
       return unreadable(reasonOf(error, UNREADABLE.inbox), first.state, session); // the state itself was read
     }
+    // a press file that cannot be looked at is there: reading it then says the record is unreadable
+    const pressed = (await io.entry(pressPath).catch(() => 'other' as const)) !== null;
+    let press = new Uint8Array();
+    if (pressed) {
+      try {
+        press = (await io.readTail(pressPath, first.state.press?.offset ?? 0)).tail;
+      } catch (error) {
+        return unreadable(reasonOf(error, UNREADABLE.press), first.state, session);
+      }
+    }
+    const held = !pressed || ((await io.stat(inboxPath))?.size ?? 0) === inbox.size;
     const second = await readState(io, statePath, session);
     if (second === null || 'unreadable' in second) return second;
-    if (second.state.seq === first.state.seq) return { model: modelOf(second.state, tail, await changesOf(io, second.state)) };
+    if (second.state.seq === first.state.seq && held && (await io.identity(record)) === identity) {
+      return { model: modelOf(second.state, inbox.tail, await changesOf(io, second.state), press) };
+    }
   }
   return { busy: true };
 }
