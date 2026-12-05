@@ -581,7 +581,7 @@ module.exports = defineConfig(
       'no-restricted-syntax': ['error', COMPILED_POSTFIX, ...FLEET_WEB_SINKS, { selector: 'ImportExpression', message: FLEET_WEB_SW }],
     },
   },
-  { files: ['apps/fleet-web/{test,e2e}/**/*.ts', 'apps/fleet-web/*.config.ts', 'apps/fleet-web/scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
+  { files: ['apps/fleet-web/{test,e2e,deploy}/**/*.ts', 'apps/fleet-web/*.config.ts', 'apps/fleet-web/scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
   // The suites' fixture scripts are plain browser scripts, not CommonJS.
   { files: ['apps/fleet-web/test/fixtures/**/*.js'], languageOptions: { sourceType: 'script', globals: { ...globals.browser, ...globals.serviceworker } } },
   // Fleet View FV1 end

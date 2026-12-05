@@ -15,7 +15,7 @@ org's genesis (`orgGenesis`) once the org is rooted:
 
 Everything here goes through one command, run from the MAWS worktree root:
 
-    pnpm --filter desk-hub deployment <deploy|probe|fake-check|redeploy-check|measure|frame-cost|counts|access-sync|relay-measure|acceptance|endpoint-acceptance|admin> [--config deploy/<file>.json] [options]
+    pnpm --filter desk-hub deployment <deploy|probe|fake-check|redeploy-check|measure|frame-cost|counts|access-sync|withdraw-site|relay-measure|acceptance|endpoint-acceptance|admin> [--config deploy/<file>.json] [options]
 
 Each command acts on the deployment `--config` names, `config.json` when it
 names none (the path resolves from `apps/desk-hub`, where pnpm runs the
@@ -43,7 +43,13 @@ changes, `deploy` refuses:
 
 Each call prints the target it checked, as `wrangler target <worker> (config
 worker <worker>, account <id>): <command>`. `redeploy-check`'s redeploy is
-`deploy`'s own and takes the same check.
+`deploy`'s own and takes the same check. The runner is `targetedWrangler`
+(`deploy.ts`), which Fleet Web's deploy runs too (`apps/fleet-web/deploy/`):
+there each call is given the configuration's environment (`--env`) and never
+`--name`, since wrangler's secret commands name their script `<name>-<env>`
+when given both, and the environment must carry its Worker's name itself. A
+wrangler configuration is read as JSONC (comments anywhere, trailing commas);
+one that cannot be read is refused.
 
 Staging is its own Worker, so its own Durable Objects, Access applications,
 policies and secrets (its own `VAPID_KEY`; `CF_API_TOKEN` is the same
@@ -63,10 +69,10 @@ repository:
 
 | Name | What it is | Used by |
 | --- | --- | --- |
-| `CF_ACCESS_SETUP_TOKEN` | An API token with Access: Apps and Policies Edit, Service Tokens Edit, Organizations Read | `deploy`, `redeploy-check`, `access-sync` |
+| `CF_ACCESS_SETUP_TOKEN` | An API token with Access: Apps and Policies Edit, Service Tokens Edit, Organizations Read | `deploy`, `redeploy-check`, `access-sync`, `withdraw-site`; Fleet Web's deploy reads Access with it |
 | `DESK_MACHINE_CLIENT_ID`, `DESK_MACHINE_CLIENT_SECRET` | The service token of a machine enrolled in the deployment's org: `credentials.clientId` and `credentials.clientSecret` in its endpoint's `enrollment.json` (`<profile>/mawsd/endpoint/`, below) | `access-sync` |
 | `CF_DESK_HUB_SERVICE_TOKENS` | An API token with Access: Service Tokens Edit only. It becomes the Worker's `CF_API_TOKEN` secret, with which the hub mints and deletes machines' service tokens | `deploy`, `probe`, `redeploy-check` |
-| `DESK_STORE_SITES` | Not a secret, but kept out of the repository likewise: the hosted site's hosts, lowercase and exact, comma-separated, or `none` (below, "The hosted store") | `deploy`, `redeploy-check`, where the configuration has `"store": "on"` |
+| `DESK_STORE_SITES` | Not a secret, but kept out of the repository likewise: the hosted site's hosts, lowercase and exact, comma-separated, or `none` (below, "The hosted store") | `deploy`, `redeploy-check`, where the configuration has `"store": "on"`; Fleet Web's deploy, which takes exactly one |
 | `DESK_ACCESS_TOKEN` | A person's Access session as an app token for one deployment: `cloudflared access login $HUB` once (a browser sign-in), then `cloudflared access token -app=$HUB` | `probe`, `fake-check`, `redeploy-check`, `measure`, `counts`, `relay-measure`, `acceptance` |
 
 The owner keeps the two API tokens under
@@ -100,6 +106,8 @@ OAuth token carries no Access scopes, which is why the setup token exists.
      - `<worker> public paths`: `/machine/enroll`, `/manifest.webmanifest`, and `/icons/*` on the same host, Bypass. It is more specific, so it takes precedence.
 
    A hostname-level application is used, not the Worker's own Access toggle, which refuses WebSocket upgrades. Access admits any service token of the account; the hub's Registry refuses a client id it never enrolled (`403 not-enrolled`).
+
+   **Fleet Web's sites** (below, "Fleet Web's sites"): each site host Access guards is a further destination of `<worker>`, after the workers.dev host (so the application's domain and AUD stay the hub's), and `<worker> public paths` bypasses `/manifest.webmanifest` and `/icons/*` on it, never `/machine/enroll`. The guarded hosts are every one `<worker>` already lists and those `DESK_STORE_SITES` names; with none, the plan is the hub's alone. After writing, the deploy reads `<worker>` back and fails, before the Worker is touched, unless every guarded host is among its destinations.
 2. **The Worker** (`wrangler deploy --name <worker>`), with its variables on the command line (`--var`): `ORG_ID`, `ORG_NAME`, `ORG_ADMIN_EMAIL`, `ACCESS_ISSUER`, `ACCESS_AUD` (the `<worker>` application's AUD), `ACCESS_CERTS_URL`, `CF_API_URL`, `CF_ACCOUNT_ID`. `wrangler.jsonc` keeps them empty on purpose. A deploy made any other way (a plain `wrangler deploy`) resets them, and the hub then answers `503 not-configured` to everything until `deploy` runs again. `--assets <dir>` serves the web app's build from `<dir>` (default `apps/desk-web/dist`). Pass it on every deploy once the web app is live: a deploy without it uploads whatever `apps/desk-web/dist` holds, possibly nothing. Give it absolute: pnpm runs the command in `apps/desk-hub`, where a relative `<dir>` would resolve.
 3. **The secrets**, each put only when the Worker lacks it:
    - `CF_API_TOKEN`, from `CF_DESK_HUB_SERVICE_TOKENS` (`--put-api-token` rotates it);
@@ -178,6 +186,37 @@ What the owner does, once each (nothing here does any of it):
 A deploy with no `store` runs this code with the store off and no bucket, and
 applies the store's class's migration: from then a rollback to a build before
 it is refused by the platform, and a fault is fixed forward.
+
+## Fleet Web's sites, and `withdraw-site` (an Access change)
+
+Fleet Web (`apps/fleet-web/`, its own deploy in `apps/fleet-web/deploy/README.md`) is
+served on a host of its own, guarded by this deployment's Access application.
+Which hosts Access guards is kept apart from which hosts' passkeys the hub
+certifies (`STORE_SITES`): the owner may empty `DESK_STORE_SITES`, or turn the
+store off, while the site still answers at its domain, and its destination must
+outlive that. So a deploy adds the sites its input names and never drops one:
+a deploy with `none`, with the store off, or with no store keeps every site
+the application lists. Fleet Web's deploy writes nothing until it reads its
+host there, so the hub's deploy naming the site comes first.
+
+A destination leaves only after its domain has, through
+
+    pnpm --filter desk-hub deployment withdraw-site <host> [--config deploy/<file>.json]
+
+with `CF_ACCESS_SETUP_TOKEN` as `deploy` takes it. It refuses while `<host>`
+still resolves, before reading Access, and otherwise reconciles the two
+applications without it (its destination and its bypass), keeps every other
+site, and reads the result back. A host the application does not list is left
+as it is. To take a site down: withdraw the Worker's custom domain first (the
+owner's, in Cloudflare), then run this. In the other order the name would
+answer with no Access in front.
+
+Accepted limits (`docs/tech-debt-tracker.md`): two hub deploys at once can
+write an older list back and drop a site the other added (the read-back fails
+the one that ran last), and a deploy from a checkout older than this lists no
+site. Either way the site, which verifies Access's assertion itself, serves
+only its manifest and icons until a deploy naming it runs again: availability,
+never exposure.
 
 ## `access-sync` (an Access change)
 
@@ -975,7 +1014,9 @@ runs and two scripts beside them:
 What they read, at run time, never printed or passed as an argument:
 - `DESK_STAGING_SECRETS` (default `~/.config/claude-secrets/projects/-Users-new-Developer-GitHub-doperpowers`): the
   directory holding `CF_ACCESS_SETUP_TOKEN` and `CF_DESK_HUB_SERVICE_TOKENS`, each read with `cat` inside the pipe
-  that hands it to the command;
+  that hands it to the command. Fleet Web's `apps/fleet-web/deploy/staging-deploy.sh` reads the same variable, with
+  the same default, for `CF_ACCESS_SETUP_TOKEN` and `STORE_SITES`: set it to give staging a directory of its own and
+  both staging scripts follow;
 - the owner's staging Access token, from `cloudflared access token -app=https://desk-hub-staging.opencognita-platform.workers.dev`
   (the owner's `cloudflared access login` once; a step without it stops with nothing changed). It reaches a command on
   its stdin and curl as a configuration through a pipe (`printf … | curl -q -K -`), never a here-string, which zsh

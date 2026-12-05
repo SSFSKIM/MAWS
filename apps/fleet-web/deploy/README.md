@@ -1,0 +1,83 @@
+# Deploying Fleet Web
+
+Fleet Web is two Workers a deployment (`docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md`, M6): the
+site, which serves the page on a host under the owner's domain behind the hub's own Access application and hands a
+fixed list of routes to the hub's Worker, and the frame host, a `workers.dev` name on which a block of HTML from a task
+runs. Each has a committed wrangler configuration with one environment a deployment:
+
+| Deployment | The hub (desk-hub's configuration) | The site's Worker | The frame host's Worker |
+| --- | --- | --- | --- |
+| `staging` | `desk-hub-staging` (`staging.json`) | `fleet-web-staging` | `fleet-frames-staging` |
+| `production` | `desk-hub` (`config.json`) | `fleet-web` | `fleet-frames` |
+
+One command deploys a deployment's two Workers, from the MAWS worktree root:
+
+    pnpm --filter fleet-web deployment <staging|production>
+
+It takes the deployment's name and nothing else. Every target is derived from the hub's committed configuration for
+that deployment (read by the tool itself; no path is taken) and from the site's host: the account, the hub's Worker and
+origin, the two Workers' names, and the frame host, the frame Worker's name under the hub's own `workers.dev` subdomain.
+Fleet Web keeps no configuration of its own, so nothing can name one deployment's hub beside another's site.
+
+## What it reads
+
+From the environment or as `NAME=value` lines on stdin, as the hub's commands read theirs (desk-hub's
+`deploy/README.md`, "Credentials"):
+
+| Name | What it is |
+| --- | --- |
+| `CF_ACCESS_SETUP_TOKEN` | The hub's setup token, with which the deploy reads Access (it writes nothing there) |
+| `DESK_STORE_SITES` | The site's host, exactly one, as the hub's deploy reads it; never written into the repository |
+
+Wrangler's own login (`wrangler login`) uploads the Workers and makes the site's custom domain: it needs leave to edit
+the zone's DNS and Workers routes.
+
+## What it does
+
+1. **Checks, writing nothing.** The build of the page is there (`pnpm --filter fleet-web build`, `dist/`). Each
+   Worker's configuration, read through the hub's own wrangler runner (`targetedWrangler`), names the target Worker in
+   the deployment's environment, sets no other account, binds the site to the deployment's hub alone and gives it no
+   `workers.dev` name, and binds the frame host to nothing. Then the guard reads Access and refuses unless:
+   - every target is the deployment's own, and on staging the hub's configuration is staging's (`checkTestTarget`);
+   - the hub's `<worker>` application lists the site's exact host, after the hub's own;
+   - its `<worker> public paths` application bypasses, on that host, `/manifest.webmanifest` and `/icons/*` and nothing
+     else;
+   - the other deployment's applications name the host nowhere.
+
+   A refusal ends the run with nothing written: no wrangler call and no API write.
+2. **The frame host**, first, so the site never names one that does not answer: `wrangler deploy --env <deployment>`,
+   with the site's origin as `SITE_ORIGIN`.
+3. **The site**, on its custom domain (`--domain <host>`), with `HUB_ORIGIN`, `FRAME_ORIGIN`, and Access's issuer,
+   audience and certificates address as the hub's deploy reads them (`ACCESS_ISSUER`, `ACCESS_AUD`,
+   `ACCESS_CERTS_URL`).
+4. **Access in front.** It asks the site for `/` with no credentials and expects Access's redirect to the team's
+   sign-in; anything else fails the run as a site Access does not guard. A custom domain made by this run can take
+   minutes to answer: run the deploy again.
+
+Every wrangler call is given `--env <deployment>` and never `--name` (wrangler's secret commands act on `<name>-<env>`
+when given both), the configuration by path, no `.env`, an allow-listed environment and the account, and runs in this
+directory; it prints the target it checked, `wrangler target <worker> (config worker <worker>, account <id>): …`.
+
+## Staging
+
+    zsh apps/fleet-web/deploy/staging-deploy.sh
+
+From a clean checkout, it builds the page and runs `deployment staging`, handing over `CF_ACCESS_SETUP_TOKEN` and the
+site's host from the `STORE_SITES` file of staging's secrets directory: the directory `DESK_STAGING_SECRETS` names,
+which the hub's `deploy/staging-deploy.sh` reads too, with the same default. It takes no option, and fails unless the
+run made exactly two wrangler calls, one for each of staging's Workers. `DESK_STAGING_DIR` is where its log goes.
+
+Before the first run, the hub's own staging deploy must have listed the site: put the site's host in that same
+`STORE_SITES` file and deploy the staging hub (desk-hub's `deploy/README.md`, "Fleet Web's sites"). The first run makes
+the site's DNS record and certificate and the frame host's name.
+
+## Production
+
+`pnpm --filter fleet-web deployment production`, run by the owner: it prints the targets and asks at the terminal
+(`/dev/tty`) for the site's host, typed back, before it reads anything. A shell with no terminal cannot answer.
+
+## Taking a site down
+
+Withdraw the site Worker's custom domain first, then run the hub tool's `withdraw-site` for its host (desk-hub's
+`deploy/README.md`). In the other order the name would answer with no Access in front, and `withdraw-site` refuses
+while it still resolves.
