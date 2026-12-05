@@ -270,6 +270,22 @@ exit 0
     expect(existsSync(join(root, 'deploy-args'))).toBe(false);
   });
 
+  it.skipIf(!zsh)('builds only the reviewed tree: an untracked file the build could ship stops it, an ignored one does not', () => {
+    for (const stray of ['apps/fleet-web/public/stray.js', 'apps/fleet-web/src/session/passkey.js', 'stray.txt']) {
+      const { root, dir, run } = checkout(both);
+      mkdirSync(dirname(join(dir, stray)), { recursive: true });
+      writeFileSync(join(dir, stray), 'alert(1)\n');
+      const result = run();
+      expect(result.status, stray).toBe(3);
+      expect(result.stdout, stray).toContain('untracked');
+      expect(existsSync(join(root, 'deploy-args')), stray).toBe(false);
+    }
+    const { dir, run } = checkout(both);
+    mkdirSync(join(dir, 'apps/fleet-web/dist'), { recursive: true });
+    writeFileSync(join(dir, 'apps/fleet-web/dist/old.js'), '');
+    expect(run().status).toBe(0);
+  });
+
   it.skipIf(!zsh)('fails unless the calls were exactly the frame host’s and then the site’s', () => {
     const line = (w: string) => `wrangler target ${w} (config worker ${w}, account a): deploy`;
     for (const lines of [

@@ -16,7 +16,9 @@ D=${0:A:h:h:h:h}
 (( $# == 0 )) || { print -r -- "staging-deploy.sh takes no option (it deploys staging, from the checkout it is in): stop"; exit 2; }
 OUT=${DESK_STAGING_DIR:-$HOME/.local/state/fleet-web-staging}
 [[ $(git -C $D rev-parse --show-toplevel 2>/dev/null) == "${D:A}" ]] || { print -r -- "$D is not the top of a git worktree: stop"; exit 2; }
-[[ -z "$(git -C $D status --porcelain --untracked-files=no)" ]] || { print -r -- "$D has uncommitted changes: stop"; exit 3; }
+# The reviewed tree alone: no change to a tracked file, and no untracked file that is not ignored (the build would ship
+# a stray script beside an extensionless import, or anything under public/).
+[[ -z "$(git -C $D status --porcelain --untracked-files=all)" ]] || { print -r -- "$D has uncommitted changes or untracked files: stop"; exit 3; }
 # Staging's secrets directory: DESK_STAGING_SECRETS, or the default the hub's staging-deploy.sh reads too, under $HOME
 # as its data file says (read as text, never run), so both scripts follow one default.
 DEFAULT=$D/apps/desk-hub/deploy/staging-secrets-dir

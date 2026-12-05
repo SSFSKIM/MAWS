@@ -12,7 +12,7 @@ import { fakeAccessAccount, fakeAccessApi as fakeApi, pagedAccessApi } from '../
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { deployVars, type DeployConfig } from '../../deploy/config.ts';
+import { deployVars, readDeployConfig, type DeployConfig } from '../../deploy/config.ts';
 import { deployHub, type WranglerRun } from '../../deploy/deploy.ts';
 import { syncAccess } from '../../deploy/access-sync.ts';
 import { withdrawSite } from '../../deploy/withdraw-site.ts';
@@ -294,5 +294,55 @@ describe('withdrawing a site', () => {
     await expect(withdrawSite({ api: account.api, resolves: resolving(false).resolves }, config, 'gone.test')).resolves.toEqual({ withdrawn: false, guarded: ['site.test'] });
     expect(account.calls.filter((c) => !c.startsWith('GET'))).toEqual([]);
     await expect(withdrawSite({ api: account.api, resolves: resolving(false).resolves }, config, config.host)).rejects.toThrow(/the hub's own host/);
+  });
+});
+
+describe("a hub deploy and the other deployment's sites", () => {
+  // Staging pointed at production's STORE_SITES (or production at staging's) would write Access naming the other
+  // deployment's site host: refused before any write, by the check Fleet Web's guard runs too.
+  const staging = readDeployConfig(join(import.meta.dirname, '../../deploy/staging.json'));
+  const production = readDeployConfig(join(import.meta.dirname, '../../deploy/config.json'));
+  /** An account where `config`'s own deploy (store on) guards `sites`. */
+  const guarding = async (account: Account, config: DeployConfig, sites: string[]) =>
+    reconcileAccess(account.api, accessPlan({ name: config.worker, host: config.host, ownerEmail: config.ownerEmail, sessionDuration: config.sessionDuration, guarded: sites }));
+
+  for (const [self, other] of [[staging, production], [production, staging]] as const) {
+    it(`refuses ${self.worker}'s deploy naming a host ${other.worker}'s applications list, writing nothing`, async () => {
+      const account = fakeAccessAccount();
+      await guarding(account, other, ['live.test']);
+      for (const [what, name] of [['the application', other.worker], ['its bypass alone', `${other.worker} public paths`]] as const) {
+        if (what === 'its bypass alone') {
+          const main = [...account.apps.values()].find((a) => a.name === other.worker)!;
+          main.destinations = [{ type: 'public', uri: other.host }];
+        }
+        account.calls.length = 0;
+        const wrangler = fakeWrangler();
+        await expect(deploy(account, { ...self, store: 'on' }, 'live.test', wrangler), what).rejects.toThrow(new RegExp(`the ${name} Access application names live\\.test`));
+        expect(account.calls.filter((c) => !c.startsWith('GET')), what).toEqual([]);
+        expect(wrangler.calls, what).toEqual([]);
+      }
+    });
+  }
+
+  it('refuses a host the other deployment lists though only the application already lists it, the input naming none', async () => {
+    const account = fakeAccessAccount();
+    await guarding(account, staging, ['live.test']);
+    await guarding(account, production, ['live.test']);
+    account.calls.length = 0;
+    await expect(deploy(account, { ...staging, store: 'on' }, 'none')).rejects.toThrow(/the desk-hub Access application names live\.test/);
+    expect(account.calls.filter((c) => !c.startsWith('GET'))).toEqual([]);
+  });
+
+  it('deploys a site of its own beside the other deployment’s, and reads nothing of the other without a site', async () => {
+    const account = fakeAccessAccount();
+    await guarding(account, production, ['live.test']);
+    await deploy(account, { ...staging, store: 'on' }, 'trial.test');
+    expect(uris(account, staging.worker)).toEqual([staging.host, 'trial.test']);
+    const other = String([...account.apps.values()].find((a) => a.name === production.worker)!.id);
+    account.calls.length = 0;
+    await withdrawSite({ api: account.api, resolves: async () => false }, staging, 'trial.test');
+    account.calls.length = 0;
+    await deploy(account, { ...staging, store: 'on' }, 'none');
+    expect(account.calls.filter((c) => c.endsWith(`/${other}`))).toEqual([]);
   });
 });

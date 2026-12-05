@@ -8,7 +8,7 @@
 //      production at staging's.
 // So a site is never published at a name Access does not guard: the hub's deploy lists the host first (desk-hub's
 // deploy/access.ts), with the same setup token this reads Access with.
-import { destinationsOf, listAll, SITE_PUBLIC_PATHS, type CfApi } from '../../desk-hub/deploy/access';
+import { destinationsOf, isOnHost, listAll, refuseOtherDeployment, SITE_PUBLIC_PATHS, type CfApi } from '../../desk-hub/deploy/access';
 import { checkTestTarget, PRODUCTION_WORKER, STAGING_WORKER } from '../../desk-hub/deploy/config';
 import { FLEET_WORKERS, fleetTargets, hubConfig, type FleetTargets } from './targets';
 
@@ -16,15 +16,6 @@ import { FLEET_WORKERS, fleetTargets, hubConfig, type FleetTargets } from './tar
 const HUB_WORKERS = [PRODUCTION_WORKER, STAGING_WORKER];
 
 type App = { id: string; name: string; aud?: string; destinations?: Array<{ uri?: string }> };
-
-/** Whether a destination (`host[/path]`, its host perhaps a `*` wildcard) is on `host`. A wildcard is read widely: a
- * guard that is wrong here refuses, and never lets through. */
-export function isOn(uri: string, host: string): boolean {
-  const on = uri.split('/')[0];
-  if (!on.includes('*')) return on === host;
-  const escape = (part: string) => part.replace(/[.+?^$()|[\]\\{}]/g, '\\$&');
-  return new RegExp('^' + on.split('*').map(escape).join('.*') + '$').test(host);
-}
 
 /** The account's applications, and one by name read whole (by id). */
 async function applications(api: CfApi) {
@@ -77,18 +68,14 @@ export async function guardFleetDeploy(targets: FleetTargets, access: CfApi): Pr
 
   // 3. Its bypass on that host is the manifest and the icons, exactly.
   const bypass = await app(`${config.worker} public paths`);
-  const onHost = bypass ? destinationsOf(bypass).filter((uri) => isOn(uri, host)) : [];
+  const onHost = bypass ? destinationsOf(bypass).filter((uri) => isOnHost(uri, host)) : [];
   const wanted = SITE_PUBLIC_PATHS.map((path) => `${host}${path}`);
   if (onHost.length !== wanted.length || !wanted.every((uri) => onHost.includes(uri))) {
     throw new Error(`the ${config.worker} public paths application bypasses ${onHost.length > 0 ? onHost.join(', ') : 'nothing'} on ${host}, not exactly its manifest and icons; nothing was written`);
   }
 
-  // 4. The other deployment names it nowhere.
-  const other = hubConfig(targets.env === 'staging' ? 'production' : 'staging');
-  for (const name of [other.worker, `${other.worker} public paths`]) {
-    const found = await app(name);
-    if (found && destinationsOf(found).some((uri) => isOn(uri, host))) throw new Error(`the ${name} Access application names ${host}, the other deployment's: refusing to deploy; nothing was written`);
-  }
+  // 4. The other deployment names it nowhere (the hub's deploy runs the same check before it writes Access).
+  await refuseOtherDeployment(access, hubConfig(targets.env === 'staging' ? 'production' : 'staging').worker, [host]);
 }
 
 /** What the site verifies an Access assertion with, read as the hub's deploy reads it: the team's issuer, the hub

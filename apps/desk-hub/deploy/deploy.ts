@@ -17,8 +17,8 @@ import { dirname, join } from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
 import { isSiteHost, STORE_SITES_MAX } from 'org-protocol';
 import { generateVapidKey } from '../src/push/web-push';
-import { accessPlan, cfApi, confirmSites, guardedSites, listedSites, reconcileAccess } from './access';
-import { checkTarget, deployVars, readDeployConfig, storeBucket, type DeployConfig } from './config';
+import { accessPlan, cfApi, confirmSites, guardedSites, listedSites, reconcileAccess, refuseOtherDeployment } from './access';
+import { checkTarget, deployVars, otherDeploymentWorker, readDeployConfig, storeBucket, type DeployConfig } from './config';
 
 /** The app's directory, which bin.ts defines for the bundle it runs (read when used, so a suite can set it). */
 const appDir = () => process.env.DESK_HUB_APP!;
@@ -355,6 +355,9 @@ async function deploySteps(config: DeployConfig, secrets: Record<string, string 
   const issuer = `https://${organization.auth_domain}`;
   // The sites Access guards: every one the application already lists, and those the input names (access.ts).
   const guarded = guardedSites(await listedSites(api, config.worker, config.host), sites);
+  // None of them the other deployment's: staging handed production's STORE_SITES (or the reverse) writes nothing.
+  const other = otherDeploymentWorker(config.worker);
+  if (guarded.length > 0 && other !== null) await refuseOtherDeployment(api, other, guarded);
   const access = await reconcileAccess(
     api,
     accessPlan({ name: config.worker, host: config.host, ownerEmail: config.ownerEmail, sessionDuration: config.sessionDuration, guarded }),

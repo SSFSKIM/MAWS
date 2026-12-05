@@ -197,8 +197,11 @@ certifies (`STORE_SITES`): the owner may empty `DESK_STORE_SITES`, or turn the
 store off, while the site still answers at its domain, and its destination must
 outlive that. So a deploy adds the sites its input names and never drops one:
 a deploy with `none`, with the store off, or with no store keeps every site
-the application lists. Fleet Web's deploy writes nothing until it reads its
-host there, so the hub's deploy naming the site comes first.
+the application lists. Before it writes Access, a deploy refuses any host it
+would guard that the other deployment's applications name (staging handed
+production's `STORE_SITES`, or the reverse), with the same check Fleet Web's
+deploy runs. Fleet Web's deploy writes nothing until it reads its host there,
+so the hub's deploy naming the site comes first.
 
 A destination leaves only after its domain has, through
 

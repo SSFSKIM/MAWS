@@ -186,3 +186,28 @@ export async function confirmSites(api: CfApi, id: string, config: { name: strin
     throw new Error(`Access read back the ${config.name} application ${wrong}: another deploy may have written it at once; run this again`);
   }
 }
+
+/** Whether a destination (`host[/path]`, its host perhaps a `*` wildcard) is on `host`. A wildcard is read widely: a
+ * check that is wrong here refuses, and never lets through. */
+export function isOnHost(uri: string, host: string): boolean {
+  const on = uri.split('/')[0];
+  if (!on.includes('*')) return on === host;
+  const escape = (part: string) => part.replace(/[.+?^$()|[\]\\{}]/g, '\\$&');
+  return new RegExp('^' + on.split('*').map(escape).join('.*') + '$').test(host);
+}
+
+/**
+ * Throws unless the other deployment's two applications (`<other>` and `<other> public paths`) name none of `hosts`:
+ * one deployment never guards, nor publishes at, the other's site host. Reads only. The hub's deploy runs it on every
+ * host it would guard, before it writes Access; Fleet Web's guard runs it on the site's host.
+ */
+export async function refuseOtherDeployment(api: CfApi, other: string, hosts: string[]): Promise<void> {
+  const apps = await listAll<App>(api, '/access/apps');
+  for (const name of [other, `${other} public paths`]) {
+    const found = apps.find((app) => app.name === name);
+    if (!found) continue;
+    const uris = destinationsOf(await api.request<App>('GET', `/access/apps/${found.id}`));
+    const named = hosts.find((host) => uris.some((uri) => isOnHost(uri, host)));
+    if (named !== undefined) throw new Error(`the ${name} Access application names ${named}, the other deployment's: refusing to deploy; nothing was written`);
+  }
+}
