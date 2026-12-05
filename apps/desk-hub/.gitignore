@@ -1,2 +1,4 @@
 .wrangler/
 dist/
+# The wrangler configuration each deploy writes for its run and deletes after it (deploy/deploy.ts, writeRunConfig).
+wrangler.deploy.*.json

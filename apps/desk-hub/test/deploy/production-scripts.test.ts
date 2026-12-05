@@ -339,6 +339,20 @@ describe.skipIf(!zsh)('production-deploy.sh deploys only the commit the owner na
       expect(existsSync(join(w.dir, '.git/desk-production.lock'))).toBe(false);
     });
 
+    it('hands the hosted site’s hosts from STORE_SITES over with the tokens when the file is there, a line break taken as a comma', () => {
+      const w = world();
+      writeFileSync(join(w.secrets, 'STORE_SITES'), 'site.test,other.site.test\nthird.site.test\n');
+      const head = w.head();
+      const dry = w.run('production-deploy.sh', ['--checkout', w.dir, '--confirm', head, '--dry-run'], { STUB_BUILD: `hub@${head}` });
+      expect(dry.status, dry.out).toBe(0);
+      expect(dry.out).toContain('(CF_ACCESS_SETUP_TOKEN and CF_DESK_HUB_SERVICE_TOKENS, and DESK_STORE_SITES from STORE_SITES, on its stdin, from DESK_PRODUCTION_SECRETS)');
+      nothingRan(w);
+      const run = w.run('production-deploy.sh', ['--checkout', w.dir, '--confirm', head], { STUB_PNPM: 'deploy', STUB_DEPLOY_OUT: deployOut(head), STUB_BUILD: `hub@${head} web@master.${head}` });
+      expect(run.status, run.out).toBe(0);
+      expect(readFileSync(join(w.rec, 'pnpm.stdin'), 'utf8')).toBe(`CF_ACCESS_SETUP_TOKEN=${SETUP}\nCF_DESK_HUB_SERVICE_TOKENS=${SERVICE}\nDESK_STORE_SITES=site.test,other.site.test,third.site.test\n`);
+      expect(holdsCredential(w, run)).toEqual([]);
+    });
+
     it('fails when a wrangler call named another Worker, and never waits for the build', () => {
       const w = world();
       const head = w.head();

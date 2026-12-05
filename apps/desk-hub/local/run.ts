@@ -82,6 +82,9 @@ const vars: Record<string, string> = {
   CF_API_TOKEN: standin.apiToken,
   VAPID_KEY: readFileSync(vapidPath, 'utf8'),
   HEARTBEAT_MS: values['heartbeat-ms'],
+  // The hosted store, on: its bucket is wrangler dev's local one, and its site the loopback name.
+  STORE_ON: 'on',
+  STORE_SITES: 'localhost',
 };
 const wranglerBin = join(dirname(createRequire(import.meta.url).resolve('wrangler/package.json')), 'bin', 'wrangler.js');
 const wrangler = spawn(
