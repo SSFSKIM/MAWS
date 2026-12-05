@@ -14,7 +14,8 @@ Under R25 any code this origin runs can press as the owner, so this is the secur
 - No text an agent wrote, and no file a machine stored, is run or drawn as HTML here; it goes to the frame host. Lint refuses HTML sinks and `eval` in `src/` (`test/lint.test.ts`).
 - Nothing frames the site; the site frames only the frame host.
 - A change to what the page bundles, a dependency or a component it mounts, is reviewed as a security change. `test/dependencies.test.ts` holds the list.
-- The site hands a request on untouched (the same `Request`), and never widens `forwards`: the hub's other member routes answer Access alone.
+- Without an Access assertion the site verifies itself, it answers the manifest and the icons, as exact files, and nothing else: that rule is what holds if Access is ever not in front of the host.
+- The site hands a request on untouched (the same `Request`). Widening `forwards` is a security change too: the hub's other member routes answer Access alone, so any script on this origin could reach them.
 
 ## Conventions
 
