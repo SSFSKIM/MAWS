@@ -20,7 +20,9 @@
 // project directory the scratch repository's path names; the teardown retires every seat and removes that directory.
 // `claude --bg` launches only in a trusted directory, so the scratch repository is trusted in the person's
 // `.claude.json` for the run (again before each spawn, since a running engine can rewrite the file), and its key is
-// removed whole at the teardown (support/owner-trust.ts); no other key is touched.
+// removed whole at the teardown (support/owner-trust.ts) once no engine runs there; no other key is touched. An
+// engine that outlives the teardown's minute of waiting writes the key back when it exits (untrusted, for a directory
+// already removed): harmless, and the one trace a run can leave in that file.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
