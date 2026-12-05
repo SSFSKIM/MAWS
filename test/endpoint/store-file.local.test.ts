@@ -28,6 +28,7 @@ import {
   type PressLine,
   type StoreIndex,
   type StoreRead,
+  type StoreRecord,
 } from 'org-protocol';
 import { encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey } from 'desk-hub/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -180,6 +181,13 @@ const r1At = (ref: string, revision: number) =>
 /** A `done` line at `revision` under a fresh key: the test kind's door applies it once where the record is at that revision. */
 const done = (revision: number): PressLine => ({ key: crypto.randomUUID(), act: 'done', revision });
 
+/** The kind's record `r1` as the machine holds it now (the test kind is whole: its read is a list of records). */
+function heldR1(m: Machine): StoreRecord {
+  const read = m.kind.peek();
+  if (read.form !== 'whole') throw new Error('the test kind reads whole');
+  return read.records.find((record) => record.envelope.id === 'r1')!;
+}
+
 /** Every file left under the endpoint's scratch directory for presses (none where it was never made). */
 function scratchFiles(m: Machine): string[] {
   const dir = join(m.services.machine.stateDir, 'store-presses');
@@ -234,7 +242,7 @@ describe('the hosted store’s two halves, with a file and a door', () => {
     releaseUpload();
     m.wire.hold = null;
     await until(async () => named(await indexOf(m.ref)).includes('r1'), 'r1 in the index');
-    const [held] = m.kind.peek().records;
+    const held = heldR1(m);
     for (const way of ['app', 'browser'] as const) {
       const { records } = await recordsOf(m.ref, ['r1'], way);
       expect(records.map((read) => ({ envelope: read.envelope, body: read.body })), way).toEqual([held]);
@@ -264,7 +272,7 @@ describe('the hosted store’s two halves, with a file and a door', () => {
     expect(scratchFiles(m)).toEqual([]);
 
     const read = await r1At(m.ref, 2);
-    expect({ envelope: read.envelope, body: read.body }).toEqual(m.kind.peek().records[0]);
+    expect({ envelope: read.envelope, body: read.body }).toEqual(heldR1(m));
   }, 120_000);
 
   it('answers a press its browser’s certified key signed, stopped between the door and the hub’s confirmation, as it first did once started again, fetching nothing', async () => {
