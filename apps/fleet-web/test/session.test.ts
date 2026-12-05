@@ -287,6 +287,96 @@ describe('a session never outlives the browser’s record of it', () => {
   });
 });
 
+describe('a sign-in with no answer to read', () => {
+  /** The browser, whose answer to the sign-in's POST is lost after the hub set its cookie; `cookie` is that cookie. */
+  function losing(browser: SuiteBrowser) {
+    const lost = { cookie: undefined as string | undefined };
+    const transport: StoreTransport = {
+      ...browser.transport,
+      fetch: async (path, init) => {
+        const response = await browser.transport.fetch(path, init);
+        if (init.method === 'POST' && path === '/api/store/session') {
+          lost.cookie = browser.session;
+          throw new TypeError('the answer was lost');
+        }
+        return response;
+      },
+    };
+    return { transport, lost };
+  }
+
+  it('is settled at the hub before the sign-in is offered again: a session made under it is ended, never orphaned under a second key', async () => {
+    const browser = new SuiteBrowser(hub, owner.email);
+    const { transport, lost } = losing(browser);
+    const p = page(browser, owner, { transport });
+    await p.controller.start();
+    const from = browser.asked.length;
+    await p.controller.signIn();
+    expect(at(p, 'gate')).toMatchObject({ signingIn: false, refusal: { reason: 'unanswered' } });
+    expect(browser.asked.slice(from).filter((a) => a.path === '/api/store/session')).toEqual([
+      { method: 'POST', path: '/api/store/session' },
+      { method: 'GET', path: '/api/store/session' },
+      { method: 'DELETE', path: '/api/store/session' },
+    ]);
+    expect(lost.cookie).toBeDefined();
+    expect(await owner.browserFetch('/api/store/machines', { cookie: lost.cookie! })).toMatchObject({ status: 401, body: { detail: 'ended' } });
+    expect(await p.sessions.load(ORG)).toBeNull();
+  });
+
+  it('stays unresolved, as a session not ended, where the hub cannot be reached to settle it; and is ended once it can', async () => {
+    const browser = new SuiteBrowser(hub, owner.email);
+    const { transport, lost } = losing(browser);
+    const p = page(browser, owner, { transport });
+    await p.controller.start();
+    browser.unreachable = (a) => a.path === '/api/store/session' && a.method !== 'POST';
+    await p.controller.signIn();
+    expect(p.controller.view().at).toBe('not-ended');
+    expect(await p.sessions.load(ORG)).toMatchObject({ confirmed: false });
+    expect(await owner.browserFetch('/api/store/machines', { cookie: lost.cookie! })).toMatchObject({ status: 200 });
+    browser.unreachable = null;
+    await p.controller.endAgain();
+    expect(p.controller.view().at).toBe('gate');
+    expect(await owner.browserFetch('/api/store/machines', { cookie: lost.cookie! })).toMatchObject({ status: 401, body: { detail: 'ended' } });
+  });
+});
+
+describe('losing Access as this member', () => {
+  it('empties the copy at once when Access signs the browser in as someone the org does not hold, keeps the record, and reads again once the member is back', async () => {
+    const browser = new SuiteBrowser(hub, owner.email);
+    const p = page(browser, owner);
+    const view = await signedIn(p);
+    await until(() => view.copy.records(machine.ref, 'task').length > 0, 'the task');
+    browser.as = 'stranger@example.com';
+    await view.copy.refresh();
+    expect(p.controller.view()).toEqual({ at: 'failed', reason: 'not-a-member' });
+    expect(view.copy.machines()).toEqual([]);
+    expect(view.copy.records(machine.ref, 'task')).toEqual([]);
+    expect(await p.sessions.load(ORG)).toMatchObject({ confirmed: true });
+    browser.as = owner.email;
+    await p.controller.start();
+    const back = at(p, 'signed-in')!;
+    expect(back.session.key.pub).toBe(view.session.key.pub);
+    await until(() => back.copy.records(machine.ref, 'task').length > 0, 'the task again');
+  });
+
+  it('empties the copy at once when Access’s own session ends, whether or not the reload into it happens', async () => {
+    const browser = new SuiteBrowser(hub, owner.email);
+    const p = page(browser, owner);
+    const view = await signedIn(p);
+    await until(() => view.copy.records(machine.ref, 'task').length > 0, 'the task');
+    browser.accessLapsed = true;
+    await view.copy.refresh();
+    // The reload was asked for and, as a tab's guard may, did not happen: the page shows nothing of the store all the same.
+    expect(p.reloads).toBe(1);
+    expect(p.controller.view()).toEqual({ at: 'failed', reason: 'signed-out' });
+    expect(view.copy.machines()).toEqual([]);
+    expect(await p.sessions.load(ORG)).toMatchObject({ confirmed: true });
+    browser.accessLapsed = false;
+    await p.controller.start();
+    expect(p.controller.view().at).toBe('signed-in');
+  });
+});
+
 describe('removed at a Mac', () => {
   it('signs the page out by the feed’s 4403 through the site’s Worker; the next request is 401; a sign-in with that passkey is refused as no longer listed', async () => {
     const member = await StoreMember.join(org, 'removed@example.com');
@@ -342,6 +432,22 @@ describe('the copy', () => {
       expect((await m.sendRecords(list, [replaced])).status).toBe(200);
       await until(() => view.copy.records(m.ref, 'message')[1]?.body.text === 'two, again', 'the replacement');
       expect(view.copy.records(m.ref, 'message').map((r) => r.body)).toEqual([{ text: 'one' }, { text: 'two, again' }]);
+    } finally {
+      m.close();
+    }
+  });
+
+  it('drops a stream’s tail the index no longer shows, behind a prefix that still matches', async () => {
+    const m = await StoreMachine.listed(org, 'tail-mini');
+    try {
+      await m.ready();
+      const at = (seq: number) => streamRecord('message', 'p-t', 'mini/s-t', seq, { n: seq });
+      await m.sync('message', [at(1), at(2), at(3)], new Map(), { form: 'streams' });
+      const view = await signedIn(page(new SuiteBrowser(hub, owner.email), owner));
+      await until(() => view.copy.records(m.ref, 'message').length === 3, 'the stream');
+      await m.sync('message', [at(1), at(2)], new Map(), { form: 'streams' });
+      await until(() => view.copy.records(m.ref, 'message').length === 2, 'the tail gone');
+      expect(view.copy.records(m.ref, 'message').map((r) => r.body)).toEqual([{ n: 1 }, { n: 2 }]);
     } finally {
       m.close();
     }

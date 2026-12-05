@@ -13,7 +13,7 @@ import { PairingController } from './session/pairing';
 import { endSession, sessionAtStart, signIn, SignInError, type FleetSession, type SessionAtStart, type SessionDeps, type SessionStore } from './session/sign-in';
 import type { SiteInfo } from '../worker/site-info';
 import { readSiteInfo } from './site';
-import { AccessEnded, StoreClient, StoreUnreachable, type Lost, type StoreTransport } from './store/client';
+import { AccessEnded, StoreClient, StoreRefused, StoreUnreachable, type Lost, type StoreTransport } from './store/client';
 import { LiveCopy } from './store/copy';
 import { pressing, type Pressing } from './store/press';
 
@@ -85,13 +85,14 @@ export class FleetController {
     }
     const client = new StoreClient(transport);
     this.#unlisten.forEach((off) => off());
-    this.#unlisten = [client.onLost((lost) => this.#lost(lost)), client.onAccessEnded(() => this.#accessEnded())];
+    this.#unlisten = [client.onLost((lost) => this.#lost(lost))];
     const ready: Ready = { me, site, hub, client, session: { client, store: this.deps.sessions, org: me.org.id, member: me.member.id, origin: this.deps.origin, log: this.deps.log } };
     let atStart: SessionAtStart;
     try {
       atStart = await sessionAtStart(ready.session);
     } catch (error) {
-      if (boot === this.#boot) this.#set({ at: 'failed', reason: error instanceof AccessEnded ? 'signed-out' : 'unavailable' });
+      const reason = error instanceof AccessEnded ? 'signed-out' : error instanceof StoreRefused && error.error === 'not-a-member' ? 'not-a-member' : 'unavailable';
+      if (boot === this.#boot) this.#set({ at: 'failed', reason });
       return;
     }
     if (boot !== this.#boot) return;
@@ -170,11 +171,20 @@ export class FleetController {
     }
   }
 
-  /** A session lost under the signed-in page: nothing of the store is shown from this moment. */
+  /**
+   * A loss met by any call: nothing of the store is shown from this moment, the copy emptied first. Only `ended` says
+   * the session is gone, so only it clears the record; under any other the record is kept for the next start's
+   * reconciling, once Access is back as this member.
+   */
   #lost(lost: Lost): void {
     const view = this.#view;
+    if (view.at === 'signed-in') view.copy.stop();
+    if (lost === 'access') {
+      if (view.at === 'signed-in') this.#set({ at: 'failed', reason: 'signed-out' });
+      return this.#accessEnded();
+    }
     if (view.at !== 'signed-in' || this.#ready === null) return;
-    view.copy.stop();
+    if (lost === 'not-a-member') return this.#set({ at: 'failed', reason: 'not-a-member' });
     if (lost === 'not-yours') return void this.#enter({ kind: 'another-identity' });
     const ready = this.#ready;
     void ready.session.store

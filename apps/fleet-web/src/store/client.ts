@@ -6,8 +6,9 @@
 // read by its `error`, and a `401 no-session` by its `detail` (the hub gives one always): `not-yours` says Access signed
 // the browser in as another member while this browser's session is alive at the hub; any other is a session that ended
 // or never was. On every route but the sign-in's two, such a `401` is told to `onLost`'s listeners before the call
-// throws, so whoever shows the store stops at once. An opaque redirect is Access's own sign-in, never a `401`: it is told
-// to `onAccessEnded`'s listeners, and the page reloads into it as a navigation.
+// throws, so whoever shows the store stops at once. So is every loss of this member's standing in front of the session:
+// a redirect into Access's own sign-in (never a `401`; the page reloads into it as a navigation), the site's refusal of
+// an assertion that does not verify, and the hub's `403 not-a-member` for an Access identity its org does not hold.
 import {
   isStoreBytesAnswer,
   isStoreChallenge,
@@ -97,8 +98,15 @@ export class StoreUnreachable extends Error {}
 /** Access's own session ended: a request was redirected to its sign-in. */
 export class AccessEnded extends Error {}
 
-/** How a lost session reads: another Access identity's, or ended (missing, ended, or any other detail). */
-export type Lost = 'not-yours' | 'ended';
+/**
+ * What was lost, as the page reads it:
+ *   not-yours      the session is alive at the hub under another Access identity
+ *   ended          the session ended, or never was (`missing`, `ended`, any other `detail`)
+ *   not-a-member   Access signed the browser in as someone the org does not hold
+ *   access         Access's own session ended or no longer verifies
+ * In each the store is no longer this page's to show; only `ended` says the session is gone.
+ */
+export type Lost = 'not-yours' | 'ended' | 'not-a-member' | 'access';
 
 const readLost = (detail: string | undefined): Lost => (detail === 'not-yours' ? 'not-yours' : 'ended');
 
@@ -106,20 +114,17 @@ const JSON_TYPE = { 'content-type': 'application/json' };
 
 export class StoreClient {
   #lost = new Set<(lost: Lost) => void>();
-  #accessEnded = new Set<() => void>();
 
   constructor(private readonly transport: StoreTransport) {}
 
-  /** Told every `401 no-session` of a route that is not the sign-in's, before the call throws. */
+  /** Told every loss (`Lost`) before the call that met it throws; a sign-in's own `401` is its answer, and no loss. */
   onLost(listener: (lost: Lost) => void): () => void {
     this.#lost.add(listener);
     return () => void this.#lost.delete(listener);
   }
 
-  /** Told every redirect to Access's sign-in. */
-  onAccessEnded(listener: () => void): () => void {
-    this.#accessEnded.add(listener);
-    return () => void this.#accessEnded.delete(listener);
+  #tell(lost: Lost): void {
+    for (const listener of [...this.#lost]) listener(lost);
   }
 
   // ---- The sign-in's (V1) ----------------------------------------------------------------------------------------
@@ -211,7 +216,7 @@ export class StoreClient {
       throw new StoreUnreachable(`${path}: the site did not answer (${error instanceof Error ? error.message : String(error)})`);
     }
     if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
-      for (const listener of [...this.#accessEnded]) listener();
+      this.#tell('access');
       throw new AccessEnded(`${path}: Access's sign-in has ended`);
     }
     const body: unknown = await response.json().catch(() => undefined);
@@ -223,13 +228,11 @@ export class StoreClient {
     if (refused === null || response.status >= 500) throw new StoreUnreachable(`${path}: ${response.status}${refused === null ? '' : ` ${refused.error}`}`);
     // The site's own refusal of an assertion that does not verify: Access is no longer in front of this browser's session.
     if (response.status === 403 && refused.error === 'access') {
-      for (const listener of [...this.#accessEnded]) listener();
+      this.#tell('access');
       throw new AccessEnded(`${path}: Access refused the request`);
     }
-    if (response.status === 401 && refused.error === 'no-session' && !signIn) {
-      const lost = readLost(refused.detail);
-      for (const listener of [...this.#lost]) listener(lost);
-    }
+    if (response.status === 403 && refused.error === 'not-a-member') this.#tell('not-a-member');
+    if (response.status === 401 && refused.error === 'no-session' && !signIn) this.#tell(readLost(refused.detail));
     throw new StoreRefused(response.status, refused.error, refused.detail, refused.refusal);
   }
 }

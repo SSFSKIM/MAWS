@@ -295,14 +295,18 @@ export class LiveCopy implements StoreCopy {
     for (const stream of kind.streams) {
       const records = streams.get(streamName(stream)) ?? new Map<number, StoreRead>();
       streams.set(streamName(stream), records);
+      // What lies outside the index's range is no longer shown: a tail deleted, or moved to another owner set, would
+      // otherwise stay behind a prefix that still matches.
+      pruned(records, stream);
       if (current(records, stream)) continue;
       const hadSome = records.size > 0;
       const highest = Math.max(0, ...records.keys());
       if (highest < stream.to) await this.#readStream(ref, kind.kind, stream, highest, records, live);
-      if (!live() || !hadSome || current(records, stream)) continue;
+      if (!live() || !hadSome || current(pruned(records, stream), stream)) continue;
       // A record replaced at a number already held, or one the stream no longer shows: read it whole again.
       records.clear();
       await this.#readStream(ref, kind.kind, stream, 0, records, live);
+      pruned(records, stream);
     }
   }
 
@@ -402,10 +406,16 @@ export class LiveCopy implements StoreCopy {
   }
 }
 
-/** Whether the records held of `stream`, up to its `to`, are exactly the ones the index shows. */
+/** `records` without those outside `stream`'s range as the index gives it (a record read after the index was, above its
+ * `to`, comes back at the next read). */
+function pruned(records: Map<number, StoreRead>, stream: StoreIndexStream): Map<number, StoreRead> {
+  for (const seq of [...records.keys()]) if (seq < stream.from || seq > stream.to) records.delete(seq);
+  return records;
+}
+
+/** Whether the records held of `stream`, pruned to its range, are exactly the ones the index shows. */
 function current(records: Map<number, StoreRead>, stream: StoreIndexStream): boolean {
-  const shown = [...records].filter(([seq]) => seq <= stream.to).map(([seq, read]) => ({ seq, digest: read.digest }));
-  return shownStreamDigest(shown) === stream.digest;
+  return shownStreamDigest([...records].map(([seq, read]) => ({ seq, digest: read.digest }))) === stream.digest;
 }
 
 const defaultLog = (line: string, error?: unknown) => console.warn(`fleet: ${line}`, error ?? '');

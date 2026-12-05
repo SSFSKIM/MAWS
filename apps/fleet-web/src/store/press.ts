@@ -4,8 +4,12 @@
 // sends it and follows its fate.
 //
 // The hub takes a press within a minute of its signing (`STORE_CLOCK_MS`), so the same bytes, the ones signed for, are
-// sent again while that minute lasts and the site is not reached. Past it the page asks for the press by its key, and one
-// the hub never recorded is told as not sent. A refusal is the press's answer and is never sent again.
+// sent again while that minute lasts and the site is not reached; a tab that slept through a wait sends nothing once it
+// passed. Past it the page asks for the press by its key. A miss there proves nothing: the hub checks a press's age and
+// records it in separate steps, so a lookup can miss a press it already took in, and a browser's clock ahead of the
+// hub's ends the page's minute early. So a press never becomes another press: its outcome is told as unknown, under its
+// own key, and trying again sends the same bytes, which the hub takes once, answers as the same press, or refuses as too
+// old. A refusal is the press's answer and is never sent again.
 //
 // A file is uploaded before the press that names it (H1 as it landed, 1).
 import { signPress, STORE_CLOCK_MS, type Hex64, type PressFate, type PressLine, type UnsignedPress } from 'org-protocol';
@@ -15,8 +19,16 @@ import type { LiveCopy } from './copy';
 
 export type PressAct = { machine: string; kind: string; record: string | null; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: Hex64[] };
 
-/** A press that the hub, asked by its key once the minute it takes one in had passed, never recorded. */
-export class PressNotSent extends Error {}
+/** A press whose arrival is not known: sent within its minute without an answer, and not found by its key after it.
+ * `retry` sends the same bytes again, never another press. */
+export class PressUnknown extends Error {
+  constructor(
+    readonly key: string,
+    readonly retry: () => Promise<{ key: string }>,
+  ) {
+    super('It isn’t known whether this press reached the hub. If it did, its Mac answers it as usual.');
+  }
+}
 
 /** How long the page waits before sending a press again. */
 export const RESEND_MS = 5_000;
@@ -64,27 +76,53 @@ export function pressing(deps: PressDeps): Pressing {
       const press = await signPress(unsigned, session.key, session.certified);
       const text = JSON.stringify({ v: 1, press });
       const until = Date.parse(press.signed) + STORE_CLOCK_MS;
-      for (;;) {
+      const done = { key: press.key };
+      /** The press sent; false where the site gave no answer to read. */
+      const send = async (): Promise<boolean> => {
         try {
+          // Asked first: `copy?.noteFate(…)` would skip its arguments, the request among them, where there is no copy.
           const { view } = await client.press(act.machine, text);
           deps.copy?.noteFate(act.machine, view);
-          return { key: press.key };
+          return true;
         } catch (error) {
-          if (!(error instanceof StoreUnreachable)) throw error;
+          if (error instanceof StoreUnreachable) return false;
+          throw error;
         }
+      };
+      /** The press asked for by its key; false where the hub holds none under it, or gave no answer. */
+      const found = async (): Promise<boolean> => {
+        try {
+          const view = await client.fate(act.machine, press.key);
+          deps.copy?.noteFate(act.machine, view);
+          return true;
+        } catch (error) {
+          if ((error instanceof StoreRefused && error.error === 'not-found') || error instanceof StoreUnreachable) return false;
+          throw error;
+        }
+      };
+      const unknown = (): PressUnknown =>
+        new PressUnknown(press.key, async () => {
+          try {
+            if (await send()) return done;
+          } catch (error) {
+            // Too old for the hub now: it took the press in before, or never will.
+            if (!(error instanceof StoreRefused && error.refusal === 'too-old')) throw error;
+          }
+          if (await found()) return done;
+          throw unknown();
+        });
+
+      for (;;) {
+        if (await send()) return done;
         if (now() + RESEND_MS > until) break;
         await wait(RESEND_MS);
+        // A tab suspended in the wait sends nothing past its minute.
+        if (now() > until) break;
       }
-      // Past the minute the hub takes a press in: it holds this one, or never will.
+      // Past the minute the hub takes a press in, by the page's clock.
       if (now() <= until) await wait(until - now() + 1);
-      try {
-        const view = await client.fate(act.machine, press.key);
-        deps.copy?.noteFate(act.machine, view);
-        return { key: press.key };
-      } catch (error) {
-        if (error instanceof StoreRefused && error.error === 'not-found') throw new PressNotSent('The press was not sent: the hub never received it. Press again.');
-        throw error;
-      }
+      if (await found()) return done;
+      throw unknown();
     },
 
     async cancelPress(machine, key) {

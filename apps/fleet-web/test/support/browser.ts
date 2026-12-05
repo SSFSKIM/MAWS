@@ -3,8 +3,9 @@
 // under the site's URL so that every request crosses the site's Worker, with what a browser adds on the site's page and
 // Access adds in front of it: the member's assertion, `Sec-Fetch-Site: same-origin`, the page's `Origin` but on a GET,
 // and the cookies the answers set, kept as a browser keeps them. The feed's upgrade carries `Origin` and no Fetch
-// Metadata, Chromium's handshake. A suite can sign Access in as another member (`as`), and make requests fail as a site
-// out of reach does (`unreachable`).
+// Metadata, Chromium's handshake. A suite can sign Access in as another member (`as`), make requests fail as a site out
+// of reach does (`unreachable`), and end Access's own session, whose every request is then redirected to its sign-in
+// (`accessLapsed`).
 import type { LocalHub } from '../../../desk-hub/test/support/local';
 import type { FeedSocket, StoreTransport } from '../../src/store/client';
 import { SITE_ORIGIN } from './site';
@@ -27,6 +28,8 @@ export class SuiteBrowser {
   as: string;
   /** Requests this takes fail as the network fails, before they leave. */
   unreachable: ((asked: Asked) => boolean) | null = null;
+  /** Access's own session ended: every request is answered with a redirect to its sign-in, before the site sees it. */
+  accessLapsed = false;
 
   constructor(
     private readonly hub: LocalHub,
@@ -46,6 +49,7 @@ export class SuiteBrowser {
       const asked = { method, path };
       this.asked.push(asked);
       if (this.unreachable?.(asked)) throw new TypeError('Failed to fetch');
+      if (this.accessLapsed) return new Response(null, { status: 302, headers: { Location: 'https://access.test/login' } });
       const headers = new Headers(init.headers);
       headers.set('Cf-Access-Jwt-Assertion', await this.hub.standin.person(this.as));
       headers.set('Sec-Fetch-Site', 'same-origin');

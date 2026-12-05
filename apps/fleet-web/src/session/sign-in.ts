@@ -52,7 +52,7 @@ export type SessionDeps = {
 };
 
 /** Why a sign-in was refused, by the hub's `detail` (or the store's absence), in the page's terms. */
-export type SignInRefusal = 'not-listed' | 'origin' | 'expired' | 'store-off' | 'not-kept' | 'refused';
+export type SignInRefusal = 'not-listed' | 'origin' | 'expired' | 'store-off' | 'not-kept' | 'unanswered' | 'refused';
 
 export class SignInError extends Error {
   constructor(
@@ -140,7 +140,12 @@ function refusal(error: unknown): SignInError | null {
  * clock, so a phone a little ahead of the hub is not refused as not yet good) for the longest a certificate may run; one
  * assertion over it by `certify` (the paired passkey, or any of the member's discoverable ones where the browser lost its
  * record); the claim with the site's origin. A challenge refused is asked again once, under the same certificate.
- * Answers `not-ended` where the hub set its cookie, the record could not take its answer, and the ending failed too.
+ *
+ * A sign-in with no answer to read (the site out of reach, a 5xx, an answer lost) may still have made the session and
+ * set its cookie. It is settled as a start settles one, before the sign-in is offered again: the record is unconfirmed,
+ * so a live session is ended. A second sign-in over it would write another key over the first while the hub kept the
+ * first session alive. Answers `not-ended` where that settling, or the ending of a session the record could not keep,
+ * did not reach the hub.
  */
 export async function signIn(deps: SessionDeps & { certify: (certificate: PressCertificate) => Promise<CertifiedKey> }): Promise<SessionAtStart> {
   const { client, store, org, member } = deps;
@@ -164,9 +169,20 @@ export async function signIn(deps: SessionDeps & { certify: (certificate: PressC
         continue;
       }
       const refused = refusal(error);
-      // A refusal sets no cookie; an answer that never came may have, and the record stays for the next start to end it.
-      if (refused !== null) await forget(deps);
-      throw refused ?? error;
+      // A refusal sets no cookie.
+      if (refused !== null) {
+        await forget(deps);
+        throw refused;
+      }
+      logOf(deps)('signing in: no answer to read', error);
+      let settled: SessionAtStart;
+      try {
+        settled = await sessionAtStart(deps);
+      } catch (unsettled) {
+        return { kind: 'not-ended', why: unsettled };
+      }
+      if (settled.kind === 'signed-out') throw new SignInError('unanswered', 'The hub didn’t answer the sign-in. Try again.');
+      return settled;
     }
   }
   try {
