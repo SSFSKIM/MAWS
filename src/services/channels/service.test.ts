@@ -88,23 +88,51 @@ describe('show', () => {
 
 describe('act', () => {
   const LINE = JSON.stringify({ v: 1, key: 'k1', act: 'pin', channel: CHANNEL, machine: 'vm-a.test' });
+  /** The token `doorSet` answers for the installed sminos, which an admission proved. */
+  const TOKEN = 'sminos 1.84.0';
 
   it('writes the one line to `channel act` on standard input and answers the exit and the output, unread', async () => {
     writeFileSync(join(files, 'act.json'), JSON.stringify({ stdout: 'whatever the door says\n' }));
-    expect(await make().act(LINE)).toEqual({ started: true, timedOut: false, code: 0, stdout: 'whatever the door says\n' });
+    expect(await make().act(LINE, TOKEN)).toEqual({ started: true, timedOut: false, code: 0, stdout: 'whatever the door says\n' });
     expect(runs()).toEqual([{ argv: ['channel', 'act'], home: join(root, 'sminos'), parent: null, input: `${LINE}\n` }]);
   });
 
   it.each([1, 2, 3, 75])('passes exit %i through with its output', async (code) => {
     knobs({ act: { code, stdout: `said ${code}` } });
-    expect(await make().act(LINE)).toEqual({ started: true, timedOut: false, code, stdout: `said ${code}` });
+    expect(await make().act(LINE, TOKEN)).toEqual({ started: true, timedOut: false, code, stdout: `said ${code}` });
   });
 
   it('answers a timeout, and a run that could not start', async () => {
     knobs({ act: { sleepMs: 5_000 } });
-    expect(await make(command, { actMs: 300 }).act(LINE)).toEqual({ started: true, timedOut: true, code: null, stdout: '' });
-    expect(await make(null).act(LINE)).toEqual({ started: false });
-    expect(await make(join(root, 'nowhere', 'sminos')).act(LINE)).toEqual({ started: false });
+    expect(await make(command, { actMs: 300 }).act(LINE, TOKEN)).toEqual({ started: true, timedOut: true, code: null, stdout: '' });
+    expect(await make(null).act(LINE, TOKEN)).toEqual({ started: false });
+    expect(await make(join(root, 'nowhere', 'sminos')).act(LINE, TOKEN)).toEqual({ started: false });
+  });
+});
+
+describe('act at the door its admission proved (M3)', () => {
+  const LINE = JSON.stringify({ v: 1, key: 'k1', act: 'add', channel: CHANNEL, thread: '7d000000-0000-4000-8000-000000000001', session: '5e550000-0000-4000-8000-000000000001' });
+
+  it('runs nothing where the installed sminos changed since its set was read: a rollback to set 2 is not the door of set 3', async () => {
+    writeFileSync(join(files, 'door.json'), JSON.stringify({ set: 3, acts: ['add', 'remove', 'pin', 'unpin', 'retire', 'create'] }));
+    const door = make();
+    const proved = await door.doorSet();
+    expect(proved).toMatchObject({ is: 'set', set: 3, token: 'sminos 1.84.0' });
+    version('1.83.0'); // rolled back between the judgment and the run
+    writeFileSync(join(files, 'door.json'), JSON.stringify({ set: 2, acts: ['add', 'remove', 'pin', 'unpin', 'retire', 'create'] }));
+    expect(await door.act(LINE, (proved as { token: string }).token)).toEqual({ started: false });
+    expect(runs().map((run) => run.argv)).toEqual([['channel', 'act', '--set']]);
+    // and the door read again is the one that runs
+    const again = await door.doorSet();
+    expect(again).toMatchObject({ is: 'set', set: 2, token: 'sminos 1.83.0' });
+    writeFileSync(join(files, 'act.json'), JSON.stringify({ stdout: 'ran\n' }));
+    expect(await door.act(LINE, (again as { token: string }).token)).toEqual({ started: true, timedOut: false, code: 0, stdout: 'ran\n' });
+  });
+
+  it('runs nothing for a token no installed door has', async () => {
+    expect(await make().act(LINE, 'not-installed')).toEqual({ started: false });
+    expect(await make(null).act(LINE, 'not-installed')).toEqual({ started: false });
+    expect(runs()).toEqual([]);
   });
 });
 
@@ -160,7 +188,7 @@ describe('stop', () => {
     const stopped = make();
     stopped.stop();
     expect(await stopped.show(CHANNEL)).toEqual({ ok: false });
-    expect(await stopped.act('{}')).toEqual({ started: false });
+    expect(await stopped.act('{}', 'sminos 1.84.0')).toEqual({ started: false });
     expect(await stopped.doorSet()).toEqual({ is: 'unknown' });
     expect(runs()).toEqual([]);
   });

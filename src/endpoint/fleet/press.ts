@@ -9,7 +9,10 @@
 // and an unpin at the machine. Whether the member may is press-check.ts' alone (channel-standing.ts).
 //
 // The door is run once for a line; running it is the lookup (FV3's K7), so the kind gives no `known` and no `stage`. The
-// line written is the press's line serialised again, so `v` reads `1` whatever the signer wrote. A verdict is a receipt
+// line written is the press's line serialised again, so `v` reads `1` whatever the signer wrote. The run is bound to
+// the door the admission proved: the road calls the door in the step whose `stands()` held, so the token last read is
+// that admission's, and it goes with the line; the source runs nothing where the installed sminos is another by then
+// (an older door rolled back in, which would take the line unbound), and the press waits and is admitted again. A verdict is a receipt
 // only where the run exited 0 and printed one line that is a verdict of the set under the line's key; its `words` are
 // about the thread the member was just judged an owner of, and the set names nothing of another session in them, so it
 // is returned as printed. After an act applied or a request written, the reader is told (`acted`), so both kinds read
@@ -22,7 +25,7 @@ import type { DoorAnswer, KindAdmit } from '../store/kind';
 /** What the `channel` kind presses through: the door's set, one line to the door, what an act moved, and the log. */
 export type ChannelDoor = {
   doorSet(): Promise<FleetDoorSet>;
-  act(line: string): Promise<FleetActRun>;
+  act(line: string, token: string): Promise<FleetActRun>;
   acted(channel?: string): void;
   log(line: string): void;
 };
@@ -84,9 +87,11 @@ export function channelPresses(door: ChannelDoor): { admit(press: Press): Promis
     },
 
     async run(press) {
+      const token = seen; // read before anything awaits: the token the step's `stands()` held to
       const line = lineOf(press);
       if (line === null) return { is: 'refusal', refusal: 'malformed' }; // admitted presses only reach here
-      const ran = await door.act(JSON.stringify(line));
+      if (token === null) return wait('door-unknown');
+      const ran = await door.act(JSON.stringify(line), token);
       if (!ran.started) return wait('not-started');
       if (ran.timedOut) return wait('timed-out');
       if (ran.code === 2) return { is: 'refusal', refusal: 'malformed' }; // the door took it for no line: nothing applied

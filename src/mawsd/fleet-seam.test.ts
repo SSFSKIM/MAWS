@@ -42,10 +42,10 @@ describe('fleetSource', () => {
     const spine = spineOf({ channels });
     const source = fleetSource(spine);
     expect(await source.channel('c1')).toEqual({ ok: true, shown: { id: 'c1' } });
-    expect(await source.act('{"v":1}')).toEqual({ started: true, timedOut: false, code: 3, stdout: '' });
+    expect(await source.act('{"v":1}', 't')).toEqual({ started: true, timedOut: false, code: 3, stdout: '' });
     expect(await source.doorSet()).toEqual({ is: 'set', set: 2, acts: ['add'], token: 't' });
     expect(channels.show).toHaveBeenCalledWith('c1');
-    expect(channels.act).toHaveBeenCalledWith('{"v":1}');
+    expect(channels.act).toHaveBeenCalledWith('{"v":1}', 't');
     expect(spine.ensure.mock.calls).toEqual([['event'], ['event'], ['event']]);
   });
 
@@ -54,7 +54,7 @@ describe('fleetSource', () => {
       const source = fleetSource(spine);
       expect(await source.fresh()).toMatchObject({ ok: false, why: expect.any(String) });
       expect(await source.channel('c1')).toEqual({ ok: false });
-      expect(await source.act('{}')).toEqual({ started: false });
+      expect(await source.act('{}', 't')).toEqual({ started: false });
       expect(await source.doorSet()).toEqual({ is: 'unknown' });
     }
   });
@@ -66,7 +66,7 @@ describe('fleetSource', () => {
     const source = fleetSource(spineOf({ peers: { fresh: boom }, channels: { show: boom, act: boom, doorSet: boom } }));
     expect(await source.fresh()).toMatchObject({ ok: false });
     expect(await source.channel('c1')).toEqual({ ok: false });
-    expect(await source.act('{}')).toEqual({ started: false });
+    expect(await source.act('{}', 't')).toEqual({ started: false });
     expect(await source.doorSet()).toEqual({ is: 'unknown' });
   });
 });

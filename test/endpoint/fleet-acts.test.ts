@@ -109,8 +109,10 @@ describe('admit', () => {
 
 describe('the door', () => {
   const ctx = { recorded: new Date().toISOString(), files: new Map() };
+  /** The press admitted, as the road admits it first, then handed to the door. */
   const run = async (w: ReturnType<typeof world>, p: Press, answer?: FleetActRun) => {
     if (answer !== undefined) w.source.run = answer;
+    expect((await w.channel.admit(p)).ok).toBe(true);
     return w.channel.door(p, ctx);
   };
   const printed = (stdout: string): FleetActRun => ({ started: true, timedOut: false, code: 0, stdout });
@@ -125,6 +127,21 @@ describe('the door', () => {
     expect(w.source.written[0]).toMatch(/^\{"v":1,/);
     expect(answer).toEqual({ is: 'receipt', receipt: w.source.ledger.get(KEY)!.verdict });
     expect(w.source.applied).toEqual([KEY]);
+  });
+
+  it('runs nothing at a door other than the one its admission proved: sminos rolled back to set 2 between the two', async () => {
+    const w = world();
+    const p = press([line('add')]);
+    const admission = await w.channel.admit(p);
+    expect(admission.ok).toBe(true);
+    // the installation changes after the judgment: the door there now would take the line unbound
+    w.source.door = { is: 'set', set: 2, acts: ACTS, token: 'sminos-rolled-back' };
+    expect(await w.channel.door(p, ctx)).toEqual({ is: 'wait', why: 'not-started' });
+    expect(w.source.refusedRuns).toBe(1);
+    expect([w.source.written, w.source.applied]).toEqual([[], []]);
+    // judged again, it is admitted against the door there now, which is too old for it
+    expect(await w.channel.admit(p)).toEqual({ ok: false, refusal: 'old-door', detail: 'set-3' });
+    if (admission.ok) expect(admission.stands()).toBe(false);
   });
 
   it('makes each exit of the run what Interfaces says, never a receipt the door did not print', async () => {

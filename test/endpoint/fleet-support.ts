@@ -120,6 +120,8 @@ export class FakeSource implements FleetSource {
   afterApply: (() => Promise<boolean>) | null = null;
   /** A retire the door refuses, in these words. */
   refuseRetire: string | null = null;
+  /** Runs asked for under a token that is not the installed door's, which ran nothing. */
+  refusedRuns = 0;
   freshCalls = 0;
   channelCalls: string[] = [];
   doorCalls = 0;
@@ -149,9 +151,15 @@ export class FakeSource implements FleetSource {
   /**
    * The door of set 3, one line a run: a key it holds answers its first verdict again for the same line and `key-reused`
    * for another, before anything is read; a new one is resolved against the listing (`rows`) as it is then, and refused,
-   * in words naming only the line's ids, where the thread's session is not the line's; a retire takes its row out.
+   * in words naming only the line's ids, where the thread's session is not the line's; a retire takes its row out. As
+   * the channels service does, it runs nothing where `token` is not the installed door's (`door`'s token): `refusedRuns`
+   * counts those.
    */
-  async act(text: string): Promise<FleetActRun> {
+  async act(text: string, token: string): Promise<FleetActRun> {
+    if (!('token' in this.door) || this.door.token !== token) {
+      this.refusedRuns += 1;
+      return { started: false };
+    }
     this.written.push(text);
     if (this.run !== null) return this.run;
     const line = JSON.parse(text) as Record<string, string>;

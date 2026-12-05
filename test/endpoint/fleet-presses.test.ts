@@ -242,20 +242,23 @@ describe('acceptance 7: no standing, nothing written', () => {
     const w = await world();
     const { d } = w.start();
     await d.idle();
+    // sminos's link ends; sminos has moved the session to another owner, but the endpoint still holds the owner the link
+    // left behind, under whom a judgment from these records would hold
     w.records.tell('ended');
-    w.records.members.set(sid(1), member(1, { owners: [SIGNER_OTHER] })); // sminos holds it; the endpoint has not been told
+    expect(w.records.recordOf(sid(1))?.owners).toEqual(['@machine']);
     const key = await w.press(w.line('add'));
     d.drop(); // the hub's link made again, whose sweep hands the press
     d.connect();
-    await until(() => w.fate(key)?.state === 'handed', 'the press handed');
-    await sleep(300);
+    await until(() => d.lines.includes(`endpoint: the store's press ${key} waits (channel-unavailable)`), 'the press judged while the link is down');
     expect(w.fate(key)?.state).toBe('handed');
+    expect([w.source.written, w.source.refusedRuns]).toEqual([[], 0]);
+    // the restatement: the new owner delivered, then done
     w.records.tell('opened');
     w.records.put(member(1, { owners: [SIGNER_OTHER] }));
     w.records.tell('done');
     await until(() => answered(w.fate(key)), 'the press answered');
     expect(refusal(w.fate(key))).toEqual({ refusal: 'not-theirs', detail: 'channel' });
-    expect(w.source.written).toEqual([]);
+    expect([w.source.written, w.source.refusedRuns]).toEqual([[], 0]);
   });
 
   it('a retire naming a session MAWS runs: not-theirs, the door never run', async () => {

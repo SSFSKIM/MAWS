@@ -12,6 +12,9 @@
 // The door's set is asked of the door itself, never inferred from sminos's version number. It is kept by the token of
 // the sminos that answered (its manifest's version, else the command file's identity), so the door is run for `--set`
 // once a sminos and asked again when the installed sminos changes; an answer that says nothing (`unknown`) is not kept.
+// `act` is given the token whose set admitted its line (FV2's M3) and runs the door only where the sminos it finds is
+// that one: a sminos changed between the admission and the run (an older door rolled back in) runs nothing, and the
+// press is admitted again against the door there now.
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { FLEET_TIMING, type FleetTiming } from '@shared/fleet/timing';
@@ -21,7 +24,7 @@ import { boardEnvironment, runBoard, type BoardRun } from '../task-board/cli';
 
 export interface ChannelsService {
   show(id: string): Promise<{ ok: true; shown: unknown } | { ok: false }>;
-  act(line: string): Promise<FleetActRun>;
+  act(line: string, token: string): Promise<FleetActRun>;
   doorSet(): Promise<FleetDoorSet>;
   stop(): void;
 }
@@ -114,12 +117,16 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
       }
     },
 
-    async act(line) {
+    async act(line, token) {
       if (stopped) return { started: false };
       const deadline = Date.now() + timing.actMs;
       try {
         const found = await find();
         if (found.is !== 'found') return { started: false };
+        if (found.at.token !== token) {
+          log('channels: `sminos channel act` not run: the installed sminos is not the one whose set admitted the line');
+          return { started: false };
+        }
         const ran = await run(found.at, ['channel', 'act'], line.endsWith('\n') ? line : `${line}\n`, deadline);
         if (ran === null || !ran.started) return { started: false };
         if (ran.timedOut) return { started: true, timedOut: true, code: null, stdout: '' };

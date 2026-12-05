@@ -281,18 +281,19 @@ export function mergeFleet(copies: readonly FleetCopy[]): { sessions: Array<{ ma
 // src/services/channels/service.ts
 export interface ChannelsService {
   show(id: string): Promise<{ ok: true; shown: unknown } | { ok: false }>;
-  act(line: string): Promise<{ started: false } | { started: true; timedOut: boolean; code: number | null; stdout: string }>;
+  act(line: string, token: string): Promise<{ started: false } | { started: true; timedOut: boolean; code: number | null; stdout: string }>;
   doorSet(): Promise<{ is: 'set'; set: number; acts: string[]; token: string } | { is: 'none'; token: string } | { is: 'unknown' }>;
   stop(): void;
 }
-// token: the installed sminos's version as its manifest states it, so a changed sminos is a changed door
+// token: the installed sminos's version as its manifest states it, so a changed sminos is a changed door; `act` runs the
+// door only where the sminos it finds has the token whose set admitted the line, else answers { started: false }
 
 // src/shared/fleet/source.ts: what the endpoint's kinds ask of mawsd; each call loads the spine as an event and never throws.
 export type FleetListing = { ok: true; readAt: string; rows: readonly unknown[] } | { ok: false; why: string };   // `why`: the listing service's word
 export interface FleetSource {
   fresh(): Promise<FleetListing>;                       // PeersListingService.fresh(), unheld: a read that starts after the call
   channel(id: string): Promise<{ ok: true; shown: unknown } | { ok: false }>;
-  act(line: string): Promise<{ started: false } | { started: true; timedOut: boolean; code: number | null; stdout: string }>;
+  act(line: string, token: string): Promise<{ started: false } | { started: true; timedOut: boolean; code: number | null; stdout: string }>;   // token: doorSet()'s, as admitted
   doorSet(): Promise<{ is: 'set'; set: number; acts: string[]; token: string } | { is: 'none'; token: string } | { is: 'unknown' }>;
 }
 
