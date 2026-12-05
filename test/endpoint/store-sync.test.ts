@@ -1107,6 +1107,26 @@ describe('MAWS #1070: a file is fenced by the stamp once it is open, immediately
     expect(hub.calls('bytes-put')).toHaveLength(0);
   });
 
+  it('a source that moves while every file opens falls to the backoff after `repass` vetoes, never opening again at once without end', async () => {
+    const { hub, kind, start } = await world();
+    kind.file('f1.png', 'a picture');
+    kind.write('t1', task({ files: ['f1.png'] }));
+    // the check before each file passes; every open moves the stamp before the fence asks it
+    const open = kind.open.bind(kind);
+    kind.open = async (hash) => {
+      const path = await open(hash);
+      kind.file('churn.txt', `open ${kind.opened.length}`);
+      return path;
+    };
+    const d = start({ timing: { ...slow, repass: 3 } });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('its source moved while each file opened')), 'the pass failed');
+    await sleep(300);
+    await d.idle();
+    expect(kind.opened).toHaveLength(4);
+    expect(hub.calls('bytes-put')).toHaveLength(0);
+  });
+
   it('a hole’s retry whose stamp moves at the fence sends nothing of the file, and the pass it asks for lists the new read', async () => {
     const { hub, kind, start } = await world();
     kind.file('f1.png', 'a picture');

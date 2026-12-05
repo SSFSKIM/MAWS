@@ -143,6 +143,12 @@ export class KindSync {
   #holeTries = 0;
   /** Checks in a row that found the stamp moved, with nothing sent between; past `repass` the pass fails. */
   #moves = 0;
+  /**
+   * Files a stamp moved under while they opened, with no file sent between; past `repass` the pass fails. Counted apart
+   * from `#moves`, which the check before each file resets: a source that moves during every open would otherwise read,
+   * list and open again without end.
+   */
+  #vetoes = 0;
   readonly #logged = new Set<string>();
 
   constructor(ctx: SyncContext) {
@@ -185,6 +191,7 @@ export class KindSync {
     this.#again = null;
     this.#holeTries = 0;
     this.#moves = 0;
+    this.#vetoes = 0;
     for (const hole of this.#holes.values()) hole.epoch = null;
     this.#clearTimers();
   }
@@ -354,6 +361,7 @@ export class KindSync {
     const tries = this.#retry?.of === stamp ? this.#retry.tries + 1 : 1;
     this.#retry = { of: stamp, at: this.#ctx.now(), tries, what: 'pass' };
     this.#moves = 0;
+    this.#vetoes = 0;
     const wait = backoffMs(this.#ctx.timing.retry, tries);
     this.#arm(wait);
     this.#ctx.saved();
@@ -536,11 +544,19 @@ export class KindSync {
         const sent = await this.#sendFile(epoch, { id: record.envelope.id, digest, size: file.size }, file.sha256, stamp);
         if (!this.#live(epoch)) return 'ended';
         if (sent === 'ended') return 'ended';
-        if (typeof sent === 'object') return this.#movedTo(sent.fenced, stamp, flags);
+        if (typeof sent === 'object') {
+          if (sent.fenced !== null && ++this.#vetoes > this.#ctx.timing.repass) {
+            if (this.#cache?.stamp === stamp) this.#cache = null;
+            this.#fail(stamp, 'its source moved while each file opened');
+            return 'ended';
+          }
+          return this.#movedTo(sent.fenced, stamp, flags);
+        }
         if (sent === 'failed') {
           this.#fail(stamp, 'a file was not taken');
           return 'ended';
         }
+        if (sent === 'sent') this.#vetoes = 0;
       }
     }
     return 'done';
@@ -766,6 +782,7 @@ export class KindSync {
     this.#held = stamp === null ? null : { stamp, body };
     this.#cache = null;
     this.#moves = 0;
+    this.#vetoes = 0;
     const retry = this.#retry;
     // a held read's deadline stays, with its tries, while a hole stands for this stamp
     if (retry !== null && (retry.what === 'pass' || retry.of !== stamp || this.#holes.size === 0)) this.#retry = null;
