@@ -224,10 +224,22 @@ describe('the replay fixtures the index lists', () => {
     dir.dispose();
   });
 
-  it('answers session.replay.fixtures from the table', () => {
+  // The seed reads thousands of files on a checkout: a start, under the supervisor's 10 s deadline, never waits for it
+  it('starts a replay with no wait for the seed, from the table as it stands', async () => {
+    const wire = bridged();
+    const starter = new ReplayStarter(index, wire.host, () => new Promise<void>(() => {})); // a seed that never ends
+    index.fixtures.add({ name: 'workflow', kind: 'journal', path: WORKFLOW, sessionId: null });
+    const started = await starter.start({ source: { kind: 'journal', path: WORKFLOW }, speed: 'instant' });
+    expect(index.sessions.get(started.appSessionId as AppSessionId)?.title.text).toBe('replay · workflow');
+    expect(index.fixtures.list()[0].lastPlayedAt).not.toBeNull();
+    await vi.waitFor(() => expect(wire.about(started.appSessionId).some((e) => e.name === 'session.replay.progress' && (e.payload as { state: string }).state === 'done')).toBe(true));
+    starter.dispose();
+  });
+
+  it('answers session.replay.fixtures from the table', async () => {
     const starter = new ReplayStarter(index, bridged().host);
     index.fixtures.add({ name: 'workflow', kind: 'journal', path: WORKFLOW, sessionId: null });
-    expect(starter.fixtures()).toEqual({ fixtures: index.fixtures.list() });
+    expect(await starter.fixtures()).toEqual({ fixtures: index.fixtures.list() });
     starter.dispose();
   });
 });
