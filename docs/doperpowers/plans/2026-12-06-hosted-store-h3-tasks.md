@@ -43,7 +43,7 @@ The hosted page that draws this is not this child's (the components are H7's, th
 - [ ] M7 — a press's files, and the pressed time (clause 14; waits for H6's tasks gate: T10).
 - [ ] The branch review (doperpowers:review-code, medium).
 - [ ] Clause 16, by hand, by the dispatching session, before the switch is turned on.
-- [ ] The engine's send fence, MAWS #1070, landed (the composite's writer, event-manager, 2026-12-05): the stamp asked again right before a file's PUT, after the blob is open, a moved or null stamp sending nothing; and the contract that a kind's `read()` is bound to the stamp asked before it, written on `Kind.read()`. Built apart from H3, which does not edit the engine. **The switch is not turned on before it lands**, as before clause 16.
+- [x] (2026-12-05, merged as MAWS #1071) The engine's send fence, MAWS #1070, landed (the composite's writer, event-manager, 2026-12-05): the stamp asked again right before a file's PUT, after the blob is open, a moved or null stamp sending nothing; and the contract that a kind's `read()` is bound to the stamp asked before it, written on `Kind.read()`. Built apart from H3, which does not edit the engine. The switch waited on it, and no longer does.
 
 ## Acceptance
 
