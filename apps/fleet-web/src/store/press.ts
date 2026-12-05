@@ -26,7 +26,7 @@ export class PressUnknown extends Error {
     readonly key: string,
     readonly retry: () => Promise<{ key: string }>,
   ) {
-    super('It isn’t known whether this press reached the hub. If it did, its Mac answers it as usual.');
+    super('It is not known whether this press reached the hub. If it did, its Mac answers it as usual.');
   }
 }
 

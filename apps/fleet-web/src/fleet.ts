@@ -279,5 +279,5 @@ function failureOf(error: unknown): Failure {
   return 'unavailable';
 }
 
-const messageOf = (error: unknown) => (error instanceof StoreUnreachable ? 'The hub didn’t answer. Try again.' : error instanceof Error ? error.message : String(error));
+const messageOf = (error: unknown) => (error instanceof StoreUnreachable ? 'The hub did not answer. Try again.' : error instanceof Error ? error.message : String(error));
 const defaultLog = (line: string, error?: unknown) => console.error(`fleet: ${line}`, error);

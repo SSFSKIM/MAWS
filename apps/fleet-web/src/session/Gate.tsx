@@ -221,7 +221,16 @@ export function Gate({ controller, me, signIn, note = null }: { controller: Pair
     );
   }
   return (
-    <Step id="listed" heading={GATE.listed.heading} below={forget}>
+    <Step
+      id="listed"
+      heading={GATE.listed.heading}
+      below={
+        <>
+          {forget}
+          <p className="m-0 max-w-[420px] text-center text-ui-sm text-fg-muted">{GATE.forgetWhat}</p>
+        </>
+      }
+    >
       <p className="-mt-2 text-fg-muted">{GATE.listed.what(me.org.name)}</p>
       <Note note={note} />
       <Refusal refusal={signIn?.refusal ?? null} />

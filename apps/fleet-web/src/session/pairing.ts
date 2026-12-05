@@ -102,12 +102,12 @@ export class PairingController {
   async pair(text: string): Promise<PairedDevice> {
     const { me, site, rpId } = this.deps;
     const held = this.#record;
-    if (this.#foreign) throw new PairingError('This browser holds another person’s pairing. Forget it first.');
-    if (held !== null && held.state.kind === 'removed') throw new PairingError('A Mac removed this browser from the org. Forget it, then pair again.');
-    if (held !== null && held.state.kind !== 'expired') throw new PairingError('This browser is paired already. Forget it first to pair it again.');
+    if (this.#foreign) throw new PairingError('This browser holds another account’s pairing. Tap “Forget this pairing”, then pair again.');
+    if (held !== null && held.state.kind === 'removed') throw new PairingError('A Mac removed this browser from the org. Tap “Forget this pairing”, then pair again.');
+    if (held !== null && held.state.kind !== 'expired') throw new PairingError('This browser is paired already. Tap “Forget this pairing”, then pair again.');
     const code = decodePairingCode(text.trim());
-    if (code === null) throw new PairingError('That isn’t a pairing code. Copy the whole code the Mac made: it starts smns-pair-v1.');
-    if (code.hub !== site.hub) throw new PairingError(`That code is for the hub at ${code.hub}, not the one this site is backed by (${site.hub}).`);
+    if (code === null) throw new PairingError('That is not a pairing code. Copy the whole code the Mac made: it starts smns-pair-v1.');
+    if (code.hub !== site.hub) throw new PairingError(`That code is for the hub at ${code.hub}, not this site’s hub (${site.hub}).`);
     if (code.org !== me.org.id || code.member !== me.member.id) throw new PairingError(`That code pairs a device of another ${code.org !== me.org.id ? 'org' : 'member'}, not ${me.member.email}’s in ${me.org.name}.`);
 
     // The member's passkeys the head lists for this host: a browser that holds one is told so, and does not pair twice.

@@ -397,7 +397,7 @@ describe('removed at a Mac', () => {
     expect(browser.asked.slice(asked)).toEqual([]);
     expect(await member.browserFetch('/api/store/machines', { cookie })).toMatchObject({ status: 401, body: { error: 'no-session' } });
     await p.controller.signIn();
-    expect(at(p, 'gate')?.refusal).toMatchObject({ reason: 'not-listed', message: 'This browser is no longer listed in the org. Pair it again at a Mac.' });
+    expect(at(p, 'gate')?.refusal).toMatchObject({ reason: 'not-listed', message: 'This browser’s passkey is not listed in the org. Pair this browser at a Mac.' });
   }, 60_000);
 });
 

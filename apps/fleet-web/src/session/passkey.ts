@@ -46,7 +46,7 @@ async function pointOf(spki: ArrayBuffer): Promise<string | null> {
  * passkeys the head already lists for this host, so a browser that holds one is told so and does not pair twice.
  */
 export async function createPasskey(me: Me, rpId: string, exclude: Passkey[]): Promise<Passkey> {
-  if (typeof PublicKeyCredential === 'undefined' || navigator.credentials === undefined) throw new PasskeyError('unsupported', 'This browser has no passkeys.');
+  if (typeof PublicKeyCredential === 'undefined' || navigator.credentials === undefined) throw new PasskeyError('unsupported', 'This browser does not support passkeys.');
   let created: Credential | null;
   try {
     created = await navigator.credentials.create({
@@ -78,7 +78,7 @@ export async function createPasskey(me: Me, rpId: string, exclude: Passkey[]): P
  */
 export function certifyWith(rpId: string, paired: Passkey | null): (certificate: PressCertificate) => Promise<CertifiedKey> {
   return async (certificate) => {
-    if (typeof PublicKeyCredential === 'undefined' || navigator.credentials === undefined) throw new PasskeyError('unsupported', 'This browser has no passkeys.');
+    if (typeof PublicKeyCredential === 'undefined' || navigator.credentials === undefined) throw new PasskeyError('unsupported', 'This browser does not support passkeys.');
     let got: Credential | null;
     try {
       got = await navigator.credentials.get({
@@ -92,7 +92,7 @@ export function certifyWith(rpId: string, paired: Passkey | null): (certificate:
     } catch (error) {
       throw failure(error);
     }
-    if (!(got instanceof PublicKeyCredential)) throw new PasskeyError('failed', 'No assertion was returned.');
+    if (!(got instanceof PublicKeyCredential)) throw new PasskeyError('failed', 'The passkey gave no answer. Try again.');
     const response = got.response as AuthenticatorAssertionResponse;
     const b64 = (buffer: ArrayBuffer) => base64urlEncode(new Uint8Array(buffer));
     return {

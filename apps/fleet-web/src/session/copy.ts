@@ -8,8 +8,8 @@ export const GATE = {
   loading: 'Opening Fleet…',
   install: {
     heading: 'Add Fleet to your Home Screen',
-    what: 'Fleet notifies you, and keeps you signed in, as an app on your Home Screen. Pair it from there.',
-    steps: ['Tap Share in Safari’s toolbar.', 'Choose Add to Home Screen.', 'Open Fleet from your Home Screen.'],
+    what: 'Add Fleet to your Home Screen to get notifications and stay signed in. Then pair from the app.',
+    steps: ['Tap Share in your browser.', 'Choose Add to Home Screen.', 'Open Fleet from your Home Screen.'],
     continue: 'Continue in the browser',
   },
   pair: {
@@ -21,12 +21,12 @@ export const GATE = {
     placeholder: 'smns-pair-v1.…',
     submit: 'Pair',
     pairing: 'Pairing…',
-    expired: 'The last code ran out before a Mac approved it. Make a new one.',
-    removed: 'A Mac removed this browser from the org. Forget it, then pair again.',
+    expired: 'The pairing expired before your Mac approved it. Make a new code at your Mac.',
+    removed: 'A Mac removed this browser from the org. Tap “Forget this pairing”, then pair again.',
   },
   pending: {
     heading: 'Compare at your Mac',
-    what: 'Your Mac shows the same characters. Approve there only if the two match.',
+    what: 'Check that your Mac shows these same characters. Approve on the Mac only if they match.',
     waiting: (time: string) => `Waiting for the Mac’s approval, until ${time}.`,
     cancel: 'Cancel pairing',
   },
@@ -39,18 +39,21 @@ export const GATE = {
   /** On the pairing step: a browser that lost its record still holds its passkey, which signs it in with no Mac. */
   passkeyHeld: 'Paired already? Sign in with your passkey',
   foreign: {
-    heading: 'Another person’s pairing',
-    what: 'This browser holds the pairing of someone other than who is signed in. Forget it to pair your own.',
+    heading: 'Another account’s pairing',
+    what: 'This browser is paired for a different account than the one signed in now. Tap “Forget this pairing” to pair it for yourself.',
   },
   forget: 'Forget this pairing',
+  /** Under the paired browser's forget: what it clears, and where the device itself is removed. */
+  forgetWhat: 'Forgetting clears the pairing from this browser only. The org lists this device until it is removed at a Mac.',
   /** After a sign-out whose drop of this browser's notifications the hub did not take. */
   pushNote: 'Notifications may still arrive on this browser until it is signed in again or the device is removed at a Mac.',
+  /** Why the page cannot go on, and what to do: each failed screen's heading and line. */
   failed: {
-    'signed-out': 'Your sign-in has ended. Reload to sign in again.',
-    'not-a-member': 'The hub doesn’t hold this sign-in as a member of its org.',
-    unavailable: 'The hub didn’t answer.',
-    refused: 'The hub refused.',
-    site: 'This site couldn’t say which hub it is backed by.',
+    'signed-out': { heading: 'You are signed out of Access', what: 'Reload Fleet to sign in again.' },
+    'not-a-member': { heading: 'This account is not a member of the org', what: 'Sign out of Access, then sign in with an account that is a member.' },
+    unavailable: { heading: 'The hub did not answer', what: 'Check this device’s connection, then try again.' },
+    refused: { heading: 'The hub refused', what: 'The hub would not say which account is signed in. Try again.' },
+    site: { heading: 'Fleet could not read this site’s settings', what: 'Try again.' },
   },
   retry: 'Try again',
   reload: 'Reload',
@@ -59,14 +62,14 @@ export const GATE = {
 /** The states of a session that are neither the gate nor the signed-in page (M4). */
 export const SESSION = {
   notEnded: {
-    heading: 'Still signed in at the hub',
-    what: 'This browser couldn’t reach the hub to end its session, so it is still signed in there. Try again to end it.',
-    trying: 'Ending…',
+    heading: 'This browser may still be signed in',
+    what: 'Fleet could not reach the hub to sign this browser out, so it may still be signed in there. Try again to sign out.',
+    trying: 'Signing out…',
   },
   anotherIdentity: {
-    heading: 'Signed in as someone else',
-    what: (email: string) => `Access signed this browser in as ${email}, but it holds a Fleet session of another sign-in. Only that sign-in can end it.`,
-    how: 'Sign out of Access and sign in as that person, then try again.',
+    heading: 'Signed in as another account',
+    what: (email: string) => `You are signed in to Access as ${email}. This browser is still signed in to Fleet as a different account. Only that account can sign it out.`,
+    how: 'Sign out of Access, sign in with that account, then open Fleet again.',
     signOut: 'Sign out of Access',
   },
 } as const;
@@ -78,13 +81,13 @@ export const ACCESS_SIGN_OUT = '/cdn-cgi/access/logout';
 export function refusalOf(error: unknown): string {
   if (error instanceof PairingError) return error.message;
   if (error instanceof PasskeyError) {
-    if (error.reason === 'excluded') return 'This browser already holds a passkey listed for you here. Sign in with it instead.';
+    if (error.reason === 'excluded') return 'This browser already holds a passkey listed for your account here. Sign in with it instead.';
     if (error.reason === 'cancelled') return 'No passkey was made: the prompt was dismissed. Try again.';
     return error.message;
   }
   const hub = error as Partial<HubError>;
-  if (hub.reason === 'signed-out') return GATE.failed['signed-out'];
+  if (hub.reason === 'signed-out') return `${GATE.failed['signed-out'].heading}. ${GATE.failed['signed-out'].what}`;
   if (hub.reason === 'refused') return `The hub refused the pairing${hub.error === undefined ? '' : ` (${hub.error})`}.`;
-  if (hub.reason !== undefined) return `${GATE.failed.unavailable} ${GATE.retry}.`;
+  if (hub.reason !== undefined) return `${GATE.failed.unavailable.heading}. ${GATE.retry}.`;
   return error instanceof Error ? error.message : String(error);
 }

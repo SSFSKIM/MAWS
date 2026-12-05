@@ -6,10 +6,10 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { FleetController } from './fleet';
 import { GATE } from './session/copy';
 import { idbDeviceStore } from './session/device';
-import { Gate, Loading, PRIMARY, Step } from './session/Gate';
+import { Gate, Loading } from './session/Gate';
 import { certifyWith, createPasskey } from './session/passkey';
 import { browserPushEnv, localPushMarks } from './push/push';
-import { AnotherIdentity, NotEnded } from './session/Session';
+import { AnotherIdentity, Failed, NotEnded } from './session/Session';
 import { idbSessionStore } from './session/sign-in';
 import { PLACE_KINDS } from './shell/places';
 import { Router } from './shell/router';
@@ -66,16 +66,8 @@ export function App() {
   switch (view.at) {
     case 'loading':
       return <Loading />;
-    case 'failed': {
-      const signedOut = view.reason === 'signed-out';
-      return (
-        <Step id="failed" heading={GATE.failed[view.reason]}>
-          <button type="button" className={PRIMARY} onClick={() => (signedOut ? location.reload() : void fleet.start())}>
-            {signedOut ? GATE.reload : GATE.retry}
-          </button>
-        </Step>
-      );
-    }
+    case 'failed':
+      return <Failed reason={view.reason} onAgain={() => (view.reason === 'signed-out' ? location.reload() : void fleet.start())} />;
     case 'gate':
       return <Gate controller={view.pairing} me={view.me} note={view.pushNote ? GATE.pushNote : null} signIn={{ start: () => void fleet.signIn(), busy: view.signingIn, refusal: view.refusal?.message ?? null }} />;
     case 'not-ended':

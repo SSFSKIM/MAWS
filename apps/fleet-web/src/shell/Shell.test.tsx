@@ -152,7 +152,7 @@ describe('a place', () => {
 
   it('says so where no Mac serves the store', () => {
     draw({ at: '/tasks', machines: [OFF_STORE] });
-    expect(screen.getByText('No Mac serves the store to you yet.')).toBeTruthy();
+    expect(screen.getByText('No Mac shares its tasks and questions with Fleet yet.')).toBeTruthy();
   });
 });
 
@@ -181,7 +181,7 @@ describe('wide and narrow', () => {
     expect(document.querySelector('[data-fleet-foot]')).toBeNull();
     const where = screen.getByRole('navigation', { name: 'Where you are' });
     expect(where.textContent).toBe('Tasks/laptop');
-    expect(screen.getByTestId('record-pending').textContent).toBe('This task opens here once Fleet draws tasks.');
+    expect(screen.getByTestId('record-pending').textContent).toBe('Fleet cannot show tasks yet. This task will open here when it can.');
     fireEvent.click(within(where).getByRole('link', { name: 'Tasks' }));
     expect(location.pathname).toBe('/tasks');
     expect(document.querySelector('[data-fleet-foot]')).not.toBeNull();
@@ -201,7 +201,7 @@ describe('wide and narrow', () => {
 describe('an address no place claims', () => {
   it('says nothing is there and leads to Tasks', () => {
     draw({ at: '/channels/c-1' });
-    expect(screen.getByTestId('elsewhere').textContent).toContain('Nothing is here yet');
+    expect(screen.getByTestId('elsewhere').textContent).toContain('Nothing at this address');
     fireEvent.click(screen.getByRole('link', { name: 'Go to Tasks' }));
     expect(location.pathname).toBe('/tasks');
     expect(screen.getByTestId('machines')).toBeTruthy();

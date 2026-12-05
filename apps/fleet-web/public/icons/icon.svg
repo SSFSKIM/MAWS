@@ -1,9 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <!-- Fleet's app icon, a variant of desk-web's (the Fleet View composite's R31): desk-web's channel mark, its bars, their
-       weight and slant, grown by one upright into a row of three, drawn in the light theme's ink on its ground (desk-web's
-       is the reverse), with the waiting dot in the light theme's warning. Full-bleed, the mark and the dot inside the
-       maskable safe zone (a circle of 40 % of the side). The PNGs beside it are rendered from this file (scripts/icons.mjs). -->
-  <rect width="512" height="512" fill="#faf9f6"/>
+       weight and slant, grown by one upright into a row of three, drawn in the light theme's ink on its ground under its hover
+       tint (desk-web's is the reverse; a shade below the page's ground so the icon keeps an edge on a light wallpaper,
+       where a hairline would be cut away at the corners every mask rounds), with the waiting dot in the light theme's
+       warning. Full-bleed, the mark inside the maskable safe zone (a circle of 40 % of the side) and the dot about 13 px
+       within it. The PNGs beside it are rendered from this file (scripts/icons.mjs). -->
+  <rect width="512" height="512" fill="#eeedea"/>
   <g fill="#1f1e1b" transform="translate(256 262) skewX(-10) translate(-256 -262)">
     <rect x="166" y="152" width="30" height="220" rx="6"/>
     <rect x="241" y="152" width="30" height="220" rx="6"/>
@@ -11,5 +13,5 @@
     <rect x="114" y="208" width="284" height="30" rx="6"/>
     <rect x="114" y="286" width="284" height="30" rx="6"/>
   </g>
-  <circle cx="402" cy="158" r="26" fill="#b86a1a"/>
+  <circle cx="398" cy="168" r="24" fill="#b86a1a"/>
 </svg>

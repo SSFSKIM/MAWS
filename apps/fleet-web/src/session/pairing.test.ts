@@ -84,10 +84,10 @@ describe('pairing this browser', () => {
     const { hub, store, controller, createPasskey } = setup();
     await controller.load();
     const refusals: Array<[string, RegExp]> = [
-      [await codeFor({ hub: 'https://elsewhere.test' }), /for the hub at https:\/\/elsewhere\.test, not the one this site is backed by \(https:\/\/hub\.test\)/],
+      [await codeFor({ hub: 'https://elsewhere.test' }), /for the hub at https:\/\/elsewhere\.test, not this site’s hub \(https:\/\/hub\.test\)/],
       [await codeFor({ org: 'org-other' }), /a device of another org/],
       [await codeFor({ member: OTHER_MEMBER }), /a device of another member, not owner@example\.com’s in Fleet org/],
-      ['smns-pair-v1.not-a-code', /isn’t a pairing code/],
+      ['smns-pair-v1.not-a-code', /is not a pairing code/],
     ];
     for (const [code, why] of refusals) await expect(controller.pair(code)).rejects.toThrow(why);
     expect(createPasskey).not.toHaveBeenCalled();
@@ -158,10 +158,10 @@ describe('pairing this browser', () => {
     const listed = { id: record.deviceId, class: 'web-cards' as const, keyStorage: 'webcrypto' as const, channelPub: record.channelPub, passkey: record.passkey };
     hub.head = stateWith([listed]);
     await controller.check();
-    await expect(controller.pair(await codeFor())).rejects.toThrow(new PairingError('This browser is paired already. Forget it first to pair it again.'));
+    await expect(controller.pair(await codeFor())).rejects.toThrow(new PairingError('This browser is paired already. Tap “Forget this pairing”, then pair again.'));
     hub.head = stateWith([]);
     await controller.sync();
-    await expect(controller.pair(await codeFor())).rejects.toThrow(/removed this browser from the org\. Forget it, then pair again/);
+    await expect(controller.pair(await codeFor())).rejects.toThrow(/removed this browser from the org\. Tap “Forget this pairing”, then pair again/);
     expect(createPasskey).toHaveBeenCalledTimes(1);
     await controller.forget();
     expect(await store.load(ORG)).toBeNull();
@@ -180,7 +180,7 @@ describe('pairing this browser', () => {
     hub.head = 'unreachable';
     await controller.load();
     expect(controller.view()).toEqual({ loaded: true, record: null, fingerprint: null, foreign: true });
-    await expect(controller.pair(await codeFor({ member: OTHER_MEMBER }))).rejects.toThrow(/another person’s pairing/);
+    await expect(controller.pair(await codeFor({ member: OTHER_MEMBER }))).rejects.toThrow(/another account’s pairing/);
     await controller.forget();
     expect(controller.view()).toEqual({ loaded: true, record: null, fingerprint: null, foreign: false });
     expect(await store.load(ORG)).toBeNull();

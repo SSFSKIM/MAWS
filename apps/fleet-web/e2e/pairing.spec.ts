@@ -82,7 +82,7 @@ test('a code for another hub, another org or another member is refused before an
   await expect(page.getByRole('heading', { name: 'Pair this browser' })).toBeVisible();
   const me = await read<Me>(rig, '/api/me');
   for (const [patch, words] of [
-    [{ hub: 'https://elsewhere.test' }, `That code is for the hub at https://elsewhere.test, not the one this site is backed by (${rig.hub.url}).`],
+    [{ hub: 'https://elsewhere.test' }, `That code is for the hub at https://elsewhere.test, not this site’s hub (${rig.hub.url}).`],
     [{ org: 'org-elsewhere' }, 'That code pairs a device of another org'],
     [{ member: me.member.id.replace(/^./, (c) => (c === '0' ? '1' : '0')) }, 'That code pairs a device of another member'],
   ] as const) {
@@ -148,7 +148,7 @@ test('after Forget, the passkey this browser holds is one the head lists: it is 
   const before = (await credentials()).length;
   const entries = (await pending(rig)).length;
   await fillCode(await codeFor(rig));
-  await expect(page.getByRole('alert')).toHaveText('This browser already holds a passkey listed for you here. Sign in with it instead.');
+  await expect(page.getByRole('alert')).toHaveText('This browser already holds a passkey listed for your account here. Sign in with it instead.');
   expect((await credentials()).length).toBe(before);
   expect((await pending(rig)).length).toBe(entries);
   expect(await stored(rig)).toBeNull();

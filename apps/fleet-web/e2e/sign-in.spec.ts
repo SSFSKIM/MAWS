@@ -124,7 +124,7 @@ test('signs in by one gesture through the site’s Worker, holds the hub’s coo
   const from = rig.requests.length;
   await page.getByRole('button', { name: 'Sign in with your passkey' }).click();
   await signedIn();
-  await expect(page.getByText('No Mac serves the store to you yet.')).toBeVisible();
+  await expect(page.getByText('No Mac shares its tasks and questions with Fleet yet.')).toBeVisible();
   expect(storeCalls(rig, from)).toEqual(expect.arrayContaining(['POST /api/store/session/challenge', 'POST /api/store/session', 'GET /api/store/machines']));
   expect(new Set(rig.requests.slice(from).map((r) => r.host))).toEqual(new Set(['site.test']));
   const cookies = await context.cookies(SITE);
@@ -154,7 +154,7 @@ test('ends at its next start a session whose record it lost, before the sign-in 
   // The hub out of reach for the ending: the page says the browser is still signed in, never the plain sign-in.
   rig.answer((r) => (r.method === 'DELETE' && r.path === '/api/store/session' ? { status: 502, body: 'unreachable' } : null));
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Still signed in at the hub' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This browser may still be signed in' })).toBeVisible();
   await expect(page.getByLabel('Pairing code')).toHaveCount(0);
   expect(await readWith(cookie)).toBe(200);
   rig.answer(null);
@@ -171,8 +171,8 @@ test('shows a session of another Access identity as what it is, ends nothing, an
   const from = rig.requests.length;
   rig.as(OTHER);
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Signed in as someone else' })).toBeVisible();
-  await expect(page.getByText(`Access signed this browser in as ${OTHER}, but it holds a Fleet session of another sign-in. Only that sign-in can end it.`)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Signed in as another account' })).toBeVisible();
+  await expect(page.getByText(`You are signed in to Access as ${OTHER}. This browser is still signed in to Fleet as a different account. Only that account can sign it out.`)).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign out of Access' })).toHaveAttribute('href', '/cdn-cgi/access/logout');
   await expect(page.getByLabel('Pairing code')).toHaveCount(0);
   await expect(page.locator('[data-fleet-shell]')).toHaveCount(0);
@@ -197,5 +197,5 @@ test('removed at a Mac, is signed out by its feed’s 4403 through the site’s 
   expect((await page.evaluate(() => (window as unknown as { __closes: number[] }).__closes)).length).toBeGreaterThan(closesBefore);
   expect(storeCalls(rig, from)).toEqual([]);
   await page.getByRole('button', { name: 'Paired already? Sign in with your passkey' }).click();
-  await expect(page.getByTestId('sign-in-refusal')).toHaveText('This browser is no longer listed in the org. Pair it again at a Mac.');
+  await expect(page.getByTestId('sign-in-refusal')).toHaveText('This browser’s passkey is not listed in the org. Pair this browser at a Mac.');
 });

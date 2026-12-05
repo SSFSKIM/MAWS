@@ -125,11 +125,11 @@ function refusal(error: unknown): SignInError | null {
   switch (error.detail) {
     case 'not-listed':
     case 'unknown-signer':
-      return new SignInError('not-listed', 'This browser is no longer listed in the org. Pair it again at a Mac.');
+      return new SignInError('not-listed', 'This browser’s passkey is not listed in the org. Pair this browser at a Mac.');
     case 'origin':
-      return new SignInError('origin', 'The hub does not name this site among its sites. Its deploy has to list this host.');
+      return new SignInError('origin', 'The hub does not accept sign-ins from this site. Add this site’s host to the hub’s STORE_SITES, then deploy the hub again.');
     case 'expired':
-      return new SignInError('expired', 'The sign-in ran out of time. Sign in again.');
+      return new SignInError('expired', 'The hub refused the sign-in because this device’s clock differs from the hub’s. Set the clock to automatic, then sign in again.');
     default:
       return new SignInError('refused', `The hub refused the sign-in (${error.detail ?? error.error}).`);
   }
@@ -181,7 +181,7 @@ export async function signIn(deps: SessionDeps & { certify: (certificate: PressC
       } catch (unsettled) {
         return { kind: 'not-ended', why: unsettled };
       }
-      if (settled.kind === 'signed-out') throw new SignInError('unanswered', 'The hub didn’t answer the sign-in. Try again.');
+      if (settled.kind === 'signed-out') throw new SignInError('unanswered', 'The hub did not answer the sign-in. Try again.');
       return settled;
     }
   }
