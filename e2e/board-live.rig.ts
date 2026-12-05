@@ -1556,6 +1556,21 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       return { outcome: outcome.key };
     }, { b7Step: true });
 
+    /** Step 22's failure as the app over the older sminos left it: its window, its board page, what it answers now. */
+    const olderEvidence = async (heard: readonly string[]) => {
+      const name = '22-b7-older-FAILED-older-app';
+      await bounded('the older app’s picture', 15_000, page().screenshot({ path: join(config.out, `${name}.png`) })).catch(() => undefined);
+      const notHad = (error: unknown) => `not had: ${String(error).slice(0, 600)}`;
+      const evidence = {
+        page: await bounded('the older app’s board page', 15_000, boardPage(page()).evaluate((element) => element.outerHTML.slice(0, 30_000))).catch(notHad),
+        state: await bounded('the older app’s state', 15_000, invoke(page(), 'taskBoard.state', {})).catch(notHad),
+        board: await bounded('the older app’s board', 30_000, (async (at) => ({ answer: await invoke(page(), 'taskBoard.board', {}), ms: Date.now() - at }))(Date.now())).catch(notHad), // a read that hangs, or how long one takes
+        machines: await bounded('the older app’s machines', 15_000, invoke(page(), 'machines.list', undefined)).catch(notHad), // the local one's capabilities: the store's link
+        heard: heard.slice(-200),
+      };
+      writeFileSync(join(config.out, `${name}.json`), publicOf(JSON.stringify(evidence, null, 1)));
+    };
+
     // ---- 22 (B7's 10): the sminos released before B7 over this store: set 6; both tasks listed; the open one draws no
     // file and offers no Attach, a paste attaching nothing; the closed one's image as before and its frame as in 17 ---
     await step(22, 'b7-older', async () => {
@@ -1564,6 +1579,8 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       expect(read.status, read.stderr).toBe(0);
       expect((JSON.parse(read.stdout) as { set?: unknown }).set, 'the older reader’s set').toBe(OLDER_SMINOS.set);
       await b7Relaunch({ env: { MAWS_SMINOS_CLI: doorBefore(scratch, older), SMINOS_REAL: older } });
+      const heard: string[] = [];
+      page().on('console', (message) => void heard.push(`${message.type()}: ${message.text().slice(0, 600)}`));
       try {
         await openBoard();
         await openTab().click();
@@ -1587,6 +1604,11 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
         expect(report.local).toMatch(/^failed: /);
         await picture('22b-older-closed');
         return { set: OLDER_SMINOS.set, version: OLDER_SMINOS.version, commit: OLDER_SMINOS.commit, report: { https: report.https, local: report.local } };
+      } catch (error) {
+        // the app over the older sminos as the failure left it: the step's own evidence is taken once the relaunch below
+        // has replaced this app with a new one, whose board is not yet read
+        await olderEvidence(heard).catch(() => undefined);
+        throw error;
       } finally {
         // the installed command again, whatever the step found
         await b7Relaunch();
