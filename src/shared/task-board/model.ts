@@ -15,7 +15,14 @@
 // set's version 6 every reader's answer says which set it implements (`set`), and a surface reads a task's `updatedAt`
 // and `reopens`, and offers a reopen, only from an answer whose `set` says so (`setTakesReopen`), never from a field's
 // presence: a reader older than 6 hands on an `updatedAt` a newer command stored and it has not kept current.
+//
+// The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32, Y21 to Y23): from the set's
+// version 7 a task, a comment and an outcome carry `files`, a comment may be `wordless`, a line of the human's done,
+// decline or comment may name staged files, and the door may refuse one `file-missing`. A surface takes a task's files
+// only from a read whose `set` is 7 or more and whose service said it reads and stages files (`files: true`), never from
+// the fields' presence: a reader older than 7 hands on the `files` a newer command stored.
 import * as z from 'zod';
+import { ATTACHED_KINDS } from '@shared/attached-files/kinds';
 import { codePoints, hasLoneSurrogate } from '@shared/sheet/text';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -40,6 +47,37 @@ const text = (min: number, max: number) => z.string().refine((value) => codePoin
 const nullable = <T extends z.ZodType>(schema: T) => z.union([schema, z.null()]);
 const TaskState = z.enum(['open', 'done', 'declined', 'withdrawn']);
 
+// The set's version 7: a file as a task, a comment or an outcome holds it (§29). Its id is the SHA-256 of its bytes; its
+// name the one it was attached under: 1 to 100 code points, no `/` or `\\`, no control character, no lone surrogate, not
+// `.` or `..` (Y5).
+const FILE_ID = /^[0-9a-f]{64}$/;
+// eslint-disable-next-line no-control-regex -- the control characters are what is refused
+const FILE_NAME = /^(?!\.\.?$)[^/\\\x00-\x1f\x7f-\x9f]+$/;
+const FileId = z.string().regex(FILE_ID);
+const FileName = text(1, 100).refine((name) => FILE_NAME.test(name) && !hasLoneSurrogate(name), 'a file’s name');
+
+/** Whether a string is a file's id as the store names it: 64 lower-case hex. */
+export const isFileId = (value: string): boolean => FILE_ID.test(value);
+
+/** A file's record, as a reader gives it on a task, a comment and an outcome. */
+export const BoardFileSchema = z.object({ id: FileId, name: FileName, kind: z.enum(ATTACHED_KINDS), bytes: Int0 });
+export type BoardFile = z.infer<typeof BoardFileSchema>;
+const TaskFiles = z.array(BoardFileSchema).max(20);
+const ActFiles = z.array(BoardFileSchema).max(8);
+
+/** The set's version from which the door takes a line's files and the readers give a task's, a comment's and an outcome's. */
+export const SET_FILES = 7;
+
+/** Whether a read whose answer carried `set` is of a command that keeps files and takes a line that names them. */
+export const setTakesFiles = (set: number | undefined): boolean => set !== undefined && set >= SET_FILES;
+
+/**
+ * Whether a read may be drawn with its files and a card attach under it (Y23): the reader's `set` is 7 or more, and the
+ * service that answered said it reads and stages files. Nothing else decides it: a daemon of before B7 hands on the
+ * reader's `set` 7 with every file dropped, and knows neither `taskBoard.file` nor `taskBoard.stage`.
+ */
+export const readTakesFiles = (set: number | undefined, files: boolean | undefined): boolean => files === true && setTakesFiles(set);
+
 const AgentSchema = z.object({ id: z.string().regex(AGENT_ID), name: nullable(z.string().regex(AGENT_NAME)) });
 const AskerSchema = z.object({ thread: nullable(Uuid), session: Uuid, alias: nullable(z.string()), agent: nullable(AgentSchema) });
 const CommentSchema = z.object({
@@ -49,6 +87,8 @@ const CommentSchema = z.object({
   at: Time,
   text: text(1, 10_000),
   outcome: nullable(OutcomeKey),
+  files: ActFiles.optional(), // the set's version 7: an agent's own, a human's those of its outcome
+  wordless: z.boolean().optional(), // the set's version 7: the text is the store's "(1 file)", not the human's words (Y13)
 });
 const ClosedSchema = z.object({ how: z.enum(['done', 'declined', 'withdrawn']), seq: Int1, at: Time, text: text(0, 10_000) });
 // The set's version 6: the human's reopen of a closed task, with its reason ("" for none) and the closing it undid
@@ -87,6 +127,7 @@ const OutcomeSchema = z.object({
   send: BoardSendSchema,
   endedLine: nullable(Time),
   form: Int1.optional(), // the set's version 6: the notice's form its telling takes (1 where the store has none)
+  files: ActFiles.optional(), // the set's version 7: the files the human attached to the act
 });
 export type BoardOutcome = z.infer<typeof OutcomeSchema>;
 
@@ -129,6 +170,7 @@ export const BoardTaskSchema = z.object({
   updated: z.boolean(),
   updatedAt: Time.optional(), // the set's version 6: when the task last changed; read only under setTakesReopen
   reopens: z.array(ReopenSchema).optional(), // the set's version 6: the human's reopens, oldest first; likewise
+  files: TaskFiles.optional(), // the set's version 7: the task's files; read only under readTakesFiles
 });
 export type BoardTask = z.infer<typeof BoardTaskSchema>;
 
@@ -174,6 +216,14 @@ export type BoardWaiting = z.infer<typeof BoardWaitingSchema>;
 const actText = (min: number) => text(min, 10_000).refine((value) => !hasLoneSurrogate(value), 'a lone surrogate');
 const Wake = nullable(z.boolean());
 const head = { v: z.literal(1), key: Uuid, task: TaskId };
+// The set's version 7: what a line names of each file it carries, a staged file's id and the name the human's act gives
+// it, one to eight, the names distinct; absent where there is none, so a line with none is the line it was before
+const LineFiles = z
+  .array(z.strictObject({ id: FileId, name: FileName }))
+  .min(1)
+  .max(8)
+  .refine((files) => new Set(files.map((file) => file.name)).size === files.length, 'distinct names')
+  .optional();
 
 /**
  * One line of the door a surface may send: the pin's act-line, closed, with its `shown` and `tell` members left out,
@@ -181,9 +231,10 @@ const head = { v: z.literal(1), key: Uuid, task: TaskId };
  * and asks the door to send again) and a surface that draws the board is no deliverer (P10).
  */
 export const BoardActLineSchema = z.discriminatedUnion('act', [
-  z.strictObject({ ...head, act: z.literal('done'), revision: Int1, text: actText(0), wake: Wake }),
-  z.strictObject({ ...head, act: z.literal('decline'), revision: Int1, text: actText(1), wake: Wake }),
-  z.strictObject({ ...head, act: z.literal('comment'), text: actText(1), wake: Wake }),
+  z.strictObject({ ...head, act: z.literal('done'), revision: Int1, text: actText(0), wake: Wake, files: LineFiles }),
+  z.strictObject({ ...head, act: z.literal('decline'), revision: Int1, text: actText(1), wake: Wake, files: LineFiles }),
+  // a comment says something, or carries a file (the set's version 7, Y13)
+  z.strictObject({ ...head, act: z.literal('comment'), text: actText(0), wake: Wake, files: LineFiles }).refine((line) => line.text !== '' || line.files !== undefined, 'a comment says something or carries a file'),
   z.strictObject({ ...head, act: z.literal('seen'), seq: Int0 }),
   // The set's version 6 (W11): the human's reopen of a closed task, naming the revision its card showed, with a reason
   // that may be empty and no `wake`, there being nobody to wake. A door older than 6 refuses the whole call that holds one.
@@ -233,6 +284,18 @@ export const BoardReopenVerdictSchema = z.union([
 ]);
 export type BoardReopenVerdict = z.infer<typeof BoardReopenVerdictSchema>;
 
+/**
+ * The door's refusal of a line that names a file the store does not hold (the set's version 7, Y12), kept by its key. It
+ * stands apart from BoardVerdictSchema as a reopen's verdict does, since a changed member of that union would break the
+ * wire (Y21): a line answered so is named by its key in `fileMissing`, beside the verdicts.
+ */
+export const BoardFileMissingSchema = z.object({ v: z.literal(1), key: Uuid, act: z.enum(['done', 'decline', 'comment']), verdict: z.literal('refused'), reason: z.literal('file-missing') });
+export type BoardFileMissing = z.infer<typeof BoardFileMissingSchema>;
+
+/** What `sminos task stage` prints (the set's version 7, `schema/stage.schema.json`): the file copied into the store. */
+export const BoardStagedSchema = z.object({ v: z.literal(1), set: Int1, file: z.object({ id: FileId, kind: z.enum(ATTACHED_KINDS), bytes: Int0 }) });
+export type BoardStaged = z.infer<typeof BoardStagedSchema>;
+
 /** Why the board could not be read: no sminos, one that cannot run, one older than the board, a store or an answer that cannot be read, or no answer. */
 export const BoardUnreadableSchema = z.enum(['not-installed', 'not-runnable', 'old-sminos', 'unreadable', 'failed']);
 export type BoardUnreadable = z.infer<typeof BoardUnreadableSchema>;
@@ -243,23 +306,29 @@ export type WaitingRead = { ok: true; waiting: BoardWaiting } | { ok: false; why
 // `detail` and `message` are one sentence a card can show, and hold no path.
 const cannot = { ok: z.literal(false), why: BoardUnreadableSchema, detail: z.string() };
 
+// B7's Y23: the service that answered reads and stages files; absent from a service of before B7
+const takesFiles = z.literal(true).optional();
+
 /**
  * The board, or why it cannot be read. `wakesMaws`: MAWS on this machine starts a MAWS-run session an act asked to
- * wake (P12); absent in everything B2 builds, and read as no. B3's service fills it.
+ * wake (P12); absent in everything B2 builds, and read as no. B3's service fills it. `files` (B7): the service reads and
+ * stages files.
  */
-export const BoardReadSchema = z.union([z.object({ ok: z.literal(true), board: BoardSnapshotSchema, wakesMaws: z.boolean().optional() }), z.object(cannot)]);
+export const BoardReadSchema = z.union([z.object({ ok: z.literal(true), board: BoardSnapshotSchema, wakesMaws: z.boolean().optional(), files: takesFiles }), z.object(cannot)]);
 export type BoardRead = z.infer<typeof BoardReadSchema>;
 
 /** One task, none (the store holds no such task), or why it cannot be read. */
-export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema, set: Int1.optional() }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);
+export const TaskReadSchema = z.union([z.object({ ok: z.literal(true), seq: Int0, task: BoardTaskSchema, set: Int1.optional(), files: takesFiles }), z.object({ ok: z.literal(true), task: z.null() }), z.object(cannot)]);
 export type TaskRead = z.infer<typeof TaskReadSchema>;
 
 /**
  * What became of a call of the door: a verdict for each line, or why none was given. A reopen's verdict is in `reopened`
  * and every other in `verdicts`, each list in its lines' order; `reopened` is absent where the call held no reopen (W12).
+ * B7's Y21: the keys of the lines the door refused `file-missing` are in `fileMissing`, in their lines' order, and absent
+ * where none was.
  */
 export const BoardActResultSchema = z.union([
-  z.object({ ok: z.literal(true), verdicts: z.array(BoardVerdictSchema), reopened: z.array(BoardReopenVerdictSchema).optional() }),
+  z.object({ ok: z.literal(true), verdicts: z.array(BoardVerdictSchema), reopened: z.array(BoardReopenVerdictSchema).optional(), fileMissing: z.array(Uuid).optional() }),
   z.object({ ok: z.literal(false), why: z.enum(['refused', 'busy', 'failed', 'not-installed', 'not-runnable', 'old-sminos']), message: z.string() }),
 ]);
 export type BoardActResult = z.infer<typeof BoardActResultSchema>;
@@ -268,3 +337,29 @@ export type BoardActResult = z.infer<typeof BoardActResultSchema>;
 // `failure`, beside some verdicts: what the last sending answered that left the null lines unknown (a command that could
 // not be started among them, which the waker asks the probe again for).
 export type BoardTellResult = { ok: true; verdicts: (BoardVerdict | null)[]; failure?: Extract<BoardActResult, { ok: false }> } | Extract<BoardActResult, { ok: false }>;
+
+// B7's §32: a page of a file's bytes, as the service read them through `sminos task file` and holds them, or why it has
+// none. `kind` is read from the bytes and `bytes` is the file's whole size; `content` is the page, base64. `gone`: no such
+// file, or bytes of no kind or past their kind's bound; `failed`: it could not be read now.
+export const BoardFileReadSchema = z.union([
+  z.object({ ok: z.literal(true), kind: z.enum(ATTACHED_KINDS), bytes: Int0, content: z.string() }),
+  z.object({ ok: z.literal(false), why: z.enum(['gone', 'failed']) }),
+]);
+export type BoardFileRead = z.infer<typeof BoardFileReadSchema>;
+
+/** Why a step of a staging was refused (§32): each with a sentence a card can show, holding no path. */
+export const BoardStageRefusalSchema = z.object({ ok: z.literal(false), why: z.enum(['busy', 'gone', 'too-large', 'kind', 'full', 'old-sminos', 'failed']), message: z.string() });
+export type BoardStageRefusal = z.infer<typeof BoardStageRefusalSchema>;
+
+/**
+ * B7's §32: what a step of a staging answers: a commit the file staged, a begin the upload's name, an append and a drop
+ * nothing more; or why it was refused. The three answers are closed, so each takes only its own shape: a malformed `file`
+ * or `upload` is no bare `{ ok: true }`.
+ */
+export const BoardStageSchema = z.union([
+  z.strictObject({ ok: z.literal(true), file: z.strictObject(BoardStagedSchema.shape.file.shape) }),
+  z.strictObject({ ok: z.literal(true), upload: z.string() }),
+  z.strictObject({ ok: z.literal(true) }),
+  BoardStageRefusalSchema,
+]);
+export type BoardStage = z.infer<typeof BoardStageSchema>;

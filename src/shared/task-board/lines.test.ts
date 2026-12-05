@@ -117,3 +117,34 @@ describe('the waker’s `tell` line', () => {
     expect(readTellLine(`{"key":"${KEY}","v":1,"act":"tell","task":"t1","session":"${SESSION}","keys":["t1.1","t1.2"]}`)).toBeNull();
   });
 });
+
+// The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §29, §32): a done, a decline and a
+// comment may name staged files, written after `wake` and only where there are some
+describe('a line’s files', () => {
+  const ID = '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7';
+  const files = [{ id: ID, name: 'proof.png' }];
+
+  it('are written last, after `wake`, and a line with none is byte for byte the line it was', () => {
+    expect(lineText(doneLine({ key: KEY, task: 't1', revision: 1, text: 'rotated', wake: null, files }))).toBe(`{"v":1,"key":"${KEY}","act":"done","task":"t1","revision":1,"text":"rotated","wake":null,"files":[{"id":"${ID}","name":"proof.png"}]}`);
+    expect(lineText(declineLine({ key: KEY, task: 't2', revision: 1, text: 'not mine', wake: false, files }))).toBe(`{"v":1,"key":"${KEY}","act":"decline","task":"t2","revision":1,"text":"not mine","wake":false,"files":[{"id":"${ID}","name":"proof.png"}]}`);
+    expect(lineText(commentLine({ key: KEY, task: 't1', text: '', wake: null, files }))).toBe(`{"v":1,"key":"${KEY}","act":"comment","task":"t1","text":"","wake":null,"files":[{"id":"${ID}","name":"proof.png"}]}`);
+    const without = lineText(doneLine({ key: KEY, task: 't1', revision: 2, text: 'logged in with account B', wake: null }));
+    expect(lineText(doneLine({ key: KEY, task: 't1', revision: 2, text: 'logged in with account B', wake: null, files: [] }))).toBe(without); // never an empty list
+    expect(without).toBe(`{"v":1,"key":"${KEY}","act":"done","task":"t1","revision":2,"text":"logged in with account B","wake":null}`);
+  });
+
+  it('write each file as its id and its name, in that order, whatever else the object holds', () => {
+    const odd = [{ name: 'proof.png', id: ID, kind: 'image/png' }] as unknown as typeof files;
+    expect(lineText(doneLine({ key: KEY, task: 't1', revision: 1, text: '', wake: null, files: odd }))).toContain(`"files":[{"id":"${ID}","name":"proof.png"}]`);
+  });
+
+  it('are read back as written, and a line whose files are not in that order or form is refused', () => {
+    const line = doneLine({ key: KEY, task: 't1', revision: 1, text: 'rotated', wake: null, files });
+    expect(readLine(lineText(line))).toEqual(line);
+    expect(readLine(lineText(line).replace(`{"id":"${ID}","name":"proof.png"}`, `{"name":"proof.png","id":"${ID}"}`))).toEqual(line); // compact, and the schema's
+    expect(readLine(lineText(line).replace('"files":[', '"files": ['))).toBeNull();
+    expect(readLine(lineText(line).replace(`"name":"proof.png"`, `"name":"proof.png","kind":"image/png"`))).toBeNull();
+    expect(readLine(lineText(seenLine({ key: KEY, task: 't1', seq: 1 })).replace('}', `,"files":[{"id":"${ID}","name":"a.png"}]}`))).toBeNull();
+    expect(readLine(lineText(commentLine({ key: KEY, task: 't1', text: '', wake: null })))).toBeNull(); // no words and no files
+  });
+});

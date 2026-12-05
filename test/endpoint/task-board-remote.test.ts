@@ -1,5 +1,5 @@
 // The Task Board's wire refused to every remote caller (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md M1's
-// Proves; §16, Q3, HR1): each of the five `taskBoard.*` commands, asked as a call and as an act through a real RL2
+// Proves; §16, Q3, HR1): each of the seven `taskBoard.*` commands (B7's two among them), asked as a call and as an act through a real RL2
 // channel to a started, enrolled endpoint (its direct listener on a fake tailnet table, listened on at loopback) by the
 // machine's owner, is answered `not-offered` by the endpoint's own offer table, and nothing reaches the machine. The
 // `no-rule` rows (src/endpoint/by-effect.ts) stand behind that for B4, which offers them. The fixture is
@@ -29,6 +29,8 @@ const COMMANDS: Record<string, unknown> = {
   'taskBoard.closed': {},
   'taskBoard.task': { task: 't1' },
   'taskBoard.act': { lines: ['{"v":1,"key":"5eed0000-0000-4000-8000-00000000c001","act":"comment","task":"t1","text":"x","wake":null}'] },
+  'taskBoard.file': { id: 'a'.repeat(64), offset: 0, length: 1 },
+  'taskBoard.stage': { step: 'begin' },
 };
 
 const A = memberId(); // owns the machine

@@ -21,7 +21,8 @@ const directives = (script: string[], connect: string[]) => [
   // which inherits this policy); each answer of the scheme carries its own policy (src/services/artifacts/scheme/scheme-handler.ts). P3-A M7:
   // the artifact store's scheme; P3-L M6b: E2's `maws-deliverable:` no more
   ['frame-src', "'self'", 'maws-artifact:'],
-  ['media-src', "'self'", 'maws-artifact:'],
+  // the Task Board's B7 (J7): `blob:`, a file's bytes played from memory (an object URL the page made)
+  ['media-src', "'self'", 'maws-artifact:', 'blob:'],
 ];
 
 const serialize = (list: string[][]) => list.map((d) => d.join(' ')).join('; ');

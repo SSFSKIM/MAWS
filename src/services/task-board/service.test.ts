@@ -4,14 +4,17 @@
 // and answers a read only from a run started after it was asked. The board's stand-in
 // (test/support/fake-sminos-board.mjs) replays the pin's door; small shell stand-ins exit as a row of the table needs.
 // No test here reaches an installed sminos.
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { captureConsole } from '../../../test/support/console-capture';
 import { FAKE_SMINOS_BOARD, TASK_BOARD_SET, boardStep, heardCalls, installedStandIn, seedStore, stageStep, storeOf } from '../../../test/support/task-board-records';
+import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
 import { BoardWaitingSchema } from '@shared/task-board/model';
 import { BOARD_OUTPUT_MAX, boardEnvironment } from './cli';
+import { namelessFile } from './files';
 import { createTaskBoardService, type TaskBoardServiceDeps } from './service';
 
 const scratch: string[] = [];
@@ -39,6 +42,7 @@ function service(cli: string, { shell = {}, timing, wakes }: { shell?: Record<st
     shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli, ...parent, ...shell }),
     env: { ...parent },
     configHome: Promise.resolve(join(home, 'no-config')),
+    copies: join(tempDir(), 'copies'),
     locate: { underTest: true },
     ...(timing === undefined ? {} : { timing }),
     ...(wakes === undefined ? {} : { wakes }),
@@ -216,7 +220,7 @@ describe('the board’s service reads each exit as §8’s table says', { timeou
 
   it('no sminos, one named by a relative path, one older than the sheet, one gone after it was proven', async () => {
     const home = tempDir();
-    const none = createTaskBoardService({ home: Promise.resolve(home), shell: Promise.resolve({}), env: {}, configHome: Promise.resolve(home), locate: { underTest: true } });
+    const none = createTaskBoardService({ home: Promise.resolve(home), shell: Promise.resolve({}), env: {}, configHome: Promise.resolve(home), copies: join(home, 'copies'), locate: { underTest: true } });
     expect(await none.board()).toMatchObject({ ok: false, why: 'not-installed' });
     expect(await none.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`])).toMatchObject({ ok: false, why: 'not-installed' });
     expect(await service('sminos').board.board()).toMatchObject({ ok: false, why: 'not-runnable' });
@@ -265,8 +269,8 @@ describe('the board’s service reads one list at a time (P9)', { timeout: 30_00
     const record = (reason: unknown) => void unhandled.push(reason);
     process.on('unhandledRejection', record);
     try {
-      const noHome = createTaskBoardService({ home: Promise.reject(new Error('a home under the real ~/.claude')), shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli }), env: {}, configHome: Promise.resolve(tempDir()), locate: { underTest: true } });
-      const noShell = createTaskBoardService({ home: Promise.resolve(tempDir()), shell: Promise.reject(new Error('the capture failed')), env: { MAWS_SMINOS_CLI: cli }, configHome: Promise.resolve(tempDir()), locate: { underTest: true } });
+      const noHome = createTaskBoardService({ home: Promise.reject(new Error('a home under the real ~/.claude')), shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli }), env: {}, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), locate: { underTest: true } });
+      const noShell = createTaskBoardService({ home: Promise.resolve(tempDir()), shell: Promise.reject(new Error('the capture failed')), env: { MAWS_SMINOS_CLI: cli }, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), locate: { underTest: true } });
       await sleep(50); // a rejection nobody handles is reported by now
       expect(unhandled).toEqual([]);
       expect(await noHome.board()).toMatchObject({ ok: false, why: 'failed' });
@@ -283,7 +287,7 @@ describe('the board’s service reads one list at a time (P9)', { timeout: 30_00
     const cli = shellStandIn(`echo "$@" >> "${log}"; echo '${EMPTY_BOARD}'`);
     let give: (shell: Record<string, string>) => void = () => {};
     const shell = new Promise<Record<string, string>>((resolve) => (give = resolve));
-    const board = createTaskBoardService({ home: Promise.resolve(tempDir()), shell, env: {}, configHome: Promise.resolve(tempDir()), timing: { readMs: 300, actMs: 300 }, locate: { underTest: true } });
+    const board = createTaskBoardService({ home: Promise.resolve(tempDir()), shell, env: {}, configHome: Promise.resolve(tempDir()), copies: join(tempDir(), 'copies'), timing: { readMs: 300, actMs: 300 }, locate: { underTest: true } });
     const started = Date.now();
     const acted = await board.act([`{"v":1,"key":"${KEY}","act":"seen","task":"t1","seq":1}`]);
     expect(acted).toMatchObject({ ok: false, why: 'failed' });
@@ -430,9 +434,9 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
 
   it('carries `wakesMaws` on a board read where the spine gives the waker’s answer, and none where it gives none', async () => {
     const at = (wakes: TaskBoardServiceDeps['wakes']) => service(shellStandIn(`echo '${EMPTY_BOARD}'`), { wakes }).board.board();
-    expect(await at(() => true)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, wakesMaws: true });
-    expect(await at(() => false)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, wakesMaws: false });
-    expect(await at(() => null)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] } });
+    expect(await at(() => true)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, wakesMaws: true });
+    expect(await at(() => false)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, wakesMaws: false });
+    expect(await at(() => null)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true });
   });
 });
 
@@ -513,6 +517,273 @@ describe('the board’s service, a reopen and the reader’s set', { timeout: 30
       const closed = await board.closed();
       const one = await board.task('t1');
       expect([open.ok && open.board.set, closed.ok && closed.board.set, one.ok && one.task !== null && one.set], String(version)).toEqual([set, set, set]);
+    }
+  });
+});
+
+// The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32, Y19 to Y23): every read says
+// the service takes files; a file's bytes come from one run of `sminos task file` into the service's own copy, answered
+// in pages; a staging is an upload handed whole to `sminos task stage -`; a line's files go to the door as their bytes,
+// and a `file-missing` comes back by its key.
+describe('the board’s service and files', { timeout: 30_000 }, () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('\0fixture: a picture')]);
+  const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  const playing = (version: number): Record<string, string> => {
+    const file = join(tempDir(), 'set');
+    writeFileSync(file, `${version}\n`);
+    return { FAKE_SMINOS_BOARD_SET: file };
+  };
+  // a file the stand-in's store holds, as `sminos task stage` would have copied it
+  const hold = (home: string, bytes: Buffer, extension = 'png'): string => {
+    const id = sha(bytes);
+    mkdirSync(join(home, 'tasks', 'files'), { recursive: true });
+    writeFileSync(join(home, 'tasks', 'files', `${id}.${extension}`), bytes);
+    return id;
+  };
+  const fileRuns = (heard: string) => heardCalls(heard).filter((call) => call.argv[1] === 'file');
+
+  it('says on every board read and task read that it reads and stages files', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD);
+    seedStore(home, 'done-with-a-staged-file', 'after');
+    for (const read of [await board.board(), await board.closed(), await board.task('t1')]) expect(read).toMatchObject({ ok: true, files: true });
+    expect(await board.task('t9')).toEqual({ ok: true, task: null }); // no task: nothing to say
+  });
+
+  it('answers a file’s pages in order from one run of `sminos task file`, each with its size and kind; a later read within the idle time runs nothing, one after it runs again', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard }, timing: { heldIdleMs: 300 } });
+    const bytes = Buffer.concat([PNG, Buffer.alloc(3 * 1024 * 1024 + 17, 7)]);
+    const id = hold(home, bytes);
+    const pages: Buffer[] = [];
+    for (let offset = 0; offset < bytes.length; offset += ATTACHED_PAGE_BYTES) {
+      const page = await board.file(id, offset, ATTACHED_PAGE_BYTES);
+      expect(page).toMatchObject({ ok: true, kind: 'image/png', bytes: bytes.length });
+      if (page.ok) pages.push(Buffer.from(page.content, 'base64'));
+    }
+    expect(Buffer.concat(pages).equals(bytes)).toBe(true);
+    expect(pages.map((page) => page.length)).toEqual([ATTACHED_PAGE_BYTES, ATTACHED_PAGE_BYTES, ATTACHED_PAGE_BYTES, 17 + PNG.length]);
+    expect(await board.file(id, bytes.length, 10)).toEqual({ ok: true, kind: 'image/png', bytes: bytes.length, content: '' }); // past its end: none
+    expect(fileRuns(heard).map((call) => call.argv)).toEqual([['task', 'file', id]]);
+    await sleep(500);
+    expect(await board.file(id, 0, 8)).toMatchObject({ ok: true, content: PNG.subarray(0, 8).toString('base64') });
+    expect(fileRuns(heard)).toHaveLength(2);
+    board.stop();
+  });
+
+  it('runs one `sminos task file` for reads asked together', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    const id = hold(home, PNG);
+    const answers = await Promise.all([board.file(id, 0, 4), board.file(id, 4, 4), board.file(id, 0, 64)]);
+    expect(answers.map((answer) => answer.ok && Buffer.from(answer.content, 'base64').length)).toEqual([4, 4, PNG.length]);
+    expect(fileRuns(heard)).toHaveLength(1);
+    board.stop();
+  });
+
+  it('answers `gone` for an id the store holds none of, for bytes of no kind and for bytes past their bound; an id that is not 64 hex runs nothing', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const odd = shellStandIn(`echo "$@" >> "${heard}.odd"; if [ "$3" = "${'a'.repeat(64)}" ]; then printf 'not a picture'; else head -c ${16 * 1024 * 1024 + 1} /dev/zero | tr '\\0' 'x' | sed '1s/^/GIF89a/'; fi`);
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    expect(await board.file('0'.repeat(64), 0, 10)).toEqual({ ok: false, why: 'gone' }); // exit 3
+    for (const id of ['../etc', 'A'.repeat(64), '', `${'0'.repeat(64)} `]) expect(await board.file(id, 0, 10), id).toEqual({ ok: false, why: 'gone' });
+    expect(fileRuns(heard).map((call) => call.argv[2])).toEqual(['0'.repeat(64)]);
+    expect(home).toBeTruthy();
+    const other = service(odd).board;
+    expect(await other.file('a'.repeat(64), 0, 10)).toEqual({ ok: false, why: 'gone' }); // printed, but of no kind
+    expect(await other.file('b'.repeat(64), 0, 10)).toEqual({ ok: false, why: 'gone' }); // a GIF a byte past 16 MiB
+    expect(await other.file('a'.repeat(64), 0, ATTACHED_PAGE_BYTES + 1)).toEqual({ ok: false, why: 'failed' }); // a page past the bound is never asked
+    board.stop();
+    other.stop();
+  });
+
+  it('answers `gone` from a sminos older than the set’s version 7, which knows no `file`', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: playing(6) });
+    const id = hold(home, PNG);
+    expect(await board.file(id, 0, 10)).toEqual({ ok: false, why: 'gone' });
+  });
+
+  it('opens no path under the sminos home: its code reaches the store through `sminos` alone', () => {
+    // Every line of code that names the home only hands it on to the locator, which sets SMINOS_HOME for the command
+    const code = (file: string) => readFileSync(join(__dirname, file), 'utf8').split('\n').map((line) => line.replace(/\/\/.*$/, '')).filter((line) => !/^\s*\*/.test(line));
+    const handsOn = [/home: Promise<string>;/, /noHome: '/, /\[deps\.home, deps\.shell, deps\.configHome\]/, /Promise\.all\(\[deps\.shell, deps\.configHome, deps\.home\]\)/, /const \[shell, configHome, home\] = inputs/, /locateSminos\(\{[^}]*\bhome\b/];
+    for (const file of ['service.ts', 'files.ts', 'cli.ts']) {
+      const naming = code(file).filter((line) => /\bhome\b/.test(line));
+      expect(naming.filter((line) => !handsOn.some((pattern) => pattern.test(line))), file).toEqual([]);
+      expect(code(file).join('\n'), file).not.toMatch(/tasks\/files|state\.json|['"`]files['"`]/); // the store's own names
+    }
+  });
+
+  it('stages an upload of three pieces: `sminos task stage -` is handed the bytes in order, and answers the file’s id', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    const bytes = Buffer.concat([PNG, Buffer.alloc(2 * ATTACHED_PAGE_BYTES + 5, 1)]);
+    const begun = await board.stageBegin();
+    if (!begun.ok) throw new Error(JSON.stringify(begun));
+    for (const at of [0, ATTACHED_PAGE_BYTES, 2 * ATTACHED_PAGE_BYTES]) expect(await board.stageAppend(begun.upload, bytes.subarray(at, at + ATTACHED_PAGE_BYTES))).toEqual({ ok: true });
+    expect(await board.stageCommit(begun.upload)).toEqual({ ok: true, file: { id: sha(bytes), kind: 'image/png', bytes: bytes.length } });
+    expect(readFileSync(join(home, 'tasks', 'files', `${sha(bytes)}.png`)).equals(bytes)).toBe(true);
+    expect(heardCalls(heard).filter((call) => call.argv[1] === 'stage').map((call) => call.argv)).toEqual([['task', 'stage', '-']]);
+    expect(await board.stageCommit(begun.upload)).toMatchObject({ ok: false, why: 'gone' }); // a commit takes the upload
+    board.stop();
+  });
+
+  it('stages the page’s whole body, and the stand-in’s `stage` fixture to its own id', async () => {
+    const { board } = service(FAKE_SMINOS_BOARD);
+    const input = readFileSync(join(TASK_BOARD_SET, 'fixtures', 'stage', 'stdin.bin'));
+    expect(await board.stageBytes(input)).toEqual({ ok: true, file: (JSON.parse(boardStep('stage').stdout) as { file: unknown }).file });
+    board.stop();
+  });
+
+  it('refuses a fifth open upload, and one past the bound, which it drops', async () => {
+    const { board } = service(FAKE_SMINOS_BOARD);
+    const open = await Promise.all([1, 2, 3, 4].map(() => board.stageBegin()));
+    expect(open.every((answer) => answer.ok)).toBe(true);
+    expect(await board.stageBegin()).toMatchObject({ ok: false, why: 'busy' });
+    const first = open[0] as { upload: string };
+    board.stageDrop(first.upload);
+    await sleep(50); // its place is free once its file is closed
+    const again = await board.stageBegin();
+    expect(again.ok).toBe(true);
+    const big = (open[1] as { upload: string }).upload;
+    const piece = Buffer.alloc(ATTACHED_PAGE_BYTES);
+    for (let i = 0; i < 64; i += 1) expect(await board.stageAppend(big, piece)).toEqual({ ok: true });
+    expect(await board.stageAppend(big, Buffer.alloc(1))).toMatchObject({ ok: false, why: 'too-large' });
+    expect(await board.stageCommit(big)).toMatchObject({ ok: false, why: 'gone' });
+    expect(await board.stageBytes(Buffer.alloc(64 * ATTACHED_PAGE_BYTES + 1))).toMatchObject({ ok: false, why: 'too-large' });
+    board.stop();
+  });
+
+  it('counts a staging under way, the page’s whole body among them, against the four places until its file is closed', async () => {
+    const slow = shellStandIn(`cat > /dev/null; sleep 1; echo '{"v":1,"set":7,"file":{"id":"${sha(PNG)}","kind":"image/png","bytes":${PNG.length}}}'`);
+    const { board } = service(slow);
+    const commits = [1, 2, 3].map(async () => {
+      const begun = (await board.stageBegin()) as { upload: string };
+      await board.stageAppend(begun.upload, PNG);
+      return board.stageCommit(begun.upload);
+    });
+    const whole = board.stageBytes(PNG);
+    await sleep(300); // all four under way in the command
+    expect(await board.stageBegin()).toMatchObject({ ok: false, why: 'busy' });
+    expect(await board.stageBytes(PNG)).toMatchObject({ ok: false, why: 'busy' });
+    expect((await Promise.all([...commits, whole])).every((answer) => answer.ok)).toBe(true);
+    expect(await board.stageBegin()).toMatchObject({ ok: true });
+    board.stop();
+  });
+
+  it('starts nothing for a commit whose piece’s write failed under it, nor for a body whose write took no bytes', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const failing: { fail?: () => void } = {}; // the write under way, failed by the test
+    const openCopy = async (dir: string) => {
+      const real = await namelessFile(dir);
+      return new Proxy(real, {
+        get(target, key) {
+          if (key === 'write') {
+            return () =>
+              new Promise((_resolve, reject) => {
+                failing.fail = () => reject(new Error('the disk is full'));
+              });
+          }
+          const value = Reflect.get(target, key, target) as unknown;
+          return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+    };
+    const board = createTaskBoardService({
+      home: Promise.resolve(tempDir()),
+      shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: FAKE_SMINOS_BOARD, FAKE_SMINOS_BOARD_HEARD: heard }),
+      env: {},
+      configHome: Promise.resolve(join(tempDir(), 'no-config')),
+      copies: join(tempDir(), 'copies'),
+      locate: { underTest: true },
+      openCopy,
+    });
+    const begun = (await board.stageBegin()) as { upload: string };
+    const appended = board.stageAppend(begun.upload, PNG);
+    await sleep(10);
+    const committed = board.stageCommit(begun.upload); // taken while the write is under way
+    await sleep(10);
+    failing.fail!();
+    expect(await committed).toMatchObject({ ok: false, why: 'failed' });
+    expect(await appended).toMatchObject({ ok: false, why: 'failed' });
+    const whole = board.stageBytes(PNG);
+    await sleep(10);
+    failing.fail!();
+    expect(await whole).toMatchObject({ ok: false, why: 'failed' });
+    expect(heardCalls(heard).filter((call) => call.argv[1] === 'stage')).toEqual([]);
+    board.stop();
+  });
+
+  it('starts nothing where `allowed` answers false at the commit, and drops the upload', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    const begun = (await board.stageBegin()) as { upload: string };
+    await board.stageAppend(begun.upload, PNG);
+    expect(await board.stageCommit(begun.upload, () => false)).toMatchObject({ ok: false, why: 'failed' });
+    expect(await board.stageBytes(PNG, () => false)).toMatchObject({ ok: false, why: 'failed' });
+    expect(heardCalls(heard).filter((call) => call.argv[0] === 'task')).toEqual([]);
+    expect(await board.stageCommit(begun.upload)).toMatchObject({ ok: false, why: 'gone' });
+    board.stop();
+  });
+
+  it('reads `stage`’s exits: 2 naming the bound too large, any other 2 no kind, 3 full, and a sminos older than 7 an older sminos', async () => {
+    const { board } = service(FAKE_SMINOS_BOARD);
+    expect(await board.stageBytes(Buffer.from('notes, not a picture'))).toMatchObject({ ok: false, why: 'kind' });
+    const tooLarge = Buffer.concat([PNG, Buffer.alloc(16 * 1024 * 1024)]);
+    expect(await board.stageBytes(tooLarge)).toMatchObject({ ok: false, why: 'too-large' });
+    const full = shellStandIn(`cat > /dev/null; echo "sminos: task stage: the board's files are full" >&2; exit 3`);
+    expect(await service(full).board.stageBytes(PNG)).toMatchObject({ ok: false, why: 'full' });
+    expect(await service(FAKE_SMINOS_BOARD, { shell: playing(6) }).board.stageBytes(PNG)).toMatchObject({ ok: false, why: 'old-sminos' });
+    board.stop();
+  });
+
+  it('hands the door a line with files as the bytes it was given, and answers a `file-missing` by its key beside the others’ verdicts', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    seedStore(home, 'done-with-a-staged-file');
+    stageStep(home, 'done-with-a-staged-file');
+    const line = lineOf('done-with-a-staged-file');
+    expect(await board.act([line])).toEqual({ ok: true, verdicts: [JSON.parse(boardStep('done-with-a-staged-file').stdout)] });
+    expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(storeOf('done-with-a-staged-file', 'after'));
+    expect(heardCalls(heard).filter((call) => call.argv[1] === 'act').map((call) => call.stdin)).toEqual([`${line}\n`]);
+
+    const missing = service(FAKE_SMINOS_BOARD);
+    seedStore(missing.home, 'file-missing');
+    stageStep(missing.home, 'file-missing');
+    const key = (JSON.parse(lineOf('file-missing')) as { key: string }).key;
+    expect(await missing.board.act([lineOf('file-missing')])).toEqual({ ok: true, verdicts: [], fileMissing: [key] });
+    expect(readFileSync(join(missing.home, 'tasks', 'state.json'), 'utf8')).toBe(storeOf('file-missing', 'after')); // the refusal kept by its key, no task changed
+  });
+
+  it('answers a `file-missing` among other verdicts, each by its key, and reads one only for a line that named files', async () => {
+    const MISSING = '0b0a0d00-0000-4000-8000-000000000005';
+    const SEEN = '0b0a0d00-0000-4000-8000-000000000006';
+    const withFiles = `{"v":1,"key":"${MISSING}","act":"comment","task":"t1","text":"","wake":null,"files":[{"id":"${sha(PNG)}","name":"shot.png"}]}`;
+    const seen = `{"v":1,"key":"${SEEN}","act":"seen","task":"t1","seq":1}`;
+    const seenVerdict = { v: 1, key: SEEN, act: 'seen', verdict: 'applied', task: 't1', revision: 1, state: 'open' };
+    const missingVerdict = { v: 1, key: MISSING, act: 'comment', verdict: 'refused', reason: 'file-missing' };
+    const printing = shellStandIn(`cat > /dev/null; echo '${JSON.stringify(missingVerdict)}'; echo '${JSON.stringify(seenVerdict)}'`);
+    expect(await service(printing).board.act([seen, withFiles])).toEqual({ ok: true, verdicts: [seenVerdict], fileMissing: [MISSING] });
+    const wrong = shellStandIn(`cat > /dev/null; echo '${JSON.stringify({ ...missingVerdict, key: SEEN, act: 'seen' })}'`);
+    expect(await service(wrong).board.act([seen])).toMatchObject({ ok: false, why: 'failed' }); // a line with no files is never answered so
+  });
+
+  it('with the stand-in playing a sminos of version 6, a line with files is refused whole and the store’s bytes do not move', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: playing(6) });
+    seedStore(home, 'done-with-a-staged-file');
+    stageStep(home, 'done-with-a-staged-file');
+    const before = readFileSync(join(home, 'tasks', 'state.json'), 'utf8');
+    expect(await board.act([lineOf('done-with-a-staged-file')])).toMatchObject({ ok: false, why: 'refused' });
+    expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(before);
+  });
+
+  it('passes the reader’s files on at version 7, and at version 6 hands on what the store holds with `set` 6, which gives a surface none', async () => {
+    for (const [version, set] of [[7, 7], [6, 6]] as const) {
+      const { home, board } = service(FAKE_SMINOS_BOARD, { shell: playing(version) });
+      seedStore(home, 'comment-by-the-human-with-a-file', 'after');
+      const one = await board.task('t1');
+      if (!one.ok || one.task === null) throw new Error(JSON.stringify(one));
+      expect([one.set, one.files, one.task.files?.length], String(version)).toEqual([set, true, 2]); // the task's two, as the store holds them
+      expect(one.task.comments.find((comment) => comment.by === 'human')?.files, String(version)).toEqual(version === 7 ? one.task.outcomes[0]!.files : undefined);
     }
   });
 });

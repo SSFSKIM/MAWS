@@ -148,4 +148,7 @@ export const BY_EFFECT: Readonly<Record<string, EffectRule | typeof NO_RULE>> = 
   'taskBoard.closed': NO_RULE,
   'taskBoard.task': NO_RULE,
   'taskBoard.act': NO_RULE,
+  // The Task Board's B7 (M2, J4): a file's bytes and a staging, offered to no remote caller until B4
+  'taskBoard.file': NO_RULE,
+  'taskBoard.stage': NO_RULE,
 };
