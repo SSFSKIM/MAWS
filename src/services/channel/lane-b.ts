@@ -51,7 +51,7 @@ import type { OwnerChannelState } from '@shared/owner/state';
 import { finishedTextOf, messageOfCall, toHumanOfText } from '@shared/owner/to-human-items';
 import { callEntries, isSheetCall } from '@shared/sheet/call';
 import type { SheetModel } from '@shared/sheet/model';
-import type { SheetListener } from '../sheet/service';
+import type { SheetListener, SheetResolved } from '../sheet/service';
 import { CHANNEL_BOUNDS } from './journal';
 
 export { sheetSrc };
@@ -91,8 +91,9 @@ export interface LaneBDeps {
   recorded(src: string): boolean;
   sheetPlace(engineSessionId: string, id: string): { project: string; answered: boolean } | null; // where a sheet question is recorded, by either lane, and whether its outcome is
   log(line: string): void;
-  // the question sheet's service: a record's model, read on demand, and each change of a record (§Z)
-  sheet?: { read(session: string): Promise<SheetModel | null>; onChange(listener: SheetListener): () => void };
+  // the question sheet's service: the record a session has a role on, from the records it holds (C8's `resolve`), a
+  // record's model, read on demand, and each change of a record (§Z)
+  sheet?: { resolve(session: string): Pick<SheetResolved, 'storage'> | null; read(session: string): Promise<SheetModel | null>; onChange(listener: SheetListener): () => void };
 }
 
 // What a session said, waiting for its place. `requires`: the anchor of the question an answer answers, recorded first.
