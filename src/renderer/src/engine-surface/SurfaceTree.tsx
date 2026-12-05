@@ -333,6 +333,8 @@ function MarkdownNode({ node }: { node: Extract<SurfaceNode, { type: 'Markdown' 
   // rule (`openArtifactMention`: the main tab that already shows it, else the panel; a ⌘-click, its main tab, on the
   // session's machine), not on a click that ends a selection in its words; Enter and Space on it arrive here as a click.
   const onClickCapture = (event: MouseEvent<HTMLDivElement>) => {
+    // an image's chip inside a mention or a link opens its own file (Link.tsx), as in a transcript: neither is asked
+    if ((event.target as HTMLElement).closest('button[data-chip="image"]')) return;
     const mention = (event.target as HTMLElement).closest<HTMLElement>('[data-chip="artifact"]');
     const link = mention ? parseArtifactLink(`maws-artifact:${mention.dataset.artifactId ?? ''}${mention.dataset.artifactAt ?? ''}`) : null;
     if (mention && link) {
@@ -341,8 +343,6 @@ function MarkdownNode({ node }: { node: Extract<SurfaceNode, { type: 'Markdown' 
       if (!endsSelection(event.nativeEvent, mention)) openArtifactMention(registeredActions(), site.appSessionId, link, event.metaKey);
       return;
     }
-    // an image's chip inside a link opens its own file (Link.tsx), as in a transcript: the link is not asked
-    if ((event.target as HTMLElement).closest('button[data-chip="image"]')) return;
     const anchor = (event.target as HTMLElement).closest('a[href]');
     if (!anchor) return;
     event.preventDefault();

@@ -3417,6 +3417,20 @@ describe('files saves outside the folders', () => {
         expect(await follow(followService({ home: () => at('home-link') }), at('home', 'notes', 'kept.md'))).toEqual(LINKED);
       });
 
+      // The confirming review's finding 2: the home's real path is read once per service, never on each follow, so a slow
+      // mount holds no follow after the first and a link moved since is not read again
+      it('reads the home’s real path once: a home link moved after the first follow still expands to where it led', async () => {
+        write(at('home', 'notes', 'kept.md'), 'kept at home\n');
+        write(at('other-home', 'notes', 'kept.md'), 'kept elsewhere\n');
+        symlinkSync(at('home'), at('home-link'));
+        write(guide(), '# Guide\n\n[kept](~/notes/kept.md)\n');
+        const files = followService({ home: () => at('home-link') });
+        expect(await follow(files, at('home', 'notes', 'kept.md'))).toEqual(LINKED);
+        unlinkSync(at('home-link'));
+        symlinkSync(at('other-home'), at('home-link'));
+        expect(await follow(files, at('other-home', 'notes', 'kept.md'))).toEqual(NOT_LINKED);
+      });
+
       it('admits the file again after the daemon restarts: the store opened again from its file, and a new service (K2, K12)', async () => {
         expect(await follow(followService(), out('notes.txt'))).toEqual(LINKED);
         links = openLinks();

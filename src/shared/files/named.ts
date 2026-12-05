@@ -1143,6 +1143,12 @@ function* contextLinks(text: string, start: number, end: number, defined: Readon
     const code = text.charCodeAt(i);
     if (url) {
       if (!isSpaceOrTab(code) && !isLineEnding(code) && code !== 60) {
+        // GFM may end the URL before this skip does (at a non-breaking space), so a bracket, a backtick or a dollar the skip
+        // passes may open what the window draws there: nothing more of the context is named
+        if (code === 91 || code === 96 || code === 36) {
+          yield null;
+          break;
+        }
         i += 1;
         continue;
       }

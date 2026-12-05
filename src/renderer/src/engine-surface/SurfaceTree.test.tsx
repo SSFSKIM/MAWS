@@ -365,6 +365,25 @@ describe('a path in a surface’s Markdown (U6b-4b)', () => {
     expect(fake.invoked('layout.openExternal')).toEqual([]);
   });
 
+  // The confirming review's finding 3: the same inside an artifact mention, which the surface also takes before its contents
+  it('an image chip inside an artifact mention opens its file, and the artifact is not opened', async () => {
+    const openFile = vi.fn();
+    const openArtifact = vi.fn();
+    const openArtifactTab = vi.fn();
+    offs.push(registerTranscriptActions({ openFile, openArtifact, openArtifactTab }));
+    setHostActions({ ...DEFAULT_ACTIONS, openArtifactTab }); // App.tsx's: the mention is drawn where a main tab can open
+    offs.push(() => setHostActions(DEFAULT_ACTIONS));
+    draw('[![shot](/work/shot.png)](maws-artifact:0b4f3c1e-6a2d-4c8e-9f1a-2b3c4d5e6f70)');
+    const image = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-chip="artifact"] button[data-chip="image"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    fireEvent.click(image);
+    expect(openFile.mock.calls).toEqual([['/work/shot.png', undefined, ID, { main: false }]]);
+    expect([openArtifact, openArtifactTab].map((open) => open.mock.calls.length)).toEqual([0, 0]);
+  });
+
   // The medium review's finding 4: where the app registered no file opener (the desk), an image chip stays inert here too
   it('with no file opener registered, an image chip is no control', async () => {
     draw('![shot](/work/shot.png)');

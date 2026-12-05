@@ -26,6 +26,15 @@ describe('the link form: linkPaths', () => {
     expect(linkPaths('see https://e.com ![b](/work/i.png)'), 'a URL outside any image’s text').toEqual(['/work/i.png']);
   });
 
+  // The confirming review's finding 1: GFM ends a bare URL at a non-breaking space, this scan at ASCII whitespace alone, so
+  // an opener its skip passes may be one the window draws: nothing more of the context is named
+  it('a bracket, a backtick or a dollar the URL’s skip passes: nothing more of the context is named', () => {
+    expect(linkPaths('see https://e.com\u00a0![x ![b](/secret.png) c](/work/i.png)')).toEqual([]);
+    expect(linkPaths('see https://e.com\u00a0`x [r](/secret.md)`')).toEqual([]);
+    expect(linkPaths('see https://e.com\u00a0$$x [r](/secret.md)$$')).toEqual([]);
+    expect(linkPaths('see https://e.com [r](/work/x.md)'), 'a URL that ends at a space').toEqual(['/work/x.md']);
+  });
+
   it.each([
     '[r](/work/out/report.md)',
     '[r](</work/out/report.md>)',

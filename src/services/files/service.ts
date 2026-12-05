@@ -114,7 +114,7 @@ import { ipcError } from '@shared/ipc/errors';
 import { expandHome, type Home } from '@shared/machine/home-folders';
 import { confirmOpened, NO_LINK, walk, WALKED } from '../fs/no-link';
 import { ReleaseFences } from '../release-fences';
-import { machineHome, machineHomes, realHome } from '@shared/machine/machine-home';
+import { machineHome, machineHomes } from '@shared/machine/machine-home';
 import { admittedFolder, rootsOf, under, type AllowlistRecord } from './allowlist';
 import type { FileGrants } from './grants';
 import type { FileLinks, LinkWhy } from './links';
@@ -934,11 +934,17 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
     }
   }
 
+  // The home a `~/…` link of a followed file names, by its real path as the window and the transcript's search read it
+  // (`machineHome`): read once per service and never synchronously, so a slow mount holds no follow's turn of the loop.
+  let realHomeOnce: Promise<string> | null = null;
+  const canonicalHome = (): Promise<string> => (realHomeOnce ??= fs.promises.realpath(home()).catch(() => home()));
+
   // R3's two tests over the links of one text, giving the event loop back at every pause of the rule's scan and ending it
   // once the client has ended or the patience has run out. The second test is run on the link that passed the first, by
   // the path it writes, both resolutions made then. Answers the asked path's real path, or null.
   async function linkedFrom(text: string, spelled: string, confirmed: string, path: string, over: () => boolean): Promise<string | null> {
-    const followHome = realHome(home());
+    const followHome = await canonicalHome();
+    if (over()) return null;
     for (const step of fileLinkSteps(text, spelled)) {
       if (step === PAUSE) {
         await nextTurn();

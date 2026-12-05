@@ -213,7 +213,13 @@ describe('a resource is read once: nothing inside it is a link', () => {
 // The medium review's finding 2: the window keeps an image open across a literal URL in its text and draws an image there as
 // alt text; the rule, which cannot tell where the URL ends, names nothing more of the context, and never the nested image
 it('a literal URL in an image’s text: the nested image is no chip, and the rule names nothing of it', () => {
-  for (const markdown of ['![a https://e.com ![b](/secret.png) c](/work/i.png)', '![a https://e.com [b](/secret.png) c](/work/i.png)']) {
+  const NBSP = '\u00a0'; // where GFM ends a bare URL and the rule's skip does not (the confirming review's finding 1)
+  for (const markdown of [
+    '![a https://e.com ![b](/secret.png) c](/work/i.png)',
+    '![a https://e.com [b](/secret.png) c](/work/i.png)',
+    `see https://e.com${NBSP}![x ![b](/secret.png) c](/work/i.png)`,
+    `see https://e.com${NBSP}\`x [r](/secret.png)\``,
+  ]) {
     const clicked = clickedPaths(markdown);
     expect(clicked, markdown).not.toContain('/secret.png');
     const named = linkPaths(markdown);
