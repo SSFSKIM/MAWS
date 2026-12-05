@@ -106,13 +106,15 @@ Needs a VM whose sminos is 1.84.0 or later.
 ## E. Proven by tests, not by hand
 
 These need conditions the owner's app cannot be put into without changing its environment: a second signed-in member,
-a crafted listing, or a failing sminos named in `MAWS_SMINOS_CLI`. Each is recorded with the tests that pin it.
+a crafted listing, or a failing sminos named in `MAWS_SMINOS_CLI`. The landing session ruled them proven by the tests that pin them (the spec's Decision Log 52, which names the cases).
 
 - 12 (who sees what): `src/main/peers/peers.test.ts`, `src/shared/peers/derive.test.ts` (the projection, the member
   switch, a withdrawn share, R8's line).
 - 13 (two machines, one session id): `src/shared/peers/derive.test.ts`.
 - 14 (the listing cannot be read; an older sminos): `src/services/peers/command.test.ts`, the tool's
   `src/renderer/src/tools/peers/peers.test.tsx`.
-- 16's unconfirmed send and its run past the bound: `src/services/peers/send.test.ts`,
-  `src/renderer/src/tools/peers/drill-in.test.tsx`.
+- 16, a wake past its bound: `src/services/peers/send.test.ts`, `src/renderer/src/tools/peers/drill-in.test.tsx`.
+- 16's first sentence (a send the port leaves unconfirmed, then a late refusal) is not in the ruling and cannot be
+  arranged by hand. The closest test is drill-in.test.tsx, "shows a late refusal of an unconfirmed send with its words;
+  its Send again goes by the route as it is then, and starts no engine". It is waiting on the landing session.
 - 17's second half (a seatless thread gone before the Send): `src/services/peers/send.real.test.ts`.
