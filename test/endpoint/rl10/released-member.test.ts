@@ -23,7 +23,7 @@ const memberFrame = (session: string, fields: Record<string, unknown> = {}): Rec
  * `away`, it does not answer), the listings at the hub (`listed`), and the joins kept on disk (`joins`, shared across
  * starts as the state directory is).
  */
-function start(disk: { joins: Record<string, string> | null; listed: Map<string, SessionReport> }, machine: { live?: Record<string, string>; away?: boolean; bindingsReady?: boolean; bound?: Record<string, { appSessionId: string; engineSessionId: string }>; get?: () => Promise<{ t: 'res'; id: string; ok: false; error: { code: string; message: string } }> } = {}) {
+function start(disk: { joins: Record<string, string> | null; listed: Map<string, SessionReport> }, machine: { live?: Record<string, string>; away?: boolean; bindingsReady?: boolean; bound?: Record<string, { appSessionId: string; engineSessionId: string }>; get?: () => Promise<{ t: 'res'; id: string; ok: false; error: { code: 'internal'; message: string } }> } = {}) {
   const asked: string[] = [];
   const withdrawn: string[] = [];
   const members = new Members({
@@ -186,7 +186,7 @@ describe('a released member with no kept join and no spawn, after an engine-host
   });
 
   // the confirming review's B: a join made after the member's frame publishes in order with the frames that follow it
-  const unanswered = () => ({ t: 'res' as const, id: '0', ok: false as const, error: { code: 'not_found', message: 'none' } });
+  const unanswered = () => ({ t: 'res' as const, id: '0', ok: false as const, error: { code: 'internal' as const, message: 'no such session' } });
   async function joinedLateWithTheReadHeld() {
     const disk = freshDisk();
     let answer!: () => void;

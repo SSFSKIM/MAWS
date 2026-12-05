@@ -25,6 +25,7 @@
     "src/services/sheet/door.ts",
     "src/services/sheet/locate.ts",
     "src/services/sheet/release.ts",
+    "src/services/fs/bounded-file.ts", // the release's settings read
     "src/services/sheet/timing.ts",
     "src/services/lane-a/discovery.ts",
     "src/services/sessions/release-end.ts",
