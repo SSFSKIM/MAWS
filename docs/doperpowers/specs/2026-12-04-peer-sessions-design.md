@@ -769,6 +769,7 @@ Only main may send, answered by `mawsd` (owner `machine`):
 - `peers.hold`: input `{ on: boolean }`; output void. The hold is the asking client's, released at its end.
 - `peers.dirty`: input `{ why: 'turn-ended' | 'arrival'; session?: string }`; output void.
 - `peers.send` (M4): input `{ session: string; text: string }`; output `{ outcome: 'pending' | 'held' | 'refused' | 'unknown'; words: string; id: string | null }`.
+- `peers.seen` (M4, as built): whether the transcript of a session of this machine holds a message whose sminos frame carries a given id, in any of the rows M0 found. The receipt is read in `mawsd` because a window's transcript events drop the frame for two of those rows and the mid-turn note makes no event.
 
 Only main hears: `peers.listingChanged`, no body.
 
@@ -779,6 +780,7 @@ A window may send, answered by main (owner `main`). Each takes the session by `a
 - `peers.touch`: input `{ appSessionId }`; output void. That session's turn ended.
 - `peers.standing` (M3): input `{ appSessionId }`; output `{ standing: 'live' | 'stopped' | 'ended' | 'unknown' }`, from a read made for the ask.
 - `peers.wake` (M4): input `{ appSessionId; text: string }`, the peer's target; output as `peers.send`'s, or refused by main's own check.
+- `peers.receipt` (M4, as built): input `{ appSessionId; id }`, the peer's target and the id a wake returned; output whether that message is in the peer's conversation. Main checks the target as `peers.wake` does and asks `peers.seen`; `id` is a message's 8-hex id and never a session's. The panel asks it when the peer's digest or record changes, one at a time, only while the drill-in's input is shown.
 
 To every window: `peers.changed`, `{ revision: number; reader: boolean }` (§3); `reader`, what the reader may see could have shrunk.
 
