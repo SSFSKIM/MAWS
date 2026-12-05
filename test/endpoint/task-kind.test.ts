@@ -304,7 +304,7 @@ describe('a read (T3, T4)', () => {
     w.records.tell('opened');
     const reading = w.kind.read();
     w.records.tell('done');
-    expect(ids((await reading)!)).toEqual(['t1']);
+    expect(ids((await reading) as Extract<KindRead, { form: 'whole' }>)).toEqual(['t1']);
   });
 
   it('answers null, having loaded no spine, where there is no sminos home or no owner to count for', async () => {
