@@ -584,10 +584,17 @@ describe('a passkey another device lists', () => {
     await until(() => status(h).entry !== null, 'the candidate');
     const { generation, entry } = status(h);
     // Meanwhile another writer lists the same passkey under another device; the held view has not followed yet.
-    await listedByAnother(h, await browserWith(device.passkey!));
+    const other = await browserWith(device.passkey!);
+    await listedByAnother(h, other);
     const sign = vi.spyOn(crypto.subtle, 'sign');
     const result = await h.pairing.approve({ generation, digest: entry!.digest });
-    expect(result).toMatchObject({ ok: false, reason: 'refused', detail: expect.stringContaining(`device ${device.id}’s passkey is listed already`) });
+    // The signer follows the hub before it applies the edit, and the pairing's poll runs on its own timer, so two orders
+    // are both right: the signer's checks refuse the edit on the head it followed, or a poll that read that head first
+    // ends the pairing as `passkey-listed` and the edit's liveness guard refuses it as ended. Either is before Touch ID.
+    if (!result.ok && result.reason === 'refused') expect(result.detail).toContain(`device ${device.id}’s passkey is listed already`);
+    else expect(result).toMatchObject({ ok: false, reason: 'stale', detail: expect.stringContaining('the pairing ended') });
+    await until(() => status(h).problem !== null, 'the end');
+    expect(status(h)).toMatchObject({ problem: 'passkey-listed', holders: [other.id] });
     expect(sign).not.toHaveBeenCalled();
     expect(h.prompts).toEqual([]);
     expect(h.hub.posts).toEqual([]);
