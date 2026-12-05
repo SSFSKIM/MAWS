@@ -168,9 +168,9 @@ describe('the connection manager', () => {
   // `~` in a link is the home of the machine whose daemon reads the file: main says this machine's, which its daemon shares
   it('lists this machine’s home when main is given it, and none for another machine', () => {
     expect(manager([]).manager.list()[0]).not.toHaveProperty('home');
-    const m = manager([DIR_B], undefined, undefined, undefined, '/home/standin');
+    const m = manager([DIR_B], undefined, undefined, undefined, '/home/user');
     m.link(DIR_B).up(B, 'standin-b');
-    expect(m.manager.list().map(({ ref, home }) => ({ ref, home }))).toEqual([{ ref: LOCAL, home: '/home/standin' }, { ref: B, home: undefined }]);
+    expect(m.manager.list().map(({ ref, home }) => ({ ref, home }))).toEqual([{ ref: LOCAL, home: '/home/user' }, { ref: B, home: undefined }]);
   });
 
   it('dispatches by machine: an up machine through its link, an unknown or down one host_unavailable at once', async () => {

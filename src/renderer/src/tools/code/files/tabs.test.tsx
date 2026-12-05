@@ -362,14 +362,14 @@ describe('a relative path opens against the session’s working folder (U6b-4b, 
     withRecord(R, { directory: '/there' });
     const before = useMachines.getState().machines;
     try {
-      useMachines.setState({ machines: new Map([[TEST_MACHINE, machine(TEST_MACHINE, '/home/here')], [OTHER_MACHINE, machine(OTHER_MACHINE, '/home/there')]]) });
+      useMachines.setState({ machines: new Map([[TEST_MACHINE, machine(TEST_MACHINE, '/Users/me')], [OTHER_MACHINE, machine(OTHER_MACHINE, '/home/user')]]) });
       act(() => codeTranscriptActions.openFile('~/notes/./a.md', 3, A));
-      expect(filesOf(A).map((tab) => paramsOf(tab.id))).toEqual([{ file: '/home/here/notes/a.md', line: 3 }]);
+      expect(filesOf(A).map((tab) => paramsOf(tab.id))).toEqual([{ file: '/Users/me/notes/a.md', line: 3 }]);
       act(() => void openFile(R, '~'));
-      expect(paramsOf(filesOf(R)[0].id)).toEqual({ file: '/home/there', line: null, preview: true });
+      expect(paramsOf(filesOf(R)[0].id)).toEqual({ file: '/home/user', line: null, preview: true });
       act(() => void openFile(A, '~/b.md', null, { base: '/r/docs' })); // a shown Markdown file's folder is no home
-      expect(paramsOf(filesOf(A).at(-1)!.id)).toMatchObject({ file: '/home/here/b.md' });
-      useMachines.setState({ machines: new Map([[TEST_MACHINE, machine(TEST_MACHINE, '/home/here')], [OTHER_MACHINE, machine(OTHER_MACHINE)]]) });
+      expect(paramsOf(filesOf(A).at(-1)!.id)).toMatchObject({ file: '/Users/me/b.md' });
+      useMachines.setState({ machines: new Map([[TEST_MACHINE, machine(TEST_MACHINE, '/Users/me')], [OTHER_MACHINE, machine(OTHER_MACHINE)]]) });
       act(() => void openFile(R, '~/c.md'));
       expect(paramsOf(filesOf(R)[0].id)).toEqual({ file: '~/c.md', line: null, preview: true });
     } finally {
