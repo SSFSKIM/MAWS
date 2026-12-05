@@ -77,6 +77,14 @@ describe.each([false, true])('markdown links and images (live: %s)', (live) => {
     expect(actions.openFile).toHaveBeenCalledWith('src/y.ts', 42, null, { main: false });
   });
 
+  // A range or a column after the line, as agents and editors write them: the file opens at the first line named
+  it('a path link naming a line range or a column opens the file at its first line', () => {
+    const forms = ['#L42-L50', '#L42-50', '#L42C3', '#L42C3-L50C7', ':42-50', ':42:3'];
+    const { actions } = renderWith(forms.map((form, i) => `[f${i}](src/f${i}.ts${form})`).join(' '), live);
+    forms.forEach((_, i) => fireEvent.click(screen.getByRole('button', { name: `f${i}` })));
+    expect(vi.mocked(actions.openFile).mock.calls).toEqual(forms.map((_, i) => [`src/f${i}.ts`, 42, null, { main: false }]));
+  });
+
   // UX wave U6b-1 (L3): a click opens the file beside the chat, a ⌘-click in the main area
   it('a ⌘-click on a path chip asks for the main area', () => {
     const { actions } = renderWith('Open [x.ts](src/renderer/x.ts#L3).', live);

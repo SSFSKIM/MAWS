@@ -20,7 +20,9 @@ import { isAddress, machineOf } from '@shared/machine/address';
 import { Tip } from '../../../ui/tip';
 import { useActions, useRowSession, type TranscriptActions } from '../context';
 
-const LINE = /(?:#L(\d+)|:(\d+))$/;
+// A range or a column may follow the line (`#L42-L50`, `#L42-50`, `#L42C3`, `:42-50`, `:42:3`); the file opens at the
+// first line named. The rule of a file the transcript names keeps the same suffix (@shared/files/named, `LINE`).
+const LINE = /(?:#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:(\d+)(?::\d+)?(?:-\d+(?::\d+)?)?)$/;
 
 // `src/x.ts#L42` and `src/x.ts:42` name a line.
 function pathOf(href: string): { path: string; line: number | undefined } {

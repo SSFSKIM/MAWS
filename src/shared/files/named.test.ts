@@ -44,6 +44,13 @@ describe('the link form: linkPaths', () => {
     '[r](file:///work/out/report.md)', // UX wave U6b-4b (R1): a `file:` URL with an empty host
     '[r](FILE:///work/out/report.md#L12)',
     '[r](file://localhost/work/out/report.md)', // `localhost` is this machine, as an empty host is
+    // a range or a column after the line (the click opens the first line named)
+    '[r](/work/out/report.md#L12-L20)',
+    '[r](/work/out/report.md#L12-20)',
+    '[r](/work/out/report.md#L12C3)',
+    '[r](/work/out/report.md#L12C3-L20C1)',
+    '[r](/work/out/report.md:12-20)',
+    '[r](/work/out/report.md:12:3)',
   ])('%j names the path', (text) => {
     expect(linkPaths(text)).toContain(P);
   });
@@ -59,7 +66,7 @@ describe('the link form: linkPaths', () => {
     ['/work/out/a:b.md', '[a](/work/out/a:b.md)'],
     ['/work/out/say "hi" \\x.md', '[q](</work/out/say "hi" \\x.md>)'],
     ['/work/out/a\\b.md', '[q](/work/out/a\\\\b.md)'],
-    ['/work/out/v:12', '[v](/work/out/v:12:3)'], // the line suffix comes off once
+    ['/work/out/v:12', '[v](/work/out/v:12:3:4)'], // the line suffix (here a line and a column) comes off once
   ])('names %j in %j', (path, text) => {
     expect(linkPaths(text)).toContain(path);
   });
