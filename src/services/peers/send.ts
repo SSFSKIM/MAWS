@@ -73,11 +73,13 @@ const WORDS = {
 } as const;
 
 const ID_LINE = /^id: ([0-9a-f]{8})$/;
-// The line sminos says what became of the message in: `recorded <ref> for <alias>`, then `: ` or `; ` and its status, or
-// `sent to <alias>`, its status after it in brackets. The status is read apart from the alias (sminos's name, with no
-// space in it), so a name is never read for a status.
-const RECORDED = /^recorded \S+ for \S+[:;] (.+)$/;
-const SENT = /^sent to \S+(?: \((.+)\))?$/;
+// The line sminos says what became of the message in: `recorded <ref> for <name>`, then `: ` or `; ` and its status, or
+// `sent to <name>`, its status after it in brackets. The name is a seat's alias or, for a seatless thread, its harness's
+// name as it is, spaces and a `: ` or `; ` of its own included; so the status is found at each `: ` or `; ` in turn, a
+// held one first (it opens the status), and the name before it is never read for one.
+const RECORDED = /^recorded \S+ for (.+)$/;
+const SENT = /^sent to \S/;
+const statusesOf = (after: string): string[] => [...after.matchAll(/[:;] /g)].map((split) => after.slice(split.index + 2));
 const PENDING = /the endpoint decides its delivery|the daemon delivers it/;
 // sminos's held lines open the status (`held_line`, `LANE_LINE`): its token and the machine it waits on, then its reason
 const HELD = /^recorded and held(?: \(held:[^)]*\))?(?: on [^:]+)?: (.+)$/;
@@ -103,13 +105,13 @@ function outcomeOf(run: BoardRun): SendOutcome {
   if (run.code === 0) {
     if (id === null) return { outcome: 'unknown', words: WORDS.unread, id: null };
     for (const line of out.slice(0, -1)) {
-      const sent = SENT.exec(line);
-      if (sent !== null) return { outcome: 'pending', words: line, id };
-      const status = RECORDED.exec(line)?.[1];
-      if (status === undefined) continue;
-      const held = HELD.exec(status);
-      if (held !== null) return { outcome: 'held', words: held[1]!, id };
-      if (PENDING.test(status)) return { outcome: 'pending', words: line, id };
+      if (SENT.test(line)) return { outcome: 'pending', words: line, id };
+      const after = RECORDED.exec(line)?.[1];
+      if (after === undefined) continue;
+      const statuses = statusesOf(after);
+      const held = statuses.map((status) => HELD.exec(status)).find((match) => match !== null);
+      if (held !== undefined) return { outcome: 'held', words: held[1]!, id };
+      if (statuses.some((status) => PENDING.test(status))) return { outcome: 'pending', words: line, id };
     }
     return { outcome: 'unknown', words: WORDS.unread, id: null };
   }

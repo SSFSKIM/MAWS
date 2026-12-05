@@ -152,6 +152,14 @@ describe('the outcome, by M0’s table (token, never the whole sentence)', () =>
     expect(classifySend(ran(0, 'recorded thismac/human:16 for the-daemon-delivers-it: recorded and held (held:lane): MAWS stopped the session to save memory\nid: 9e8d7c6b\n'))).toEqual({ outcome: 'held', words: 'MAWS stopped the session to save memory', id: '9e8d7c6b' });
   });
 
+  // A seatless thread's name is its harness's, printed as it is: spaces, and a `: ` or `; ` of its own, included.
+  it('reads the status after a name with spaces, or with a colon of its own', () => {
+    expect(classifySend(ran(0, 'recorded thismac/human:13 for my helper; the endpoint decides its delivery\nid: ebd5fd84\n'))).toEqual({ outcome: 'pending', words: 'recorded thismac/human:13 for my helper; the endpoint decides its delivery', id: 'ebd5fd84' });
+    expect(classifySend(ran(0, 'sent to my helper (woken)\nid: 2f039e9b\n'))).toMatchObject({ outcome: 'pending', id: '2f039e9b' });
+    expect(classifySend(ran(0, 'recorded thismac/human:16 for notes: draft two: recorded and held (held:lane): MAWS stopped the session to save memory\nid: 9e8d7c6b\n'))).toEqual({ outcome: 'held', words: 'MAWS stopped the session to save memory', id: '9e8d7c6b' });
+    expect(classifySend(ran(0, 'recorded thismac/human:14 for a; b: recorded: its process is starting, and the daemon delivers it\nid: 1a2b3c4d\n'))).toMatchObject({ outcome: 'pending', id: '1a2b3c4d' });
+  });
+
   // A seat retired (or emptied) after the listing was read: sminos refuses before it records, exit 4, and prints no id.
   it('is refused in sminos’s words for a seat it finds retired, vacant or gone before recording, and never with an id printed', () => {
     const retired = 'sminos: seat work/helper is retired — a fill returns it: sminos fill work/helper --resume "<task>" continues its session, sminos fill work/helper "<task>" starts a fresh one\n';
