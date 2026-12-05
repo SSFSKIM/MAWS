@@ -832,7 +832,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     const pinned = pinnedSet(provenance);
     const own = JSON.parse(readFileSync(resolve(__dirname, '../fixtures/task-board/set/MANIFEST.json'), 'utf8')) as { version: number; digest: string };
     expect(pinned).toEqual({ set: own.version, digest: own.digest });
-    expect(pinned.set).toBe(7);
+    expect(pinned).toEqual({ set: 8, digest: 'e6aa0063ec784e88f82d027e030aac5a989d22744e1a63381dd8077fd161173c' }); // B8's M2: the set the rigs once held as a later one
     expect(() => pinnedSet('# nothing')).toThrow(/no version and digest/);
   });
 
@@ -850,7 +850,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     expect(releasedSetProblem(reader(7), '{', held)).toMatch(/MANIFEST\.json is not JSON/);
   });
 
-  it('takes a later set that keeps the pin’s acts under its own digest alone, and set 8 is one', () => {
+  it('takes a later set that keeps the pin’s acts under its own digest alone; none is named while the pin is the last set', () => {
     const later = { set: 8, digest: 'c'.repeat(64) };
     const held = [pin, later];
     expect(releasedSetProblem(reader(8), manifest(8, later.digest), held)).toBeNull();
@@ -858,7 +858,7 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
     expect(releasedSetProblem(reader(8), manifest(8, pin.digest), held), 'a later set under the pin’s digest').toMatch(/digest a{64}, not set 8’s c{64}/);
     expect(releasedSetProblem(reader(8), manifest(7, pin.digest), held), 'a reader and a manifest of two sets').toMatch(/version 7, not the reader’s 8/);
     expect(releasedSetProblem(reader(9), manifest(9, 'd'.repeat(64)), held), 'a set not named is refused').toMatch(/gives set 9, not 7 or 8/);
-    expect(LATER_SETS).toEqual([{ set: 8, digest: 'e6aa0063ec784e88f82d027e030aac5a989d22744e1a63381dd8077fd161173c' }]);
+    expect(LATER_SETS).toEqual([]);
   });
 
   it('names the last sminos release before B7’s M1 by its release commit, and refuses an archive that is not it', () => {

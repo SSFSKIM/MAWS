@@ -6,11 +6,13 @@
 // task's `updatedAt` and `reopens` are kept current and the door takes a reopen. The Task Board's B7 (M2;
 // docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32, Y21 to Y23): a reader of either side of the set's
 // version 7 reads, and a task's files are drawn only from a read whose `set` is 7 or more and whose service said it
-// reads and stages files.
+// reads and stages files. The Task Board's B8 (M2; docs/doperpowers/plans/2026-12-04-task-board-b8-defer.md §41, L14
+// to L16): a reader of either side of the set's version 8 reads, a task's and an outcome's `deferred` among it, a defer
+// and an undefer are lines of their own, and their verdicts ride `deferred` beside the others.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BoardActLineSchema, BoardActResultSchema, BoardFileMissingSchema, BoardFileReadSchema, BoardReadSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStageSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema, isFileId, readTakesFiles, SET_FILES, SET_REOPENS, setTakesFiles, setTakesReopen, TaskReadSchema, type BoardTask } from './model';
+import { BoardActLineSchema, BoardActResultSchema, BoardDeferVerdictSchema, BoardFileMissingSchema, BoardFileReadSchema, BoardReadSchema, BoardReopenVerdictSchema, BoardShownSchema, BoardSnapshotSchema, BoardStageSchema, BoardTaskSchema, BoardVerdictSchema, BoardWaitingSchema, isCalendarDay, isDeferred, isFileId, readTakesFiles, SET_DEFERS, SET_FILES, SET_REOPENS, setTakesDefer, setTakesFiles, setTakesReopen, TaskReadSchema, type BoardTask } from './model';
 
 const SET = join(__dirname, '../../../test/fixtures/task-board/set');
 const list = JSON.parse(readFileSync(join(SET, 'examples/list.json'), 'utf8')) as { v: number; set?: number; seq: number; tasks: Record<string, unknown>[] };
@@ -69,7 +71,7 @@ describe('a reader of either side of the set’s version 6', () => {
 
   it('keeps all three from a sminos of version 6, and says it takes a reopen', () => {
     const snapshot = BoardSnapshotSchema.parse(list);
-    expect(snapshot.set).toBe(7); // the pin's readers are of version 7, which takes a reopen too
+    expect(snapshot.set).toBe(8); // the pin's readers are of version 8, which takes a reopen too
     const t3 = snapshot.tasks.find((entry) => entry.id === 't3')!;
     expect([t3.updatedAt, t3.reopens]).toEqual([v6.updatedAt, v6.reopens]);
     expect(setTakesReopen(snapshot.set)).toBe(true);
@@ -287,5 +289,131 @@ describe('the service’s answers with files (B7’s §32)', () => {
     for (const answer of [{ ok: true, file: { id: 'x', kind: 'image/png', bytes: 1 } }, { ok: true, file: null }, { ok: true, upload: 7 }, { ok: true, file: { ...(staged as { file: object }).file, extra: 1 } }, { ok: true, upload: 'u1', file: (staged as { file: object }).file }]) {
       expect(BoardStageSchema.safeParse(answer).success, JSON.stringify(answer)).toBe(false);
     }
+  });
+});
+
+// B8's §41: what the pin's version 8 adds, read openly where MAWS reads and exactly where it sends
+const deferredTask = (): Record<string, unknown> & { deferred: Record<string, unknown>; outcomes: Record<string, unknown>[] } =>
+  structuredClone(list.tasks.find((entry) => entry.id === 't4')) as Record<string, unknown> & { deferred: Record<string, unknown>; outcomes: Record<string, unknown>[] };
+const deferralsOff = (value: Record<string, unknown>): Record<string, unknown> => ({ ...without(value, 'deferred'), outcomes: (value.outcomes as Record<string, unknown>[]).map((outcome) => without(outcome, 'deferred')) });
+
+describe('a reader of either side of the set’s version 8', () => {
+  it('reads a sminos of version 7, with no `deferred` anywhere, and says it takes no deferral', () => {
+    const seven = BoardSnapshotSchema.parse({ ...list, set: 7, tasks: list.tasks.map(deferralsOff) });
+    expect(seven.tasks.map((entry) => [entry.deferred, entry.outcomes.map((outcome) => outcome.deferred)])).toEqual(seven.tasks.map((entry) => [undefined, entry.outcomes.map(() => undefined)]));
+    expect(seven.tasks.some(isDeferred)).toBe(false);
+    expect(setTakesDefer(seven.set)).toBe(false);
+  });
+
+  it('keeps a task’s and an outcome’s `deferred` from a sminos of version 8, and says it takes a deferral', () => {
+    const eight = BoardSnapshotSchema.parse(list);
+    const t4 = eight.tasks.find((entry) => entry.id === 't4')!;
+    expect([t4.deferred, t4.outcomes.map((outcome) => outcome.deferred)]).toEqual([deferredTask().deferred, [{ until: '2099-12-10' }]]);
+    expect(eight.tasks.map((entry) => [entry.id, isDeferred(entry)])).toEqual([['t1', false], ['t2', false], ['t3', false], ['t4', true]]);
+    expect(setTakesDefer(eight.set)).toBe(true);
+  });
+
+  it('reads a version 7 reader over a store a version 8 command wrote, its `deferred` handed on, and says it takes none: the service drops them (L14)', () => {
+    const older = BoardSnapshotSchema.parse({ ...list, set: 7 });
+    expect(older.tasks.find((entry) => entry.id === 't4')!.deferred).toEqual(deferredTask().deferred); // as the store holds it, unjudged
+    expect(setTakesDefer(older.set)).toBe(false);
+  });
+
+  it('says a deferral is taken from the set’s version 8 on, and not before, nor where no version is said', () => {
+    expect(SET_DEFERS).toBe(8);
+    expect([undefined, 6, 7, 8, 9].map(setTakesDefer)).toEqual([false, false, false, true, true]);
+  });
+
+  it('holds a deferral to its forms where it is given: a day as the pin writes one or null, a positive `seq`, an outcome’s key, a note of at most 10,000', () => {
+    const at = (deferred: unknown) => BoardTaskSchema.safeParse({ ...deferredTask(), deferred }).success;
+    const record = deferredTask().deferred;
+    expect([at(record), at({ ...record, until: null }), at(null), at({ ...record, text: '' })]).toEqual([true, true, true, true]);
+    for (const deferred of [{ ...record, until: '2099-12-1' }, { ...record, until: 'next week' }, { ...record, seq: 0 }, { ...record, outcome: 't4' }, { ...record, at: '2026-11-27' }, { ...record, text: 'x'.repeat(10_001) }, without(record, 'until'), 'later']) {
+      expect(at(deferred), JSON.stringify(deferred).slice(0, 80)).toBe(false);
+    }
+    const outcome = deferredTask().outcomes[0]!;
+    const withOutcome = (deferred: unknown) => BoardTaskSchema.safeParse({ ...deferredTask(), outcomes: [{ ...outcome, deferred }] }).success;
+    expect([withOutcome({ until: null }), withOutcome(null), withOutcome({ until: '2099-12-10', later: 1 })]).toEqual([true, true, true]);
+    expect([withOutcome({}), withOutcome({ until: 'soon' })]).toEqual([false, false]);
+  });
+
+  it('tells a deferred task by its `deferred` alone: there and not null', () => {
+    const parsed = BoardTaskSchema.parse(deferredTask());
+    expect([isDeferred(parsed), isDeferred({ ...parsed, deferred: null }), isDeferred(BoardTaskSchema.parse(deferralsOff(deferredTask())))]).toEqual([true, false, false]);
+  });
+
+  it('reads a waiting row’s `deferred`, and a row of version 7 with none', () => {
+    const waiting = JSON.parse(readFileSync(join(SET, 'examples/waiting.json'), 'utf8')) as { waiting: Record<string, unknown>[] };
+    expect(BoardWaitingSchema.parse(waiting).waiting.map((row) => row.deferred).filter((deferred) => deferred !== null)).toEqual([{ until: '2099-12-10' }]);
+    expect(BoardWaitingSchema.safeParse({ ...waiting, waiting: waiting.waiting.map((row) => without(row, 'deferred')) }).success).toBe(true);
+  });
+});
+
+describe('a defer and an undefer (the set’s version 8)', () => {
+  const defer = { v: 1, key: '5eed0000-0000-4000-8000-00000000c080', act: 'defer', task: 't2', revision: 1, text: 'after the release', until: '2099-12-10', wake: null };
+  const undefer = { v: 1, key: '5eed0000-0000-4000-8000-00000000c090', act: 'undefer', task: 't2' };
+
+  it('takes a defer with a note or none, to a day or with no date, and a wake choice of either kind or none', () => {
+    for (const line of [defer, { ...defer, text: '' }, { ...defer, until: null }, { ...defer, wake: true }, { ...defer, wake: false }, { ...defer, until: '2020-01-01' }]) {
+      expect(BoardActLineSchema.safeParse(line).success, JSON.stringify(line)).toBe(true);
+    }
+  });
+
+  it('holds a defer’s `until` to a day the calendar has, and leaves whether it has come to the door', () => {
+    for (const until of ['2026-02-30', '2027-02-29', '2026-04-31', '2026-13-01', '0000-01-01', '2099-12-1', '']) expect(BoardActLineSchema.safeParse({ ...defer, until }).success, until).toBe(false);
+    expect([isCalendarDay('2028-02-29'), isCalendarDay('2027-02-29'), isCalendarDay('0001-01-01'), isCalendarDay('9999-12-31'), isCalendarDay('2026-12-10T00:00')]).toEqual([true, false, true, true, false]);
+  });
+
+  it('is closed, as every line: a defer with no `until`, no revision, files or a member of its own, an undefer with anything but its task', () => {
+    expect(BoardActLineSchema.safeParse(without(defer, 'until')).success).toBe(false);
+    expect(BoardActLineSchema.safeParse(without(defer, 'revision')).success).toBe(false);
+    expect(BoardActLineSchema.safeParse({ ...defer, files: [{ id: FILE.id, name: 'a.png' }] }).success).toBe(false);
+    expect(BoardActLineSchema.safeParse({ ...defer, text: 'x'.repeat(10_001) }).success).toBe(false);
+    expect(BoardActLineSchema.safeParse(undefer).success).toBe(true);
+    for (const more of [{ revision: 1 }, { text: '' }, { wake: null }, { until: null }]) expect(BoardActLineSchema.safeParse({ ...undefer, ...more }).success, JSON.stringify(more)).toBe(false);
+  });
+});
+
+describe('the door’s answer to a defer and an undefer', () => {
+  const head = { v: 1, key: '5eed0000-0000-4000-8000-00000000c080', task: 't2', revision: 1, state: 'open' };
+  const applied = { ...head, act: 'defer', verdict: 'applied', outcome: 't2.1', told: 'next-start' };
+
+  it('reads each verdict §38 gives the two acts, and no other shape', () => {
+    const taken = [
+      applied,
+      { ...head, act: 'defer', verdict: 'stale' },
+      { ...head, act: 'undefer', verdict: 'applied' },
+      { ...head, act: 'undefer', verdict: 'open' },
+      { ...head, act: 'defer', verdict: 'closed', state: 'done' },
+      { ...head, act: 'undefer', verdict: 'closed', state: 'withdrawn' },
+      { v: 1, key: head.key, act: 'undefer', verdict: 'unknown', task: 't9' },
+      { v: 1, key: head.key, act: 'defer', verdict: 'refused', reason: 'until-past' },
+      { v: 1, key: head.key, act: 'undefer', verdict: 'refused', reason: 'key-reused' },
+    ];
+    for (const verdict of taken) expect(BoardDeferVerdictSchema.safeParse(verdict).success, JSON.stringify(verdict)).toBe(true);
+    const refused = [
+      { ...applied, told: 'later' },
+      { ...applied, state: 'done' },
+      { ...head, act: 'undefer', verdict: 'stale' }, // an undefer names no revision, so it is never stale
+      { ...head, act: 'defer', verdict: 'open' },
+      { ...head, act: 'defer', verdict: 'closed', state: 'open' },
+      { v: 1, key: head.key, act: 'undefer', verdict: 'refused', reason: 'until-past' },
+      { ...applied, act: 'done' },
+    ];
+    for (const verdict of refused) expect(BoardDeferVerdictSchema.safeParse(verdict).success, JSON.stringify(verdict)).toBe(false);
+  });
+
+  it('rides `deferred` beside the verdicts, which an answer with neither act leaves out, and is never among the verdicts', () => {
+    expect(BoardActResultSchema.parse({ ok: true, verdicts: [], deferred: [applied] })).toEqual({ ok: true, verdicts: [], deferred: [applied] });
+    expect(BoardActResultSchema.parse({ ok: true, verdicts: [] })).not.toHaveProperty('deferred');
+    expect(BoardActResultSchema.safeParse({ ok: true, verdicts: [applied] }).success).toBe(false);
+    expect(BoardVerdictSchema.safeParse(applied).success).toBe(false);
+  });
+
+  it('carries `defers: true` on a board read and a task read where the service judges and sends deferrals, and nothing else there', () => {
+    expect(BoardReadSchema.parse({ ok: true, board: list, files: true, defers: true })).toMatchObject({ files: true, defers: true });
+    expect(BoardReadSchema.safeParse({ ok: true, board: list, defers: false }).success).toBe(false);
+    expect(BoardReadSchema.parse({ ok: true, board: list })).not.toHaveProperty('defers'); // a service of before B8
+    expect(TaskReadSchema.parse({ ok: true, seq: 3, set: 8, task: task(), files: true, defers: true })).toMatchObject({ defers: true });
   });
 });
