@@ -13,10 +13,14 @@
 // - While a tab of the peer is open in this window, one line says so, with Go to tab, and nothing else is drawn: one
 //   place draws a session with an input. A peer the reader may list and not read says so, with whom to ask.
 // - The input is the boundary's (`sendToPeer`), by the peer's route now: none for an ended peer; the port's words for one
-//   the reader may not converse with; Stopped for a thread of this Mac no bridge drives (its wake is M4's), and Stopped
-//   on ‹machine› for another machine's; otherwise the field, a Stop while its turn runs, a line for what a send came to,
-//   and the pending sends of a terminal session, whose Send again goes back through the boundary.
-import { useEffect, useMemo, useSyncExternalStore, type KeyboardEvent } from 'react';
+//   the reader may not converse with; Stopped on ‹machine› for a stopped thread of another machine; otherwise the field
+//   (for a stopped thread of this Mac, one that wakes it, M4), a Stop while its turn runs, a line for what a send came
+//   to, and the pending sends of a terminal session, whose Send again goes back through the boundary.
+// - M4: a message the wake had sminos record is a line, "Recorded: sminos delivers it", until its receipt: the message
+//   itself in the peer's conversation, by the id sminos gave it, asked of main while the line stands and the input is
+//   drawn, at once and again whenever the peer's digest or record moves (one ask at a time). The thread starting to run
+//   is not a receipt. Dismiss takes the line away and nothing else.
+import { useEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { tabId } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
@@ -42,9 +46,9 @@ import { TranscriptSlot } from '../../transcript';
 import type { TranscriptActions } from '../../transcript/view/context';
 import { registeredActions } from '../../transcript/view/registry';
 import { openFullLogOf, openSubagentOf } from '../agents/actions';
-import { routeOf, sendToPeer, stopPeer, stoppedOn, type PeerRoute, type PeerSend } from './boundary';
+import { receiptOf, routeOf, sendToPeer, stopPeer, stoppedOn, type PeerRoute, type PeerSend } from './boundary';
 import { PEERS_COPY } from './copy';
-import type { PeersHandle } from './PeersTool';
+import type { PeersHandle, RecordedSend } from './PeersTool';
 import { rowStateOf } from './row-state';
 import { keepLevel, showLevel, usePeers } from './store';
 
@@ -192,7 +196,7 @@ function PeerView({ peer, shownMachine, handle, inView }: { peer: Peer; shownMac
 // line and the flight are the tool's (`PeersHandle.inputOf`), so a send that settles after Back is drawn on reopening.
 function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRoute; handle: PeersHandle; alias: string }) {
   const { target } = peer;
-  const { draft: text, line } = useSyncExternalStore(handle.subscribe, () => handle.inputOf(target));
+  const { draft: text, line, recorded } = useSyncExternalStore(handle.subscribe, () => handle.inputOf(target));
   const busy = useSyncExternalStore(handle.subscribe, () => handle.snapshot().sending.has(target));
   // a message refused late while the input was elsewhere is offered back as it opens; one refused while it is open, then
   useEffect(() => {
@@ -207,8 +211,9 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
   // What a send came to: sent, or waiting on its fate in the pending lines, clears the line; anything else is a line, and
   // a refusal puts the words back if the field is empty.
   const settle = (sent: PeerSend, words: string) => {
+    if (sent.state === 'pending' && sent.key !== null && 'message' in sent.key) handle.recorded(target, { id: sent.key.message, text: words });
     if (sent.state === 'sent' || sent.state === 'pending') return handle.setLine(target, null);
-    if (sent.state === 'held') return handle.setLine(target, { words: sent.words, text: words });
+    if (sent.state === 'held') return handle.setLine(target, { words: sent.words, text: words, ...(sent.reason !== undefined && { detail: sent.reason }) });
     if (sent.state === 'unknown') return handle.setLine(target, { words: sent.words, text: words, again: true });
     handle.setLine(target, { words: sent.words, text: words, ...(sent.chooser && { chooser: true as const }) });
     if (handle.inputOf(target).draft === '') write(words);
@@ -230,13 +235,17 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
   };
 
   if (route.kind === 'ended') return null;
-  const place = route.kind === 'closed' ? route.words : route.kind === 'stopped' ? stoppedOn(route.machine) : route.kind === 'wake' ? PEERS_COPY.stopped : null;
+  const place = route.kind === 'closed' ? route.words : route.kind === 'stopped' ? stoppedOn(route.machine) : null;
   return (
     <div data-part="peer-input" className="flex shrink-0 flex-col gap-2 border-t border-border px-3 py-3">
       <PendingSends appSessionId={target} sendAgain={(pendingSend) => send(pendingSend.text, pendingSend)} />
+      <RecordedLines peer={peer} recorded={recorded} handle={handle} />
       {line !== null && (
         <div role="alert" data-part="send-line" className="flex flex-wrap items-center gap-2 rounded-sm border border-border px-2 py-1 text-ui-sm text-fg">
-          <span className="min-w-0 flex-1 break-words">{line.words}</span>
+          <span className="min-w-0 flex-1 break-words">
+            {line.words}
+            {line.detail !== undefined && <span className="block text-fg-muted">{line.detail}</span>}
+          </span>
           {line.chooser && (
             <button type="button" onClick={() => openPeerTab(target)} className={QUIET}>
               {PEERS_COPY.openInTab}
@@ -248,7 +257,7 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
             </button>
           )}
           <button type="button" onClick={() => handle.setLine(target, null)} className={QUIET}>
-            {PEERS_COPY.dismiss}
+            {line.again ? PEERS_COPY.discard : PEERS_COPY.dismiss}
           </button>
         </div>
       )}
@@ -257,13 +266,59 @@ function PeerInput({ peer, route, handle, alias }: { peer: Peer; route: PeerRout
           {place}
         </p>
       ) : (
-        <Field peer={peer} alias={alias} text={text} busy={busy} write={write} send={() => void send(text)} />
+        <Field peer={peer} label={route.kind === 'wake' ? PEERS_COPY.inputToWake(alias) : PEERS_COPY.input(alias)} text={text} busy={busy} write={write} send={() => void send(text)} />
       )}
     </div>
   );
 }
 
-function Field({ peer, alias, text, busy, write, send }: { peer: Peer; alias: string; text: string; busy: boolean; write: (text: string) => void; send: () => void }) {
+// M4: the wake's recorded messages, each until its receipt is seen (§9) or it is dismissed. The receipt is asked of main
+// while a line stands: at once, and again whenever the peer's digest or record moves, one ask at a time, a move during
+// one asking once more after it.
+function RecordedLines({ peer, recorded, handle }: { peer: Peer; recorded: readonly RecordedSend[]; handle: PeersHandle }) {
+  const { target } = peer;
+  const digest = useSessions((s) => s.digests.get(target));
+  const record = useSessions((s) => s.records.get(target));
+  const asking = useRef({ running: false, again: false });
+  const waiting = recorded.map((send) => send.id).join(' ');
+  useEffect(() => {
+    if (waiting === '') return;
+    const state = asking.current;
+    if (state.running) {
+      state.again = true;
+      return;
+    }
+    const ask = () => {
+      state.running = true;
+      const ids = handle.inputOf(target).recorded.map((send) => send.id);
+      void Promise.all(ids.map(async (id) => ((await receiptOf(peer, id).catch(() => false)) ? handle.received(target, id) : undefined))).finally(() => {
+        state.running = false;
+        if (!state.again) return;
+        state.again = false;
+        if (handle.inputOf(target).recorded.length > 0) ask();
+      });
+    };
+    ask();
+  }, [waiting, digest, record, peer, target, handle]);
+  if (recorded.length === 0) return null;
+  return (
+    <>
+      {recorded.map((send) => (
+        <div key={send.id} role="status" data-part="recorded-line" data-message={send.id} className="flex flex-wrap items-center gap-2 rounded-sm border border-border px-2 py-1 text-ui-sm text-fg">
+          <span className="min-w-0 flex-1 break-words">
+            {send.text}
+            <span className="block text-fg-muted">{PEERS_COPY.recorded}</span>
+          </span>
+          <button type="button" onClick={() => handle.received(target, send.id)} className={QUIET}>
+            {PEERS_COPY.dismiss}
+          </button>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function Field({ peer, label, text, busy, write, send }: { peer: Peer; label: string; text: string; busy: boolean; write: (text: string) => void; send: () => void }) {
   const controls = useSessionControls(peer.target);
   const engineTurn = useSessions((s) => s.engine.get(peer.target)?.turn ?? null);
   const turn = controls?.turn() ?? null;
@@ -283,8 +338,8 @@ function Field({ peer, alias, text, busy, write, send }: { peer: Peer; alias: st
       }}
     >
       <textarea
-        aria-label={PEERS_COPY.input(alias)}
-        placeholder={PEERS_COPY.input(alias)}
+        aria-label={label}
+        placeholder={label}
         rows={1}
         value={text}
         readOnly={busy}

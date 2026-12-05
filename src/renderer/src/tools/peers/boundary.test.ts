@@ -20,7 +20,7 @@ import { resetQueueStore } from '../../stores/queue';
 import { applyLaneAState, holdPendingSend, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { PEERS_COPY } from './copy';
-import { routeOf, sendToPeer, stopPeer } from './boundary';
+import { receiptOf, routeOf, sendToPeer, stopPeer } from './boundary';
 
 const HELPER = at('app-helper' as AppSessionId);
 const peer = (over: Partial<Peer> = {}): Peer => ({
@@ -42,6 +42,8 @@ function maws() {
 }
 const done = { state: 'done', result: { queued: true, id: 'op-1' } };
 const client = () => fakeClient({ 'laneA.send': { key: null, state: 'entered', uuid: UUID }, 'laneA.compact': done, 'laneA.command': done, 'laneA.catalog': laneACatalog(), 'session.send': { disposition: 'sent', queueId: 'q', messageUuid: UUID }, 'session.queue.list': { entries: [], paused: false }, 'session.acquire': { status: 'ready', appSessionId: HELPER, launched: true, joined: false } });
+const RECORDED = { outcome: 'pending', words: 'recorded thismac/human:13 for helper; the endpoint decides its delivery', id: 'ebd5fd84' };
+const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const launched = (fake: ReturnType<typeof client>) => fake.calls.filter((call) => ['invoke session.acquire', 'invoke session.start', 'invoke session.launch', 'invoke session.takeOver', 'invoke session.send'].includes(call));
 
 beforeEach(() => {
@@ -107,8 +109,70 @@ describe('the boundary', () => {
   });
 });
 
+// M4: a stopped thread of this Mac, woken through sminos by main's check (§9; M4's table)
+describe('the wake', () => {
+  const stopped = () => useSessions.setState({ records: new Map([[HELPER, record(HELPER, { holder: { kind: 'none' } })]]), engine: new Map() });
+  const shown = () => peer({ state: 'stopped' });
+
+  it('asks main to wake it by its target with the neutralised words, never a port, and shows the message as recorded with its id', async () => {
+    stopped();
+    const fake = client();
+    const sentence = consentMessage('command', 'make build');
+    const sending = sendToPeer(shown(), sentence, undefined, fake.client);
+    await settled();
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, text: neutraliseGrant(sentence) }]);
+    expectNoGrantSent((fake.invoked('peers.wake')[0] as { text: string }).text);
+    await fake.reply('peers.wake', RECORDED);
+    expect(await sending).toEqual({ state: 'pending', key: { message: 'ebd5fd84' } });
+    expect(launched(fake)).toEqual([]);
+    expect(fake.invoked('laneA.send')).toEqual([]);
+  });
+
+  it('gives each outcome its words: held with sminos’s reason, refused in sminos’s words, unknown as maybe on its way', async () => {
+    stopped();
+    const outcomes = [
+      [{ outcome: 'held', words: 'MAWS stopped the session to save memory; it gets this once MAWS runs it again', id: '9e8d7c6b' }, { state: 'held', words: PEERS_COPY.held, reason: 'MAWS stopped the session to save memory; it gets this once MAWS runs it again' }],
+      [{ outcome: 'refused', words: 'no send: session 6d000000 does not fill seat work/helper, which holds 6d000000; nothing was recorded', id: null }, { state: 'refused', words: 'no send: session 6d000000 does not fill seat work/helper, which holds 6d000000; nothing was recorded' }],
+      [{ outcome: 'unknown', words: 'sminos did not answer in time; the message may already be recorded.', id: null }, { state: 'unknown', words: PEERS_COPY.mayBeOnItsWay }],
+    ] as const;
+    for (const [answer, sent] of outcomes) {
+      const fake = client();
+      const sending = sendToPeer(shown(), 'are you there?', undefined, fake.client);
+      await settled();
+      await fake.reply('peers.wake', answer);
+      expect(await sending).toEqual(sent);
+    }
+  });
+
+  // Past what sminos takes, nothing is asked of main (the wire's bound is in characters, sminos's in UTF-8 bytes): it is
+  // refused here, so the person gets the draft back to shorten, not an unknown and a Send again that fails alike.
+  it('refuses a message longer than sminos takes before asking main, in characters or in UTF-8 bytes', async () => {
+    stopped();
+    const fake = client();
+    for (const text of ['a'.repeat(65_537), 'é'.repeat(32_769)]) {
+      expect(await sendToPeer(shown(), text, undefined, fake.client)).toEqual({ state: 'refused', words: PEERS_COPY.tooLong });
+    }
+    expect(fake.invoked('peers.wake')).toEqual([]);
+  });
+
+  it('answers unknown, never refused, when main does not answer: the message may already be recorded', async () => {
+    stopped();
+    const fake = client();
+    const sending = sendToPeer(shown(), 'are you there?', undefined, fake.client);
+    await settled();
+    await fake.fail('peers.wake', 'timeout', 'timeout');
+    expect(await sending).toEqual({ state: 'unknown', words: PEERS_COPY.mayBeOnItsWay });
+  });
+
+  it('asks main for a receipt by the peer’s target and the message’s id', async () => {
+    const fake = fakeClient({ 'peers.receipt': { seen: true } });
+    expect(await receiptOf(shown(), 'ebd5fd84', fake.client)).toBe(true);
+    expect(fake.invoked('peers.receipt')).toEqual([{ appSessionId: HELPER, id: 'ebd5fd84' }]);
+  });
+});
+
 describe('no take-over from the panel', () => {
-  it('starts no engine for a thread the panel shows running whose process has just ended, and answers it as stopped', async () => {
+  it('starts no engine for a thread the panel shows running whose process has just ended, and sends by the wake', async () => {
     maws(); // the panel read it running: MAWS had taken it over in its tab
     const shown = peer();
     expect(routeOf(shown)).toEqual({ kind: 'port', thread: true });
@@ -117,11 +181,14 @@ describe('no take-over from the panel', () => {
     // its process ends while the send reads the queue, with no listing read in between
     useSessions.setState({ records: new Map([[HELPER, record(HELPER, { holder: { kind: 'none' } })]]) });
     useSessions.getState().applyStatus({ appSessionId: HELPER, status: status(HELPER, { process: 'exited' }) }, TEST_MACHINE);
-    expect(await pending).toEqual({ state: 'refused', words: PEERS_COPY.stopped });
+    await settled();
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, text: 'carry on' }]); // M4: by the wake, its route now
+    await fake.reply('peers.wake', RECORDED);
+    expect(await pending).toEqual({ state: 'pending', key: { message: 'ebd5fd84' } });
     expect(launched(fake)).toEqual([]);
   });
 
-  it('starts none for the Send again of a message refused late, after the peer stopped', async () => {
+  it('starts none for the Send again of a message refused late, after the peer stopped: it goes by the wake', async () => {
     bridged();
     holdPendingSend(HELPER, { writer: 'w', seq: 1 }, 'carry on');
     const line = useLaneA.getState().pendingSends.get(HELPER)![0]!;
@@ -129,7 +196,11 @@ describe('no take-over from the panel', () => {
     applyLaneAState(HELPER, laneAState(HELPER, { bridge: 'none' }));
     useSessions.setState({ records: new Map([[HELPER, record(HELPER, { holder: { kind: 'none' } })]]) });
     const fake = client();
-    expect(await sendToPeer(peer(), line.text, line, fake.client)).toEqual({ state: 'refused', words: PEERS_COPY.stopped });
+    const again = sendToPeer(peer(), line.text, line, fake.client);
+    await settled();
+    await fake.reply('peers.wake', RECORDED);
+    expect(await again).toEqual({ state: 'pending', key: { message: 'ebd5fd84' } });
+    expect(fake.invoked('peers.wake')).toEqual([{ appSessionId: HELPER, text: 'carry on' }]);
     expect(launched(fake)).toEqual([]);
     expect(fake.invoked('laneA.send')).toEqual([]);
   });

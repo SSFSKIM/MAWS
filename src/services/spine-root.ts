@@ -72,6 +72,7 @@ import { boardOn } from './task-board/on'; // the Task Board's B3 M1
 import { registerTaskBoard } from './task-board/register'; // the Task Board's B3 M1
 import { createPeersListingService, type PeersListingService } from './peers/service'; // the Peers spec's M1
 import { registerPeers } from './peers/register'; // the Peers spec's M1
+import { createPeersSender } from './peers/send'; // the Peers spec's M4
 import { createChannelsService, type ChannelsService } from './channels/service'; // Fleet View's FV2 M1
 import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
 import { startBoardWaker, wakeOn, type BoardWaker } from './task-board/waker'; // the Task Board's B3 M4
@@ -480,14 +481,16 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // nothing: it reads when main asks or holds it, and offers the same listing in process (`SpineRoot.peers`).
   let peers: PeersListingService | undefined;
   if (spineRuns) {
-    const service = createPeersListingService({
+    const inputs = {
       home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
       shell: engineEnv,
       env: deps.env,
       configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
-      log: (line) => console.warn(line),
-    });
-    const offChanged = registerPeers(service, bus.register, () => void bus.emit('peers.listingChanged', {}));
+      log: (line: string) => console.warn(line),
+    };
+    const service = createPeersListingService(inputs);
+    const sender = createPeersSender(inputs); // M4: the wake's guarded send and its receipt, from the same inputs
+    const offChanged = registerPeers(service, sender, bus.register, () => void bus.emit('peers.listingChanged', {}));
     parts.push(['peers', () => {
       offChanged();
       service.stop();

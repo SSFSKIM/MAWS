@@ -22,6 +22,12 @@
 //   (`peers.touch`) marks it dirty too.
 // - Where a thread stands (`peers.standing`, M3): a read made for the ask, with no hold, for the renderer's guard before
 //   it starts an engine for a thread Peers showed (§9).
+// - The wake (`peers.wake`, M4; §9): a window names a stopped peer by its target and gives the text. Main finds the
+//   record by that target in its mirror and takes its session ids; the kept listing must hold one of them as a row of
+//   this Mac with `thread` set whose target, as this reader may see it, is that record; only then does main send
+//   `peers.send` to `mawsd`, naming the row's session. No window names a session to sminos. The receipt
+//   (`peers.receipt`) asks `mawsd` whether a message the wake recorded is in that session's conversation yet, by the
+//   session main sent it to.
 import type { ClientRef } from '@shared/ipc/client';
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import type { OrgRows } from '@shared/ipc/schema/org';
@@ -33,9 +39,10 @@ import type { OrgSession } from '../org/session';
 import { namesOf, NO_NAMES, type RefOf } from './names';
 import { joinsOf, project, shownOf, targetOf, wantsHistory, withHistory, type RemoteRecord } from './projection';
 
-type MachineCommand = 'peers.listing' | 'peers.fresh' | 'peers.history' | 'peers.hold' | 'peers.dirty';
-type WindowCommand = 'peers.list' | 'peers.watch' | 'peers.touch' | 'peers.standing';
+type MachineCommand = 'peers.listing' | 'peers.fresh' | 'peers.history' | 'peers.hold' | 'peers.dirty' | 'peers.send' | 'peers.seen';
+type WindowCommand = 'peers.list' | 'peers.watch' | 'peers.touch' | 'peers.standing' | 'peers.wake' | 'peers.receipt';
 type Standing = CommandOutput<'peers.standing'>['standing'];
+type Woken = CommandOutput<'peers.wake'>;
 type Context = { client: ClientRef; target: MachineRef };
 
 export interface PeersDeps {
@@ -238,6 +245,65 @@ export function startPeers(deps: PeersDeps): Peers {
     return state === 'ended' || state === 'stopped' ? state : 'live';
   }
 
+  // ---- the wake, and its receipt (M4; §9) ----
+
+  const WAKE = {
+    notHere: 'Peers wakes only a session of this Mac; nothing was sent.',
+    noRecord: 'MAWS holds no record of this session; nothing was sent.',
+    unread: 'Peers could not read sminos’s listing; nothing was sent.',
+    notThread: 'sminos does not list it as a thread of this Mac; nothing was sent.',
+    unreached: 'MAWS lost its way to sminos while it sent; the message may already be recorded.',
+  } as const;
+  const refusedWake = (words: string): Woken => ({ outcome: 'refused', words, id: null });
+  const sentTo = new Map<string, { appId: string; session: string }>(); // a recorded message's id: the session it went to
+
+  async function wake(machine: MachineRef, bare: string, text: string): Promise<Woken> {
+    if (machine !== deps.local) return refusedWake(WAKE.notHere);
+    const record = deps.view.records().find((r) => r.appId === bare);
+    if (record === undefined || record.engineSessionId === null) return refusedWake(WAKE.noRecord);
+    const answer = await deps.invoke('peers.listing', undefined);
+    if (!answer.ok) deps.log(`peers: the wake's listing was not answered: ${answer.error.code}`);
+    const listing = answer.ok ? answer.value : null;
+    if (listing === null || !listing.ok) return refusedWake(WAKE.unread);
+    heard(listing);
+    const resolve = await refOf();
+    // after every read, the record still holds the session it held when the owner asked: never one it continued from,
+    // which can be reopened as a record of its own before main hears of it, nor another a `/clear` bound it to (§9)
+    const session = record.engineSessionId;
+    if (deps.view.records().find((r) => r.appId === bare)?.engineSessionId !== session) return refusedWake(WAKE.notThread);
+    const joins = joinsOf({ local: deps.local, records: deps.view.records(), held: deps.rows.rows().rows, remote: deps.remote.records(), refOf: resolve });
+    const row = listing.rows.find((r) => r.local && r.session === session);
+    if (row === undefined || row.thread === null || targetOf(joins, row)?.target !== addressOf(deps.local, bare)) return refusedWake(WAKE.notThread);
+    const sent = await deps.invoke('peers.send', { session: row.session, text });
+    if (!sent.ok) {
+      deps.log(`peers: the wake's send was not answered: ${sent.error.code}`);
+      return { outcome: 'unknown', words: WAKE.unreached, id: null };
+    }
+    if (sent.value.id !== null) {
+      sentTo.set(sent.value.id, { appId: bare, session: row.session });
+      if (sentTo.size > 200) sentTo.delete(sentTo.keys().next().value!);
+    }
+    return sent.value;
+  }
+
+  // The record a session belongs to now: the one that holds it, else the one that continued from it.
+  const holderOf = (session: string): string | null => {
+    const records = deps.view.records();
+    return (records.find((r) => r.engineSessionId === session) ?? records.find((r) => r.continuedFrom?.some((id) => id === session)))?.appId ?? null;
+  };
+
+  // Only for a message main's wake sent to this peer, while its session still belongs to it: a window cannot ask of any
+  // other id, nor of a session that has since become another record's.
+  async function receipt(machine: MachineRef, bare: string, id: string): Promise<boolean> {
+    if (machine !== deps.local) return false;
+    const sent = sentTo.get(id);
+    const stands = () => sent !== undefined && sentTo.get(id) === sent && sent.appId === bare && holderOf(sent.session) === bare;
+    if (!stands()) return false;
+    const answer = await deps.invoke('peers.seen', { session: sent!.session, id });
+    if (!answer.ok) deps.log(`peers: the receipt was not answered: ${answer.error.code}`);
+    return answer.ok && answer.value.seen && stands(); // and still so once the transcript was read
+  }
+
   // ---- the window's commands ----
 
   deps.register('peers.list', ({ appSessionId }, { target }) => list(target, appSessionId));
@@ -262,6 +328,8 @@ export function startPeers(deps: PeersDeps): Peers {
   });
   deps.register('peers.touch', () => dirty('turn-ended'));
   deps.register('peers.standing', async ({ appSessionId }, { target }) => ({ standing: await standing(target, appSessionId) }));
+  deps.register('peers.wake', ({ appSessionId, text }, { target }) => wake(target, appSessionId, text));
+  deps.register('peers.receipt', async ({ appSessionId, id }, { target }) => ({ seen: await receipt(target, appSessionId, id) }));
 
   return {
     list,
