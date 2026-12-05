@@ -4,12 +4,12 @@
 // holds" from the kind's directory, looked at without a read.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { recordDigest, STORE_PRIVATE_MAX, type StoreList, type StoreListAnswer, type StorePrivate } from 'org-protocol';
+import { recordDigest, STORE_PRIVATE_MAX, STORE_RECORDS_MAX, type StoreList, type StoreListAnswer, type StorePrivate, type StoreRecordsCall } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { answers, listOf, prepare } from '../../src/endpoint/store/list';
 import { StoreHub } from './store-hub';
-import { TestKind, type KindFile } from './store-kind';
+import { OTHER, OWNER, TestKind, type KindFile } from './store-kind';
 import { daemon, enrolledState, ENROLLED, scratch, sleep, until } from './store-rig';
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -310,12 +310,14 @@ describe('a record too large, a list too long, a read that failed, a file that c
     const { hub, kind, start } = await world();
     kind.file('grew.png', 'a picture');
     kind.write('t1', task({ files: ['grew.png'] }));
-    // the record is read with the file as it was; the file then grows before it is opened
-    const read = kind.read.bind(kind);
-    kind.read = async () => {
-      const answer = await read();
-      fs.appendFileSync(join(kind.dir, 'files', 'grew.png'), ' and more');
-      return answer;
+    // the record is read with the file as it was; the file then grows as it is opened
+    const open = kind.open.bind(kind);
+    let grown = false;
+    kind.open = async (hash) => {
+      const path = await open(hash);
+      if (path !== null && !grown) fs.appendFileSync(path, ' and more');
+      grown = true;
+      return path;
     };
     const d = start();
     d.connect();
@@ -433,7 +435,8 @@ describe('a pass and what moves it', () => {
     held.release();
     await until(() => mirrors(hub, kind), 'the second pass');
     await d.idle();
-    expect(kind.stamps).toBe(2);
+    // two passes, each asking the stamp at its start and again before its upload (the first finds it moved and stops)
+    expect(kind.stamps).toBe(4);
     expect(lists(hub)).toBe(2);
   });
 
@@ -917,5 +920,111 @@ describe('the branch re-review (M3)', () => {
     await until(() => mirrors(hub, kind), 'the refill');
     await d.idle();
     expect(writes).toBe(1);
+  });
+});
+
+describe('Fleet View FV2’s branch review: nothing goes from a read the source has moved on from', () => {
+  /** Each records call's records, by id, with the owners each was sent under. */
+  const sentRecords = (hub: StoreHub) =>
+    hub.calls('records').flatMap((s) => (s.body as StoreRecordsCall).records.map((r) => ({ id: r.envelope.id, owners: r.envelope.whose.of === 'session' ? r.envelope.whose.owners : null })));
+  const listed = (hub: StoreHub) => (hub.list('test') as Extract<StoreList, { form: 'whole' }>).entries.map((e) => e.id);
+  // a backoff no test waits out: what happens at once is not a failed pass
+  const slow = { retry: { firstMs: 60_000, capMs: 60_000 } };
+
+  it('a record turned private between the list’s answer and its upload is not sent, and a fresh pass lists and sends the new read at once', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    kind.write('t2', task({ title: 'Ship it', owners: [OWNER] }));
+    const held = hub.hold('list');
+    const d = start({ timing: slow });
+    d.connect();
+    await held.reached;
+    // t2 turns private while the list is on its way: it leaves the read and is counted (no watch tells of it)
+    kind.remove('t2');
+    kind.privates = [{ owners: [OWNER], count: 1, notices: [] }];
+    held.release();
+    await until(() => mirrors(hub, kind) && Object.keys(hubHolds(hub, kind)).length === 1, 'the hub holding the new read');
+    await d.idle();
+    expect(sentRecords(hub).map((r) => r.id)).toEqual(['t1']);
+    expect(listed(hub)).toEqual(['t1']);
+    expect(hub.list('test')?.status.private).toEqual(kind.privates);
+    expect(kind.reads).toBe(2);
+    expect(d.lines.some((l) => l.includes('tried again'))).toBe(false);
+  });
+
+  it('a record whose owners narrow between two batches is not sent under the owners it was read with', async () => {
+    const { hub, kind, start } = await world();
+    const ids = Array.from({ length: STORE_RECORDS_MAX + 2 }, (_, i) => `r${String(i).padStart(3, '0')}`);
+    for (const id of ids) kind.write(id, task({ title: `Task ${id}`, owners: [OWNER, OTHER] }));
+    const last = ids.at(-1)!;
+    const held = hub.hold('records');
+    const d = start({ timing: slow });
+    d.connect();
+    await held.reached;
+    // the first batch is on its way; the last record, in the second, narrows to one owner
+    kind.write(last, task({ title: `Task ${last}`, owners: [OWNER] }));
+    held.release();
+    await until(() => mirrors(hub, kind), 'the hub holding the new read');
+    await d.idle();
+    expect(sentRecords(hub).filter((r) => r.id === last)).toEqual([{ id: last, owners: [OWNER] }]);
+    expect(hub.records('test').find((r) => r.id === last)?.record.envelope.whose).toMatchObject({ owners: [OWNER] });
+    expect(kind.reads).toBe(2);
+    expect(d.lines.some((l) => l.includes('tried again'))).toBe(false);
+  });
+
+  it('a source that moves during every upload falls to the backoff after `repass` fresh passes, never passing again at once without end', async () => {
+    const { hub, kind, start } = await world();
+    kind.write('t1', task());
+    // every read moves the stamp: the source changes faster than a round trip
+    const read = kind.read.bind(kind);
+    kind.read = async () => {
+      const answer = await read();
+      kind.file('churn.txt', `read ${kind.reads}`);
+      return answer;
+    };
+    const d = start({ timing: { ...slow, repass: 3 } });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('its source moved during each upload')), 'the pass failed');
+    await sleep(300);
+    await d.idle();
+    expect(kind.reads).toBe(4);
+    expect(lists(hub)).toBe(4);
+    expect(hub.calls('records')).toHaveLength(0);
+  });
+
+  it('a stamp that cannot be told before an upload sends nothing more from the read, and waits out the backoff rather than passing again at once', async () => {
+    const { hub, kind, start } = await world();
+    kind.file('f1.png', 'a picture');
+    kind.write('t1', task({ files: ['f1.png'] }));
+    const stamp = kind.stamp.bind(kind);
+    let unknown = false;
+    kind.stamp = async () => (unknown ? null : stamp());
+    const held = hub.hold('list');
+    const d = start({ timing: slow });
+    d.connect();
+    await held.reached;
+    unknown = true; // from the check before the records on, the kind cannot tell
+    held.release();
+    await until(() => d.lines.some((l) => l.includes('its stamp could not be told')), 'the pass stopped');
+    await sleep(300);
+    await d.idle();
+    expect(hub.calls('records')).toHaveLength(0);
+    expect(hub.calls('bytes-put')).toHaveLength(0);
+    expect(lists(hub)).toBe(1);
+    expect(kind.reads).toBe(1);
+    // a pass asked for while it cannot tell reads and lists, and again sends nothing; then the backoff holds it
+    kind.changed();
+    await sleep(300);
+    await d.idle();
+    expect(hub.calls('records')).toHaveLength(0);
+    expect(lists(hub)).toBe(2);
+    kind.changed();
+    await sleep(300);
+    await d.idle();
+    expect(lists(hub)).toBe(2);
+    // once it can tell, the next pass sends what it reads
+    unknown = false;
+    kind.changed();
+    await until(() => mirrors(hub, kind), 'the hub holding the read once the stamp can be told');
   });
 });
