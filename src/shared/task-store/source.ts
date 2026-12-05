@@ -26,11 +26,16 @@ export type TaskSource = {
   statNow(): string | null;
   /** The store's directory; no spine. Answers its stop. */
   watch(changed: () => void): () => void;
-  /** Null: it could not be read. */
+  /** Null: it could not be read, or the service reads another sminos home than the stamp's. */
   whole(): Promise<TaskWhole | null>;
   /** The service's `setVersion()`: the version of the published set the installed door ships beside itself. */
   doorSet(): Promise<number | null>;
-  hand(text: string): Promise<TaskHanded>;
+  /**
+   * One line to the door. `stands` is asked, with no await after it, immediately before the door is started (T7's last
+   * look, after the waits for the spine and the command); false there, nothing runs and the answer is
+   * `{ ran: false, why: 'moved' }`, as it is where the service runs under another sminos home than the stamp's.
+   */
+  hand(text: string, stands: () => boolean): Promise<TaskHanded>;
   file(id: string, offset: number, length: number): Promise<BoardFileRead>;
 };
 

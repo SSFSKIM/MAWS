@@ -13,12 +13,21 @@ import { cutTitle, privateNoticeId, readStoreTask, TASK_FILES_SET, TASK_KEPT_MS,
 
 type Task = Record<string, unknown>;
 const example = (name: 'list' | 'show') => JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples', `${name}.json`), 'utf8')) as { set: number; tasks?: Task[]; task?: Task };
-/** A task of a pinned step's store, as a reader prints it: with its `target`, the asker's session, as the stand-in prints it. */
+/**
+ * A task of a pinned step's store, as a reader of the set's version 7 prints it: with its `target`, the asker's session,
+ * and `files` on the task, each comment and each outcome, `[]` where the store has none, as the stand-in prints them.
+ */
 function stepTask(step: string, side: 'before' | 'after', id: string): Task {
   const store = JSON.parse(readFileSync(join(TASK_BOARD_FIXTURES, step, side, 'tasks', 'state.json'), 'utf8')) as { tasks: Record<string, Task> };
   const task = store.tasks[id]!;
   const asker = (task.askers as Array<{ session: string; thread: string | null }>)[0]!;
-  return { ...task, target: { session: asker.session, thread: asker.thread, project: task.project, project_name: null, state: 'gone', runner: 'terminal', wake: null, why: '', via: 'self' } };
+  const withFiles = (holder: Task) => ({ ...holder, files: holder.files ?? [] });
+  return {
+    ...withFiles(task),
+    comments: (task.comments as Task[]).map(withFiles),
+    outcomes: (task.outcomes as Task[]).map(withFiles),
+    target: { session: asker.session, thread: asker.thread, project: task.project, project_name: null, state: 'gone', runner: 'terminal', wake: null, why: '', via: 'self' },
+  };
 }
 const read = (printed: Task, set: number | null = 7): StoreTask => {
   const task = readStoreTask(printed, set);
@@ -121,6 +130,11 @@ describe('taskRecord (T3)', () => {
   });
 });
 
+const without = (task: Task, field: string): Task => {
+  const out = { ...task };
+  delete out[field];
+  return out;
+};
 const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
 
 describe('the notice (T5)', () => {
@@ -185,9 +199,7 @@ describe('readStoreTask', () => {
   });
 
   it('reads a task of an older reader, which prints no reopens', () => {
-    const older = { ...OPEN_BLOCKING };
-    delete older.reopens;
-    expect(readStoreTask(older, null)).toMatchObject({ id: 't1', opening: 1 });
+    expect(readStoreTask(without(without(OPEN_BLOCKING, 'reopens'), 'files'), null)).toMatchObject({ id: 't1', opening: 1 });
   });
 
   it('refuses a task with no target, no asker, an id out of shape, or a file of no media type', () => {
@@ -206,11 +218,16 @@ describe('readStoreTask', () => {
       ['a closed task with no time of closing', { ...CLOSED_WITH_FILES, closed: null }],
       ['no title', { ...OPEN_BLOCKING, title: '' }],
       ['outcomes that are not a list', { ...OPEN_BLOCKING, outcomes: {} }],
+      ['no outcomes', without(OPEN_BLOCKING, 'outcomes')],
+      ['no comments', without(OPEN_BLOCKING, 'comments')],
+      ['no files of its own from a reader that prints them', without(OPEN_BLOCKING, 'files')],
+      ['no files on a comment from a reader that prints them', { ...CLOSED_WITH_FILES, comments: [without((CLOSED_WITH_FILES.comments as Task[])[0]!, 'files')] }],
       ['not an object', [OPEN_BLOCKING]],
       ['a text RFC 8785 cannot write', { ...OPEN_BLOCKING, body: '\ud800' }],
     ];
     for (const [what, printed] of refused) expect([what, readStoreTask(printed, 7)]).toEqual([what, null]);
-    // A file of no media type is no file only where files are read
+    // A file of no media type is no file only where files are read, and a reader older than the files prints none
     expect(readStoreTask({ ...OPEN_BLOCKING, files: [{ ...file(1), kind: 'png' }] }, 6)).not.toBeNull();
+    expect(readStoreTask(without(OPEN_BLOCKING, 'files'), 6)).not.toBeNull();
   });
 });

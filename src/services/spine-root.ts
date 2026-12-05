@@ -249,6 +249,9 @@ export interface SpineRoot {
   // refused the spine. B7: with its files, which the page's file routes read and stage through. The hosted store's H3
   // (M2): with the whole read and the one-line door its board kind reaches through mawsd's seam (src/mawsd/task-store-seam.ts).
   taskBoard?: TaskBoardService & TaskBoardFiles & TaskBoardStore;
+  // The hosted store's H3 (M2): the sminos home `taskBoard` runs every command under, fixed for this root; null where it
+  // cannot be found. mawsd's seam holds the board kind's stamp to it (src/mawsd/task-store-seam.ts).
+  taskBoardHome?: () => Promise<string | null>;
   // The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P3, N5): the index's
   // bindings of engine sessions, read synchronously, which `sheet.session` answers and mawsd's seam hands the endpoint for
   // every hand-over of a sheet; absent in a run refused the spine.
@@ -439,6 +442,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // from the sheet's inputs, in every run that holds the spine. It reads nothing of the index, so lane A's condition is not
   // its own, and making it starts nothing: the command is found and run only when a board is asked for.
   let taskBoard: (TaskBoardService & TaskBoardFiles & TaskBoardStore) | undefined;
+  let taskBoardHome: (() => Promise<string | null>) | undefined; // H3 M2: the home the service was given
   let boardWatch: BoardWatch | undefined; // B3 M4: the waker's triggers
   let boardIsOn: Promise<boolean> = Promise.resolve(false); // B2's switch, asked once (Q2)
   let boardWaker: BoardWaker | null = null; // B3 M4 (§20): started below, where the session service is, when the switches say so
@@ -475,6 +479,10 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       service.stop();
     }]);
     taskBoard = service;
+    taskBoardHome = () => home.then(
+      (found) => found,
+      () => null,
+    );
   }
 
   // The Peers spec's M1 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §5): the machine's listing, the one
@@ -961,6 +969,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     projects: () => index.projectsSource(), // the project registry: asked by mawsd alone
     ...(sheet === undefined ? {} : { sheet }), // the question sheet's C3 M2
     ...(taskBoard === undefined ? {} : { taskBoard }), // the Task Board's B2 M1
+    ...(taskBoardHome === undefined ? {} : { taskBoardHome }), // the hosted store's H3 M2
     ...(sheetBindings === undefined ? {} : { sheetBindings }), // the question sheet's C6.1
     ...(peers === undefined ? {} : { peers }), // the Peers spec's M1
     ...(channels === undefined ? {} : { channels }), // Fleet View's FV2 M1

@@ -8,6 +8,10 @@
 //
 // T2's switch is read here too, once, where the daemon builds the endpoint's extras (`taskExtras`).
 //
+// One home: the stamp, the watch and the synchronous look are made from the home the daemon found (`own.home`), and the
+// calls that read, press or fetch go only to a service whose own home is that one (`SpineRoot.taskBoardHome`); else they
+// fail as a service that cannot be reached, and a press answers `moved`.
+//
 // Types alone from the services library's spine and from the endpoint's side: an unenrolled daemon loads none of the
 // endpoint chunk's imports (endpoint-seam.ts's header). stamp.ts and store-watch.ts are Node builtins and the watch.
 import { existsSync, writeFileSync } from 'node:fs';
@@ -45,7 +49,15 @@ const localDate = (): string => {
 
 export function taskSource(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn): TaskSource {
   const load = (): Promise<SpineRoot | null> => spine.ensure('event').catch(() => null);
-  const board = async () => (await load())?.taskBoard;
+  // The board's service, only where it runs its commands under the home the stamp is made from: a service whose home
+  // is another (the login shell's changed since the daemon found its own) would read or press a board the kind never
+  // stamped, whose task ids overlap this one's; it is answered as one that cannot be reached
+  const board = async () => {
+    const [at, root] = await Promise.all([homeOf(), load()]);
+    const service = root?.taskBoard;
+    if (at === null || service === undefined) return undefined;
+    return (await root?.taskBoardHome?.().catch(() => null)) === at ? service : 'moved';
+  };
   const today = own.today ?? localDate;
   // Each asked once, at the first call that needs it
   let on: Promise<boolean> | null = null;
@@ -89,22 +101,28 @@ export function taskSource(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn): 
     },
 
     async whole() {
-      const read = await (await board())?.whole().catch(() => null);
+      const service = await board();
+      if (service === undefined || service === 'moved') return null;
+      const read = await service.whole().catch(() => null);
       return read?.ok === true ? { seq: read.seq, set: read.set, tasks: read.tasks } : null;
     },
 
     async doorSet() {
-      return (await (await board())?.setVersion().catch(() => null)) ?? null;
+      // the installed command's version, which no home changes
+      return (await (await load())?.taskBoard?.setVersion().catch(() => null)) ?? null;
     },
 
-    async hand(text) {
+    async hand(text, stands) {
       const service = await board();
       if (service === undefined) return { ran: false, why: 'no-spine' };
-      return service.handLine(text).catch(() => ({ ran: false as const, why: 'failed' }));
+      if (service === 'moved') return { ran: false, why: 'moved' };
+      return service.handLine(text, stands).catch(() => ({ ran: false as const, why: 'failed' }));
     },
 
     async file(id, offset, length) {
-      return (await (await board())?.file(id, offset, length).catch(() => null)) ?? { ok: false as const, why: 'failed' as const };
+      const service = await board();
+      if (service === undefined || service === 'moved') return { ok: false as const, why: 'failed' as const };
+      return (await service.file(id, offset, length).catch(() => null)) ?? { ok: false as const, why: 'failed' as const };
     },
   };
 }
@@ -126,10 +144,13 @@ export function taskExtras(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn, e
   else if (existsSync(marker)) on = false;
   else return {};
   if (on) {
+    // Fail closed: a kind that synced with no marker would be handed nothing at a later start with the variable unset,
+    // and the hub would keep this machine's last board, deaf to every removal, until its thirty days of silence
     try {
       writeFileSync(marker, '', { mode: 0o600 });
     } catch (error) {
-      log(`the board kind's marker could not be written (${(error as NodeJS.ErrnoException).code ?? 'unknown'}); a later start with MAWS_STORE_TASKS unset will not keep it off`);
+      log(`the board kind's marker could not be written (${(error as NodeJS.ErrnoException).code ?? 'unknown'}); the kind is off`);
+      on = false;
     }
   }
   return { tasks: { source: taskSource(spine, own), on } };

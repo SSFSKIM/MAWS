@@ -1,8 +1,9 @@
 // The board's service, what the hosted store's board kind reads and presses through (docs/doperpowers/plans/
 // 2026-12-06-hosted-store-h3-tasks.md, M2; `TaskBoardStore`): `whole` hands on each task the reader printed, unread, and
-// `set` as printed; `handLine` hands the door one line once and answers its exit and what it printed, unread. Beside the
-// service's own suite, which this milestone leaves as it is. The board's stand-in (test/support/fake-sminos-board.mjs)
-// replays the pin's door; small shell stand-ins exit as a case needs. No test here reaches an installed sminos.
+// `set` as printed; `handLine` hands the door one line once, unless the kind's look says a thing moved while the command
+// was found, and answers its exit and what it printed, unread. Beside the service's own suite, which this milestone
+// leaves as it is. The board's stand-in (test/support/fake-sminos-board.mjs) replays the pin's door; small shell
+// stand-ins exit as a case needs. No test here reaches an installed sminos.
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +23,7 @@ const tempDir = (): string => {
 };
 
 const KEY = '0b0a0d00-0000-4000-8000-000000000001';
+const STANDS = () => true; // the kind's look, where nothing moved
 
 // The service over a scratch sminos home, with `cli` named in MAWS_SMINOS_CLI.
 function service(cli: string, { shell = {}, timing }: { shell?: Record<string, string>; timing?: TaskBoardServiceDeps['timing'] } = {}) {
@@ -95,14 +97,14 @@ describe('the board’s service, one line to the door', { timeout: 30_000 }, () 
     seedStore(home, 'done-current');
     stageStep(home, 'done-current');
     const line = lineOf('done-current');
-    expect(await board.handLine(line)).toEqual({ ran: true, code: 0, printed: [JSON.parse(boardStep('done-current').stdout)] });
+    expect(await board.handLine(line, STANDS)).toEqual({ ran: true, code: 0, printed: [JSON.parse(boardStep('done-current').stdout)] });
     expect(heardCalls(heard).filter((call) => call.argv.join(' ') === 'task act')).toEqual([{ argv: ['task', 'act'], stdin: `${line}\n` }]);
   });
 
   it('hands on a line the pinned model does not read, and a refused verdict, as the door printed them', async () => {
     const verdict = `{"v":1,"key":"${KEY}","act":"defer","verdict":"refused","task":"t1","revision":2,"state":"open","reason":"until-past","later":true}`;
     const { board } = service(shellStandIn(`cat > /dev/null; echo '${verdict}'`));
-    expect(await board.handLine(`{"v":1,"key":"${KEY}","act":"defer","task":"t1","revision":2,"until":"2020-01-01"}`)).toEqual({ ran: true, code: 0, printed: [JSON.parse(verdict)] });
+    expect(await board.handLine(`{"v":1,"key":"${KEY}","act":"defer","task":"t1","revision":2,"until":"2020-01-01"}`, STANDS)).toEqual({ ran: true, code: 0, printed: [JSON.parse(verdict)] });
   });
 
   it('answers an exit as it came, with what was printed: 2 as 2, 75 as 75, and nothing sent again', async () => {
@@ -112,27 +114,47 @@ describe('the board’s service, one line to the door', { timeout: 30_000 }, () 
     seedStore(home, 'done-current');
     stageStep(home, 'done-current');
     writeFileSync(exit, '2');
-    expect(await board.handLine(lineOf('done-current'))).toEqual({ ran: true, code: 2, printed: [] });
+    expect(await board.handLine(lineOf('done-current'), STANDS)).toEqual({ ran: true, code: 2, printed: [] });
     writeFileSync(exit, '75');
-    expect(await board.handLine(lineOf('done-current'))).toEqual({ ran: true, code: 75, printed: [] });
+    expect(await board.handLine(lineOf('done-current'), STANDS)).toEqual({ ran: true, code: 75, printed: [] });
     expect(heardCalls(heard).filter((call) => call.argv.join(' ') === 'task act')).toHaveLength(2);
     const twice = service(shellStandIn(`cat > /dev/null; echo '{"key":"a"}'; echo 'a sentence'; echo '[1]'; echo '{"key":"b"}'; exit 1`)).board;
-    expect(await twice.handLine(`{"v":1,"key":"${KEY}"}`)).toEqual({ ran: true, code: 1, printed: [{ key: 'a' }, { key: 'b' }] });
+    expect(await twice.handLine(`{"v":1,"key":"${KEY}"}`, STANDS)).toEqual({ ran: true, code: 1, printed: [{ key: 'a' }, { key: 'b' }] });
+  });
+
+  it('asks `stands` once the command is found and before the door starts: a move while the command was found starts no `task act`', async () => {
+    const heard = join(tempDir(), 'heard.jsonl');
+    const { home, board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
+    seedStore(home, 'done-current');
+    stageStep(home, 'done-current');
+    let moved = false;
+    const asked: boolean[] = [];
+    const handed = board.handLine(lineOf('done-current'), () => {
+      asked.push(moved);
+      return !moved;
+    });
+    moved = true; // while the command is still being found (the locator's probe runs first)
+    expect(await handed).toEqual({ ran: false, why: 'moved' });
+    expect(asked).toEqual([true]); // asked after the wait, not when the call was made
+    expect(taskCalls(heard)).toEqual([]);
+    // Nothing moved: the same line is handed over
+    expect(await board.handLine(lineOf('done-current'), STANDS)).toMatchObject({ ran: true, code: 0 });
+    expect(taskCalls(heard)).toEqual([['task', 'act']]);
   });
 
   it('runs nothing for a text of two lines', async () => {
     const heard = join(tempDir(), 'heard.jsonl');
     const { board } = service(FAKE_SMINOS_BOARD, { shell: { FAKE_SMINOS_BOARD_HEARD: heard } });
     const line = lineOf('done-current');
-    for (const text of [`${line}\n${line}`, `${line}\n`, `${line}\r`]) expect(await board.handLine(text)).toEqual({ ran: false, why: 'not-one-line' });
+    for (const text of [`${line}\n${line}`, `${line}\n`, `${line}\r`]) expect(await board.handLine(text, STANDS)).toEqual({ ran: false, why: 'not-one-line' });
     expect(heardCalls(heard)).toEqual([]);
   });
 
   it('answers no code for a door with no answer in its bound, and not run for a command that cannot be started', async () => {
-    expect(await service(shellStandIn('sleep 5'), { timing: { actMs: 400 } }).board.handLine(`{"v":1,"key":"${KEY}"}`)).toEqual({ ran: true, code: null, printed: [] });
+    expect(await service(shellStandIn('sleep 5'), { timing: { actMs: 400 } }).board.handLine(`{"v":1,"key":"${KEY}"}`, STANDS)).toEqual({ ran: true, code: null, printed: [] });
     const { board } = service(join(tempDir(), 'no-such-sminos'));
-    expect(await board.handLine(`{"v":1,"key":"${KEY}"}`)).toMatchObject({ ran: false, why: expect.any(String) });
+    expect(await board.handLine(`{"v":1,"key":"${KEY}"}`, STANDS)).toMatchObject({ ran: false, why: expect.any(String) });
     board.stop();
-    expect(await board.handLine(`{"v":1,"key":"${KEY}"}`)).toEqual({ ran: false, why: 'stopped' });
+    expect(await board.handLine(`{"v":1,"key":"${KEY}"}`, STANDS)).toEqual({ ran: false, why: 'stopped' });
   });
 });

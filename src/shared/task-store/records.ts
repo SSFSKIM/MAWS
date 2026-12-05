@@ -44,8 +44,13 @@ const isText = (value: unknown, max: number): value is string => typeof value ==
 /** The set's one form of a time, which `closed.at` is written in. */
 const TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
 const isTime = (value: unknown): value is string => typeof value === 'string' && TIME.test(value) && Number.isFinite(Date.parse(value));
-/** A list the reader may leave out (an older reader prints no `reopens`): absent is none, anything but a list of objects does not read. */
-const listOf = (value: unknown): Obj[] | null => (value === undefined ? [] : Array.isArray(value) && value.every(isObj) ? value : null);
+/** A list of objects; null where it is anything else, absent among it. */
+const listOf = (value: unknown): Obj[] | null => (Array.isArray(value) && value.every(isObj) ? value : null);
+/**
+ * A list a reader of an older set leaves out, and the set's schema otherwise requires: `reopens`, before version 6.
+ * (`files`, absent before 7, is read only from a reader of 7 or later, which prints it on every holder.)
+ */
+const laterListOf = (value: unknown): Obj[] | null => (value === undefined ? [] : listOf(value));
 
 // One holder's files (the task's own, a comment's, an outcome's) as the store's bytes; null where one does not read
 function filesOf(holder: Obj): StoreBytes[] | null {
@@ -96,7 +101,7 @@ export function readStoreTask(printed: unknown, set: number | null): StoreTask |
   const open = state === 'open';
   if (!open && !(isObj(closed) && isTime(closed.at))) return null; // a closed task's thirty days count from its closing
   const outcomes = listOf(printed.outcomes);
-  const reopens = listOf(printed.reopens);
+  const reopens = laterListOf(printed.reopens);
   const comments = listOf(printed.comments);
   if (outcomes === null || reopens === null || comments === null) return null;
 

@@ -117,8 +117,10 @@ export interface TaskBoardStore {
   // answer past BOARD_OUTPUT_MAX is unreadable, so a board too large for its reader gives no list
   whole(): Promise<({ ok: true } & TaskWhole) | { ok: false; why: BoardUnreadable; detail: string }>;
   // One run of the door with `text` as its one line, bounded by `actMs`, never sent again: its exit and every JSON object
-  // it printed on standard output, one a line, unread. A text that holds a line break runs nothing
-  handLine(text: string): Promise<TaskHanded>;
+  // it printed on standard output, one a line, unread. A text that holds a line break runs nothing. `stands` is asked
+  // immediately before the door is started, once the command is found (T7: the kind's look, which the waits for the
+  // spine and the command must not outlast); false there, and nothing runs, answered `moved`
+  handLine(text: string, stands: () => boolean): Promise<TaskHanded>;
 }
 
 type Cannot = { ok: false; why: BoardUnreadable; detail: string };
@@ -543,11 +545,12 @@ export function createTaskBoardServiceWithStore(deps: TaskBoardServiceDeps): Tas
 
     whole,
 
-    async handLine(text) {
+    async handLine(text, stands) {
       if (/[\r\n]/.test(text)) return { ran: false, why: 'not-one-line' };
       if (stopped) return { ran: false, why: 'stopped' };
-      const ran = await run(['task', 'act'], `${text}\n`, timing.actMs);
-      if (ran === 'not-allowed' || 'ok' in ran) return { ran: false, why: ran === 'not-allowed' ? 'not-allowed' : ran.why };
+      const ran = await run(['task', 'act'], `${text}\n`, timing.actMs, stands);
+      if (ran === 'not-allowed') return { ran: false, why: 'moved' };
+      if ('ok' in ran) return { ran: false, why: ran.why };
       if (ran.timedOut || ran.overflowed) return { ran: true, code: null, printed: [] };
       return { ran: true, code: ran.code, printed: printedObjects(ran.stdout) };
     },
