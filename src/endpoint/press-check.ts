@@ -12,7 +12,10 @@
 // Standing on the machine is the head's: `SessionRanks.ownsMachine()`, so a grant is no ownership. Standing on a sheet is
 // the sheet's own step (sheet-standing.ts) at the floor `'own'` for every signer, on the record's keeper as the machine
 // holds it. No pair is passed as `answered`: a press's pair is a signer's claim, and the step would judge a claimed pair
-// of a higher generation in place of the record's. A verdict that holds names the pair the door is given.
+// of a higher generation in place of the record's. A verdict that holds names the pair the door is given. Standing on a
+// thread (Fleet View's FV2, F9) is the channel's own step (channel-standing.ts): ownership of the session the machine's
+// own listing holds for the thread, which must be the session the press names; prepared again once where it moved, as a
+// sheet's is.
 //
 // A judgment is good for one synchronous step. A judgment that holds answers `step`, which the caller calls in the step
 // it hands the press over (to `stage`, then to `door`, each after a judgment of its own), and which answers `holds` only
@@ -23,7 +26,8 @@
 // standing. It answers `read-only` and `too-old` as refusals and everything else that moved as `moved`, on which the
 // caller judges again from the top. Where a sheet's step says `moved` (ranks no longer current: a new head, a new policy,
 // a changed ledger), the standing is prepared again through `judgedOnce` and every check above is made again on its
-// continuation: re-reading the ranks is not re-proving the press.
+// continuation: re-reading the ranks is not re-proving the press. A thread's step does the same through
+// `channelJudgedOnce`, for the ranks and for the machine's sessions or sminos's link moved since the listing it read.
 //
 // A refusal reached after an await is the answer only where the link, the ref, the head and the certificates are still
 // those it began with; else it is a wait (`moved`), since a refusal ends the press and a state of before could refuse a
@@ -35,6 +39,7 @@
 // reads. A kind that changed a press in place could otherwise have a press reach its door that no signature covers.
 import { checkPress, STORE_CLOCK_MS, STORE_PRESS_MAX_AGE_MS, type Certificates, type HandedPress, type Press, type PressRefusal, type SignedOrgState } from 'org-protocol';
 import type { SessionRanks } from './authorize';
+import { ChannelUnavailable, channelJudgedOnce, prepareChannelStanding, type ChannelStanding, type ChannelStandingContext } from './channel-standing';
 import { judgedOnce, keptPair, prepareSheetStanding, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { KindAdmit, StoreKind } from './store/kind';
 import { STORE_TIMING } from './store/timing';
@@ -50,6 +55,8 @@ export type PressCheckContext = {
   ranks(member: string): Promise<SessionRanks>;
   /** The sheet's standing check: dispatch, bindings, records, ranks. */
   sheet: SheetStandingContext;
+  /** The channel's standing check (FV2): the machine's threads, the endpoint's records, ranks; none: a thread's press waits. */
+  channel?: ChannelStandingContext | undefined;
   kind(name: string): StoreKind | null;
   now(): number;
   log(line: string): void;
@@ -60,8 +67,9 @@ export type PressHeld = { is: 'holds'; kept?: SheetKept; standing?: SheetStandin
 export type PressJudged = { ok: true; press: Press; kind: StoreKind; step(): PressHeld | Promise<() => PressHeld> } | { ok: false; refusal: PressRefusal; detail?: string } | { ok: false; wait: string };
 
 // This module's own words. A refusal's `detail`: `not-given` (a kind the machine was not given), `no-session` (a sheet
-// target naming none), `machine` and `sheet` (the standing that was not held). A wait's reason: `no-link`, `not-fresh`,
-// `no-state`, `state-too-old`, `too-new`, `moved`, `admit-failed`, `sheet-unavailable`, `kind-wait`. A kind's own wait on
+// target naming none, or a channel target naming no thread or no session), `machine`, `sheet` and `channel` (the
+// standing that was not held). A wait's reason: `no-link`, `not-fresh`, `no-state`, `state-too-old`, `too-new`, `moved`,
+// `admit-failed`, `sheet-unavailable`, `channel-unavailable`, `kind-wait`. A kind's own wait on
 // `admit` is always `kind-wait`: the road logs a wait's reason and acts on `moved`, and a plain word can still carry a
 // record's content or pose as the check's own. A kind's `detail` on an `admit` refusal is passed on only where it is a
 // plain word, and dropped otherwise.
@@ -74,6 +82,7 @@ const refusing = (refusal: PressRefusal, detail?: string): PressJudged => (detai
 const refused = (refusal: PressRefusal, detail?: string): PressHeld => (detail === undefined ? { is: 'refused', refusal } : { is: 'refused', refusal, detail });
 const MOVED: PressHeld = { is: 'moved' };
 const SHEET_WAIT: PressHeld = { is: 'wait', why: 'sheet-unavailable' };
+const CHANNEL_WAIT: PressHeld = { is: 'wait', why: 'channel-unavailable' };
 
 /** Records whose sheet could not be read, already logged, by the context that judged them: logged once a record. */
 const unreadLogged = new WeakMap<PressCheckContext, Set<string>>();
@@ -138,6 +147,7 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
   const admission = admitted; // `stands` is called on it, as the kind gave it
   const { target } = admission;
   if (target.of === 'sheet' && target.session === '') return settled('malformed', 'no-session');
+  if (target.of === 'channel' && (target.thread === '' || target.session === '')) return settled('malformed', 'no-session');
   if (ctx.readOnly()) return settled('read-only');
 
   /** Everything but the standing, as the step reads it now: null where all of it is as the judgment found it. */
@@ -157,6 +167,29 @@ export async function judgePress(handed: HandedPress, ctx: PressCheckContext): P
     const ranks = await ctx.ranks(press.member);
     // ranks no longer current are a new head, a new policy or a changed ledger: judged again from the top
     step = () => unmoved() ?? (!ranks.current() ? MOVED : ranks.ownsMachine() ? { is: 'holds' } : refused('not-theirs', 'machine'));
+  } else if (target.of === 'channel') {
+    const aim = target; // the thread and the session the press names, as the step reads them
+    const channel = ctx.channel;
+    if (channel === undefined) return wait('channel-unavailable');
+    let latest: ChannelStanding;
+    try {
+      latest = await prepareChannelStanding(press.member, channel);
+    } catch (error) {
+      if (!(error instanceof ChannelUnavailable)) throw error;
+      return wait('channel-unavailable');
+    }
+    // a standing prepared again is the one the next step starts from
+    const prepare = async (): Promise<ChannelStanding> => (latest = await prepareChannelStanding(press.member, channel));
+    const judge = (standing: ChannelStanding): PressHeld | null => {
+      const held = unmoved();
+      if (held !== null) return held;
+      const verdict = standing(aim);
+      if (verdict.is === 'moved') return null; // prepared again, once, and every check made again on the continuation
+      if (verdict.is === 'lost') return refused('not-theirs', 'channel');
+      if (verdict.is === 'unavailable') return CHANNEL_WAIT;
+      return { is: 'holds' };
+    };
+    step = () => channelJudgedOnce(latest, prepare, judge, () => CHANNEL_WAIT)();
   } else {
     const { session } = target;
     let latest: SheetStanding;

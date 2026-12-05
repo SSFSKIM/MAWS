@@ -3,6 +3,8 @@ import * as z from 'zod';
 import type { AgentId, AppSessionId } from '../../graph/ids';
 import type { MachineRef } from '../../machine/ref';
 import { BoardViewSchema, DEFAULT_BOARD_VIEW } from '../../task-board/view'; // the Task Board's B6 M4
+import { SEALED_DOCUMENT_MAX } from '../../sealed-frame/policy'; // the Task Board's B7
+import { fitsSealedDocument } from './layout'; // the Task Board's B7
 import { commands, DestinationSchema, StoredDestinationSchema, EMPTY_STRIP, events, ExportFolderSchema, LAYOUT_DEFAULTS, type LayoutMain, type LayoutMainV1, LayoutKeySchema, LayoutMainSchema, PanelActiveNoSessionSchema, PanelParamsSchema, PanelSurfacesSchema, LayoutRegionsSchema, PanelPinnedSchema, PanelSessionStateSchema, storedMain, storedMainSchema, storedPanelSurfacesSchema, storedRegionsSchema, type Strip, stripOf, type TabRef, TabRefSchema, type TabTarget, tabId, UsageBannersSchema, retiredFront, pageAtStart, type Destination, QuitWaitSchema, BtwSizeSchema, FILES_TREE_EXPANDED_MAX, FilesTreeSchema, WindowZoomSchema, ZOOM_MAX, ZOOM_MIN } from './layout'; // the Task Board's B3 M2: the destination's schemas; C7: UsageBannersSchema; C12: QuitWaitSchema; UX wave U13a: the strip
 
 // P5 O6 M2 (OX2): a layout holds addresses; one written before O6 held bare ids, every one the local machine's, and reads
@@ -558,6 +560,7 @@ describe('layout value shapes', () => {
       'layout.openFile': 'main', // UX wave U6e: Open File…, the system's chooser, then main's grant
       'layout.frameFile': 'main', // UX wave U6b-2: a file frame's token, issued to the asking page
       'layout.releaseFrame': 'main', // UX wave U6b-2: its release by that page
+      'layout.sealedFrame': 'main', // the Task Board's B7: a sealed frame's token, for a document the page hands
       'layout.openInApps': 'main', // UX wave U6b-4a: the apps Open in lists
       'layout.openIn': 'main', // UX wave U6b-4a: the hand-off, after main's files.admit
       'layout.zoom': 'main', // UX wave U6b-5b: the window's zoom, stepped, returned to 100 % or read
@@ -604,6 +607,37 @@ describe('layout value shapes', () => {
     expect(frameFile.input.safeParse({ appSessionId: 'app-1', path: '/w/invented/ledger.pdf', agent: true }).success).toBe(true);
     for (const agent of [false, 'true', 1, null]) {
       expect(frameFile.input.safeParse({ appSessionId: 'app-1', path: '/w/invented/ledger.pdf', agent }).success, JSON.stringify(agent)).toBe(false);
+    }
+  });
+
+  // The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, J5): a sealed frame's document
+  // is a string of at most SEALED_DOCUMENT_MAX bytes as UTF-8, and the answer is a token of a file frame's shape and its URL
+  it('takes a sealed frame’s document up to its bound in UTF-8 bytes, and answers a token and its URL', () => {
+    const sealed = commands['layout.sealedFrame'];
+    expect(sealed.input.safeParse({ document: '' }).success).toBe(true);
+    expect(sealed.input.safeParse({ document: 'a'.repeat(SEALED_DOCUMENT_MAX) }).success).toBe(true);
+    expect(sealed.input.safeParse({ document: 'a'.repeat(SEALED_DOCUMENT_MAX + 1) }).success).toBe(false);
+    // three bytes a character in UTF-8: the bound is the bytes', not the string's length
+    expect(sealed.input.safeParse({ document: '가'.repeat(SEALED_DOCUMENT_MAX / 4) }).success).toBe(true);
+    expect(sealed.input.safeParse({ document: '가'.repeat(Math.floor(SEALED_DOCUMENT_MAX / 3) + 1) }).success).toBe(false);
+    for (const input of [{}, { document: 1 }, { document: '<p>', appSessionId: 'app-1' }, { html: '<p>' }]) expect(sealed.input.safeParse(input).success, JSON.stringify(input)).toBe(false);
+    const TOKEN = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+    expect(sealed.output.safeParse({ token: TOKEN, url: `maws-artifact://${TOKEN}/frame.html` }).success).toBe(true);
+    for (const output of [{ token: TOKEN.toUpperCase(), url: 'x' }, { token: TOKEN }, { token: TOKEN, url: 'x', framed: 'html' }]) expect(sealed.output.safeParse(output).success, JSON.stringify(output)).toBe(false);
+  });
+
+  it('encodes no document longer than its bound, and none short enough to fit at three bytes a unit; only one between is counted', () => {
+    const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+    try {
+      expect(commands['layout.sealedFrame'].input.safeParse({ document: 'a'.repeat(SEALED_DOCUMENT_MAX * 4) }).success).toBe(false);
+      expect(fitsSealedDocument('a'.repeat(SEALED_DOCUMENT_MAX + 1))).toBe(false);
+      expect(fitsSealedDocument('가'.repeat(Math.floor(SEALED_DOCUMENT_MAX / 3)))).toBe(true);
+      expect(encode, 'no encoding for a document the length alone decides').not.toHaveBeenCalled();
+      expect(fitsSealedDocument('a'.repeat(SEALED_DOCUMENT_MAX))).toBe(true);
+      expect(fitsSealedDocument('가'.repeat(Math.floor(SEALED_DOCUMENT_MAX / 3) + 1))).toBe(false);
+      expect(encode).toHaveBeenCalledTimes(2);
+    } finally {
+      encode.mockRestore();
     }
   });
 

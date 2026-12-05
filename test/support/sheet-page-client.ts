@@ -18,8 +18,9 @@ export interface Answer {
   closedAfterMs: number;
 }
 
-// What one connection was answered, read to its close
-export function exchangeBytes(port: number, bytes: string | Buffer, host = '127.0.0.1'): Promise<Answer> {
+// What one connection was answered, read to its close. `standingHeld` false for the one answer that carries none of the
+// standing headers, a sealed frame's document on the frame host (B7's §33), which its suite holds to its own
+export function exchangeBytes(port: number, bytes: string | Buffer, host = '127.0.0.1', standingHeld = true): Promise<Answer> {
   return new Promise((done, failed) => {
     const began = Date.now();
     const socket = createConnection({ host, port });
@@ -29,7 +30,7 @@ export function exchangeBytes(port: number, bytes: string | Buffer, host = '127.
     socket.on('close', () => {
       const answer = parse(Buffer.concat(chunks), Date.now() - began);
       try {
-        if (answer.status !== 0) standing(answer, port); // every answer, whatever its status
+        if (answer.status !== 0 && standingHeld) standing(answer, port); // every answer, whatever its status
         done(answer);
       } catch (error) {
         failed(error); // the test's failure, not an uncaught throw it would time out on
@@ -56,10 +57,10 @@ export const HOST = (port: number): [string, string] => ['Host', `sheet.localhos
 export const ORIGIN = (port: number): [string, string] => ['Origin', `http://sheet.localhost:${port}`];
 export const JSON_BODY: [string, string] = ['Content-Type', 'application/json'];
 
-export function request(port: number, method: string, target: string, headers: Headers, body: string | Buffer = ''): Promise<Answer> {
+export function request(port: number, method: string, target: string, headers: Headers, body: string | Buffer = '', standingHeld = true): Promise<Answer> {
   const lines = [`${method} ${target} HTTP/1.1`, ...headers.map(([name, value]) => `${name}: ${value}`), 'Connection: close'];
   if (body.length > 0 || method === 'POST') lines.push(`Content-Length: ${Buffer.byteLength(body)}`);
-  return exchangeBytes(port, Buffer.concat([Buffer.from(`${lines.join('\r\n')}\r\n\r\n`, 'latin1'), Buffer.from(body)]));
+  return exchangeBytes(port, Buffer.concat([Buffer.from(`${lines.join('\r\n')}\r\n\r\n`, 'latin1'), Buffer.from(body)]), '127.0.0.1', standingHeld);
 }
 
 // The six headers of §M, written out here and not read from the code under test. Every answer the suite receives is held
@@ -67,7 +68,7 @@ export function request(port: number, method: string, target: string, headers: H
 export const SIX = (port: number): Record<string, string> => ({
   'referrer-policy': 'no-referrer',
   'x-content-type-options': 'nosniff',
-  'content-security-policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://sheet.localhost:${port}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  'content-security-policy': `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://sheet.localhost:${port}; frame-src http://sealed-frame.localhost:${port}; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, // B7: the frame host alone, and a video from memory
   'x-frame-options': 'DENY',
   'cross-origin-opener-policy': 'same-origin',
   'cross-origin-resource-policy': 'same-origin',
@@ -197,6 +198,11 @@ export const boardRead = (port: number, target: string, headers: Headers): Promi
 
 // An act: its body the door's lines as the page writes them, one a line, sent as the bytes given
 export const boardAct = (port: number, body: string | Buffer, headers: Headers): Promise<Answer> => request(port, 'POST', '/api/tasks/act', [HOST(port), ...headers, ['Content-Type', 'text/plain; charset=utf-8']], body);
+
+// B7's file routes (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33): a file's read as the page makes it
+// (no Origin), and a staging, its body the file's bytes
+export const boardFile = (port: number, id: string, headers: Headers): Promise<Answer> => request(port, 'GET', `/api/tasks/files/${id}`, [HOST(port), ...headers]);
+export const boardStage = (port: number, body: Buffer, headers: Headers): Promise<Answer> => request(port, 'POST', '/api/tasks/files', [HOST(port), ...headers, ['Content-Type', 'application/octet-stream']], body);
 
 // The frames of `kind` a tab was sent
 export const framesOf = (tab: Tab, kind: string) => tab.frames.filter((frame) => frame.t === kind);

@@ -118,6 +118,7 @@
     "test/support/board-live-relay.ts",
     "test/support/board-live-run.ts",
     "test/support/task-notice.ts", // the Task Board's B6 (M2): both live rigs read the notice by the pinned grammar's pattern
+    "apps/sheet-page/e2e/sealed-frame.ts", // the Task Board's B7 (M4): the app's sealed-frame witnesses frame the page's documents and listener
     "test/support/live-waits.ts",
     "src/renderer/src/app/date-format.ts",
     // the UX wave, U9: e2e:remote reads a listed row's acts over the link by their own labels and order, and the module's registry

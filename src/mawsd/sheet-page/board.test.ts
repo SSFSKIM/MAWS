@@ -9,10 +9,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
-import type { TaskBoardService } from '../../services/task-board/service';
+import type { TaskBoardFiles, TaskBoardService } from '../../services/task-board/service';
 import { TASK_BOARD_DEFAULT_ON } from '../../services/task-board/on';
-import type { BoardActResult, BoardRead, TaskRead } from '@shared/task-board/model';
-import { BOARD_READS, HOST, JSON_BODY, ORIGIN, bearer, boardAct, boardRead, exchangeBytes, framesOf, jsonOf, macOf, nonce, pairedTab, parse, request, standing, type Answer, type Tab } from '../../../test/support/sheet-page-client';
+import type { BoardActResult, BoardFileRead, BoardRead, TaskRead } from '@shared/task-board/model';
+import { ATTACHED_PAGE_BYTES, VIDEO_MAX, type AttachedKind } from '@shared/attached-files/kinds';
+import { BOARD_READS, HOST, JSON_BODY, ORIGIN, bearer, boardAct, boardFile as fileRead, boardRead, boardStage, exchangeBytes, framesOf, jsonOf, macOf, nonce, pairedTab, parse, request, standing, type Answer, type Tab } from '../../../test/support/sheet-page-client';
 import type { BoardAccess } from './board-access';
 import { ACT_BODY_MAX } from './board-routes';
 import { registrationName } from './registration';
@@ -35,8 +36,14 @@ let acts: string[][]; // the lines each act was handed
 let holds: { reason: string; released: boolean }[];
 let unavailable: SheetsUnavailable | null;
 let locating: Promise<void>; // the service finding the command, before its door
+let held: Map<string, { kind: AttachedKind; bytes: Buffer }>; // B7: the files the service holds, by id
+let filePages: { id: string; offset: number; length: number }[]; // B7: each page of a file the service was asked for
+let changeAt: number | null; // B7: the offset from which the held copy reads as another kind
+let throwAt: { offset: number; error: Error } | null; // B7: the offset from which the service's read throws
+let staged: Buffer[]; // B7: each body handed to stageBytes
+let stagingGate: Promise<void>; // B7: a staging waits on it before it answers, which a test may hold
 
-const service: TaskBoardService = {
+const service: TaskBoardService & TaskBoardFiles = {
   board: async () => (calls.push('board'), READ),
   closed: async () => (calls.push('closed'), CLOSED),
   task: async (id): Promise<TaskRead> => (calls.push(`task ${id}`), { ok: true, task: null }),
@@ -55,6 +62,28 @@ const service: TaskBoardService = {
   tell: () => Promise.reject(new Error('not asked here')),
   setVersion: () => Promise.reject(new Error('not asked here')),
   stop: () => {},
+  // B7's files (§32): a page of a held file, its kind as the service read it; and a staging, which the page's route alone uses
+  file: async (id, offset, length): Promise<BoardFileRead> => {
+    calls.push(`file ${id.slice(0, 4)}`);
+    filePages.push({ id, offset, length });
+    if (throwAt !== null && offset >= throwAt.offset) throw throwAt.error;
+    const file = held.get(id);
+    if (file === undefined) return { ok: false, why: id === 'f'.repeat(64) ? 'failed' : 'gone' };
+    const kind = changeAt !== null && offset >= changeAt ? 'image/gif' : file.kind;
+    return { ok: true, kind, bytes: file.bytes.length, content: file.bytes.subarray(offset, offset + length).toString('base64') };
+  },
+  stageBegin: () => Promise.reject(new Error('not asked here')),
+  stageAppend: () => Promise.reject(new Error('not asked here')),
+  stageCommit: () => Promise.reject(new Error('not asked here')),
+  stageDrop: () => {},
+  stageBytes: async (bytes, allowed) => {
+    calls.push('stage');
+    staged.push(Buffer.from(bytes));
+    await stagingGate;
+    if (allowed !== undefined && !allowed()) return { ok: false, why: 'failed', message: 'The file could not be attached; try again.' };
+    calls.push('stage command');
+    return { ok: true, file: { id: 'c'.repeat(64), kind: 'image/png', bytes: bytes.length } };
+  },
 };
 const board: BoardAccess = {
   service: async () => {
@@ -77,6 +106,12 @@ beforeEach(() => {
   holds = [];
   unavailable = null;
   locating = Promise.resolve();
+  held = new Map();
+  filePages = [];
+  changeAt = null;
+  throwAt = null;
+  staged = [];
+  stagingGate = Promise.resolve();
 });
 afterEach(async () => {
   for (const tab of tabs) tab.ws.terminate();
@@ -591,5 +626,243 @@ describe('every answer of the board’s routes', () => {
       expect(answer.status).toBeGreaterThanOrEqual(400);
       expect(answer.headers['content-type']).toEqual(['text/plain; charset=utf-8']);
     }
+  });
+});
+
+// B7's two file routes (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §33, M3's Proves; the holder's J1)
+describe('a file’s read (J1 a)', () => {
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(100, 7)]);
+  const ID = 'ab'.repeat(32);
+
+  it('answers the bytes under the kind the service read, whatever the request’s Accept, never stored, each page asked once the last was taken', async () => {
+    const big = Buffer.alloc(ATTACHED_PAGE_BYTES * 2 + 12_345);
+    for (let i = 0; i < big.length; i += 1) big[i] = (i * 31) & 0xff;
+    held.set(ID, { kind: 'image/webp', bytes: PNG }); // a kind the service read, which is not what the bytes' name or the request says
+    held.set('cd'.repeat(32), { kind: 'video/webm', bytes: big });
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    for (const accept of [[], [['Accept', 'image/png']], [['Accept', 'text/html']]] as [string, string][][]) {
+      const answer = await fileRead(port, ID, [bearer(browser.credential), ...accept]);
+      expect(answer.status).toBe(200);
+      expect(answer.headers['content-type']).toEqual(['image/webp']);
+      expect(answer.headers['cache-control']).toEqual(['no-store']);
+      expect(answer.body.equals(PNG)).toBe(true);
+    }
+    filePages = [];
+    const answer = await fileRead(port, 'cd'.repeat(32), [bearer(browser.credential)]);
+    expect(answer.status).toBe(200);
+    expect(answer.headers['content-type']).toEqual(['video/webm']);
+    expect(answer.headers['content-length']).toEqual([String(big.length)]);
+    expect(answer.body.equals(big)).toBe(true);
+    expect(filePages.map(({ offset, length }) => [offset, length])).toEqual([[0, ATTACHED_PAGE_BYTES], [ATTACHED_PAGE_BYTES, ATTACHED_PAGE_BYTES], [ATTACHED_PAGE_BYTES * 2, 12_345]]);
+    expect(holds.filter((hold) => hold.reason === 'the task board: boardFile').length).toBe(4);
+    expect(unreleased()).toBe(0);
+  });
+
+  it('is 404 for a file the service calls gone and for an id that is not 64 lower-case hex, the latter asking nothing; 503 for one it could not read', async () => {
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    const gone = await fileRead(port, ID, [bearer(browser.credential)]);
+    expect(gone.status).toBe(404);
+    expect(gone.headers['content-type']).toEqual(['text/plain; charset=utf-8']);
+    calls = [];
+    for (const id of [ID.toUpperCase(), ID.slice(2), `${ID}.png`, '..%2Fstate.json']) expect((await fileRead(port, id, [bearer(browser.credential)])).status, id).toBe(404);
+    expect(calls).toEqual([]);
+    const failed = await fileRead(port, 'f'.repeat(64), [bearer(browser.credential)]);
+    expect(failed.status).toBe(503);
+    expect(jsonOf(failed)).toEqual({ why: 'failed' });
+  });
+
+  it('ends its answer with its connection when a later page reads as another kind, the bytes short of their length', async () => {
+    const big = Buffer.alloc(ATTACHED_PAGE_BYTES + 10, 1);
+    held.set(ID, { kind: 'video/mp4', bytes: big });
+    changeAt = ATTACHED_PAGE_BYTES;
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    const answer = await fileRead(port, ID, [bearer(browser.credential)]);
+    expect(answer.status).toBe(200);
+    expect(answer.headers['content-length']).toEqual([String(big.length)]);
+    expect(answer.body.length).toBeLessThan(big.length); // at most the first page reached it before the connection ended
+    expect(filePages.map(({ offset }) => offset)).toEqual([0, ATTACHED_PAGE_BYTES]);
+    expect(unreleased()).toBe(0);
+  });
+
+  // The sheet holder's finding: a later page's read that throws once the 200 and its length went out ends the connection
+  // at once, whether the spine went (SheetsUnavailable) or the read failed otherwise (the handler's 500 path); an answer
+  // left open would hang until the connection's own deadline.
+  for (const [name, error] of [['the spine went', new SheetsUnavailable('refused')], ['the read failed otherwise', new Error('a read that failed')]] as const) {
+    it(`ends its answer with its connection when a later page's read throws after the headers went out: ${name}`, async () => {
+      const big = Buffer.alloc(ATTACHED_PAGE_BYTES + 10, 1);
+      held.set(ID, { kind: 'video/mp4', bytes: big });
+      throwAt = { offset: ATTACHED_PAGE_BYTES, error };
+      const made = page();
+      const port = await listening(made);
+      const browser = await paired(made, port);
+      const answer = await Promise.race([fileRead(port, ID, [bearer(browser.credential)]), pause(2_000).then(() => null)]);
+      expect(answer, 'the answer ended with its connection, not left open').not.toBeNull();
+      expect(answer!.status).toBe(200);
+      expect(answer!.headers['content-length']).toEqual([String(big.length)]);
+      expect(answer!.body.length).toBeLessThan(big.length);
+      expect(filePages.map(({ offset }) => offset)).toEqual([0, ATTACHED_PAGE_BYTES]);
+      expect(unreleased()).toBe(0);
+    });
+  }
+
+  it('holds to the checks: no credential 401, another’s Origin 403, another method 405, the board off 404, asking nothing', async () => {
+    held.set(ID, { kind: 'image/png', bytes: PNG });
+    const on = page();
+    const port = await listening(on);
+    const browser = await paired(on, port);
+    calls = [];
+    expect((await fileRead(port, ID, [])).status).toBe(401);
+    expect((await fileRead(port, ID, [bearer('Q'.repeat(43))])).status).toBe(401);
+    expect((await fileRead(port, ID, [['Origin', `http://localhost:${port}`], bearer(browser.credential)])).status).toBe(403);
+    expect((await request(port, 'POST', `/api/tasks/files/${ID}`, [HOST(port), ORIGIN(port), bearer(browser.credential)], 'x')).status).toBe(405);
+    expect((await request(port, 'GET', '/api/tasks/files', [HOST(port), bearer(browser.credential)])).status).toBe(405);
+    expect(calls).toEqual([]);
+    await on.stop();
+    const off = page({}, { MAWS_TASK_BOARD: '0' });
+    const offPort = await listening(off);
+    const offBrowser = await paired(off, offPort);
+    expect((await fileRead(offPort, ID, [bearer(offBrowser.credential)])).status).toBe(404);
+    expect((await fileRead(offPort, ID, [bearer('Q'.repeat(43))])).status).toBe(401); // the credential first
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('a staging (J1 b, c)', () => {
+  const head = ['POST /api/tasks/files HTTP/1.1', 'Connection: close'];
+  const headers = (port: number, credential: string, more: string[] = []) => [...head.slice(0, 1), `Host: sheet.localhost:${port}`, `Origin: http://sheet.localhost:${port}`, `Authorization: Bearer ${credential}`, ...more, head[1]!].join('\r\n');
+  // A request whose body is sent by the test, a piece at a time, on a socket it holds
+  async function opened(port: number, text: string): Promise<{ write(bytes: Buffer): void; answer: Promise<Answer> }> {
+    const socket = createConnection({ host: '127.0.0.1', port });
+    const chunks: Buffer[] = [];
+    socket.on('data', (chunk) => void chunks.push(chunk));
+    socket.on('error', () => {});
+    await new Promise<void>((done) => socket.once('connect', () => done()));
+    const began = Date.now();
+    const answer = new Promise<Answer>((done) => socket.once('close', () => done(parse(Buffer.concat(chunks), Date.now() - began))));
+    socket.write(`${text}\r\n\r\n`);
+    return { write: (bytes) => void socket.write(bytes), answer };
+  }
+
+  it('hands the service the body as it came, whatever its Content-Type, and answers what stageBytes answered', async () => {
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    const body = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0xff, 0x0d, 0x0a]);
+    for (const type of ['application/octet-stream', 'image/svg+xml', 'text/html']) {
+      const answer = await request(port, 'POST', '/api/tasks/files', [HOST(port), ORIGIN(port), bearer(browser.credential), ['Content-Type', type]], body);
+      expect(answer.status).toBe(200);
+      expect(jsonOf(answer)).toEqual({ ok: true, file: { id: 'c'.repeat(64), kind: 'image/png', bytes: body.length } });
+    }
+    expect(staged.every((bytes) => bytes.equals(body))).toBe(true);
+    expect(staged).toHaveLength(3);
+    expect(unreleased()).toBe(0);
+  });
+
+  it('takes a body of exactly VIDEO_MAX and refuses one byte more by its Content-Length with 413, no byte of it sent and nothing asked', async () => {
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    const whole = await boardStage(port, Buffer.alloc(VIDEO_MAX, 0x2a), [ORIGIN(port), bearer(browser.credential)]);
+    expect(whole.status).toBe(200);
+    expect(staged.map((bytes) => bytes.length)).toEqual([VIDEO_MAX]);
+    calls = [];
+    const declared = await opened(port, headers(port, browser.credential, [`Content-Length: ${VIDEO_MAX + 1}`])); // the headers alone: no byte of the body
+    const past = await declared.answer;
+    expect(past.status).toBe(413);
+    standing(past, port);
+    expect(calls.filter((call) => call !== 'service')).toEqual([]);
+    expect(staged).toHaveLength(1);
+  });
+
+  it('refuses a chunked body with 413 as it reaches one byte past VIDEO_MAX, asking nothing', async () => {
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    calls = [];
+    const piece = Buffer.alloc(1024 * 1024, 0x2a);
+    const chunk = (bytes: Buffer) => Buffer.concat([Buffer.from(`${bytes.length.toString(16)}\r\n`), bytes, Buffer.from('\r\n')]);
+    const body = [...Array.from({ length: VIDEO_MAX / piece.length }, () => chunk(piece)), chunk(Buffer.alloc(1, 0x2a)), Buffer.from('0\r\n\r\n')];
+    const answer = await exchangeBytes(port, Buffer.concat([Buffer.from(`${headers(port, browser.credential, ['Transfer-Encoding: chunked'])}\r\n\r\n`), ...body]));
+    expect(answer.status).toBe(413);
+    expect(calls.filter((call) => call !== 'service')).toEqual([]);
+    expect(staged).toEqual([]);
+    expect(unreleased()).toBe(0);
+  });
+
+  it('answers a second of the browser’s 429 busy while the first is read, takes another browser’s, and takes a third once the first is answered', async () => {
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    const other = await paired(made, port);
+    const body = Buffer.alloc(1000, 0x2a);
+    const first = await opened(port, headers(port, browser.credential, [`Content-Length: ${body.length}`]));
+    first.write(body.subarray(0, 10));
+    await until(() => holds.some((hold) => hold.reason === 'the task board: boardStage'), 'the first staging admitted');
+    const second = await boardStage(port, body, [ORIGIN(port), bearer(browser.credential)]);
+    expect(second.status).toBe(429);
+    expect(jsonOf(second)).toEqual({ why: 'busy' });
+    expect((await boardStage(port, body, [ORIGIN(port), bearer(other.credential)])).status).toBe(200); // one a browser
+    first.write(body.subarray(10));
+    expect((await first.answer).status).toBe(200);
+    expect((await boardStage(port, body, [ORIGIN(port), bearer(browser.credential)])).status).toBe(200);
+    expect(staged).toHaveLength(3);
+    expect(unreleased()).toBe(0);
+  });
+
+  it('holds a second busy while the first’s service is still staging, not only while its body comes', async () => {
+    let letGo!: () => void;
+    stagingGate = new Promise<void>((done) => (letGo = done));
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    const body = Buffer.alloc(100, 0x2a);
+    const first = boardStage(port, body, [ORIGIN(port), bearer(browser.credential)]);
+    await until(() => calls.includes('stage'), 'the first handed to the service');
+    expect((await boardStage(port, body, [ORIGIN(port), bearer(browser.credential)])).status).toBe(429);
+    letGo();
+    expect((await first).status).toBe(200);
+  });
+
+  it('refuses with 401 a staging whose browser was unpaired while its body came, or before the command started, and starts nothing', async () => {
+    const made = page();
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    const body = Buffer.alloc(100, 0x2a);
+    const coming = await opened(port, headers(port, browser.credential, [`Content-Length: ${body.length}`]));
+    coming.write(body.subarray(0, 10));
+    await until(() => holds.some((hold) => hold.reason === 'the task board: boardStage'), 'the staging admitted');
+    await made.unpair(browser.id);
+    coming.write(body.subarray(10));
+    expect((await coming.answer).status).toBe(401);
+    expect(calls).not.toContain('stage');
+    let letGo!: () => void;
+    stagingGate = new Promise<void>((done) => (letGo = done));
+    const again = await paired(made, port);
+    const waiting = boardStage(port, body, [ORIGIN(port), bearer(again.credential)]);
+    await until(() => calls.includes('stage'), 'the staging handed to the service');
+    await made.unpair(again.id);
+    letGo();
+    expect((await waiting).status).toBe(401);
+    expect(calls).not.toContain('stage command');
+    expect(unreleased()).toBe(0);
+  });
+
+  it('holds to the checks: no Origin or another’s 403, no credential 401, the board off 404, asking nothing', async () => {
+    const made = page({}, { MAWS_TASK_BOARD: '0' });
+    const port = await listening(made);
+    const browser = await paired(made, port);
+    calls = [];
+    const body = Buffer.alloc(10, 0x2a);
+    expect((await boardStage(port, body, [bearer(browser.credential)])).status).toBe(403);
+    expect((await boardStage(port, body, [['Origin', `http://localhost:${port}`], bearer(browser.credential)])).status).toBe(403);
+    expect((await boardStage(port, body, [ORIGIN(port)])).status).toBe(401);
+    expect((await boardStage(port, body, [ORIGIN(port), bearer(browser.credential)])).status).toBe(404);
+    expect(calls).toEqual([]);
   });
 });

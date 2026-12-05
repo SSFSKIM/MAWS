@@ -5,6 +5,10 @@
 // parse, so `readLine` only reads a copy: whether the text is exactly the compact form of its own parse (which a
 // fraction, an exponent, a repeated member, an escape the serializer would not write or stray white space fails),
 // whether its strings are well formed, and whether it is a line a surface may send.
+//
+// The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32): a done, a decline and a
+// comment may name staged files, written last and only where there is one, so a line with none is byte for byte the
+// line it was before the set's version 7.
 import type * as z from 'zod';
 import { hasLoneSurrogate } from '@shared/sheet/text';
 import { BoardActLineSchema, BoardTellLineSchema, TELL_KEYS_MAX, type BoardActLine, type BoardTellLine } from './model';
@@ -17,12 +21,24 @@ export const BOARD_ACT_MAX = 50;
 type Line<A extends BoardActLine['act']> = Extract<BoardActLine, { act: A }>;
 type Fields<A extends BoardActLine['act']> = Omit<Line<A>, 'v' | 'act'>;
 
-/** The human's Done, with the revision the card showed, the note (`""` for none) and the wake choice (null: none shown). */
-export const doneLine = ({ key, task, revision, text, wake }: Fields<'done'>): Line<'done'> => ({ v: 1, key, act: 'done', task, revision, text, wake });
-/** The human's Decline, with the revision the card showed and the reason, which must say something. */
-export const declineLine = ({ key, task, revision, text, wake }: Fields<'decline'>): Line<'decline'> => ({ v: 1, key, act: 'decline', task, revision, text, wake });
-/** The human's comment; a comment is never refused as stale, so it names no revision. */
-export const commentLine = ({ key, task, text, wake }: Fields<'comment'>): Line<'comment'> => ({ v: 1, key, act: 'comment', task, text, wake });
+// A line's files where it has some, and nothing where it has none (B7): an empty list is never written
+const filesOf = (files: LineFile[] | undefined): { files?: LineFile[] } => (files !== undefined && files.length > 0 ? { files: files.map(({ id, name }) => ({ id, name })) } : {});
+
+/** What a line names of a staged file (the set's version 7): its id and the name the act gives it. */
+export type LineFile = { id: string; name: string };
+
+/**
+ * The human's Done, with the revision the card showed, the note (`""` for none), the wake choice (null: none shown) and
+ * the files staged for it, if any (B7).
+ */
+export const doneLine = ({ key, task, revision, text, wake, files }: Fields<'done'>): Line<'done'> => ({ v: 1, key, act: 'done', task, revision, text, wake, ...filesOf(files) });
+/** The human's Decline, with the revision the card showed, the reason, which must say something, and its files (B7). */
+export const declineLine = ({ key, task, revision, text, wake, files }: Fields<'decline'>): Line<'decline'> => ({ v: 1, key, act: 'decline', task, revision, text, wake, ...filesOf(files) });
+/**
+ * The human's comment; a comment is never refused as stale, so it names no revision. It says something, or carries a
+ * file and may then say nothing (B7's Y13).
+ */
+export const commentLine = ({ key, task, text, wake, files }: Fields<'comment'>): Line<'comment'> => ({ v: 1, key, act: 'comment', task, text, wake, ...filesOf(files) });
 /** The human opened the card drawn from the snapshot `seq`: "Updated" is cleared up to it. */
 export const seenLine = ({ key, task, seq }: Fields<'seen'>): Line<'seen'> => ({ v: 1, key, act: 'seen', task, seq });
 /**
@@ -38,8 +54,9 @@ export const reopenLine = ({ key, task, revision, text }: Fields<'reopen'>): Lin
 export const tellLine = (key: string, task: string, session: string, keys: readonly string[]): BoardTellLine => ({ v: 1, key, act: 'tell', task, session, keys: [...keys] });
 
 /**
- * The compact text a line is sent as, its members in B1's §3 order (B6's §23 for a reopen) whatever order the object
- * holds them in: a surface's five acts, and the waker's `tell`.
+ * The compact text a line is sent as, its members in B1's §3 order (B6's §23 for a reopen; B7's §29 for a line's files,
+ * after `wake` and only where there are some) whatever order the object holds them in: a surface's five acts, and the
+ * waker's `tell`.
  */
 export function lineText(line: BoardActLine | BoardTellLine): string {
   switch (line.act) {
@@ -47,9 +64,9 @@ export function lineText(line: BoardActLine | BoardTellLine): string {
       return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, session: line.session, keys: line.keys });
     case 'done':
     case 'decline':
-      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, revision: line.revision, text: line.text, wake: line.wake });
+      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, revision: line.revision, text: line.text, wake: line.wake, ...filesOf(line.files) });
     case 'comment':
-      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, text: line.text, wake: line.wake });
+      return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, text: line.text, wake: line.wake, ...filesOf(line.files) });
     case 'seen':
       return JSON.stringify({ v: line.v, key: line.key, act: line.act, task: line.task, seq: line.seq });
     case 'reopen':
@@ -68,7 +85,8 @@ function wellFormed(value: unknown): boolean {
 /**
  * The line a text is, for the service to read and never to send: null unless the text is exactly the compact
  * serialization of its own parse, its strings are well formed, and its parse is a `done`, a `decline`, a `comment`, a
- * `seen` or a `reopen` of the pin's closed shape.
+ * `seen` or a `reopen` of the pin's closed shape (from the set's version 7, a done's, a decline's or a comment's files
+ * among it).
  */
 export function readLine(text: string): BoardActLine | null {
   return readAs(text, BoardActLineSchema);

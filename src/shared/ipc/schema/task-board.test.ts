@@ -1,5 +1,5 @@
 // X2 `taskBoard.*` (the Task Board's B3, M1; docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §16): the
-// machine's namespace, five commands and one event; what crosses is what B2's service answers; a window's lines are any
+// machine's namespace, seven commands (B7 added two) and one event; what crosses is what B2's service answers; a window's lines are any
 // strings, the service's reading being the only one; each command is graded by effect at its floor; and the event is the
 // machine host's (src/main/machines/link-surface.test.ts holds it to this machine's own app).
 import { readFileSync } from 'node:fs';
@@ -17,9 +17,10 @@ const example = (name: string): unknown => JSON.parse(readFileSync(join(EXAMPLES
 const stepOut = (name: string) => (JSON.parse(readFileSync(join(FIXTURES, name, 'case.json'), 'utf8')) as { stdout: string }).stdout.trim().split('\n').map((line) => JSON.parse(line) as unknown);
 
 describe('the taskBoard namespace on the wire', () => {
-  it('is the machine’s, five commands and one event, and the event is among the machine host’s', () => {
+  it('is the machine’s, seven commands and one event, and the event is among the machine host’s', () => {
     expect(Object.fromEntries(Object.entries(commands).map(([name, spec]) => [name, spec.owner]))).toEqual({
       'taskBoard.state': 'machine', 'taskBoard.board': 'machine', 'taskBoard.closed': 'machine', 'taskBoard.task': 'machine', 'taskBoard.act': 'machine',
+      'taskBoard.file': 'machine', 'taskBoard.stage': 'machine',
     });
     expect(Object.keys(events)).toEqual(['taskBoard.changed']);
     expect(MACHINE_EVENTS).toContain('taskBoard.changed');
@@ -76,8 +77,9 @@ describe('the taskBoard namespace at the set’s version 6', () => {
   it('answers a reader of version 6, and one of version 5, and the door’s answer to a reopen beside the verdicts', () => {
     const list = example('list.json') as { set: number; seq: number; tasks: unknown[] };
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list }).ok).toBe(true);
-    const { set: six, ...five } = list;
-    expect(six).toBe(6);
+    const { set: seven, ...five } = list;
+    expect(seven).toBe(7); // the pin's example is of version 7 since B7
+    expect(validateCommandOutput('taskBoard.closed', { ok: true, board: { ...five, set: 6 } }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.closed', { ok: true, board: five }).ok).toBe(true);
     const shown = example('show.json') as { set: number; seq: number; task: unknown };
     expect(validateCommandOutput('taskBoard.task', { ok: true, seq: shown.seq, set: shown.set, task: shown.task }).ok).toBe(true);
@@ -125,3 +127,109 @@ describe('the taskBoard namespace at the set’s version 6', () => {
   });
 });
 
+
+// The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32, Y18 to Y22): a page of a
+// file's bytes, a staging in pieces, the files on what the readers give, `files: true` from the service, and the keys of
+// the lines refused `file-missing` beside the verdicts, every one an optional property or a new command.
+describe('the taskBoard namespace at the set’s version 7', () => {
+  const ID = 'a'.repeat(64);
+  const MiB = 2 ** 20;
+  const base64Of = (bytes: number) => Buffer.alloc(bytes, 7).toString('base64');
+
+  it('grades a file’s read `view` and a staging `approve`, each by effect', () => {
+    expect(gradeOf('taskBoard.file')).toEqual({ floor: 'view', byEffect: true });
+    expect(gradeOf('taskBoard.stage')).toEqual({ floor: 'approve', byEffect: true });
+  });
+
+  it('takes a file’s read as an id that is any string, an offset from 0, and a length of 1 byte to 1 MiB', () => {
+    expect(validateCommandInput('taskBoard.file', { id: ID, offset: 0, length: MiB }).ok).toBe(true);
+    expect(validateCommandInput('taskBoard.file', { id: '../x', offset: 3 * MiB, length: 1 }).ok, 'an id of no file’s form is answered `gone`').toBe(true);
+    for (const input of [{ id: ID, offset: 0, length: 0 }, { id: ID, offset: 0, length: MiB + 1 }, { id: ID, offset: -1, length: 1 }, { id: ID, offset: 0.5, length: 1 }, { id: ID, offset: 0 }, { id: ID, offset: 0, length: 1, kind: 'image/png' }]) {
+      expect(validateCommandInput('taskBoard.file', input).ok, JSON.stringify(input)).toBe(false);
+    }
+  });
+
+  it('takes a staging’s four steps, each piece base64 of 1 byte to 1 MiB in whole quads, and nothing beside them', () => {
+    for (const step of [{ step: 'begin' }, { step: 'append', upload: 'u1', content: base64Of(MiB) }, { step: 'append', upload: 'u1', content: 'AA==' }, { step: 'commit', upload: 'u1' }, { step: 'drop', upload: 'u1' }]) {
+      expect(validateCommandInput('taskBoard.stage', step).ok, JSON.stringify(step).slice(0, 80)).toBe(true);
+    }
+    for (const step of [
+      { step: 'append', upload: 'u1', content: base64Of(MiB + 1) },
+      { step: 'append', upload: 'u1', content: '' },
+      { step: 'append', upload: 'u1', content: 'AAA' },
+      { step: 'append', upload: 'u1', content: 'AA=A' },
+      { step: 'append', upload: 'u1', content: 'AA-_' },
+      { step: 'append', upload: 'x'.repeat(65), content: 'AAAA' },
+      { step: 'begin', upload: 'u1' },
+      { step: 'commit' },
+      { step: 'stage', upload: 'u1' },
+      { step: 'commit', upload: 'u1', path: '/tmp/x' },
+    ]) {
+      expect(validateCommandInput('taskBoard.stage', step).ok, JSON.stringify(step).slice(0, 80)).toBe(false);
+    }
+  });
+
+  it('answers a page, a staging’s steps and their refusals', () => {
+    expect(validateCommandOutput('taskBoard.file', { ok: true, kind: 'video/mp4', bytes: 3 * MiB, content: 'AAAA' }).ok).toBe(true);
+    expect(validateCommandOutput('taskBoard.file', { ok: false, why: 'gone' }).ok).toBe(true);
+    expect(validateCommandOutput('taskBoard.file', { ok: true, kind: 'image/svg+xml', bytes: 4, content: 'AAAA' }).ok).toBe(false);
+    for (const answer of [{ ok: true, upload: 'u1' }, { ok: true }, { ok: true, file: { id: ID, kind: 'image/png', bytes: 28 } }, ...['busy', 'gone', 'too-large', 'kind', 'full', 'old-sminos', 'failed'].map((why) => ({ ok: false, why, message: 'A sentence.' }))]) {
+      expect(validateCommandOutput('taskBoard.stage', answer).ok, JSON.stringify(answer)).toBe(true);
+    }
+    expect(validateCommandOutput('taskBoard.stage', { ok: false, why: 'locked', message: 'A sentence.' }).ok).toBe(false);
+    for (const answer of [{ ok: true, file: { id: 'x', kind: 'image/png', bytes: 1 } }, { ok: true, upload: 7 }]) expect(validateCommandOutput('taskBoard.stage', answer).ok, JSON.stringify(answer)).toBe(false);
+  });
+
+  it('answers a reader of version 7 with `files: true`, its files on a task, a comment and an outcome, and `fileMissing` beside the verdicts', () => {
+    const list = example('list.json') as { set: number };
+    expect(list.set).toBe(7);
+    expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, wakesMaws: false, files: true }).ok).toBe(true);
+    expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, files: false }).ok, '`files` is said only as true').toBe(false);
+    const shown = example('show.json') as { set: number; seq: number; task: unknown };
+    expect(validateCommandOutput('taskBoard.task', { ok: true, seq: shown.seq, set: shown.set, task: shown.task, files: true }).ok).toBe(true);
+    const key = '5eed0000-0000-4000-8000-0000000000f1';
+    expect(validateCommandOutput('taskBoard.act', { ok: true, verdicts: [], fileMissing: [key] }).ok).toBe(true);
+    expect(validateCommandOutput('taskBoard.act', { ok: true, verdicts: stepOut('file-missing') }).ok, 'a file-missing verdict is not among the verdicts').toBe(false);
+  });
+
+  // As B6's case above: only B7's own fields, `previous` built from `current` by removing them
+  it('adds the two commands, the readers’ files, `files: true` and act’s fileMissing, none of them required', () => {
+    const current = JSON.parse(readFileSync(join(__dirname, '../wire-manifest.json'), 'utf8')) as WireManifest;
+    const previous = structuredClone(current);
+    previous.minor = current.minor - 1;
+    delete previous.entries['commands.taskBoard.file'];
+    delete previous.entries['commands.taskBoard.stage'];
+    type Props = { properties: Record<string, Props & { items: Props }> };
+    const answered = (name: string) => ((previous.entries[`commands.taskBoard.${name}`] as { output: { anyOf: Props[] } }).output.anyOf[0]!);
+    const dropTask = (task: Props) => {
+      delete task.properties.files;
+      delete task.properties.outcomes!.items.properties.files;
+      delete task.properties.comments!.items.properties.files;
+      delete task.properties.comments!.items.properties.wordless;
+    };
+    for (const name of ['board', 'closed']) {
+      delete answered(name).properties.files;
+      dropTask(answered(name).properties.board!.properties.tasks!.items);
+    }
+    delete answered('task').properties.files;
+    dropTask(answered('task').properties.task!);
+    delete answered('act').properties.fileMissing;
+    const task = (at: string) => [`${at}.properties.comments.items.properties.files`, `${at}.properties.comments.items.properties.wordless`, `${at}.properties.files`, `${at}.properties.outcomes.items.properties.files`];
+    const answer = (name: string) => `commands.taskBoard.${name}.output.anyOf.0.properties`;
+    const change = classifyWireChange(previous, current);
+    expect({ additive: [...change.additive].sort(), breaking: change.breaking }).toEqual({
+      additive: [
+        `${answer('act')}.fileMissing`,
+        `${answer('board')}.files`,
+        ...task(`${answer('board')}.board.properties.tasks.items`),
+        `${answer('closed')}.files`,
+        ...task(`${answer('closed')}.board.properties.tasks.items`),
+        'commands.taskBoard.file',
+        'commands.taskBoard.stage',
+        `${answer('task')}.files`,
+        ...task(`${answer('task')}.task`),
+      ].sort(),
+      breaking: [],
+    });
+  });
+});

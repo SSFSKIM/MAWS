@@ -1,12 +1,15 @@
 // The press check (docs/doperpowers/plans/2026-12-03-hosted-store-h2-machine.md, M2; acceptance 6, 7's last sentence
 // for one judgment and its step, and 11): `judgePress` over StoreSigner's org, with the real authorizer's ranks and the
 // sheet's own standing step. Nothing here calls a door: a kind's `stage`, `known` and `door` are counted only to show
-// that the check never reaches them.
+// that the check never reaches them. Fleet View's FV2 (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md,
+// F9 and M3): a press aimed at a thread, judged by the channel's own standing over the machine's threads as the
+// reader fills them (a stand-in here) and the endpoint's records.
 import { NO_CERTIFICATES, STORE_PRESS_MAX_AGE_MS, type Certificates, type HandedPress, type OrgState, type Press, type Right, type SignedOrgState } from 'org-protocol';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { SIGNER_NOW, SIGNER_OTHER, SIGNER_OWNER, StoreSigner } from '../../apps/org-protocol/test-support/store-signer.ts';
 import { Authorizer, type AuthorizeContext } from '../../src/endpoint/authorize';
+import { ChannelUnavailable, type ThreadSource } from '../../src/endpoint/channel-standing';
 import { judgePress, type PressCheckContext, type PressHeld, type PressJudged } from '../../src/endpoint/press-check';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import type { KindAdmit, PressTarget, StoreKind } from '../../src/endpoint/store/kind';
@@ -19,6 +22,34 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const session = (n: number) => `5eed0000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 /** A sheet's storage session, and two sessions that each kept it in turn: the owner owns KEPT, the other member CLAIMED. */
 const [STORAGE, KEPT, CLAIMED, ALSO] = [session(0x501), session(0x502), session(0x503), session(0x504)];
+/** A thread of this machine's listing, and one session no record of the endpoint's names. */
+const THREAD = '7d000000-0000-4000-8000-000000000001';
+const UNHELD = session(0x505);
+
+/**
+ * The machine's threads as the reader fills them (`ThreadSource`): its listing by thread, whether sminos is linked and
+ * the listing readable, and a generation that stands for N and the listing `of` answers from.
+ */
+class Threads implements ThreadSource {
+  rows = new Map<string, string>([[THREAD, KEPT]]);
+  linked = true;
+  readable = true;
+  generation = 1;
+  asks = 0;
+  onAsk: (count: number) => void = () => {};
+  async ask(): Promise<void> {
+    this.onAsk(++this.asks);
+    if (!this.linked) throw new ChannelUnavailable('not-linked');
+    if (!this.readable) throw new ChannelUnavailable('failed');
+  }
+  mark(): string | null {
+    return this.linked ? `mark-${this.generation}` : null;
+  }
+  of(thread: string): { session: string } | null {
+    const session = this.linked ? this.rows.get(thread) : undefined;
+    return session === undefined ? null : { session };
+  }
+}
 
 /** An admission whose `stands` is an ordinary method reading `this`, as a kind may write it: called off its object, it throws. */
 class Admission {
@@ -116,6 +147,10 @@ type World = {
   ctx: PressCheckContext;
   machine: CheckKind;
   sheet: CheckKind;
+  channel: CheckKind;
+  threads: Threads;
+  /** Sessions the endpoint holds as lane B (MAWS runs them). */
+  laneB: Set<string>;
 };
 
 let signer: StoreSigner;
@@ -128,6 +163,12 @@ function headOf(state: OrgState): SignedOrgState {
 function world(): World {
   const machine = new CheckKind('task', () => ({ of: 'machine' }));
   const sheet = new CheckKind('sheet', (press) => ({ of: 'sheet', session: press.record ?? '' }));
+  // a channel act names its thread and session in its one line; a create needs the machine too, a pin the machine alone
+  const channel = new CheckKind('channel', (press) => {
+    const line = press.lines[0] as { act?: string; thread?: string; session?: string };
+    if (line.act === 'pin' || line.act === 'unpin') return { of: 'machine' };
+    return { of: 'channel', thread: line.thread ?? '', session: line.session ?? '', ...(line.act === 'create' ? { machine: true as const } : {}) };
+  });
   let ranksRead = 0;
   const made: Omit<World, 'ctx'> = {
     signer,
@@ -142,6 +183,7 @@ function world(): World {
     kinds: new Map([
       [machine.name, machine],
       [sheet.name, sheet],
+      [channel.name, channel],
     ]),
     sessions: new Map<string, SessionRecord>([
       [KEPT, { lane: 'A', session: KEPT, owners: [SIGNER_OWNER] }],
@@ -156,6 +198,9 @@ function world(): World {
     logs: [],
     machine,
     sheet,
+    channel,
+    threads: new Threads(),
+    laneB: new Set(),
   };
   const records = {
     record: (target: SessionTarget) => (target.lane === 'A' ? (made.sessions.get(target.session) ?? null) : null),
@@ -187,6 +232,7 @@ function world(): World {
     readOnly: () => made.readOnly,
     ranks,
     sheet: { ranks, dispatch, bindings: { ready: () => made.bindingsReady, of: () => null, record: (s) => made.sheets.get(s) ?? null }, records },
+    channel: { ranks, threads: made.threads, lane: (s) => (made.laneB.has(s) ? 'B' : made.sessions.has(s) ? 'A' : null) },
     kind: (name) => made.kinds.get(name) ?? null,
     now: () => made.now,
     log: (line) => made.logs.push(line),
@@ -209,6 +255,16 @@ const onMachine = (fields: Partial<Press> = {}) => signer.native({ kind: 'task',
 const onSheet = (fields: Partial<Press> = {}) => signer.native({ kind: 'sheet', record: STORAGE, bound: { keeper: STORAGE, keeperGen: 0 }, ...fields });
 /** The same press from the other member's Mac, who is listed and owns neither the machine nor the record's keeper. */
 const byOther = (fields: Partial<Press> = {}) => signer.native({ member: SIGNER_OTHER, device: 'dev-other-mac', ...fields }, signer.keys.otherChannel);
+/** A channel act on THREAD, shown the session `shown` (KEPT unless given): one line, no record, no bound. */
+const act = (what: string, fields: Partial<Press> = {}, line: Record<string, unknown> = {}) => ({
+  kind: 'channel',
+  record: null,
+  bound: null,
+  lines: [{ key: 'c4a70000-0000-4000-8000-000000000001', v: 1, act: what, channel: 'c0ffee00-0000-8000-8000-000000000001', thread: THREAD, session: KEPT, ...line }],
+  ...fields,
+});
+const onThread = (what = 'add', fields: Partial<Press> = {}, line: Record<string, unknown> = {}) => signer.native(act(what, fields, line));
+const onThreadByOther = (what = 'add', line: Record<string, unknown> = {}) => byOther(act(what, {}, line));
 
 const without = (device: string): SignedOrgState => {
   const state = structuredClone(signer.state);
@@ -402,9 +458,9 @@ describe('nothing before the org’s state is read afresh on the present link (a
     expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'moved' });
   });
 
-  for (const target of ['machine', 'sheet'] as const) {
+  for (const target of ['machine', 'sheet', 'channel'] as const) {
     describe(`between a judgment and its step, on a ${target}`, () => {
-      const press = () => (target === 'machine' ? onMachine() : onSheet());
+      const press = () => (target === 'machine' ? onMachine() : target === 'sheet' ? onSheet() : onThread());
 
       it('a state adopted that removes the device: moved, and the press proved again is refused', async () => {
         const p = await press();
@@ -432,14 +488,14 @@ describe('nothing before the org’s state is read afresh on the present link (a
       it('the kind switched off: moved, and judged again it is switched off', async () => {
         const p = await press();
         const judged = await judge(p);
-        (target === 'machine' ? w.machine : w.sheet).on = false;
+        w[target].on = false;
         expect(await stepOf(judged)).toEqual({ is: 'moved' });
         expect(await judge(p)).toEqual({ ok: false, refusal: 'switched-off' });
       });
 
       it('a kind whose admission no longer stands: moved', async () => {
         const judged = await judge(await press());
-        (target === 'machine' ? w.machine : w.sheet).version += 1;
+        w[target].version += 1;
         expect(await stepOf(judged)).toEqual({ is: 'moved' });
       });
 
@@ -479,7 +535,7 @@ describe('nothing before the org’s state is read afresh on the present link (a
   }
 
   it('the head growing too old after a judgment, the press within its bounds: moved, and judged again it waits', async () => {
-    for (const make of [onMachine, onSheet]) {
+    for (const make of [onMachine, onSheet, onThread]) {
       w = world();
       const press = await make();
       const judged = await judge(press);
@@ -534,5 +590,126 @@ describe('nothing before the org’s state is read afresh on the present link (a
     const judged = await judge(await onSheet());
     w.ledger = {};
     expect(await stepOf(judged)).toMatchObject({ is: 'holds', kept: { keeper: KEPT, keeperGen: 2 } });
+  });
+});
+
+describe('a thread is judged by the channel’s standing, on the machine’s own listing and records (F9)', () => {
+  it('holds for the owner of the session the listing holds for the thread, and a create only with the machine too', async () => {
+    expect(await stepOf(await judge(await onThread('add')))).toEqual({ is: 'holds' });
+    expect(await stepOf(await judge(await onThread('retire')))).toEqual({ is: 'holds' });
+    expect(await stepOf(await judge(await onThread('create')))).toEqual({ is: 'holds' });
+    // the other member owns CLAIMED and not the machine: an add holds, a create does not
+    w.threads.rows.set(THREAD, CLAIMED);
+    expect(await stepOf(await judge(await onThreadByOther('add', { session: CLAIMED })))).toEqual({ is: 'holds' });
+    expect(await judge(await onThreadByOther('create', { session: CLAIMED }))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'channel' });
+    neverPastTheCheck();
+  });
+
+  it('takes a pin on the machine’s own standing', async () => {
+    expect(await stepOf(await judge(await onThread('pin')))).toEqual({ is: 'holds' });
+    expect(await judge(await onThreadByOther('pin'))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'machine' });
+  });
+
+  it('refuses not-theirs (channel) a member who owns neither, a thread not listed here, a thread now another session’s, and a session MAWS runs', async () => {
+    const cases: Array<[string, () => Promise<Press>]> = [
+      ['a member who owns neither the session nor the machine', () => onThreadByOther('add')],
+      [
+        'a thread this machine’s listing does not hold',
+        async () => {
+          w.threads.rows.clear();
+          return onThread('add');
+        },
+      ],
+      [
+        'a thread whose row names another session than the one the owner was shown',
+        async () => {
+          w.threads.rows.set(THREAD, ALSO); // the owner owns ALSO too: the press is about the session it was shown
+          return onThread('add');
+        },
+      ],
+      [
+        'a session MAWS runs (lane B), a retire of it among them',
+        async () => {
+          w.laneB.add(KEPT);
+          return onThread('retire');
+        },
+      ],
+    ];
+    for (const [name, make] of cases) {
+      w = world();
+      expect(await judge(await make()), name).toEqual({ ok: false, refusal: 'not-theirs', detail: 'channel' });
+      neverPastTheCheck();
+    }
+  });
+
+  it('refuses a target naming no thread or no session as malformed', async () => {
+    for (const line of [{ thread: '' }, { session: '' }]) expect(await judge(await onThread('add', {}, line))).toEqual({ ok: false, refusal: 'malformed', detail: 'no-session' });
+  });
+
+  it('waits channel-unavailable with no standing given, sminos not linked, the listing unread, or a session the endpoint holds no record of', async () => {
+    const cases: Array<[string, () => void]> = [
+      ['no standing given', () => (w.ctx = { ...w.ctx, channel: undefined })],
+      ['sminos not linked', () => (w.threads.linked = false)],
+      ['the listing cannot be read', () => (w.threads.readable = false)],
+      ['the listing ahead of the endpoint’s records', () => w.threads.rows.set(THREAD, UNHELD)],
+    ];
+    for (const [name, set] of cases) {
+      w = world();
+      set();
+      expect(await judge(await onThread('add', {}, name.includes('ahead') ? { session: UNHELD } : {})), name).toEqual({ ok: false, wait: 'channel-unavailable' });
+      neverPastTheCheck();
+    }
+  });
+
+  it('reads the session’s owners as the record is in the step, not as they were judged', async () => {
+    const judged = await judge(await onThread('add'));
+    w.sessions.set(KEPT, { lane: 'A', session: KEPT, owners: [SIGNER_OTHER] });
+    expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'not-theirs', detail: 'channel' });
+  });
+
+  it('prepares the standing again where the ranks are no longer current, and holds', async () => {
+    const judged = await judge(await onThread('add'));
+    w.ledger = {};
+    if (!judged.ok) throw new Error('the judgment did not hold');
+    const first = judged.step();
+    expect(first).toBeInstanceOf(Promise);
+    expect((await (first as Promise<() => PressHeld>))()).toEqual({ is: 'holds' });
+  });
+
+  it('prepares it again where the machine’s sessions moved between the judgment and the step, and judges the thread as it is then', async () => {
+    const judged = await judge(await onThread('add'));
+    w.threads.generation += 1; // a session came: N moved, ids unchanged
+    expect(await stepOf(judged)).toEqual({ is: 'holds' });
+    expect(w.threads.asks).toBe(2);
+    const again = await judge(await onThread('add'));
+    w.threads.generation += 1;
+    w.threads.rows.set(THREAD, CLAIMED); // the seat refilled under another owner
+    expect(await stepOf(again)).toEqual({ is: 'refused', refusal: 'not-theirs', detail: 'channel' });
+  });
+
+  it('never answers from the records a link left behind: a link ended waits, and one that came back is judged again', async () => {
+    const judged = await judge(await onThread('add'));
+    // sminos's link ends: the records still name the owner, as the link left them, and prove nothing
+    w.threads.linked = false;
+    expect(await stepOf(judged)).toEqual({ is: 'wait', why: 'channel-unavailable' });
+    // the link back, the restatement done, the owner changed meanwhile: every id the same, the mark not
+    w.threads.linked = true;
+    w.threads.generation += 1;
+    w.sessions.set(KEPT, { lane: 'A', session: KEPT, owners: [SIGNER_OTHER] });
+    expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'not-theirs', detail: 'channel' });
+  });
+
+  it('waits where the standing moves again once prepared again', async () => {
+    const judged = await judge(await onThread('add'));
+    w.threads.mark = () => `mark-${++w.threads.generation}`; // the machine's sessions move at every look
+    expect(await stepOf(judged)).toEqual({ is: 'wait', why: 'channel-unavailable' });
+    expect(w.threads.asks).toBe(2);
+  });
+
+  it('re-proves everything on the continuation of a standing prepared again: read-only turned on meanwhile', async () => {
+    const judged = await judge(await onThread('add'));
+    w.threads.generation += 1;
+    w.threads.onAsk = () => void (w.readOnly = true);
+    expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'read-only' });
   });
 });

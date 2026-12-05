@@ -1,12 +1,13 @@
 // The wire's handlers over the board (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §16, §17; Q3): each
 // command answers what B2's service or the watch answers, a window's lines reach the service as the very strings it
 // sent, and a board read a window made feeds the watch. The service and the watch are scripted here; the daemon's suite
-// (src/mawsd/process-task-board-wire.test.ts) holds the same over the real service and the board's stand-in.
+// (src/mawsd/process-task-board-wire.test.ts) holds the same over the real service and the board's stand-in. B7 (§32): a
+// file's page and a staging's four steps are the service's, a piece handed on as the bytes its base64 says.
 import { describe, expect, it } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardActResult, BoardRead, TaskRead } from '@shared/task-board/model';
 import { registerTaskBoard } from './register';
-import type { TaskBoardService } from './service';
+import type { TaskBoardFiles, TaskBoardService } from './service';
 import type { BoardWatch } from './watch';
 
 const BOARD: BoardRead = { ok: true, board: { v: 1, seq: 4, tasks: [] } };
@@ -18,7 +19,7 @@ const STATE: BoardState = { on: true, seq: 4, counts: { open: 0, blocking: 0 }, 
 function wired() {
   const calls: unknown[][] = [];
   const fed: BoardRead[] = [];
-  const service: TaskBoardService = {
+  const service: TaskBoardService & TaskBoardFiles = {
     board: async () => {
       calls.push(['board']);
       return BOARD;
@@ -39,6 +40,24 @@ function wired() {
     waiting: () => Promise.reject(new Error('not asked here')),
     tell: () => Promise.reject(new Error('not asked here')),
     setVersion: () => Promise.reject(new Error('not asked here')),
+    file: async (id, offset, length) => {
+      calls.push(['file', id, offset, length]);
+      return { ok: false, why: 'gone' };
+    },
+    stageBegin: async () => {
+      calls.push(['begin']);
+      return { ok: true, upload: 'u1' };
+    },
+    stageAppend: async (upload, piece) => {
+      calls.push(['append', upload, Buffer.from(piece).toString('latin1')]);
+      return { ok: true };
+    },
+    stageCommit: async (upload, allowed) => {
+      calls.push(['commit', upload, allowed]);
+      return { ok: true, file: { id: 'a'.repeat(64), kind: 'image/png', bytes: 5 } };
+    },
+    stageDrop: (upload) => void calls.push(['drop', upload]),
+    stageBytes: () => Promise.reject(new Error('not asked here')),
     stop: () => {},
   };
   const watch: BoardWatch = { state: () => STATE, snapshot: () => null, onRead: () => () => {}, onStamp: () => () => {}, feed: (read) => void fed.push(read), stop: () => {} };
@@ -49,8 +68,8 @@ function wired() {
 }
 
 describe('the taskBoard handlers', () => {
-  it('registers the five commands', () => {
-    expect([...wired().handlers.keys()].sort()).toEqual(['taskBoard.act', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.state', 'taskBoard.task']);
+  it('registers the seven commands', () => {
+    expect([...wired().handlers.keys()].sort()).toEqual(['taskBoard.act', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.file', 'taskBoard.stage', 'taskBoard.state', 'taskBoard.task']);
   });
 
   it('answers the state from the watch, and the reads from the service; a board read feeds the watch', async () => {
@@ -70,5 +89,15 @@ describe('the taskBoard handlers', () => {
     expect(await at.call('taskBoard.act', { lines })).toEqual(VERDICTS);
     expect(at.calls).toEqual([['act', lines]]);
     expect((at.calls[0]![1] as string[]).every((line, i) => line === lines[i])).toBe(true);
+  });
+
+  it('answers a file’s page and each step of a staging from the service, a piece as its decoded bytes', async () => {
+    const at = wired();
+    expect(await at.call('taskBoard.file', { id: 'x', offset: 4, length: 9 })).toEqual({ ok: false, why: 'gone' });
+    expect(await at.call('taskBoard.stage', { step: 'begin' })).toEqual({ ok: true, upload: 'u1' });
+    expect(await at.call('taskBoard.stage', { step: 'append', upload: 'u1', content: Buffer.from('bytes').toString('base64') })).toEqual({ ok: true });
+    expect(await at.call('taskBoard.stage', { step: 'commit', upload: 'u1' })).toEqual({ ok: true, file: { id: 'a'.repeat(64), kind: 'image/png', bytes: 5 } });
+    expect(await at.call('taskBoard.stage', { step: 'drop', upload: 'u1' })).toEqual({ ok: true });
+    expect(at.calls).toEqual([['file', 'x', 4, 9], ['begin'], ['append', 'u1', 'bytes'], ['commit', 'u1', undefined], ['drop', 'u1']]);
   });
 });
