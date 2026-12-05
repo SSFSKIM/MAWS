@@ -25,6 +25,7 @@
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
 import type { ControlResult, DeliveryKey } from '@shared/ipc/schema/lane-a';
+import { PEER_TEXT_MAX_BYTES } from '@shared/ipc/schema/peers';
 import type { MachineRef } from '@shared/machine/ref';
 import type { Peer } from '@shared/peers/model';
 import type { Catalog } from 'desk-hub/protocol';
@@ -115,6 +116,7 @@ async function byRoute(peer: Peer, route: PeerRoute, words: string, client: Maws
 // the session to sminos itself.
 async function wake(peer: Peer, words: string, client: MawsBridge): Promise<PeerSend> {
   if (isCommand(words)) return refused(PEERS_COPY.stoppedCommand);
+  if (new TextEncoder().encode(words).length > PEER_TEXT_MAX_BYTES) return refused(PEERS_COPY.tooLong); // the draft comes back to shorten
   const answer = await client.invoke('peers.wake', { appSessionId: peer.target, text: words });
   return answer.ok ? woken(answer.value) : { state: 'unknown', words: PEERS_COPY.mayBeOnItsWay }; // it may have run
 }

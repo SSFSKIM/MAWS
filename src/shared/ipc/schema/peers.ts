@@ -23,7 +23,9 @@ import type { CommandSpec } from './common';
 
 const SessionSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i); // an engine session id, whole
 const MessageIdSchema = z.string().regex(/^[0-9a-f]{8}$/); // the id sminos gave a message (`send`'s `id:` line)
-const TextSchema = z.string().min(1).max(65_536); // the service holds it to 64 KiB of UTF-8
+/** The longest message the wake sends, in UTF-8 bytes, as sminos takes it (M4's Decisions). */
+export const PEER_TEXT_MAX_BYTES = 64 * 1024;
+const TextSchema = z.string().min(1).max(PEER_TEXT_MAX_BYTES); // in characters: the service and the window hold it in bytes
 /** What the wake's `sminos send` came to (§8, §10; M4's table); `words` sminos's, or MAWS's where sminos said none. */
 export const PeerSendOutcomeSchema = z.strictObject({ outcome: z.enum(['pending', 'held', 'refused', 'unknown']), words: z.string().max(1_000), id: MessageIdSchema.nullable() });
 

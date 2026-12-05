@@ -24,6 +24,7 @@
 import { open, stat } from 'node:fs/promises';
 import type { SessionId } from '@shared/graph/ids';
 import { deliveredMessageIds } from '@shared/engine/sminos-delivery';
+import { PEER_TEXT_MAX_BYTES } from '@shared/ipc/schema/peers';
 import { storeTranscript } from '../../engine-host/fs/continuation';
 import { resolveStorePaths } from '../../engine-host/fs/paths';
 import { locateCommand, type LocateDeps } from '../sheet/locate';
@@ -52,7 +53,7 @@ export interface PeersSenderDeps {
 }
 
 /** The longest message the wake sends, in UTF-8 bytes (M4's Decisions). */
-export const SEND_TEXT_MAX_BYTES = 64 * 1024;
+export const SEND_TEXT_MAX_BYTES = PEER_TEXT_MAX_BYTES;
 const SEEN_WINDOW_BYTES = 4 * 1024 * 1024; // where no send of this daemon's marks the transcript's end
 const SEEN_READ_BYTES = 16 * 1024 * 1024; // one check reads at most this much; the next goes on from there
 const MARKS_KEPT = 200;

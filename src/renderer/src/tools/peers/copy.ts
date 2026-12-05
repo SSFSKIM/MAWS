@@ -35,6 +35,7 @@ export const PEERS_COPY = {
   stoppedCommand: 'Stopped. Send a message to wake it, then run the command', // a command typed to a stopped thread of this Mac
   stoppedOn: (machine: string) => `Stopped on ${machine}`, // the input's place, a stopped thread of another machine
   notSent: 'The message was not sent', // a refusal that named no reason
+  tooLong: 'The message is longer than sminos takes (64 KiB); shorten it to send it', // M4: a wake's message past sminos's bound
   held: 'Held: delivered when it next runs',
   recorded: 'Recorded: sminos delivers it', // M4: a wake's message sminos recorded, until its receipt is seen
   discard: 'Discard', // an unknown message's line

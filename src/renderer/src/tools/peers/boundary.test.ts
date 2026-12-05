@@ -144,6 +144,17 @@ describe('the wake', () => {
     }
   });
 
+  // Past what sminos takes, nothing is asked of main (the wire's bound is in characters, sminos's in UTF-8 bytes): it is
+  // refused here, so the person gets the draft back to shorten, not an unknown and a Send again that fails alike.
+  it('refuses a message longer than sminos takes before asking main, in characters or in UTF-8 bytes', async () => {
+    stopped();
+    const fake = client();
+    for (const text of ['a'.repeat(65_537), 'é'.repeat(32_769)]) {
+      expect(await sendToPeer(shown(), text, undefined, fake.client)).toEqual({ state: 'refused', words: PEERS_COPY.tooLong });
+    }
+    expect(fake.invoked('peers.wake')).toEqual([]);
+  });
+
   it('answers unknown, never refused, when main does not answer: the message may already be recorded', async () => {
     stopped();
     const fake = client();
