@@ -248,6 +248,41 @@ describe('a read bound to its stamp, through the engine', () => {
     expect(sentAs(m.hub, 'list')).not.toContain('"t1"');
     expect(sentAs(m.hub, 'records')).not.toContain('Written over title');
   });
+  // The M3 re-review's Critical: a link's end leaves the old pass's `sminos task list` running, and the board's service
+  // hands a caller the answer of a command in flight
+  it('sends nothing, on a new link, of a board answer whose command began before the board was written', async () => {
+    const m = await machine();
+    sessions(m);
+    m.source.coalesce = true;
+    const { d } = m.start();
+    m.records.link();
+    d.connect();
+    await until(() => m.hub.list(TASK_KIND) !== null, 'the empty list');
+    await d.idle();
+    const running = gate();
+    const reached = gate();
+    m.source.wholeGate = running.promise;
+    m.source.onWhole = () => reached.open();
+    m.source.tasks = [printed(1, { asker: sid(1), title: 'Answer of an older command' })];
+    m.source.replace();
+    await reached.promise; // the old link's pass: its command has read t1, its outcomes going to a listed session
+    m.source.onWhole = null;
+    m.source.wholeGate = null;
+    m.source.tasks = [printed(1, { asker: sid(1), target: sid(2), title: 'Answer of an older command' })]; // written: to a private one
+    m.source.replace();
+    const stamps = m.source.calls.stamp;
+    d.drop(); // the link ends; its pass is left running
+    d.connect(); // the new link's pass stamps the board as written, and reads
+    await until(() => m.source.calls.stamp > stamps, 'the new link’s stamp');
+    await sleep(30); // its read reaches the board, which the old command still holds
+    running.open();
+    const link = m.hub.link;
+    await until(() => m.hub.calls('list').some((call) => (call.body as { link: number }).link === link), 'a list on the new link');
+    await d.idle();
+    expect(sentAs(m.hub, 'list')).not.toContain('"t1"');
+    expect(sentAs(m.hub, 'records')).not.toContain('Answer of an older command');
+    expect(m.hub.list(TASK_KIND)!.status.private[0]!.count).toBe(1);
+  });
 });
 
 describe('clause 12: the switch', () => {

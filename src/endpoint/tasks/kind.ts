@@ -20,7 +20,14 @@
 // a stamp it does not match. So a read answers null where no stamp bound it, where the store's file before the board is
 // read is not the bound's, and where, in its one synchronous step after every await, the store's file, the sessions'
 // part, linked's generation or the owners are not the bound's. A null is the engine's backoff and a fresh stamp. Only
-// the engine's own stamp binds: a caller that must not bind a read (M4's `admit`) asks the stamp another way.
+// the latest-begun `stamp()` writes the bound (one another began after answers null and binds nothing), and a read takes
+// the bound at its entry, before any await. A caller that must not bind (M4's `admit`) makes its own capture and hands it
+// to the same projection (`capture`, `project`).
+//
+// **One `sminos task list` at a time** (the M3 re-review's Critical): the service coalesces a call with one in flight,
+// and a link's end leaves the old pass's read running, so a new read could be handed an answer whose command read the
+// board before the new read's checks. A read that finds the kind's own `whole()` in flight waits for it to settle, looks
+// at its bound again, and only then starts its own: every answer a read takes is of a command begun after its checks.
 //
 // **The held read** (Important 1): each read that answered holds the ids it sent, the files those records name and what
 // it was made under; dropped at a change of enrollment and at the stop. `open` is bound to it, and the door's step (M4)
@@ -29,8 +36,9 @@
 // **open** (T8) copies one file the held read named through the source into a file of its own in the kind's scratch
 // directory, and answers its path only where, at its start and in the step it answers, the held read names the file and
 // the store's file, the sessions' part and linked's generation are what that read was made under. Each attempt has its
-// own name and removes only its own copy; the copy answered before is removed at the next `open`, and the directory is
-// swept at the first `open`, at a change of enrollment and at the stop.
+// own name and removes only its own copy; only the latest-begun attempt answers a path (one superseded across a
+// reconnect removes its copy when it completes, and answers null); the copy answered before is removed at the next
+// `open`, and the directory is swept at the first `open`, at a change of enrollment and at the stop.
 //
 // Presses wait for M4: `admit` refuses each `malformed` (`switched-off` while off), and there is no `stage`, `known` or
 // `verdict`. Nothing here logs content: the kind's name, a task's id, a count.
@@ -41,7 +49,7 @@ import type { Hex64, StorePrivate, StoreRecord } from 'org-protocol';
 import { STORE_PRIVATE_NOTICES_MAX } from 'org-protocol';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
 import { privateNoticeId, readStoreTask, TASK_KIND, TASK_PROJECTION, taskRecord, taskStub, type StoreTask } from '@shared/task-store/records';
-import { TASK_STORE_TIMING, type TaskStoreOptions } from '@shared/task-store/source';
+import { TASK_STORE_TIMING, type TaskStoreOptions, type TaskWhole } from '@shared/task-store/source';
 import type { Members } from '../rl10/members';
 import type { KindRead, StoreKind } from '../store/kind';
 import { TaskLink } from './linked';
@@ -104,9 +112,14 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
   /** The board's own switch, asked once and only of a kind that is on. */
   let boardOn: Promise<boolean> | null = null;
   let bound: Bound | null = null;
+  /** The `stamp()` calls begun: only the latest-begun writes `bound`. */
+  let stampCalls = 0;
+  /** The kind's own `whole()` in flight: no read starts another while it is. */
+  let wholeInFlight: Promise<unknown> | null = null;
   let held: TaskHeld | null = null;
   /** The copy `open` answered last, removed at the next `open`. */
   let answered: string | null = null;
+  /** The `open` attempts begun: only the latest-begun answers a path. */
   /** Whether the scratch directory was swept since the start or the last change of enrollment. */
   let swept = false;
   let attempts = 0;
@@ -202,23 +215,54 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     return owners === null || owners.length === 0 ? null : [...owners].sort();
   };
 
+  /** What a stamp digests, captured in the step in which it is made; null where nothing can be said now. Binds nothing. */
+  async function capture(): Promise<{ digest: string; bound: Bound } | null> {
+    if (!(await link.settled(timing.linkWaitMs))) return null;
+    const [own, owners] = await Promise.all([source.stamp(), ownersNow()]);
+    if (stopped || own === null || owners === null || !link.linked) return null;
+    const at: Bound = { ...underNow(), owners: owners.join(',') };
+    return { digest: digest([TASK_KIND, TASK_PROJECTION, own, at.file, owners, at.sessions]), bound: at };
+  }
+
+  /** Whether nothing a read looks at has moved from `at`, with no await. */
+  const stands = (at: Bound): boolean => !stopped && source.statNow() === at.file && link.linked && sameUnder(at, underNow());
+
+  /** The board, by a `whole()` this call starts once none of the kind's is in flight, while `at` still stands; null otherwise. */
+  async function wholeUnder(at: Bound): Promise<TaskWhole | null | 'moved'> {
+    while (wholeInFlight !== null) await wholeInFlight.catch(() => {});
+    // the bound looked at again, with no await from here to the command's start
+    if (!stands(at)) return 'moved';
+    const asked = source.whole();
+    wholeInFlight = asked;
+    try {
+      return await asked;
+    } finally {
+      if (wholeInFlight === asked) wholeInFlight = null;
+    }
+  }
+
   async function read(): Promise<KindRead | null> {
+    const at = bound; // the engine's stamp before this read, taken before any await
     if (!(await isOn())) {
       held = null;
       return OFF_READ;
     }
-    const at = bound;
-    if (at === null || stopped) return null;
-    // the store's file before the board is read: a board written since the stamp is read under no stamp of its own
-    if (source.statNow() !== at.file || !link.linked || !sameUnder(at, underNow())) return null;
-    const whole = await source.whole();
+    return at === null ? null : project(at);
+  }
+
+  /** The projection of exactly `at` (a capture), held as the held read; null where anything moved from it. */
+  async function project(at: Bound): Promise<KindRead | null> {
+    // the store's file before the board is read: a board written since the capture is read under no stamp of its own
+    if (!stands(at)) return null;
+    const whole = await wholeUnder(at);
+    if (whole === 'moved') return null;
     if (whole === null) {
       once('whole', `endpoint: the store's ${TASK_KIND} kind could not read the board; nothing is sent until it reads`);
       return null;
     }
     const [owners, wakes] = await Promise.all([ownersNow(), source.wakes().catch(() => false)]);
     // the synchronous step (T4): nothing awaits from here to the answer, which is a projection of the bound alone
-    if (stopped || owners === null || owners.join(',') !== at.owners || !link.linked || !sameUnder(at, underNow())) return null;
+    if (owners === null || owners.join(',') !== at.owners || !stands(at)) return null;
     const open: StoreRecord[] = [];
     const closed: Array<{ at: string; record: StoreRecord }> = [];
     const blocking: StoreTask[] = []; // private, open and blocking
@@ -309,15 +353,14 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
     },
 
     async stamp() {
-      if (!(await isOn())) return OFF_STAMP;
+      const call = ++stampCalls;
       bound = null;
-      if (!(await link.settled(timing.linkWaitMs))) return null;
-      const [own, owners] = await Promise.all([source.stamp(), ownersNow()]);
-      if (stopped || own === null || owners === null || !link.linked) return null;
-      // the bound: what this answer digests, captured in the step in which it is made
-      const capture: Bound = { ...underNow(), owners: owners.join(',') };
-      bound = capture;
-      return digest([TASK_KIND, TASK_PROJECTION, own, capture.file, owners, capture.sessions]);
+      if (!(await isOn())) return OFF_STAMP;
+      const made = await capture();
+      // a call another began after (a pass of a link that ended) binds nothing: the slot is the latest pass's
+      if (call !== stampCalls || made === null) return null;
+      bound = made.bound;
+      return made.digest;
     },
 
     watch(changed) {
@@ -359,11 +402,12 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
         remove(answered);
         answered = null;
       }
+      const attempt = ++attempts;
       let path: string | null = null;
       let complete = false;
       try {
         // its own name: an attempt of a link that ended may still be paging the same file
-        path = join(deps.scratch(), `${sha256}.${++attempts}`);
+        path = join(deps.scratch(), `${sha256}.${attempt}`);
         const out = await fs.promises.open(path, 'wx', 0o600);
         try {
           let offset = 0;
@@ -380,8 +424,9 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
         } finally {
           await out.close();
         }
-        // the kind's last look (T8): the held read still names the file and is of this moment, with no await from here
-        complete = !stopped && holds(sha256);
+        // the kind's last look (T8): the latest attempt, and the held read still names the file and is of this moment,
+        // with no await from here
+        complete = !stopped && attempt === attempts && holds(sha256);
         if (!complete) return null;
         answered = path;
         return path;

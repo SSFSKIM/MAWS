@@ -50,7 +50,8 @@ function world(options: WorldOptions = {}) {
   };
   const dir = scratch(cleanups, 'maws-task-kind-');
   const lines: string[] = [];
-  const owners = { value: options.owners === undefined ? [OWNER] : options.owners, before: null as (() => void) | null };
+  /** `before`: called as each lookup starts; `gate`: where set, the next lookup awaits it (and clears it). */
+  const owners = { value: options.owners === undefined ? [OWNER] : options.owners, before: null as (() => void) | null, gate: null as Promise<void> | null };
   const key = { value: options.key === undefined ? KEY : options.key, asked: 0 };
   const deps: TaskKindDeps = {
     source,
@@ -59,6 +60,9 @@ function world(options: WorldOptions = {}) {
     records,
     machineOwners: async () => {
       owners.before?.();
+      const held = owners.gate;
+      owners.gate = null;
+      if (held !== null) await held;
       return owners.value;
     },
     scratch: () => dir,
@@ -421,6 +425,58 @@ describe('a read bound to its stamp', () => {
     expect(await w.kind.read()).toBeNull();
   });
 
+  // The M3 re-review's Important: the slot a read is bound by is the latest-begun stamp's, taken at the read's entry
+  it('lets a stamp another began after bind nothing, so a read is still bound by the latest stamp', async () => {
+    const w = world();
+    w.source.tasks = [printed(1, { asker: sid(1), title: 'Superseded title' })];
+    const lookup = gate();
+    const looking = gate();
+    w.owners.gate = lookup.promise;
+    w.owners.before = () => looking.open();
+    const superseded = w.kind.stamp(); // a pass of a link that ended, held in its owner lookup
+    await looking.promise;
+    w.owners.before = null;
+    w.records.put(member(1, { state: 'idle', access: 'private' }));
+    expect(await w.kind.stamp()).not.toBeNull(); // the new link's pass: bound with the session private
+    w.records.put(member(1, { state: 'idle' })); // listed again
+    lookup.open();
+    expect(await superseded).toBeNull();
+    expect(await w.kind.read()).toBeNull(); // the bound is the private one's, and the session moved from it
+  });
+
+  it('takes the bound at a read’s entry: a stamp begun after the read began does not take the read from it', async () => {
+    const w = world();
+    w.source.tasks = [printed(1, { asker: sid(1) })];
+    await w.kind.stamp();
+    const reading = w.kind.read();
+    const stamping = w.kind.stamp();
+    expect(ids((await reading) as Whole)).toEqual(['t1']);
+    expect(await stamping).not.toBeNull();
+  });
+
+  // The M3 re-review's Critical: every answer a read takes is of a command it began after its own checks
+  it('starts no `whole()` while one of its own is in flight, and takes only the answer of one it began', async () => {
+    const w = world();
+    w.source.coalesce = true; // as the board's service hands a caller the answer of a command in flight
+    w.source.tasks = [printed(1, { asker: sid(1), title: 'Before the write' })];
+    await w.kind.stamp();
+    const running = gate();
+    const reached = gate();
+    w.source.wholeGate = running.promise;
+    w.source.onWhole = () => reached.open();
+    const first = w.kind.read();
+    await reached.promise;
+    w.source.onWhole = null;
+    w.source.wholeGate = null;
+    const second = w.kind.read();
+    await settle();
+    expect(w.source.calls.whole).toBe(1); // the second waits for the first to settle
+    w.source.tasks = [printed(1, { asker: sid(1), title: 'After the write' })];
+    running.open();
+    expect(((await first) as Whole).records[0]!.body).toMatchObject({ task: { title: 'Before the write' } });
+    expect(((await second) as Whole).records[0]!.body).toMatchObject({ task: { title: 'After the write' } });
+    expect(w.source.calls.whole).toBe(2);
+  });
 });
 
 describe('open (T8, up)', () => {
@@ -507,7 +563,10 @@ describe('open (T8, up)', () => {
   });
 
   // The M3 review's Important 3: a link that ended leaves its pass paging; a new link's open of the same file is its own
-  it('keeps a later attempt’s copy of the same file when an earlier one still paging fails', async () => {
+  it.each([
+    ['fails', true],
+    ['completes', false],
+  ])('keeps a later attempt’s copy of the same file when an earlier one still paging %s, and keeps none of the earlier one', async (_, fails) => {
     const w = world();
     const clip = w.source.hold(named('clip.mov', Buffer.alloc(1.5 * PAGE, 6), 'video/quicktime'));
     w.source.tasks = [printed(1, { asker: sid(1), files: [clip] })];
@@ -526,10 +585,11 @@ describe('open (T8, up)', () => {
     w.source.fileGate = null; // the later attempt pages through
     const later = await w.kind.open(clip.id as never);
     expect(later).not.toBeNull();
-    w.source.failing.add('file');
+    if (fails) w.source.failing.add('file');
     held.open();
-    expect(await earlier).toBeNull();
+    expect(await earlier).toBeNull(); // superseded: only the latest-begun attempt answers a path
     expect(fs.readFileSync(later!).equals(w.source.files.get(clip.id)!)).toBe(true);
+    expect(fs.readdirSync(w.dir)).toEqual([later!.slice(w.dir.length + 1)]);
   });
 });
 

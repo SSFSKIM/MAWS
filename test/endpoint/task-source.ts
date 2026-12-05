@@ -155,8 +155,21 @@ export class FakeTaskSource implements TaskSource {
     this.#watches.add(watch);
     return () => void this.#watches.delete(watch);
   }
-  async whole(): Promise<TaskWhole | null> {
+  /** Where true, a `whole()` called while one is in flight is handed that one's answer, as the board's service coalesces its readers. */
+  coalesce = false;
+  #inFlight: Promise<TaskWhole | null> | null = null;
+
+  whole(): Promise<TaskWhole | null> {
     this.calls.whole += 1;
+    if (this.coalesce && this.#inFlight !== null) return this.#inFlight;
+    const asked = this.#whole();
+    this.#inFlight = asked;
+    void asked.finally(() => {
+      if (this.#inFlight === asked) this.#inFlight = null;
+    });
+    return asked;
+  }
+  async #whole(): Promise<TaskWhole | null> {
     this.onWhole?.();
     const read = { seq: this.seq, set: this.set, tasks: structuredClone(this.tasks) };
     const failing = this.failing.has('whole');
