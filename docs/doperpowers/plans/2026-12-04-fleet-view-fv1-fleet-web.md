@@ -27,7 +27,7 @@ It is the first part of Fleet Web. The fleet and the message inbox are FV4's and
 - [x] (2026-12-04) The owner's two confirmations, given (the composite's R31 and R32): the icon is a distinct variant of desk-web's mark, named "Fleet", designed with the designer skill from one source asset; light only for now.
 - [x] (2026-12-04) The build started: master `15b48ff9d` (H1 whole) merged in, the parent restamped, H1's landed behaviour folded ("H1 as it landed").
 - [x] (2026-12-04) M2 — The app, its two Workers, and the gates' wiring. `1490c2138`..`495162282`, review fix `e274a0e18`; gate run 47467656402 green on `static,unit,e2e:fleet-web`; reviewed clean.
-- [ ] M3 — Pairing, and the Mac that refuses a passkey already listed. Built (`0d4228652`..`963531dac`; gate run 47471003909 green on `static,unit,e2e:fleet-web`; `e2e:desk-web-hub` queued for the Mac lane in run 47471932663); in review.
+- [x] (2026-12-04) M3 — Pairing, and the Mac that refuses a passkey already listed. `0d4228652`..`963531dac`; gate run 47471003909 green on `static,unit,e2e:fleet-web`; reviewed clean, its three display findings logged in `docs/tech-debt-tracker.md`. `e2e:desk-web-hub` (the real `admin pair` under desk-web's `cards-device`) runs on the hosted Macs, run 47480245795, before the landing.
 - [ ] M4 — Signing in, and the store as the page reads it.
 - [ ] M5 — The shell, its places, push and install.
 - [ ] M6 — The deploy's part, and the first landing.
