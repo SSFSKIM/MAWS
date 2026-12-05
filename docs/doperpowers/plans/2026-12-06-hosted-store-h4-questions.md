@@ -32,7 +32,7 @@ An agent on a Mac asks the owner a question on its sheet. Today the owner answer
 - [x] (2026-12-05) A third review round, asked for by the composite's writer after the second rewrote QS16, with the focus "QS16's waits, and QS7's notice rule, against the sheet's door and the engine": nine findings, and no further round. Folded with the sheet's holder's correction and the ruling on it (a press whose lines were appended is always answered so). Five changed the document (`stage` tests the keeper the endpoint's binding names now; "carried" is QS4's whole test; a read is bound to its own stamp call, and to the head its owners were read under, QS4; the newest question's id has a function of its own, QS8; M3's and M4's words for a status's `set` agree with QS12). The rest are limits, each with its reason (a refusal that comes before the kind is asked; three more ways a record's id is new or old at the hub; what a waiting press holds at the hub).
 - [x] (2026-12-05 21:41Z) M1 — the hub takes a question's id as a notice. Reviewed clean; `static,unit,probes` green on its head. The worker's own pattern is `QUESTION_ID` in `notice.ts`, which names `isStoreNoticeId` as the rule it copies.
 - [ ] The first part's pull request (M1), landed; the hub deployed to staging and to production from a master that holds it (the owner's act).
-- [ ] M2 — MAWS reads a press's lines.
+- [x] (2026-12-05 22:31Z) M2 — MAWS reads a press's lines. Reviewed clean after one fix round (a key's verdict read from each map's own entries; the snapshot's second inbox size read strictly, an unknown size verifying nothing); `static,unit,probes` green on its head.
 - [ ] M3 — the question kind syncs.
 - [ ] M4 — a Send is a press.
 - [ ] M5 — the acceptance on the hub's local runtime.
