@@ -482,7 +482,8 @@ test.describe('sessions', () => {
     const resumed = await launchOf(source);
     expect(resumed, 'the resume is a launch of its own').not.toBe(firstLaunch);
     expectServed(spawnRowOf(maws, source, resumed), 'the resume');
-    // M5 (A4): Session info reads the set the running session keeps, from its record, whatever the machine's default
+    // M5 (A4): Session info reads the set the running launch is served (its status's; the question sheet's C7), here the
+    // session's own, whatever the machine's default
     await mainTabById(page, `session:${await addressed(page, source)}`).click();
     await openSurface(page, 'Session info');
     const info = page.locator(`[data-session-info="${await addressed(page, source)}"]`);
