@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { privateNoticeId, taskNoticeId, TASK_KIND, type TaskBody } from '@shared/task-store/records';
 import { taskKind } from '../../src/endpoint/tasks/kind';
 import { StoreHub } from './store-hub';
-import { daemon, ENROLLED, enrolledState, scratch, until } from './store-rig';
+import { daemon, ENROLLED, enrolledState, scratch, sleep, until } from './store-rig';
 import { FakeRecords, member, OWNER, sid } from './fleet-support';
 import { FakeTaskSource, gate, named, printed } from './task-source';
 
@@ -27,7 +27,8 @@ async function machine() {
   const records = new FakeRecords();
   const source = new FakeTaskSource();
   const lines: string[] = [];
-  const start = (on = true) => {
+  /** `now`: the engine's clock and the kind's; `pollMs`: the engine's slow pass (an hour, unless a test sets it). */
+  const start = (on = true, options: { now?: () => number; pollMs?: number } = {}) => {
     let d: ReturnType<typeof daemon> | null = null;
     const kind = taskKind({
       source,
@@ -41,11 +42,11 @@ async function machine() {
         const of = state?.storeOf() ?? null;
         return state === undefined || of === null ? null : state.taskNoticeKey(of);
       },
-      now: Date.now,
+      now: options.now ?? Date.now,
       log: (line) => void lines.push(line),
     });
     kind.start();
-    d = daemon(stateDir, hub, [kind]);
+    d = daemon(stateDir, hub, [kind], { ...(options.now === undefined ? {} : { now: options.now }), ...(options.pollMs === undefined ? {} : { timing: { pollMs: options.pollMs } }) });
     const stop = async () => {
       kind.stop();
       await d!.stop();
@@ -62,6 +63,8 @@ const heldIds = (hub: StoreHub) => held(hub).map((r) => r.envelope.id);
 /** Every body the machine sent: lists, records, and each file's bytes. */
 const uploaded = (hub: StoreHub) => JSON.stringify(hub.seen.filter((s) => s.call === 'list' || s.call === 'records').map((s) => s.body)) + [...hub.files.values()].map((b) => b.toString('latin1')).join('');
 const putsOf = (hub: StoreHub) => hub.calls('bytes-put').length;
+/** The bodies of every call of `call` the machine sent, as text. */
+const sentAs = (hub: StoreHub, call: 'list' | 'records') => JSON.stringify(hub.calls(call).map((s) => s.body));
 
 /** Sessions sid(1) listed and sid(2) private, held by the endpoint (sminos restates them at each daemon's link: `link()`). */
 function sessions(m: Machine) {
@@ -191,6 +194,62 @@ describe('clause 8: private, and whose', () => {
   });
 });
 
+// The M3 review's Critical 1, through the engine: what the hub is sent is a projection of the stamp it is sent under
+describe('a read bound to its stamp, through the engine', () => {
+  it('sends no record of a task whose session was listed for a moment across a read made under a stamp that found it private', async () => {
+    const m = await machine();
+    m.records.put(member(1, { state: 'idle', access: 'private' }));
+    m.records.put(member(2, { state: 'idle', access: 'private' }));
+    m.source.tasks = [printed(1, { asker: sid(1), title: 'Momentary title' })];
+    const { d } = m.start();
+    m.records.link();
+    d.connect();
+    await until(() => m.hub.list(TASK_KIND)?.status.private[0]?.count === 1, 'the count');
+    await d.idle();
+    const list = m.hub.hold('list', TASK_KIND);
+    let armed = true;
+    m.source.onWhole = () => {
+      if (!armed) return;
+      armed = false;
+      m.records.put(member(1, { state: 'idle' })); // listed while sminos task list runs
+    };
+    m.source.replace(); // a write of the board: a stamp, private, and a read made under it
+    await list.reached;
+    m.records.put(member(1, { state: 'idle', access: 'private' })); // private again before anything more is sent
+    list.release();
+    await until(() => m.hub.list(TASK_KIND)?.status.private[0]?.count === 1 && heldIds(m.hub).length === 0, 'the count again');
+    await d.idle();
+    expect(sentAs(m.hub, 'records')).not.toContain('Momentary title');
+    expect(heldIds(m.hub)).toEqual([]);
+  });
+
+  it('sends nothing of a board written while sminos task list ran: the next list is read from the board as written', async () => {
+    const m = await machine();
+    sessions(m);
+    const { d } = m.start();
+    m.records.link();
+    d.connect();
+    await until(() => m.hub.list(TASK_KIND) !== null, 'the empty list');
+    await d.idle();
+    const running = gate();
+    const reached = gate();
+    m.source.wholeGate = running.promise;
+    m.source.onWhole = () => reached.open();
+    m.source.tasks = [printed(1, { asker: sid(1), title: 'Written over title' })];
+    m.source.replace();
+    await reached.promise; // the reader has read the board: t1, its outcomes going to a listed session
+    m.source.tasks = [printed(1, { asker: sid(1), target: sid(2), title: 'Written over title' })]; // written: they go to a private one now
+    m.source.wholeGate = null;
+    m.source.onWhole = null;
+    m.source.replace();
+    running.open();
+    await until(() => m.hub.list(TASK_KIND)?.status.private[0]?.count === 1, 'the count');
+    await d.idle();
+    expect(sentAs(m.hub, 'list')).not.toContain('"t1"');
+    expect(sentAs(m.hub, 'records')).not.toContain('Written over title');
+  });
+});
+
 describe('clause 12: the switch', () => {
   it('sends an empty list that says off once the kind is off after a sync, and asks the source for nothing', async () => {
     const m = await machine();
@@ -236,19 +295,29 @@ describe('a quiet machine (T6)', () => {
     expect(heldIds(m.hub)).toEqual(['t1']);
   });
 
-  it('reads nothing for an hour of sessions going between work and waiting, and once for a session that stops or moves', async () => {
+  it('reads nothing for an hour of sessions going between work and waiting, slow passes among it, and once for a session that stops or moves', async () => {
     const m = await machine();
     sessions(m);
     m.source.tasks = [printed(1, { asker: sid(1) })];
-    const { d } = m.start();
+    const clock = { now: Date.now() };
+    const { d, kind } = m.start(true, { now: () => clock.now, pollMs: 25 });
     m.records.link();
     d.connect();
     await until(() => heldIds(m.hub).length === 1, 'the task held');
     await d.idle();
     const reads = m.source.calls.whole;
-    for (let i = 0; i < 60; i++) m.records.put(member(1, { state: i % 2 === 0 ? 'working' : 'waiting' }));
+    const stamps = m.source.calls.stamp;
+    const stamp = await kind.stamp();
+    // an hour on the injected clock, a minute a step, the engine's slow pass crossing it
+    for (let minute = 0; minute < 60; minute++) {
+      clock.now += 60_000;
+      m.records.put(member(1, { state: minute % 2 === 0 ? 'working' : 'waiting' }));
+      await sleep(30);
+    }
     await d.idle();
+    expect(m.source.calls.stamp - stamps).toBeGreaterThan(20); // the slow passes asked the stamp
     expect(m.source.calls.whole).toBe(reads);
+    expect(await kind.stamp()).toBe(stamp);
     m.records.put(member(1, { state: 'stopped' }));
     await until(() => m.source.calls.whole === reads + 1, 'one read');
     await d.idle();

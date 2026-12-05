@@ -1,7 +1,8 @@
 // The board's kind of the hosted store, by itself (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T3 to T6
-// and T8's "Up"; M3): its word for linked, its stamp, its read and its `open`, over the scripted source
-// (task-source.ts) and the endpoint's records as Fleet View's suites script them (fleet-support.ts), with no engine and no
-// hub. What reaches the hub through the engine is task-sync.test.ts'. The notice key's file is the endpoint state's.
+// and T8's "Up"; M3): its word for linked, its stamp and the bound a stamp sets, its read and the read it holds, and its
+// `open`, over the scripted source (task-source.ts) and the endpoint's records as Fleet View's suites script them
+// (fleet-support.ts), with no engine and no hub. What reaches the hub through the engine is task-sync.test.ts'. The
+// notice key's file is the endpoint state's.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -22,23 +23,44 @@ afterEach(() => {
 });
 
 const KEY = new Uint8Array(32).fill(7);
+const PAGE = 1024 * 1024; // ATTACHED_PAGE_BYTES
 
-type WorldOptions = { on?: boolean; owners?: string[] | null; key?: Uint8Array | null; linkWaitMs?: number };
+type WorldOptions = { on?: boolean; boardOff?: boolean; owners?: string[] | null; key?: Uint8Array | null; linkWaitMs?: number };
+type Whole = Extract<KindRead, { form: 'whole' }>;
 
 /** A kind over a scripted source and the endpoint's records, linked, two sessions held: sid(1) listed, sid(2) private. */
 function world(options: WorldOptions = {}) {
   const source = new FakeTaskSource();
-  const records = new FakeRecords();
+  source.boardOn = options.boardOff !== true;
+  const fake = new FakeRecords();
+  /** The kind's subscriptions to the records that are live. */
+  const live = { seen: 0 };
+  const records: TaskKindDeps['records'] = {
+    sessions: () => fake.sessions(),
+    get: (session) => fake.get(session),
+    recordOf: (session) => fake.recordOf(session),
+    onSeen: (listener) => {
+      live.seen += 1;
+      const off = fake.onSeen(listener);
+      return () => {
+        live.seen -= 1;
+        off();
+      };
+    },
+  };
   const dir = scratch(cleanups, 'maws-task-kind-');
   const lines: string[] = [];
-  const owners = { value: options.owners === undefined ? [OWNER] : options.owners };
+  const owners = { value: options.owners === undefined ? [OWNER] : options.owners, before: null as (() => void) | null };
   const key = { value: options.key === undefined ? KEY : options.key, asked: 0 };
   const deps: TaskKindDeps = {
     source,
     on: options.on ?? true,
     timing: { linkWaitMs: options.linkWaitMs ?? 50 },
     records,
-    machineOwners: async () => owners.value,
+    machineOwners: async () => {
+      owners.before?.();
+      return owners.value;
+    },
     scratch: () => dir,
     noticeKey: () => {
       key.asked += 1;
@@ -50,19 +72,26 @@ function world(options: WorldOptions = {}) {
   const kind = taskKind(deps);
   cleanups.push(() => kind.stop());
   kind.start();
-  records.put(member(1, { state: 'idle' }));
-  records.put(member(2, { state: 'idle', access: 'private' }));
-  records.link();
-  return { source, records, kind, dir, lines, owners, key };
+  fake.put(member(1, { state: 'idle' }));
+  fake.put(member(2, { state: 'idle', access: 'private' }));
+  fake.link();
+  return { source, records: fake, live, kind, dir, lines, owners, key };
 }
+type World = ReturnType<typeof world>;
 
-const read = async (kind: ReturnType<typeof taskKind>): Promise<Extract<KindRead, { form: 'whole' }>> => {
-  const answer = await kind.read();
-  expect(answer).not.toBeNull();
-  return answer as Extract<KindRead, { form: 'whole' }>;
+/** A stamp, as the engine asks one, and the read it binds. */
+const readNow = async (kind: World['kind']): Promise<KindRead | null> => {
+  await kind.stamp();
+  return kind.read();
 };
-const ids = (answer: Extract<KindRead, { form: 'whole' }>) => answer.records.map((record) => record.envelope.id);
+const read = async (kind: World['kind']): Promise<Whole> => {
+  const answer = await readNow(kind);
+  expect(answer).not.toBeNull();
+  return answer as Whole;
+};
+const ids = (answer: Whole) => answer.records.map((record) => record.envelope.id);
 const opening = (task: Record<string, unknown>) => readStoreTask(task, 7)!.opening;
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('TaskLink (T4)', () => {
   it('is linked from a restatement’s done to the link’s end or the next opening, and its generation rises at each turn', () => {
@@ -110,9 +139,9 @@ describe('the stamp (T6)', () => {
   it('is null while not linked, while the owners cannot be read or are none, and while there is no sminos home', async () => {
     const w = world();
     expect(await w.kind.stamp()).not.toBeNull();
-    w.records.tell('opened');
+    w.records.tell('ended');
     expect(await w.kind.stamp()).toBeNull();
-    w.records.tell('done');
+    w.records.link();
     w.owners.value = null;
     expect(await w.kind.stamp()).toBeNull();
     w.owners.value = [];
@@ -121,6 +150,15 @@ describe('the stamp (T6)', () => {
     w.source.home = false;
     expect(await w.kind.stamp()).toBeNull();
     expect(w.source.spineCalls).toBe(0);
+  });
+
+  it('waits for a restatement that is open, up to its bound, and answers once it is done', async () => {
+    const w = world({ linkWaitMs: 30 });
+    w.records.tell('opened');
+    expect(await w.kind.stamp()).toBeNull();
+    const stamping = w.kind.stamp();
+    w.records.tell('done');
+    expect(await stamping).not.toBeNull();
   });
 
   it('moves when a session starts, stops, leaves, arrives, changes its access or project, and not between work and waiting', async () => {
@@ -168,7 +206,7 @@ describe('the stamp (T6)', () => {
     expect(w.source.spineCalls).toBe(0);
   });
 
-  it('is a constant for a kind that is off, which asks its source for nothing', async () => {
+  it('is a constant for a kind that is off, which asks its source for nothing and listens to nothing', async () => {
     const w = world({ on: false });
     const off = await w.kind.stamp();
     expect(off).not.toBeNull();
@@ -177,31 +215,40 @@ describe('the stamp (T6)', () => {
     expect(await w.kind.stamp()).toBe(off);
     expect(await w.kind.read()).toEqual({ form: 'whole', status: { on: false, set: null, private: [] }, records: [] });
     expect(await w.kind.admit({} as never)).toEqual({ ok: false, refusal: 'switched-off' });
-    expect(await w.kind.open('a'.repeat(64))).toBeNull();
+    expect(await w.kind.open('a'.repeat(64) as never)).toBeNull();
     const stop = w.kind.watch(() => {});
     stop();
     expect(Object.values(w.source.calls).every((n) => n === 0)).toBe(true);
-    expect(w.source.watching).toBe(0);
+    expect([w.source.watching, w.live.seen]).toEqual([0, 0]);
   });
 
-  it('says off, as a kind that is off, where the board’s own switch is off', async () => {
-    const w = world();
-    w.source.boardOn = false;
+  it('says off, as a kind that is off, where the board’s own switch is off, and then watches nothing', async () => {
+    // a kind on a board whose switch is off, started and watched as the endpoint starts and watches one
+    const w = world({ boardOff: true });
+    let told = 0;
+    w.kind.watch(() => (told += 1));
     w.source.tasks = [printed(1, { asker: sid(1) })];
-    const off = await w.kind.stamp();
+    const constant = await w.kind.stamp();
     w.source.replace();
-    expect(await w.kind.stamp()).toBe(off);
+    expect(await w.kind.stamp()).toBe(constant);
     expect(await w.kind.read()).toEqual({ form: 'whole', status: { on: false, set: null, private: [] }, records: [] });
     expect(await w.kind.admit({} as never)).toEqual({ ok: false, refusal: 'switched-off' });
+    await settle();
+    expect([w.source.watching, w.live.seen]).toEqual([0, 0]);
+    w.records.put(member(1, { state: 'stopped' }));
+    w.kind.headMoved();
+    w.source.changed();
+    expect(told).toBe(0);
     expect(w.source.spineCalls).toBe(0);
   });
 });
 
 describe('the watch (T6)', () => {
-  it('is told by the store’s directory, by a session that moves the stamp, by the link’s turn and by a change of the head, and not by work and waiting', () => {
+  it('is told by the store’s directory, by a session that moves the stamp, by the link’s turn and by a change of the head, and not by work and waiting', async () => {
     const w = world();
     let told = 0;
     const stop = w.kind.watch(() => (told += 1));
+    await settle(); // the store's directory is watched once the board's switch has answered
     w.source.changed();
     expect(told).toBe(1);
     w.records.put(member(1, { state: 'working' }));
@@ -271,13 +318,20 @@ describe('a read (T3, T4)', () => {
     expect(answer.status.private[0]!.notices).toEqual(Array.from({ length: 32 }, (_, i) => privateNoticeId(KEY, `t${40 - i}`, 1)));
   });
 
-  it('asks for the notice key only where a private task is open and blocking, and sends no list where it cannot be had', async () => {
+  it('asks for the notice key only where a private task is open and blocking; without one it sends the count with no ids, and asks again at the next read', async () => {
     const w = world({ key: null });
     w.source.tasks = [printed(1, { asker: sid(1) }), printed(2, { asker: sid(2), class: 'needed' })];
     expect((await read(w.kind)).status.private).toEqual([{ owners: [OWNER], count: 1, notices: [] }]);
     expect(w.key.asked).toBe(0);
     w.source.tasks.push(printed(3, { asker: sid(2) }));
-    expect(await w.kind.read()).toBeNull();
+    const without = await read(w.kind);
+    expect(ids(without)).toEqual(['t1']);
+    expect(without.status.private).toEqual([{ owners: [OWNER], count: 2, notices: [] }]);
+    await read(w.kind);
+    expect(w.key.asked).toBe(2);
+    expect(w.lines.filter((line) => line.includes('notice key'))).toHaveLength(1);
+    w.key.value = KEY;
+    expect((await read(w.kind)).status.private[0]!.notices).toEqual([privateNoticeId(KEY, 't3', 1)]);
     expect(w.lines.join('\n')).not.toContain('Task number');
   });
 
@@ -293,66 +347,36 @@ describe('a read (T3, T4)', () => {
     expect((await read(w.kind)).records[0]!.envelope.notice!.id).not.toBe(deferred!.id);
   });
 
-  it('answers null, having loaded no spine, while not linked once a restatement that is open has had its bound', async () => {
-    const w = world({ linkWaitMs: 30 });
-    w.source.tasks = [printed(1, { asker: sid(1) })];
-    w.records.tell('opened');
-    expect(await w.kind.read()).toBeNull();
-    w.records.tell('ended');
-    expect(await w.kind.read()).toBeNull();
-    expect(w.source.spineCalls).toBe(0);
-    w.records.tell('opened');
-    const reading = w.kind.read();
-    w.records.tell('done');
-    expect(ids((await reading) as Extract<KindRead, { form: 'whole' }>)).toEqual(['t1']);
-  });
-
-  it('answers null, having loaded no spine, where there is no sminos home or no owner to count for', async () => {
+  it('answers null, having loaded no spine, where no stamp bound it or the last stamp was null', async () => {
     const w = world();
     w.source.tasks = [printed(1, { asker: sid(1) })];
+    expect(await w.kind.read()).toBeNull(); // no stamp yet
     w.source.home = false;
-    expect(await w.kind.read()).toBeNull();
+    expect(await readNow(w.kind)).toBeNull();
     w.source.home = true;
     w.owners.value = [];
-    expect(await w.kind.read()).toBeNull();
-    expect(w.source.spineCalls).toBe(0);
-  });
-
-  it('answers null where the board could not be read, where a task does not read, and where the owners are none', async () => {
-    const w = world();
-    w.source.tasks = [printed(1, { asker: sid(1) })];
-    w.source.failing.add('whole');
-    expect(await w.kind.read()).toBeNull();
-    w.source.failing.delete('whole');
-    w.source.tasks.push({ id: 't2', title: 'no asker' });
-    expect(await w.kind.read()).toBeNull();
-    w.source.tasks.pop();
-    w.owners.value = [];
-    expect(await w.kind.read()).toBeNull();
+    expect(await readNow(w.kind)).toBeNull();
     w.owners.value = [OWNER];
+    w.records.tell('ended');
+    expect(await readNow(w.kind)).toBeNull();
+    expect(w.source.spineCalls).toBe(0);
+    w.records.link();
     expect(ids(await read(w.kind))).toEqual(['t1']);
   });
 
-  it('judges privacy in the step after the board’s answer: a session that turns private while the board is read is in no record of that read', async () => {
-    const w = world();
-    w.source.tasks = [printed(1, { asker: sid(1) }), printed(3, { asker: sid(1), class: 'needed' })];
-    w.source.onWhole = () => w.records.put(member(1, { state: 'idle', access: 'private' })); // the board's answer is taken before it
-    const answer = await read(w.kind);
-    expect(answer.records).toEqual([]);
-    expect(answer.status.private).toEqual([{ owners: [OWNER], count: 2, notices: [privateNoticeId(KEY, 't1', 1)] }]);
-  });
-
-  it('answers null where linked turned while the board was read', async () => {
+  it('answers null where the board could not be read and where a task does not read', async () => {
     const w = world();
     w.source.tasks = [printed(1, { asker: sid(1) })];
-    w.source.onWhole = () => {
-      w.records.tell('opened');
-      w.records.tell('done');
-    };
-    expect(await w.kind.read()).toBeNull();
+    w.source.failing.add('whole');
+    expect(await readNow(w.kind)).toBeNull();
+    w.source.failing.delete('whole');
+    w.source.tasks.push({ id: 't2', title: 'no asker' });
+    expect(await readNow(w.kind)).toBeNull();
+    w.source.tasks.pop();
+    expect(ids(await read(w.kind))).toEqual(['t1']);
   });
 
-  it('names a task’s files only from a reader of the set’s version 7 or later, and logs once a task that names more than 64', async () => {
+  it('logs once a task that names more than 64 files, and names a task’s files only from a reader of the set’s version 7 or later', async () => {
     const w = world();
     const files = Array.from({ length: 70 }, (_, i) => named(`shot-${i}.png`, `bytes of ${i}`).named);
     w.source.tasks = [printed(1, { asker: sid(1), files: files.slice(0, 20), comments: [{ seq: 2, at: '2026-12-01T10:00:00.000Z', by: 'agent', text: 'more', files: files.slice(20) }] })];
@@ -366,10 +390,43 @@ describe('a read (T3, T4)', () => {
   });
 });
 
-describe('open (T8, up)', () => {
-  it('copies a file through the source in pages into the kind’s scratch, answers its path, and removes the copy before it at the next open', async () => {
+// The M3 review's Critical 1: a read answers a projection only of exactly what the stamp before it digested
+describe('a read bound to its stamp', () => {
+  it.each([
+    ['a session that turns private', (w: World) => w.records.put(member(1, { state: 'idle', access: 'private' }))],
+    ['a private session that turns listed', (w: World) => w.records.put(member(2, { state: 'idle' }))],
+    ['a store’s file replaced', (w: World) => w.source.replace()],
+    ['sminos restating its sessions', (w: World) => (w.records.tell('opened'), w.records.tell('done'))],
+  ])('answers null, having loaded no spine, for %s between the stamp and the read', async (_, move) => {
     const w = world();
-    const big = named('clip.mov', Buffer.alloc(2.5 * 1024 * 1024, 3), 'video/quicktime');
+    w.source.tasks = [printed(1, { asker: sid(1) }), printed(2, { asker: sid(2) })];
+    await w.kind.stamp();
+    move(w);
+    expect(await w.kind.read()).toBeNull();
+    expect(w.source.spineCalls).toBe(0);
+    expect(await readNow(w.kind)).not.toBeNull(); // a fresh stamp binds the read again
+  });
+
+  it.each([
+    ['a session that turns private', (w: World) => w.records.put(member(1, { state: 'idle', access: 'private' }))],
+    ['a private session that turns listed', (w: World) => w.records.put(member(2, { state: 'idle' }))],
+    ['a store’s file replaced', (w: World) => w.source.replace()],
+    ['sminos restating its sessions', (w: World) => (w.records.tell('opened'), w.records.tell('done'))],
+    ['the machine’s owners moving', (w: World) => (w.owners.value = [OWNER, OTHER].sort())],
+  ])('answers null for %s while the board is read', async (_, move) => {
+    const w = world();
+    w.source.tasks = [printed(1, { asker: sid(1) }), printed(2, { asker: sid(2) })];
+    await w.kind.stamp();
+    w.source.onWhole = () => move(w);
+    expect(await w.kind.read()).toBeNull();
+  });
+
+});
+
+describe('open (T8, up)', () => {
+  it('copies a file the held read named through the source in pages into a copy of its own, and removes the copy before it at the next open', async () => {
+    const w = world();
+    const big = named('clip.mov', Buffer.alloc(2.5 * PAGE, 3), 'video/quicktime');
     const small = named('shot.png', 'a picture');
     w.source.hold(big);
     w.source.hold(small);
@@ -381,7 +438,8 @@ describe('open (T8, up)', () => {
     const first = await w.kind.open(big.named.id as never);
     expect(first).not.toBeNull();
     expect(fs.readFileSync(first!).equals(big.data)).toBe(true);
-    expect(pages).toEqual([0, 1024 * 1024, 2 * 1024 * 1024]);
+    expect(pages).toEqual([0, PAGE, 2 * PAGE]);
+    expect(fs.readdirSync(w.dir)).toEqual([first!.slice(w.dir.length + 1)]); // the stale copy swept at the first open
     const second = await w.kind.open(small.named.id as never);
     expect(fs.readFileSync(second!, 'utf8')).toBe('a picture');
     expect(fs.existsSync(first!)).toBe(false);
@@ -390,33 +448,88 @@ describe('open (T8, up)', () => {
     expect(fs.readdirSync(w.dir)).toHaveLength(0);
   });
 
-  it('answers null for a file the source cannot give', async () => {
+  it('answers null for a file no held read names, and for one the source cannot give', async () => {
     const w = world();
-    expect(await w.kind.open('f'.repeat(64) as never)).toBeNull();
-    w.source.hold(named('shot.png', 'a picture'));
+    const shot = w.source.hold(named('shot.png', 'a picture'));
+    const other = w.source.hold(named('other.png', 'another picture'));
+    expect(await w.kind.open(shot.id as never)).toBeNull(); // no read held yet
+    w.source.tasks = [printed(1, { asker: sid(1), files: [shot] }), printed(2, { asker: sid(2), files: [other] })];
+    await read(w.kind);
+    expect(await w.kind.open(other.id as never)).toBeNull(); // a private task's file
     w.source.failing.add('file');
-    expect(await w.kind.open(named('shot.png', 'a picture').named.id as never)).toBeNull();
+    expect(await w.kind.open(shot.id as never)).toBeNull();
+    w.source.failing.delete('file');
+    w.source.files.delete(shot.id);
+    expect(await w.kind.open(shot.id as never)).toBeNull();
+    w.kind.enrollmentChanged();
+    w.source.hold(named('shot.png', 'a picture'));
+    expect(await w.kind.open(shot.id as never)).toBeNull(); // the held read dropped with the enrollment
+    expect(w.source.calls.file).toBe(2);
+  });
+
+  // The M3 review's Critical 2: open begins only under the read that named the file, as it still is
+  it.each([
+    ['its session turned private', (w: World) => w.records.put(member(1, { state: 'idle', access: 'private' }))],
+    ['the store’s file was replaced', (w: World) => w.source.replace()],
+    ['sminos restated its sessions', (w: World) => (w.records.tell('opened'), w.records.tell('done'))],
+  ])('answers null, asking the source nothing, where since the held read %s', async (_, move) => {
+    const w = world();
+    const shot = w.source.hold(named('shot.png', 'a picture'));
+    w.source.tasks = [printed(1, { asker: sid(1), files: [shot] })];
+    await read(w.kind);
+    move(w);
+    expect(await w.kind.open(shot.id as never)).toBeNull();
+    expect(w.source.calls.file).toBe(0);
   });
 
   it.each([
-    ['a session turns private', (w: ReturnType<typeof world>) => w.records.put(member(1, { state: 'idle', access: 'private' }))],
-    ['the store’s file is replaced', (w: ReturnType<typeof world>) => w.source.replace()],
-    ['sminos restates its sessions', (w: ReturnType<typeof world>) => (w.records.tell('opened'), w.records.tell('done'))],
+    ['a session turns private', (w: World) => w.records.put(member(1, { state: 'idle', access: 'private' }))],
+    ['the store’s file is replaced', (w: World) => w.source.replace()],
+    ['sminos restates its sessions', (w: World) => (w.records.tell('opened'), w.records.tell('done'))],
   ])('answers null, and keeps no copy, where %s while it copies', async (_, move) => {
     const w = world();
-    const clip = w.source.hold(named('clip.mov', Buffer.alloc(1.5 * 1024 * 1024, 5), 'video/quicktime'));
+    const clip = w.source.hold(named('clip.mov', Buffer.alloc(1.5 * PAGE, 5), 'video/quicktime'));
     w.source.tasks = [printed(1, { asker: sid(1), files: [clip] })];
     await read(w.kind);
     const held = gate();
+    const reached = gate();
     w.source.onFile = (_id, offset) => {
-      if (offset > 0) w.source.fileGate = held.promise;
+      if (offset === 0) return;
+      w.source.fileGate = held.promise;
+      reached.open();
     };
     const copying = w.kind.open(clip.id as never);
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await reached.promise;
     move(w);
     held.open();
     expect(await copying).toBeNull();
     expect(fs.readdirSync(w.dir)).toEqual([]);
+  });
+
+  // The M3 review's Important 3: a link that ended leaves its pass paging; a new link's open of the same file is its own
+  it('keeps a later attempt’s copy of the same file when an earlier one still paging fails', async () => {
+    const w = world();
+    const clip = w.source.hold(named('clip.mov', Buffer.alloc(1.5 * PAGE, 6), 'video/quicktime'));
+    w.source.tasks = [printed(1, { asker: sid(1), files: [clip] })];
+    await read(w.kind);
+    const held = gate();
+    const reached = gate();
+    let armed = false;
+    w.source.onFile = (_id, offset) => {
+      if (offset === 0 || armed) return;
+      armed = true;
+      w.source.fileGate = held.promise;
+      reached.open();
+    };
+    const earlier = w.kind.open(clip.id as never);
+    await reached.promise;
+    w.source.fileGate = null; // the later attempt pages through
+    const later = await w.kind.open(clip.id as never);
+    expect(later).not.toBeNull();
+    w.source.failing.add('file');
+    held.open();
+    expect(await earlier).toBeNull();
+    expect(fs.readFileSync(later!).equals(w.source.files.get(clip.id)!)).toBe(true);
   });
 });
 
