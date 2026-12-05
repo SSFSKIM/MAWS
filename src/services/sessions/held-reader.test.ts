@@ -7,6 +7,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import { fakeClock, fakeSessions, ready } from '../../../test/support/board-waker';
 import { heldKey, type HeldEntry, type HeldTaken } from '../sheet/held';
 import { START_RETRIES_MS } from '../sheet/owed';
+import { PENDING_MESSAGE_REFUSAL } from './start-guards';
 import { Work } from '../work';
 import { startHeldReader, type HeldReader } from './held-reader';
 
@@ -41,6 +42,7 @@ function harness(disk: { taken: HeldTaken } = { taken: { started: {}, passed: []
     sessions: {
       byEngineId: sessions.byEngineId,
       onChange: sessions.onChange,
+      onMessageCleared: sessions.onMessageCleared,
       acquire: async (appSessionId, reason, options, to) => {
         bound.push(to.engineSessionId);
         const scripted = launches.shift();
@@ -200,6 +202,21 @@ describe('the held reader', () => {
     h.fake.change(B); // the person acted: judged again
     await h.settle();
     expect(h.acquired()).toEqual([A, B, A, B]);
+  });
+
+  // the L4 panel's scalpel-1#3: "Back to editing" lets a retained message go without changing the session's record, so
+  // the session service's clear signal is what tells the reader a refusal for it may be tried again
+  it('tries a start refused for a message the person left waiting again once that message is let go', async () => {
+    const h = harness();
+    h.fake.add(A, S1);
+    h.fake.outcomes.push({ status: 'refused', appSessionId: A, reason: 'busy', message: PENDING_MESSAGE_REFUSAL } as never);
+    await h.publish([entry(S1, 1)]);
+    expect(h.acquired()).toEqual([A]);
+    await h.publish([entry(S1, 1)]);
+    expect(h.acquired(), 'refused until the person acts').toEqual([A]);
+    h.fake.messageCleared(A);
+    await h.settle();
+    expect(h.acquired()).toEqual([A, A]);
   });
 
   it('acts on nothing in a listing it cannot read', async () => {

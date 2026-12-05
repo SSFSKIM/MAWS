@@ -11,7 +11,8 @@
 // (a record that moved on to another, a /clear or a continuation, is not started for it); a stop checked after every
 // await. A pass is asked by a change of the listing (a directory watch, never a timer, so an absent listing costs
 // nothing), by a change of the index for a session the last pass left listed (its process gone, a refusal the person
-// acted on), and by a failed start's retry.
+// acted on), by a message the person left waiting let go (the session service's clear signal), and by a failed start's
+// retry.
 //
 // Which sessions it acts on. A listed session is one sminos marked at MAWS's own `release` on this machine and that no
 // process runs, so the listing is the word that MAWS released it: MAWS's own memory of the release (the engine host's
@@ -53,6 +54,9 @@ export interface HeldReaderDeps {
     byEngineId(session: string): SessionRecord | null;
     onChange(listener: (appSessionId: AppSessionId) => void): () => void;
     acquire(appSessionId: AppSessionId, reason: 'resume', options: { requireEmptyMessage: true }, bound: { engineSessionId: string; onLaunched: () => void }): Promise<AcquireOutcome>;
+    // the session service's word that a message retained for a session was let go with no change to its record ("Back to
+    // editing"): a start refused for it may be tried again (the board waker's seam, ../task-board/waker.ts)
+    onMessageCleared?(listener: (appSessionId: AppSessionId) => void): () => void;
   };
   taken?: { read(): Promise<HeldTaken>; write(taken: HeldTaken): Promise<void> }; // what it took, kept for mawsd's watch and the next load
   host: { want?(): Promise<void> };
@@ -331,6 +335,11 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
     }
     if (cleared || dropped || watched.has(appSessionId)) request();
   });
+  // a message the person left waiting let go (the L4 panel's scalpel-1#3): its refusal is judged again, as at a change
+  const offCleared =
+    deps.sessions.onMessageCleared?.((appSessionId) => {
+      if (refused.delete(appSessionId)) request();
+    }) ?? (() => {});
 
   // the home's wait is no work of the root's (the engine's environment can be read long after the load): a release
   // meanwhile leaves it to find the reader stopped
@@ -360,6 +369,7 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
       quiesce();
       stopped = true;
       offChange();
+      offCleared();
       watcher?.close();
       watcher = null;
     },

@@ -767,6 +767,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
           byEngineId: (engineSessionId) => index.sessions.getByEngineId(engineSessionId as SessionId),
           onChange: (listener) => index.sessions.onChange((record) => listener(record.appId)),
           acquire: (appSessionId, reason, options, bound) => service.acquire(appSessionId, reason, options, bound),
+          onMessageCleared: (listener) => service.onMessageCleared(listener), // "Back to editing" (the L4 panel's scalpel-1#3)
         },
         taken: { read: () => readHeldTaken(heldTakenFile), write: (taken) => atomicWriteFile(heldTakenFile, serializeHeldTaken(taken)) }, // read by mawsd's watch too
         host: { want: () => hosts.want?.('held') ?? Promise.resolve() },
