@@ -42,6 +42,7 @@ import {
   type StoreSessionCall,
   type StoreStreamRead,
 } from 'org-protocol';
+import { PUSH_KEY_PATH, type PushKey } from 'desk-hub/protocol';
 
 /** The feed's socket as the page reads it: text frames, and how it closed. */
 export type FeedSocket = {
@@ -87,6 +88,8 @@ export class StoreRefused extends Error {
     readonly detail?: string,
     /** A press's refusal by the hub's check (`press-refused`). */
     readonly refusal?: string,
+    /** What the hub said of it, in its words. */
+    readonly said?: string,
   ) {
     super(`${status} ${error}${detail === undefined ? '' : ` (${detail})`}${refusal === undefined ? '' : ` ${refusal}`}`);
   }
@@ -197,6 +200,12 @@ export class StoreClient {
     return this.#call(STORE_MEMBER_PATHS.push, { method: 'DELETE', headers: JSON_TYPE, body: JSON.stringify({ v: 1, endpoint }) }, isDone).then(() => {});
   }
 
+  /** The hub's push key, the `applicationServerKey` a subscription is made under: one of the hub's older routes the
+   * site hands on, answered under Access alone. */
+  async pushKey(): Promise<string> {
+    return (await this.#call(PUSH_KEY_PATH, {}, isPushKey)).key;
+  }
+
   /** The feed's socket. */
   feed(): Promise<FeedSocket> {
     return this.transport.connect(STORE_MEMBER_PATHS.socket);
@@ -233,16 +242,18 @@ export class StoreClient {
     }
     if (response.status === 403 && refused.error === 'not-a-member') this.#tell('not-a-member');
     if (response.status === 401 && refused.error === 'no-session' && !signIn) this.#tell(readLost(refused.detail));
-    throw new StoreRefused(response.status, refused.error, refused.detail, refused.refusal);
+    throw new StoreRefused(response.status, refused.error, refused.detail, refused.refusal, refused.message);
   }
 }
+
+const isPushKey = (value: unknown): value is PushKey => typeof (value as Partial<PushKey> | null)?.key === 'string' && (value as PushKey).key.length > 0;
 
 const isDone = (value: unknown): value is { v: 1 } => typeof value === 'object' && value !== null && (value as { v?: unknown }).v === 1;
 
 /** A refusal's body, read loosely: the hub's own `error`s are Z4's, the site's and the older guard's are their own. */
-function refusalOf(body: unknown): { error: string; detail?: string; refusal?: string } | null {
+function refusalOf(body: unknown): { error: string; detail?: string; refusal?: string; message?: string } | null {
   if (typeof body !== 'object' || body === null) return null;
-  const { error, detail, refusal } = body as Record<string, unknown>;
+  const { error, detail, refusal, message } = body as Record<string, unknown>;
   if (typeof error !== 'string') return null;
-  return { error, ...(typeof detail === 'string' ? { detail } : {}), ...(typeof refusal === 'string' ? { refusal } : {}) };
+  return { error, ...(typeof detail === 'string' ? { detail } : {}), ...(typeof refusal === 'string' ? { refusal } : {}), ...(typeof message === 'string' ? { message } : {}) };
 }

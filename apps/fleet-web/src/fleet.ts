@@ -16,6 +16,7 @@ import { readSiteInfo } from './site';
 import { AccessEnded, StoreClient, StoreRefused, StoreUnreachable, type Lost, type StoreTransport } from './store/client';
 import { LiveCopy } from './store/copy';
 import { pressing, type Pressing } from './store/press';
+import { PushController, type PushEnv } from './push/push';
 
 export type Failure = 'signed-out' | 'not-a-member' | 'unavailable' | 'refused' | 'site';
 
@@ -23,7 +24,7 @@ export type FleetView =
   | { at: 'loading' }
   | { at: 'failed'; reason: Failure }
   | { at: 'gate'; me: Me; pairing: PairingController; signingIn: boolean; refusal: SignInError | null }
-  | { at: 'signed-in'; me: Me; session: FleetSession; copy: LiveCopy; acts: Pressing; signingOut: boolean }
+  | { at: 'signed-in'; me: Me; session: FleetSession; copy: LiveCopy; acts: Pressing; push: PushController; signingOut: boolean }
   | { at: 'not-ended'; me: Me; trying: boolean }
   | { at: 'another-identity'; me: Me };
 
@@ -39,6 +40,9 @@ export type FleetDeps = {
   rpId: string;
   /** A navigation to the page again, which Access takes over when its own session has ended. */
   reload: () => void;
+  /** The browser's push pieces (none: a browser with no Web Push), and the kinds the page's places name (M5). */
+  push?: PushEnv;
+  pushKinds?: readonly string[];
   log?: (line: string, error?: unknown) => void;
 };
 
@@ -152,8 +156,11 @@ export class FleetController {
       case 'signed-in': {
         const copy = new LiveCopy(ready.client, { ended: () => this.#lost('ended'), log: this.deps.log });
         const acts = pressing({ client: ready.client, session: atStart.session, copy });
-        this.#set({ at: 'signed-in', me, session: atStart.session, copy, acts, signingOut: false });
+        // Registered only under a session, at each start of one (D11).
+        const push = new PushController({ env: this.deps.push, client: ready.client, wanted: this.deps.pushKinds ?? [], log: this.deps.log });
+        this.#set({ at: 'signed-in', me, session: atStart.session, copy, acts, push, signingOut: false });
         copy.start();
+        void push.start();
         return;
       }
       case 'not-ended':
@@ -178,7 +185,10 @@ export class FleetController {
    */
   #lost(lost: Lost): void {
     const view = this.#view;
-    if (view.at === 'signed-in') view.copy.stop();
+    if (view.at === 'signed-in') {
+      view.copy.stop();
+      view.push.stop();
+    }
     if (lost === 'access') {
       if (view.at === 'signed-in') this.#set({ at: 'failed', reason: 'signed-out' });
       return this.#accessEnded();
@@ -203,7 +213,10 @@ export class FleetController {
   /** Stops what the state being left runs. */
   #leave(): void {
     const view = this.#view;
-    if (view.at === 'signed-in') view.copy.stop();
+    if (view.at === 'signed-in') {
+      view.copy.stop();
+      view.push.stop();
+    }
     if (view.at === 'gate') view.pairing.stop();
   }
 

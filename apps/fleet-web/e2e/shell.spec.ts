@@ -1,11 +1,16 @@
 // What the site's origin runs, in a browser (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M2;
 // acceptance 7; the composite's V6): the built page loads and runs under the site's policy, and nothing else does: an
 // inline script, a JavaScript file read back under /api/store/ as a script, a worker or a service worker (refused by
-// the policy before it is fetched), or the site in another site's frame. M5 adds the signed-in page's half.
+// the policy before it is fetched), or the site in another site's frame. And the signed-in page (M5): it asks its own
+// origin alone, under the same policy; it is installable, its manifest and icons served with no sign-in; and its shell
+// lays out by the window, one sidebar wide and a bar at the foot narrow, with the touch rules at 390 pixels under a
+// coarse pointer.
 import type { Page } from '@playwright/test';
 import { siteHeaders } from '../worker/policy';
+import { ADMIN } from './admin';
 import { expect, test } from './fixtures';
 import { FRAMES, OTHER, SITE } from './rig';
+import { signedIn } from './signed';
 import { STORED, STORED_JS, STORED_TYPE } from './stored';
 
 type Violation = { directive: string; blocked: string };
@@ -116,4 +121,94 @@ test('a page of another site that frames the site draws nothing of it', async ({
   expect(await page.frameLocator('iframe').locator('[data-fleet-page]').count()).toBe(0);
   const framed = page.frames().find((frame) => frame !== page.mainFrame());
   expect(framed?.url().startsWith(SITE)).not.toBe(true);
+});
+
+test('the signed-in page asks nothing of any origin but its own, and runs under the site’s policy', async ({ browser, rig, admin }) => {
+  test.setTimeout(90_000);
+  const from = rig.requests.length;
+  const { context, page } = await signedIn(browser, admin);
+  try {
+    const violations = await watched(page);
+    await page.reload();
+    await expect(page.locator('[data-fleet-shell]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('No Mac serves the store to you yet.')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    expect(await violations()).toEqual([]);
+    const asked = rig.requests.slice(from);
+    expect(asked.some((r) => r.path === '/api/store/socket')).toBe(true);
+    expect(new Set(asked.map((r) => r.host))).toEqual(new Set(['site.test']));
+    // Its service worker is the built one, at the one path the policy names.
+    const worker = await page.evaluate(async () => (await navigator.serviceWorker.ready).active?.scriptURL);
+    expect(worker).toBe(`${SITE}/sw.js`);
+  } finally {
+    await context.close();
+  }
+});
+
+test('is installable: the manifest names Fleet, standalone, on the light ground, its icons served with no sign-in', async ({ page, rig }) => {
+  await page.goto(`${SITE}/`);
+  expect(await page.locator('link[rel="manifest"]').getAttribute('href')).toBe('/manifest.webmanifest');
+  expect(await page.locator('link[rel="apple-touch-icon"]').getAttribute('href')).toBe('/icons/apple-touch-icon.png');
+  // Asked from the page, the rig signing no assertion onto them: what Access lets through with no sign-in.
+  rig.as(null);
+  try {
+    const { manifest, icons } = await page.evaluate(async () => {
+      const manifest = (await (await fetch('/manifest.webmanifest')).json()) as { icons: Array<{ src: string; sizes: string; purpose: string }> } & Record<string, unknown>;
+      const icons = await Promise.all(
+        [...manifest.icons.map((icon) => icon.src), '/icons/apple-touch-icon.png'].map(async (src) => {
+          const answer = await fetch(src);
+          return [src, answer.status, answer.headers.get('content-type')];
+        }),
+      );
+      return { manifest, icons };
+    });
+    expect(manifest).toMatchObject({ name: 'Fleet', short_name: 'Fleet', display: 'standalone', start_url: '/', theme_color: '#faf9f6', background_color: '#faf9f6' });
+    expect(manifest.icons.filter((icon) => icon.purpose === 'maskable').map((icon) => icon.sizes)).toEqual(['512x512']);
+    for (const [src, status, type] of icons) {
+      expect(status, String(src)).toBe(200);
+      expect(type, String(src)).toMatch(/^image\/(png|svg\+xml)/);
+    }
+  } finally {
+    rig.as(ADMIN);
+  }
+});
+
+test('lays out by the window: one sidebar wide, a bar at the foot narrow; at 390 pixels under a coarse pointer, 16-pixel inputs and 44-pixel tap targets', async ({ browser, admin }) => {
+  test.setTimeout(90_000);
+  const { context, page } = await signedIn(browser, admin, { viewport: { width: 1200, height: 800 } });
+  try {
+    await expect(page.locator('[data-fleet-sidebar]')).toBeVisible();
+    await expect(page.locator('[data-fleet-foot]')).toHaveCount(0);
+    await page.setViewportSize({ width: 899, height: 800 });
+    await expect(page.locator('[data-fleet-foot]')).toBeVisible();
+    await expect(page.locator('[data-fleet-sidebar]')).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+  const phone = await signedIn(browser, admin, { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  try {
+    const { page } = phone;
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+    const foot = page.locator('[data-fleet-foot] a');
+    await expect(foot).toHaveText(['Tasks', 'Questions']);
+    for (const box of await foot.evaluateAll((links) => links.map((a) => a.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(44);
+    expect(await page.getByRole('button', { name: 'Menu' }).evaluate((b) => b.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+    // Inside a record the foot bar hides, and the bar's way back serves.
+    await page.goto(`${SITE}/machines/aRefOfNoMachine0000/tasks/t-1`);
+    await expect(page.locator('[data-fleet-shell]')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('[data-fleet-foot]')).toHaveCount(0);
+    await page.getByRole('navigation', { name: 'Where you are' }).getByRole('link', { name: 'Tasks' }).click();
+    await expect(page).toHaveURL(`${SITE}/tasks`);
+    await expect(page.locator('[data-fleet-foot]')).toBeVisible();
+    // An input's text is 16 pixels: the gate's, signed out.
+    await page.getByRole('button', { name: 'Menu' }).click();
+    await page.getByRole('menuitem', { name: 'Sign out' }).click();
+    await expect(page.getByRole('heading', { name: 'Paired' })).toBeVisible();
+    await page.getByRole('button', { name: 'Forget this pairing' }).click();
+    const field = page.getByLabel('Pairing code');
+    await expect(field).toBeVisible();
+    expect(await field.evaluate((el) => getComputedStyle(el).fontSize)).toBe('16px');
+  } finally {
+    await phone.context.close();
+  }
 });

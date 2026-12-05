@@ -402,6 +402,16 @@ describe('removed at a Mac', () => {
 });
 
 describe('the copy', () => {
+  it('says the feed is down while it waits to be opened again, and not once it is open (the shell’s Band)', async () => {
+    const browser = new SuiteBrowser(hub, owner.email);
+    browser.unreachable = (asked) => asked.path === '/api/store/socket';
+    const view = await signedIn(page(browser, owner));
+    await until(() => view.copy.feedDown(), 'the feed down');
+    browser.unreachable = null;
+    await until(() => !view.copy.feedDown(), 'the feed open again');
+    expect(browser.asked.filter((a) => a.path === '/api/store/socket').length).toBeGreaterThanOrEqual(2);
+  });
+
   it('reads again a record whose digest changed and drops one the list no longer names, told by the feed', async () => {
     const m = await StoreMachine.listed(org, 'copy-mini');
     try {

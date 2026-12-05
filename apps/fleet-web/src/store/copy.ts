@@ -89,6 +89,8 @@ export class LiveCopy implements StoreCopy {
   #reading = new Map<string, { again: boolean; done: Promise<void> }>();
   /** Counts each fate noted, so an index read before a fate was noted does not drop it. */
   #tick = 0;
+  /** The feed dropped, or did not open, and waits to be opened again: the page says it is not connected. */
+  #down = false;
 
   constructor(
     private readonly client: StoreClient,
@@ -124,6 +126,9 @@ export class LiveCopy implements StoreCopy {
     return read?.fate ?? null;
   };
 
+  /** Whether the feed is down and waiting to be opened again (the shell's Band); not while it first opens. */
+  feedDown = (): boolean => this.#down;
+
   bytesUrl = (machine: string, kind: string, record: string, sha256: Hex64): string => storeFilePath(machine, sha256, { kind, record });
 
   subscribe = (changed: () => void): (() => void) => {
@@ -154,6 +159,7 @@ export class LiveCopy implements StoreCopy {
     this.#held.clear();
     this.#order = [];
     this.#reading.clear();
+    this.#down = false;
     this.#publish();
   }
 
@@ -351,6 +357,7 @@ export class LiveCopy implements StoreCopy {
     if (generation !== this.#generation || !this.#running) return feed.close();
     this.#socket = feed;
     this.#retryMs = this.options.feedRetryMs ?? FEED_RETRY_MS;
+    this.#feedState(false);
     feed.listen({
       message: (text) => this.#frame(text),
       closed: (code) => {
@@ -365,6 +372,7 @@ export class LiveCopy implements StoreCopy {
 
   #reconnect(why: string, error?: unknown): void {
     if (!this.#running) return;
+    this.#feedState(true);
     (this.options.log ?? defaultLog)(`${why}; opening it again in ${this.#retryMs} ms`, error);
     this.#retry = setTimeout(() => {
       this.#retry = null;
@@ -392,6 +400,12 @@ export class LiveCopy implements StoreCopy {
     // A lost session, and Access's own sign-in, were told to the client's listeners already.
     if ((error instanceof StoreRefused && error.status === 401) || error instanceof AccessEnded) return;
     (this.options.log ?? defaultLog)(what, error);
+  }
+
+  #feedState(down: boolean): void {
+    if (this.#down === down) return;
+    this.#down = down;
+    for (const listener of [...this.#listeners]) listener();
   }
 
   #publish(): void {

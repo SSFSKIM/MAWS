@@ -85,7 +85,8 @@ async function pairAtTheMac(admin: Admin) {
   await expect(page.getByRole('heading', { name: 'Paired' })).toBeVisible({ timeout: 15_000 });
 }
 
-const signedIn = () => expect(page.getByText(`Signed in as ${ADMIN}.`)).toBeVisible({ timeout: 15_000 });
+/** The signed-in page: the shell, its place Tasks. */
+const signedIn = () => expect(page.locator('[data-fleet-shell]')).toBeVisible({ timeout: 15_000 });
 
 test.beforeAll(async ({ browser, admin }) => {
   // Access's other identity is a member of the org; the command has no verb that adds one.
@@ -174,7 +175,7 @@ test('shows a session of another Access identity as what it is, ends nothing, an
   await expect(page.getByText(`Access signed this browser in as ${OTHER}, but it holds a Fleet session of another sign-in. Only that sign-in can end it.`)).toBeVisible();
   await expect(page.getByRole('link', { name: 'Sign out of Access' })).toHaveAttribute('href', '/cdn-cgi/access/logout');
   await expect(page.getByLabel('Pairing code')).toHaveCount(0);
-  await expect(page.getByText(`Signed in as ${ADMIN}.`)).toHaveCount(0);
+  await expect(page.locator('[data-fleet-shell]')).toHaveCount(0);
   expect(storeCalls(rig, from).filter((call) => call.startsWith('DELETE'))).toEqual([]);
   rig.as(ADMIN);
   await page.getByRole('button', { name: 'Try again' }).click();

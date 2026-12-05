@@ -67,13 +67,6 @@ export const SESSION = {
     how: 'Sign out of Access and sign in as that person, then try again.',
     signOut: 'Sign out of Access',
   },
-  signedIn: {
-    heading: 'Fleet',
-    who: (email: string) => `Signed in as ${email}.`,
-    none: 'No Mac serves the store to you yet.',
-    signOut: 'Sign out',
-    signingOut: 'Signing out…',
-  },
 } as const;
 
 /** Access's own sign-out, on the host it guards. */

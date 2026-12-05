@@ -569,8 +569,8 @@ module.exports = defineConfig(
       'maws-dates/one-locale': ['error', ...DESK_ONE_LOCALE],
     },
   },
-  { files: ['apps/fleet-web/{test,e2e}/**/*.ts', 'apps/fleet-web/*.config.ts'], languageOptions: { globals: globals.node } },
-  // The service worker and the suites' fixture scripts are plain browser scripts, not CommonJS.
-  { files: ['apps/fleet-web/{public,test/fixtures}/**/*.js'], languageOptions: { sourceType: 'script', globals: { ...globals.browser, ...globals.serviceworker } } },
+  { files: ['apps/fleet-web/{test,e2e}/**/*.ts', 'apps/fleet-web/*.config.ts', 'apps/fleet-web/scripts/**/*.mjs'], languageOptions: { globals: globals.node } },
+  // The suites' fixture scripts are plain browser scripts, not CommonJS.
+  { files: ['apps/fleet-web/test/fixtures/**/*.js'], languageOptions: { sourceType: 'script', globals: { ...globals.browser, ...globals.serviceworker } } },
   // Fleet View FV1 end
 );
