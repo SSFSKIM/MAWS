@@ -77,7 +77,9 @@ const pinned = (worker: string, file: string) => ['--name', worker, '--config', 
 const configOf = (args: string[]) => args[args.indexOf('--config') + 1];
 const RUN_CONFIG = /\/wrangler\.deploy\.desk-hub\.[0-9a-f]{16}\.json$/;
 
-const SECRETS = { CF_ACCESS_SETUP_TOKEN: 'setup-token', CF_DESK_HUB_SERVICE_TOKENS: 'service-tokens' };
+// DESK_STORE_SITES: a deployment whose configuration turns the store on is refused without it (deploy.ts, `storeDeploy`);
+// one with no `store` reads it not at all, so these runs hold whatever the two configurations say.
+const SECRETS = { CF_ACCESS_SETUP_TOKEN: 'setup-token', CF_DESK_HUB_SERVICE_TOKENS: 'service-tokens', DESK_STORE_SITES: 'none' };
 
 /** The `--name` a wrangler argv carries: what wrangler takes as the Worker. */
 const named = (args: string[]) => args[args.lastIndexOf('--name') + 1];

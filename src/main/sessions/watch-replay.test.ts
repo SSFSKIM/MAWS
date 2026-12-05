@@ -8,6 +8,7 @@ import { endableClientRef, type ClientRef } from '@shared/ipc/client';
 import { ipcError, type IpcError } from '@shared/ipc/errors';
 import type { CommandName, CommandResult, HostState } from '@shared/ipc/schema';
 import type { FilesChanged } from '@shared/ipc/schema/files';
+import { GIT_WATCH_SHOWN_MINOR } from '@shared/ipc/schema/git';
 import { createWatchReplay } from './watch-replay';
 
 type Answer = CommandResult<CommandName>;
@@ -22,7 +23,7 @@ interface Sent {
 }
 
 // The daemon's side as the fake keeps it: holds per owner on the live connection.
-function fakeMachineHost({ auto = true }: { auto?: boolean } = {}) {
+function fakeMachineHost({ auto = true, minor = GIT_WATCH_SHOWN_MINOR }: { auto?: boolean; minor?: number } = {}) {
   let connection = 1;
   let streaming = true;
   let down: 'restarting' | 'crashed' = 'restarting';
@@ -43,6 +44,7 @@ function fakeMachineHost({ auto = true }: { auto?: boolean } = {}) {
     onState: (_owner: string, listener: (state: HostState) => void) => (stateListeners.add(listener), () => void stateListeners.delete(listener)),
     onStreaming: (_owner: string, listener: () => void) => (streamingListeners.add(listener), () => void streamingListeners.delete(listener)),
     streaming: () => streaming,
+    peer: () => ({ minor }), // perf-under-load M19: the daemon's wire minor, which decides whether `shown` is sent
     snapshot: (): HostState => ({ state: streaming ? 'ready' : (down as HostState['state']), pid: null, restarts: 0, revision: connection }),
     // the connection drops: the supervisor fails what it sent, the host leaves `ready`, and the daemon's refs end;
     // `crashed` is the supervisor's terminal state (the crash limit reached, the daemon unreachable), `restarting` a
@@ -111,14 +113,14 @@ function fakeMachineHost({ auto = true }: { auto?: boolean } = {}) {
 
 const WATCH_BUDGET_MS = 40_000; // COMMAND_BUDGETS_MS['git.watch'], which main hands over
 
-function lab(options?: { auto?: boolean }) {
+function lab(options?: { auto?: boolean; minor?: number }) {
   const host = fakeMachineHost(options);
   const emitted: FilesChanged[] = [];
   const replay = createWatchReplay({ hosts: host as never, emit: (_name, payload) => void emitted.push(payload), budgetsMs: { 'git.watch': WATCH_BUDGET_MS } });
   host.onStreaming('machine', () => replay.replay()); // as daemon-spine.ts wires it
   const page = endableClientRef('page:3.1');
-  const watch = (directory = '/r', client: ClientRef = page) => replay.dispatch('git.watch', { directory }, client);
-  const unwatch = (directory = '/r', client: ClientRef = page) => replay.dispatch('git.unwatch', { directory }, client);
+  const watch = (directory = '/r', client: ClientRef = page, shown?: boolean) => replay.dispatch('git.watch', { directory, ...(shown !== undefined && { shown }) }, client);
+  const unwatch = (directory = '/r', client: ClientRef = page, shown?: boolean) => replay.dispatch('git.unwatch', { directory, ...(shown !== undefined && { shown }) }, client);
   return { host, replay, page, emitted, watch, unwatch };
 }
 
@@ -129,6 +131,23 @@ describe('the watch replay', () => {
   it('owns git.watch and git.unwatch only', () => {
     const { replay } = lab();
     expect(['git.watch', 'git.unwatch', 'git.status', 'files.watch'].map((name) => replay.owns(name))).toEqual([true, true, false, false]);
+  });
+
+  // perf-under-load M19: whether the holder is shown goes to a mawsd that reads it, and never to an older one
+  it('sends shown to a mawsd of its minor and not to an older one, and an unwatch ends a unit of its own kind', async () => {
+    const current = lab();
+    await current.watch('/r', current.page, false);
+    await current.watch('/r', current.page, true);
+    expect(current.host.sent.map((entry) => entry.input)).toEqual([{ directory: '/r', shown: false }, { directory: '/r', shown: true }]);
+    const [listed, shown] = current.host.sent.map((entry) => entry.owner);
+    await current.unwatch('/r', current.page, false); // the newest unit is the shown one: the listed unit ends
+    expect(current.host.holders()).toEqual([shown]);
+    expect(current.host.holders()).not.toContain(listed);
+
+    const older = lab({ minor: GIT_WATCH_SHOWN_MINOR - 1 });
+    await older.watch('/r', older.page, false);
+    await older.watch('/r', older.page);
+    expect(older.host.sent.map((entry) => entry.input)).toEqual([{ directory: '/r' }, { directory: '/r' }]);
   });
 
   it('ends at one hold after a watch, an unwatch and a re-watch in one connection, the unwatch relayed as the first unit’s clientGone', async () => {

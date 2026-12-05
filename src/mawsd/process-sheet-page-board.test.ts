@@ -8,10 +8,12 @@
 // the store is read after it, byte for byte, with what the stand-in was handed. Last, the built `mawsd` as a process of
 // its own, stopped and killed, for the registration (skipped without a build; class 1a builds first).
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
+import { VIDEO_MAX } from '@shared/attached-files/kinds';
 import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
 import { exitOf } from '../../test/support/host-exit';
 import { MawsdScene, until } from '../../test/support/mawsd-scene';
@@ -386,6 +388,54 @@ describe('the registration while the page listens (B.k; X4)', () => {
     } finally {
       await absent.dispose();
     }
+  });
+});
+
+// B7's file routes through the real service and the stand-in (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md
+// §33, M3's Proves; J1): a staging the stand-in copies into the store, read back through `sminos task file` in pages; and
+// one body of VIDEO_MAX staged over loopback under the page server's own deadlines, its time recorded (J1 c).
+describe('a file staged and read back through the command (J1)', () => {
+  // A WebM by its signature, then filler: the stand-in tells its kind by these bytes, as sminos does
+  const webm = (size: number) => {
+    const bytes = Buffer.alloc(size, 0x5a);
+    Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x42, 0x82, 0x84]).copy(bytes, 0);
+    Buffer.from('webm', 'latin1').copy(bytes, 7);
+    return bytes;
+  };
+  const stage = (port: number, credential: string, body: Buffer) => request(port, 'POST', '/api/tasks/files', [HOST(port), ORIGIN(port), bearer(credential), ['Content-Type', 'application/octet-stream']], body);
+
+  it('stages a body the stand-in copies, and answers its bytes, in pages, under the kind read from them', async () => {
+    seedStore(home, 'done-current', 'before');
+    const { daemon, port } = await served();
+    const browser = await pairBrowser(daemon, port);
+    const bytes = webm(3 * 1024 * 1024 + 17); // four pages
+    const staged = await stage(port, browser.credential, bytes);
+    expect(staged.status).toBe(200);
+    const { file } = jsonOf(staged) as { file: { id: string; kind: string; bytes: number } };
+    expect(file).toEqual({ id: createHash('sha256').update(bytes).digest('hex'), kind: 'video/webm', bytes: bytes.length });
+    expect(heardCalls(heard).filter((call) => call.argv.join(' ') === 'task stage -')).toHaveLength(1);
+    const read = await request(port, 'GET', `/api/tasks/files/${file.id}`, [HOST(port), bearer(browser.credential), ['Accept', 'image/png']]);
+    expect(read.status).toBe(200);
+    expect(read.headers['content-type']).toEqual(['video/webm']);
+    expect(read.body.equals(bytes)).toBe(true);
+    expect(heardCalls(heard).filter((call) => call.argv[0] === 'task' && call.argv[1] === 'file')).toHaveLength(1); // one run for the whole file
+    expect((await request(port, 'GET', `/api/tasks/files/${'0'.repeat(64)}`, [HOST(port), bearer(browser.credential)])).status).toBe(404);
+    const refused = await stage(port, browser.credential, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+    expect(refused.status).toBe(200);
+    expect(jsonOf(refused)).toMatchObject({ ok: false, why: 'kind' });
+  });
+
+  it('stages a body of VIDEO_MAX over loopback within the page server’s 30 s deadline, and records how long it took', async ({ annotate }) => {
+    const { daemon, port } = await served();
+    const browser = await pairBrowser(daemon, port);
+    const bytes = webm(VIDEO_MAX);
+    const began = performance.now();
+    const staged = await stage(port, browser.credential, bytes);
+    const ms = Math.round(performance.now() - began);
+    expect(staged.status).toBe(200);
+    expect(jsonOf(staged)).toMatchObject({ ok: true, file: { kind: 'video/webm', bytes: VIDEO_MAX } });
+    await annotate(`B7 J1 c: a VIDEO_MAX (64 MiB) body staged over loopback, sent, copied by the stand-in and answered in ${ms} ms (the page server's requestTimeout is 30000 ms)`, 'stage-time');
+    expect(ms).toBeLessThan(30_000);
   });
 });
 

@@ -31,6 +31,7 @@ export const SPINE_COMMANDS = [
   'mods.list', 'mods.setFoldSummaries' /* UX wave U2b M4 */, 'mods.setSessionOverride',
   'ownerChannel.answered', 'ownerChannel.cancel', 'ownerChannel.folds' /* UX wave U2b M4 */, 'ownerChannel.markRead', 'ownerChannel.state',
   'peers.dirty', 'peers.fresh', 'peers.history', 'peers.hold', 'peers.listing', // the Peers spec's M1: the machine's listing, only while the run holds spine.lock
+  'peers.seen', 'peers.send', // the Peers spec's M4: the wake's guarded send and its receipt, beside the listing
   'scm.commit', 'scm.discard', 'scm.pr.create', 'scm.pr.plan', 'scm.pr.state', 'scm.push', 'scm.push.plan', 'scm.remote.cancel', 'scm.remote.last',
   'scm.stage', 'scm.status', 'scm.unstage',
   'session.acquire', 'session.appEvents', 'session.archive', 'session.archiveOlder', 'session.create', 'session.delete',
@@ -46,7 +47,7 @@ export const SPINE_COMMANDS = [
   'settings.engineApplied', 'settings.userEngineDefaults',
   'sheet.body', 'sheet.cards', 'sheet.cardsBody', 'sheet.list', 'sheet.lookup', 'sheet.put', 'sheet.read', 'sheet.session', 'sheet.upload', 'sheet.view', // the question sheet's C3 M2: composed beside lane A, only while the run holds spine.lock; C6.1: the view, the lookup and the endpoint's binding read; C6.3: the phone's cut and an open question's body
   'side.screenshot.preview', 'side.sendToMain', 'side.thread.open',
-  'taskBoard.act', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.state', 'taskBoard.task', // the Task Board's B3 M1: composed beside B2's service, only while the run holds spine.lock
+  'taskBoard.act', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.file' /* B7 */, 'taskBoard.stage' /* B7 */, 'taskBoard.state', 'taskBoard.task', // the Task Board's B3 M1: composed beside B2's service, only while the run holds spine.lock
 ];
 
 // P5 O3-E M2: what the checkouts register through the spine's bus, in every run (a refused one too): the 26 retagged

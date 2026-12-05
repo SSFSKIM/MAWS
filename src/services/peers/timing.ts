@@ -10,5 +10,6 @@ export const PEERS_TIMING = {
   withheldForMs: 180_000, // …for this long from when it was first seen so
   timeMs: 120_000, // the time signal: since the last read finished, for a hold that asks for it (M0, question 7)
   historyEveryMs: 600_000, // the history read, at most once in this
+  sendMs: 30_000, // one run of the wake's `sminos send` (M4; the spec's Constraints)
 } as const;
 export type PeersTiming = { -readonly [K in keyof typeof PEERS_TIMING]: number };

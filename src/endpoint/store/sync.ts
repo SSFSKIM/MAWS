@@ -8,10 +8,14 @@
 // sent is noted when its call starts: the hub installs a list before its records, so a list that may have reached it is
 // its list whether or not the answer came back. (3) The list goes under the link's next number. (4) Records it wants
 // are sent from a read (the pass's own, or one made now). (5) In the kind's order, in batches within a call. (6) Each
-// file a taken record lacks, one at a time, yielding to a pass asked for meanwhile. (7) A whole list has finished when
-// everything wanted was taken and every file was sent or is a hole; a stream list only once it was answered with
-// nothing wanted, sent again for that after its records went, at most `repass` times. (8) A finished list becomes the
-// held list, in memory and on disk.
+// file a taken record lacks, one at a time, yielding to a pass asked for meanwhile. Before each batch and each file the
+// stamp is asked again: nothing more goes from a read the source has moved on from (a record turned private, or its
+// owners narrowed, would reach the hub as it was read). A stamp moved asks for a pass, which reads again at once and is
+// no failure, up to `repass` times in a row with nothing sent between; past that, and for a stamp that cannot be told
+// (null), the pass fails, so the backoff paces a source that moves faster than a round trip and a kind that keeps
+// answering null. (7) A whole list has finished when everything wanted was taken and every file was sent or is a hole;
+// a stream list only once it was answered with nothing wanted, sent again for that after its records went, at most
+// `repass` times. (8) A finished list becomes the held list, in memory and on disk.
 //
 // The spine is loaded only for a difference: `read` is called only where the stamp is not the held list's, or the hub
 // wants a record the machine has no reason of its own to lack. A unit daemon re-executes after every release of the
@@ -135,6 +139,8 @@ export class KindSync {
   #timer: ReturnType<typeof setTimeout> | null = null;
   #holeTimer: ReturnType<typeof setTimeout> | null = null;
   #holeTries = 0;
+  /** Checks in a row that found the stamp moved, with nothing sent between; past `repass` the pass fails. */
+  #moves = 0;
   readonly #logged = new Set<string>();
 
   constructor(ctx: SyncContext) {
@@ -176,6 +182,7 @@ export class KindSync {
     this.#readOwed = null;
     this.#again = null;
     this.#holeTries = 0;
+    this.#moves = 0;
     for (const hole of this.#holes.values()) hole.epoch = null;
     this.#clearTimers();
   }
@@ -344,6 +351,7 @@ export class KindSync {
   #fail(stamp: string | null, why: string, once?: string): void {
     const tries = this.#retry?.of === stamp ? this.#retry.tries + 1 : 1;
     this.#retry = { of: stamp, at: this.#ctx.now(), tries, what: 'pass' };
+    this.#moves = 0;
     const wait = backoffMs(this.#ctx.timing.retry, tries);
     this.#arm(wait);
     this.#ctx.saved();
@@ -447,7 +455,7 @@ export class KindSync {
           continue;
         }
       }
-      const outcome = await this.#upload(epoch, stamp, list.link, list.list, wanted(prepared, answer));
+      const outcome = await this.#upload(epoch, stamp, flags, list.link, list.list, wanted(prepared, answer));
       if (outcome === 'ended' || outcome === 'yield' || !this.#live(epoch)) return;
       if (outcome === 'done' && body.form === 'whole') return this.#finish(epoch, stamp, body);
       // a stream list finishes only once a list is answered with nothing wanted; a record not taken starts again
@@ -462,10 +470,12 @@ export class KindSync {
   }
 
   /** Steps (5) and (6): the wanted records in batches, then each file a taken record lacks. */
-  async #upload(epoch: number, stamp: string | null, link: number, list: number, records: StoreRecord[]): Promise<Outcome> {
+  async #upload(epoch: number, stamp: string | null, flags: PassFlags, link: number, list: number, records: StoreRecord[]): Promise<Outcome> {
     const taken: Array<{ record: StoreRecord; digest: Hex64; lacks: Set<Hex64> }> = [];
     let again = false;
     for (const batch of batches(this.#kind.name, link, list, records)) {
+      const moved = await this.#moved(epoch, stamp, flags);
+      if (moved !== null) return moved;
       const target = this.#ctx.target();
       if (target === null) return 'ended';
       const call: StoreRecordsCall = { v: 1, link, list, kind: this.#kind.name, records: batch };
@@ -517,7 +527,9 @@ export class KindSync {
     for (const { record, digest, lacks } of taken) {
       for (const file of record.envelope.bytes) {
         if (!lacks.has(file.sha256)) continue;
-        // a list must not wait behind a video
+        const moved = await this.#moved(epoch, stamp, flags);
+        if (moved !== null) return moved;
+        // a list must not wait behind a video (one asked for during the stamp's check among them)
         if (this.#again?.pass) return 'yield';
         const sent = await this.#sendFile(epoch, { id: record.envelope.id, digest, size: file.size }, file.sha256);
         if (!this.#live(epoch)) return 'ended';
@@ -529,6 +541,31 @@ export class KindSync {
       }
     }
     return 'done';
+  }
+
+  /**
+   * Before a batch or a file goes from a read made at `stamp`: null where the kind's stamp is still that one. Where it
+   * moved, a pass (with this one's reasons) is asked for and the upload yields to it, at most `repass` times in a row.
+   * Where it cannot be told, whatever the pass's own stamp was, nothing more goes (a null that clears at once costs one
+   * backoff; one that persists never turns into a pass at once after another). Either limit fails the pass for `stamp`.
+   * The read kept for `stamp` goes either way: it was made after `stamp` was asked, so it may be of the moment just
+   * refused, and a source back at `stamp` must be read again.
+   */
+  async #moved(epoch: number, stamp: string | null, flags: PassFlags): Promise<Outcome | null> {
+    const now = await this.#stamp();
+    if (!this.#live(epoch)) return 'ended';
+    if (now !== null && now === stamp) {
+      this.#moves = 0;
+      return null;
+    }
+    if (this.#cache?.stamp === stamp) this.#cache = null;
+    if (now === null) this.#fail(stamp, 'its stamp could not be told before an upload', `unknown:${stamp}`);
+    else if (++this.#moves > this.#ctx.timing.repass) this.#fail(stamp, 'its source moved during each upload');
+    else {
+      this.request(flags);
+      return 'yield';
+    }
+    return 'ended';
   }
 
   /** One file: sent, a hole, passed over (not wanted), failed (the hub, the network), or ended (the link). */
@@ -632,7 +669,11 @@ export class KindSync {
     this.#holeTimer.unref?.();
   }
 
-  /** Each hole of the present link's, its file sent alone; a list asked for meanwhile goes before the next file. */
+  /**
+   * Each hole of the present link's, its file sent alone; a list asked for meanwhile goes before the next file. A hole is
+   * owed for a record of the held list, so each file goes only while the kind's stamp is the held list's: otherwise (a
+   * stamp moved or not told, a record sent by a pass that did not finish) a pass is asked for, and the holes wait for it.
+   */
   async #tryHoles(): Promise<void> {
     const at = this.#ctx.link();
     if (at === null) return;
@@ -645,6 +686,16 @@ export class KindSync {
           return;
         }
         if (hole.epoch !== epoch || this.#holes.get(sha256) !== hole) continue;
+        const now = await this.#stamp();
+        if (!this.#live(epoch)) return;
+        if (now === null || now !== this.#held?.stamp) {
+          this.request();
+          return;
+        }
+        if (this.#again?.pass) {
+          this.#again.holes = true;
+          return;
+        }
         const [id, digest] = [...hole.records][0];
         const lacked = hole.lacked;
         const sent = await this.#sendFile(epoch, { id, digest, size: hole.size }, sha256);
@@ -689,6 +740,7 @@ export class KindSync {
     for (const hole of this.#holes.values()) hole.epoch = epoch;
     this.#held = stamp === null ? null : { stamp, body };
     this.#cache = null;
+    this.#moves = 0;
     const retry = this.#retry;
     // a held read's deadline stays, with its tries, while a hole stands for this stamp
     if (retry !== null && (retry.what === 'pass' || retry.of !== stamp || this.#holes.size === 0)) this.#retry = null;

@@ -1,13 +1,13 @@
 // The rule of a file the transcript names (UX wave U6c, docs/doperpowers/plans/2026-11-12-ux-wave-U6c-linked-file.md,
 // Interfaces §A). On this Mac a file outside a session's folders opens read-only when that session's transcript writes
 // its path whole, in a form the window makes a file click from ("The click sources"): the destination of an inline
-// Markdown link (the link form), the whole value of a read's or an edit's chip (the value form), or the path of an
-// anchored comment's tag (the anchor form). Each form's string is read as the click reads it and compared with the
-// asked path whole, byte for byte. Pure, and shared: the daemon's search (`src/services/files/named.ts`) and the window's
+// Markdown link or image (the link form; an image's chip opens its source as a link's does), the whole value of a read's
+// or an edit's chip (the value form), or the path of an anchored comment's tag (the anchor form). Each form's string is
+// read as the click reads it and compared with the asked path whole, byte for byte. Pure, and shared: the daemon's search (`src/services/files/named.ts`) and the window's
 // test (`src/renderer/src/tools/code/named-links.test.tsx`, which holds the window's readers to these copies) read the
 // same functions. A bare mention, a path inside a longer name and a path after a scheme name nothing, but for one form
 // (UX wave U6b-4b, docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, R1): an inline link's destination that is
-// a `file:` URL with an empty host (`file:///work/x.md`) names exactly what its rest names written scheme-less, read by
+// a `file:` URL with an empty host (`file:///work/x.md`) or `localhost` names exactly what its rest names written scheme-less, read by
 // the reader the window shares (`./file-url.ts`). A `file:` URL with a host, without `//`, as an autolink or as a
 // reference's destination names nothing.
 // UX wave U6b-4c (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4c-markdown-links.md, Interfaces §A) reads two more
@@ -42,9 +42,49 @@ export function normalizeLexically(path: string): string {
   return absolute ? `/${joined}` : joined || '.';
 }
 
-/** `path` when it begins with `/`, or when `base` is not an absolute path; else `base`, `/` and `path`, lexically normal. Reads no disk. Moved here from tools/code/open-file.ts (U6b-4b), which exports it on. */
+/** `path` when it begins with `/` or names the home (`~`, `~/…`), or when `base` is not an absolute path; else `base`, `/` and `path`, lexically normal. Reads no disk. Moved here from tools/code/open-file.ts (U6b-4b), which exports it on. */
 export function resolveRelative(base: string | null, path: string): string {
-  return path.startsWith('/') || base === null || !base.startsWith('/') ? path : normalizeLexically(`${base}/${path}`);
+  return path.startsWith('/') || namesHome(path) || base === null || !base.startsWith('/') ? path : normalizeLexically(`${base}/${path}`);
+}
+
+// `~` and `~/…`, as a destination begins, name the home of the machine whose daemon reads the file, which only that
+// machine's holder knows: the window expands them with the home its roster says for the session's machine
+// (tools/code/open-file.ts), the daemon with its own (`rowClaimSteps`' `home`, and the follow), so a session of another
+// machine uses that machine's home. Every home is the realpath of the account's (`machineHome`, and the follow's own).
+const namesHome = (path: string): boolean => path === '~' || path.startsWith('~/');
+
+/** `~` and `~/…` under `home`; any other path, or every path when no home is known, as it is. */
+export function expandTilde(path: string, home: string | null): string {
+  return home === null || !namesHome(path) ? path : `${home}${path.slice(1)}`;
+}
+
+/**
+ * The path a click on `path` (a destination decoded, its line suffix off) asks for, in the one order the window, the rule
+ * and the follow share: `~` and `~/…` expanded under `home` (as written while no home is known), any other path resolved
+ * against `base`, then lexically normal. A path that only becomes `~/…` by its `.` and `..` (`./~/x`) names a folder called
+ * `~`, never the home: left relative, it keeps a leading `./` that says so.
+ */
+export function clickTarget(path: string, base: string | null, home: string | null): string {
+  if (namesHome(path)) return home === null ? path : normalizeLexically(expandTilde(path, home));
+  const resolved = normalizeLexically(resolveRelative(base, path));
+  return namesHome(resolved) ? `./${resolved}` : resolved;
+}
+
+/**
+ * Whether a link's path (`linkPaths`' or a `fileLinkSteps` step's `path`, which leave a `~` destination as written) names
+ * `path` (absolute, lexically normal) on the machine whose home is `home` (its realpath, `machineHome`; null: none known):
+ * the one compare of a link with a path asked for, so `~/x` and its expansion name the same file for every reader.
+ */
+export function linkNamesPath(linked: string, path: string, home: string | null): boolean {
+  return linked === path || (home !== null && namesHome(linked) && clickTarget(linked, null, home) === path);
+}
+
+// How a link writes `path` (absolute, lexically normal) under `home`, `~` and `~/…`; null where it is not under it.
+function homeSpelling(path: string, home: string | null): string | null {
+  if (home === null) return null;
+  if (path === home) return '~';
+  const prefix = home.endsWith('/') ? home : `${home}/`;
+  return path.startsWith(prefix) ? `~/${path.slice(prefix.length)}` : null;
 }
 
 const asciiAlphanumeric = (code: number) => (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
@@ -88,11 +128,11 @@ const BACKSLASH_ESCAPE = /\\([!-/:-@[-`{-~])/g;
 const CHARACTER_REFERENCE = /&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);/;
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/; // the window's `SCHEME` (markdown/sanitize.ts)
 const PERCENT_ESCAPE = /%([0-9a-fA-F]{2})/g;
-const LINE = /(?:#L(\d+)|:(\d+))$/; // the click's line suffix (markdown/Link.tsx)
+const LINE = /(?:#L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:(\d+)(?::\d+)?(?:-\d+(?::\d+)?)?)$/; // the click's line suffix (markdown/Link.tsx)
 const CHIP_SCHEME = 'maws-path:'; // the window's path chip (markdown/sanitize.ts, `remarkTranscriptSources`)
 
 // The path a link with this destination asks for (click source 1): Markdown's backslash escapes resolved, a `file:` URL
-// with an empty host read as its rest (`fileUrlRest`, U6b-4b), remark's href, `decodeURI`, the line suffix off once, `.`
+// naming this machine read as its rest (`fileUrlRest`, U6b-4b), remark's href, `decodeURI`, the line suffix off once, `.`
 // and `..` collapsed. Null for a destination that is no path chip (any other scheme in front, or empty) or that this
 // reading does not recognise: a character reference (tested on the whole destination), a letter or digit written as `%XX`
 // (which is what lets the search pass a line over by its bytes, `needlesOf`), or an href `decodeURI` cannot read.
@@ -127,7 +167,7 @@ function pathOfHref(href: string): string | null {
     return null;
   }
   const line = LINE.exec(decoded);
-  return normalizeLexically(line ? decoded.slice(0, line.index) : decoded);
+  return clickTarget(line ? decoded.slice(0, line.index) : decoded, null, null);
 }
 
 // A link's destination and title cannot run longer than this past its `(` (a path is at most 1,024 bytes on macOS, three
@@ -1011,8 +1051,8 @@ function literalUrlAt(text: string, at: number, m: Meter): boolean {
 }
 const isAlphanumeric = (code: number) => asciiAlphanumeric(code);
 
-// The click path of every inline link the window draws as a path chip in `text`, in order (the link form; Interfaces
-// §A). The text is read as the window's Markdown reads it, as far as a link's standing goes: by blocks first
+// The click path of every inline link or image the window draws as a chip that opens a file in `text`, in order (the
+// link form; Interfaces §A). The text is read as the window's Markdown reads it, as far as a link's standing goes: by blocks first
 // (`blocksOf`), then each context left to right, a code span, inline math, an autolink or a literal URL holding no
 // link, and links as CommonMark pairs them (an opener closed by a link no longer opens one around it; a link inside an
 // image's text is no chip). A link's or an image's resource, and a reference definition, are read once. Where the scan
@@ -1103,6 +1143,12 @@ function* contextLinks(text: string, start: number, end: number, defined: Readon
     const code = text.charCodeAt(i);
     if (url) {
       if (!isSpaceOrTab(code) && !isLineEnding(code) && code !== 60) {
+        // GFM may end the URL before this skip does (at a non-breaking space), so a bracket, a backtick or a dollar the skip
+        // passes may open what the window draws there: nothing more of the context is named
+        if (code === 91 || code === 96 || code === 36) {
+          yield null;
+          break;
+        }
         i += 1;
         continue;
       }
@@ -1136,6 +1182,13 @@ function* contextLinks(text: string, start: number, end: number, defined: Readon
       continue;
     }
     if ((code === 104 || code === 72 || code === 119 || code === 87) && (i === start || !isAlphanumeric(text.charCodeAt(i - 1))) && literalUrlAt(text, i, m)) {
+      // Inside an image's text the window keeps the image open across the URL and draws an image or a link there as alt
+      // text; where the URL ends is this scan's guess, so where the image's text ends is not known: nothing more of the
+      // context is named (the medium review's finding 2).
+      if (images > 0) {
+        yield null;
+        break;
+      }
       opens.length = 0;
       inactiveBelow = 0;
       images = 0;
@@ -1176,11 +1229,9 @@ function* contextLinks(text: string, start: number, end: number, defined: Readon
         break;
       }
       if (resource !== null) {
-        if (opener.image) yield null;
-        else {
-          yield images > 0 ? null : pathOf(resource.destination, m); // inside an image's text: alt text
-          inactiveBelow = opens.length;
-        }
+        // an image's chip opens its source as a link's does (Link.tsx); inside an image's text either is alt text
+        yield images > 0 ? null : pathOf(resource.destination, m);
+        if (!opener.image) inactiveBelow = opens.length;
         i = resource.end + 1;
         continue;
       }
@@ -1276,13 +1327,13 @@ function* textsOf(content: unknown): Steps<string[]> {
   return texts;
 }
 
-// Whether one of the texts links the path; it stops at the first that does.
-function* linksTo(texts: readonly string[], path: string): Steps<boolean> {
+// Whether one of the texts links the path, as written or, under `home`, as `~/…`; it stops at the first that does.
+function* linksTo(texts: readonly string[], path: string, home: string | null): Steps<boolean> {
   for (const text of texts) {
     yield;
     if (!text.includes('](')) continue;
     for (const found of linkSteps(text)) {
-      if (found === path) return true;
+      if (typeof found === 'string' && linkNamesPath(found, path, home)) return true;
       yield found === PAUSE ? PAUSE : undefined;
     }
   }
@@ -1291,7 +1342,7 @@ function* linksTo(texts: readonly string[], path: string): Steps<boolean> {
 
 // Whether any string of a value, at any depth (a tool's input), links the path; walked without recursion, a step per
 // value visited, containers included, and an array's items read in place.
-function* anyStringLinks(value: unknown, path: string): Steps<boolean> {
+function* anyStringLinks(value: unknown, path: string, home: string | null): Steps<boolean> {
   const stack: { items: readonly unknown[]; at: number }[] = [{ items: [value], at: 0 }];
   while (stack.length > 0) {
     const top = stack[stack.length - 1]!;
@@ -1302,7 +1353,7 @@ function* anyStringLinks(value: unknown, path: string): Steps<boolean> {
     const next = top.items[top.at++];
     yield;
     if (typeof next === 'string') {
-      if (yield* linksTo([next], path)) return true;
+      if (yield* linksTo([next], path, home)) return true;
     } else if (next !== null && typeof next === 'object') stack.push({ items: Array.isArray(next) ? next : Object.values(next), at: 0 });
   }
   return false;
@@ -1310,9 +1361,9 @@ function* anyStringLinks(value: unknown, path: string): Steps<boolean> {
 
 // Some text of a person's message names the path, for a read: a link in any of its texts, or its anchored comment's
 // tag; the window joins the text blocks this way before it reads the tag (`userTextOf`, model/user-text.ts).
-function* personNames(content: unknown, path: string): Steps<boolean> {
+function* personNames(content: unknown, path: string, home: string | null): Steps<boolean> {
   const texts = yield* textsOf(content);
-  return (yield* linksTo(texts, path)) || (yield* anchorNames(texts.join('\n\n'), path));
+  return (yield* linksTo(texts, path, home)) || (yield* anchorNames(texts.join('\n\n'), path));
 }
 
 // UX wave U6e, board ticket 675 (the write rule's line 1; the architect's ruling D, with A, B and C): which texts of a
@@ -1519,10 +1570,10 @@ function* firstTextOf(content: unknown): Steps<string | null> {
 
 // What a person's message, in a row `personsOwn` may place, answers for the path: null when no text of it names the
 // path; else NAMES when the person's own text links it, and OTHER (a read only) for any other text that names it.
-function* personClaim(row: unknown, content: unknown, path: string): Steps<RowClaim | null> {
-  if (!(yield* personNames(content, path))) return null;
+function* personClaim(row: unknown, content: unknown, path: string, home: string | null): Steps<RowClaim | null> {
+  if (!(yield* personNames(content, path, home))) return null;
   if (!personsOwn(row)) return OTHER;
-  return (yield* linksTo((yield* ownTexts(content)).texts, path)) ? NAMES : OTHER;
+  return (yield* linksTo((yield* ownTexts(content)).texts, path, home)) ? NAMES : OTHER;
 }
 
 // The anchor form's read of a person's message (UX wave U5a, docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md,
@@ -1547,8 +1598,9 @@ function* anchorNames(text: string, path: string): Steps<boolean> {
 }
 
 // Whether a record names `path` (Interfaces §A, the table of `rowClaim`), or which calls a result form of it waits for.
-export function rowClaim(row: unknown, path: string): RowClaim {
-  const steps = rowClaimSteps(row, path);
+// `home`: the home of the machine that reads the file, under which a link's `~/…` is the path (null: none known).
+export function rowClaim(row: unknown, path: string, home: string | null = null): RowClaim {
+  const steps = rowClaimSteps(row, path, home);
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
@@ -1557,15 +1609,15 @@ export function rowClaim(row: unknown, path: string): RowClaim {
 
 // `rowClaim` one bounded step at a time, stopping at the first string that names the path (the branch review's
 // finding 2: one row under the row bound can hold a great many links).
-export function* rowClaimSteps(row: unknown, path: string): Steps<RowClaim> {
+export function* rowClaimSteps(row: unknown, path: string, home: string | null = null): Steps<RowClaim> {
   const fields = record(row);
   switch (fields.type) {
     case 'assistant': {
       for (const value of listOf(record(fields.message).content)) {
         yield;
         const block = record(value);
-        if (block.type === 'text' && (yield* linksTo([str(block.text)], path))) return NAMES;
-        if (block.type === 'tool_use' && (isThePath(chipPath(str(block.name), block.input), path) || (yield* anyStringLinks(block.input, path)))) return NAMES;
+        if (block.type === 'text' && (yield* linksTo([str(block.text)], path, home))) return NAMES;
+        if (block.type === 'tool_use' && (isThePath(chipPath(str(block.name), block.input), path) || (yield* anyStringLinks(block.input, path, home)))) return NAMES;
       }
       return NOTHING;
     }
@@ -1574,7 +1626,7 @@ export function* rowClaimSteps(row: unknown, path: string): Steps<RowClaim> {
       const content = record(fields.message).content;
       // UX wave U6e (docs/doperpowers/plans/2026-11-14-ux-wave-U6e-outside-file-editable.md, Decision Log 8; ticket 675):
       // the person's own text names the path; any other text names it for a read only (`personClaim`)
-      const claim = yield* personClaim(row, content, path);
+      const claim = yield* personClaim(row, content, path, home);
       if (claim !== null) return claim;
       const edited = isThePath(record(fields.toolUseResult).filePath, path);
       const pending: PendingCall[] = [];
@@ -1582,7 +1634,7 @@ export function* rowClaimSteps(row: unknown, path: string): Steps<RowClaim> {
         yield;
         const block = record(value);
         if (block.type !== 'tool_result' || typeof block.tool_use_id !== 'string') continue;
-        if (yield* linksTo(yield* textsOf(block.content), path)) pending.push({ toolUseId: block.tool_use_id, when: 'mcp' });
+        if (yield* linksTo(yield* textsOf(block.content), path, home)) pending.push({ toolUseId: block.tool_use_id, when: 'mcp' });
         if (edited) pending.push({ toolUseId: block.tool_use_id, when: 'edit' });
       }
       return pending.length > 0 ? { names: false, pending } : NOTHING;
@@ -1593,7 +1645,7 @@ export function* rowClaimSteps(row: unknown, path: string): Steps<RowClaim> {
       const human = attachment.type === 'queued_command' && record(attachment.origin).kind === 'human' && attachment.commandMode === 'prompt' && attachment.isMeta !== true;
       if (!human || typeof attachment.source_uuid !== 'string' || attachment.source_uuid === '') return NOTHING;
       // U6e (the panel's finding 2; ticket 675): as the `user` row's text, the one rule of the person's own text
-      return (yield* personClaim(row, attachment.prompt, path)) ?? NOTHING;
+      return (yield* personClaim(row, attachment.prompt, path, home)) ?? NOTHING;
     }
     default:
       return NOTHING;
@@ -1605,8 +1657,8 @@ export function* rowClaimSteps(row: unknown, path: string): Steps<RowClaim> {
 // never the person's own text, whatever its fields say (its first `user` record is the prompt the parent wrote), so a
 // counted answer from one is the result form already resolved; the guard is its own and does not rest on the engine
 // leaving `origin` out of such a record.
-export function* agentRowClaimSteps(row: unknown, path: string): Steps<RowClaim> {
-  const claim = yield* rowClaimSteps(row, path);
+export function* agentRowClaimSteps(row: unknown, path: string, home: string | null = null): Steps<RowClaim> {
+  const claim = yield* rowClaimSteps(row, path, home);
   return claim.names && record(row).type !== 'assistant' ? OTHER : claim;
 }
 
@@ -1625,9 +1677,9 @@ export function callClass(row: unknown, toolUseId: string): 'mcp' | 'edit' | 'ot
 // characters or longer, longest first; when there is none, the longest run. JSON escapes no letter or digit, Markdown's
 // backslash applies to punctuation, the tag's attribute escapes are punctuation, `normalizeLexically` removes whole
 // segments and joins none, and a letter or digit written as `%XX` is refused by `clickPath`; so a line that lacks one of
-// them need not be parsed.
-export function needlesOf(path: string): string[] {
-  const runs = (path.match(/[A-Za-z0-9]+/g) ?? []).sort((a, b) => b.length - a.length);
+// them need not be parsed. Under `home` they are the runs of the path's `~/…` spelling, which a record of either holds.
+export function needlesOf(path: string, home: string | null = null): string[] {
+  const runs = ((homeSpelling(path, home) ?? path).match(/[A-Za-z0-9]+/g) ?? []).sort((a, b) => b.length - a.length);
   const long = runs.filter((run) => run.length >= 3);
   return long.length > 0 ? long : runs.slice(0, 1);
 }

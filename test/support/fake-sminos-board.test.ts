@@ -2,15 +2,18 @@
 // replays every door step of the pinned set to the pin's own output and store, refuses a line the pin did not describe
 // with nothing changed, and answers the readers from the store in the model's shapes. The Task Board's B6 (M2,
 // docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md §25): it reads as the pin's readers at the set's
-// version 6 do, replays the pin's reopen steps, and plays a sminos of version 5 where FAKE_SMINOS_BOARD_SET says so.
+// version 6 do, replays the pin's reopen steps, and plays a sminos of version 5 where FAKE_SMINOS_BOARD_SET says so. The
+// Task Board's B7 (M2, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32): it plays the set's version 7
+// unless told otherwise (`stage`, `file`, a line's files and the readers' files), and version 6 as a sminos of before B7.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BoardShownSchema, BoardSnapshotSchema, BoardVerdictSchema, BoardWaitingSchema } from '@shared/task-board/model';
 import { boardStamp } from '../../src/services/task-board/stamp';
-import { FAKE_SMINOS_BOARD, boardStep, doorSteps, heardCalls, seedStore, stageStep, storeOf } from './task-board-records';
+import { FAKE_SMINOS_BOARD, TASK_BOARD_FIXTURES, boardStep, doorSteps, heardCalls, seedStore, stageStep, storeOf } from './task-board-records';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -25,10 +28,15 @@ const tempDir = (): string => {
 const KEY = '0b0a0d00-0000-4000-8000-000000000001';
 const OTHER = '0b0a0d00-0000-4000-8000-000000000002';
 
-function standIn(home: string, args: string[], input = '', knobs: Record<string, string> = {}) {
+function standIn(home: string, args: string[], input: string | Buffer = '', knobs: Record<string, string> = {}) {
   const ran = spawnSync(FAKE_SMINOS_BOARD, args, { input, encoding: 'utf8', env: { PATH: process.env.PATH ?? '', SMINOS_HOME: home, ...knobs } });
   return { code: ran.status, stdout: ran.stdout, stderr: ran.stderr };
 }
+/** The files under a home's tasks/files/, each by its name with its bytes' SHA-256. */
+const filesOf = (home: string): Record<string, string> => {
+  const dir = join(home, 'tasks', 'files');
+  return existsSync(dir) ? Object.fromEntries(readdirSync(dir).sort().map((name) => [name, createHash('sha256').update(readFileSync(join(dir, name))).digest('hex')])) : {};
+};
 const act = (home: string, input: string, knobs: Record<string, string> = {}) => standIn(home, ['task', 'act'], input, knobs);
 const store = (home: string): string => readFileSync(join(home, 'tasks', 'state.json'), 'utf8');
 const json = (text: string): unknown => JSON.parse(text);
@@ -43,6 +51,7 @@ describe('the board’s stand-in, its door', { timeout: 30_000 }, () => {
     const ran = act(home, step.stdin ?? '');
     expect({ code: ran.code, stdout: ran.stdout }).toEqual({ code: step.exit, stdout: step.stdout });
     expect(store(home)).toBe(storeOf(name, 'after'));
+    expect(filesOf(home)).toEqual(filesOf(join(TASK_BOARD_FIXTURES, name, 'after'))); // B7: the files under `after`, by name and byte
     expect(existsSync(join(home, 'tasks.next', '1'))).toBe(false); // the staging is used
     const waiting = standIn(home, ['task', 'waiting', '--json']);
     expect(waiting.code).toBe(0);
@@ -209,7 +218,7 @@ describe('the board’s stand-in, its readers', { timeout: 30_000 }, () => {
 
   it('answers no store with an empty board, a show with exit 3, and a store it cannot read with exit 1', () => {
     const home = tempDir();
-    expect(standIn(home, ['task', 'list', '--json'])).toMatchObject({ code: 0, stdout: '{"v":1,"set":6,"seq":0,"tasks":[]}\n' });
+    expect(standIn(home, ['task', 'list', '--json'])).toMatchObject({ code: 0, stdout: '{"v":1,"set":7,"seq":0,"tasks":[]}\n' });
     expect(standIn(home, ['task', 'show', 't1', '--json']).code).toBe(3);
     seedStore(home, 'done-current');
     writeFileSync(join(home, 'tasks', 'state.json'), '{"v":1,');
@@ -300,18 +309,18 @@ describe('the board’s stand-in, at the set’s version 6 and playing version 5
   };
   const listOf = (home: string, knobs: Record<string, string> = {}, args = ['task', 'list', '--json']) => json(standIn(home, args, '', knobs).stdout) as { set?: number; tasks: Record<string, unknown>[] };
 
-  it('gives every reader’s answer `set` 6, every task its `updatedAt` and `reopens`, and every outcome and waiting row its `form`', () => {
+  it('gives every reader’s answer `set`, every task its `updatedAt` and `reopens`, and every outcome and waiting row its `form`', () => {
     const home = tempDir();
     seedStore(home, 'reopen-a-done', 'after'); // t1 reopened from a done, its outcome of form 2; t2 open, written by version 5
-    const list = listOf(home);
+    const list = listOf(home, playing(6));
     expect(list.set).toBe(6);
     expect(BoardSnapshotSchema.parse(list).tasks.map((task) => [task.id, task.updatedAt, task.reopens?.length, task.outcomes.map((o) => o.form)])).toEqual([
       ['t1', '2026-11-27T16:25:00.000Z', 1, [2]],
       ['t2', '2026-11-27T16:05:00.000Z', 0, []],
     ]);
     const shown = BoardShownSchema.parse(json(standIn(home, ['task', 'show', 't1', '--json']).stdout));
-    expect([shown.set, shown.task.reopens?.[0]?.was.how]).toEqual([6, 'done']);
-    const waiting = BoardWaitingSchema.parse(json(standIn(home, ['task', 'waiting', '--json']).stdout));
+    expect([shown.set, shown.task.reopens?.[0]?.was.how]).toEqual([7, 'done']); // version 7, its default, reads them too
+    const waiting = BoardWaitingSchema.parse(json(standIn(home, ['task', 'waiting', '--json'], '', playing(6)).stdout));
     expect([waiting.set, waiting.waiting.map((row) => [row.key, row.form])]).toEqual([6, [['t1.1', 2]]]);
   });
 
@@ -393,3 +402,97 @@ describe('the board’s stand-in, at the set’s version 6 and playing version 5
   });
 });
 
+
+// The Task Board's B7 (M2, §32): the set's version 7, and a sminos of version 6 played
+describe('the board’s stand-in, at the set’s version 7 and playing version 6', { timeout: 30_000 }, () => {
+  const playing = (version: number): Record<string, string> => {
+    const file = join(tempDir(), 'set');
+    writeFileSync(file, `${version}\n`);
+    return { FAKE_SMINOS_BOARD_SET: file };
+  };
+  const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('\0fixture: a picture')]);
+  const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  const bytesOut = (home: string, args: string[], knobs: Record<string, string> = {}) => {
+    const ran = spawnSync(FAKE_SMINOS_BOARD, args, { env: { PATH: process.env.PATH ?? '', SMINOS_HOME: home, ...knobs } });
+    return { code: ran.status, stdout: ran.stdout };
+  };
+
+  it('gives every task, comment and outcome its `files`, `[]` where the store has none, and a human’s comment those of its outcome', () => {
+    const home = tempDir();
+    seedStore(home, 'comment-by-the-human-with-a-file', 'after');
+    const shown = json(standIn(home, ['task', 'show', 't1', '--json']).stdout) as { set: number; task: { files: unknown[]; comments: { by: unknown; files: unknown[] }[]; outcomes: { files: unknown[] }[] } };
+    expect(BoardShownSchema.safeParse(shown).error).toBeUndefined();
+    expect(shown.set).toBe(7);
+    expect(shown.task.files).toHaveLength(2); // the assign's two
+    const human = shown.task.comments.find((comment) => comment.by === 'human')!;
+    expect(human.files).toEqual(shown.task.outcomes[0]!.files);
+    expect(human.files).toEqual([expect.objectContaining({ name: 'shot.png', kind: 'image/png' })]);
+    const empty = tempDir();
+    seedStore(empty, 'done-current', 'after');
+    const closed = json(standIn(empty, ['task', 'list', '--closed', '--json']).stdout) as { tasks: { files: unknown[]; outcomes: { files: unknown[] }[] }[] };
+    expect(closed.tasks.map((task) => [task.files, task.outcomes.map((o) => o.files)])).toEqual([[[], [[]]]]);
+  });
+
+  it('plays version 6 as a sminos of before B7 reads: `set` 6, the store’s files handed on as stored and none added', () => {
+    const home = tempDir();
+    seedStore(home, 'comment-by-the-human-with-a-file', 'after');
+    const shown = json(standIn(home, ['task', 'show', 't1', '--json'], '', playing(6)).stdout) as { set: number; task: { files: unknown[]; comments: Record<string, unknown>[]; outcomes: Record<string, unknown>[] } };
+    expect(shown.set).toBe(6);
+    expect(shown.task.files).toHaveLength(2); // as the store holds them
+    expect(shown.task.comments.map((comment) => 'files' in comment)).toEqual([false]);
+    expect(shown.task.outcomes.map((outcome) => 'files' in outcome)).toEqual([true]); // the outcome's own, stored
+  });
+
+  it('stages bytes from standard input and from a path to one copy named by their SHA-256 and kind, and prints the stage fixture’s answer', () => {
+    const home = tempDir();
+    const step = boardStep('stage');
+    const input = readFileSync(join(TASK_BOARD_FIXTURES, 'stage', 'stdin.bin'));
+    expect(standIn(home, ['task', 'stage'], input)).toMatchObject({ code: 0, stdout: step.stdout });
+    expect(filesOf(home)).toEqual(filesOf(join(TASK_BOARD_FIXTURES, 'stage', 'after')));
+    const path = join(tempDir(), 'shot.png');
+    writeFileSync(path, PNG);
+    expect(json(standIn(home, ['task', 'stage', path]).stdout)).toEqual({ v: 1, set: 7, file: { id: sha(PNG), kind: 'image/png', bytes: PNG.length } });
+    expect(json(standIn(home, ['task', 'stage', '-'], PNG).stdout)).toEqual({ v: 1, set: 7, file: { id: sha(PNG), kind: 'image/png', bytes: PNG.length } });
+    expect(Object.keys(filesOf(home)).sort()).toEqual([`${sha(input)}.png`, `${sha(PNG)}.png`].sort());
+  });
+
+  it('refuses bytes of no kind and bytes past their bound with exit 2, naming the bound, and copies nothing', () => {
+    const home = tempDir();
+    const kind = standIn(home, ['task', 'stage'], 'notes, not a picture');
+    expect([kind.code, kind.stderr]).toEqual([2, expect.stringContaining('is no image or video the board takes')]);
+    const large = standIn(home, ['task', 'stage'], Buffer.concat([PNG, Buffer.alloc(16 * 1024 * 1024)]));
+    expect([large.code, large.stderr]).toEqual([2, expect.stringContaining('is larger than 16 MB')]);
+    expect(filesOf(home)).toEqual({});
+  });
+
+  it('prints a held copy’s bytes and nothing else; exit 2 for an id that is not one, 3 for one it does not hold or whose bytes are not its kind', () => {
+    const home = tempDir();
+    seedStore(home, 'done-with-a-staged-file', 'before');
+    const id = '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7';
+    const held = bytesOut(home, ['task', 'file', id]);
+    expect(held.code).toBe(0);
+    expect(held.stdout.equals(readFileSync(join(home, 'tasks', 'files', `${id}.png`)))).toBe(true);
+    expect(bytesOut(home, ['task', 'file', '0'.repeat(64)])).toMatchObject({ code: 3, stdout: Buffer.alloc(0) });
+    expect(bytesOut(home, ['task', 'file', '../x'])).toMatchObject({ code: 2, stdout: Buffer.alloc(0) });
+    const wrong = '1'.repeat(64);
+    mkdirSync(join(home, 'tasks', 'files'), { recursive: true });
+    writeFileSync(join(home, 'tasks', 'files', `${wrong}.png`), 'not a picture');
+    expect(bytesOut(home, ['task', 'file', wrong])).toMatchObject({ code: 3, stdout: Buffer.alloc(0) });
+  });
+
+  it('knows neither `stage` nor `file` at version 6, and refuses a call of the door that holds a line with files, nothing applied', () => {
+    const home = tempDir();
+    const six = playing(6);
+    expect(standIn(home, ['task', 'stage'], PNG, six)).toMatchObject({ code: 2, stderr: expect.stringContaining("invalid choice: 'stage'") });
+    expect(standIn(home, ['task', 'file', '0'.repeat(64)], '', six)).toMatchObject({ code: 2, stderr: expect.stringContaining("invalid choice: 'file'") });
+    expect(filesOf(home)).toEqual({});
+    seedStore(home, 'done-with-a-staged-file');
+    stageStep(home, 'done-with-a-staged-file');
+    const before = store(home);
+    const line = lineOf('done-with-a-staged-file');
+    expect(act(home, `${line}\n`, six)).toMatchObject({ code: 2, stdout: '' });
+    expect(store(home)).toBe(before);
+    expect(act(home, `${line}\n`)).toMatchObject({ code: 0, stdout: boardStep('done-with-a-staged-file').stdout }); // at 7, the version read at each call
+    expect(store(home)).toBe(storeOf('done-with-a-staged-file', 'after'));
+  });
+});

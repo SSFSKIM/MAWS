@@ -4,6 +4,7 @@
   "host": "desk-hub-staging.opencognita-platform.workers.dev",
   "ownerEmail": "supremekim17@gmail.com",
   "sessionDuration": "720h",
+  "store": "on",
   "org": { "id": "staging-ssfskim", "name": "SSFSKIM staging" },
   "orgGenesis": "IYk7xTsTWsrPWYrfBSH6s5A5Fh4t11NtcuMnmrKreLc"
 }

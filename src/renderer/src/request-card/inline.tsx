@@ -3,15 +3,18 @@
 // pass: the transcript's end row, whose reserved request id names the transcript it ends (`endRequestOf`), drawn as
 // `EndRegion`; and a waiting row's form, whose item is found by request id in the attention store, drawn as the full
 // inline card, nothing once the item no longer waits. `renderInlineRequest` is for a transcript mounted without the
-// session's pane (C8b's drill-in), searching the named session only.
+// session's pane (C8b's drill-in), searching the named session only. Peers M3: a peer's mount hands the registered
+// renderer its scope, the peer's session alone, and read only both slots draw words with no control (§7).
 import type { ReactNode } from 'react';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
+import { headingOf } from '@shared/attention/headings';
 import { waits } from '@shared/attention/kinds';
 import { useAttention } from '../stores/attention';
 import type { Row } from '../transcript';
 import { endRequestOf } from '../transcript/model/keys';
 import { EndRegion } from './EndRegion';
+import { TONE_CLASS } from './controls';
 import { RequestCard } from './RequestCard';
 
 type RequestSlot = Extract<Row, { kind: 'request_slot' }>;
@@ -33,13 +36,32 @@ function SlotCard({ slot, appSessionId }: { slot: RequestSlot; appSessionId: App
   return <RequestCard item={item} request={null} placement="inline" region="row" askInPlace paneIndex={null} />;
 }
 
-function drawSlot(slot: RequestSlot, appSessionId: AppSessionId | null): ReactNode {
+// Read only (Peers M3): the waiting item in words, its kind's glyph and its summary; nothing once it no longer waits.
+function SlotWords({ slot, appSessionId }: { slot: RequestSlot; appSessionId: AppSessionId }) {
+  const item = useAttention((s) => findItem(s.bySession, slot, appSessionId));
+  if (!item) return null;
+  const heading = headingOf(item);
+  return (
+    <p role="status" data-request-words={item.id} className="m-0 flex min-w-0 items-center gap-1.5 text-ui-sm text-fg">
+      <span aria-hidden className={TONE_CLASS[heading.tone]}>
+        {heading.char}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{item.summary}</span>
+    </p>
+  );
+}
+
+/** A peer's mount's scope: its session alone, and read only, words with no control. */
+type Scope = { appSessionId: AppSessionId; readOnly: boolean };
+
+function drawSlot(slot: RequestSlot, appSessionId: AppSessionId | null, readOnly = false): ReactNode {
   const end = endRequestOf(slot.requestId);
-  if (end !== null) return <EndRegion appSessionId={end.appSessionId} agentId={end.agentId} />;
+  if (end !== null) return <EndRegion appSessionId={end.appSessionId} agentId={end.agentId} readOnly={readOnly} />;
+  if (readOnly && appSessionId !== null) return <SlotWords slot={slot} appSessionId={appSessionId} />;
   return <SlotCard slot={slot} appSessionId={appSessionId} />;
 }
 
-export const renderSessionRequest: RequestRenderer = (slot) => drawSlot(slot, null);
+export const renderSessionRequest = (slot: RequestSlot, scope?: Scope): ReactNode => drawSlot(slot, scope?.appSessionId ?? null, scope?.readOnly);
 
 export const renderInlineRequest =
   (appSessionId: AppSessionId): RequestRenderer =>

@@ -13,6 +13,7 @@
 import { join } from 'node:path';
 import { app } from 'electron';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
+import { machineHome } from '@shared/machine/machine-home';
 import type { MachineRef } from '@shared/machine/ref';
 import type { OrgSession } from '../org/session';
 import type { CommandBudgets } from './budgets';
@@ -67,6 +68,7 @@ export function startMachines(deps: MachinesDeps): Machines {
     connect: (profile) => createSocketLink({ profile, build, log, budgets: deps.budgets }),
     remote,
     ...(deps.localCapabilities !== undefined && { localCapabilities: deps.localCapabilities }),
+    localHome: machineHome(), // the home this machine's daemon expands `~` with: the same user's, read the same way
     log,
   });
   const remoteListeners = new Set<(machines: readonly MachineRef[]) => void>();

@@ -29,14 +29,14 @@ function harness(mode: 'utility' | 'detached' = 'detached', role: MachineRole = 
   const deliveryListeners = new Set<() => void>(); // P5 O16 M3c fix wave 2
   const rowListeners = new Set<() => void>();
   const releases: { idleMs: number | null; active: boolean; ignoreInterest?: boolean }[] = [];
-  const interest: { holder: ClientRef; sessions: readonly string[] }[] = []; // P5 O2 M2
+  const interest: { holder: ClientRef; sessions: readonly string[]; shown?: readonly string[] }[] = []; // P5 O2 M2; perf-under-load M12: shown
   const table = {
     list: () => rows,
     onChange: (listener: () => void) => (statusListeners.add(listener), () => statusListeners.delete(listener)),
     onRowsChanged: (listener: () => void) => (rowListeners.add(listener), () => rowListeners.delete(listener)),
     onDeliveryChanged: (listener: () => void) => (deliveryListeners.add(listener), () => deliveryListeners.delete(listener)), // P5 O16 M3c fix wave 2
     setIdleRelease: (policy: { idleMs: number | null; active: boolean; ignoreInterest?: boolean }) => void releases.push({ ...policy }),
-    setInterest: (holder: ClientRef, sessions: readonly string[]) => void interest.push({ holder, sessions: [...sessions] }), // P5 O2 M2
+    setInterest: (holder: ClientRef, sessions: readonly string[], shown?: readonly string[]) => void interest.push({ holder, sessions: [...sessions], ...(shown && { shown: [...shown] }) }), // P5 O2 M2; M12
     // P5 O16 M3b: the rows the handover froze (the harness's `draining`), frozen once
     freezeForHandover: () => {
       freezes += 1;
@@ -341,7 +341,8 @@ describe('the idle release’s policy', () => {
     const connection = endableClientRef('3');
     await h.call('host.interest', { sessions: ['a', 'b'] }, connection);
     await h.call('host.interest', { sessions: [] }, connection);
-    expect(h.interest.map(({ holder, sessions }) => [holder.id, sessions])).toEqual([['3', ['a', 'b']], ['3', []]]);
+    await h.call('host.interest', { sessions: ['a', 'b'], shown: ['a'] }, connection); // perf-under-load M12
+    expect(h.interest.map(({ holder, sessions, shown }) => [holder.id, sessions, shown])).toEqual([['3', ['a', 'b'], undefined], ['3', [], undefined], ['3', ['a', 'b'], ['a']]]);
   });
 });
 

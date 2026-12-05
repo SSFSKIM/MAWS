@@ -8,7 +8,11 @@
 // started from a session's shell hands that session's variables on, through its own environment and through the login
 // shell it captured, so every variable of PARENT_SESSION_VARIABLES is removed from what the locator is given to run the
 // command with, for the probe and the readers as for the door.
-import { execFile } from 'node:child_process';
+//
+// The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32, Y19, Y20): `stage` reads a
+// file's bytes on its standard input, handed from a descriptor of the service's own (an upload's nameless file), and
+// `file` writes a file's bytes on its standard output, which are written into such a file as they come and bounded.
+import { execFile, spawn } from 'node:child_process';
 import { countSpawn, probing } from '@shared/perf/load-probe'; // perf-under-load M0
 import { PARENT_SESSION_VARIABLES } from '@shared/host/session-variables';
 import type { SminosCli, SminosRun } from '../sheet/door';
@@ -25,8 +29,25 @@ export function boardEnvironment(env: Record<string, string | undefined>): Recor
   return out;
 }
 
-/** What a run of the command came to; a started run says whether its output passed `BOARD_OUTPUT_MAX`. */
-export type BoardRun = Extract<SminosRun, { started: false }> | (Extract<SminosRun, { started: true }> & { overflowed: boolean });
+/**
+ * What a run of the command came to; a started run says whether its output passed its bound (`BOARD_OUTPUT_MAX`, or a
+ * sink's `max`), and, where its output went to a sink, how many bytes were written there.
+ */
+export type BoardRun = Extract<SminosRun, { started: false }> | (Extract<SminosRun, { started: true }> & { overflowed: boolean; written?: number });
+
+/** The command's standard input: a text, or a descriptor it reads from where it stands (an upload's nameless file). */
+export type BoardInput = string | { fd: number };
+
+/**
+ * Where a run's standard output goes instead of being kept as text (B7): each piece written at its offset, in order,
+ * the next read only once the last is written. Past `max` bytes the command is ended and the run is `overflowed`.
+ */
+export interface BoardSink {
+  max: number;
+  write(piece: Uint8Array, at: number): Promise<unknown>;
+}
+
+const STDERR_MAX = 64 * 1024; // what is kept of a byte run's standard error: a refusal's sentence
 
 const KILL_GRACE_MS = 500; // after the bound's SIGTERM, how long the command has before SIGKILL
 const OVERFLOW = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
@@ -34,9 +55,11 @@ const OVERFLOW = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
 /**
  * Runs the command once, with `input` on standard input, as `runSminos` does: at `timeoutMs` it answers timed out
  * whatever the command does, sends it SIGTERM, and SIGKILL after a short grace. An output past `BOARD_OUTPUT_MAX` ends
- * the command and is answered `overflowed`, its output not kept. Never rejects.
+ * the command and is answered `overflowed`, its output not kept. Never rejects. With a descriptor for its input or a
+ * sink for its output (B7), the bytes go between the command and the service's own files, never through memory whole.
  */
-export function runBoard(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[], input: string, timeoutMs: number): Promise<BoardRun> {
+export function runBoard(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[], input: BoardInput, timeoutMs: number, sink?: BoardSink): Promise<BoardRun> {
+  if (typeof input !== 'string' || sink !== undefined) return runBytes(cli, args, input, timeoutMs, sink);
   const started = probing() ? performance.now() : null; // perf-under-load M0: measured only while the probe is on
   return new Promise((resolve) => {
     let settled = false; // `settle` runs only from callbacks, after `bound` is set
@@ -64,5 +87,93 @@ export function runBoard(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly st
     }, timeoutMs);
     child.stdin?.on('error', () => {}); // a command that exits before reading its input closes the pipe: its exit says why
     child.stdin?.end(input);
+  });
+}
+
+// A run whose input is a descriptor or whose output goes to a sink: spawned, its standard output read piece by piece.
+function runBytes(cli: Pick<SminosCli, 'path' | 'env'>, args: readonly string[], input: BoardInput, timeoutMs: number, sink: BoardSink | undefined): Promise<BoardRun> {
+  const started = probing() ? performance.now() : null; // perf-under-load M0
+  return new Promise((resolve) => {
+    let settled = false; // `settle` runs only from callbacks, after `bound` is set
+    const settle = (run: BoardRun) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(bound);
+      if (started !== null && run.started) countSpawn('sminos', performance.now() - started); // perf-under-load M0
+      resolve(run);
+    };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(cli.path, [...args], { env: cli.env, stdio: [typeof input === 'string' ? 'pipe' : input.fd, 'pipe', 'pipe'], windowsHide: true });
+    } catch {
+      return resolve({ started: false });
+    }
+    const end = () => {
+      child.kill('SIGTERM');
+      setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, KILL_GRACE_MS).unref();
+    };
+    let overflowed = false;
+    let broken = false; // a piece the sink could not take
+    let written = 0;
+    let copying: Promise<unknown> = Promise.resolve();
+    const text: Buffer[] = [];
+    let textBytes = 0;
+    const errors: Buffer[] = [];
+    let errorBytes = 0;
+    child.on('error', () => {
+      if (child.pid === undefined) settle({ started: false });
+    });
+    child.stdout!.on('data', (piece: Buffer) => {
+      if (overflowed || broken) return;
+      if (sink === undefined) {
+        textBytes += piece.length;
+        if (textBytes > BOARD_OUTPUT_MAX) {
+          overflowed = true;
+          return end();
+        }
+        text.push(piece);
+        return;
+      }
+      if (written + piece.length > sink.max) {
+        overflowed = true;
+        return end();
+      }
+      const at = written;
+      written += piece.length;
+      child.stdout!.pause(); // the next piece is read once this one is written
+      copying = copying
+        .then(() => sink.write(piece, at))
+        .then(
+          () => child.stdout!.resume(),
+          () => {
+            broken = true;
+            child.stdout!.resume();
+            end();
+          },
+        );
+    });
+    child.stderr!.on('data', (piece: Buffer) => {
+      if (errorBytes >= STDERR_MAX) return;
+      errors.push(piece.subarray(0, STDERR_MAX - errorBytes));
+      errorBytes += piece.length;
+    });
+    child.on('close', (code) => {
+      if (child.pid === undefined) return settle({ started: false });
+      void copying.then(() => {
+        if (overflowed) return settle({ started: true, code: null, timedOut: false, overflowed: true, stdout: '', stderr: '' });
+        const stderr = Buffer.concat(errors).toString('utf8');
+        settle({ started: true, code: broken ? null : code, timedOut: false, overflowed: false, stdout: Buffer.concat(text).toString('utf8'), stderr, ...(sink !== undefined && { written }) });
+      });
+    });
+    const bound = setTimeout(() => {
+      settle({ started: true, code: null, timedOut: true, overflowed: false, stdout: '', stderr: '' });
+      end();
+    }, timeoutMs);
+    if (typeof input === 'string') {
+      child.stdin!.on('error', () => {}); // a command that exits before reading its input closes the pipe
+      child.stdin!.end(input);
+    }
   });
 }
