@@ -160,10 +160,13 @@ export async function lookup(service: Pick<SheetService, 'read' | 'resolve'>, se
   return answer;
 }
 
-/** The index's bindings, read synchronously: `ready` false while the index is unavailable; `of` asked only while ready. */
+/**
+ * The index's bindings, read synchronously: `ready` false while the index is unavailable; `of` asked only while ready.
+ * MAWS #974: `engineSessionId`, the engine session the record names now (the endpoint's members join by it).
+ */
 export interface SheetBindings {
   ready(): boolean;
-  of(session: string): { appSessionId: string; launchedBy: string | null } | null;
+  of(session: string): { appSessionId: string; launchedBy: string | null; engineSessionId?: string | null } | null;
 }
 
 type RemoteCommand = 'sheet.view' | 'sheet.lookup' | 'sheet.session' | 'sheet.cards' | 'sheet.cardsBody';

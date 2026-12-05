@@ -419,7 +419,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       ready: () => index.unavailable === null,
       of: (engineSessionId) => {
         const record = index.sessions.getByEngineId(engineSessionId as SessionId);
-        return record === null ? null : { appSessionId: record.appId, launchedBy: record.launchedBy?.member ?? null };
+        return record === null ? null : { appSessionId: record.appId, launchedBy: record.launchedBy?.member ?? null, engineSessionId: record.engineSessionId };
       },
     };
     registerSheetRemote(service, bus.register, { bindings });

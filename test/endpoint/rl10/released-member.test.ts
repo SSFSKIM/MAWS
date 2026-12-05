@@ -23,7 +23,7 @@ const memberFrame = (session: string, fields: Record<string, unknown> = {}): Rec
  * `away`, it does not answer), the listings at the hub (`listed`), and the joins kept on disk (`joins`, shared across
  * starts as the state directory is).
  */
-function start(disk: { joins: Record<string, string> | null; listed: Map<string, SessionReport> }, machine: { live?: Record<string, string>; away?: boolean; bindingsReady?: boolean } = {}) {
+function start(disk: { joins: Record<string, string> | null; listed: Map<string, SessionReport> }, machine: { live?: Record<string, string>; away?: boolean; bindingsReady?: boolean; bound?: Record<string, { appSessionId: string; engineSessionId: string }> } = {}) {
   const asked: string[] = [];
   const withdrawn: string[] = [];
   const members = new Members({
@@ -41,7 +41,7 @@ function start(disk: { joins: Record<string, string> | null; listed: Map<string,
     },
     listed: () => [...disk.listed.keys()],
     forget: () => {},
-    bindings: { ready: () => machine.bindingsReady ?? false, of: () => null },
+    bindings: { ready: () => machine.bindingsReady ?? false, of: (engine) => machine.bound?.[engine] ?? null }, // the index's binding: the app session whose record names it, and the engine session that record names now
     joins: {
       read: () => disk.joins,
       write: (joins) => void (disk.joins = { ...joins }),
@@ -119,6 +119,57 @@ describe('a released member across a restart (MAWS #974)', () => {
     await vi.waitFor(() => expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(false));
     await after.members.member(memberFrame(ENG));
     expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(false);
+  });
+});
+
+// the L4 panel's scalpel-4#2: a released member with no kept join (released before the joins were kept, or the file lost)
+// and no spawn act is placed by the index's binding of its engine session, while that binding is the record's current one
+describe('a released member with no kept join and no spawn, after an engine-host restart (MAWS #974)', () => {
+  it('is joined by its current index binding and listed', async () => {
+    const disk = freshDisk();
+    const after = start(disk, { live: {}, bindingsReady: true, bound: { [ENG]: { appSessionId: APP, engineSessionId: ENG } } });
+    after.members.welcome();
+    await after.members.member(memberFrame(ENG));
+    await after.members.restated();
+    expect(after.members.appSessionId(ENG)).toBe(APP);
+    expect(after.members.listingId(ENG)).toBe(APP);
+    expect(disk.listed.get(APP)).toMatchObject({ session: APP, lane: 'B', state: 'stopped' });
+    expect(disk.joins, 'kept, so the next restart joins it with no binding').toEqual({ [ENG]: APP });
+  });
+
+  it('is not joined by a binding whose record went on to another engine session (a /clear since): that one is the listing’s', async () => {
+    const disk = freshDisk();
+    const NEW = 'f1be24ad-29cd-46ce-a59a-cf9764256091';
+    const after = start(disk, { live: {}, bindingsReady: true, bound: { [ENG]: { appSessionId: APP, engineSessionId: NEW } } });
+    await after.members.member(memberFrame(ENG));
+    expect(after.members.appSessionId(ENG)).toBeNull();
+    expect(disk.listed.size).toBe(0);
+  });
+
+  it('leaves the spawners’ bridges open while its binding cannot be read, and is joined and listed once it can', async () => {
+    const disk = freshDisk();
+    const machine = { live: {}, bindingsReady: false, bound: { [ENG]: { appSessionId: APP, engineSessionId: ENG } } };
+    const after = start(disk, machine);
+    after.members.startMarks();
+    await vi.waitFor(() => expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(false));
+    await after.members.member(memberFrame(ENG));
+    expect(after.members.appSessionId(ENG)).toBeNull();
+    expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER }), 'a stopped member has no successor a bridge could be').toBe(false);
+    machine.bindingsReady = true;
+    await after.members.recordChanged({ appId: APP, engineSessionId: ENG, archived: false }); // the index's word
+    await vi.waitFor(() => expect(disk.listed.get(APP)).toMatchObject({ session: APP, state: 'stopped' }));
+    expect(after.members.appSessionId(ENG)).toBe(APP);
+    after.members.stopMarks();
+  });
+
+  it('a running member whose binding cannot be read still closes the bridges: a /clear may have moved it', async () => {
+    const disk = freshDisk();
+    const after = start(disk, { live: {}, bindingsReady: false });
+    after.members.startMarks();
+    await vi.waitFor(() => expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(false));
+    await after.members.member(memberFrame(ENG, { state: 'idle' }));
+    expect(after.members.peekHandedOff({ lane: 'B', session: 'eng-spawned', appSessionId: OTHER })).toBe(true);
+    after.members.stopMarks();
   });
 });
 
