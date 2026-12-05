@@ -130,52 +130,70 @@ export function select(rows: readonly unknown[], held: ReadonlyMap<string, HeldS
 
 /**
  * A local row's first sight on its thread, as the reader keeps it (`fleet-kept.json` `seen`): the thread, the `read_at`
- * it was first seen there (a change of thread starts it again), its `status` then, and the last `read_at` it was seen
- * there not ended (null: never).
+ * it was first seen there (a change of thread starts it again), its `status` then, the last `read_at` it was seen there
+ * not ended (null: never), and, for each thread it was seen on before, the last `read_at` it was seen there not ended.
  */
-export type ThreadSeen = { thread: string; at: string; status: string | null; live: string | null };
+export type ThreadSeen = { thread: string; at: string; status: string | null; live: string | null; past: Record<string, string> };
 
-/** The local rows of each thread in a listing: each session once, and whether any row of it there has not ended. */
-function threadsOf(rows: readonly unknown[]): Map<string, Map<string, { row: FleetRow; live: boolean }>> {
-  const threads = new Map<string, Map<string, { row: FleetRow; live: boolean }>>();
+/** The later of two `read_at`s; null where both are. */
+const later = (a: string | null | undefined, b: string | null | undefined): string | null => {
+  if (a === null || a === undefined) return b ?? null;
+  if (b === null || b === undefined) return a;
+  return Date.parse(a) >= Date.parse(b) ? a : b;
+};
+
+/** Each session's local row on a thread in a listing, once: the first not ended, else the first. */
+function onThreads(rows: readonly unknown[]): Map<string, { thread: string; row: FleetRow; live: boolean }> {
+  const found = new Map<string, { thread: string; row: FleetRow; live: boolean }>();
   for (const raw of rows) {
     const row = fleetRow(raw);
     if (row === null || (raw as { local?: unknown }).local !== true || typeof row.thread !== 'string') continue;
     const live = !ENDED.has(row.state);
-    const sessions = threads.get(row.thread) ?? new Map<string, { row: FleetRow; live: boolean }>();
-    const had = sessions.get(row.session);
-    if (had === undefined || (!had.live && live)) sessions.set(row.session, { row, live });
-    threads.set(row.thread, sessions);
+    const had = found.get(row.session);
+    if (had === undefined || (!had.live && live)) found.set(row.session, { thread: row.thread, row, live });
   }
-  return threads;
+  return found;
 }
 
-/** `seen` after a listing read at `readAt`: each local row on a thread, its first sight kept where its thread is the same. */
+/**
+ * `seen` after a listing read at `readAt`. Each local row on a thread: its first sight kept where its thread is the same,
+ * started again where it changed, the thread it left kept among `past`. A session seen live on a thread keeps blocking
+ * that thread's fields wherever it is now (`fromThread`), so its entry and each past thread stay while some listed row
+ * is on that thread, and go with the last one.
+ */
 export function seenOnThreads(rows: readonly unknown[], kept: Readonly<Record<string, ThreadSeen>>, readAt: string): Record<string, ThreadSeen> {
+  const now = onThreads(rows);
+  const listed = new Set([...now.values()].map((r) => r.thread));
   const seen: Record<string, ThreadSeen> = {};
-  for (const [thread, sessions] of threadsOf(rows)) {
-    for (const [session, { row, live }] of sessions) {
-      const was = kept[session];
-      seen[session] =
-        was === undefined || was.thread !== thread
-          ? { thread, at: readAt, status: row.status ?? null, live: live ? readAt : null }
-          : { ...was, live: live ? readAt : was.live };
+  for (const [session, { thread, row, live }] of now) {
+    const was = kept[session];
+    if (was !== undefined && was.thread === thread) {
+      seen[session] = { ...was, live: live ? readAt : was.live, past: { ...was.past } };
+      continue;
     }
+    const past = { ...(was?.past ?? {}) };
+    if (was !== undefined && was.live !== null) past[was.thread] = later(past[was.thread], was.live)!;
+    seen[session] = { thread, at: readAt, status: row.status ?? null, live: live ? readAt : null, past };
+  }
+  for (const [session, was] of Object.entries(kept)) if (!(session in seen)) seen[session] = { ...was, past: { ...was.past } };
+  for (const [session, entry] of Object.entries(seen)) {
+    entry.past = Object.fromEntries(Object.entries(entry.past).filter(([thread]) => listed.has(thread)));
+    if (!now.has(session) && !listed.has(entry.thread) && Object.keys(entry.past).length === 0) delete seen[session];
   }
   return seen;
 }
 
 /**
  * F3, for what sminos may draw from a thread's other sessions (`summary_of`, `charge_of` and the status of the thread's
- * rows read whole: a refilled seat's predecessor, or a session beside it). Such a field is sent only where every other
- * local row of the thread is a session sent in this read whose owners hold every owner of this one (an ended row: one not
- * seen there since this session was first seen), and only where it is this session's own as far as the reader can tell:
- * a field with an age, where the moment it implies is at or after the session's first sight on the thread; `status`,
- * which has none, where it differs from the status seen then; `first_joined`, a time and no writer's, on the first
- * condition alone. Otherwise it is sent null, its age with it. A `charge` with no age is the session's own name or title.
+ * rows read whole: a refilled seat's predecessor, a session beside it, or one that was beside it and is now ended or on
+ * another thread). Such a field is sent only where every other session seen live on the thread since this one was first
+ * seen there, wherever it is now, is a session sent in this read whose owners hold every owner of this one; and only
+ * where it is this session's own as far as the reader can tell: a field with an age, where the moment it implies is at
+ * or after the session's first sight on the thread; `status`, which has none, where it differs from the status seen then;
+ * `first_joined`, a time and no writer's, on the first condition alone. Otherwise it is sent null, its age with it. A
+ * `charge` with no age is the session's own name or title.
  */
-export function fromThread(sent: Sent[], rows: readonly unknown[], seen: Readonly<Record<string, ThreadSeen>>, readAt: string): void {
-  const threads = threadsOf(rows);
+export function fromThread(sent: Sent[], seen: Readonly<Record<string, ThreadSeen>>, readAt: string): void {
   const owners = new Map(sent.map((s) => [s.row.session, s.owners]));
   const at = Date.parse(readAt);
   for (const s of sent) {
@@ -184,15 +202,12 @@ export function fromThread(sent: Sent[], rows: readonly unknown[], seen: Readonl
     const mine = seen[s.row.session];
     const since = mine === undefined ? Number.POSITIVE_INFINITY : Date.parse(mine.at);
     let alone = mine !== undefined;
-    for (const [session, other] of threads.get(thread) ?? []) {
+    for (const [session, other] of Object.entries(seen)) {
       if (session === s.row.session || !alone) continue;
-      if (other.live) {
-        const held = owners.get(session);
-        alone = held !== undefined && s.owners.every((owner) => held.includes(owner));
-      } else {
-        const last = seen[session]?.live ?? null;
-        alone = last === null || Date.parse(last) < since;
-      }
+      const there = later(other.thread === thread ? other.live : null, other.past[thread]);
+      if (there === null || Date.parse(there) < since) continue;
+      const held = owners.get(session);
+      alone = held !== undefined && s.owners.every((owner) => held.includes(owner));
     }
     const own = (age: number | null | undefined) => alone && typeof age === 'number' && at - age * 1000 >= since;
     const row = { ...s.row };

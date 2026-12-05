@@ -26,7 +26,7 @@ export const FleetPaceSchema = z.strictObject({
     z.strictObject({ digest: z.string(), read_at: z.string(), state_age: age, charge_age: age, summary_age: age, appSessionId: z.string().nullable() }),
   ),
   /** Each local row's first sight on its thread (F3's fields drawn from the thread's other sessions; `ThreadSeen`). */
-  seen: z.record(z.string().min(1), z.strictObject({ thread: z.string(), at: z.string(), status: z.string().nullable(), live: z.string().nullable() })),
+  seen: z.record(z.string().min(1), z.strictObject({ thread: z.string(), at: z.string(), status: z.string().nullable(), live: z.string().nullable(), past: z.record(z.string(), z.string()) })),
   /** Each channel's copy, cut with every thread kept (the cut of the read is applied again at every read), and when it was shown. */
   channels: z.record(z.string().min(1), z.strictObject({ shownAt: z.number().nonnegative(), shown: ChannelBodySchema })),
   /**

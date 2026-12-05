@@ -233,7 +233,7 @@ export class FleetReader implements ThreadSource {
     const readAt = isoOf(rows.readAt, now);
     // F3: what sminos may draw from the thread's other sessions, cleared or null, before the ages are steadied
     pace.seen = seenOnThreads(rows.rows, pace.seen, readAt);
-    fromThread(sel.sent, rows.rows, pace.seen, readAt);
+    fromThread(sel.sent, pace.seen, readAt);
     const records: StoreRecord[] = [];
     const sessions: FleetPace['sessions'] = {};
     for (const s of sel.sent) {
