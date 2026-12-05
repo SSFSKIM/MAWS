@@ -1878,6 +1878,12 @@ test.describe('the pictures for the owner (B7, M8; Z.o)', () => {
     });
   const body = (page: Page, id: string) => card(page, id).locator('[data-task-markdown]');
   const attached = (page: Page, id: string) => card(page, id).getByRole('group', { name: 'Attached' });
+  /** A task's address opened and paired wide, where the list stands beside the card, then at `width`: at 480 px the card stands alone. */
+  const openAt = async (page: Page, mawsd: Mawsd, width: Width, path: string) => {
+    await page.setViewportSize(WIDTHS.wide);
+    await open(page, mawsd, path);
+    await page.setViewportSize(WIDTHS[width]);
+  };
   /** t1's body drawn whole: its picture read, its frame reporting its height, its coloured word. */
   const bodyDrawn = async (page: Page) => {
     await expect(body(page, 't1').locator('li').first().locator('[data-attached-as="placed"] img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
@@ -1895,8 +1901,7 @@ test.describe('the pictures for the owner (B7, M8; Z.o)', () => {
       test(`${width}: a body with a picture between two steps, a frame and a coloured word, in both themes; the row of unplaced files; a picture at full size; a video’s tile and the video playing; a comment’s files`, async ({ page, board }) => {
         test.setTimeout(90_000);
         seed(board);
-        await page.setViewportSize(WIDTHS[width]);
-        await open(page, board, '/tasks/t1');
+        await openAt(page, board, width, '/tasks/t1');
         await theme(page, 'light'); // whatever the browser's own preference
         await bodyDrawn(page);
         const frame = body(page, 't1').locator('iframe');
@@ -1948,8 +1953,7 @@ test.describe('the pictures for the owner (B7, M8; Z.o)', () => {
       test(`${width}: a done with a file; a file that can’t be shown (K34) and a block not run (K37)`, async ({ page, board }) => {
         test.setTimeout(90_000);
         seed(board);
-        await page.setViewportSize(WIDTHS[width]);
-        await open(page, board, '/tasks/t2');
+        await openAt(page, board, width, '/tasks/t2');
         await theme(page, 'light');
         const notRun = body(page, 't2').locator('[data-frame-not-run]');
         await expect(notRun).toContainText('Not run here.', { timeout: 15_000 });
@@ -1975,8 +1979,7 @@ test.describe('the pictures for the owner (B7, M8; Z.o)', () => {
 
     for (const width of ['wide', 'narrow'] as const) {
       test(`${width}: the note field with a staged picture and a refused file`, async ({ page, board }) => {
-        await page.setViewportSize(WIDTHS[width]);
-        await open(page, board, '/tasks/t1');
+        await openAt(page, board, width, '/tasks/t1');
         const chooser = page.waitForEvent('filechooser');
         await press(page, 't1', 'Attach').click();
         await (await chooser).setFiles([
