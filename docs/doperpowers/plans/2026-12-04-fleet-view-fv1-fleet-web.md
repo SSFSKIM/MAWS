@@ -543,6 +543,8 @@ Sentences of the composite this child's work makes false or incomplete, each wit
 
 The twelve proposals this document carried at dispatch (D9's forwarding list, script policy, dependency review, Access guard, both hosts and frame hand-off; D10's step 2; D11's install order and subscription kinds; V1's key and other identity; V3's question tag; FV1's edges) are folded in the parent at `0d1b8e18c` (PR #766) and dropped here.
 
+1. **D9, "The page hands the block to the frame in the browser; nothing of a record is sent to that host"** (clarifying). *Proposed:* add "That is a promise about Fleet Web's own loading and hand-off: the frame's address carries only a fragment, and the block crosses in the browser. A block's own script runs in an opaque-origin sandbox holding only its own text, and B7's policy lets it reach any `https:` host, the frame host among them; that reach is no wider than what it already has." (Acceptance 8 is worded so since M2's review.)
+
 ## Outcomes & Retrospective
 
 Pending: written at the finish.
