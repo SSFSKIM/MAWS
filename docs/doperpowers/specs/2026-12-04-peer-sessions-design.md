@@ -33,7 +33,7 @@ To see it working: in a session open in MAWS, ask it to run `sminos spawn helper
 - [x] (2026-12-04 19:53Z) M1: the read: the machine's listing in the daemon, and the reader's projection in main. Reviewed at medium in three rounds (findings fixed or logged as tech debt; last check clean at `abe41c4fc`). Landed on master as `58879d340` (branch head `9aac4878f`), 2026-12-04.
 - [x] (2026-12-04 21:37Z) M2: the Peers tool: the list, its disclosure and its states. Reviewed at medium (five findings fixed; the fix check clean at `858379a78` but one P3, a refresh at an engine's start, which M3 folds in). Landed on master as `b884eb0ab` (branch head `62fc455d5`), 2026-12-04.
 - [x] (2026-12-04 23:20Z) M3: the drill-in, the peer input and Open in tab. Reviewed at medium (eight findings and one spec divergence fixed, then two follow-ups; the last check clean at `fee0e5b36`). The find case is built (acceptance 18 checkable).
-- [ ] M4: waking a stopped thread of this Mac.
+- [x] (2026-12-05 02:53Z) M4: waking a stopped thread of this Mac. Reviewed at medium (seven findings fixed, then three from the fix check; the last check clean at `78011d092`; a pasted frame settling a receipt is in the tech-debt tracker). The live cases (a long turn kept, a refilled seat receiving nothing) run in M5's acceptance, `test/live/peers-wake.live.test.ts`.
 - [ ] M5: acceptance on the owner's machines.
 
 ## Terms
