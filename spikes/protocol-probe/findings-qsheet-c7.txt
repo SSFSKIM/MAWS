@@ -109,3 +109,94 @@ loading it (the engine ran it and raised the same can_use_tool). Re-run as recor
 
 Not run. A live move making the predecessor (C8's sheet-* rigs cover the move); a call of the retracted sheet tool in a
 `none` session; a real model.
+
+================================================================================================================
+Phase 2, the flip: a session served `ask` before the flip, resumed as the flip launches it. Does it keep `ask`
+offered and failing (the composite's C7 clause; the tool-choice plan's P2), and does its sheet work?
+(child C7 of docs/doperpowers/specs/2026-11-23-question-sheet-design.md; 2026-12-05 UTC, on a Mac other than the
+laptop)
+
+Engine 2.1.337 (the Mac's ~/.local/bin/claude). sminos 1.88.0, doperpowers 0d1b8e18c83b29449f8ee20c4b3933b534476be7
+(origin/main), as it is, no patch. MAWS question-sheet-c7-flip at b0f3044a6 (served-set.ts's flip). The stand-in
+model: nothing spent.
+
+Verdict (observed). The clause holds only where the resume reuses the prompt the engine recorded, and the flip
+itself decides that. On 2.1.337 the recorded prompt (the transcript's `prompt_snapshot`) holds the tools array as it
+was first offered (`tools`, by name the request's less DeferredToolPlaceholder), so a resume offers what the first
+launch offered unless the launch passes `--system-prompt-snapshot off`. MAWS's owner channel passes it at the flip
+for a session whose to-human lane is on: its prompt was recorded under supplement 3, and the flip launch, a sheet
+launch, appends 5 (decideFlags).
+  - Lane on (cells flip-first, flip-resumed). The resume renders its prompt and its tools anew: every request
+    carries supplement 5, `mcp__sminos__AskUserQuestion` whole (ask, withdraw), and no `mcp__maws__ask`; the tools
+    are the first launch's by name with the ask replaced by the sheet's tool. `ask` is NOT offered. Called anyway
+    (its successful call from the first launch is in the history), it fails, refused by the engine with no word of
+    why: "<tool_use_error>Error: No such tool available: mcp__maws__ask</tool_use_error>".
+  - Lane off (flip-lane-off-first, flip-lane-off-resumed). The resume reuses the recorded prompt: every request's
+    tools are the first launch's, `mcp__maws__ask` whole among them, and the sheet's tool is not there. `ask` is
+    offered and fails: "<tool_use_error>Error: No such tool available: mcp__maws__ask. Its MCP server 'maws' is
+    connected but does not offer this tool here. Continue without it.</tool_use_error>". The sheet's tool reaches the
+    model in the resumed launch's system-role message instead: "The following tools just became available and are
+    ready to use:\nmcp__sminos__AskUserQuestion", with a `tool_addition` block beside that text holding its
+    definition (name, description, input_schema, eager_input_streaming); the transcript's deferred_tools_delta names
+    it in `surfacedNames` with `surfacedDefinitions`. The stand-in's call of it ran.
+  - In neither does anything tell the model the ask is gone: no "do not call these tools" reminder, no retraction,
+    no "no longer available" name, in any request. The `maws` server got no tools/call: the engine refused the call
+    itself.
+  - In both, the resume is a sheet launch and sminos takes it: "sheet: sheet (maws): MAWS_QUESTION_SHEET names this
+    session in form 2". The init frame lists AskUserQuestion and mcp__sminos__AskUserQuestion and 17 maws tools (no
+    ask); the built-in is a deferred tool, named by the resumed launch's own deferred_tools_delta. The sheet's call
+    answered "Added q1." with no can_use_tool, and the session's state.json, absent before the launch, holds it:
+    q1, revision 1, asker main, "Which chart type should the report use?", callId the call's.
+
+Table.
+ launch                 line                                     request's question tools      the ask's call
+ flip-first,            full list, --disallowedTools              mcp__maws__ask whole; 17      {"status": "asked",
+ flip-lane-off-first    AskUserQuestion --allowedTools            maws tools deferred; no       "askId": <its id>}
+                        mcp__maws__ask, no proof, no home;        built-in; sminos: none (not   at once, no
+                        flip-first: supplement 3                  interactive)                  can_use_tool
+ flip-resumed           list less ask, no ask flags, the proof    the sheet's tool whole; no    refused, bare
+                        and the home; supplement 5,               ask; the built-in deferred
+                        --system-prompt-snapshot off
+ flip-lane-off-resumed  the same, no supplement, no snapshot      the ask whole (the snapshot); refused, naming
+                        flag                                      the sheet's tool announced    the server
+                                                                  and given inline; the
+                                                                  built-in deferred
+
+Bearing on the clause and the flip launch (for C7's executor).
+  - "Keeps it offered and failing" is true of a session whose recorded prompt is reused (lane off), and false of a
+    lane-on session at the flip, where `ask` is no longer offered and only a call made from the history fails. The
+    lane is on by default (`mods.toHuman.enabled`), and the supplement is appended where the style registers the
+    to-human message tool.
+  - The flip launch as described (no `ask` listed, neither flag, a sheet launch) is what MAWS sends, plus the owner
+    channel's supplement 5 and, for a prompt recorded under 3, `--system-prompt-snapshot off`; the second decides what
+    the engine offers. By the decision table (not recorded here), a launch under snapshot off records no prompt, so
+    every later resume of such a session passes it again until a compaction records one.
+  - Lane off, the model is offered the ask whole and the sheet's tool only as an addition in a message; its
+    instructions name no question tool (no supplement), and `## sminos` says only "Tools registered by the sminos
+    plugin through $.tool.register.". Which a real model calls there was not tried.
+  - Against board 421's P2 (2.1.330): the ask's residue was read as an always-loaded tool that left staying in the
+    request. On 2.1.337 the residue is the snapshot's tools, and a launch with snapshot off has none.
+
+Observed beside the question. The `maws` server's paragraph is the same text for both sets (mawsServerInstructions
+reads only the artifacts switch and the browser): every request carries it once, from the first launch's
+mcp_instructions_delta; the resumed launch's delta adds `## sminos` alone. In the first launch sminos chose `none`
+("not interactive", the floor-predecessor cell's reason) and made no sheet/ folder.
+
+Method. scenarios/pass3/qsheet-c7.mjs, cells `flip` and `flip-lane-off` (`QC7_ONLY=flip,flip-lane-off node
+run-pass3.mjs qsheet-c7`, the knobs as phase 1's; sminos a `git archive` of the folder at the commit above, under
+/tmp). Phase 1's launch line, plus the `maws` SDK server the probe hosts as MAWS's host does (initialize's
+`sdkMcpServers: ['maws']`; MAWS's own list and paragraph, uxwave-421-maws-tools.json; an ask with `blocking: false`
+answered {status: 'asked', askId}; a tool it does not list refused with TOOL_ERRORS.unknownTool's text, never
+reached here), the ask's two flags on the first launch, and the owner channel's append in buildLaunch's order. One
+scratch root per cell; the second launch resumes the first's session. The stand-in calls mcp__maws__ask once in the
+first launch; in the resumed one it calls mcp__maws__ask, then (whatever that answered) the sheet's tool. Each
+recording holds what phase 1's do, plus each request's tool names, question tools, maws tools, announced and
+retracted names, any "do not call" text, the system prompt's supplement, the paragraph's count, the passages naming
+an ask and any message block of another kind, the server's calls, the transcript's tool attachments and prompt
+snapshots, and state.json after the launch. Fixtures fixtures/qsheet/qsheet-c7-flip-{first,resumed}.jsonl and
+qsheet-c7-flip-lane-off-{first,resumed}.jsonl. Every engine exited 0 and no process outlived its launch. The sweep
+now leaves out its own `ps`, which it listed as a descendant (phase 1's recordings predate the descendant rule).
+Tests: fixtures.test.mjs, "question sheet C7, the flip".
+
+Not run. A real model at the flip (the MAWS-run rig's scenes 19 and 20 cover it); a compaction after the flip; a
+session whose first launch loaded the built-in or the sheet; a fork of a pre-flip session.

@@ -169,23 +169,37 @@ describe('the launcher’s adoption', () => {
       t.push({ type: 'control_request', request_id: 'mcp-list', request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id: 1, method: 'tools/list' } } });
       const answer = () => t.writes.find((w) => w.type === 'control_response' && (w as { response: { request_id: string } }).response.request_id === 'mcp-list') as { response: { response: { mcp_response: { result: { tools: { name: string }[] } } } } } | undefined;
       await until(() => answer() !== undefined, 'the tools/list answer');
+      const served = a.table.get(ID)!.status().mawsTools; // the question sheet's C7
       t.exit(0);
       await a.table.get(ID)!.exited;
-      return { names: answer()!.response.response.mcp_response.result.tools.map((tool) => tool.name), ...wired! };
+      return { names: answer()!.response.response.mcp_response.result.tools.map((tool) => tool.name), served, ...wired! };
     };
 
-    it('adopts a launch with a set from its spawn row: its plan, its spec and its list', async () => {
-      const { names, plan, spec } = await adoptedList((meta) => meta);
+    // the question sheet's C7: and the adopted session's status says the set it lists by, which Session info reads
+    it('adopts a launch with a set from its spawn row: its plan, its spec, its list and its status', async () => {
+      const { names, served, plan, spec } = await adoptedList((meta) => meta);
       expect(plan.mawsTools).toEqual(CHOSEN);
       expect(spec.mawsTools).toEqual(CHOSEN);
       expect(names).toEqual(['show_pane']);
+      expect(served).toEqual(CHOSEN);
     });
 
-    it('adopts a launch whose row records no set at the full set', async () => {
-      const { names, plan, spec } = await adoptedList(({ mawsTools: _set, ...meta }) => (void _set, meta));
+    // The question sheet's C7, the flip: the spine serves no new launch `ask`, and the engine host is unchanged, so a launch
+    // that started with it, its row recording the full set as this build writes it, is adopted listing `ask` still
+    it('C7: adopts a launch whose row records the full set with ask listed, whatever a new launch is served', async () => {
+      const { names, served, plan } = await adoptedList((meta) => ({ ...meta, mawsTools: FULL_MAWS_TOOL_SET }));
+      expect(plan.mawsTools).toEqual(FULL_MAWS_TOOL_SET);
+      expect(served, 'its status, which Session info reads').toEqual(FULL_MAWS_TOOL_SET);
+      expect(names).toContain('ask');
+      expect(names).toEqual([...MAWS_TOOL_NAMES]);
+    });
+
+    it('adopts a launch whose row records no set at the full set, which its status names', async () => {
+      const { names, served, plan, spec } = await adoptedList(({ mawsTools: _set, ...meta }) => (void _set, meta));
       expect(plan.mawsTools).toEqual(FULL_MAWS_TOOL_SET);
       expect(spec).not.toHaveProperty('mawsTools');
       expect(names).toEqual([...MAWS_TOOL_NAMES]);
+      expect(served).toEqual(FULL_MAWS_TOOL_SET); // a launch from before tool choice served `ask`, and its adopter serves it still
     });
   });
 

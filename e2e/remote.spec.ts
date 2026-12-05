@@ -2143,7 +2143,8 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
         // B's profile under a realpathed root of its own: the replay writes the session's transcript (which B's index
         // lists, and its agents' directory with it) only into a config home that is its own real path
         root: '/tmp',
-        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1' },
+        // the question sheet's C7: B's spine serves the spawn MAWS's ask under the e2e seam alone (served-set.ts)
+        env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: fixture, DISABLE_AUTOUPDATER: '1', MAWS_E2E_SERVE_ASK: '1' },
         prepare: ({ claudeConfigDir }) => {
           writeFileSync(join(claudeConfigDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true, projects: { [checkout]: { hasTrustDialogAccepted: true } } }));
           writeFileSync(join(claudeConfigDir, 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'default' } }));

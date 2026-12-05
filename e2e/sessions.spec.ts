@@ -441,8 +441,11 @@ test.describe('sessions', () => {
   // machine's default. Each launch's own spawn row says so: the host's line has neither ask flag (the engine's question
   // tool) and the row records the set. The list itself is the unit proof's: these recordings hold no `tools/list`.
   // Its M4 (D5): the machine's default is set to another set after the fork; the resume keeps the session's own, and a
-  // new chat made after it starts from the default, its first launch's spawn row holding it (MAWS's ask: both flags).
-  test('the set of MAWS’s tools kept with the session: a new chat at Artifacts off and Question Default launches with no ask flag and the set in its spawn row; its fork and its resume, each by its own launch, say the same; a new chat takes the machine’s default', async () => {
+  // new chat made after it starts from the default. The question sheet's C7, the flip (src/services/sessions/served-set.ts):
+  // that default's question tool is MAWS's ask, which no launch the spine builds is served any more, so the new chat's
+  // first launch is served the default with the engine's question tool: its spawn row and its record hold that, its line
+  // has neither ask flag, and Session info reads its question tool as Default; the machine's default keeps MAWS's ask.
+  test('the set of MAWS’s tools kept with the session: a new chat at Artifacts off and Question Default launches with no ask flag and the set in its spawn row; its fork and its resume, each by its own launch, say the same; a new chat takes the machine’s default, served with the engine’s question tool', async () => {
     const tools = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'engine' } as const;
     const { page, maws, trustedRepos } = await begin({ fixtures: [FORK_START, FORK_FORK, FORK_START, AUTO_ROUTED] });
     const project = await addProject(page, trustedRepos[0]!.root);
@@ -482,7 +485,8 @@ test.describe('sessions', () => {
     const resumed = await launchOf(source);
     expect(resumed, 'the resume is a launch of its own').not.toBe(firstLaunch);
     expectServed(spawnRowOf(maws, source, resumed), 'the resume');
-    // M5 (A4): Session info reads the set the running session keeps, from its record, whatever the machine's default
+    // M5 (A4): Session info reads the set the running launch is served (its status's; the question sheet's C7), here the
+    // session's own, whatever the machine's default
     await mainTabById(page, `session:${await addressed(page, source)}`).click();
     await openSurface(page, 'Session info');
     const info = page.locator(`[data-session-info="${await addressed(page, source)}"]`);
@@ -491,16 +495,26 @@ test.describe('sessions', () => {
     await expect(infoValue('MAWS tools')).toHaveText('Auxiliary');
     await expect(infoValue('Question tool')).toHaveText('Default');
 
-    // M4: a new chat starts from the machine's default: its intent holds it, and its first launch serves it
+    // M4: a new chat starts from the machine's default: its intent holds it. C7, the flip: its first launch serves it with
+    // the engine's question tool in place of MAWS's ask
     const fresh = await plus(page, project.name);
     expect(value(await invoke(page, 'session.intent.get', { appSessionId: fresh }))!.mawsTools, 'the new intent starts from the default').toEqual(machineDefault);
     const freshPrompt = fixtureIdentity(AUTO_ROUTED).firstPrompt!;
     await startDirect(page, fresh, {}, { content: freshPrompt.content as string, display: freshPrompt.display });
     await untilPhase(page, fresh, 'ready');
+    const served = { ...machineDefault, question: 'engine' } as const;
     const freshRow = spawnRowOf(maws, fresh, await launchOf(fresh));
-    expect(freshRow.mawsTools, 'the default in its spawn row').toEqual(machineDefault);
-    expect(freshRow.args!.flatMap((arg, k) => (arg === '--disallowedTools' ? [freshRow.args![k + 1]] : [])), 'MAWS’s ask: the built-in disallowed').toEqual(['AskUserQuestion']);
-    expect(value(await invoke(page, 'session.get', { appSessionId: fresh as never }))!.mawsTools, 'its record holds the default').toEqual(machineDefault);
+    expect(freshRow.mawsTools, 'the default in its spawn row, with the engine’s question tool').toEqual(served);
+    expect(freshRow.args, 'no --disallowedTools AskUserQuestion: no MAWS ask is served').not.toContain('--disallowedTools');
+    expect(freshRow.args, 'no --allowedTools mcp__maws__ask').not.toContain('--allowedTools');
+    expect(value(await invoke(page, 'session.get', { appSessionId: fresh as never }))!.mawsTools, 'its record holds the set served').toEqual(served);
+    await mainTabById(page, `session:${await addressed(page, fresh)}`).click();
+    await openSurface(page, 'Session info');
+    const freshInfo = page.locator(`[data-session-info="${await addressed(page, fresh)}"]`);
+    const freshEngine = await unfoldInfoGroup(freshInfo, 'Engine');
+    await expect(freshEngine.getByRole('term').filter({ hasText: /^Question tool$/ }).locator('xpath=following-sibling::dd[1]'), 'Session info: the question tool served').toHaveText('Default');
+    const kept = await page.evaluate((ref) => window.maws.invoke('machineSettings.get', undefined, { machine: ref }), machine);
+    expect(value(kept).mawsTools, 'the machine’s default keeps MAWS’s ask: nothing stored is rewritten').toEqual(machineDefault);
     expect(maws.consoleErrors()).toEqual([]);
   });
 
@@ -548,7 +562,8 @@ test.describe('sessions', () => {
     expect(await setupOf(page, id), 'nothing starts while the choice is being written').toEqual([]);
     rmSync(hold);
     await untilPhase(page, id, 'ready');
-    const off = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'maws' };
+    // the question sheet's C7, the flip: the choice served with the engine's question tool in place of MAWS's ask
+    const off = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'engine' };
     expect(value(await invoke(page, 'session.get', { appSessionId: id as never }))!.mawsTools, 'the record holds the choice').toEqual(off);
     const launchId = value(await invoke(page, 'session.status', { appSessionId: id as never })).launchId;
     expect(spawnRowOf(maws, id, launchId).mawsTools, 'the choice in the launch’s own spawn row').toEqual(off);

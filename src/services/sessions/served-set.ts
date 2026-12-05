@@ -5,6 +5,16 @@
 // record then holds none, and says so), while a session that already has a set of its own (a resume's record, a fork's
 // source) is refused: the engine holds a conversation to the tools it was first sent, so it never runs under another list.
 // Such a host exists only across an update or after a downgrade.
+// The question sheet's C7, the flip (docs/doperpowers/specs/2026-11-23-question-sheet-design.md, C7 and §9; the charter's
+// Decision Log, 2026-12-04): no launch the spine builds is served MAWS's `ask`. A set whose question tool is `maws` (the
+// factory default, a machine default or an intent seeded from one, a record's stored set) is served with the engine's: a
+// new session, a fork, a side thread and a resume alike, a resume of a session that was served `ask` before the flip
+// included (the owner's ruling of 2026-12-04). Nothing stored is rewritten: a record and the machine's default keep
+// `maws`, which reads as the default. The engine host's reading of a set is unchanged (absent is the full set, `ask`
+// with it), so a launch that started with `ask` keeps it until it ends, one adopted across a host handover included.
+// The rewrite follows the older host's check: such a host serves the full set whatever it is sent, so there the full set
+// is served as before and only a kept set that is not full is refused. Under an e2e run alone (`MAWS_E2E=1` with
+// `MAWS_E2E_SERVE_ASK=1`) a stored `maws` is served as before, so what serves `ask` to old launches stays tested.
 import type { SessionId } from '@shared/graph/ids';
 import { ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY } from '@shared/host/socket-protocol';
 import { FULL_MAWS_TOOL_SET, isFullSet, type MawsToolSet } from '@shared/maws/tool-set';
@@ -19,16 +29,20 @@ export const MAWS_TOOLS_UNSUPPORTED = "This session's tools need a newer MAWS on
 // record's, a fork's or a side thread's source record's), each read `?? FULL_MAWS_TOOL_SET`.
 export type WantedSet = { kind: 'new' | 'kept'; set: MawsToolSet };
 
-export async function servedSet(s: Pick<Setup, 'hostLists'>, wanted: WantedSet): Promise<{ set: MawsToolSet } | { refused: string }> {
-  if (isFullSet(wanted.set) || (await s.hostLists(ENGINE_MAWS_TOOLS_CAPABILITY))) return { set: wanted.set };
-  return wanted.kind === 'new' ? { set: FULL_MAWS_TOOL_SET } : { refused: MAWS_TOOLS_UNSUPPORTED };
+export async function servedSet(s: Pick<Setup, 'hostLists' | 'env'>, wanted: WantedSet): Promise<{ set: MawsToolSet } | { refused: string }> {
+  if (!(await s.hostLists(ENGINE_MAWS_TOOLS_CAPABILITY))) return isFullSet(wanted.set) || wanted.kind === 'new' ? { set: FULL_MAWS_TOOL_SET } : { refused: MAWS_TOOLS_UNSUPPORTED };
+  return { set: wanted.set.question === 'maws' && !servesAsk(s.env) ? { ...wanted.set, question: 'engine' } : wanted.set };
 }
+
+/** C7: whether a stored `maws` is served as `ask`, an e2e run's seam alone (above). */
+export const servesAsk = (env: Record<string, string | undefined>): boolean => env.MAWS_E2E === '1' && env.MAWS_E2E_SERVE_ASK === '1';
 
 // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F5, §R): a resume of a
 // session whose record already holds a sheet (an open or hidden question, a pending outcome, a queued line) is launched
 // with the sheet for that launch, on a host that makes it a sheet launch, whatever its stored question tool: the set
 // served is the record's with `question: 'engine'`. Nothing is written back (D1 stores a set once; the stored `maws`
-// goes on meaning `ask` for every launch that finds no sheet). Asked once per attempt, before `servedSet`, by a resume
+// goes on meaning `ask` for every launch that finds no sheet, from C7 under the e2e seam alone). Asked once per attempt,
+// before `servedSet`, by a resume
 // alone: a new session and a fork have no sheet. No record, or one that holds nothing, leaves the set as given; a record
 // this build cannot read, one read as `busy` (whose last verified model may be stale) and a read that fails leave it too,
 // logged: what the record holds now is not known.
@@ -37,11 +51,13 @@ export async function servedSet(s: Pick<Setup, 'hostLists'>, wanted: WantedSet):
 // proof whatever its stored tool and whatever the record holds (`proof: false`: no sminos home is named), so it has what
 // a launch without the proof has: `ask` for a stored `maws`, the engine's built-in for a stored Default. The record is
 // read for a stored Default too, for that alone. Where the read fails, sminos refuses the proof to a predecessor itself.
+// From C7's flip a stored `maws` is served as the engine's (`servedSet`), so a predecessor has the built-in whatever its
+// stored tool, and only the e2e seam's stored `maws` is still read for what its sheet holds.
 // A predecessor is known two ways, and the first is asked first: what the index holds of the session's own transcript
 // (N14's session whose transcript holds a row naming another, whose record no successor may have adopted yet, so the
 // record alone still names it its keeper), then the record's role once one has.
 export type SheetLaunch = { set: MawsToolSet; proof: boolean };
-type SheetLaunchSetup = Pick<Setup, 'hostLists' | 'sheet' | 'log'> & { sessions: Pick<SessionStore, 'summaryOfTranscript' | 'anyContinuationFrom'> };
+type SheetLaunchSetup = Pick<Setup, 'hostLists' | 'sheet' | 'log' | 'env'> & { sessions: Pick<SessionStore, 'summaryOfTranscript' | 'anyContinuationFrom'> };
 
 /**
  * C8 (N2, N3, N14): the session a session's conversation went on in, as the index holds it. Under N2 the sheet has no
@@ -74,7 +90,7 @@ export async function sheetOverride(s: SheetLaunchSetup, set: MawsToolSet, engin
     s.log(`the sheet of ${engineSessionId} is kept by ${read.keeper}, where its conversation went on: launched without the sheet, its stored question tool (${set.question}) kept`);
     return { set, proof: false };
   }
-  if (set.question !== 'maws') return as;
+  if (set.question !== 'maws' || !servesAsk(s.env)) return as; // C7: a stored `maws` is served as the engine's (servedSet)
   if (read.status === 'busy') return kept('was busy, its files moving at every read');
   if (read.status === 'unreadable') return kept(`could not be read: ${read.why}`);
   if (read.status === 'none' || !sheetHolds(read.model)) return as;

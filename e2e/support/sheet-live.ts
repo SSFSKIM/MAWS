@@ -522,7 +522,7 @@ export function refuseOutsideTmp(paths: Record<string, string>): void {
   }
 }
 
-export const MAWS_PROJECTS = 24; // work folders p01..p24, one per session a scene starts
+export const MAWS_PROJECTS = 27; // work folders p01..p27, one per session a scene starts
 
 export function writeMawsScratch(cfg: MawsLiveConfig): MawsScratch {
   const root = realpathSync(mkdtempSync('/tmp/qsm.'));
@@ -589,6 +589,9 @@ for arg in "$@"; do
 done
 export HOME=${q(s.home)} CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1
 exec "$engine" --plugin-dir "$(cat ${q(s.pluginFile)})" --debug-file ${q(s.debug)}/"$id-$$.log" "$@"
+# The engine this wraps declares --system-prompt-snapshot <on|off>, which MAWS reads from a binary's bytes
+# (src/engine-host/binary-info.ts): named here so a prompt recorded under an earlier supplement renders anew, as with
+# the binary itself (C7's check of a resumed session).
 `;
   writeFileSync(s.engine, script, { mode: 0o755 });
 }
