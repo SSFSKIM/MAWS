@@ -208,8 +208,12 @@ function queuedLines(state: SheetState, tail: Uint8Array, pressTail: Uint8Array)
   return out;
 }
 
+// A map's own entry for a key, never an inherited one: `constructor` and `__proto__` are valid keys (KEY), and a plain
+// object's prototype answers both.
+const ownEntry = <V>(map: Record<string, V> | undefined, key: string): V | undefined => (map !== undefined && Object.hasOwn(map, key) ? map[key] : undefined);
+
 // A key's verdict (§W1): `laterVerdicts`' first, then `verdicts`'.
-const verdictOf = (state: SheetState, key: string): Json => (state.laterVerdicts?.[key] ?? state.verdicts[key]) as Json;
+const verdictOf = (state: SheetState, key: string): Json => (ownEntry(state.laterVerdicts, key) ?? ownEntry(state.verdicts, key)) as Json;
 
 const cutAsker = <A>(asker: A): A => (isObject(asker) ? ({ ...asker, name: cut(String(asker.name ?? ''), CUT_NAME) } as A) : asker);
 

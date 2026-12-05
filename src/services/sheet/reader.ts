@@ -125,6 +125,9 @@ export interface RecordIo {
   readTail(path: string, offset: number): Promise<{ tail: Uint8Array; size: number }>;
   /** A file's size and its modification time floored to a millisecond, following links; null when it cannot be read. */
   stat(path: string): Promise<{ size: number; mtimeMs: number } | null>;
+  /** A file's size, following links, for the snapshot's second look: 0 only where it is not there (ENOENT, as sminos's
+   * reader reads an absent inbox), and `unknown` for any other failure, which verifies nothing. */
+  size(path: string): Promise<number | 'unknown'>;
   /** Which record a directory is (the set's version 4): its device, its inode and the nonce in its `.incarnation`, read and
    * never minted (empty where there is none, `?` where it holds no nonce or cannot be read); null when nothing can be
    * looked at there. Two reads that differ span two records made at one path. */
@@ -207,6 +210,13 @@ export const recordIo: RecordIo = {
       return { size: Number(st.size), mtimeMs: floorMs(st.mtimeNs) };
     } catch {
       return null;
+    }
+  },
+  async size(path) {
+    try {
+      return Number((await stat(path, { bigint: true })).size);
+    } catch (error) {
+      return codeOf(error) === 'ENOENT' ? 0 : 'unknown';
     }
   },
   async identity(record) {
@@ -331,7 +341,7 @@ export async function readRecord(home: string, session: string, io: RecordIo = r
         return unreadable(reasonOf(error, UNREADABLE.press), first.state, session);
       }
     }
-    const held = !pressed || ((await io.stat(inboxPath))?.size ?? 0) === inbox.size;
+    const held = !pressed || (await io.size(inboxPath)) === inbox.size; // an unknown size verifies nothing
     const second = await readState(io, statePath, session);
     if (second === null || 'unreadable' in second) return second;
     if (second.state.seq === first.state.seq && held && (await io.identity(record)) === identity) {

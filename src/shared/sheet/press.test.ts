@@ -365,6 +365,25 @@ describe('pressLineError, over the door’s examples', () => {
   });
 });
 
+// A key is 8 to 128 of [A-Za-z0-9._:-], so `constructor` and `__proto__` are keys: each map is read by its own entries
+describe('a key a plain object’s prototype also answers', () => {
+  it('reads its verdict from verdicts where laterVerdicts holds another key, and the wire takes the entry', () => {
+    const record = recordOf('press-stale', 'after');
+    const raw = readJson(join(record, 'state.json')) as { verdicts: Record<string, unknown>; laterVerdicts: Record<string, unknown> };
+    const retracted = (key: string) => ({ verdict: 'retracted', kind: 'retract', at: '2026-11-23T10:00:00.000Z', target: key });
+    const text = JSON.stringify({ ...raw, verdicts: { ...raw.verdicts, constructor: retracted('desk-3201a001') } }).replace('"constructor":', '"__proto__":{"verdict":"retracted","kind":"retract","at":"2026-11-23T10:00:00.000Z","target":"maws-3201a003"},"constructor":');
+    const state = SheetStateSchema.parse(JSON.parse(text));
+    expect(Object.keys(state.laterVerdicts!)).toEqual(['desk-3201d002', 'maws-3201d004']); // another dismissal, not these keys
+    const model = modelOf(state, new Uint8Array(), () => true);
+    expect(model.sent.filter((entry) => ['__proto__', 'constructor'].includes(entry.key))).toEqual([
+      { key: '__proto__', state: 'retracted', ...retracted('maws-3201a003') },
+      { key: 'constructor', state: 'retracted', ...retracted('desk-3201a001') },
+    ]);
+    expect(SheetModelSchema.safeParse(model).error).toBeUndefined();
+    expect(validateCommandOutput('sheet.read', { model: wireModel(model), door: NEUTRAL_DOOR }).ok).toBe(true);
+  });
+});
+
 describe('a press’s answer whose pick is no label of its question (§W4’s 5c)', () => {
   const answerTo = (key: string, digest: string) => pressed({ key, kind: 'answer', id: 'q1', revision: 1, picks: ['Maybe'], bound: { id: 'q1', revision: 1, digest } });
 
@@ -465,6 +484,45 @@ describe('the reader’s snapshot', () => {
       ['maws-30010001', 'queued'],
       ['desk-3001a001', 'queued'],
     ]);
+  });
+
+  it('reads again where only the record’s nonce changed, a record made again on the same device and inode', async () => {
+    const home = tempDir();
+    const session = seedRecord(home, 'press-answer-applied'); // its press file holds desk-3001a001, unjudged
+    const record = join(sheetRoot(home), session);
+    writeFileSync(join(record, '.incarnation'), `${'a'.repeat(32)}\n`);
+    let remade = false;
+    const io: RecordIo = {
+      ...recordIo,
+      readTail: async (path, offset) => {
+        const read = await recordIo.readTail(path, offset);
+        if (!remade && path.endsWith('press.jsonl')) {
+          // the same directory, another record in it: a new nonce, the same state and inbox, another press's line
+          remade = true;
+          writeFileSync(join(record, '.incarnation'), `${'b'.repeat(32)}\n`);
+          writeFileSync(join(record, 'press.jsonl'), pressed({ key: 'desk-30019998', kind: 'dismiss', id: 'q2', bound: { id: 'q2', revision: 1, digest: 'f'.repeat(64) } }));
+        }
+        return read;
+      },
+    };
+    const model = await modelAt(home, session, io);
+    expect(remade).toBe(true);
+    expect(model.sent.map((entry) => entry.key)).toEqual(['desk-30019998']);
+  });
+
+  it('verifies no snapshot on an inbox size it could not learn, and learns absence as 0', async () => {
+    const home = tempDir();
+    const session = seedRecord(home, 'press-answer-applied');
+    const record = join(sheetRoot(home), session);
+    rmSync(join(record, 'inbox.jsonl')); // read as empty, size 0: an unknown size must not pass for it
+    let probes = 0;
+    const unknown: RecordIo = { ...recordIo, size: async () => ((probes += 1), 'unknown' as const) };
+    expect(await readRecord(home, session, unknown)).toEqual({ busy: true });
+    expect(probes).toBe(4);
+    expect((await modelAt(home, session)).sent.map((entry) => entry.key)).toEqual(['desk-3001a001']); // the true size verifies
+    expect(await recordIo.size(join(record, 'inbox.jsonl'))).toBe(0);
+    expect(await recordIo.size(join(record, 'state.json', 'below'))).toBe('unknown'); // ENOTDIR: no absence
+    expect(await recordIo.size(join(record, 'press.jsonl'))).toBe(readFileSync(join(record, 'press.jsonl')).length);
   });
 
   it('says a record whose press file is a link is unreadable, as an inbox that is one is, and names its keeper', async () => {

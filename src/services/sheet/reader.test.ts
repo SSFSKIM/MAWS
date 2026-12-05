@@ -210,6 +210,7 @@ describe('readRecord', () => {
       readTail: async (path, offset) => (touched.push(path), recordIo.readTail(path, offset)),
       stat: async (path) => (touched.push(path), recordIo.stat(path)),
       identity: async (path) => (touched.push(path), recordIo.identity(path)),
+      size: async (path) => (touched.push(path), recordIo.size(path)),
     };
     const home = homeOf('references', 'before');
     for (const name of ['..', '.', '', `${sessionOf('references')}/../${sessionOf('references')}`, 'a/b', sessionOf('references').toUpperCase(), `${sessionOf('references')}\n`]) {
