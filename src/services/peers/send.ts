@@ -9,14 +9,16 @@
 //   is not taken for a flag), at most `SEND_TEXT_MAX_BYTES`. The command is run as the listing's is (./service.ts):
 //   located, never from the PATH, with no shell, the parent session's variables removed and SMINOS_HOME set, bounded at
 //   `sendMs`. Below `PEERS_SEND_FLOOR` nothing runs. One send per session at a time; nothing is ever run again.
-// - What it came to is M0's table (`classifySend`), by token, never by a whole sentence: an `id:` last line on an exit 0
-//   with the endpoint's line, `sent to …`, or a line that says the daemon delivers it, is pending; with sminos's held
-//   line (`held:lane`, or its other `recorded and held`) it is held, sminos's reason kept; exit 4 with `sminos: no send:`
-//   is refused, in those words; exit 2 is refused as a usage error, logged as a defect of MAWS's own call; anything else,
-//   a run past its bound included, is unknown. Sent is never an outcome of the command.
+// - What it came to is M0's table (`classifySend`), by token, never by a whole sentence, and by the status sminos says,
+//   never the recipient's name it prints before it: an `id:` last line on an exit 0 with `sent to …`, or a status of
+//   the endpoint's or that says the daemon delivers it, is pending; with sminos's held status (`held:lane`, or its other
+//   `recorded and held`) it is held, sminos's reason kept; exit 4 with no `id:` line and sminos's refusal before it
+//   records (`no send:`, or a seat or session it finds retired, vacant or gone) is refused, in those words; exit 2 is
+//   refused as a usage error, logged as a defect of MAWS's own call; anything else, a run past its bound included, is
+//   unknown. Sent is never an outcome of the command.
 // - The receipt (`seen`): the message is in the conversation once a row of the session's transcript carries its id as
 //   a delivered message (`deliveredMessageIds`, M0's four shapes), read from where the transcript ended when the send
-//   ran, each check going on from where the last stopped; for an id this daemon did not send (it started since), the
+//   ran, each check going on from where the last stopped (past a row longer than one read, which holds none); for an id this daemon did not send (it started since), the
 //   transcript's last `SEEN_WINDOW_BYTES`. The daemon's log gets an exit code and byte counts, never what was typed or
 //   what sminos said.
 import { open, stat } from 'node:fs/promises';
@@ -70,11 +72,17 @@ const WORDS = {
 } as const;
 
 const ID_LINE = /^id: ([0-9a-f]{8})$/;
-const PENDING = [/the endpoint decides its delivery/, /^sent to \S/, /the daemon delivers it/];
-const HELD = /held:lane|recorded and held/;
-// sminos's reason, after `recorded and held`, its token and the machine it waits on (`held_line`, `LANE_LINE`)
-const HELD_REASON = /recorded and held(?: \(held:[^)]*\))?(?: on [^:]+)?: (.+)$/;
-const REFUSED = /^sminos: (no send: .+)$/;
+// The line sminos says what became of the message in: `recorded <ref> for <alias>`, then `: ` or `; ` and its status, or
+// `sent to <alias>`, its status after it in brackets. The status is read apart from the alias (sminos's name, with no
+// space in it), so a name is never read for a status.
+const RECORDED = /^recorded \S+ for \S+[:;] (.+)$/;
+const SENT = /^sent to \S+(?: \((.+)\))?$/;
+const PENDING = /the endpoint decides its delivery|the daemon delivers it/;
+// sminos's held lines open the status (`held_line`, `LANE_LINE`): its token and the machine it waits on, then its reason
+const HELD = /^recorded and held(?: \(held:[^)]*\))?(?: on [^:]+)?: (.+)$/;
+// sminos's refusals before it records anything, exit 4 with no `id:` line: its guard's (`no send:`), and a seat it finds
+// retired, vacant or gone under the seat's lock (a retire after the listing was read), or the session named so
+const REFUSED = /^sminos: ((?:no send: |(?:seat )?\S+ is (?:retired|vacant|gone)\b).+)$/;
 
 const WORDS_MAX = 1_000; // the wire's bound on what crosses to main
 const clip = (outcome: SendOutcome): SendOutcome => (outcome.words.length <= WORDS_MAX ? outcome : { ...outcome, words: `${outcome.words.slice(0, WORDS_MAX - 1)}…` });
@@ -89,18 +97,22 @@ function outcomeOf(run: BoardRun): SendOutcome {
   if (!run.started) return { outcome: 'refused', words: WORDS.notStarted, id: null }; // nothing ran, so nothing was recorded
   if (run.timedOut) return { outcome: 'unknown', words: WORDS.timeout, id: null };
   if (run.overflowed) return { outcome: 'unknown', words: WORDS.unread, id: null };
+  const out = lines(run.stdout);
+  const id = ID_LINE.exec(out.at(-1) ?? '')?.[1] ?? null;
   if (run.code === 0) {
-    const out = lines(run.stdout);
-    const id = ID_LINE.exec(out.at(-1) ?? '')?.[1] ?? null;
     if (id === null) return { outcome: 'unknown', words: WORDS.unread, id: null };
-    const said = out.slice(0, -1);
-    const held = said.find((line) => HELD.test(line));
-    if (held !== undefined) return { outcome: 'held', words: HELD_REASON.exec(held)?.[1] ?? held, id };
-    const pending = said.find((line) => PENDING.some((token) => token.test(line)));
-    if (pending !== undefined) return { outcome: 'pending', words: pending, id };
+    for (const line of out.slice(0, -1)) {
+      const sent = SENT.exec(line);
+      if (sent !== null) return { outcome: 'pending', words: line, id };
+      const status = RECORDED.exec(line)?.[1];
+      if (status === undefined) continue;
+      const held = HELD.exec(status);
+      if (held !== null) return { outcome: 'held', words: held[1]!, id };
+      if (PENDING.test(status)) return { outcome: 'pending', words: line, id };
+    }
     return { outcome: 'unknown', words: WORDS.unread, id: null };
   }
-  if (run.code === 4) {
+  if (run.code === 4 && id === null) {
     const refusal = lines(run.stderr).map((line) => REFUSED.exec(line)?.[1]).find((words) => words !== undefined);
     if (refusal !== undefined) return { outcome: 'refused', words: refusal, id: null };
   }
@@ -163,7 +175,12 @@ export function createPeersSender(deps: PeersSenderDeps): PeersSender {
       const bytes = Buffer.alloc(length);
       await file.read(bytes, 0, length, start - back);
       const lastBreak = bytes.lastIndexOf(0x0a);
-      if (lastBreak < back) return { seen: false, end: start }; // no whole line past `start` yet
+      if (lastBreak < back) {
+        // no whole line past `start`: none yet, or a row longer than one read, which holds no message (a delivered row
+        // is the message and its frame); the next check goes on past what this one read of it, the rest of it dropped
+        // there as the line `start` falls in
+        return { seen: false, end: length - back === SEEN_READ_BYTES ? start + SEEN_READ_BYTES : start };
+      }
       const whole = bytes.subarray(0, lastBreak).toString('utf8').split('\n');
       if (back === 1) whole.shift(); // the line `start` falls in, or the empty one before it
       const needle = `id=${id}]`;

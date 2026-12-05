@@ -143,6 +143,26 @@ describe('the outcome, by M0’s table (token, never the whole sentence)', () =>
     expect(classifySend(ran(4, '', `sminos: migrated: tightened the root to 0700\n${NO_FILL}`))).toMatchObject({ outcome: 'refused', words: expect.stringMatching(/^no send: session/) });
   });
 
+  // The status is read apart from the recipient's name, which sminos prints before it (`recorded <ref> for <alias>`,
+  // `sent to <alias>`): a name is never a held line.
+  it('reads the status apart from the name sminos prints before it', () => {
+    expect(classifySend(ran(0, 'recorded thismac/human:13 for held:lane; the endpoint decides its delivery\nid: ebd5fd84\n'))).toMatchObject({ outcome: 'pending', id: 'ebd5fd84' });
+    expect(classifySend(ran(0, 'sent to work/recorded-and-held:lane (woken)\nid: 2f039e9b\n'))).toMatchObject({ outcome: 'pending', id: '2f039e9b' });
+    expect(classifySend(ran(0, 'recorded thismac/human:14 for held:lane: recorded: its process is starting, and the daemon delivers it\nid: 1a2b3c4d\n'))).toMatchObject({ outcome: 'pending' });
+    expect(classifySend(ran(0, 'recorded thismac/human:16 for the-daemon-delivers-it: recorded and held (held:lane): MAWS stopped the session to save memory\nid: 9e8d7c6b\n'))).toEqual({ outcome: 'held', words: 'MAWS stopped the session to save memory', id: '9e8d7c6b' });
+  });
+
+  // A seat retired (or emptied) after the listing was read: sminos refuses before it records, exit 4, and prints no id.
+  it('is refused in sminos’s words for a seat it finds retired, vacant or gone before recording, and never with an id printed', () => {
+    const retired = 'sminos: seat work/helper is retired — a fill returns it: sminos fill work/helper --resume "<task>" continues its session, sminos fill work/helper "<task>" starts a fresh one\n';
+    expect(classifySend(ran(4, '', retired))).toEqual({ outcome: 'refused', words: retired.slice('sminos: '.length, -1), id: null });
+    expect(classifySend(ran(4, '', 'sminos: seat work/helper is vacant — fill it with: sminos fill work/helper "<task>"\n'))).toMatchObject({ outcome: 'refused' });
+    expect(classifySend(ran(4, '', `sminos: ${SESSION} is retired — fill it\n`))).toMatchObject({ outcome: 'refused' });
+    expect(classifySend(ran(4, 'id: ebd5fd84\n', retired))).toMatchObject({ outcome: 'unknown' }); // recorded first: it may arrive
+    expect(classifySend(ran(4, 'id: ebd5fd84\n', NO_FILL))).toMatchObject({ outcome: 'unknown' });
+    expect(classifySend(ran(4, '', 'sminos: warning: helper is retired; re-fill it to reach it\n'))).toMatchObject({ outcome: 'unknown' });
+  });
+
   it('is unknown for anything the table does not name', () => {
     expect(classifySend(ran(0, 'recorded thismac/human:13 for helper; the endpoint decides its delivery\n'))).toMatchObject({ outcome: 'unknown', id: null }); // no id line
     expect(classifySend(ran(0, 'something new\nid: ebd5fd84\n'))).toMatchObject({ outcome: 'unknown' });
@@ -165,6 +185,19 @@ describe('the receipt', () => {
     expect(await sender.seen(SESSION, 'ebd5fd84')).toBe(false);
     writeRow({ type: 'attachment', uuid: 'n1', attachment: { type: 'plugin_note', plugin: 'sminos', sentAs: 'system', content: ['[sminos message from human id=ebd5fd84]\nare you there?'] } });
     expect(await sender.seen(SESSION, 'ebd5fd84')).toBe(true);
+  });
+
+  // A row longer than one check reads holds no message (a delivered row is the message and its frame): the checks go on
+  // past it, a read at a time, to the rows after it.
+  it('goes on past a row longer than one check reads, to the receipt after it', async () => {
+    knobs({ stdout: ENDPOINT });
+    const sender = make();
+    await sender.send(SESSION, 'are you there?');
+    writeRow({ type: 'user', uuid: 'big', message: { role: 'user', content: 'x'.repeat(17 * 1024 * 1024) } });
+    writeRow(woken('ebd5fd84'));
+    const answers: boolean[] = [];
+    for (let check = 0; check < 3; check++) answers.push(await sender.seen(SESSION, 'ebd5fd84'));
+    expect(answers).toContain(true);
   });
 
   it('reads the transcript’s end for an id it did not send (a daemon started since), and answers false where there is no transcript', async () => {
