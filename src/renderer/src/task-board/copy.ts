@@ -121,6 +121,7 @@ export const BOARD_WORDS = {
   reopen: 'Reopen', // K26
   tooManyOpen: 'The board holds its most open tasks. Close one, then reopen this.', // K28: a refusal `too-many-open`
   reopenNotRead: 'Reading the board again before a Reopen can be sent.', // own: a host that no longer knows the door takes one, at the press (W19)
+  opensInApp: 'Opens in the MAWS app', // own (B7c, MAWS #1055): the title of a path link on a surface that opens no file of the Mac
   // The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, "The look", K29 to K34): the words
   // of a task's files, all its own, for the owner to see in its pictures (M8)
   attached: 'Attached', // own (K32): the row of the files the body does not place

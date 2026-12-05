@@ -30,5 +30,12 @@ export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<Sealed
   // applied in the present generation of the connection a line would go out on; read when a card is drawn, at a choice
   // of a file and at a press, as `takesReopen` is
   readonly takesFiles: boolean;
-  openLink(url: string): void; // an http or https link; no other link reaches a host
+  openLink(url: string): void; // an http or https link; no other link reaches a host but through `openPath`
+  // B7c (MAWS #1055): a surface that opens a file on its machine as a transcript's path link does (the app) gives
+  // `openPath`, handed a card's path link's path and line as the transcript's chip reads them (an image's source, its
+  // path alone), and the engine session that wrote the words the link stands in, as the task records it (the body's
+  // asker, a comment's author), for a relative path to resolve against its working folder; one that gives none draws a
+  // path link refused, its title saying it opens in the app. A link naming one of the task's files needs neither: it
+  // opens through `file`.
+  openPath?(path: string, line: number | undefined, session: string): void;
 }

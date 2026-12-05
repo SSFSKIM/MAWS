@@ -16,8 +16,8 @@ import { windowTaskBoardHost } from './host';
 // The window's host, answering what the board draws from the store with what the page read and subscribed to: whether
 // the chosen card's read is current, whether MAWS wakes its sessions, and whether the door takes a reopen and files. A
 // new host when any of them moves, so the board draws again for it. The window host's B7 capabilities (a file's bytes,
-// a sealed frame and its links, a staging and its admission) are handed on as they are, the same functions each time,
-// so a host made again for a read moves no file and no frame.
+// a sealed frame and its links, a staging and its admission) and B7c's path opener are handed on as they are, the same
+// functions each time, so a host made again for a read moves no file and no frame.
 function withRead(base: TaskBoardHost, task: string | null, current: boolean, wakes: boolean, takesReopen: boolean, takesFiles: boolean): TaskBoardHost {
   return {
     newKey: () => base.newKey(),
@@ -27,6 +27,7 @@ function withRead(base: TaskBoardHost, task: string | null, current: boolean, wa
     takesReopen,
     takesFiles,
     openLink: (url) => base.openLink(url),
+    openPath: base.openPath,
     file: base.file,
     frame: base.frame,
     open: base.open,
