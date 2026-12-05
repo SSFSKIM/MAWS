@@ -26,7 +26,7 @@ test('the built page loads and runs under the site’s policy, asking nothing of
   const response = await page.goto(`${SITE}/`);
   expect(response?.headers()['content-security-policy']).toBe(siteHeaders('site.test', FRAMES)['Content-Security-Policy']);
   expect(response?.headers()['x-frame-options']).toBe('DENY');
-  await expect(page.locator('[data-fleet-shell]')).toBeVisible();
+  await expect(page.locator('[data-fleet-page]')).toBeVisible();
   await page.waitForLoadState('networkidle');
   expect(await violations()).toEqual([]);
   expect(rig.requests.slice(from).map((request) => request.host)).toEqual(rig.requests.slice(from).map(() => 'site.test'));
@@ -113,7 +113,7 @@ test('a page of another site that frames the site draws nothing of it', async ({
       }),
     SITE,
   );
-  expect(await page.frameLocator('iframe').locator('[data-fleet-shell]').count()).toBe(0);
+  expect(await page.frameLocator('iframe').locator('[data-fleet-page]').count()).toBe(0);
   const framed = page.frames().find((frame) => frame !== page.mainFrame());
   expect(framed?.url().startsWith(SITE)).not.toBe(true);
 });

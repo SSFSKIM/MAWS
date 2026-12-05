@@ -2,9 +2,9 @@
 
 Fleet Web: the hosted site the owner opens on a phone to serve every Mac's sessions, a sleeping Mac's among them, through the hub's store. Its design is the Fleet View composite's D9 to D11 (doperpowers' `docs/doperpowers/specs/2026-11-28-fleet-view-design.md`); its execution is `docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md`.
 
-- `src/`: the page (React under the React Compiler, MAWS's tokens, light only). `src/frames/` is the page's half of a frame's hand-off.
+- `src/`: the page (React under the React Compiler, MAWS's tokens, light only). `src/session/` is the paired device, pairing and the gate screens; its `passkey.ts` holds the only two functions that touch `navigator.credentials` (`createPasskey`, `certifyWith`), handed to whatever needs a passkey, so a browser spec never has to replace the browser's own. `src/frames/` is the page's half of a frame's hand-off.
 - `worker/`: two Workers. `site.ts` serves the built page and hands a fixed list of the hub's routes (`forwards`) to the hub's Worker through a service binding; `frames.ts` is the frame host, one document on another site in which a block of HTML from a task runs. `policy.ts` holds both header sets. The wrangler `main`s are `*.main.ts`, which export the handler alone: the runtime refuses any other named export of an entry module. At run time the page imports from `worker/` only `site-info.ts` (types may come from elsewhere in it), which imports nothing, so no Worker code reaches the page's bundle.
-- `test/`: suites on workerd, the site's Worker in front of the hub's in the hub's own Miniflare (`test/support/site.ts`; desk-hub's `startLocalHub` `siblings`), over an owned fixture of assets, never `dist/`. `e2e/`: browser specs in Playwright's Chromium at the site's own `https` origin through `e2e/rig.ts`, against the built page.
+- `test/`: suites on workerd, the site's Worker in front of the hub's in the hub's own Miniflare (`test/support/site.ts`; desk-hub's `startLocalHub` `siblings`), over an owned fixture of assets, never `dist/`. `e2e/`: browser specs in Playwright's Chromium at the site's own `https` origin through `e2e/rig.ts`, against the built page; `e2e/admin.ts` is the org's admin Mac, the unmodified `deployment admin`, the org rooted once a rig (a hub roots one org once).
 
 ## What the origin may run (V6, binding)
 
