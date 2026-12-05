@@ -857,13 +857,22 @@ export class Members implements RecordSource, CheckoutSource {
     if (this.#unreconciled.size === 0) this.#reconcileTries = 0;
   }
 
-  /** MAWS #974: a member the index's binding joined after its frame was taken, told and listed as its frame would have been. */
+  /**
+   * MAWS #974: a member the index's binding joined after its frame was taken, told and listed as its frame would have
+   * been. Its listing is published in turn with sminos's frames, and only while the member and its pairing are still the
+   * ones it joined once the record's read answers (the confirming review's B): a `gone` or a newer frame taken meanwhile
+   * is the newer word, and this report is not put over it.
+   */
   async #joinedLate(engine: string): Promise<void> {
     const member = this.#members.get(engine);
-    if (member === undefined) return;
+    const app = this.#apps.get(engine);
+    if (member === undefined || app === undefined) return;
     this.#changed(member, undefined);
+    const current = () => this.#members.get(engine) === member && this.#apps.get(engine) === app;
     try {
-      await this.#report(member);
+      await this.#turn(async () => {
+        if (current()) await this.#report(member, current);
+      });
     } catch (error) {
       this.#ctx.log(`endpoint: a lane B session joined by its index binding was not listed: ${(error as Error).message}`);
     }
@@ -1457,13 +1466,15 @@ export class Members implements RecordSource, CheckoutSource {
     return true;
   }
 
-  async #report(member: Member): Promise<void> {
+  /** `current` (absent: always): whether what is reported still stands once the record's read answers. */
+  async #report(member: Member, current: () => boolean = () => true): Promise<void> {
     const session = this.listingId(member.session);
     if (session === null) return;
     // P5 Decision Log 190 (b): a superseded record never replaces the listing of one that is not.
     if (this.#superseded.has(member.session) && this.sessions().some((other) => other !== member.session && !this.#superseded.has(other) && this.listingId(other) === session)) return;
     // U9: a lane B session's listing follows its record: withdrawn while archived, under the record's title
     const says = member.lane === 'B' ? await this.#recordOf(session) : null;
+    if (!current()) return;
     if (says?.archived === true) return this.#ctx.listings.gone(session);
     if (listingWithdrawn(member)) return this.#ctx.listings.gone(session);
     await this.#ctx.listings.report({

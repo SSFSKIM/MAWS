@@ -185,6 +185,40 @@ describe('a released member with no kept join and no spawn, after an engine-host
     expect(disk.listed.size).toBe(0);
   });
 
+  // the confirming review's B: a join made after the member's frame publishes in order with the frames that follow it
+  const unanswered = () => ({ t: 'res' as const, id: '0', ok: false as const, error: { code: 'not_found', message: 'none' } });
+  async function joinedLateWithTheReadHeld() {
+    const disk = freshDisk();
+    let answer!: () => void;
+    const machine: Parameters<typeof start>[1] & object = { live: {}, bindingsReady: false, bound: { [ENG]: { appSessionId: APP, engineSessionId: ENG } } };
+    machine.get = () => new Promise((resolve) => (answer = () => resolve(unanswered())));
+    const after = start(disk, machine);
+    await after.members.member(memberFrame(ENG));
+    machine.bindingsReady = true;
+    void after.members.recordChanged({ appId: OTHER }); // another record's word: the index moved, the binding reads now
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    expect(after.members.appSessionId(ENG)).toBe(APP);
+    machine.get = async () => unanswered();
+    return { disk, after, answer: () => answer() };
+  }
+
+  it('a late join whose record read is overtaken by the member’s `gone` lists nothing', async () => {
+    const { disk, after, answer } = await joinedLateWithTheReadHeld();
+    await after.members.member({ t: 'member', session: ENG, gone: true });
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(disk.listed.size).toBe(0);
+  });
+
+  it('a late join whose record read is overtaken by a newer frame does not put the older one back', async () => {
+    const { disk, after, answer } = await joinedLateWithTheReadHeld();
+    await after.members.member(memberFrame(ENG, { title: 'the newer frame' }));
+    expect(disk.listed.get(APP)).toMatchObject({ title: 'the newer frame' });
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(disk.listed.get(APP)).toMatchObject({ title: 'the newer frame' });
+  });
+
   it('a running member whose binding cannot be read still closes the bridges: a /clear may have moved it', async () => {
     const disk = freshDisk();
     const after = start(disk, { live: {}, bindingsReady: false });
