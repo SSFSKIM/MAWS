@@ -124,6 +124,7 @@
   "org.status",
   "org.view",
   "peers.list",
+  "peers.standing",
   "peers.touch",
   "peers.watch",
   "presentations.present",

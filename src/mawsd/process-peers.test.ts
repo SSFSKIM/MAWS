@@ -127,6 +127,8 @@ function mainPeers(first: RawApp) {
       for (const l of [...recordListeners]) l(r.appId, r);
     },
     watch: (on: boolean) => handlers.get('peers.watch')!({ on, appSessionId: 'app-lead' } as never, { client: window('w1'), target: LOCAL } as never),
+    /** A window's `peers.standing` for this Mac's session `appSessionId` (M3). */
+    standing: (appSessionId: string) => handlers.get('peers.standing')!({ appSessionId } as never, { client: window('w1'), target: LOCAL } as never) as Promise<{ standing: string }>,
     /** main's link made again to a `mawsd` that streams again. */
     relink(next: RawApp) {
       app = next;
@@ -196,5 +198,25 @@ describe('the listing across the boundary', () => {
     const before = runs().length;
     moveStamp();
     await until(() => runs().length > before, 10_000, 'a read at the stamp, under the hold given back');
+  });
+
+  it('answers where a thread stands from a read made for the ask: one retired after the kept listing was read, held or not, is ended (M3)', async () => {
+    await start();
+    const main = mainPeers(await link());
+    main.addRecord(record('app-lead', LEAD));
+    main.addRecord(record('app-helper', HELPER));
+    const stopped = LISTING.map((row) => (row.session === HELPER ? { ...row, state: 'stopped' } : row));
+    writeFileSync(join(scene.root, 'listing.json'), JSON.stringify(stopped));
+    main.watch(true);
+    expect(await main.peers.list(LOCAL, 'app-lead')).toMatchObject({ ok: true, spawned: [{ alias: 'helper', state: 'stopped' }] });
+    const retired = (state: string) => writeFileSync(join(scene.root, 'listing.json'), JSON.stringify(LISTING.map((row) => (row.session === HELPER ? { ...row, state } : row))));
+    retired('retired'); // the kept listing, under ten seconds old, still says stopped
+    expect(await main.standing('app-helper')).toEqual({ standing: 'ended' });
+    main.watch(false); // the tool closed: nothing held
+    retired('stopped');
+    expect(await main.standing('app-helper')).toEqual({ standing: 'stopped' });
+    retired('retired');
+    expect(await main.standing('app-helper')).toEqual({ standing: 'ended' });
+    expect(runs().length).toBeGreaterThanOrEqual(4); // the list's read and the three made for the asks
   });
 });

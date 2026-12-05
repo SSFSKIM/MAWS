@@ -20,18 +20,22 @@
 // - The arrival signal: an engine id new to the mirror, or a listing new to the reader's held ones, whose session the
 //   kept listing has no row for, marks the listing dirty (`peers.dirty`), while main holds it. A turn's end a window says
 //   (`peers.touch`) marks it dirty too.
+// - Where a thread stands (`peers.standing`, M3): a read made for the ask, with no hold, for the renderer's guard before
+//   it starts an engine for a thread Peers showed (§9).
 import type { ClientRef } from '@shared/ipc/client';
 import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import type { OrgRows } from '@shared/ipc/schema/org';
 import type { MachineRef } from '@shared/machine/ref';
-import type { PeersRead, SminosRow, WireListingRead } from '@shared/peers/model';
+import { addressOf } from '@shared/machine/address';
+import { peerStateOf, type PeersRead, type SminosRow, type WireListingRead } from '@shared/peers/model';
 import type { SpineView } from '@shared/spine/view';
 import type { OrgSession } from '../org/session';
 import { namesOf, NO_NAMES, type RefOf } from './names';
-import { joinsOf, project, shownOf, wantsHistory, withHistory, type RemoteRecord } from './projection';
+import { joinsOf, project, shownOf, targetOf, wantsHistory, withHistory, type RemoteRecord } from './projection';
 
 type MachineCommand = 'peers.listing' | 'peers.fresh' | 'peers.history' | 'peers.hold' | 'peers.dirty';
-type WindowCommand = 'peers.list' | 'peers.watch' | 'peers.touch';
+type WindowCommand = 'peers.list' | 'peers.watch' | 'peers.touch' | 'peers.standing';
+type Standing = CommandOutput<'peers.standing'>['standing'];
 type Context = { client: ClientRef; target: MachineRef };
 
 export interface PeersDeps {
@@ -202,6 +206,38 @@ export function startPeers(deps: PeersDeps): Peers {
     return { ok: true, revision: at, readAt: listing.readAt, ...project(made, rows, shown) };
   }
 
+  // ---- where a thread stands, before the renderer starts an engine for it (M3; §9) ----
+
+  // From a read made for the ask (`peers.fresh`, which needs no hold), never the kept listing however new: a thread
+  // retired a second before the owner types in its tab is ended. This Mac's session by its record's engine id, or a
+  // continued one; another machine's by the one row whose target, as this reader may see it, is the address asked. A
+  // session the read has no row of is ended; a read that failed, or a local id main has no record of, is unknown.
+  async function standing(machine: MachineRef, bare: string): Promise<Standing> {
+    const answer = await deps.invoke('peers.fresh', undefined);
+    if (!answer.ok) {
+      deps.log(`peers: the standing's read was not answered: ${answer.error.code}`);
+      return 'unknown';
+    }
+    const listing = answer.value;
+    heard(listing);
+    if (!listing.ok) return 'unknown';
+    let row: SminosRow | undefined;
+    if (machine === deps.local) {
+      const record = deps.view.records().find((r) => r.appId === bare);
+      if (record === undefined || record.engineSessionId === null) return 'unknown';
+      for (const id of [record.engineSessionId, ...(record.continuedFrom ?? [])]) {
+        row ??= listing.rows.find((r) => r.local && r.session === id);
+      }
+    } else {
+      const joins = joinsOf({ local: deps.local, records: deps.view.records(), held: deps.rows.rows().rows, remote: deps.remote.records(), refOf: await refOf() });
+      const address = addressOf(machine, bare);
+      row = listing.rows.find((r) => targetOf(joins, r)?.target === address);
+    }
+    if (row === undefined) return 'ended';
+    const state = peerStateOf(row.state);
+    return state === 'ended' || state === 'stopped' ? state : 'live';
+  }
+
   // ---- the window's commands ----
 
   deps.register('peers.list', ({ appSessionId }, { target }) => list(target, appSessionId));
@@ -225,6 +261,7 @@ export function startPeers(deps: PeersDeps): Peers {
     holdChanged();
   });
   deps.register('peers.touch', () => dirty('turn-ended'));
+  deps.register('peers.standing', async ({ appSessionId }, { target }) => ({ standing: await standing(target, appSessionId) }));
 
   return {
     list,

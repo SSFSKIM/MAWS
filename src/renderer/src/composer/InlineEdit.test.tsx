@@ -96,6 +96,17 @@ describe('Edit turns the bubble into an editor in its place', () => {
     expect(within(view.container).getByText('first prompt')).toBeTruthy();
   });
 
+  // Peers M3 (review finding 1): an edit is kept by session, so one started in the tab is still in the store when the
+  // peer's conversation is drawn in the Peers panel; neither mount draws the editor, whose Send would rewind the peer
+  it.each(['answers', 'none'] as const)('draws an edit started in the tab as the bubble alone in a peer’s mount (acts %s)', (acts) => {
+    act(() => editAndResubmitRow(rowOf('u-1')));
+    expect(useComposerStore.getState().inlineEdits.size).toBe(1);
+    const view = renderRow(rowOf('u-1'), { storeKey: A, acts });
+    expect(screen.queryByRole('region', { name: 'Edit your message' })).toBeNull();
+    expect(within(view.container).getByText('first prompt')).toBeTruthy();
+    expect(within(view.container).queryByRole('button', { name: 'Send' })).toBeNull();
+  });
+
   it('another bubble of the session stays a bubble, and Esc in the field cancels', async () => {
     renderRow(rowOf('u-2'), { storeKey: A });
     act(() => editAndResubmitRow(rowOf('u-1')));

@@ -53,6 +53,7 @@ function scene() {
   let unreachable = false;
   let history: SminosRow[] = [];
   let listingAnswer: WireListingRead | null = null;
+  let freshAnswer: WireListingRead | null = null;
   const records: SessionRecord[] = [];
   const recordListeners = new Set<(id: string, r: SessionRecord | null) => void>();
   let held: RemoteRow[] = [];
@@ -75,6 +76,7 @@ function scene() {
       if (unreachable) return { ok: false, error: { code: 'unavailable', message: 'mawsd at /Users/someone/.maws/mawsd.sock is gone' } };
       if (name === 'peers.listing' && listingGate !== null) await listingGate;
       if (name === 'peers.listing') return { ok: true, value: listingAnswer ?? { ok: true, readAt: 'now', sminos: '1.83.0', rows: live } };
+      if (name === 'peers.fresh') return { ok: true, value: freshAnswer ?? { ok: true, readAt: 'now', sminos: '1.83.0', rows: live } };
       if (name === 'peers.history') return { ok: true, value: { ok: true, readAt: 'now', sminos: '1.83.0', rows: history } };
       return { ok: true, value: undefined };
     }) as PeersDeps['invoke'],
@@ -105,6 +107,8 @@ function scene() {
     setLive: (rows: SminosRow[]) => void (live = rows),
     setHistory: (rows: SminosRow[]) => void (history = rows),
     setListing: (answer: WireListingRead) => void (listingAnswer = answer),
+    setFresh: (answer: WireListingRead) => void (freshAnswer = answer),
+    standing: (machine: MachineRef, bare: string) => handlers.get('peers.standing')!({ appSessionId: bare } as never, { client: reader, target: machine } as never) as Promise<{ standing: string }>,
     addRecord(r: SessionRecord) {
       records.push(r);
       for (const l of [...recordListeners]) l(r.appId, r);
@@ -458,5 +462,55 @@ describe('the hold and the signals', () => {
     await s.list(LOCAL, 'app-a');
     s.addRecord(record('app-40', ids(40)));
     expect(s.calls.filter((c) => c.name === 'peers.dirty').map((c) => c.input)).toEqual([{ why: 'arrival', session: LEAD }]);
+  });
+});
+
+describe('the standing (M3)', () => {
+  const fresh = (rows: SminosRow[]): WireListingRead => ({ ok: true, readAt: 'later', sminos: '1.83.0', rows });
+
+  it('answers from a read made for the ask, never the kept listing, and holds nothing: a thread retired since the last read is ended', async () => {
+    const s = scene();
+    s.setLive([row({ session: HELPER, alias: 'helper', state: 'stopped' })]);
+    s.addRecord(record('app-helper', HELPER));
+    expect(await s.list(LOCAL, 'app-helper')).toMatchObject({ ok: true }); // the kept listing reads it stopped
+    s.watch(LOCAL, 'app-helper', false);
+    s.setFresh(fresh([row({ session: HELPER, alias: 'helper', state: 'retired' })]));
+    const holds = s.calls.filter((c) => c.name === 'peers.hold').length;
+    expect(await s.standing(LOCAL, 'app-helper')).toEqual({ standing: 'ended' });
+    expect(s.calls.filter((c) => c.name === 'peers.fresh')).toHaveLength(1);
+    expect(s.calls.filter((c) => c.name === 'peers.hold')).toHaveLength(holds);
+  });
+
+  it('reads stopped and live by the row’s state, through a continued id too', async () => {
+    const s = scene();
+    const before = ids(9);
+    s.addRecord(record('app-helper', HELPER));
+    s.addRecord(record('app-lead', LEAD, [before]));
+    s.setFresh(fresh([row({ session: HELPER, state: 'stopped' }), row({ session: before, state: 'busy' })]));
+    expect(await s.standing(LOCAL, 'app-helper')).toEqual({ standing: 'stopped' });
+    expect(await s.standing(LOCAL, 'app-lead')).toEqual({ standing: 'live' });
+    s.setFresh(fresh([row({ session: HELPER, state: 'gone' })]));
+    expect(await s.standing(LOCAL, 'app-helper')).toEqual({ standing: 'ended' });
+  });
+
+  it('is ended for a session the read has no row of, and unknown when the read failed or main has no record to name', async () => {
+    const s = scene();
+    s.addRecord(record('app-helper', HELPER));
+    s.setFresh(fresh([row({ session: LEAD })]));
+    expect(await s.standing(LOCAL, 'app-helper')).toEqual({ standing: 'ended' });
+    expect(await s.standing(LOCAL, 'app-nobody')).toEqual({ standing: 'unknown' });
+    s.setFresh({ ok: false, why: 'failed', detail: 'sminos exited 1' });
+    expect(await s.standing(LOCAL, 'app-helper')).toEqual({ standing: 'unknown' });
+    s.unreachable();
+    expect(await s.standing(LOCAL, 'app-helper')).toEqual({ standing: 'unknown' });
+  });
+
+  it('reads another machine’s thread only through a listing held for the reader, on its own machine', async () => {
+    const s = scene();
+    s.setFresh(fresh([row({ session: FAR, machine: 'vm-b', local: false, state: 'stopped' })]));
+    expect(await s.standing(VM, FAR)).toEqual({ standing: 'ended' }); // no listing held: no row this reader may see
+    s.setHeld([listingRow(VM, FAR)]);
+    expect(await s.standing(VM, FAR)).toEqual({ standing: 'stopped' });
+    expect(await s.standing(MAC2, FAR)).toEqual({ standing: 'ended' });
   });
 });
