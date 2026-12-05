@@ -288,7 +288,7 @@ export function startPeers(deps: PeersDeps): Peers {
   // The record a session belongs to now: the one that holds it, else the one that continued from it.
   const holderOf = (session: string): string | null => {
     const records = deps.view.records();
-    return (records.find((r) => r.engineSessionId === session) ?? records.find((r) => r.continuedFrom?.includes(session)))?.appId ?? null;
+    return (records.find((r) => r.engineSessionId === session) ?? records.find((r) => r.continuedFrom?.some((id) => id === session)))?.appId ?? null;
   };
 
   // Only for a message main's wake sent to this peer, while its session still belongs to it: a window cannot ask of any
