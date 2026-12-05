@@ -37,6 +37,8 @@ import type { SpineView } from '@shared/spine/view';
 import { startArtifactDefaults } from './artifacts/defaults';
 import { startCatalogMachine } from './catalog/machine';
 import { startCheckouts } from './checkouts-root';
+import { fileMisses, GIT_MISS_FILE } from './git/miss-memory'; // perf-under-load M19
+import { DAEMON_FILES } from '@shared/daemon/files'; // perf-under-load M19
 import { startConnectors } from './connectors';
 import { fileKeyCustody } from './connectors/custody';
 import { listenLoopback, type ListenLoopback } from './connectors/oauth-callback';
@@ -885,6 +887,8 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     },
     own: ownFolders(profile, process.execPath, deps.appBundles ?? (() => [])), // U6e (decision 8): no write reaches them
     where: setupGuard.where, // UX wave U6f: the home and platform another machine's outside acts walk under, the folder list's
+    // perf-under-load M19: the last missed file event, in mawsd's own directory, so a restart remembers it
+    gitMisses: fileMisses(join(profile, DAEMON_FILES.dir, GIT_MISS_FILE)),
   });
   parts.push(['checkouts', () => checkouts.stop()]);
   settling.push(checkouts);

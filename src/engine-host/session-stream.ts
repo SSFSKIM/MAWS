@@ -233,6 +233,11 @@ export class SessionStream {
 
   // UX wave, ticket 777: what the ring holds now, read without the journal, and whether it holds the launch from its
   // first row (nothing evicted, no adopted range before it): the launch's messages a live answer's seam is placed by
+  // perf-under-load M12's confirming review: the launch this stream is, which a still-reading cursor names
+  get launchId(): string {
+    return this.opts.launchId;
+  }
+
   get held(): { events: readonly SessionEvent[]; whole: boolean } {
     return { events: this.ring, whole: this.evictedThrough === null };
   }

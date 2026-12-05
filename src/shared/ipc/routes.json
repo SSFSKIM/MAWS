@@ -1,6 +1,7 @@
 {
  "client": [
   "artifacts.downloadAsset",
+  "attention.onScreen",
   "attention.pendingNavigate",
   "attention.viewing",
   "browser.agent.activities.list",

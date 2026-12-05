@@ -194,7 +194,7 @@ describe('acceptance 6: each act, pressed while the machine is off, is applied o
 
   it('an add whose seat is refilled under another owner between the daemon’s check and the door’s is refused by the door, naming nothing of the new occupant', async () => {
     const w = await world();
-    const l = w.line('add');
+    const l = w.line('add', { key: 'c4a70000-0000-4000-8000-0000000000a1' }); // fixed: a random key can hold a part of the occupant's id by chance
     const key = await w.press(l);
     w.source.beforeResolve = async () => {
       w.source.rows = [row(1, { session: OCCUPANT.session, alias: OCCUPANT.alias, owners: [SIGNER_OTHER] })];
