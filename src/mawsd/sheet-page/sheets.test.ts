@@ -43,6 +43,7 @@ const service = (): SheetService => ({
   },
   read: async (session) => (steps.push(`read ${session}`), null),
   readVerified: async () => ({ fresh: true, model: null }), // the question sheet's C6.3: the phone's admissions; the page never asks it
+  readStored: async () => ({ fresh: true, is: 'none' }), // the hosted store's H4: the question kind's read by storage session; the page never asks it
   current: async () => null, // the question sheet's C8 (M4's fix round): the endpoint's verification; the page never asks it
   verifiedBody: async () => ({ fresh: false }), // the same: a remote body's one verified read
   stale: () => false, // the same (fix round 2): a queued take's check against the disk
