@@ -114,7 +114,6 @@ a crafted listing, or a failing sminos named in `MAWS_SMINOS_CLI`. The landing s
 - 14 (the listing cannot be read; an older sminos): `src/services/peers/command.test.ts`, the tool's
   `src/renderer/src/tools/peers/peers.test.tsx`.
 - 16, a wake past its bound: `src/services/peers/send.test.ts`, `src/renderer/src/tools/peers/drill-in.test.tsx`.
-- 16's first sentence (a send the port leaves unconfirmed, then a late refusal) is not in the ruling and cannot be
-  arranged by hand. The closest test is drill-in.test.tsx, "shows a late refusal of an unconfirmed send with its words;
-  its Send again goes by the route as it is then, and starts no engine". It is waiting on the landing session.
+- 16's first sentence (a send the port leaves unconfirmed, then a late refusal): `drill-in.test.tsx`, "shows a late
+  refusal of an unconfirmed send with its words; its Send again goes by the route as it is then, and starts no engine".
 - 17's second half (a seatless thread gone before the Send): `src/services/peers/send.real.test.ts`.
