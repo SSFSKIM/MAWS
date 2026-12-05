@@ -38,7 +38,7 @@ import { DurableCronSource, type ReadTextFile } from './durable-crons'; // P5 O2
 import { REAP_TERM_MS, type ReapView } from './holder/reap'; // O16 M5
 import { expectedArgv, type Binding, type StdioServers } from './holder/descendants'; // O16 M5, D52; D69
 import { QUESTION_SHEET_ENV, RELAY_URL, spawnMeta, type LaunchPlan } from './launch'; // the question sheet's C5, M4: QUESTION_SHEET_ENV
-import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // board ticket 421
+import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421; the question sheet's C7: MawsToolSet
 import { HostMap } from './holder/checkpoint'; // P5 O16 M2
 import { numbersReadBack, type JournalPosition } from './journal'; // P5 O15 M2b (§L; Decision Log 30)
 import { launchRows, OutstandingSet, type Outstanding } from './holder/restore'; // P5 O16 M3
@@ -263,6 +263,9 @@ export class EngineSession {
   private resolveExited!: (summary: ExitSummary) => void;
   private readonly spec: LaunchSpec;
   private readonly plan: LaunchPlan;
+  // board ticket 421: the launch's set of MAWS's tools, from its spec, an adoption's from its spawn row (launcher.ts); the
+  // question sheet's C7: what the status says the launch is served
+  private readonly toolSet: MawsToolSet;
   private readonly journal: SessionJournal;
   private readonly store: SessionStateStore;
   private readonly hooks: HostHookRegistry;
@@ -397,6 +400,7 @@ export class EngineSession {
   constructor(private readonly opts: EngineSessionOptions) {
     this.spec = opts.spec;
     this.plan = opts.plan;
+    this.toolSet = opts.spec.mawsTools ?? FULL_MAWS_TOOL_SET;
     this.journal = opts.journal;
     this.store = opts.store ?? new MemorySessionStateStore();
     this.hooks = opts.hooks ?? new HostHookRegistry();
@@ -450,7 +454,7 @@ export class EngineSession {
     this.maws = new SessionMaws({
       appSessionId: opts.spec.appSessionId, appVersion: opts.appVersion, appAttached: opts.appAttached, rendersAnswered: opts.rendersAnswered /* P5 O5 M4 */, artifactScope: opts.artifactScope /* P2-E1 */, artifacts: opts.artifacts /* P3-A */, datasetRefresh: opts.datasetRefresh /* E3 */,
       inAppBrowser: hasInAppBrowser(opts.spec), // U12a
-      toolSet: opts.spec.mawsTools ?? FULL_MAWS_TOOL_SET, // board ticket 421: a launch's from its spec, an adoption's from its spawn row (launcher.ts)
+      toolSet: this.toolSet, // board ticket 421
       emit: (name, payload) => this.emit(name, payload),
       respond: (requestId, response, writeOpts) => this.respond(requestId, response, writeOpts),
       cwd: () => this.tracker.engineCwd ?? this.spec.cwd,
@@ -1152,6 +1156,7 @@ export class EngineSession {
       ...(tracked.published && { published: tracked.published }), // P5 E312
       ...(this.reapView && { reap: { ...this.reapView } }), // O16 M5
       holder: this.holderStatus(), // P5 O16 M2
+      mawsTools: { ...this.toolSet }, // the question sheet's C7: the set the `maws` server lists by
     };
     // C12: what an exit would lose, by the budget policy's rules (an exited process holds nothing)
     if (status.process !== 'exited') status.keepAlive = hardReasons(status, this.opts.statefulMcpServers?.() ?? NO_SERVERS);

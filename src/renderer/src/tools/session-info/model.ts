@@ -8,7 +8,7 @@
 // not a note at rest (T253, P162); the Usage group keeps the pace and the cost, the context and the usage windows being
 // the context ring's and the usage displays' (P176); a fact not known reads `—` (P174).
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, §H): Engine gains two rows for a session MAWS is
-// running, the set of MAWS's tools it started with (`mawsToolsRows`).
+// running, the set of MAWS's tools its launch is served (`mawsToolsRows`).
 import { PERMISSION_MODE_LABELS } from '@shared/sessions/permission-mode-labels';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SessionRecord } from '@shared/graph/session';
@@ -134,11 +134,15 @@ function observedRow<T>(label: string, observed: NonNullable<SessionInfoInput['o
 // P2-A end
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, A4 and §H): the set of MAWS's tools a session MAWS
-// is running started with, which it keeps (D1): its record's, absent meaning the full set. With no engine status the
-// session may be one MAWS never launched, whose record holds no set and which has no `maws` tools; no row guesses for it.
+// is running is served. The question sheet's C7 (the flip; docs/doperpowers/specs/2026-11-23-question-sheet-design.md):
+// the launch's own, as its engine host says it, since a launch since the flip is served the engine's question tool while
+// the record keeps the set the session started with (D1), and a launch from before it (still running, or adopted across
+// a handover) keeps `ask`. An older host's status says none, and the record's stands in, absent meaning the full set.
+// With no engine status the session may be one MAWS never launched, whose record holds no set and which has no `maws`
+// tools; no row guesses for it.
 export function mawsToolsRows(record: SessionRecord, status: EngineSessionStatus | null): InfoRow[] {
   if (status === null) return [];
-  const set = record.mawsTools ?? FULL_MAWS_TOOL_SET;
+  const set = status.mawsTools ?? record.mawsTools ?? FULL_MAWS_TOOL_SET;
   const on = (Object.keys(MAWS_TOOLS.groups) as (keyof typeof MAWS_TOOLS.groups)[]).filter((group) => set[group]);
   return [
     { label: INFO.mawsTools, value: on.length === 0 ? INFO.mawsToolsNone : on.map((group) => MAWS_TOOLS.groups[group].word).join(', ') },
