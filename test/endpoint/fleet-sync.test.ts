@@ -247,6 +247,33 @@ describe('acceptance 9: only this machine’s rows leave it', () => {
 });
 
 describe('what M2 proves beyond the acceptance', () => {
+  it('each kind’s stamp is the same before, between and after two whole reads with nothing changed (MAWS #1041 asks it again before each upload)', async () => {
+    const at = Date.parse('2026-12-04T12:00:00.000Z');
+    const m = await machine({ now: () => at }); // one moment: no churn trail falls due, no kept copy ages
+    standard(m);
+    m.source.readAt = () => new Date(at).toISOString();
+    const { reader } = m.start();
+    m.records.link();
+    // the first reads take what the pace's table owes at a start (the channels' basis), then nothing moves
+    await reader!.sessionStamp();
+    expect(await reader!.readSessions()).not.toBeNull();
+    await reader!.channelStamp();
+    expect(await reader!.readChannels()).not.toBeNull();
+    const stamps = async () => [await reader!.sessionStamp(), await reader!.channelStamp()];
+    const first = await stamps();
+    expect(first.every((stamp) => typeof stamp === 'string')).toBe(true);
+    const seen = [first];
+    for (let i = 0; i < 2; i++) {
+      await reader!.sessionStamp();
+      expect(await reader!.readSessions()).not.toBeNull();
+      seen.push(await stamps());
+      await reader!.channelStamp();
+      expect(await reader!.readChannels()).not.toBeNull();
+      seen.push(await stamps());
+    }
+    expect(seen).toEqual(seen.map(() => first));
+  });
+
   it('a second engine over the same state directory and unchanged records sends both lists on the new link and asks the source for nothing', async () => {
     const m = await machine();
     standard(m);
