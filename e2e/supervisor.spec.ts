@@ -138,6 +138,21 @@ async function showSession(page: Page, id: AppSessionId): Promise<Locator> {
   await row.click();
   return row;
 }
+// perf-under-load M14: attention is the native window's focus, which main reads from the window (the M14 panel's
+// scalpel-3#2), not the page's focus Playwright emulates; this group runs quiet, its windows shown and never key, so a
+// case that needs a session attended brings the window to the front, as a person's click on it does, and checks it.
+async function attend(maws: MawsLaunch): Promise<void> {
+  const front = await maws.app.evaluate(async ({ app, BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((candidate) => !candidate.isDestroyed());
+    if (win === undefined) return false;
+    win.show();
+    app.focus({ steal: true });
+    win.focus();
+    for (let i = 0; i < 20 && !win.isFocused(); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    return win.isFocused();
+  });
+  expect(front, 'the window has the focus (macOS gave the app the front)').toBe(true);
+}
 const glyphOf = (row: Locator) => row.locator('[role="img"]').first();
 const submitOf = (page: Page) => page.locator('[data-region="main"] [data-submit-state]');
 
@@ -605,7 +620,7 @@ test('(d) G3: Settings’ Stop all stops the sessions and the supervisor; a fres
     // Stop all is its one button
     const status = group.getByRole('status');
     await expect(status).toHaveText('Running · 1 session');
-    await expect(status).toHaveAccessibleDescription(new RegExp(`^Since ${CLOCK} · pid ${old} · exits 10 min after the last session ends(; |$)`));
+    await expect(status).toHaveAccessibleDescription(new RegExp(`^Since ${CLOCK} · pid ${old} · exits 15 min after the last session ends(; |$)`));
     await shots(run.maws, 'settings-supervisor', () => group);
 
     await group.getByRole('button', { name: 'Stop all sessions…', exact: true }).click();
@@ -1403,6 +1418,7 @@ test('(m) P5 O2 M7: with the app open, an idle session with no tab is released; 
     };
     const tabbed = await s.record(page);
     await showSession(page, tabbed);
+    await attend(run.maws); // on screen in the focused window: attended
     await played(tabbed, fixture, 'turn 1');
     const untabbed = `m7-untabbed-${stamp}` as AppSessionId;
     await played(untabbed, fixture, 'turn 1');
@@ -1519,7 +1535,7 @@ function withReply(path: string): string {
 
 // perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, Acceptance 1): with the app
 // open on a laptop, interest no longer holds a session; attention does. The session on screen in the focused window
-// (Playwright emulates the page's focus) stays live however long it is idle; once a New chat takes the front its tab is
+// (`attend`: the native window's focus) stays live however long it is idle; once a New chat takes the front its tab is
 // a background tab, and it is released after its idle time and the attention's grace (shortened here), its engine
 // gone, and shows the mark; back in front, the first keystroke in its composer starts it before Send, and Send's reply
 // shows in its tab. The journal's turn answers with bash-context-echoed's assistant text (seq 26), which each launch
@@ -1529,6 +1545,7 @@ test('(n) perf-under-load M14: the session on screen stays live; idle in a backg
   const exits = (s: Scratch, id: string) => s.journal(id).filter((r) => r.direction === 'meta' && r.frame.event === 'exit');
   await withScratch('attention', async (s) => {
     s.useStub();
+    s.trustRepo(); // its resume, as any resume, runs only in a trusted directory
     const run = await s.launch({ MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS), MAWS_E2E_ATTENTION_GRACE_MS: '1000' });
     const { page } = run;
     await s.ready(page);
@@ -1536,6 +1553,7 @@ test('(n) perf-under-load M14: the session on screen stays live; idle in a backg
     const fixture = withReply(turnsJournal(s.root, 'attention', 1));
     const id = await s.record(page);
     await showSession(page, id);
+    await attend(run.maws);
     await s.launchSession(page, id, fixture, { cwd: s.repo });
     value(await invoke(page, 'session.send', { appSessionId: id, content: 'turn 1' }));
     await expect.poll(async () => (await eventsOf(page, id)).some((e) => e.kind === 'turn.ended'), { timeout: 30_000, message: 'its turn ends' }).toBe(true);
@@ -1589,6 +1607,7 @@ async function heldResumes(name: string, kind: 'say' | 'send'): Promise<void> {
   await withScratch(name, async (s) => {
     const inbox = join(s.root, 'inbox');
     s.useStub({ inbox });
+    s.trustRepo(); // the held reader's resume, as any resume, runs only in a trusted directory (it never answers a trust card)
     const sminos = standInSminos(s.root, inbox);
     try {
       const run = await s.launch({ MAWS_E2E_SUPERVISOR_IDLE_MS: String(IDLE_MS), MAWS_E2E_ATTENTION_GRACE_MS: '1000', MAWS_SMINOS_CLI: sminos.cli, SMINOS_HOME: sminos.home });

@@ -142,6 +142,16 @@ export class Scratch {
     writeFileSync(join(project, `${this.engineId}.jsonl`), `${JSON.stringify(row)}\n`);
   }
 
+  // The repository trusted in the engine's store, as a person's first start there leaves it: a resume runs only in a
+  // trusted directory, and the scenes' sessions are launched through the stub's seam, which records no trust
+  trustRepo(): void {
+    const path = join(this.userData, 'claude-config', '.claude.json');
+    const stored = (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}) as { projects?: Record<string, Record<string, unknown>> };
+    const projects = { ...stored.projects, [this.repo]: { ...stored.projects?.[this.repo], hasTrustDialogAccepted: true } };
+    mkdirSync(join(this.userData, 'claude-config'), { recursive: true });
+    writeFileSync(path, `${JSON.stringify({ ...stored, projects }, null, 2)}\n`);
+  }
+
   get dir(): string {
     return join(this.userData, 'supervisor');
   }
