@@ -1236,9 +1236,12 @@ test('the board live: a terminal session assigns the human tasks and is answered
       return path!;
     };
 
+    // the set step 20's guard found installed (the pin's or a later one's): what the later steps' answers name
+    let installedSet: number | null = null;
     // ---- 20 (B7's 1): the installed board at the pinned set or a later one, S a member; three assigns refused ---------
     await step(20, 'b7-refusals', async () => {
       const released = await releasedSetOk(scratch); // a SetupFault: the run stops here, the versions not run
+      installedSet = released.set;
       put('20-versions.json', JSON.stringify(released, null, 2));
       const member = await hookMember(scratch, dirname(dirname(scratch.sminos)), B7_ASKER);
       expect.soft(await stoppedMemberProblem(scratch, B7_ASKER), 'S a stopped member of the scratch project').toBeNull();
@@ -1460,9 +1463,10 @@ test('the board live: a terminal session assigns the human tasks and is answered
     // ---- 28 (B7's 9): a PNG staged that no task names and the copy the tasks name, both two days old; the hourly duty
     // once, as the daemon runs it: the first gone, the second kept ------------------------------------------------------
     await step(28, 'b7-sweep', async () => {
+      if (installedSet === null) throw new SetupFault('step 28 needs the set step 20 found installed');
       const r = await shell(['task', 'stage', b7File('second.png')]);
       expect(r.status, r.stderr).toBe(0);
-      expect(JSON.parse(r.stdout.trim().split('\n').at(-1)!)).toMatchObject({ v: 1, set: 7, file: { id: b7Media.second.id, kind: 'image/png', bytes: b7Media.second.bytes } });
+      expect(JSON.parse(r.stdout.trim().split('\n').at(-1)!)).toMatchObject({ v: 1, set: installedSet, file: { id: b7Media.second.id, kind: 'image/png', bytes: b7Media.second.bytes } });
       const unnamed = join(scratch.sminosHome, 'tasks', 'files', `${b7Media.second.id}.png`);
       const named = join(scratch.sminosHome, 'tasks', 'files', `${b7Media.console.id}.png`);
       expect(existsSync(unnamed), 'the staged copy').toBe(true);
