@@ -84,6 +84,11 @@ const modelOf = async (home: string, session: string): Promise<SheetModel> => {
   return SheetModelSchema.parse(read.model);
 };
 const lists = (hub: StoreHub) => hub.calls('list').length;
+/** The entries of the last list taken of the kind (a whole list's). */
+const entries = (hub: StoreHub) => {
+  const list = hub.list(KIND);
+  return list?.form === 'whole' ? list.entries : [];
+};
 
 /** A machine synced once with `seed` done to its home and records: its daemon linked and connected. */
 async function synced(m: Machine, what = 'the first list') {
@@ -119,6 +124,8 @@ describe('acceptance 3: a question on a quiet machine reaches the hub', () => {
     }
     expect(m.hub.list(KIND)!.status).toEqual({ on: true, readOnly: false, set: null, private: [] });
     await d.idle();
+    // one read for the question, which is one load of the spine as an event (the seam's suite holds a read to one load)
+    expect(m.source.reads).toBe(1);
   });
 });
 
@@ -274,7 +281,7 @@ describe('acceptance 7 on the double: an answered question leaves, and a calm sh
     await until(() => bodyOf(heldOf(m.hub, S)).items.every((i) => i.part !== 'open' || i.question.id !== 'q2'), 'q2 out of the items');
     rewriteState(m.home, S, closedAnswered('q1', ['Yes'], 'maws-00000001', AT));
     m.source.changed();
-    await until(() => held(m.hub).length === 0 && m.hub.list(KIND)!.entries.length === 0, 'the calm sheet gone');
+    await until(() => held(m.hub).length === 0 && entries(m.hub).length === 0, 'the calm sheet gone');
   });
 });
 
@@ -383,7 +390,7 @@ describe('M3: a root that cannot be listed, and a record that cannot be paired',
     const never = await machine();
     never.records.put(keeper(S));
     await synced(never, 'an empty list');
-    expect(never.hub.list(KIND)!.entries).toEqual([]);
+    expect(entries(never.hub)).toEqual([]);
 
     const m = await machine();
     seedRecord(m.home, 'references');
@@ -507,7 +514,7 @@ describe('M3: what a record holds', () => {
     m.records.put(keeper(A));
     await synced(m);
     // A sorts before S, and has nothing waiting: it goes after
-    expect(m.hub.list(KIND)!.entries.map((e) => e.id)).toEqual([S, A]);
+    expect(entries(m.hub).map((e) => e.id)).toEqual([S, A]);
   });
 
   it('sends the list again, read anew, from a daemon that synced before a raised projection', async () => {

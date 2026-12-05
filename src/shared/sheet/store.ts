@@ -162,7 +162,8 @@ export function questionBody(model: SheetModel, keeper: string, digests: Record<
   const items = viewItems(model).map((item): SheetViewItem => {
     if (item.part === 'open') return { part: 'open', question: { ...item.question, references: item.question.references.map((reference) => ({ ...reference, changed: null })) } };
     if (item.part === 'pending' && item.outcome.notDelivered !== undefined) {
-      const { successor: _successor, ...notDelivered } = item.outcome.notDelivered;
+      const notDelivered = { ...item.outcome.notDelivered };
+      delete notDelivered.successor;
       return { part: 'pending', outcome: { ...item.outcome, notDelivered } };
     }
     return item;
