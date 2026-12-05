@@ -17,8 +17,9 @@ import { base64urlDecode, base64urlEncode, isBase64urlOf } from './base64url.ts'
 import { canonicalize } from './canonical.ts';
 import { isPublicKey, utf8, type B64 } from './keys.ts';
 import { isMemberId, type MemberId } from './names.ts';
+import { passkeyHolders } from './passkeys.ts';
 import { isDevice } from './shapes.ts';
-import type { Device, DeviceClass, KeyStorage, Passkey } from './types.ts';
+import type { Device, DeviceClass, KeyStorage, OrgState, Passkey } from './types.ts';
 
 export const PAIRING_CODE_PREFIX = 'smns-pair-v1.';
 export const PAIRING_MAC_DOMAIN = 'smns-pair-mac-v1';
@@ -169,11 +170,15 @@ export function entryDevice(entry: PendingEntry): Omit<Device, 'endorsement'> {
 /**
  * Whether a pending entry answers this pairing: the device a state could list, of the class asked for, its MAC under
  * `k` over the org, the member and the whole entry, and not a device the head already lists. Otherwise why not.
+ *
+ * With `head`, the state the approving side holds, an entry that answers the code but whose passkey a device of `head`
+ * lists is named with those devices (`holders`): advice before the owner compares fingerprints. The refusal itself is
+ * the writer's, at signing, on the head it then signs on (passkeys.ts).
  */
 export async function judgeEntry(
   entry: PendingEntry,
-  pairing: { org: string; member: string; k: Uint8Array; class: Device['class']; listed: Set<string> },
-): Promise<{ ok: true; device: Omit<Device, 'endorsement'> } | { ok: false; why: string }> {
+  pairing: { org: string; member: string; k: Uint8Array; class: Device['class']; listed: Set<string>; head?: OrgState },
+): Promise<{ ok: true; device: Omit<Device, 'endorsement'> } | { ok: false; why: string; holders?: string[] }> {
   const device = entryDevice(entry);
   if (device.class === 'web-cards' && device.stepUpPub !== undefined) return { ok: false, why: 'a web-cards entry with a step-up key, which the class never holds (RL 5.10)' };
   if (!isDevice(device)) return { ok: false, why: 'not a device entry the org state could list' };
@@ -183,6 +188,8 @@ export async function judgeEntry(
   if (device.class === 'web-cards' && device.passkey === undefined) return { ok: false, why: 'a web-cards entry with no passkey' };
   if (!(await verifyPairingMac(pairing.k, { org: pairing.org, member: pairing.member, device }, entry.mac))) return { ok: false, why: "its MAC is not under this code's secret" };
   if (pairing.listed.has(device.id)) return { ok: false, why: 'its id is a device the head already lists' };
+  const holders = pairing.head === undefined || device.passkey === undefined ? [] : passkeyHolders(pairing.head, device.passkey);
+  if (holders.length > 0) return { ok: false, why: `its passkey is listed already, by device ${holders.join(', ')}`, holders };
   return { ok: true, device };
 }
 

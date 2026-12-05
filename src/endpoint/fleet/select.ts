@@ -43,6 +43,14 @@ export type Selection = {
   drifted: string[];
 };
 
+/**
+ * The revision of what a record holds (F3, F4, F5: a field sent or withheld, a cut, here or in `cutChannel`). Both kinds'
+ * stamps carry it, and `fleet-kept.json` names the revision its channel copies were kept under, so a daemon that synced
+ * under another reads both kinds again at its first start, though no member, owner or head moved, and shows every kept
+ * channel again (a copy keeps what its revision's cut kept). Raised with every such change. 2: the writer rule
+ * (doperpowers #765).
+ */
+export const FLEET_PROJECTION = 2;
 export const MACHINE = '@machine';
 const ENDED: ReadonlySet<string> = new Set(['retired', 'gone']);
 
@@ -67,6 +75,7 @@ const sendable = (held: HeldSession, owners: readonly string[]) => held.access !
  */
 export function select(rows: readonly unknown[], held: ReadonlyMap<string, HeldSession>, machine: readonly string[]): Selection {
   const rowOf = new Map<string, FleetRow>();
+  const writersOf = new Map<string, Writers>();
   const named = new Set<string>();
   for (const raw of rows) {
     const row = fleetRow(raw);
@@ -74,6 +83,7 @@ export function select(rows: readonly unknown[], held: ReadonlyMap<string, HeldS
     named.add(row.session);
     if (ENDED.has(row.state) || rowOf.has(row.session)) continue;
     rowOf.set(row.session, row);
+    writersOf.set(row.session, writers(raw as Record<string, unknown>));
   }
 
   const sent: Sent[] = [];
@@ -91,17 +101,19 @@ export function select(rows: readonly unknown[], held: ReadonlyMap<string, HeldS
       continue;
     }
     if (!sendable(record, owners)) continue;
-    sent.push({ row: withheld(row), held: record, owners });
+    sent.push({ row, held: record, owners });
   }
 
-  // F3: a spawner of this machine is kept only where it is sent in this read and holds every owner of the spawned one
+  // F3: a spawner of this machine, and the writer of a field drawn from the thread, each counts only where it is sent in
+  // this read and holds every owner of the record that names it
   const sentOwners = new Map(sent.map((s) => [s.row.session, s.owners]));
+  const covers = (session: string | null, s: Sent) => session !== null && ((holds) => holds !== undefined && s.owners.every((owner) => holds.includes(owner)))(sentOwners.get(session));
+  for (const s of sent) s.row = drawn(s.row, writersOf.get(s.row.session)!, (writer) => writer === s.row.session || covers(writer, s));
   for (const s of sent) {
     const origin = s.row.origin;
     if (origin === null || origin === undefined || typeof origin.spawnerSession !== 'string') continue;
     if (typeof s.row.by_machine === 'string') continue; // another machine's spawner: sminos's own rule is all there is
-    const spawner = sentOwners.get(origin.spawnerSession);
-    if (spawner !== undefined && s.owners.every((owner) => spawner.includes(owner))) continue;
+    if (covers(origin.spawnerSession, s)) continue;
     s.row = { ...s.row, origin: { ...origin, spawnerSession: null } };
   }
 
@@ -128,18 +140,26 @@ export function select(rows: readonly unknown[], held: ReadonlyMap<string, HeldS
   return { sent, openThreads, channels, basis: digest(basis), private: counted, unrowed, drifted };
 }
 
+/** The sessions sminos names as the writers of a row's drawn fields (1.89.0, doperpowers #765): whole ids, else null. */
+type Writers = { summary: string | null; charge: string | null; status: string | null };
+const writers = (raw: Record<string, unknown>): Writers => {
+  const of = (key: string) => (typeof raw[key] === 'string' && raw[key] !== '' ? (raw[key] as string) : null);
+  return { summary: of('summary_session'), charge: of('charge_session'), status: of('status_session') };
+};
+
 /**
  * F3: what sminos may draw from a thread's other sessions (a refilled seat's predecessor, a session beside it or one that
- * was) is withheld until its rows name the session that wrote it (doperpowers #765), since no age proves who wrote it:
- * `summary` and `status` (`summary_of`, and the status read across the thread's rows), a `charge` with an age
- * (`charge_of`'s set or derived line), each with its age; and a threaded row's `first_joined` (`first_join`, the earliest
- * start among them). A `charge` with no age is the session's own name or title, and a row with no thread draws only on
- * its own lineage.
+ * was): `summary`, `charge` and `status`, each with its age. Each is sent only where `trusted` takes its writer, as sminos
+ * 1.89.0 names it (doperpowers #765, merged as `4f74c5f8b`): the row's own session, or a session sent in the same read
+ * whose owners cover this record's; otherwise it is null, a writer sminos names as null or does not name (a sminos below
+ * 1.89.0) among it. A threaded row's `first_joined` (`first_join`, the earliest start among the thread's sessions), which
+ * no writer names, is null; a row with no thread draws only on its own lineage. The writers themselves are not fields.
  */
-export function withheld(row: FleetRow): FleetRow {
+function drawn(row: FleetRow, by: Writers, trusted: (writer: string | null) => boolean): FleetRow {
   const out: FleetRow = { ...row };
-  for (const field of ['summary', 'summary_age', 'status'] as const) if (field in out) out[field] = null;
-  if (typeof out.charge_age === 'number') Object.assign(out, { charge: null, charge_age: null });
+  if (!trusted(by.summary)) for (const field of ['summary', 'summary_age'] as const) if (field in out) out[field] = null;
+  if (!trusted(by.charge)) for (const field of ['charge', 'charge_age'] as const) if (field in out) out[field] = null;
+  if (!trusted(by.status) && 'status' in out) out.status = null;
   if (typeof out.thread === 'string' && 'first_joined' in out) out.first_joined = null;
   return out;
 }

@@ -1,15 +1,15 @@
-// The Peers tool (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6; R2): one single-instance, pinnable tool
-// beside Agents, whose body is the shown session's peers (and, from M3, one peer's conversation; Back is a state change,
-// the host sees one tab). Its state is a small handle holding an immutable snapshot the body reads through
+// The Peers tool (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6, §7; R2, R3): one single-instance, pinnable
+// tool beside Agents, whose body is the shown session's peers or one peer's conversation (the drill-in, PeerDrillIn.tsx;
+// Back is a state change, the host sees one tab). Its state is a small handle holding an immutable snapshot the body reads through
 // useSyncExternalStore, modelled on the Agents tool's (`SubagentsHandle`): its view state belongs to one session and
 // resets when a pinned tab's session changes under it.
 //
 // While the tab is in view (selected, the panel not collapsed or covered, and the window's document not hidden) the body
 // shows its session through the store (`showPeers`): main holds the machine's listing for it and the list is asked for,
 // and again at each raise. A turn of the shown session that ends while in view is said to main (`peers.touch`), since a
-// spawn is made inside a turn. The turn's end is the session's digest leaving a busy phase (working, starting, waiting)
-// for a settled one (idle, exited, failed): the one turn signal the window holds for every session of this Mac whatever
-// runs it, MAWS's engine or a bridge. `lastTurnEndedAt` is not one: for a terminal's session the index takes it from the
+// spawn is made inside a turn. The turn's end is the session's digest leaving a busy phase (working, waiting) for a
+// settled one (idle, exited, failed), an engine's start being no turn: the one turn signal the window holds for every
+// session of this Mac whatever runs it, MAWS's engine or a bridge. `lastTurnEndedAt` is not one: for a terminal's session the index takes it from the
 // transcript's last record, which a prompt or a tool's result inside the turn moves. A session with no digest (another
 // machine's) says none; its spawns reach the listing by their arrival.
 import { useEffect, useRef, useSyncExternalStore } from 'react';
@@ -17,8 +17,11 @@ import type { SessionDigest } from '@shared/ipc/schema';
 import { useShown } from '../../app/shown';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTool, PanelToolContext } from '../../panel/tool';
+import type { DeliveryKey } from '@shared/ipc/schema/lane-a';
+import { sameKey, type PendingSend } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { PEERS_COPY } from './copy';
+import { PeerDrillIn } from './PeerDrillIn';
 import { ENDED_AT_FIRST, PeerList } from './PeerList';
 import { PeersIcon } from './PeersIcon';
 import { showPeers, touchPeers } from './store';
@@ -32,21 +35,51 @@ export interface PeersParams {
   appSessionId?: AppSessionId;
 }
 
+// M3: the list, or one peer's conversation; `from`, the key of the answer that holds the peer (the shown session's, or a
+// level's), which the drill-in keeps while it is open
+export type PeersView = { kind: 'list' } | { kind: 'peer'; target: AppSessionId; from: AppSessionId };
+
 export interface PeersState {
   appSessionId: AppSessionId | null; // the session the view state belongs to
+  view: PeersView;
   endedOpen: boolean;
   endedShown: number;
   scrollTop: number;
+  sending: ReadonlySet<AppSessionId>; // M3: the peers a send is in flight to
+  inputs: ReadonlyMap<AppSessionId, PeerInputState>; // M3: each peer's input, by its target
 }
 
-const AT_FIRST = { endedOpen: false, endedShown: ENDED_AT_FIRST, scrollTop: 0 } as const;
+/**
+ * What a send came to, drawn above the input until dismissed: `chooser`, with Open in tab; `again`, with Send again and
+ * Discard; `detail`, sminos's own words under it (a held message's reason, M4).
+ */
+export type SendLine = { words: string; text: string; chooser?: true; again?: true; detail?: string };
+
+/** M4: a message the wake had sminos record, by the id sminos gave it, drawn until its receipt is seen or it is dismissed. */
+export type RecordedSend = { id: string; text: string };
+
+/**
+ * M3: a peer's input, kept by the tool so it survives Back, a pinned tab's follow and a send that settles while the
+ * drill-in is closed, and goes with the tab. `refilledFrom`: the late refusal whose text the draft is, while untouched.
+ */
+export interface PeerInputState {
+  draft: string;
+  refilledFrom: DeliveryKey | null;
+  line: SendLine | null;
+  recorded: readonly RecordedSend[]; // M4
+}
+const NO_INPUT: PeerInputState = { draft: '', refilledFrom: null, line: null, recorded: [] };
+
+const LIST: PeersView = { kind: 'list' };
+const AT_FIRST = { view: LIST, endedOpen: false, endedShown: ENDED_AT_FIRST, scrollTop: 0 } as const;
 
 export class PeersHandle {
   private state: PeersState;
   private readonly listeners = new Set<() => void>();
+  private readonly refusals = new Set<string>(); // M3: the late refusals whose text was offered back, each once
 
   constructor(appSessionId: AppSessionId | null, params: PeersParams | undefined) {
-    this.state = { appSessionId, ...AT_FIRST };
+    this.state = { appSessionId, ...AT_FIRST, sending: new Set(), inputs: new Map() };
     this.open(params);
   }
 
@@ -61,9 +94,72 @@ export class PeersHandle {
     this.listeners.forEach((listener) => listener());
   }
 
-  // X5's `open`: the session the params name is followed; the list is what it shows until M3 opens a peer.
+  // X5's `open`: the session the params name is followed, then the peer they name opened, found in that session's answer.
   open = (params: PeersParams | undefined) => {
     if (params?.appSessionId !== undefined) this.follow(params.appSessionId);
+    const session = this.state.appSessionId;
+    if (params?.peer !== undefined && session !== null) this.openPeer(params.peer, session);
+  };
+
+  // M3: a row opens its peer's conversation in the panel; Back returns to the list as it was
+  openPeer = (target: AppSessionId, from: AppSessionId) => this.update({ view: { kind: 'peer', target, from } });
+
+  back = () => {
+    if (this.state.view.kind !== 'list') this.update({ view: LIST });
+  };
+
+  inputOf = (target: AppSessionId): PeerInputState => this.state.inputs.get(target) ?? NO_INPUT;
+
+  private setInput(target: AppSessionId, patch: Partial<PeerInputState>): void {
+    const next = { ...this.inputOf(target), ...patch };
+    const inputs = new Map(this.state.inputs);
+    if (next.draft === '' && next.refilledFrom === null && next.line === null && next.recorded.length === 0) inputs.delete(target);
+    else inputs.set(target, next);
+    this.update({ inputs });
+  }
+
+  /** What the person typed: no longer a refill. */
+  setDraft = (target: AppSessionId, text: string) => this.setInput(target, { draft: text, refilledFrom: null });
+
+  setLine = (target: AppSessionId, line: SendLine | null) => this.setInput(target, { line });
+
+  /** M4: the wake's message sminos recorded, pending until its receipt. */
+  recorded = (target: AppSessionId, send: RecordedSend) => {
+    const { recorded } = this.inputOf(target);
+    if (!recorded.some((each) => each.id === send.id)) this.setInput(target, { recorded: [...recorded, send] });
+  };
+
+  /** M4: the message `id` is in the peer's conversation (its receipt), or the person dismissed its line. */
+  received = (target: AppSessionId, id: string) => {
+    const { recorded } = this.inputOf(target);
+    if (recorded.some((each) => each.id === id)) this.setInput(target, { recorded: recorded.filter((each) => each.id !== id) });
+  };
+
+  /** §8: a message refused late puts its text back in the peer's input if that is empty, once per refusal. */
+  refill = (target: AppSessionId, sends: readonly PendingSend[] | undefined): void => {
+    for (const send of sends ?? []) {
+      const id = `${target}\n${send.key.writer}\n${send.key.seq}`;
+      if (send.state !== 'refused' || this.refusals.has(id)) continue;
+      this.refusals.add(id);
+      if (this.inputOf(target).draft === '') this.setInput(target, { draft: send.text, refilledFrom: send.key });
+    }
+  };
+
+  /** The refusal `key`'s message went again from its line: its refill leaves the input, unless the person changed it. */
+  sentAgain = (target: AppSessionId, key: DeliveryKey) => {
+    const { refilledFrom } = this.inputOf(target);
+    if (refilledFrom !== null && sameKey(refilledFrom, key)) this.setInput(target, { draft: '', refilledFrom: null });
+  };
+
+  /** One send to a peer at a time: `run` unless a send to `target` is in flight, which answers undefined. */
+  sendOnce = <T,>(target: AppSessionId, run: () => Promise<T>): Promise<T | undefined> => {
+    if (this.state.sending.has(target)) return Promise.resolve(undefined);
+    this.update({ sending: new Set(this.state.sending).add(target) });
+    return run().finally(() => {
+      const sending = new Set(this.state.sending);
+      sending.delete(target);
+      this.update({ sending });
+    });
   };
 
   toggleEnded = () => this.update({ endedOpen: !this.state.endedOpen });
@@ -84,7 +180,8 @@ export class PeersHandle {
   dispose = () => {}; // what the tab holds of main (the watch) is the body's, released as it stops showing
 }
 
-const BUSY: ReadonlySet<SessionDigest['phase']> = new Set(['working', 'starting', 'waiting']);
+// `starting` is no turn: an engine that starts and settles idle has run none
+const BUSY: ReadonlySet<SessionDigest['phase']> = new Set(['working', 'waiting']);
 const SETTLED: ReadonlySet<SessionDigest['phase']> = new Set(['idle', 'exited', 'failed']);
 
 // The shown session's turn ends are said while the tool shows it: its digest going from busy to settled.
@@ -112,6 +209,9 @@ function PeersBody({ state, ctx }: { state: PeersHandle; ctx: PanelToolContext }
   }
   const own = snapshot.appSessionId === appSessionId; // until the follow lands, another session's view state is not shown
   const view = own ? snapshot : { ...AT_FIRST };
+  if (view.view.kind === 'peer') {
+    return <PeerDrillIn key={view.view.target} appSessionId={appSessionId} target={view.view.target} from={view.view.from} handle={state} inView={visible} />;
+  }
   return (
     <PeerList
       key={appSessionId} // another session's list mounts afresh, its scroll restored from this session's state
@@ -121,6 +221,7 @@ function PeersBody({ state, ctx }: { state: PeersHandle; ctx: PanelToolContext }
       endedShown={view.endedShown}
       scrollTop={view.scrollTop}
       inView={visible}
+      onOpen={(peer, from) => state.openPeer(peer.target, from)}
     />
   );
 }

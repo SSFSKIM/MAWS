@@ -144,8 +144,9 @@ export class Supervision {
     });
     // P5 O2 M2: the asking connection's full set (main-only; `mawsd` will send the union of its clients'); it ends with
     // the connection, ready or not (the connection's own ClientRef, which the runtime ends at a detach or a new serve)
-    on('host.interest', async ({ sessions }, { client: holder }) => {
-      this.deps.table.setInterest(holder, sessions as AppSessionId[]);
+    // perf-under-load M12: with what it shows, when it says (Interfaces §G)
+    on('host.interest', async ({ sessions, shown }, { client: holder }) => {
+      this.deps.table.setInterest(holder, sessions as AppSessionId[], shown as AppSessionId[] | undefined);
     });
     // P5 O16 M3b: the drain armed (idempotent), answered `detaching` once it has settled within `graceMs`, else
     // `deferred` with the calls still in flight; the exit follows the answer, now or once the drain settles

@@ -24,6 +24,7 @@ import {
   probeDelta,
   probeGaps,
   probeRolesOf,
+  drainedCounts,
   promptAskCheck,
   samplesIn,
   shownCheck,
@@ -340,6 +341,7 @@ export interface ArmInput {
   product: string;
   driver: string;
   buildRoot?: string;
+  probeOff?: string; // set: launch with the probe switched off, for this reason (probeOffReason, DL-54)
   root: string;
   checkout: string;
   pages: LoadPages;
@@ -355,7 +357,7 @@ export interface ArmResult {
 /** One arm: the scene launched and built, its windows played, its validity and numbers assembled, its processes ended. */
 export async function runArm(o: ArmInput): Promise<ArmResult> {
   const probeMs = o.config.mode === 'counted' ? 1_000 : 5_000;
-  const scene = await launchScene({ config: o.config, root: o.root, label: `arm-${o.order}`, ...(o.buildRoot === undefined ? {} : { buildRoot: o.buildRoot }), checkout: o.checkout, pages: o.pages, probeMs, samples: join(o.out, 'samples.jsonl'), arm: o.order });
+  const scene = await launchScene({ config: o.config, root: o.root, label: `arm-${o.order}`, ...(o.buildRoot === undefined ? {} : { buildRoot: o.buildRoot }), checkout: o.checkout, pages: o.pages, probeMs, ...(o.probeOff !== undefined && { probe: false }), samples: join(o.out, 'samples.jsonl'), arm: o.order });
   let leftover: unknown;
   let result: ArmResult;
   try {
@@ -366,17 +368,17 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
     for (const s of scene.sessions) engineIds.set(s.id, await engineIdOf(scene.page, s.id));
     runs.push(...(await playWindows(scene, o.config.windows.filter((w) => w.name !== 'floor'), hooks)));
 
-    // the prompt asks drained (each answered), a probe period past the streams' last frame, then the stubs' last counts
-    // and the host's last line
+    // a probe period past the streams' last frame, then the stubs' last counts, read once the prompt asks they hold are
+    // drained (each answered; board 951: an ask that fires during the wait is given its answer, drainedCounts), and the
+    // host's last line
     const countsOf = (all: Map<string, StubCounts[]>, x: SceneSession) => all.get(engineIds.get(x.id)!) ?? [];
     const drained = (all: Map<string, StubCounts[]>) => scene.sessions.every((x) => countsOf(all, x).reduce((n, c) => n + c.prompts.asked - c.prompts.answered, 0) === 0);
-    const drainBy = Date.now() + 15 * SEC;
-    while (!drained(await scene.stubs()) && Date.now() < drainBy) await sleep(500);
     await sleep(probeMs * 2 + 2 * SEC);
-    const counts = await scene.stubs();
+    const counts = await drainedCounts(() => scene.stubs(), drained, { byMs: 15 * SEC, pauseMs: 500, sleep });
     const lines = probeLines(scene.probeDir);
     const linesAt = Date.now();
-    const probe = o.build === 'head' || lines.length > 0; // the tested build has the probe; a base before it has none
+    // a single run's build has the probe; an A/B/A's arms are launched without it (DL-54), and a base before it has none
+    const probe = o.probeOff === undefined && (o.build === 'head' || lines.length > 0);
     const streaming = ['shown', 'background', 'untabbed'].map((role) => scene.sessions.find((x) => x.role === role)!);
     const sessions: SceneSessions = { shown: streaming[0]!.id, unshown: [streaming[1]!.id, streaming[2]!.id], streaming: streaming.map((x) => x.id), live: scene.sessions.map((x) => x.id) };
 
@@ -430,6 +432,9 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
         const counted = countReadings({ counters: delta.counters, bytes: delta.bytes, renderer: run.renderer, gauges: run.gauges, seconds: delta.seconds || (run.to - countFrom(run)) / SEC, sessions, idle: run.idle, gaps: gapsOf(run), roots: 1 });
         Object.assign(metrics, counted.metrics);
         readings[run.name] = counted.readings;
+        // perf-under-load M19: the file events mawsd's git watcher missed from the arm's start to this window's end, which
+        // decide its git status bound (gitStatusCheck); unknown, never zero, where a role's probe is missing
+        readings[run.name]['git.missed.run'] = gapsOf(run).length > 0 ? null : (probeDelta(lines, started - 1, run.to).counters['mawsd:git.missed'] ?? 0);
         // the daemons' heap and loop delay are sampled readings: the measured scene's only
         for (const role of scene.measured ? new Set(lines.map((l) => l.role)) : []) {
           const own = lines.filter((l) => l.role === role && l.at >= run.from && l.at <= run.to);
@@ -450,7 +455,7 @@ export async function runArm(o: ArmInput): Promise<ArmResult> {
       const drained = probeGaps(lines, hooks.streamFrom.at, linesAt - probeMs, ['engine-host'], probeMs).length === 0; // its lines from the first stream to past the last
       readings.stream = { ...readings.stream, 'h0.unmatched': drained ? h0Unmatched(received, written, sessions.streaming) : null };
     }
-    const arm: Arm = { build: o.build, product: o.product, driver: o.driver, order: o.order, probe, validity, windows: armWindows(windows, validity) };
+    const arm: Arm = { build: o.build, product: o.product, driver: o.driver, order: o.order, probe, ...(o.probeOff !== undefined && { probeOff: o.probeOff }), validity, windows: armWindows(windows, validity) };
     result = { arm, host: scene.sampler?.host ?? [], readings };
   } finally {
     leftover = await scene.close();

@@ -5,7 +5,8 @@ import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
-import { appInterest, INTEREST_COALESCE_MS, interestSet, startInterest, type InterestDeps } from './interest';
+import { appInterest, INTEREST_COALESCE_MS, interestSet, shownKnownBy, startInterest, type InterestDeps } from './interest';
+import { INTEREST_SHOWN_MINOR } from '@shared/ipc/schema/host'; // perf-under-load M12
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}` as AppSessionId;
 const tab = (kind: 'session' | 'agent' | 'diff', appSessionId: AppSessionId) => ({ id: `${kind}:${appSessionId}`, kind, appSessionId, pinned: false, ...(kind === 'agent' && { agentId: 'a1' }), ...(kind === 'diff' && { ref: 'HEAD' }) });
@@ -140,6 +141,55 @@ describe('startInterest', () => {
     expect(sent).toEqual([[id(1)], [id(1)]]);
   });
 
+  // perf-under-load M12 (Interfaces §G, DL-52): what the pages show, beside the set, to a mawsd that knows it
+  describe('with what is on screen (perf-under-load M12)', () => {
+    let shown: AppSessionId[];
+    let known: boolean;
+    let inputs: unknown[];
+    const withScreen = (): InterestDeps => ({ ...deps(), shown: () => shown, shownKnown: () => known, dispatch: (input) => (inputs.push(input), answer() as never) });
+    beforeEach(() => {
+      shown = [id(1)];
+      known = true;
+      inputs = [];
+    });
+
+    it('sends the shown set beside the set, which holds every shown session', async () => {
+      current = [id(1), id(2)];
+      shown = [id(3), id(1)]; // a side thread drawn beside the tab is shown
+      startInterest(withScreen());
+      expect(inputs).toEqual([{ sessions: [id(1), id(2), id(3)], shown: [id(1), id(3)] }]);
+      shown = [id(3)]; // a tab switch alone
+      change();
+      await vi.advanceTimersByTimeAsync(INTEREST_COALESCE_MS);
+      expect(inputs.at(-1)).toEqual({ sessions: [id(1), id(2), id(3)], shown: [id(3)] });
+    });
+
+    // M14's review: a session coming on screen is told at once, never left to the coalescer while its follow's release
+    // may be due; a loss, and a change of tabs alone, are coalesced
+    it('sends a gain of what is shown at once, and coalesces a loss and a change of tabs alone', async () => {
+      startInterest(withScreen());
+      expect(inputs).toHaveLength(1);
+      shown = [id(1), id(2)]; // shown gained
+      change();
+      expect(inputs.at(-1)).toEqual({ sessions: [id(1), id(2)], shown: [id(1), id(2)] });
+      shown = [id(2)]; // shown lost
+      change();
+      current = [id(1), id(4)]; // a tab opened
+      change();
+      expect(inputs).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(INTEREST_COALESCE_MS);
+      expect(inputs).toHaveLength(3);
+      expect(inputs.at(-1)).toEqual({ sessions: [id(1), id(2), id(4)], shown: [id(2)] });
+    });
+
+    it('sends the set alone to a mawsd that does not know it', async () => {
+      known = false;
+      shown = [id(3)];
+      startInterest(withScreen());
+      expect(inputs).toEqual([{ sessions: [id(1), id(3)] }]);
+    });
+  });
+
   it('stops: no send after its stop', async () => {
     const stop = startInterest(deps());
     current = [id(2)];
@@ -147,5 +197,18 @@ describe('startInterest', () => {
     stop();
     await vi.advanceTimersByTimeAsync(INTEREST_COALESCE_MS);
     expect(sent).toHaveLength(1);
+  });
+});
+
+// perf-under-load M12 (M14's review): the writer's gate is the receiving mawsd's own minor, read from its machine
+// welcome. The engine-host link's welcome is the relay's reflection of the engine host's, so an older mawsd relaying a
+// newer engine host would otherwise be sent a list it does not know (its intercept reads `sessions` alone and forwards
+// that, so the set is not lost, but the list would be).
+describe('shownKnownBy', () => {
+  it('is the mawsd’s own minor: of the list’s minor or later; nothing before its welcome', () => {
+    expect(shownKnownBy({ minor: INTEREST_SHOWN_MINOR })).toBe(true);
+    expect(shownKnownBy({ minor: INTEREST_SHOWN_MINOR + 3 })).toBe(true);
+    expect(shownKnownBy({ minor: INTEREST_SHOWN_MINOR - 1 })).toBe(false); // a new app, an old mawsd (whatever engine it relays)
+    expect(shownKnownBy(null)).toBe(false);
   });
 });

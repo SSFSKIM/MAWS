@@ -138,22 +138,54 @@ describe('steady (F3)', () => {
   });
 });
 
-// F3, what sminos draws from a thread's other sessions (summary_of, charge_of, the status read across the thread's rows,
-// first_join): withheld until sminos names the session that wrote it (doperpowers #765), since no age proves it.
+// F3, what sminos may draw from a thread's other sessions (summary_of, charge_of, the status read across the thread's
+// rows): sent, each with its age, only where its writer (sminos 1.89.0's `*_session`, doperpowers #765) is the row's own
+// session or a session sent in the same read whose owners cover this record's; a threaded row's first join stays null.
 describe('fields drawn from the thread’s other sessions (F3)', () => {
-  const sentRow = (fields: Record<string, unknown>) => select([row(1, fields)], heldMap(held(1)), MACHINE_OWNERS).sent[0]!.row;
+  const DRAWN = { summary: { doing: 'written now' }, summary_age: 0, charge: 'a line set now', charge_age: 0, status: 'reading' };
+  const by = (writer: string | null) => ({ summary_session: writer, charge_session: writer, status_session: writer });
+  const drawn = (r: { summary?: unknown; summary_age?: unknown; charge?: unknown; charge_age?: unknown; status?: unknown }) => [r.summary, r.summary_age, r.charge, r.charge_age, r.status];
+  const sentOf = (rows: unknown[], ...sessions: HeldSession[]) => new Map(select(rows, heldMap(...sessions), MACHINE_OWNERS).sent.map((s) => [s.row.session, s.row]));
 
-  it('sends no summary, aged works-on line or status, however fresh their ages', () => {
-    const sent = sentRow({ summary: { doing: 'written now' }, summary_age: 0, charge: 'a line set now', charge_age: 0, status: 'reading' });
-    expect([sent.summary, sent.summary_age, sent.charge, sent.charge_age, sent.status]).toEqual([null, null, null, null, null]);
+  it('sends each, with its age, where the row’s own session wrote it', () => {
+    const sent = sentOf([row(1, { ...DRAWN, ...by(sid(1)) })], held(1)).get(sid(1))!;
+    expect(drawn(sent)).toEqual(drawn(DRAWN));
   });
 
-  it('sends a works-on line with no age, the session’s own name or title', () => {
-    const sent = sentRow({ charge: 'its own name', charge_age: null });
-    expect([sent.charge, sent.charge_age]).toEqual(['its own name', null]);
+  it('sends each where a session sent in the same read, whose owners cover this record’s, wrote it', () => {
+    const sent = sentOf([row(1), row(2, { ...DRAWN, ...by(sid(1)) })], held(1, { owners: [OWNER, OTHER] }), held(2, { owners: [OWNER] })).get(sid(2))!;
+    expect(drawn(sent)).toEqual(drawn(DRAWN));
+  });
+
+  it('withholds each where its writer is private, owned by another, not sent, null or not named', () => {
+    const none = [null, null, null, null, null];
+    // private
+    expect(drawn(sentOf([row(1), row(2, { ...DRAWN, ...by(sid(1)) })], held(1, { access: 'private' }), held(2)).get(sid(2))!)).toEqual(none);
+    // its owners do not cover this record's
+    expect(drawn(sentOf([row(1), row(2, { ...DRAWN, ...by(sid(1)) })], held(1, { owners: [OWNER] }), held(2)).get(sid(2))!)).toEqual(none);
+    // not sent in this read (no row of its own here, or not held)
+    expect(drawn(sentOf([row(2, { ...DRAWN, ...by(sid(9)) })], held(2)).get(sid(2))!)).toEqual(none);
+    expect(drawn(sentOf([row(9), row(2, { ...DRAWN, ...by(sid(9)) })], held(2)).get(sid(2))!)).toEqual(none);
+    // null, and a sminos below 1.89.0 that names none
+    expect(drawn(sentOf([row(2, { ...DRAWN, ...by(null) })], held(2)).get(sid(2))!)).toEqual(none);
+    const unnamed = Object.fromEntries(Object.entries(row(2, DRAWN)).filter(([k]) => !k.endsWith('_session')));
+    expect(drawn(sentOf([unnamed], held(2)).get(sid(2))!)).toEqual(none);
+    // a whole id only: a short one is another string
+    expect(drawn(sentOf([row(2, { ...DRAWN, ...by(sid(2).slice(0, 8)) })], held(2)).get(sid(2))!)).toEqual(none);
+  });
+
+  it('withholds a status whose writer is null (a seat record’s `now`), and sends the fields whose writer qualifies', () => {
+    const sent = sentOf([row(1, { ...DRAWN, summary_session: sid(1), charge_session: sid(1), status_session: null })], held(1)).get(sid(1))!;
+    expect(drawn(sent)).toEqual([DRAWN.summary, DRAWN.summary_age, DRAWN.charge, DRAWN.charge_age, null]);
+  });
+
+  it('never carries the writers themselves', () => {
+    const sent = sentOf([row(1), row(2, { ...DRAWN, ...by(sid(1)) })], held(1), held(2));
+    expect(JSON.stringify([...sent.values()])).not.toMatch(/_session/);
   });
 
   it('sends a threaded row’s first join null, and a threadless row’s as sminos gave it', () => {
+    const sentRow = (fields: Record<string, unknown>) => sentOf([row(1, fields)], held(1)).get(sid(1))!;
     expect(sentRow({ first_joined: '2026-12-04T09:00:00Z' }).first_joined).toBeNull();
     expect(sentRow({ thread: null, first_joined: '2026-12-04T09:00:00Z' }).first_joined).toBe('2026-12-04T09:00:00Z');
   });

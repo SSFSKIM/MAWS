@@ -25,7 +25,7 @@ import {
   type PairingCode,
   type SignedOrgState,
 } from 'org-protocol';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { anchorFile, ageLine, genesisFile, isRpId, judgeEntry, printable, rootLines, runAdmin, type AdminIo } from '../../deploy/admin.ts';
 import { keysPlacementProblem, machinePlacement, newRecoveryKey, readAdminKeys, readText, recoveryFileText, volumeOf } from '../../deploy/admin-device.ts';
 import { deviceEntry, successor } from '../../deploy/org-admin.ts';
@@ -1230,6 +1230,163 @@ describe('a head that moves while a verb waits on a person', () => {
     expect(f.err).toEqual(['admin: the device changed while waiting: run the verb again; nothing was signed']);
     expect(canonicalize(await head())).toBe(canonicalize(signedSwap));
     expect(anchor().pending).toBeUndefined();
+  });
+});
+
+// Fleet View FV1 M3 (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, acceptance 2): the store certifies
+// nothing from a passkey two devices list, so `pair` refuses a device whose passkey another device already lists, before
+// it endorses the device or signs a state. Said from the head it read before the fingerprint; refused in its edit on the
+// head it signs on; a race of two approvals settled by the hub, which takes one, and the loser's retry refused. A head
+// that already holds a shared passkey still takes an unrelated change.
+describe('a passkey another device lists', () => {
+  let hub: LocalHub;
+  let proxy: Server;
+  let proxyUrl: string;
+  /** Run once before the hub is handed the command's next state POST: another writer's approval landing first. */
+  let beforePost: (() => Promise<void>) | null = null;
+  const keys = join(scratch, 'passkey-keys', 'keys.json');
+  const via = (...extra: string[]) => ['--hub', proxyUrl, '--user', ADMIN, '--keys', keys, ...extra];
+  const head = async () => ((await hub.fetchAs(ADMIN, '/api/org/state').then((r) => r.json())) as { head: SignedOrgState }).head;
+  const anchor = () => JSON.parse(readFileSync(anchorFile(keys), 'utf8')) as { version: number; pending?: SignedOrgState };
+  /** The ECDSA signatures made from here on: an endorsement or a state's. */
+  const signatures = () => {
+    const sign = vi.spyOn(crypto.subtle, 'sign');
+    return () => sign.mock.calls.filter(([algorithm]) => (typeof algorithm === 'string' ? algorithm : algorithm.name) === 'ECDSA').length;
+  };
+  const passkey = async () => ({ credentialId: base64urlEncode(crypto.getRandomValues(new Uint8Array(16))), publicKey: (await generateSigningKey()).pub, rpId: '127.0.0.1' });
+  const browser = async (id: string, key: Awaited<ReturnType<typeof passkey>>): Promise<Omit<Device, 'endorsement'>> => ({ id, class: 'web-cards', keyStorage: 'webcrypto', channelPub: (await generateSigningKey()).pub, passkey: key });
+  /** Another writer's successor of the hub's head listing `devices` under the owner, each endorsed by the admin device. */
+  const listByAnother = async (...devices: Array<Omit<Device, 'endorsement'>>) => {
+    const admin = await readAdminKeys(keys);
+    const parent = (await head()).state;
+    const owner = parent.members[0].id;
+    const listed = await Promise.all(devices.map(async (d) => ({ ...d, endorsement: await endorseDevice(ORG, owner, d as Device, admin.stepUp.privateKey, admin.stepUp.pub) })));
+    const signed = await signOrgState(await successor(parent, (s) => void s.members[0].devices.push(...listed)), [admin.stepUp]);
+    expect((await hub.fetchAs(ADMIN, '/api/org/state', { body: signed })).status).toBe(201);
+    return signed;
+  };
+
+  beforeAll(async () => {
+    hub = await startLocalHub();
+    proxy = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (chunk: Buffer) => chunks.push(chunk));
+      req.on('end', async () => {
+        const body = Buffer.concat(chunks);
+        if (req.method === 'POST' && req.url === '/api/org/state' && beforePost !== null) {
+          const first = beforePost;
+          beforePost = null;
+          await first();
+        }
+        const headers: Record<string, string> = {};
+        for (const name of ['x-desk-standin-user', 'content-type']) if (typeof req.headers[name] === 'string') headers[name] = req.headers[name] as string;
+        const upstream = await fetch(`${hub.url}${req.url}`, { method: req.method, headers, body: body.length ? body : undefined });
+        res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' });
+        res.end(Buffer.from(await upstream.arrayBuffer()));
+      });
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+    proxyUrl = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
+    expect(await runAdmin(['init', '--keys', keys], fake().io)).toBe(0);
+    expect(await runAdmin(['genesis', '--recovery', join(dir('volume'), 'recovery.json'), ...via('--yes')], fake().io)).toBe(0);
+  });
+  afterEach(() => {
+    beforePost = null;
+    vi.restoreAllMocks();
+  });
+  afterAll(async () => {
+    await new Promise((resolve) => proxy?.close(resolve));
+    await hub?.close();
+  });
+
+  /** `pair --yes` running; once its code is printed, `meanwhile` runs, then `device`'s entry is posted under the code. */
+  async function pairWith(f: Fake, device: Omit<Device, 'endorsement'>, meanwhile = async () => {}) {
+    const running = runAdmin(['pair', '--class', 'web-cards', '--ttl', '20', ...via('--yes')], f.io);
+    const deadline = Date.now() + 15_000;
+    let line: string | undefined;
+    while (!(line = f.out.find((l) => l.startsWith('pairing code: '))) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    const code = decodePairingCode(line!.slice('pairing code: '.length))!;
+    await meanwhile();
+    const mac = await pairingMac(base64urlDecode(code.k), { org: code.org, member: code.member, device });
+    const { id: deviceId, ...rest } = device;
+    expect((await hub.fetchAs(ADMIN, '/api/devices/pending', { body: { deviceId, ...rest, mac } })).status).toBe(201);
+    return running;
+  }
+
+  it('names an entry whose passkey the head lists, by credential id or public key, before any fingerprint, and signs nothing', async () => {
+    const key = await passkey();
+    const holder = await browser('held-phone', key);
+    await listByAnother(holder);
+    for (const [id, shared] of [
+      ['same-credential', { ...(await passkey()), credentialId: key.credentialId }],
+      ['same-key', { ...(await passkey()), publicKey: key.publicKey }],
+    ] as const) {
+      const before = await head();
+      const f = fake();
+      const count = signatures();
+      expect(await pairWith(f, await browser(id, shared)), id).toBe(1);
+      expect(f.err.join('\n'), id).toMatch(new RegExp(`${id}'s passkey is listed already, by device held-phone: .*nothing was signed \\(the code is spent\\)`));
+      expect(f.out.some((l) => l.startsWith('pending: ')), id).toBe(false);
+      expect(count(), id).toBe(0);
+      expect(canonicalize(await head()), id).toBe(canonicalize(before));
+      expect(anchor().pending, id).toBeUndefined();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('refuses in its edit, before it endorses, a passkey another writer listed while it waited: no endorsement, no state signed', async () => {
+    const key = await passkey();
+    const f = fake();
+    let count = () => 0;
+    const running = pairWith(f, await browser('late-phone', key), async () => {
+      // The other approval lands after the command read its head; from here on only the command signs.
+      await listByAnother(await browser('first-phone', key));
+      count = signatures();
+    });
+    expect(await running).toBe(1);
+    const listed = await head();
+    expect(f.out).toContainEqual(expect.stringMatching(/^pending: late-phone /));
+    expect(f.out).toContainEqual(expect.stringMatching(/^the head moved from version \d+ to \d+ while waiting: signing on \d+$/));
+    expect(f.err.join('\n')).toMatch(/the head lists late-phone's passkey already, by device first-phone: .*nothing was signed/);
+    expect(count()).toBe(0);
+    expect(canonicalize(await head())).toBe(canonicalize(listed));
+    expect(listed.state.members[0].devices.some((d) => d.id === 'late-phone')).toBe(false);
+    expect(anchor().pending).toBeUndefined();
+  });
+
+  it('two approvals of one passkey from one head: both signed, the hub takes the other, nothing of this one lands; run again, it is refused unsigned', async () => {
+    const key = await passkey();
+    const loser = await browser('race-phone', key);
+    const f = fake();
+    let winner: SignedOrgState | null = null;
+    const count = signatures();
+    beforePost = async () => void (winner = await listByAnother(await browser('win-phone', key)));
+    expect(await pairWith(f, loser)).toBe(1);
+    expect(count()).toBeGreaterThanOrEqual(3); // its endorsement and its state, and the winner's two
+    expect(f.err.join('\n')).toMatch(/before version \d+ landed: nothing landed, and nothing stays pending; run the verb again/);
+    expect(canonicalize(await head())).toBe(canonicalize(winner));
+    expect(anchor().pending).toBeUndefined();
+    vi.restoreAllMocks();
+
+    const retry = fake();
+    const again = signatures();
+    expect(await pairWith(retry, loser)).toBe(1);
+    expect(retry.err.join('\n')).toMatch(/race-phone's passkey is listed already, by device win-phone: .*nothing was signed/);
+    expect(again()).toBe(0);
+    expect(canonicalize(await head())).toBe(canonicalize(winner));
+    expect(anchor().pending).toBeUndefined();
+  });
+
+  it('signs an unrelated change on a head that already holds a shared passkey, and one that removes either device', async () => {
+    const key = await passkey();
+    await listByAnother(await browser('twin-a', key), await browser('twin-b', key));
+    const refreshed = fake();
+    expect(await runAdmin(['refresh', ...via()], refreshed.io)).toBe(0);
+    const removed = fake(['y']);
+    expect(await runAdmin(['remove-device', 'twin-b', ...via()], removed.io)).toBe(0);
+    const ids = (await head()).state.members[0].devices.map((d) => d.id);
+    expect(ids).toContain('twin-a');
+    expect(ids).not.toContain('twin-b');
   });
 });
 

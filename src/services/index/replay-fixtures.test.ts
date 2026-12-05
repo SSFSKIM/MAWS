@@ -31,8 +31,8 @@ describe('replay fixtures in the index', () => {
     expect(index.fixtures.list()[0].lastPlayedAt).toBe('2026-09-28T12:00:00.000Z');
   });
 
-  it('seeds the probe journals and C4\'s transcripts that exist under a checkout, once each', () => {
-    seedReplayFixtures(index.fixtures, REPO_ROOT);
+  it('seeds the probe journals and C4\'s transcripts that exist under a checkout, once each', async () => {
+    await seedReplayFixtures(index.fixtures, REPO_ROOT);
     const fixtures = index.fixtures.list();
     const journals = fixtures.filter((f) => f.kind === 'journal');
     const transcripts = fixtures.filter((f) => f.kind === 'transcript');
@@ -68,22 +68,37 @@ describe('replay fixtures in the index', () => {
     for (const fixture of fixtures) expect(existsSync(fixture.path), fixture.path).toBe(true);
 
     // Idempotent; a checkout without the fixture trees (a packaged app) seeds nothing.
-    seedReplayFixtures(index.fixtures, REPO_ROOT);
+    await seedReplayFixtures(index.fixtures, REPO_ROOT);
     expect(index.fixtures.list()).toEqual(fixtures);
-    seedReplayFixtures(index.fixtures, join(dir.path, 'no-checkout'));
+    await seedReplayFixtures(index.fixtures, join(dir.path, 'no-checkout'));
     expect(index.fixtures.list()).toEqual(fixtures);
     // The seed reads the first line of every file under the fixture trees, so its time grows with the fixture set
     // (each engine probe adds files); its own bound, as the journal walk's in the normaliser's fidelity test.
   }, 60_000);
 
-  it('classifies a probe-tree file by its physical first line: a corrupt line 1 is not a journal, whatever follows', () => {
+  it('classifies a probe-tree file by its physical first line: a corrupt line 1 is not a journal, whatever follows', async () => {
     const probe = join(dir.path, 'checkout/spikes/protocol-probe/fixtures');
     mkdirSync(probe, { recursive: true });
     const row = (seq: number) => JSON.stringify({ seq, direction: 'in', at: '2026-09-28T10:00:00.000Z', frame: { type: 'system', session_id: 'S' } });
     writeFileSync(join(probe, 'corrupt-first.jsonl'), `{"seq":1,"direction":"in","at":\n${row(2)}\n${row(3)}\n`);
     writeFileSync(join(probe, 'blank-first.jsonl'), `\n${row(1)}\n`); // launch skips blank lines, so this one plays
-    seedReplayFixtures(index.fixtures, join(dir.path, 'checkout'));
+    await seedReplayFixtures(index.fixtures, join(dir.path, 'checkout'));
     expect(index.fixtures.list().map((f) => f.name)).toEqual(['blank-first']);
+  });
+
+  // The daemon that seeds answers its clients meanwhile: each file's read is its own turn of the loop, so a seed of the
+  // whole tree never holds a client's hello behind it.
+  it('lets the event loop turn while it reads the trees', async () => {
+    const probe = join(dir.path, 'checkout/spikes/protocol-probe/fixtures');
+    mkdirSync(probe, { recursive: true });
+    const row = JSON.stringify({ seq: 1, direction: 'in', at: '2026-09-28T10:00:00.000Z', frame: { type: 'system', session_id: 'S' } });
+    for (const name of ['a', 'b', 'c']) writeFileSync(join(probe, `${name}.jsonl`), `${row}\n`);
+    let seeded = false;
+    const seeding = seedReplayFixtures(index.fixtures, join(dir.path, 'checkout')).then(() => void (seeded = true));
+    await new Promise((turned) => setImmediate(turned));
+    expect(seeded).toBe(false);
+    await seeding;
+    expect(index.fixtures.list().map((f) => f.name)).toEqual(['a', 'b', 'c']);
   });
 
   it('finds the checkout above the app path the app was started with', () => {

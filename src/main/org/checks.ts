@@ -10,8 +10,9 @@
 // signatures, each problem a refusal by the package's code (a revoked key made current,
 // an empty root set, a member, email or device id taken, a later device unendorsed, a key unaccounted for, …), a new
 // delegation's prefix collision named by its direction (`prefix-equal`, `prefix-nested`, `prefix-covers`; M4c moved the
-// rule into the package, so it is held once). Then this module's own rows: the renewal rules, the dropped delegation's
-// warning and the superseded offer's. The package stays the judge: these findings are early words, and the signer still
+// rule into the package, so it is held once). Then this module's own rows: the renewal rules, a passkey another device
+// lists (the package's writer's rule, `addedPasskeyClashes`, which no verifier runs), the dropped delegation's warning
+// and the superseded offer's. The package stays the judge: these findings are early words, and the signer still
 // verifies the signed state.
 //
 // `supersededRevocations` offers, after a recovery, the revocations the discarded branch signed honestly and the
@@ -21,6 +22,7 @@
 //
 // Electron-free: vitest's node project runs it.
 import {
+  addedPasskeyClashes,
   certificateViews,
   keyId,
   MAX_PROVISIONING_KEY_TTL_S,
@@ -38,7 +40,7 @@ import {
 } from '../../../apps/org-protocol/src/index.ts';
 
 /** This module's own rows. The package's codes (`ProblemCode`) arrive beside them. */
-export type CheckCode = 'renew-expired' | 'renew-not-extension' | 'renew-past-cap' | 'drops-delegation' | 'superseded-keys';
+export type CheckCode = 'renew-expired' | 'renew-not-extension' | 'renew-past-cap' | 'passkey-listed' | 'drops-delegation' | 'superseded-keys';
 /**
  * What a change may not do whatever the state says (edits.ts's composers, M4a): change or remove yourself, remove this
  * Mac's own device or its member, sign a change that changes nothing, take an email outside the grammar, make a root of
@@ -76,7 +78,7 @@ const warn = (code: FindingCode, detail: string): Finding => ({ level: 'warn', c
  */
 export async function checkSuccessor(head: OrgState, next: OrgState, superseded: readonly SignedOrgState[], now: Date, options: CheckOptions = {}): Promise<Finding[]> {
   const problems = await successorProblems(head, next, options.endorsing === undefined ? {} : { endorsing: options.endorsing });
-  const own = [...(await delegationFindings(head, next, now, options.certificates ?? { certs: [], retirements: [] })), ...(await supersededLeftOut(head, next, superseded))];
+  const own = [...(await delegationFindings(head, next, now, options.certificates ?? { certs: [], retirements: [] })), ...passkeyFindings(head, next), ...(await supersededLeftOut(head, next, superseded))];
   const seen = new Set<string>();
   return [...problems.map((p) => refuse(p.code, p.detail ?? p.code)), ...own].filter((f) => {
     const key = `${f.level}|${f.code}|${f.detail}`;
@@ -164,6 +166,19 @@ async function dropWarning(head: OrgState, dropped: Delegation, certificates: Ce
   const views = (await certificateViews(head, { certs: certificates.certs.filter((c) => c.body.delegation === dropped.id), retirements: certificates.retirements }, now)).filter((v) => v.state !== 'revoked');
   const machines = views.length === 0 ? 'no machine holds a certificate of it' : `the machines it certified leave the org: ${views.map((v) => `${v.name} (${v.state === 'live' || v.state === 'retired' ? v.state : 'not live'})`).join(', ')}`;
   return `delegation ${dropped.id} (prefix ${dropped.prefix}) is dropped: its key is revoked, so its certificates no longer verify, and ${machines}; its id and its prefix stay reserved for good`;
+}
+
+// --- Passkeys ---------------------------------------------------------------------------------------------------------
+
+/**
+ * `passkey-listed` (Fleet View FV1 M3, docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md): a device the
+ * successor adds whose passkey another device of it lists, by credential id or public key. The store certifies nothing
+ * from such a passkey, so a pairing that would add one is refused here, on the draft the signer is about to sign, before
+ * Touch ID, inside which the device's endorsement is made. The rule is the package's writer's helper and no verifier's:
+ * it judges only what the successor adds.
+ */
+function passkeyFindings(head: OrgState, next: OrgState): Finding[] {
+  return addedPasskeyClashes(head, next).map((c) => refuse('passkey-listed', `device ${c.device}’s passkey is listed already, by device ${c.holders.join(', ')}: the store would certify neither`));
 }
 
 // --- The superseded states' revocations -------------------------------------------------------------------------------

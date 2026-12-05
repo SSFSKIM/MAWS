@@ -16,6 +16,9 @@ import {
   countReadings,
   countEdge,
   gitPassCheck,
+  gitStatusCheck,
+  MISSED_STATUS_PERIOD_S,
+  SHOWN_STATUS_PERIOD_S,
   h0Unmatched,
   longTasksIn,
   loadConfig,
@@ -30,7 +33,9 @@ import {
   probeCheck,
   probeGaps,
   probeRolesOf,
+  probeOffReason,
   productRefusal,
+  drainedCounts,
   promptAskCheck,
   shownCheck,
   unanswered,
@@ -256,6 +261,8 @@ describe('the counted readings and their budget', () => {
     expect(r.readings).not.toHaveProperty('git.time-share'); // dropped (DL-47): a pass's status and stash overlap, so summed wall time counts twice
     expect(r.readings.seconds).toBe(60); // the span the window's counts cover: gitPassCheck turns rates back into counts
     expect(r.readings['files.list']).toBe(6);
+    expect(r.readings['git.missed']).toBe(0); // perf-under-load M19: no missed file event counted
+    expect(countReadings({ counters: { ...counters, 'mawsd:git.missed': 2 }, bytes: {}, renderer: null, seconds: 60, sessions, idle: [], gaps: [], roots: 1 }).readings['git.missed']).toBe(2); // a count, not a rate
   });
   // perf-under-load M3 (Acceptance 4, H4): the page's counts by session and by declared kind
   test('H4: what the unshown streams’ batches of deltas alone cost past their pre-scan, and the prompt asks heard other than once', () => {
@@ -349,7 +356,7 @@ describe('the counted readings and their budget', () => {
     const allowed = Object.fromEntries(Object.entries(LOAD_COUNT_BUDGET).flatMap(([key, entry]) => ('allowance' in entry ? [[key, entry.allowance]] : [])));
     expect(allowed).toEqual({ 'files.list': 1 });
   });
-  test('the budget holds the counted run that first read the H4 counts and the holds gauges (8a2b626b1) as read: no miss, nothing left to record, pending only what M9 adds', () => {
+  test('the budget holds the counted run that first read the H4 counts and the holds gauges (8a2b626b1) as read: no miss, nothing left to record, nothing pending', () => {
     // that run's readings in the windows the budget names (e2e:load-counts, counts.json); files.list carries the release
     // grace's tail that DL-48 moved outside the clock, still under M1's ceiling
     const read = {
@@ -359,16 +366,22 @@ describe('the counted readings and their budget', () => {
     };
     const check = budgetCheck(read);
     expect(check.misses).toEqual([]);
-    expect(check.pending.map((line) => line.slice(0, line.indexOf(' in ')))).toEqual(['spawn.git.other']);
+    expect(check.pending).toEqual([]);
+    expect(check.reached).toEqual([]);
+    expect(check.reported).toEqual(['h1.unshown-share in stream: 100 (reported, not bounded: DL-50)', 'h2.unshown-share in stream: 100 (reported, not bounded: DL-50)', 'h3.unshown-share in stream: 100 (reported, not bounded: DL-50)']);
     // the first counted run (037356305) read no H4 count and no gauge: against the budget now, those are misses
     const first = budgetCheck({ ...read, stream: { ...read.stream, 'h4.unwanted.validations': null }, 'idle.panel-hidden': { ...read['idle.panel-hidden'], 'holds.panel': null } });
     expect(first.misses).toEqual(['h4.unwanted.validations in stream: not read', 'holds.panel in idle.panel-hidden: not read']);
   });
-  test('spawn.git.other has no per-minute ceiling until M9: the watcher passes more often on a faster machine, so it is held per pass', () => {
-    const entry = LOAD_COUNT_BUDGET['spawn.git.other']!;
-    expect(entry).toMatchObject({ window: 'idle.panel-hidden', target: 3 });
-    expect('pending' in entry && entry.pending).toMatch(/M9/);
-    expect(LOAD_COUNT_BUDGET['spawn.git.status']).toMatchObject({ window: 'idle.panel-hidden', target: 12, max: 12 }); // the 5 s floor stays
+  test('H1 to H3 are reported, not bounded (Acceptance 4, DL-50): a share over 100% or unread fails nothing and is said', () => {
+    for (const key of ['h1.unshown-share', 'h2.unshown-share', 'h3.unshown-share']) expect(LOAD_COUNT_BUDGET[key], key).toBeUndefined();
+    const check = budgetCheck({ stream: { 'h1.unshown-share': 103.4, 'h2.unshown-share': null } }, {});
+    expect(check.misses).toEqual([]);
+    expect(check.reported).toEqual(['h1.unshown-share in stream: 103.4 (reported, not bounded: DL-50)', 'h2.unshown-share in stream: not read (reported, not bounded: DL-50)', 'h3.unshown-share in stream: not read (reported, not bounded: DL-50)']);
+  });
+  test('neither git rate has a budget entry: the passes are held by gitPassCheck (DL-49), git status by gitStatusCheck (DL-53)', () => {
+    expect(LOAD_COUNT_BUDGET['spawn.git.other']).toBeUndefined();
+    expect(LOAD_COUNT_BUDGET['spawn.git.status']).toBeUndefined();
   });
   test('the budget names a window and a target for every counted bound, and records no ceiling it has not read', () => {
     for (const [key, entry] of Object.entries(LOAD_COUNT_BUDGET)) {
@@ -376,6 +389,37 @@ describe('the counted readings and their budget', () => {
       expect(Number.isFinite(entry.target), key).toBe(true);
       expect('pending' in entry || ('max' in entry && /^[0-9a-f]{7,40}$/.test(entry.since)), key).toBe(true);
     }
+  });
+});
+
+// perf-under-load M19 (Acceptance 5, Design §7a, DL-53)
+describe('the git status rate follows what is shown and whether a file event was missed', () => {
+  // the readings are per minute over the span the probe saw; `count` reads that many over `seconds`
+  const idle = (count: number, seconds: number, missed = 0, run = missed) => ({ 'spawn.git.status': Math.round(((count * 60) / seconds) * 10_000) / 10_000, 'git.missed': missed, 'git.missed.run': run, seconds });
+  test('with no miss logged, one read per 60 s of the span and one for its phase; a second read in a minute fails', () => {
+    expect(SHOWN_STATUS_PERIOD_S).toBe(60);
+    const check = gitStatusCheck({ idle: idle(1, 60.15), 'idle.panel-hidden': idle(0, 59.9) });
+    expect(check.misses).toEqual([]);
+    expect(check.report).toEqual([
+      'git status in idle: 1 read in 60.15 s, at most 2 (one per 60 s and one for the window’s phase): no missed file event logged, so the bound is one read a minute per shown root',
+      'git status in idle.panel-hidden: 0 reads in 59.9 s, at most 1 (one per 60 s and one for the window’s phase): no missed file event logged, so the bound is one read a minute per shown root',
+    ]);
+    // #908's rate on a reliable Mac (4 to 8 a minute) fails, and so would a listed root's reads beside the shown one's
+    expect(gitStatusCheck({ idle: idle(4, 60) }, ['idle']).misses).toEqual(['git status in idle: 4 reads in 60 s, at most 2 (one per 60 s and one for the window’s phase): no missed file event logged, so the bound is one read a minute per shown root']);
+    expect(gitStatusCheck({ idle: idle(2, 59) }, ['idle']).misses).toHaveLength(1);
+  });
+  test('with a miss logged by the window’s end, #908’s one read per 5 s: twelve well-spaced reads in 59 s pass, a thirteenth fails, and the report says why', () => {
+    expect(MISSED_STATUS_PERIOD_S).toBe(5);
+    const check = gitStatusCheck({ idle: idle(12, 59, 0, 1) }, ['idle']); // 12.2 a minute as a rate; the miss came in settle
+    expect(check.misses).toEqual([]);
+    expect(check.report).toEqual(['git status in idle: 12 reads in 59 s, at most 12 (one per 5 s and one for the window’s phase): mawsd logged 1 missed file event by this window’s end (0 in it), so the bound is #908’s, one read per 5 s']);
+    expect(gitStatusCheck({ idle: idle(13, 59, 2, 3) }, ['idle']).misses).toEqual(['git status in idle: 13 reads in 59 s, at most 12 (one per 5 s and one for the window’s phase): mawsd logged 3 missed file events by this window’s end (2 in it), so the bound is #908’s, one read per 5 s']);
+  });
+  test('a window with no git status, no span or no miss count is a miss, never a pass', () => {
+    expect(gitStatusCheck({ idle: { 'spawn.git.status': null, 'git.missed.run': 0, seconds: 60 } }, ['idle']).misses).toEqual(['git status in idle: not read']);
+    expect(gitStatusCheck({ idle: { 'spawn.git.status': 1, seconds: 60 } }, ['idle']).misses).toEqual(['git status in idle: not read']);
+    expect(gitStatusCheck({ idle: { 'spawn.git.status': 1, 'git.missed.run': 0 } }, ['idle']).misses).toEqual(['git status in idle: not read']);
+    expect(gitStatusCheck({}, ['idle']).misses).toEqual(['git status in idle: not read']);
   });
 });
 
@@ -515,6 +559,23 @@ describe('the validity checks', () => {
     expect(promptAskCheck([{ id: 's1', counts: [], liveSeconds: 125 }])).toMatchObject({ ok: false, detail: 's1 has no counts' });
     expect(promptAskCheck([{ id: 's1', counts: [counts()], liveSeconds: null }])).toMatchObject({ ok: false, detail: 's1 has no recorded start' });
   });
+  // board 951, Landing 3's counted run at 21592cd9a: the final counts were read a fixed while after the drain, so an ask
+  // that fired in that while (an unshown session's, open the host's 4 s until refused) was read open. Each session's
+  // asks start at its attach, so the unshown sessions' run in step and all were read open at once (16 of 17, nine times).
+  // The counts the check reads are the ones read once every ask they hold is answered, or the last read at the bound.
+  test('the final counts are read once their asks are drained, an ask that fired after a first drained read waited for', async () => {
+    const reads = [counts({ prompts: { asked: 17, answered: 16 } }), counts({ prompts: { asked: 17, answered: 17 } })];
+    let at = 0;
+    const read = async () => [reads[Math.min(at++, reads.length - 1)]!];
+    const drained = (list: StubCounts[]) => list.every((c) => c.prompts.asked === c.prompts.answered);
+    const sleep = async () => {};
+    expect(await drainedCounts(read, drained, { byMs: 15_000, pauseMs: 500, sleep, now: () => 0 })).toEqual([reads[1]]);
+    // never drained: the last read at the bound, which the check then judges
+    let clock = 0;
+    const open = async () => [reads[0]!];
+    expect(await drainedCounts(open, drained, { byMs: 15_000, pauseMs: 500, sleep: async (ms) => void (clock += ms), now: () => clock })).toEqual([reads[0]]);
+    expect(clock).toBe(15_000);
+  });
   test('prompt asks: a process ended with an ask in flight leaves that one unanswered, and only that one', () => {
     // the idle release ends a session with no tab after its idle time, which can land within the host's 4 s answer of an
     // ask (30 s apart): the release, not a missed answer, leaves it open; a live process answers every ask
@@ -597,5 +658,14 @@ describe('the pinned product', () => {
   });
   test('Landing 1’s product, which its look-back pins through MAWS_LOAD_HEAD_PRODUCT, is a full commit id, as the mini’s job reads it', () => {
     expect(LOAD_HEAD_PRODUCT).toMatch(/^[0-9a-f]{40}$/);
+  });
+});
+
+describe('the A/B’s probe (DL-54)', () => {
+  test('every arm of an A/B/A launches with the probe off, and says why: its readings are the outside ones, alike in every arm', () => {
+    expect(probeOffReason({ ab: true })).toMatch(/A\/B\/A.*outside readings/);
+  });
+  test('a single run (counts, measured, stress) keeps the probe on: the bounds that need it are judged there', () => {
+    expect(probeOffReason({ ab: false })).toBeNull();
   });
 });
