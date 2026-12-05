@@ -25,6 +25,10 @@ export const SIGNING_DOMAINS = {
   storePress: 'smns-store-press-v1',
   /** The certificate a passkey makes for a browser's press key: its assertion's challenge (store-press.ts). */
   storeCert: 'smns-store-cert-v1',
+  /** A browser's sign-in to the hub's store: the certified key's signature over a challenge the hub made (store-session.ts). */
+  storeSession: 'smns-store-session-v1',
+  /** The MAWS app's proof of one store request, by its device's channel key (store-session.ts). */
+  storeRequest: 'smns-store-request-v1',
 } as const;
 
 export type DeviceClass = 'native-mac' | 'web-cards';

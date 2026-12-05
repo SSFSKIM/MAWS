@@ -32,11 +32,14 @@ files beside wrangler.jsonc, so it runs with an allow-listed environment
 (what locates the system, the login and the network; no inherited
 `WRANGLER_*` or `CLOUDFLARE_*`), `--env-file /dev/null`, wrangler.jsonc named
 by path, sanitized logs and no log written to disk (a `secret put` carries a
-credential). Before anything changes, `deploy` refuses:
+credential). `deploy` names the wrangler configuration it writes for the run
+(below, "The hosted store") in place of wrangler.jsonc. Before anything
+changes, `deploy` refuses:
 - a configuration whose `host` is not its `worker`'s (`<worker>.<subdomain>.workers.dev`);
-- a wrangler.jsonc whose `account_id` is another account, and a build tool's redirect (`.wrangler/deploy/config.json`);
+- a wrangler configuration, the one the run wrote and hands wrangler, whose `account_id` is another account, and a build tool's redirect (`.wrangler/deploy/config.json`);
 - any call that would pick its Worker, configuration or login another way (`--name`, `--env`, `--config`, `--cwd`, `--env-file`, `--profile`);
-- `--config` given twice (the last would win).
+- `--config` given twice (the last would win);
+- a configuration whose `store` is neither `"on"` nor `"off"`, and `"on"` without `DESK_STORE_SITES`, with it given empty (a stdin line `DESK_STORE_SITES=` is empty, never the environment's value), or with a host the hub would not take.
 
 Each call prints the target it checked, as `wrangler target <worker> (config
 worker <worker>, account <id>): <command>`. `redeploy-check`'s redeploy is
@@ -63,6 +66,7 @@ repository:
 | `CF_ACCESS_SETUP_TOKEN` | An API token with Access: Apps and Policies Edit, Service Tokens Edit, Organizations Read | `deploy`, `redeploy-check`, `access-sync` |
 | `DESK_MACHINE_CLIENT_ID`, `DESK_MACHINE_CLIENT_SECRET` | The service token of a machine enrolled in the deployment's org: `credentials.clientId` and `credentials.clientSecret` in its endpoint's `enrollment.json` (`<profile>/mawsd/endpoint/`, below) | `access-sync` |
 | `CF_DESK_HUB_SERVICE_TOKENS` | An API token with Access: Service Tokens Edit only. It becomes the Worker's `CF_API_TOKEN` secret, with which the hub mints and deletes machines' service tokens | `deploy`, `probe`, `redeploy-check` |
+| `DESK_STORE_SITES` | Not a secret, but kept out of the repository likewise: the hosted site's hosts, lowercase and exact, comma-separated, or `none` (below, "The hosted store") | `deploy`, `redeploy-check`, where the configuration has `"store": "on"` |
 | `DESK_ACCESS_TOKEN` | A person's Access session as an app token for one deployment: `cloudflared access login $HUB` once (a browser sign-in), then `cloudflared access token -app=$HUB` | `probe`, `fake-check`, `redeploy-check`, `measure`, `counts`, `relay-measure`, `acceptance` |
 
 The owner keeps the two API tokens under
@@ -101,6 +105,9 @@ OAuth token carries no Access scopes, which is why the setup token exists.
    - `CF_API_TOKEN`, from `CF_DESK_HUB_SERVICE_TOKENS` (`--put-api-token` rotates it);
    - `VAPID_KEY`, generated once. Browsers' push subscriptions are bound to it, so it is never regenerated, and it exists nowhere but the Worker.
 
+Every wrangler call of steps 2 and 3 names the configuration the run wrote
+(below), which is deleted when the run ends.
+
 Every answer the Worker makes, except a WebSocket upgrade, carries
 `X-Desk-Build`. The value names the build:
 - `hub@<commit>`, where the commit is the hub's, with `+dirty` when its tree differed;
@@ -120,6 +127,57 @@ machine's service-token name (`desk-<org>-<machine>`), and it names the
 Registry that holds the org's signed state (`src/worker.ts`, one per org id).
 So changing it later makes a new, empty org: its genesis again, every device
 paired again and every machine enrolled again.
+
+## The hosted store
+
+The hub keeps a copy of what each Mac syncs, and the files its records name, in
+a bucket of the deployment's own (the hosted store,
+`docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md`). Its class ships in
+every deploy; a configuration's `store` field says whether it is on:
+
+| `store` | The bucket `<worker>-store` | The store |
+| --- | --- | --- |
+| absent | not bound | off |
+| `"off"` | bound | off: no route answers, and what it holds is still lapsed and deleted on time |
+| `"on"` | bound | on, for the hosts `DESK_STORE_SITES` gives |
+
+A deployment that has had `"on"` keeps the field for good, `"off"` to turn the
+store off: without the binding, nothing could delete the files the bucket still
+holds.
+
+The bucket is named for the Worker, which is what tells the two deployments
+apart (a bucket is the account's). wrangler has no flag for a bucket, so
+`deploy` writes the configuration it deploys for each run:
+`wrangler.deploy.<worker>.<random>.json`, beside wrangler.jsonc so its relative
+paths hold, ignored by git, and deleted when the run ends. It is wrangler.jsonc
+with `r2_buckets` binding `<worker>-store` (or removed, with no `store`), and,
+with `"on"`, `STORE_ON` and `STORE_SITES` among its variables. Each run's name
+is its own, so a staging run and a production run from one checkout never
+read each other's. wrangler.jsonc's own binding names a bucket no account
+holds, so a deploy made any other way fails.
+
+The hosted site's hosts are a deploy input, never written into the repository:
+`DESK_STORE_SITES`, read as the tokens are, from the environment or a line on
+stdin (`none` while no site exists: then only the MAWS app's own devices
+press). With `"on"` and no hosts, `deploy` refuses before Access or the Worker
+is touched, since a deploy that dropped them would sign every browser out.
+`staging-deploy.sh` and `production-deploy.sh` hand the content of a file
+`STORE_SITES` in their secrets directory over with the tokens when it exists.
+
+What the owner does, once each (nothing here does any of it):
+
+1. Turn R2 on for the account in the dashboard (it asks for a payment method,
+   even at no charge), and make one bucket for each deployment, named
+   `<worker>-store` for its configuration's `worker`, with no public access and
+   no custom domain.
+2. To turn the store on for a deployment: put the hosted site's hosts, or
+   `none`, as one line in `STORE_SITES` in that deployment's secrets directory;
+   add `"store": "on"` to its configuration; deploy. Staging first.
+3. To turn it off: `"store": "off"`, and deploy. The field is never removed.
+
+A deploy with no `store` runs this code with the store off and no bucket, and
+applies the store's class's migration: from then a rollback to a build before
+it is refused by the platform, and a fault is fixed forward.
 
 ## `access-sync` (an Access change)
 

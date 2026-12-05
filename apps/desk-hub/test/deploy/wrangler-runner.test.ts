@@ -4,12 +4,12 @@
 // The tool runs wrangler with an allow-listed environment, no .env, an explicit wrangler.jsonc, sanitized logs and no
 // disk log, and refuses a redirect or a foreign account_id. The runner is driven here against a stand-in wrangler
 // package that prints what it was given; nothing reaches Cloudflare.
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readDeployConfig } from '../../deploy/config.ts';
-import { wrangler, wranglerEnv, workerWrangler } from '../../deploy/deploy.ts';
+import { deployHub, wrangler, wranglerEnv, workerWrangler } from '../../deploy/deploy.ts';
 
 const staging = readDeployConfig(join(import.meta.dirname, '../../deploy/staging.json'));
 const realApp = join(import.meta.dirname, '../..');
@@ -96,6 +96,32 @@ describe('the wrangler runner, through the target guard', () => {
     writeFileSync(join(app, '.wrangler', 'deploy', 'config.json'), '{"configPath":"../../other.json"}');
     process.env.DESK_HUB_APP = app;
     expect(() => workerWrangler(staging, wrangler, () => {})).toThrow(/\.wrangler\/deploy\/config\.json/);
+  });
+
+  it('judges the account in the configuration wrangler is handed, not in wrangler.jsonc beside it', () => {
+    const app = standInApp();
+    process.env.DESK_HUB_APP = app;
+    const handed = join(app, 'wrangler.deploy.run.json');
+    writeFileSync(handed, JSON.stringify({ name: 'desk-hub', account_id: 'another-account' }));
+    expect(() => workerWrangler(staging, wrangler, () => {}, handed)).toThrow(/wrangler\.deploy\.run\.json sets account_id another-account, not/);
+    writeFileSync(handed, JSON.stringify({ name: 'desk-hub', account_id: staging.account }));
+    expect(() => workerWrangler(staging, wrangler, () => {}, handed)).not.toThrow();
+  });
+
+  it('refuses a deploy whose run configuration names another account before Access is touched, and leaves no file', async () => {
+    const app = standInApp('{ "name": "desk-hub", "account_id": "another-account" }');
+    process.env.DESK_HUB_APP = app;
+    const calls: string[] = [];
+    const account = (async (url: string) => {
+      calls.push(url);
+      throw new Error('no account here');
+    }) as unknown as typeof fetch;
+    const secrets = { CF_ACCESS_SETUP_TOKEN: 'setup', CF_DESK_HUB_SERVICE_TOKENS: 'service' };
+    await expect(deployHub(staging, secrets, { quiet: true }, { wrangler: async () => 'ok', fetch: account, print: () => {} })).rejects.toThrow(
+      /wrangler\.deploy\.desk-hub-staging\.[0-9a-f]{16}\.json sets account_id another-account, not/,
+    );
+    expect(calls).toEqual([]);
+    expect(readdirSync(app).filter((name) => name.startsWith('wrangler.deploy.'))).toEqual([]);
   });
 
   it('accepts the real app as it stands', () => {
