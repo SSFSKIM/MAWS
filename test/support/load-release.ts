@@ -1,0 +1,184 @@
+// The follow-release diagnostic's arithmetic (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M12's Mac
+// diagnostic; e2e/support/load-diag.ts `followRelease`): the engine host's probe entries for its history reads, its
+// releases and its follows' read-throughs (src/engine-host/fs/service.ts), the switch back to a released session
+// summarised, the engine host's physical footprint around a release, and the follow classes' rows of the heap owners.
+// Only names, session tags of the test launch, times and sizes: nothing a transcript holds (DL-12).
+import type { HeapOwner } from '../../scripts/heap-owners.mjs';
+import type { Sample } from './load';
+
+export interface ReadEntry {
+  read: 'historySeam' | 'eventsSnapshot';
+  page: 'first' | 'older'; // the page it was read for: a first page (a switch's) or one before a cursor (a scroll's)
+  session: string;
+  at: number; // ms since epoch, when the read began
+  ms: number;
+  outcome: string; // historySeam: cursor, none or reading; eventsSnapshot: complete or reading
+}
+export interface ReleaseEntry {
+  session: string;
+  quiet: boolean;
+  at: number;
+}
+export interface BackfillEntry {
+  session: string;
+  quiet: boolean;
+  at: number; // when the follow began reading
+  ms: number; // until it had read the transcript through
+}
+/** The fields of a probe line this diagnostic reads (the engine host's line adds them; other roles' lines are skipped). */
+export interface ReleaseLine {
+  role: string;
+  pid: number; // the process that wrote the line: a release, a read and a read-through are that host's
+  at: number;
+  reads?: ReadEntry[];
+  releases?: ReleaseEntry[];
+  backfills?: BackfillEntry[];
+}
+
+// The engine host's entries of one kind, oldest first, each with the pid of the host whose line carried it
+const hostEntries = <K extends 'reads' | 'releases' | 'backfills'>(lines: readonly ReleaseLine[], field: K): { entry: NonNullable<ReleaseLine[K]>[number]; pid: number }[] =>
+  lines
+    .filter((l) => l.role === 'engine-host')
+    .flatMap((l) => ((l[field] ?? []) as NonNullable<ReleaseLine[K]>[number][]).map((entry) => ({ entry, pid: l.pid })))
+    .sort((a, b) => a.entry.at - b.entry.at);
+
+/** When the engine host let `session`'s quiet follow go, at or after `since`, and which host it was; null when it has not. */
+export function releasedAfter(lines: readonly ReleaseLine[], session: string, since: number): { at: number; pid: number } | null {
+  const found = hostEntries(lines, 'releases').find(({ entry: r }) => r.session === session && r.quiet && r.at >= since);
+  return found === undefined ? null : { at: found.entry.at, pid: found.pid };
+}
+
+/** The first read-through of `session`'s quiet follow that began at or after `since`, with its host's pid; null when none has finished. */
+export function readThroughAfter(lines: readonly ReleaseLine[], session: string, since: number): (BackfillEntry & { pid: number }) | null {
+  const found = hostEntries(lines, 'backfills').find(({ entry: b }) => b.session === session && b.quiet && b.at >= since);
+  return found === undefined ? null : { ...found.entry, pid: found.pid };
+}
+
+/**
+ * The reads of `session` in a switch from `from` (its click) to `to` (its live moment), oldest first: `serving`, its
+ * first-page reads that began after the click and ended by the live moment (`slackMs` for the rounding of two processes'
+ * clocks), which are what the switch waited on; `other`, the session's other reads in the span (an older page a scroll
+ * asked for, a read still running at live), reported apart and never counted as the switch's.
+ */
+export function servingReads(lines: readonly ReleaseLine[], session: string, from: number, to: number, slackMs = 50): { serving: ReadEntry[]; other: ReadEntry[] } {
+  const inSpan = hostEntries(lines, 'reads').map(({ entry }) => entry).filter((r) => r.session === session && r.at >= from && r.at <= to);
+  const serves = (r: ReadEntry) => r.page === 'first' && r.at + r.ms <= to + slackMs;
+  return { serving: inSpan.filter(serves), other: inSpan.filter((r) => !serves(r)) };
+}
+
+const median = (values: readonly number[]): number | null => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
+};
+
+/**
+ * The switches back to a released session: the median from the tab's click to the transcript store's `phase: 'live'`,
+ * and beside it each read that served them, by name (`servedBy`, in the order first seen), with its count and median
+ * milliseconds; and how long the quiet follow took to read the transcript through again (null where none finished).
+ */
+export function switchBackSummary(switches: readonly { clickToLiveMs: number; reads: readonly ReadEntry[]; readThroughMs: number | null }[]) {
+  const reads: Record<string, { count: number; medianMs: number | null; each: number[] }> = {};
+  for (const s of switches) {
+    for (const r of s.reads) {
+      const entry = (reads[r.read] ??= { count: 0, medianMs: null, each: [] });
+      entry.count += 1;
+      entry.each.push(r.ms);
+    }
+  }
+  for (const entry of Object.values(reads)) entry.medianMs = median(entry.each);
+  const through = switches.map((s) => s.readThroughMs);
+  return {
+    switches: switches.length,
+    clickToLiveMs: { median: median(switches.map((s) => s.clickToLiveMs)), each: switches.map((s) => s.clickToLiveMs) },
+    servedBy: Object.keys(reads),
+    reads,
+    readThroughMs: { median: median(through.filter((v): v is number => v !== null)), each: through },
+  };
+}
+
+/**
+ * The switches back, summarised by the kind of cycle each closed (switchBackSummary for each), never pooled: what was
+ * done to the engine host between its release and the click (a wait for the footprint, a heap snapshot's forced GC) can
+ * change what the switch finds, so each kind is its own figure. An invalid cycle (its `invalid` says why) is left out of
+ * its kind's figure and counted in `invalid`, and a kind left with none reads no median rather than borrowing another's.
+ */
+export function switchBackByKind(switches: readonly (Parameters<typeof switchBackSummary>[0][number] & { kind: string; invalid: string | null })[]): Record<string, ReturnType<typeof switchBackSummary> & { invalid: number }> {
+  const kinds = [...new Set(switches.map((s) => s.kind))];
+  return Object.fromEntries(
+    kinds.map((kind) => {
+      const own = switches.filter((s) => s.kind === kind);
+      return [kind, { ...switchBackSummary(own.filter((s) => s.invalid === null)), invalid: own.filter((s) => s.invalid !== null).length }];
+    }),
+  );
+}
+
+/** The pid in a probe artifact's name (`<role>-<pid>-<n>.<extension>`, src/shared/perf/load-probe.ts), or null. */
+export function snapshotPid(path: string): number | null {
+  const found = /-(\d+)-\d+\.[a-z]+$/.exec(path);
+  return found === null ? null : Number(found[1]);
+}
+
+/**
+ * Why the owners cycle reads no release, or null: both heap snapshots around it must come from the engine host that
+ * released (`releasedPid`), or the before and after are two hosts, a restart's fresh heap read as a release's saving.
+ */
+export function ownersHostChange(releasedPid: number, beforePid: number | null, afterPid: number | null): string | null {
+  const others = ([['before', beforePid], ['after', afterPid]] as const).filter(([, pid]) => pid !== releasedPid);
+  return others.length === 0 ? null : `the engine host that released (pid ${releasedPid}) is not the one snapshotted ${others.map(([side, pid]) => `${side} it (pid ${pid ?? 'unknown'})`).join(' or ')}: a restarted host, so the cycle reads no release`;
+}
+
+const mib = (kib: number) => Math.round((kib / 1_024) * 10) / 10;
+
+/**
+ * `role`'s physical footprint around a release at `releaseAt`, from the sampler's readings: the last before it (within
+ * `beforeWithinMs` of it, so a stale reading is never taken for "just before"), the first at least `afterMs` after it,
+ * their change, and every reading from `spanMs` before the release to the one after. A side with no reading is null,
+ * never zero. Given the `pid` of the host that released, both sides must read that process: a host that restarted in the
+ * wait would let a smaller replacement read as a saving, so such a cycle is `invalid`, says why, and has no change. A
+ * point's `pid` is null where the sample held more than one process of the role.
+ */
+export function footprintAround(samples: readonly Sample[], role: string, releaseAt: number, afterMs: number, { spanMs = 60_000, beforeWithinMs = Infinity, pid = null }: { spanMs?: number; beforeWithinMs?: number; pid?: number | null } = {}) {
+  const readings = samples.flatMap((s) => {
+    const own = s.procs.filter((p) => p.role === role && p.footprintKiB !== null);
+    return own.length === 0 ? [] : [{ at: s.at, pid: own.length === 1 ? own[0]!.pid : null, kib: own.reduce((sum, p) => sum + p.footprintKiB!, 0) }];
+  });
+  const before = readings.filter((r) => r.at <= releaseAt && r.at >= releaseAt - beforeWithinMs).at(-1) ?? null;
+  const after = readings.find((r) => r.at >= releaseAt + afterMs) ?? null;
+  const end = after?.at ?? releaseAt + afterMs;
+  const point = (r: { at: number; pid: number | null; kib: number } | null) => (r === null ? null : { at: r.at, pid: r.pid, footprintMiB: mib(r.kib) });
+  const others = pid === null ? [] : ([['before', before], ['after', after]] as const).filter(([, r]) => r !== null && r.pid !== pid);
+  const invalid = others.length === 0 ? null : `the engine host that released (pid ${pid}) is not the one read ${others.map(([side, r]) => `${side} it (pid ${r!.pid ?? 'several'})`).join(' or ')}: a restarted host, so the cycle reads no release`;
+  return {
+    before: point(before),
+    after: point(after),
+    changeMiB: before === null || after === null || invalid !== null ? null : mib(after.kib - before.kib),
+    pid,
+    invalid,
+    series: readings.filter((r) => r.at >= releaseAt - spanMs && r.at <= end).map((r) => ({ sFromRelease: Math.round((r.at - releaseAt) / 1_000), footprintMiB: mib(r.kib) })),
+  };
+}
+
+export const FOLLOW_CLASSES = ['QuietFollow', 'Follow'] as const;
+
+/**
+ * The follow classes' rows of a heap's owners: a quiet follow (`QuietFollow`, released two minutes unshown) apart from one
+ * that sends events (`Follow`). A class not among the listed owners is said so, under the smallest listed size.
+ */
+export function followRows(owners: readonly HeapOwner[]) {
+  const floor = owners.length === 0 ? null : mib(Math.min(...owners.map((o) => o.retainedKiB)));
+  return FOLLOW_CLASSES.map((name) => {
+    const owner = owners.find((o) => o.name === name);
+    return owner === undefined ? { name, listed: false, objects: null, retainedMiB: null, belowMiB: floor } : { name, listed: true, objects: owner.count, retainedMiB: mib(owner.retainedKiB) };
+  });
+}
+
+/**
+ * The launch environment for a release grace: the test switch (read under MAWS_E2E=1, src/engine-host/fs/service.ts
+ * followReleaseMsOf) only in the launch the follow-release step runs in; any other launch sets nothing and keeps the
+ * product's two minutes, so its readings compare with runs before the switch existed.
+ */
+export function followReleaseEnv(graceMs: number | undefined): Record<string, string> {
+  return graceMs === undefined ? {} : { MAWS_E2E_FOLLOW_RELEASE_MS: String(graceMs) };
+}

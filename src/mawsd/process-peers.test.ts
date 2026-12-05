@@ -12,7 +12,7 @@ import type { ClientRef } from '@shared/ipc/client';
 import type { SessionRecord } from '@shared/graph/session';
 import type { MachineRef } from '@shared/machine/ref';
 import { startPeers, type Peers, type PeersDeps } from '../main/peers';
-import { PEERS_SMINOS_FLOOR } from '../services/peers/version';
+import { PEERS_SEND_FLOOR, PEERS_SMINOS_FLOOR } from '../services/peers/version';
 import { MawsdScene, sleep, until, type RawApp } from '../../test/support/mawsd-scene';
 
 let loginShell: Record<string, string> = {};
@@ -27,7 +27,15 @@ const LEAD = '6d000000-0000-4000-8000-000000000001';
 const HELPER = '6d000000-0000-4000-8000-000000000002';
 const SCRIPT = `#!/usr/bin/env node
 const fs = require('node:fs');
-fs.appendFileSync(process.env.PEERS_HEARD, JSON.stringify(process.argv.slice(2)) + '\\n');
+const argv = process.argv.slice(2);
+fs.appendFileSync(process.env.PEERS_HEARD, JSON.stringify(argv) + '\\n');
+if (argv[0] === 'send') {
+  const answer = JSON.parse(fs.readFileSync(process.env.PEERS_SEND, 'utf8'));
+  process.stdout.write(answer.stdout ?? '');
+  process.stderr.write(answer.stderr ?? '');
+  process.exitCode = answer.code ?? 0;
+  return;
+}
 process.stdout.write(fs.readFileSync(process.env.PEERS_LISTING, 'utf8'));
 `;
 const ROW = { alias: 'lead', session: LEAD, kind: 'interactive', machine: 'testhost', local: true, state: 'idle', charge: 'work', former: [], thread: null, opened: 'human', origin: { kind: 'human' }, by_machine: null, seat: null }; // as S1 prints it: `by_machine` on every row
@@ -51,7 +59,8 @@ beforeEach(() => {
   chmodSync(join(plugin, 'bin', 'sminos'), 0o755);
   writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'sminos', version: PEERS_SMINOS_FLOOR }));
   writeFileSync(join(scene.root, 'listing.json'), JSON.stringify(LISTING));
-  loginShell = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(scene.root, 'home'), PEERS_HEARD: heard, PEERS_LISTING: join(scene.root, 'listing.json') };
+  writeFileSync(join(scene.root, 'send.json'), JSON.stringify({}));
+  loginShell = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(scene.root, 'home'), PEERS_HEARD: heard, PEERS_LISTING: join(scene.root, 'listing.json'), PEERS_SEND: join(scene.root, 'send.json') };
   onTestFailed(() => void process.stdout.write(`--- mawsd's log\n${scene.logs.join('\n')}\n`));
   for (const method of ['error', 'warn', 'info', 'log'] as const) vi.spyOn(console, method).mockImplementation(() => {});
 });
@@ -127,6 +136,10 @@ function mainPeers(first: RawApp) {
       for (const l of [...recordListeners]) l(r.appId, r);
     },
     watch: (on: boolean) => handlers.get('peers.watch')!({ on, appSessionId: 'app-lead' } as never, { client: window('w1'), target: LOCAL } as never),
+    /** A window's `peers.standing` for this Mac's session `appSessionId` (M3). */
+    standing: (appSessionId: string) => handlers.get('peers.standing')!({ appSessionId } as never, { client: window('w1'), target: LOCAL } as never) as Promise<{ standing: string }>,
+    /** A window's `peers.wake` for this Mac's session `appSessionId` (M4). */
+    wake: (appSessionId: string, text: string) => handlers.get('peers.wake')!({ appSessionId, text } as never, { client: window('w1'), target: LOCAL } as never) as Promise<{ outcome: string; words: string; id: string | null }>,
     /** main's link made again to a `mawsd` that streams again. */
     relink(next: RawApp) {
       app = next;
@@ -196,5 +209,39 @@ describe('the listing across the boundary', () => {
     const before = runs().length;
     moveStamp();
     await until(() => runs().length > before, 10_000, 'a read at the stamp, under the hold given back');
+  });
+
+  it('answers where a thread stands from a read made for the ask: one retired after the kept listing was read, held or not, is ended (M3)', async () => {
+    await start();
+    const main = mainPeers(await link());
+    main.addRecord(record('app-lead', LEAD));
+    main.addRecord(record('app-helper', HELPER));
+    const stopped = LISTING.map((row) => (row.session === HELPER ? { ...row, state: 'stopped' } : row));
+    writeFileSync(join(scene.root, 'listing.json'), JSON.stringify(stopped));
+    main.watch(true);
+    expect(await main.peers.list(LOCAL, 'app-lead')).toMatchObject({ ok: true, spawned: [{ alias: 'helper', state: 'stopped' }] });
+    const retired = (state: string) => writeFileSync(join(scene.root, 'listing.json'), JSON.stringify(LISTING.map((row) => (row.session === HELPER ? { ...row, state } : row))));
+    retired('retired'); // the kept listing, under ten seconds old, still says stopped
+    expect(await main.standing('app-helper')).toEqual({ standing: 'ended' });
+    main.watch(false); // the tool closed: nothing held
+    retired('stopped');
+    expect(await main.standing('app-helper')).toEqual({ standing: 'stopped' });
+    retired('retired');
+    expect(await main.standing('app-helper')).toEqual({ standing: 'ended' });
+    expect(runs().length).toBeGreaterThanOrEqual(4); // the list's read and the three made for the asks
+  });
+  it('wakes a stopped thread through main’s check, the guarded send naming the session from main’s record; a seat filled again since comes back refused in sminos’s words (M4)', async () => {
+    writeFileSync(join(scene.root, 'plugin', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'sminos', version: PEERS_SEND_FLOOR }));
+    writeFileSync(join(scene.root, 'listing.json'), JSON.stringify(LISTING.map((row) => (row.session === HELPER ? { ...row, state: 'stopped' } : row))));
+    await start();
+    const main = mainPeers(await link());
+    main.addRecord(record('app-lead', LEAD));
+    main.addRecord(record('app-helper', HELPER));
+    writeFileSync(join(scene.root, 'send.json'), JSON.stringify({ stdout: 'recorded testhost/human:3 for helper; the endpoint decides its delivery\nid: ebd5fd84\n' }));
+    expect(await main.wake('app-helper', 'are you there?')).toEqual({ outcome: 'pending', words: 'recorded testhost/human:3 for helper; the endpoint decides its delivery', id: 'ebd5fd84' });
+    writeFileSync(join(scene.root, 'send.json'), JSON.stringify({ code: 4, stderr: `sminos: no send: session ${HELPER.slice(0, 8)} does not fill seat work/helper, which holds 6d000000; nothing was recorded\n` }));
+    expect(await main.wake('app-helper', 'and now?')).toEqual({ outcome: 'refused', words: `no send: session ${HELPER.slice(0, 8)} does not fill seat work/helper, which holds 6d000000; nothing was recorded`, id: null });
+    expect(await main.wake('app-lead', 'not a thread')).toMatchObject({ outcome: 'refused', id: null }); // `lead` is no thread: nothing is sent
+    expect(runs().filter((run) => run.startsWith('["send"'))).toEqual([JSON.stringify(['send', '--session', HELPER, '--', HELPER, 'are you there?']), JSON.stringify(['send', '--session', HELPER, '--', HELPER, 'and now?'])]);
   });
 });

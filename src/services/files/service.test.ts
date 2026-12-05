@@ -2090,7 +2090,7 @@ describe('files saves outside the folders', () => {
     // N1.7: refused for a session with no other evidence; the control, the person's choice, which no form takes away
     it('a transcript whose only mention of the file is another `file:` form is refused; the person’s choice still opens it (N1.7)', async () => {
       const path = out('unnamed.txt');
-      await transcriptOf(A, [said(`[r](file://host${path}) [r](file://localhost${path}) [r](file:${path}) <file://${path}>`), said(`[r][l]\n\n[l]: file://${path}`)]);
+      await transcriptOf(A, [said(`[r](file://host${path}) [r](file://localhost:80${path}) [r](file:${path}) <file://${path}>`), said(`[r][l]\n\n[l]: file://${path}`)]);
       const files = outsideService();
       await expect(shown(files, A, path)).rejects.toThrow(new Error(OUT));
       expect(asked.transcript).toEqual([A]);
@@ -3401,6 +3401,36 @@ describe('files saves outside the folders', () => {
         }
       });
 
+      // `~` in a Markdown file is the home of the machine whose daemon follows it, as the window expands it
+      it('follows a `~` link of a Markdown file to the file under the machine’s home', async () => {
+        write(at('home', 'notes', 'kept.md'), 'kept at home\n');
+        write(guide(), '# Guide\n\n[kept](~/notes/kept.md)\n');
+        expect(await follow(followService(), at('home', 'notes', 'kept.md'))).toEqual(LINKED);
+      });
+
+      // The medium review's finding 3: a home reached through a link is expanded by its real path, the one the window (main's
+      // machineHome) and the transcript's search expand `~` with, so the canonical path the window asks for is followed
+      it('follows a `~` link under a home reached through a link to the file by its real path', async () => {
+        write(at('home', 'notes', 'kept.md'), 'kept at home\n');
+        symlinkSync(at('home'), at('home-link'));
+        write(guide(), '# Guide\n\n[kept](~/notes/kept.md)\n');
+        expect(await follow(followService({ home: () => at('home-link') }), at('home', 'notes', 'kept.md'))).toEqual(LINKED);
+      });
+
+      // The confirming review's finding 2: the home's real path is read once per service, never on each follow, so a slow
+      // mount holds no follow after the first and a link moved since is not read again
+      it('reads the home’s real path once: a home link moved after the first follow still expands to where it led', async () => {
+        write(at('home', 'notes', 'kept.md'), 'kept at home\n');
+        write(at('other-home', 'notes', 'kept.md'), 'kept elsewhere\n');
+        symlinkSync(at('home'), at('home-link'));
+        write(guide(), '# Guide\n\n[kept](~/notes/kept.md)\n');
+        const files = followService({ home: () => at('home-link') });
+        expect(await follow(files, at('home', 'notes', 'kept.md'))).toEqual(LINKED);
+        unlinkSync(at('home-link'));
+        symlinkSync(at('other-home'), at('home-link'));
+        expect(await follow(files, at('other-home', 'notes', 'kept.md'))).toEqual(NOT_LINKED);
+      });
+
       it('admits the file again after the daemon restarts: the store opened again from its file, and a new service (K2, K12)', async () => {
         expect(await follow(followService(), out('notes.txt'))).toEqual(LINKED);
         links = openLinks();
@@ -3705,9 +3735,9 @@ describe('files saves outside the folders', () => {
     });
 
     describe('the link, read as the click reads it (R3)', () => {
-      it('follows only an inline link: the path in prose, a code span, a fence, an autolink, a reference, a cell the window does not draw and an image link nothing (X3.1, K6)', async () => {
+      it('follows only an inline link or image: the path in prose, a code span, a fence, an autolink, a reference, a cell the window does not draw and a web image link nothing (X3.1, K6)', async () => {
         const P = out('notes.txt');
-        const forms = [`see ${P}`, `\`[r](${P})\``, `\`\`\`\n[r](${P})\n\`\`\``, `<${P}>`, `[x][l]\n\n[l]: ${P}`, `| a | b |\n|---|---|\n| x | y | [r](${P}) |`, `![x](${P})`];
+        const forms = [`see ${P}`, `\`[r](${P})\``, `\`\`\`\n[r](${P})\n\`\`\``, `<${P}>`, `[x][l]\n\n[l]: ${P}`, `| a | b |\n|---|---|\n| x | y | [r](${P}) |`, `![x](https://example.com${P})`];
         const files = followService();
         for (const form of forms) {
           write(guide(), `${form}\n`);
@@ -3716,6 +3746,14 @@ describe('files saves outside the folders', () => {
         expect(existsSync(linksFile)).toBe(false);
         write(guide(), `${forms.join('\n\n')}\n\n[c](${P})\n`);
         expect(await follow(files, P)).toEqual(LINKED);
+      });
+
+      // a shown file's image chip opens its source as its link does (Markdown's Link.tsx), so the image links it
+      it('follows an image whose source is the path', async () => {
+        const P = out('shot.png');
+        write(P, 'not a picture, invented\n');
+        write(guide(), `![the shot](${P})\n`);
+        expect(await follow(followService(), P)).toEqual(LINKED);
       });
 
       it('resolves a relative link against the source’s own folder, never one above or beside it (X3.2, K3)', async () => {

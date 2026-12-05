@@ -10,6 +10,7 @@ import { ENGINE_ROUTE_MACHINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL } f
 import * as z from 'zod';
 import { RELAY_URL } from '../engine-host/relay-url'; // P5 O7 M9
 import { WIRE_MINOR } from '@shared/ipc/wire';
+import { INTEREST_SHOWN_MINOR } from '@shared/ipc/schema/host'; // perf-under-load M12
 import type { AppSessionId } from '@shared/graph/ids';
 import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import { buildIdOf, procStartOf } from '../engine-host/supervisor-files';
@@ -489,16 +490,96 @@ describe('the interceptions', () => {
     const first = await scene.app();
     await first.request('host.interest', { sessions: ['a', 'b'] });
     const engine = scene.lastEngine();
-    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'] });
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'] }), 3_000, 'the welcome’s send'); // asked before the recycle's welcome, it goes up with it
     daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
     await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'] }));
     first.leave();
     await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['z'] }), 5_000, 'the departure’s union');
     const second = await scene.app();
     await second.request('host.interest', { sessions: ['c'] });
-    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['c', 'z'] });
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['c', 'z'] }), 3_000, 'the welcome’s send'); // asked before the recycle's welcome, it goes up with it
     // each recycled link starts with the union (an attach recycles)
     expect(engine.supervisor.connections.length).toBeGreaterThanOrEqual(4);
+  });
+
+  // perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §G, DL-52): the app's
+  // shown set goes upstream with the union; a remote viewer's sessions are shown (no reader reports whether its page is
+  // visible); an app that names none, or an engine host of an earlier minor, gets the set alone, today's reading
+  it('host.interest: the app’s shown set goes upstream with a remote viewer’s, which is shown', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the welcome’s send');
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'z'] }));
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['b'] }); // a tab switch
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b', 'z'], shown: ['b', 'z'] });
+    await app.request('host.interest', { sessions: ['a'] }); // an older app: all it holds is shown
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'z'] });
+  });
+
+  // M14's review: interest asked while the engine host's link has no welcome is kept, answered at once and sent whole at
+  // the next welcome; nothing waits on the welcome, which a failed recycle never brings
+  it('host.interest: asked while the link has no welcome, it is answered at once, and goes upstream whole at the welcome', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    expect(daemon.hosts.peer('engine-host'), 'the attach’s recycle under way').toBeNull();
+    expect(await app.request('host.interest', { sessions: ['a'], shown: ['a'] }, 1_000)).toMatchObject({ ok: true });
+    await until(() => JSON.stringify(scene.lastEngine().named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a'], shown: ['a'] }), 3_000, 'the welcome’s send');
+  });
+
+  it('host.interest: a recycle that never welcomes leaves no request waiting on it', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    expect(daemon.hosts.peer('engine-host'), 'the attach’s recycle under way').toBeNull();
+    scene.engineSpawn = { answer: 'silent' };
+    await scene.lastEngine().supervisor.die({ keepLock: true }); // the recycle fails; the relaunch never welcomes
+    expect(await app.request('host.interest', { sessions: ['a'], shown: ['a'] }, 1_000)).toMatchObject({ ok: true });
+    expect(app.closed).toBe(false);
+    expect(daemon.hosts.peer('engine-host')).toBeNull();
+  });
+
+  // M12's review: a report whose `shown` is malformed is answered as bad input by mawsd itself. It is not forwarded as
+  // it came (an older engine host would read its `sessions` alone and replace the union, dropping the readers' holds),
+  // and the last accepted report stands.
+  it('host.interest: a malformed shown is refused by mawsd, never forwarded, and the last report stands', async () => {
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await app.request('host.interest', { sessions: ['a'], shown: ['a'] });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a'], shown: ['a'] }), 3_000, 'the welcome’s send');
+    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'z'], shown: ['a', 'z'] }));
+    const sent = engine.named('host.interest').length;
+    for (const shown of [[1], 'a', [null]]) {
+      expect(await app.request('host.interest', { sessions: ['b'], shown })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    }
+    expect(await app.request('host.interest', { sessions: 'b' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(engine.named('host.interest')).toHaveLength(sent); // nothing went upstream
+    daemon.services.interest.report('viewer-1', ['y' as AppSessionId]); // the app's last accepted report still stands
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'y'], shown: ['a', 'y'] }));
+  });
+
+  // M12's confirming review: mawsd reads the report as the cross-build contract does: a key it does not know (a newer
+  // app of the same major) is dropped and the rest taken; a known key with a bad value is still refused
+  it('host.interest: an unknown optional key from a newer app is dropped, and the report taken', async () => {
+    await scene.start();
+    const app = await scene.app();
+    expect(await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'], later: ['b'] })).toMatchObject({ ok: true });
+    const engine = scene.lastEngine();
+    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the report, without the unknown key');
+    expect(await app.request('host.interest', { sessions: ['c'], shown: [1], later: true })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'], shown: ['a'] });
+  });
+
+  it('host.interest: an engine host of an earlier minor is sent the set alone', async () => {
+    scene.engineSpawn = { minor: INTEREST_SHOWN_MINOR - 1 };
+    const daemon = await scene.start();
+    const app = await scene.app();
+    await until(() => daemon.hosts.peer('engine-host') !== null);
+    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
+    expect(scene.lastEngine().named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'] });
   });
 
   it('host.stopAll parks the engine host (nothing respawns), and the next attach wakes a fresh one', async () => {

@@ -32,6 +32,10 @@
 // (`browserSnapshotApplied`) has every waiting row ask again. Closed (a handover's freeze, the exit order), it asks nothing.
 // The landing fix wave: before a due row starts to wait, browser work may settle what a dead producer held
 // (`browserCheck`, once per `fire`), and the row is read again; one it settled is released at once.
+//
+// perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §G, DL-52): each holder's
+// `shown` set is kept beside its set, for the fs service's release of a quiet follow (`shownUnion`). It holds no row:
+// the rule above reads the whole interest. A holder that names none shows its whole set (an older client).
 import type { AppSessionId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { ClientRef } from '@shared/ipc/client';
@@ -60,6 +64,7 @@ export class IdleRelease {
   private policy: { idleMs: number | null; activeSince: number | null; ignoreInterest: boolean } = { idleMs: null, activeSince: null, ignoreInterest: false };
   private readonly rows = new Map<EngineSession, RowClock>(); // live rows, with when each became eligible by state
   private readonly holders = new Map<string, ReadonlySet<AppSessionId>>(); // each holder's last full set
+  private readonly shownBy = new Map<string, ReadonlySet<AppSessionId>>(); // M12: what each holder that names it shows
   private readonly interestEnded = new Map<AppSessionId, number>(); // when each session last left the union
   private timer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
@@ -79,10 +84,10 @@ export class IdleRelease {
   }
 
   // `host.interest`: the holder's full set, replacing its previous one. A holder seen for the first time is followed to
-  // its end (at once for one already gone), which ends its whole set.
-  setInterest(holder: ClientRef, sessions: readonly AppSessionId[]): void {
+  // its end (at once for one already gone), which ends its whole set. M12: with what it shows, when it says.
+  setInterest(holder: ClientRef, sessions: readonly AppSessionId[], shown?: readonly AppSessionId[]): void {
     const fresh = !this.holders.has(holder.id);
-    this.replaceInterest(holder.id, new Set(sessions));
+    this.replaceInterest(holder.id, new Set(sessions), shown === undefined ? null : new Set(shown));
     if (fresh) holder.onGone(() => this.replaceInterest(holder.id, null));
   }
 
@@ -121,6 +126,13 @@ export class IdleRelease {
   // Every session some holder holds interest in now.
   interestUnion(): ReadonlySet<AppSessionId> {
     return this.union();
+  }
+
+  // M12: every session some holder shows now; a holder that names no shown set shows its whole set.
+  shownUnion(): ReadonlySet<AppSessionId> {
+    const all = new Set<AppSessionId>();
+    for (const [holderId, set] of this.holders) for (const id of this.shownBy.get(holderId) ?? set) all.add(id);
+    return all;
   }
 
   // O16 M5: whether the rule holds the session now, the reap's step reading it again: the release off, or interest held
@@ -165,10 +177,12 @@ export class IdleRelease {
     return false;
   }
 
-  private replaceInterest(holderId: string, next: ReadonlySet<AppSessionId> | null): void {
+  private replaceInterest(holderId: string, next: ReadonlySet<AppSessionId> | null, shown: ReadonlySet<AppSessionId> | null = null): void {
     const before = this.union();
     if (next === null) this.holders.delete(holderId);
     else this.holders.set(holderId, next);
+    if (next === null || shown === null) this.shownBy.delete(holderId);
+    else this.shownBy.set(holderId, shown);
     const after = this.union();
     const now = Date.now();
     for (const id of before) if (!after.has(id)) this.interestEnded.set(id, now);

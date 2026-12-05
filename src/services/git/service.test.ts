@@ -116,6 +116,22 @@ describe('git service answers status, branches, diff and log', () => {
     expect(status.gitDir).toBe(join(repo.root, '.git', 'worktrees', 'wt'));
   });
 
+  // board 951, Landing 3's xhigh review (scalpel-4#2): a status's read time is taken before its porcelain read, so two
+  // reads that overlap are ordered by what each saw, not by which finished last
+  it('takes its read time before the porcelain read, never after it', async () => {
+    let porcelainAt = 0;
+    const slowed: ExecFileFn = (file, args, options, callback) =>
+      execFile(file, args, options, (error, stdout, stderr) => {
+        if (args[2] !== 'status') return callback(error, String(stdout), String(stderr));
+        porcelainAt = Date.now();
+        setTimeout(() => callback(error, String(stdout), String(stderr)), 50); // a read that finishes late
+      });
+    const timed = new GitService({ env: repo.serviceEnv(), execFile: slowed });
+    const read = await timed.status(repo.root);
+    timed.dispose();
+    expect(Date.parse(read.checkedAt)).toBeLessThanOrEqual(porcelainAt);
+  });
+
   it('counts stashes without creating one', async () => {
     // The fixture stashes (a write); the service only lists.
     await repo.write('README.md', 'stashed\n');
