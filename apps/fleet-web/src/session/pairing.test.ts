@@ -86,7 +86,7 @@ describe('pairing this browser', () => {
     const refusals: Array<[string, RegExp]> = [
       [await codeFor({ hub: 'https://elsewhere.test' }), /for the hub at https:\/\/elsewhere\.test, not this site’s hub \(https:\/\/hub\.test\)/],
       [await codeFor({ org: 'org-other' }), /a device of another org/],
-      [await codeFor({ member: OTHER_MEMBER }), /a device of another member, not owner@example\.com’s in Fleet org/],
+      [await codeFor({ member: OTHER_MEMBER }), /a device of another account, not owner@example\.com’s in Fleet org/],
       ['smns-pair-v1.not-a-code', /is not a pairing code/],
     ];
     for (const [code, why] of refusals) await expect(controller.pair(code)).rejects.toThrow(why);

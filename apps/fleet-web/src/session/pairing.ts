@@ -108,7 +108,7 @@ export class PairingController {
     const code = decodePairingCode(text.trim());
     if (code === null) throw new PairingError('That is not a pairing code. Copy the whole code the Mac made: it starts smns-pair-v1.');
     if (code.hub !== site.hub) throw new PairingError(`That code is for the hub at ${code.hub}, not this site’s hub (${site.hub}).`);
-    if (code.org !== me.org.id || code.member !== me.member.id) throw new PairingError(`That code pairs a device of another ${code.org !== me.org.id ? 'org' : 'member'}, not ${me.member.email}’s in ${me.org.name}.`);
+    if (code.org !== me.org.id || code.member !== me.member.id) throw new PairingError(`That code pairs a device of another ${code.org !== me.org.id ? 'org' : 'account'}, not ${me.member.email}’s in ${me.org.name}.`);
 
     // The member's passkeys the head lists for this host: a browser that holds one is told so, and does not pair twice.
     const head = await this.deps.hub.orgState();

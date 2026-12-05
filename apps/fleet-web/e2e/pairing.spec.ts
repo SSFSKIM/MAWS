@@ -84,7 +84,7 @@ test('a code for another hub, another org or another member is refused before an
   for (const [patch, words] of [
     [{ hub: 'https://elsewhere.test' }, `That code is for the hub at https://elsewhere.test, not this site’s hub (${rig.hub.url}).`],
     [{ org: 'org-elsewhere' }, 'That code pairs a device of another org'],
-    [{ member: me.member.id.replace(/^./, (c) => (c === '0' ? '1' : '0')) }, 'That code pairs a device of another member'],
+    [{ member: me.member.id.replace(/^./, (c) => (c === '0' ? '1' : '0')) }, 'That code pairs a device of another account'],
   ] as const) {
     await fillCode(await codeFor(rig, patch));
     await expect(page.getByRole('alert')).toContainText(words);
