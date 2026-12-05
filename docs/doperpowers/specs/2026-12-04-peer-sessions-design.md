@@ -34,7 +34,7 @@ To see it working: in a session open in MAWS, ask it to run `sminos spawn helper
 - [x] (2026-12-04 21:37Z) M2: the Peers tool: the list, its disclosure and its states. Reviewed at medium (five findings fixed; the fix check clean at `858379a78` but one P3, a refresh at an engine's start, which M3 folds in). Landed on master as `b884eb0ab` (branch head `62fc455d5`), 2026-12-04.
 - [x] (2026-12-04 23:20Z) M3: the drill-in, the peer input and Open in tab. Reviewed at medium (eight findings and one spec divergence fixed, then two follow-ups; the last check clean at `fee0e5b36`). The find case is built (acceptance 18 checkable).
 - [x] (2026-12-05 02:53Z) M4: waking a stopped thread of this Mac. Reviewed at medium (seven findings fixed, then three from the fix check; the last check clean at `78011d092`; a pasted frame settling a receipt is in the tech-debt tracker). The live cases (a long turn kept, a refilled seat receiving nothing) run in M5's acceptance, `test/live/peers-wake.live.test.ts`.
-- [ ] M5: acceptance on the owner's machines.
+- [ ] M5: acceptance on the owner's machines. *So far:* the owner's steps are written as [the checklist](2026-12-04-peer-sessions-acceptance-checklist.md). Part A is the MacBook's app once a swap carries M3 and M4, done by the owner, because the landing session ruled out driving it and out a second instance beside it, which would share `mawsd`'s launchd unit. Part B is the mini, viewed from the MacBook. Part C is a VM, the owner's call. The live wake file waits on the owner's word for a paid live run on the mini. Items 12, 13, 14, 16's bound and 17's second half are proposed to the landing session as proven by their tests.
 
 ## Terms
 
