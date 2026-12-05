@@ -4,7 +4,7 @@
 >
 > **Built on the hosted store** (`docs/doperpowers/specs/2026-12-03-hosted-store-design.md`, sections 4, 5, 8 and 12). H0 and H1 have landed (`apps/org-protocol/src/store*.ts`; H1 whole at master `15b48ff9d`, #1037): Z4 as `apps/org-protocol/src/store-member.ts` holds it is what the page is built against, shape for shape. H1's behaviour that its plan did not foresee is folded in "H1 as it landed" below.
 >
-> **Written against:** MAWS master at `693a5cefb`, and refreshed at the start of the build against master `15b48ff9d` (H1 whole), merged into this branch: every symbol of H1 and the hub this document names was found there as named (`store-member.ts`, `store-session.ts`, `store-press.ts`, `store-answer.ts`, `test/support/local.ts`'s `startLocalHub`, `store-member.ts`'s private constructor with `owner` and `join`, `deploy.ts`'s `workerWrangler`, `wranglerEnv`, `writeRunConfig` and `storeDeploy` reading `DESK_STORE_SITES`, `access.ts`'s `accessPlan`, `config.ts`'s `checkTestTarget`). B7's `src/shared/sealed-frame/` is not on master yet, so `INTERIM_FRAME_POLICY` stands.
+> **Written against:** MAWS master at `693a5cefb`, and refreshed at the start of the build against master `15b48ff9d` (H1 whole), merged into this branch: every symbol of H1 and the hub this document names was found there as named (`store-member.ts`, `store-session.ts`, `store-press.ts`, `store-answer.ts`, `test/support/local.ts`'s `startLocalHub`, `store-member.ts`'s private constructor with `owner` and `join`, `deploy.ts`'s `workerWrangler`, `wranglerEnv`, `writeRunConfig` and `storeDeploy` reading `DESK_STORE_SITES`, `access.ts`'s `accessPlan`, `config.ts`'s `checkTestTarget`). B7's `src/shared/sealed-frame/` reached master before the first landing (merged at `4862ced72`), and the frame host imports its `SEALED_FRAME_POLICY`.
 >
 > **Advice taken, and from whom.** Each decision below is this document's and says why. *The landing session,* which holds the hub and advises on `src/main/org/`: where the passkey rule lives and what it may judge, the test support's seam, the Access plan's shape, the site's host as a deploy input alone. *CI-opt:* the gate's lines ride in this child's first pull request. *ux-wave:* the shell's look, ten answers. *B7's holder:* the frame's policy has no popup token.
 
@@ -30,7 +30,7 @@ It is the first part of Fleet Web. The fleet and the message inbox are FV4's and
 - [x] (2026-12-04) M3 — Pairing, and the Mac that refuses a passkey already listed. `0d4228652`..`963531dac`; gate run 47471003909 green on `static,unit,e2e:fleet-web`; reviewed clean, its three display findings logged in `docs/tech-debt-tracker.md`. `e2e:desk-web-hub` (the real `admin pair` under desk-web's `cards-device`) green on the hosted Macs at `2a137a67c`, run 47480245795.
 - [x] (2026-12-04) M4 — Signing in, and the store as the page reads it. `e50dbbe65`, review fix `0c1797667`; gate run 47485008464 green on `static,unit,e2e:fleet-web`; reviewed clean, its logged findings in `docs/tech-debt-tracker.md`.
 - [x] (2026-12-05) M5 — The shell, its places, push and install. `d15c40299`; review fixes, the sign-out ruling and ux-wave's word pass `724502b40`..`78eefa8e1`; the re-review's three retirement findings fixed at `c7aca25ea` (gate run 47548337700 green), which the first landing's branch review reads specifically. Logged findings in `docs/tech-debt-tracker.md`.
-- [ ] M6 — The deploy's part, and the first landing. The deploy's part built (`baa22ac59`..`b7af0c284`; gate run 47545423632 green); in review.
+- [x] (2026-12-05) M6 — The deploy's part: `baa22ac59`..`b7af0c284`, review fixes `3deb45f4b` and `8a358b89c`; logged findings in `docs/tech-debt-tracker.md`. Master `faf667635` merged at `4862ced72`; B7's `SEALED_FRAME_POLICY` replaces the interim copy at `b39b8c92e` (gate run 47552126351 green on `static,unit,probes,e2e:fleet-web`).
 - [ ] The first landing's branch review (doperpowers:review-code, high), its gates, its pull request, whose number goes to CI-opt for the gate's lines. The merge is the landing session's.
 - [ ] The owner's staging acts 1 to 4 ("What the owner does").
 - [ ] M7 — Tasks and Questions mounted. Blocked: H7 on master, with H3 for tasks and H4 for questions.
@@ -375,7 +375,7 @@ type FramesEnv = { SITE_ORIGIN: string };
 export function frameDocument(siteOrigin: string): string;              // the one document of a deployment, its script inline
 
 // policy.ts
-export const INTERIM_FRAME_POLICY: string;                              // until B7's SEALED_FRAME_POLICY is on master; then deleted
+// the frame's policy is B7's SEALED_FRAME_POLICY (src/shared/sealed-frame/policy.ts), imported by path since master holds it (the first landing's merge)
 export function siteHeaders(host: string, frameOrigin: string): Record<string, string>;
 export function frameHeaders(siteOrigin: string): Record<string, string>;
 ```
@@ -400,7 +400,7 @@ What `forwards` hands to `HUB`, and nothing else:
 
 `'self'` stays only where a stored file is meant to be read: a picture, a video, a fetch.
 
-`frameHeaders`: `Content-Type: text/html; charset=utf-8`; `Content-Security-Policy:` the frame's policy followed by `; frame-ancestors <site origin>`; `X-Content-Type-Options: nosniff`; `Referrer-Policy: no-referrer`; `Cache-Control: no-store`. No `X-Frame-Options`, and nothing of the site's policy. `INTERIM_FRAME_POLICY` is B7's constant as its first landing holds it:
+`frameHeaders`: `Content-Type: text/html; charset=utf-8`; `Content-Security-Policy:` the frame's policy followed by `; frame-ancestors <site origin>`; `X-Content-Type-Options: nosniff`; `Referrer-Policy: no-referrer`; `Cache-Control: no-store`. No `X-Frame-Options`, and nothing of the site's policy. The frame's policy is B7's `SEALED_FRAME_POLICY`, imported since master holds it (the interim copy is gone):
 
     sandbox allow-scripts; default-src https: wss: data: blob: 'unsafe-inline' 'unsafe-eval'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'
 
