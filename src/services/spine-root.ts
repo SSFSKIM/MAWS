@@ -74,6 +74,7 @@ import { createChannelsService, type ChannelsService } from './channels/service'
 import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
 import { startBoardWaker, wakeOn, type BoardWaker } from './task-board/waker'; // the Task Board's B3 M4
 import { feedBoardItems } from './task-board/attention'; // the Task Board's B3 M3
+import { createTaskTexts } from './task-board/texts'; // the Task Board's B7c
 import { startSheetTeller } from './sheet/owed'; // the question sheet's C5 M4
 import { startLibrary } from './library';
 import { registerLibraryReads } from './library/files';
@@ -856,8 +857,18 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     const unfollow = followView(links, spineView.view);
     parts.push(['file links', unfollow]);
   }
+  // The Task Board's B7c (MAWS #1055): the texts a session wrote on the board, which files' admission by name asks where
+  // its transcript names a path by no counted form; from the watch's snapshot and one closed read a board change, never a
+  // run of sminos at a check, and the session's record as the index holds it (none while the index is not read)
+  const textsBoard = taskBoard;
+  const taskTexts =
+    textsBoard !== undefined && boardWatch !== undefined
+      ? createTaskTexts({ watch: boardWatch, closed: () => textsBoard.closed(), session: (appId) => (spineView.view.unavailable() !== null ? null : index.sessions.get(appId)) })
+      : null;
+  if (taskTexts !== null) parts.push(['task board texts', () => taskTexts.stop()]);
   const checkouts = startCheckouts({
     view: spineView.view, bus, clientPort: deps.clientPort, engineEnv, env: deps.env, uploadRoots,
+    ...(taskTexts !== null && { namedTexts: [taskTexts] }),
     // UX wave U6c (docs/doperpowers/plans/2026-11-12-ux-wave-U6c-linked-file.md, decision 13): files' admission by name
     // reads the session's transcript: the path the index keeps when it is the record's engine session's file (not the
     // one before a /clear), else where the engine writes it; none while the index is not read (launch mode scenario, a

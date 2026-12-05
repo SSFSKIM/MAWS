@@ -15,7 +15,7 @@ import { allowlistOf } from './files/allowlist';
 import type { FileGrants } from './files/grants';
 import type { FileLinks } from './files/links';
 import { createIgnoreCheck } from './files/ignored';
-import { createNamedPaths } from './files/named';
+import { createNamedPaths, type NamedTextProvider } from './files/named';
 import { registerFilesHandlers } from './files/register';
 import type { FilesService } from './files/service';
 import { createUpload, createUploadReader, scheduleUploadSweep } from './files/upload';
@@ -56,6 +56,9 @@ export interface CheckoutsDeps {
   // and platform as `machine.folders.list` reads them, which another machine's outside acts walk under; absent: the
   // service's own (`machineHome`, this process's platform)
   where?: Home;
+  // The Task Board's B7c (MAWS #1055): texts a session wrote outside its transcript (the task board's: ./task-board/texts.ts),
+  // which files' admission by name asks where the transcript names a path by no counted form; absent: none
+  namedTexts?: readonly NamedTextProvider[];
 }
 
 export interface CheckoutsRoot extends Settling {
@@ -63,7 +66,7 @@ export interface CheckoutsRoot extends Settling {
   stop(): void;
 }
 
-export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRoots, transcript, chain, grants, links, sent, own, where }: CheckoutsDeps): CheckoutsRoot {
+export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRoots, transcript, chain, grants, links, sent, own, where, namedTexts }: CheckoutsDeps): CheckoutsRoot {
   // The read-only git service (C4 M6): git.* for any directory in a repository, and git.changed for watched roots
   const git = new GitService({ emit: (change) => void bus.emit('git.changed', change), log: (line) => console.log(line) }); // P5 O3-E: [git] lines in mawsd's log
   registerGitHandlers(git, bus);
@@ -88,8 +91,9 @@ export function startCheckouts({ view, bus, clientPort, engineEnv, env, uploadRo
   // a listing git ignores, one bounded check per listing, at most four at once; its runs end at the stop, before files'
   const ignore = createIgnoreCheck();
   // one search for the daemon: the session's own transcript (`names`) and, UX wave U6b-4c (Interfaces §E), one of its
-  // subagents' for a follow that names the agent (`namesInAgent`), sharing its slot, its queue and its memory
-  const named = createNamedPaths({ transcript, ...(chain !== undefined && { chain }) });
+  // subagents' for a follow that names the agent (`namesInAgent`), sharing its slot, its queue and its memory; B7c: and,
+  // where the transcript does not name it, the texts the session wrote on the task board
+  const named = createNamedPaths({ transcript, ...(chain !== undefined && { chain }), ...(namedTexts !== undefined && { providers: namedTexts }) });
   const files = registerFilesHandlers(allowlistOf(view), {
     bus,
     emit: (payload) => void bus.emit('files.changed', payload),
