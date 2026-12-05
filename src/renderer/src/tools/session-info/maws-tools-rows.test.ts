@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { record, status } from '../../../../../test/support/builders';
+import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // the question sheet's C7
 import { mawsToolsRows } from './model';
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, A4 and §H): Session info's Engine section names the
-// set of a session MAWS is running, from its record (absent: the full set); for a session with no engine status, which
-// MAWS may never have launched, it guesses none.
+// set of a session MAWS is running; for a session with no engine status, which MAWS may never have launched, it guesses
+// none. The question sheet's C7 (the flip): the set is the launch's, as its status says it, and the record's (absent: the
+// full set) only where an older host's status says none.
 describe("Session info's MAWS tools rows", () => {
   it('names every group and MAWS’s question for a running session at the full set', () => {
     expect(mawsToolsRows(record('s'), status('s'))).toEqual([
@@ -28,5 +30,27 @@ describe("Session info's MAWS tools rows", () => {
 
   it('draws no rows for a session with no engine status', () => {
     expect(mawsToolsRows(record('s'), null)).toEqual([]);
+  });
+
+  // The question sheet's C7: a session started before the flip, its record's set MAWS's question, resumed after it
+  it('names the set the launch is served over the record’s: a record with MAWS’s question and a launch served Default', () => {
+    const rec = record('s', { mawsTools: { ...FULL_MAWS_TOOL_SET } });
+    expect(mawsToolsRows(rec, { ...status('s'), mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } })).toEqual([
+      { label: 'MAWS tools', value: 'Artifacts, Documents, Dashboards, Auxiliary' },
+      { label: 'Question tool', value: 'Default' },
+    ]);
+    expect(mawsToolsRows(record('s'), { ...status('s'), mawsTools: { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'engine' } })).toEqual([
+      { label: 'MAWS tools', value: 'Auxiliary' },
+      { label: 'Question tool', value: 'Default' },
+    ]);
+  });
+
+  it('names MAWS’s question for a launch that keeps it, whatever the record says, and the record’s set for a status with none', () => {
+    const rec = record('s', { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } });
+    expect(mawsToolsRows(rec, { ...status('s'), mawsTools: FULL_MAWS_TOOL_SET })[1]).toEqual({ label: 'Question tool', value: 'MAWS' });
+    const older = status('s');
+    expect(older).not.toHaveProperty('mawsTools'); // an older host's status
+    expect(mawsToolsRows(rec, older)[1]).toEqual({ label: 'Question tool', value: 'Default' });
+    expect(mawsToolsRows(record('s'), older)[1]).toEqual({ label: 'Question tool', value: 'MAWS' });
   });
 });
