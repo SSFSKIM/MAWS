@@ -155,13 +155,31 @@ beforeAll(() => {
   });
 });
 
-afterAll(() => {
+// Whether an engine process still runs in the scratch repository, by the harness's own session records: an engine
+// that exits rewrites the person's `.claude.json` with its project's key, so the key is removed only after the last.
+function engineRunsHere(): boolean {
+  const records = join(homedir(), '.claude', 'sessions');
+  for (const file of existsSync(records) ? readdirSync(records).filter((name) => name.endsWith('.json')) : []) {
+    try {
+      const record = JSON.parse(readFileSync(join(records, file), 'utf8')) as { cwd?: string; pid?: number };
+      if (record.cwd !== repo || typeof record.pid !== 'number') continue;
+      process.kill(record.pid, 0);
+      return true;
+    } catch {
+      // a record being rewritten, or its process gone
+    }
+  }
+  return false;
+}
+
+afterAll(async () => {
   if (reason !== '') return;
   for (const alias of spawned) sminos('retire', alias);
+  for (const end = Date.now() + 60_000; engineRunsHere() && Date.now() < end; ) await sleep(1_000);
   if (repo !== '') untrustScratch(ownerClaudeJson(env), repo);
   for (const dir of [projectDir, ...transcriptDirs]) if (dir.includes('maws-peers-live-')) rmSync(dir, { recursive: true, force: true });
   rmSync(scratch, { recursive: true, force: true });
-});
+}, 300_000); // three retires and the engines' exit
 
 describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${reason === '' ? '' : ` (skipped: ${reason})`}`, () => {
   it(
