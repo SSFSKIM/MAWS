@@ -11,6 +11,7 @@ import { inTurn, type StageAnswer } from '@shared/attached-files/stage';
 import { lineText } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardRead, BoardTask } from '@shared/task-board/model';
 import { DEFAULT_BOARD_VIEW } from '@shared/task-board/view';
+import { BOARD_WORDS } from './copy';
 import type { TaskBoardHost } from './host';
 import { answered, detach, DRAFT_FILES_MAX, press, taskMemory } from './memory';
 import { keptMemory, useKeptMemory, type KeptMemory } from './test-support/kept-memory';
@@ -518,6 +519,40 @@ describe('what the board sends, as the memory it shares stands (round 2)', () =>
     expect(host.lines).toHaveLength(1);
     expect(taskMemory(kept.get(), 't1').queued).toBeNull();
     expect(taskMemory(kept.get(), 't1').pending).toBeNull(); // answered: applied
+  });
+
+  // What the door answered a press sent from a staging's end, the board left: kept with the task's draft in the
+  // surface's memory, so the card mounted anew says it as the card left would have
+  it.each([
+    ['busy', { ok: false, why: 'busy', message: 'The board was busy; send again.' }],
+    ['refused', { ok: false, why: 'refused', message: 'the door is closed' }],
+  ] as const)('a press sent once the board was left and answered %s: the card mounted anew says so as the mounted card does, the draft kept', async (_name, answer) => {
+    const said = async (unmount: boolean) => {
+      const host = filesHost();
+      const kept = keptMemory();
+      const view = render(<Surface host={host} kept={kept} />);
+      await pick(new File([PNG], 'shot.png'));
+      fireEvent.change(field(), { target: { value: 'this is what I see' } });
+      fireEvent.click(button('Comment')!);
+      await settle();
+      host.answer(() => answer);
+      if (unmount) view.unmount();
+      await answerStaging(host, 0, { ok: true, file: SHOT });
+      await vi.waitFor(() => expect(host.lines).toHaveLength(1));
+      await settle();
+      if (unmount) render(<Surface host={host} kept={kept} mount={1} />);
+      const card = cardOf('t1');
+      const shown = { text: card.textContent, note: (field() as HTMLTextAreaElement).value, tiles: tiles() };
+      cleanup();
+      return shown;
+    };
+    const stayed = await said(false);
+    const left = await said(true);
+    expect(left).toEqual(stayed);
+    expect(left.text).toContain(answer.why === 'busy' ? `${BOARD_WORDS.notSent}` : BOARD_WORDS.refused(answer.message));
+    expect(left.text).toContain(answer.message);
+    if (answer.why === 'busy') expect(left.text).not.toContain(BOARD_WORDS.answerLost);
+    expect(left.note).toBe('this is what I see');
   });
 
   // Files stage one after another (the surfaces' `inTurn`): one taken out while it waits for its turn is never uploaded

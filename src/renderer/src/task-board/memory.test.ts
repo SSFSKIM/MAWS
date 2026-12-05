@@ -83,7 +83,7 @@ describe('press (P11, P12)', () => {
   it('makes a line the door reads, and keeps it pending under its key', () => {
     const { memory, line } = press(withNote('logged in with account B'), pinTask(), 'done', KEY, null);
     expect(readLine(JSON.stringify(line))).toEqual(line);
-    expect(taskMemory(memory, 't1')).toEqual({ note: 'logged in with account B', wake: null, files: [], queued: null, pending: { key: KEY, line, state: 'sending' }, verdict: null, seen: null });
+    expect(taskMemory(memory, 't1')).toEqual({ note: 'logged in with account B', wake: null, files: [], queued: null, pending: { key: KEY, line, state: 'sending' }, verdict: null, trouble: null, seen: null });
   });
 
   it('a Done with no note says nothing: its text is empty', () => {

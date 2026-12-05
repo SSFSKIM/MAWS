@@ -66,6 +66,9 @@ export interface TaskMemory {
   // `held` (B7's Y35): a line with files the connection cannot take now, kept unsent under its key until one can
   pending: { key: string; line: BoardActLine; state: 'sending' | 'not-sent' | 'held' } | null;
   verdict: BoardVerdict | BoardReopenVerdict | BoardFileMissing | null; // what the door answered the last act, to be read
+  // the last act the door did not apply, as the card says it (`actTrouble`): kept with the draft, so a card mounted anew
+  // after an act sent while the person was elsewhere says what a card left open would have
+  trouble: ActTrouble | null;
   seen: number | null; // the seq a `seen` was sent for in this viewing (P13), null while this viewing has sent none
 }
 
@@ -74,7 +77,15 @@ export interface BoardMemory {
   second: readonly { task: string; state: 'done' | 'declined' | 'withdrawn' | 'open' }[]; // K15's notes, an act that came second (B6's K28: a Reopen of a task already open)
 }
 
-export const EMPTY_TASK_MEMORY: TaskMemory = { note: '', wake: null, files: [], queued: null, pending: null, verdict: null, seen: null };
+/** Why the task's last act was not applied, under its key: the door's or the host's words, whether they say no act can be sent, and whether the door answered at all (a `failed` call's answer may have been lost after the door applied it). */
+export interface ActTrouble {
+  key: string;
+  message: string;
+  cannot: boolean;
+  answered: boolean;
+}
+
+export const EMPTY_TASK_MEMORY: TaskMemory = { note: '', wake: null, files: [], queued: null, pending: null, verdict: null, trouble: null, seen: null };
 export const EMPTY_BOARD_MEMORY: BoardMemory = { tasks: {}, second: [] };
 
 /** A task's memory, or an untouched one. */
@@ -158,6 +169,18 @@ export function answered(memory: BoardMemory, key: string, result: BoardActResul
   const second = verdict.verdict === 'open' ? 'open' : verdict.verdict === 'closed' && (verdict.state === 'done' || verdict.state === 'declined' || verdict.state === 'withdrawn') ? verdict.state : null;
   if (second === null) return next;
   return { ...next, second: [...next.second.filter((entry) => entry.task !== task), { task, state: second }] };
+}
+
+/**
+ * The task's trouble after the door's answer to `line`: none once a call was answered whole; otherwise why, whether it
+ * says no act can be sent (`cannot`), and whether the door answered at all. A `failed` call is not answered, and nor is
+ * a retry of a key whose answer was lost before, whatever the retry is told: it says only that the retry applied nothing.
+ */
+export function actTrouble(memory: BoardMemory, line: BoardActLine, result: BoardActResult, cannot: boolean): BoardMemory {
+  const { trouble } = taskMemory(memory, line.task);
+  if (result.ok) return trouble === null ? memory : withTask(memory, line.task, { trouble: null });
+  const lost = trouble?.key === line.key && !trouble.answered;
+  return withTask(memory, line.task, { trouble: { key: line.key, message: result.message, cannot, answered: result.why !== 'failed' && !lost } });
 }
 
 /**

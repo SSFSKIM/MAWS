@@ -29,7 +29,7 @@ import type { BoardActLine, BoardActResult, BoardRead, BoardTask } from '@shared
 import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
-import { again, answered, attach, carriesFiles, checked, detach, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
+import { actTrouble, again, answered, attach, carriesFiles, checked, detach, hold, opened, press, pressQueued, queue, queuedState, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
 import { NOTE_MAX, TaskCard, type TaskAct } from './TaskCard';
 import { ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead } from './TaskList';
 import { cutTo } from './words';
@@ -63,8 +63,6 @@ export interface TaskBoardProps {
 }
 
 const CANNOT = new Set(['not-installed', 'not-runnable', 'old-sminos']);
-// A record without one key
-const without = <T,>(record: Readonly<Record<string, T>>, key: string): Record<string, T> => Object.fromEntries(Object.entries(record).filter(([entry]) => entry !== key));
 const appliedFor = (result: BoardActResult, key: string) => result.ok && result.verdicts.some((verdict) => verdict.key === key && verdict.verdict === 'applied');
 
 // The board's own width, measured where it lays out; wide until measured
@@ -102,11 +100,6 @@ export function TaskBoard(props: TaskBoardProps) {
   // under
   const [picked, setPicked] = useState<{ tab: BoardTab; chosen: string | null } | null>(null);
   const [search, setSearch] = useState('');
-  // the door last said of an act that it did not apply, by task: why, whether no act can be sent, and whether the door
-  // answered at all, for the act's key (a `failed` act's answer may have been lost after the door applied it, and a retry
-  // of that key that the door answers `busy` says only that the retry applied nothing: the key's answer stays lost
-  // until a verdict comes)
-  const [troubles, setTroubles] = useState<Readonly<Record<string, { key: string; message: string; cannot: boolean; answered: boolean }>>>({});
   // the seenSeq a viewing began from, by task, where this viewing sent a `seen`: its new comments stay marked (K11)
   const [seenFrom, setSeenFrom] = useState<Readonly<Record<string, number>>>({});
   const viewed = useRef<string | null>(null); // the task whose viewing is the present one
@@ -207,12 +200,8 @@ export function TaskBoard(props: TaskBoardProps) {
     if (epoch() !== pairedAt) return; // the memory the line was pressed in is let go
     // not had while the connection stopped taking files: held, never let go as answered
     if (carriesFiles(line) && !result.ok && result.why === 'failed' && !host.takesFiles) return onMemory((current) => hold(current, line.key));
-    onMemory((current) => answered(current, line.key, result));
-    setTroubles((current) => {
-      if (result.ok) return without(current, line.task);
-      const lost = current[line.task]?.key === line.key && !current[line.task]!.answered; // this key's answer was lost before
-      return { ...current, [line.task]: { key: line.key, message: result.message, cannot: CANNOT.has(result.why), answered: result.why !== 'failed' && !lost } };
-    });
+    // what the door said, kept with the draft in the surface's memory, whichever board, if any, is mounted by then
+    onMemory((current) => actTrouble(answered(current, line.key, result), line, result, !result.ok && CANNOT.has(result.why)));
     if (result.ok) onActed?.(line.task);
   }
 
@@ -349,7 +338,7 @@ export function TaskBoard(props: TaskBoardProps) {
     }
     const { task, set, files } = chosenCard;
     const kept = taskMemory(memory, task.id);
-    const failed = troubles[task.id];
+    const failed = kept.trouble;
     return (
       <div
         className="min-w-0"
@@ -366,8 +355,8 @@ export function TaskBoard(props: TaskBoardProps) {
           updated={task.updated || kept.seen !== null}
           since={kept.seen !== null ? (seenFrom[task.id] ?? task.seenSeq) : task.seenSeq}
           cannot={failed?.cannot ? failed.message : boardCannot}
-          trouble={failed !== undefined && !failed.cannot ? failed.message : null}
-          unanswered={failed === undefined || !failed.answered}
+          trouble={failed !== null && !failed.cannot ? failed.message : null}
+          unanswered={failed === null || !failed.answered}
           canReopen={host.takesReopen}
           canAttach={host.stage !== undefined && host.admit !== undefined && host.takesFiles}
           now={now}
