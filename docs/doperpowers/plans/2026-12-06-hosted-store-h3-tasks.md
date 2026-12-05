@@ -370,9 +370,9 @@ export type TaskSource = {
   stamp(): Promise<string | null>;                         // boardStamp of the store's file, the machine's local date, the wake switch; no spine; null: no sminos home
   statNow(): string | null;                                // the store's file as boardStamp words it, by a synchronous stat; null until the home is known
   watch(changed: () => void): () => void;                  // the store's directory; no spine
-  whole(): Promise<TaskWhole | null>;                      // null: it could not be read
+  whole(): Promise<TaskWhole | null>;                      // null: it could not be read, or the service's home is not the seam's
   doorSet(): Promise<number | null>;                       // the service's setVersion()
-  hand(text: string): Promise<TaskHanded>;
+  hand(text: string, stands: () => boolean): Promise<TaskHanded>;   // stands: T7's look, asked synchronously once the command is found and before it is spawned; false launches nothing, { ran: false, why: 'moved' }
   file(id: string, offset: number, length: number): Promise<BoardFileRead>;
 };
 export const TASK_STORE_TIMING = { linkWaitMs: 10_000 } as const;
@@ -382,7 +382,7 @@ export type TaskStoreOptions = { source: TaskSource; on: boolean; timing?: Parti
 // src/services/task-board/service.ts
 export interface TaskBoardStore {
   whole(): Promise<({ ok: true } & TaskWhole) | { ok: false; why: BoardUnreadable; detail: string }>;
-  handLine(text: string): Promise<TaskHanded>;
+  handLine(text: string, stands: () => boolean): Promise<TaskHanded>;   // stands is the runner's `allowed`
 }
 export function createTaskBoardServiceWithStore(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles & TaskBoardStore;   // what the spine builds and holds
 export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles;                       // B7's type, kept: a wrapper of the above
@@ -400,7 +400,7 @@ export function taskExtras(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn, e
 
 `BoardFileRead` and `BoardUnreadable` are `src/shared/task-board/model.ts`'s, imported as types.
 
-*As built at M2.* The widened service is a second name, `createTaskBoardServiceWithStore`, and `createTaskBoardService` keeps B7's type as a wrapper of it: widening the first name's type broke an `as` cast in `watch.test.ts`, which clause 15 forbids editing. A merge of master that edits the service function's header lands on the `WithStore` function. `readStoreTask` also refuses a task RFC 8785 cannot write, a closed task with no `closed.at` and a file `isStoreBytes` refuses; T3's file order (own, then comments' and outcomes' newest first) holds always, not only past 64. `handLine` skips printed lines that are not JSON objects and answers `{ ran: false, why: 'not-one-line' }` for a text holding a line break. `whole()` takes `set` only as a positive integer (absent: null). The seam's stamp is `<boardStamp>|<local date>|wakes` or `…|no-wake`; its watch follows `<home>/tasks` alone; it asks the home and both switches once each. The marker is written whenever the kind is on; a failed write is logged by its code and the kind still turns on.
+*As built at M2.* The widened service is a second name, `createTaskBoardServiceWithStore`, and `createTaskBoardService` keeps B7's type as a wrapper of it: widening the first name's type broke an `as` cast in `watch.test.ts`, which clause 15 forbids editing. A merge of master that edits the service function's header lands on the `WithStore` function. `readStoreTask` also refuses a task RFC 8785 cannot write, a closed task with no `closed.at` and a file `isStoreBytes` refuses; T3's file order (own, then comments' and outcomes' newest first) holds always, not only past 64. `handLine` skips printed lines that are not JSON objects and answers `{ ran: false, why: 'not-one-line' }` for a text holding a line break. `whole()` takes `set` only as a positive integer (absent: null). The seam's stamp is `<boardStamp>|<local date>|wakes` or `…|no-wake`; its watch follows `<home>/tasks` alone; it asks the home and both switches once each. The marker is written whenever the kind is on, and is a precondition of on: where it cannot be written the error code is logged and the source is handed over off, so the board never syncs without a way to withdraw it (the review's finding; the composite's writer agreed, 2026-12-05). *One home.* `SpineRoot` gains `taskBoardHome?: () => Promise<string | null>`, the home that root's service was made under (the service gains no `home()`: a guard in `service.test.ts` refuses one). The seam's `whole`, `hand` and `file` reach the service only where that home is the seam's own; else `whole` is null, `hand` answers `moved` and `file` fails. `doorSet` is not tied to the home. So the daemon's home (`sheetHome`) and the spine's must agree, or the kind reads and presses nothing, which fails closed. A task with no `outcomes` or no `comments` does not read; an absent `reopens` reads as none (readers before set 6 omit it); `files` is required where it is read (set 7 on).
 
 ### The kind (`src/endpoint/tasks/kind.ts`)
 
