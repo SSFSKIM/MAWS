@@ -68,7 +68,7 @@ They are logged in `docs/tech-debt-tracker.md` (the FV1 rows) and listed in the 
 
 ## Not done here
 
-- The plan's `Outcomes & Retrospective` is written at the finish, after M8, as the plan says. This report holds the first landing's account. A plan commit now would move the gated head.
+- The plan's `Outcomes & Retrospective` is written at the finish, after M8, as the plan says. This report holds the first landing's account.
 - The owner's acts 1 to 4 go to the owner's board through the dispatching session, which holds them. Act 1 has been asked.
 - M7 and M8 wait for H7, H3 and H4.
 
