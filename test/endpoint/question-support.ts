@@ -7,6 +7,7 @@
 import type { SeenWhat } from '../../src/endpoint/rl10/members';
 import { refIn, sheetStamps } from '../../src/mawsd/question-seam';
 import { readRecord } from '../../src/services/sheet/reader';
+import type { SheetModel } from '@shared/sheet/model';
 import { sheetCalm, type QuestionSheetRead, type QuestionSource } from '@shared/sheet/store-source';
 import { FakeRecords } from './fleet-support';
 
@@ -33,16 +34,30 @@ export class SheetSourceFake implements QuestionSource {
   stampCalls = 0;
   /** Where set, `read` awaits it after reading the records (a read made, its answer held). */
   gate: Promise<void> | null = null;
-  /** Called at the start of each `read`. */
+  /** Called at the start of each `read`, and by a read once it waits at `gate`, its records read. */
   onRead: (() => void) | null = null;
+  onGated: (() => void) | null = null;
   /** Records whose read answers `busy` (files that could not be paired). */
   readonly busy = new Set<string>();
+  /** Where set, the next `stamps` call awaits it after stamping (a stamp's disk stats still pending), and takes it, so one call alone is held. */
+  stampGate: Promise<void> | null = null;
+  /** Called by a `stamps` call held at `stampGate`, once it is waiting. */
+  onStampHeld: (() => void) | null = null;
+  /** Where set, each model `read` answers is passed through it: what another build's projection would have made of the record. */
+  project: ((model: SheetModel) => SheetModel) | null = null;
 
   constructor(readonly home: string) {}
 
   async stamps() {
     this.stampCalls += 1;
-    return sheetStamps(this.home);
+    const stamped = await sheetStamps(this.home);
+    const gate = this.stampGate;
+    this.stampGate = null;
+    if (gate !== null) {
+      this.onStampHeld?.();
+      await gate;
+    }
+    return stamped;
   }
   watch(changed: () => void): () => void {
     this.#watchers.add(changed);
@@ -67,9 +82,12 @@ export class SheetSourceFake implements QuestionSource {
       if (read === null) continue;
       if ('busy' in read) return null;
       if ('unreadable' in read) out.push({ storage, is: 'unreadable', keeper: read.kept?.keeper ?? null, keeperGen: read.kept?.keeperGen ?? 0 });
-      else if (!sheetCalm(read.model)) out.push({ storage, is: 'model', model: read.model });
+      else if (!sheetCalm(read.model)) out.push({ storage, is: 'model', model: this.project?.(read.model) ?? read.model });
     }
-    if (this.gate !== null) await this.gate;
+    if (this.gate !== null) {
+      this.onGated?.();
+      await this.gate;
+    }
     return out;
   }
 }

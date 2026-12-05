@@ -33,6 +33,10 @@ const S = fixtureSession('references'); // two open questions, the first with th
 const A = fixtureSession('answer-applied'); // two open questions, no reference
 const P = '5eed0000-0000-4000-8000-0000000000f1'; // a session seeded as a copy of a fixture's record
 const AT = '2026-12-05T10:00:00.000Z';
+const K = '5eed0000-0000-4000-8000-0000000000d1'; // a keeper that is not the record's storage session
+const keptBy = (session: string) => (state: StoredState): StoredState => ({ ...state, keeper: session, keeperGen: 1 });
+/** The owners each record a records call carried was sent to. */
+const audiences = (hub: StoreHub) => hub.calls('records').flatMap((c) => ((c.body as { records?: StoreRecord[] } | null)?.records ?? []).map((r) => (r.envelope.whose as { owners: string[] }).owners));
 
 const keeper = (session: string, fields: Partial<FakeMember> = {}): FakeMember => ({ session, alias: `seat-${session.slice(-2)}`, project: 'work', lane: 'A', state: 'idle', owners: ['@machine'], ...fields });
 
@@ -222,19 +226,20 @@ describe('acceptance 6 on the double: nothing of a private session leaves', () =
   };
 
   it('sends no id, text, header or hash of it, and counts its waiting questions under a keyed id; the same search finds them in a public control', async () => {
+    // the record kept by a session that is not its storage session, so the search tells either id leaking
     const control = await machine();
-    seedRecord(control.home, 'references');
-    control.records.put(keeper(S));
+    seedRecord(control.home, 'references', 'before', undefined, keptBy(K));
+    control.records.put(keeper(K));
     await synced(control);
     await until(() => control.hub.records(KIND)[0]?.whole === true, 'the control whole');
-    for (const text of await strings(control.home, S)) expect(uploaded(control.hub), text).toContain(text);
+    for (const text of [K, ...(await strings(control.home, S))]) expect(uploaded(control.hub), text).toContain(text);
 
     const m = await machine();
-    seedRecord(m.home, 'references');
-    m.records.put(keeper(S, { access: 'private' }));
+    seedRecord(m.home, 'references', 'before', undefined, keptBy(K));
+    m.records.put(keeper(K, { access: 'private' }));
     await synced(m);
     const sent = uploaded(m.hub);
-    for (const text of await strings(m.home, S)) expect(sent, text).not.toContain(text);
+    for (const text of [K, ...(await strings(m.home, S))]) expect(sent, text).not.toContain(text);
     const secret = EndpointState.open(m.stateDir).questionSecret(EndpointState.open(m.stateDir).storeOf()!)!;
     const id = privateNoticeId(secret, S, 'q2');
     expect(m.hub.list(KIND)!.status.private).toEqual([{ owners: [OWNER], count: 2, notices: [id] }]);
@@ -465,6 +470,51 @@ describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
     d.connect();
     await until(() => heldOf(m.hub, S) !== undefined, 'sent once the head stands');
   });
+
+  it('answers no stamp where the head moved while it stamped, so the records a list was read for do not go to the owners it narrowed', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    m.records.put(keeper(S));
+    const list = m.hub.hold('list', KIND);
+    const { d, kind } = m.start();
+    m.records.link();
+    d.connect();
+    await list.reached; // the read made and its list sent; the hub wants the record
+    let releaseStamp!: () => void;
+    m.source.stampGate = new Promise<void>((resolve) => (releaseStamp = resolve));
+    const stamping = new Promise<void>((resolve) => (m.source.onStampHeld = resolve));
+    list.release();
+    await stamping; // the stamp asked before the records: the owners read under the head as it stood, its disk stats pending
+    m.owners.value = [OTHER]; // the head moved: the machine's owners, which the keeper's `@machine` resolves to, are another member
+    kind.headMoved();
+    releaseStamp();
+    await until(() => audiences(m.hub).some((owners) => owners[0] === OTHER), 'the record sent to the owners the head names now');
+    await d.idle();
+    expect(audiences(m.hub)).not.toContainEqual([OWNER]);
+  });
+
+  it('makes a read null where a sheet’s keeper moved after the source read it, so no list names the sheet as it was read', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    m.records.put(keeper(S));
+    m.records.put(keeper(K, { access: 'private' }));
+    let open!: () => void;
+    m.source.gate = new Promise<void>((resolve) => (open = resolve));
+    const gated = new Promise<void>((resolve) => (m.source.onGated = resolve));
+    const { d } = m.start();
+    m.records.link();
+    d.connect();
+    await gated; // the first read has read the record kept by S, public
+    rewriteState(m.home, S, keptBy(K)); // the conversation moved to a private session
+    m.source.gate = null;
+    open();
+    m.source.changed(); // the watch tells of the move
+    await until(() => m.hub.list(KIND)?.status.private[0]?.count === 2, 'a list after the move');
+    await d.idle();
+    expect(JSON.stringify(m.hub.calls('list').map((c) => c.body))).not.toContain(S);
+    expect(JSON.stringify(m.hub.calls('records').map((c) => c.body))).not.toContain(S);
+    expect(held(m.hub)).toEqual([]);
+  });
 });
 
 describe('M3: a root that cannot be listed, and a record that cannot be paired', () => {
@@ -599,18 +649,40 @@ describe('M3: what a record holds', () => {
     expect(entries(m.hub).map((e) => e.id)).toEqual([S, A]);
   });
 
-  it('sends the list again, read anew, from a daemon that synced before a raised projection', async () => {
+  it('sends the body a raised projection makes, read anew, over the one a daemon synced before it; under the same projection the copy stands', async () => {
     const m = await machine();
     seedRecord(m.home, 'references');
     m.records.put(keeper(S));
+    const questions = (hub: StoreHub) => (bodyOf(heldOf(hub, S))?.items ?? []).flatMap((i) => (i.part === 'open' ? [i.question.question] : []));
+    // the build before made another body of the same record
+    const before = 'What the build before made of it';
+    m.source.project = (model) => ({ ...model, open: model.open.map((q) => ({ ...q, question: before })) });
     const first = await synced(m);
+    await until(() => questions(m.hub).length > 0, 'the first body held');
+    expect(questions(m.hub)).toEqual([before, before]);
     await first.stop();
-    const reads = m.source.reads;
-    const second = m.start(true, 2);
+    m.source.project = null;
+    // a new build under the same projection: the files have not moved, so its held list stands, and the old body with it
+    let reads = m.source.reads;
+    const listed = lists(m.hub);
+    const same = m.start();
     m.records.link();
-    second.d.connect();
-    await until(() => m.source.reads > reads, 'a read under the new projection');
-    await second.d.idle();
+    same.d.connect();
+    await until(() => lists(m.hub) > listed, 'the list under the same projection');
+    await same.d.idle();
+    expect(m.source.reads).toBe(reads);
+    expect(questions(m.hub)).toEqual([before, before]);
+    await same.stop();
+    // the raised projection reads anew and sends the body this build makes
+    reads = m.source.reads;
+    const raised = m.start(true, 2);
+    m.records.link();
+    raised.d.connect();
+    const model = await modelOf(m.home, S);
+    await until(() => questions(m.hub)[0] === model.open[0]!.question, 'the body the raised projection makes');
+    await raised.d.idle();
+    expect(m.source.reads).toBeGreaterThan(reads);
+    expect(questions(m.hub)).toEqual(model.open.map((q) => q.question));
   });
 });
 

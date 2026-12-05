@@ -62,6 +62,14 @@ export type SheetListener = (summary: SheetSummary | null, session: string, was:
 export type VerifiedRead = { fresh: true; model: SheetModel | null } | { fresh: false };
 
 /**
+ * The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS9): one record by its storage
+ * session exactly, never through the address a keeper or former keeper is (`resolve`): `none`, no record there; its model;
+ * or a record this build cannot read, with the keeper its own state names (null: none). `fresh: false`: its files could
+ * not be paired now.
+ */
+export type StoredRead = { fresh: true; is: 'none' } | { fresh: true; is: 'model'; model: SheetModel } | { fresh: true; is: 'unreadable'; kept: RecordKept | null } | { fresh: false };
+
+/**
  * What the service holds after a scan (the question sheet's C6.3, §Q5): every record it holds or its last scan listed (a
  * record its file watch read between two scans is held from that read on), with the stamp its last read of that record
  * was made against (null: listed and never read to a verdict, or its last read could not pair its files); `complete`
@@ -90,6 +98,9 @@ export interface SheetService {
   // C6.3: the model this call's own read verified; what admits a write or a body (what is drawn is `read`). `locate`, the
   // phone's page (the branch review: its cut says whether it is fresh): a verified model's door is located as `read`'s is
   readVerified(session: string, options?: { locate?: boolean }): Promise<VerifiedRead>;
+  // H4 (QS9): the record whose directory `storage` names, never resolved as an address: the entry the service holds where
+  // its files have not moved since that entry's read, else what a read of this call verifies
+  readStored(storage: string): Promise<StoredRead>;
   // C8 (M4's fix round): the provenance of the record `session` has a role on as the disk holds it now (its files' stamp
   // looked at, the record read again where it moved since the last read); null where it cannot be verified now (being
   // written) or names no keeper (a record it cannot read whose state names none; one whose state names its keeper
@@ -142,13 +153,16 @@ const OUT_OF_TIME: SheetPutResult = { ok: false, why: 'failed', message: 'The sm
 const sameDoor = (a: DoorState, b: DoorState): boolean => JSON.stringify(a) === JSON.stringify(b); // each built here, keys in one order
 // Something a person could act on: an open question, or a dismissal they could take back.
 const answerable = (model: SheetModel): boolean => model.open.length > 0 || model.hidden.length > 0;
+const NO_STORED: StoredRead = { fresh: true, is: 'none' };
+const storedOf = (entry: Pick<Entry, 'model' | 'kept'>): StoredRead => (entry.model !== null ? { fresh: true, is: 'model', model: entry.model } : { fresh: true, is: 'unreadable', kept: entry.kept ?? null });
+const verifiedOf = (read: StoredRead): VerifiedRead => (read.fresh ? { fresh: true, model: read.is === 'model' ? read.model : null } : read);
 
 export function createSheetService(deps: SheetServiceDeps): SheetService {
   const timing: SheetTiming = { ...SHEET_TIMING, ...deps.timing };
   const io = deps.io ?? recordIo;
   const entries = new HeldRecords<Entry>(); // C8 (§T7), C7: with the reverse map of the keepers they name (./keepers.ts)
   const listeners = new Set<SheetListener>();
-  const reading = new Map<string, { again: boolean; done: Promise<VerifiedRead> }>();
+  const reading = new Map<string, { again: boolean; done: Promise<StoredRead> }>();
   const found = new Map<string, SheetRecordRead>(); // what each record's latest read found: `readStatus`'s answer
   const debounces = new Map<string, NodeJS.Timeout>();
   const proofs: ProofCache = new Set();
@@ -200,7 +214,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
   // One read of a record, and its announcement when it appeared, went, or its seq, its inbox's length, its count of
   // queued lines or its join to the index moved. A read that cannot pair changes nothing and is made again at the next
   // tick. It answers what it verified (C6.3).
-  async function readOnce(session: string): Promise<VerifiedRead> {
+  async function readOnce(session: string): Promise<StoredRead> {
     const stamp = await stampOf(session);
     const result = await readRecord(home!, session, io).catch((): Unreadable => ({ unreadable: UNREADABLE.record }));
     if (stopped) return { fresh: false };
@@ -212,7 +226,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
         entries.delete(session);
         announce(session, null, was.summary);
       }
-      return { fresh: true, model: null };
+      return NO_STORED;
     }
     if ('busy' in result) {
       if (was !== null) was.stamp = null;
@@ -231,18 +245,18 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
     }
     entries.set(session, entry);
     if (was === null || was.mark !== entry.mark || !sameFacts(was.summary, entry.summary)) announce(session, entry.summary, was?.summary ?? null);
-    return { fresh: true, model: entry.model };
+    return storedOf(entry);
   }
 
   // Reads a record, one read of it at a time: asked again while one is under way, it reads once more after, so what it
   // answers is what a read begun after the ask verified.
-  function refresh(session: string): Promise<VerifiedRead> {
+  function refresh(session: string): Promise<StoredRead> {
     const current = reading.get(session);
     if (current !== undefined) {
       current.again = true;
       return current.done;
     }
-    const state: { again: boolean; done: Promise<VerifiedRead> } = { again: false, done: Promise.resolve<VerifiedRead>({ fresh: false }) };
+    const state: { again: boolean; done: Promise<StoredRead> } = { again: false, done: Promise.resolve<StoredRead>({ fresh: false }) };
     state.done = (async () => {
       try {
         for (;;) {
@@ -493,10 +507,20 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       await ready;
       if (home === null) return { fresh: true, model: null };
       const storage = storageOf(session);
-      const verified = await refresh(storage);
+      const verified = verifiedOf(await refresh(storage));
       // the phone's page draws a verified model and states its door as `read` would; an admission locates nothing
       if (verified.fresh && options?.locate === true) await located(storage, verified.model, true);
       return verified;
+    },
+
+    async readStored(storage) {
+      if (!isSheetSession(storage)) return NO_STORED;
+      await ready;
+      if (home === null) return NO_STORED;
+      const entry = entries.get(storage);
+      // the files' stamp, as the poll compares it: unchanged since the entry's read, the entry is what the disk holds
+      if (entry !== undefined && entry.stamp !== null && entry.stamp === (await stampOf(storage).catch(() => null))) return storedOf(entry);
+      return refresh(storage);
     },
 
     async readStatus(session) {
@@ -597,7 +621,7 @@ export function createSheetService(deps: SheetServiceDeps): SheetService {
       if (home === null) return { fresh: true, model: null, body: GONE };
       for (let reads = 0; reads < 2; reads++) {
         const storage = storageOf(asked);
-        const verified = await refresh(storage);
+        const verified = verifiedOf(await refresh(storage));
         if (!verified.fresh) return { fresh: false };
         const model = verified.model;
         if (model !== null && admits !== undefined && !admits(model)) return { fresh: true, model, body: null };

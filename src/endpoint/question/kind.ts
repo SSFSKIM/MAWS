@@ -7,13 +7,18 @@
 // **The stamp** reads no record and loads no spine: the sheet's root as listed with each record's files' stamp, whether
 // the kind is on, and the membership part (every session the endpoint holds, its lane, access, resolved owners and
 // project, with the machine's owners). It is null while sminos's link is not whole (`linked()`): the records then are
-// what a link left behind and prove nothing of a session turned private.
+// what a link left behind and prove nothing of a session turned private. Nor is it made from owners whose head no longer
+// stands at its last step: the engine asks the stamp again before each upload, and one that matched an old read's would
+// send that read's records to an audience the head has since narrowed.
 //
 // **A read** is bound to a stamp call of its own (QS4): before its first await it takes the binding of the latest stamp
-// call begun; it then awaits the owners, the source's read and each open question's digest, and makes its records in one
-// synchronous step, which answers null where the link is not whole, the head moved, or the membership part computed now
-// is not the one that stamp call took. The change that moved it has already told the watch, so the update is late, never
-// lost.
+// call begun (the membership part and the root's listing with each record's files' stamp, as that call made them); it
+// then awaits the owners, the source's read, each open question's digest and the root listed and stamped again, and
+// makes its records in one synchronous step. It answers null where the root cannot be listed now or its listing and
+// stamps are not the ones that call took (the composite's section 3: nothing is sent from a read its source has moved
+// on from, and the engine sends a list before it asks the stamp again), or, in the step, where the link is not whole,
+// the head moved, or the membership part computed now is not the one that call took. The change that moved it has
+// already told the watch, so the update is late, never lost.
 //
 // Nothing here logs content: a storage session, a count, a kind's name.
 import { createHash } from 'node:crypto';
@@ -55,8 +60,8 @@ const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null, priv
 
 const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
-/** The membership part a stamp call took; null while that call has not made it (or could not). */
-type Binding = { membership: string | null };
+/** What a stamp call took: its membership part and its root's listing with the stamps; null while that call has not made them (or could not). */
+type Binding = { membership: string | null; listed: string | null };
 
 export class QuestionKind {
   readonly kind: StoreKind;
@@ -89,18 +94,20 @@ export class QuestionKind {
     for (const changed of [...this.#heads]) changed();
   }
 
-  /** QS9's stamp; `off` for a kind that is off; null while not linked, with no sminos home, or a root that cannot be listed. */
+  /** QS9's stamp; `off` for a kind that is off; null while not linked, with no sminos home, a root that cannot be listed, or owners whose head moved during the call. */
   async stamp(): Promise<string | null> {
     if (!this.#deps.on) return 'off';
     const call = ++this.#calls;
-    const bound: Binding = { membership: null };
+    const bound: Binding = { membership: null, listed: null };
     this.#bound = bound; // a read begun now is bound to this call, whatever it finds
     if (!this.#deps.records.linked()) return null;
-    const owners = await this.#deps.machineOwners().owners.catch(() => null);
+    const ownersRead = this.#deps.machineOwners();
+    const owners = await ownersRead.owners.catch(() => null);
     const listed = owners === null ? null : await this.#deps.source.stamps();
     // a call that a newer one began after binds nothing: its pass is gone (the engine does not wait for an old link's)
-    if (call !== this.#calls || owners === null || listed === null || !this.#deps.records.linked()) return null;
+    if (call !== this.#calls || owners === null || listed === null || !this.#deps.records.linked() || !ownersRead.stands()) return null;
     bound.membership = this.#membership(owners);
+    bound.listed = JSON.stringify(listed);
     return digest([QUESTION_KIND, this.#projection, true, listed, bound.membership]);
   }
 
@@ -134,6 +141,10 @@ export class QuestionKind {
       for (const question of sheet.model.open) each[question.id] = await questionDigest(question);
       digests.set(sheet.storage, each);
     }
+    // the root as that stamp call listed and stamped it: a record gone, made, or whose files moved (its keeper among them)
+    // since makes this read one its source has moved on from
+    const listed = await this.#deps.source.stamps();
+    if (listed === null || bound.listed === null || JSON.stringify(listed) !== bound.listed) return null;
     // the synchronous step
     if (!this.#deps.records.linked() || !ownersRead.stands() || bound.membership === null || bound.membership !== this.#membership(owners)) return null;
     return this.#records(sheets, digests, [...owners].sort());

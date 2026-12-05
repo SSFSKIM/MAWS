@@ -857,4 +857,26 @@ describe('a moved conversation’s record (the question sheet’s C8)', () => {
     const result = await t.service.put(fell, [answer('maws-00000001', ['OAuth'])]);
     expect(result).toEqual({ ok: false, why: 'refused', message: 'This sheet’s conversation moved on to another session; its sheet takes no more answers.', successor });
   });
+
+  // The hosted store's H4 (QS9): a read by the directory, where the address names another record
+  it('reads a record by its storage session exactly where its address resolves to another record, answering the held entry while its files have not moved', async () => {
+    const states: string[] = [];
+    const t = start({ io: { ...recordIo, readState: (path) => (states.push(path), recordIo.readState(path)) } });
+    // REFS's conversation moved to TWO, which keeps a record of its own: TWO's address resolves to REFS's record
+    seedRecord(t.home, 'references', 'before', undefined, (state) => ({ ...state, keeper: TWO, keeperGen: 1 }));
+    seedRecord(t.home, 'two-surfaces');
+    await vi.waitFor(() => expect(t.service.resolve(TWO)?.storage).toBe(REFS));
+    await vi.waitFor(() => expect(t.service.summary(TWO)).not.toBeNull());
+    expect(((await t.service.readVerified(TWO)) as { model: { session: string } }).model.session).toBe(REFS);
+    const read = states.length;
+    const stored = await t.service.readStored(TWO);
+    expect(stored.fresh && stored.is === 'model' && stored.model.session).toBe(TWO);
+    expect(states.length).toBe(read); // its files have not moved since the service's read: no read
+    appendFileSync(join(t.record(TWO), 'inbox.jsonl'), `${JSON.stringify(answer('maws-00000002', ['x']))}\n`);
+    const again = await t.service.readStored(TWO);
+    expect(again.fresh && again.is === 'model' && again.model.session).toBe(TWO);
+    expect(states.length).toBeGreaterThan(read);
+    expect(await t.service.readStored(OTHER)).toEqual({ fresh: true, is: 'none' });
+    expect(await t.service.readStored('not-a-session')).toEqual({ fresh: true, is: 'none' });
+  });
 });

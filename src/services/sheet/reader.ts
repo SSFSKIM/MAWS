@@ -49,14 +49,20 @@ export class UnreadableFile extends Error {
 
 /** The session ids with a record under a home: every real directory of the sheet's root, named by one, that holds a `state.json`. */
 export async function listRecords(home: string): Promise<string[]> {
-  const root = sheetRoot(home);
-  let entries;
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch (error) {
+  return recordsListed(home).catch((error: unknown) => {
     if (codeOf(error) === 'ENOENT' || codeOf(error) === 'ENOTDIR') return [];
     throw error;
-  }
+  });
+}
+
+/**
+ * `listRecords` where the root cannot be listed: any failure to list it is thrown, a root that is not there (ENOENT) or
+ * no directory (ENOTDIR) among them, for a caller that tells an absent root from one that is no listing (the hosted store's
+ * H4, QS9).
+ */
+export async function recordsListed(home: string): Promise<string[]> {
+  const root = sheetRoot(home);
+  const entries = await readdir(root, { withFileTypes: true });
   const out: string[] = [];
   // `surfaces`, `.staging` and the `<session>.lock` files (I1) are no session id; a link is no real directory.
   for (const entry of entries) {
