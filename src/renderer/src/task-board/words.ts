@@ -81,7 +81,7 @@ export function sentLine(task: BoardTask, outcome: BoardOutcome): string {
  * their files (the Task Board's B7, K33), none where the card draws no file.
  */
 export type HistoryEntry =
-  | { kind: 'agent'; seq: number; at: string; who: string; text: string; isNew: boolean; files: BoardFile[] }
+  | { kind: 'agent'; seq: number; at: string; who: string; session: string; text: string; isNew: boolean; files: BoardFile[] } // `session`: the engine session that wrote it
   | { kind: 'person'; seq: number; at: string; act: BoardOutcome['kind'] | 'reopen'; text: string; outcome: BoardOutcome | null; files?: BoardFile[] } // a reopen carries none
   | { kind: 'withdrawn'; seq: number; at: string; text: string };
 
@@ -107,7 +107,7 @@ export function historyOf(task: BoardTask, since: number, set?: number, files = 
       if (outcome !== null) told.add(outcome.key);
       entries.push({ kind: 'person', seq: comment.seq, at: comment.at, act: 'comment', text, outcome, files: filesOf(comment) });
     } else {
-      entries.push({ kind: 'agent', seq: comment.seq, at: comment.at, who: comment.by.alias ?? W.session(comment.by.session), text, isNew: comment.seq > since, files: filesOf(comment) });
+      entries.push({ kind: 'agent', seq: comment.seq, at: comment.at, who: comment.by.alias ?? W.session(comment.by.session), session: comment.by.session, text, isNew: comment.seq > since, files: filesOf(comment) });
     }
   }
   for (const outcome of task.outcomes) {

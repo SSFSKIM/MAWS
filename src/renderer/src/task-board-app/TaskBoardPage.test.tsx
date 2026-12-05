@@ -2,19 +2,25 @@
 // the window's store and the window's host, with a client the test answers. The page at the task the layout's page
 // carries, a choice that opens the page at another and keeps it mounted, an address that writes nothing, the wake's box
 // as the board's state says, and no new act on a card read before the link to this machine's daemon last came back.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, BoardTask } from '@shared/task-board/model';
+import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
+import { record } from '../../../../test/support/builders';
+import { TEST_MACHINE } from '../../../../test/support/machine';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { openTaskBoard } from '../main/task-board';
 import { useLayout } from '../stores/layout';
+import { useSessions } from '../stores/sessions';
 import { BOARD_SHOWN_MS, connectTaskBoard, resetTaskBoardStore } from '../stores/task-board';
 import { BOARD_WORDS, type TaskBoardHost } from '../task-board';
 import { PIN_LIST, pinTask } from '../task-board/test-support/pin';
 import { daemonLink } from '../test-support/daemon-link';
 import { resetShellStores } from '../test-support/shell-stores';
+import { registerTranscriptActions, type TranscriptActions } from '../transcript';
 import { TASKS } from './copy';
 import { appTaskBoardHost } from './host';
 import { TaskBoardPage } from './TaskBoardPage';
@@ -179,7 +185,10 @@ describe('the board’s page and a task’s files', () => {
     await opened('t1', ON(), withFiles());
     await act(async () => {});
     expect(card('t1')!.querySelector('[data-attached-file]')).toBeNull();
-    expect(card('t1')!.querySelector('[data-link-refused]')!.textContent).toBe('the console');
+    // B7c: an image of no file, its source a relative path whose asker's session this window holds no record of: refused
+    const image = card('t1')!.querySelector('[data-task-markdown] [data-link-refused]')!;
+    expect(image.textContent).toContain('the console');
+    expect(image.getAttribute('title')).toBe('Its session isn’t on this Mac');
     expect(fake.invoked('taskBoard.file')).toEqual([]);
   });
 
@@ -288,5 +297,98 @@ describe('the board’s page and the person’s files', () => {
     expect((fake.invoked('taskBoard.stage') as { step: string }[]).map((step) => step.step)).toEqual(['begin', 'append', 'commit']);
     act(() => fireEvent.click(press('Comment')));
     expect(lineOf(fake, 0)).toEqual({ v: 1, key: expect.stringMatching(/^[0-9a-f-]{36}$/), act: 'comment', task: 't1', text: '', wake: null, files: [{ id: STAGED.id, name: 'shot.png' }] });
+  });
+});
+
+// The Task Board's B7c (MAWS issue 1055): a card's path link opens as a transcript's path chip does, through the window's
+// registered `openFile` (tools/code/open-file.ts's, in the app), for the session that wrote the link's words: the
+// record on this machine whose engine session the task records (the body's asker, a comment's author), or one that went
+// on from it (board 940's `continuedFrom`), whose working folder a relative path resolves against there. A session with
+// no record here opens an absolute path alone, for the one the main area shows, and with none this machine's latest
+// session; a relative path is then refused, never resolved against an unrelated session's folder. A Command-click opens
+// in the main area, as the chip's does.
+describe('a card’s path link (B7c)', () => {
+  const ASKED_BY = pinTask().askers[0]!.session;
+  const HELPER = '5eed0000-0000-4000-8000-0000000000b2';
+  const BODY = 'See [a](/abs/x.md), [b](/abs/x.png#L3), [c](rel/x.md) and ![d](shots/d.png).';
+  const COMMENT = { n: 1, seq: 3, by: { session: HELPER, alias: 'reviewer', agent: null }, at: '2026-11-27T16:10:00.000Z', text: 'Mine: [e](notes/e.md)', outcome: null };
+  let openFile: ReturnType<typeof vi.fn<TranscriptActions['openFile']>>;
+  let unregister: () => void;
+  beforeEach(() => {
+    openFile = vi.fn<TranscriptActions['openFile']>();
+    unregister = registerTranscriptActions({ openFile });
+  });
+  afterEach(() => unregister());
+  const sessions = (...records: ReturnType<typeof record>[]) => act(() => useSessions.setState({ records: new Map(records.map((entry) => [entry.appId, entry])) }));
+  const press = (selector: string, init: { metaKey?: boolean } = {}) => act(() => fireEvent.click(card('t1')!.querySelector(selector)!, init));
+  const BESIDE = { main: false }; // a plain click: beside the chat, as the transcript's chip opens
+  const pressBody = () => {
+    for (const path of ['/abs/x.md', '/abs/x.png', 'rel/x.md']) press(`[data-task-markdown] [data-chip="path"][data-path="${path}"]`);
+    press('[data-task-markdown] [data-chip="image"][data-path="shots/d.png"]');
+  };
+  async function openedAt(body: string, comments: BoardTask['comments'] = []) {
+    await opened('t1', ON(), read([pinTask({ body, comments }), ...PIN_LIST.tasks.slice(1)]));
+  }
+
+  it('hands the registered openFile the path, its line and the asker’s session; a comment’s link, its author’s', async () => {
+    const asker = addressOf(TEST_MACHINE, 'asker' as AppSessionId); // the window holds this machine's sessions by their address
+    sessions(record('other', { engineSessionId: 'eng-other' as SessionId }), record(asker, { engineSessionId: ASKED_BY as SessionId }), record('helper', { engineSessionId: HELPER as SessionId }));
+    await openedAt(BODY, [COMMENT]);
+    pressBody();
+    press('[data-task-event="agent"] [data-chip="path"][data-path="notes/e.md"]');
+    expect(openFile.mock.calls).toEqual([
+      ['/abs/x.md', undefined, asker, BESIDE],
+      ['/abs/x.png', 3, asker, BESIDE],
+      ['rel/x.md', undefined, asker, BESIDE],
+      ['shots/d.png', undefined, asker, BESIDE],
+      ['notes/e.md', undefined, 'helper', BESIDE],
+    ]);
+  });
+
+  it('opens in the main area at a Command-click, a path link and an image alike, as the transcript’s chip does', async () => {
+    const asker = addressOf(TEST_MACHINE, 'asker' as AppSessionId);
+    sessions(record(asker, { engineSessionId: ASKED_BY as SessionId }));
+    await openedAt(BODY);
+    press('[data-task-markdown] [data-chip="path"][data-path="rel/x.md"]', { metaKey: true });
+    press('[data-task-markdown] [data-chip="image"][data-path="shots/d.png"]', { metaKey: true });
+    press('[data-task-markdown] [data-chip="path"][data-path="rel/x.md"]');
+    expect(openFile.mock.calls).toEqual([
+      ['rel/x.md', undefined, asker, { main: true }],
+      ['shots/d.png', undefined, asker, { main: true }],
+      ['rel/x.md', undefined, asker, BESIDE],
+    ]);
+  });
+
+  it('takes the session that went on from the asker’s, and none of another machine’s', async () => {
+    sessions(record(`${'r'.repeat(22)}/remote` as AppSessionId, { engineSessionId: ASKED_BY as SessionId }), record('later', { engineSessionId: 'eng-later' as SessionId, continuedFrom: [ASKED_BY as SessionId] }));
+    await openedAt(BODY);
+    pressBody();
+    expect(openFile.mock.calls.map((call) => call[2])).toEqual(['later', 'later', 'later', 'later']);
+  });
+
+  it('falls back, where no session of this machine is the writer’s, for an absolute path alone: to the one the main area shows, and with none to the latest', async () => {
+    sessions(record('older', { engineSessionId: 'eng-older' as SessionId, updatedAt: '2026-11-01T10:00:00.000Z' }), record('latest', { engineSessionId: 'eng-latest' as SessionId, updatedAt: '2026-11-20T10:00:00.000Z' }), record('gone', { engineSessionId: 'eng-gone' as SessionId, archived: true, updatedAt: '2026-11-30T10:00:00.000Z' }));
+    await openedAt(BODY);
+    press('[data-task-markdown] [data-chip="path"][data-path="/abs/x.md"]');
+    expect(openFile.mock.calls).toEqual([['/abs/x.md', undefined, 'latest', BESIDE]]);
+    act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: 'older' as AppSessionId }));
+    act(() => openTaskBoard('t1'));
+    press('[data-task-markdown] [data-chip="path"][data-path="/abs/x.md"]');
+    expect(openFile.mock.calls.at(-1)).toEqual(['/abs/x.md', undefined, 'older', BESIDE]);
+  });
+
+  it('refuses a relative path where no session of this machine is the writer’s, its title saying so, and draws it open once the writer’s session arrives', async () => {
+    sessions(record('latest', { engineSessionId: 'eng-latest' as SessionId }));
+    await openedAt(BODY);
+    for (const name of ['c', 'd']) {
+      const link = within(card('t1')!.querySelector('[data-task-markdown]')!).getByText(name).closest('[data-link-refused]')!;
+      expect(link.getAttribute('title')).toBe('Its session isn’t on this Mac');
+      act(() => fireEvent.click(link));
+    }
+    expect(card('t1')!.querySelector('[data-chip="path"][data-path="rel/x.md"]')).toBeNull();
+    expect(openFile).not.toHaveBeenCalled(); // never against an unrelated session's folder
+    sessions(record('latest', { engineSessionId: 'eng-latest' as SessionId }), record('asker', { engineSessionId: ASKED_BY as SessionId }));
+    press('[data-task-markdown] [data-chip="path"][data-path="rel/x.md"]');
+    expect(openFile.mock.calls).toEqual([['rel/x.md', undefined, 'asker', BESIDE]]);
   });
 });

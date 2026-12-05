@@ -140,7 +140,11 @@ export class FleetReader implements ThreadSource {
     );
   }
 
-  /** The enrollment changed: everything held in memory dropped, the timers among it; an awaiting read answers null. */
+  /**
+   * The enrollment changed: everything held in memory dropped, the timers among it; an awaiting read answers null. What
+   * the records are seen as is taken again now, as at `start`, so N follows them from the change on: a stamp taken after
+   * it and a read made after the next telling must not be of one N where that telling moved what is private (MAWS #1070).
+   */
   enrollmentChanged(): void {
     this.#epoch += 1;
     this.#n += 1;
@@ -150,6 +154,7 @@ export class FleetReader implements ThreadSource {
     this.#of = null;
     this.#pace = null;
     this.#seen = null;
+    this.#observe();
     this.#clearTimers();
     this.#wake();
   }

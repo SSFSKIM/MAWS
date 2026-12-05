@@ -24,6 +24,11 @@
 // host within one scope, keyed by the task, so a card left for another releases what it read, and ended when the read
 // the card is drawn from no longer allows files (a connection gone, B7's Y23), so no read of a file outlives its grant.
 //
+// B7c (MAWS issue 1055, its ruler's ruling B): an agent's words, a comment's and a withdrawal's note, are drawn as Markdown with
+// the body's links and the entry's own files (TaskMarkdown's `TaskWords`), its row of files as before; the person's own
+// words, typed in the card's plain field, stay plain text (B7's Y10). A path link opens for the session that wrote it:
+// the body's and a withdrawal's, the asker; a comment's, its author.
+//
 // The person's attaching (B7's §37, K38 to K41; Y23, Y32, Y35): around an open card's note field, where the surface stages
 // files and its connection takes them (`canAttach`), Attach and a paste into the field choose files, each a tile of the
 // draft with what became of its staging and a Remove; with a file chosen, Comment can be pressed with no words. The
@@ -38,7 +43,7 @@ import { Attaching, AttachedFiles, AttachedFileScope, type AttachingFile } from 
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { DRAFT_FILES_MAX, type DraftFile, type TaskMemory, wakeChoice } from './memory';
-import { TaskMarkdown, useFileHost } from './TaskMarkdown';
+import { TaskMarkdown, TaskWords, useFileHost } from './TaskMarkdown';
 import { askerName, askerSentence, closingOf, dueOf, fullOf, historyOf, projectOf, sentLine, subagentOf, whenOf } from './words';
 
 export type TaskAct = 'done' | 'decline' | 'comment' | 'reopen';
@@ -165,7 +170,14 @@ function History({ task, since, now, set, files, host }: { task: BoardTask; sinc
             )}
             <span className="ml-auto tabular-nums">{whenOf(entry.at, now)}</span>
           </div>
-          {entry.text !== '' && <p className="m-0 whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{entry.text}</p>}
+          {entry.text !== '' &&
+            (entry.kind === 'person' ? (
+              <p className="m-0 whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{entry.text}</p>
+            ) : entry.kind === 'agent' ? (
+              <TaskWords markdown={entry.text} host={host} session={entry.session} files={entry.files} />
+            ) : (
+              <TaskWords markdown={entry.text} host={host} session={task.askers[0]!.session} />
+            ))}
           {entry.kind !== 'withdrawn' && entry.files !== undefined && <AttachedFiles files={entry.files} host={fileHost} words={W.files} />}
           {entry.kind === 'person' && entry.outcome !== null && (
             <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
@@ -191,7 +203,8 @@ function Closing({ task, now, reopenable, files, host }: { task: BoardTask; now:
           <span className="font-medium">{W.closedHow[closing.how]}</span>
           <span className="ml-auto text-ui-sm text-fg-muted tabular-nums">{whenOf(closing.at, now)}</span>
         </div>
-        {closing.text !== '' && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{closing.text}</p>}
+        {closing.text !== '' &&
+          (closing.how === 'withdrawn' ? <TaskWords markdown={closing.text} host={host} session={task.askers[0]!.session} /> : <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{closing.text}</p>)}
         <AttachedFiles files={closing.files} host={fileHost} words={W.files} />
         {closing.outcome !== null && (
           <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
@@ -379,7 +392,7 @@ function Body({ task, host, files }: { task: BoardTask; host: TaskBoardHost; fil
   const covers = reading !== null && recordsOf([...reading.marks.flatMap((mark) => (mark.kind === 'file' ? [mark.file] : [])), ...reading.unplaced]) === recordsOf(files);
   return (
     <>
-      {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} files={files} onRead={setRead} />}
+      {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} session={task.askers[0]!.session} files={files} onRead={setRead} />}
       {covers && <AttachedFiles files={reading.unplaced} host={fileHost} label={W.attached} words={W.files} />}
     </>
   );

@@ -36,18 +36,39 @@
 // link after it, which holds no such upload. A line with files, new or let go before, goes
 // out only while the link takes files: one held stays as it was.
 //
+// A card's path link (the Task Board's B7c, MAWS issue 1055) opens as a transcript's path chip does: through the window's
+// registered `openFile` (in the app, tools/code/open-file.ts's `codeTranscriptActions.openFile`), handed an app session
+// (`openTaskPath`). The card names the engine session that wrote the link's words, as the task records it (the body's
+// asker, a comment's author); the app session is the record of this machine whose engine session that is, or else one
+// that went on from it (board 940's `continuedFrom`), among the window's records of this machine (held by their address,
+// as every session the window holds): a relative path resolves against its working folder there. A
+// session that ended keeps its record, so it is found as a live one is, and the file opens beside its chat as from its
+// transcript. A session this machine holds no record of opens an absolute path alone, falling back as the chip's own
+// open does, to the session the main area shows, and with none to this machine's latest session: a file opened for no
+// session is a main tab whose viewer reads nothing. Only a window that holds no session at all hands none. A relative
+// path then opens for none, never against an unrelated session's folder: the card draws it refused (`writerHere`, which
+// the page gives from the records it subscribes to: ./TaskBoardPage.tsx). A
+// Command-click's placement is handed on as the chip hands it.
+//
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
 import type { AttachedFileHost, AttachedFileLoad, AttachedStageHost } from '@shared/attached-files/host';
 import type { SealedFrameHost, SealedFrameLoad } from '@shared/sealed-frame/host';
 import { inTurn, STAGE_LET_GO, type StageAnswer } from '@shared/attached-files/stage';
 import { ATTACHED_PAGE_BYTES, boundOf, type AttachedKind } from '@shared/attached-files/kinds';
+import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import type { SessionRecord } from '@shared/graph/session';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { BoardStageStep } from '@shared/ipc/schema/task-board';
 import { isUnsent } from '@shared/ipc/unsent';
 import { lineText } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardStage } from '@shared/task-board/model';
+import { isAddress, machineOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
+import { shownSession } from '../panel/host';
+import { useSessions } from '../stores/sessions';
 import { taskBoard, useTaskBoard, wakesMawsOf } from '../stores/task-board';
+import { registeredActions } from '../transcript/view/registry';
 import { BOARD_WORDS, carriesFiles, verdictFor, type TaskBoardHost } from '../task-board';
 import { TASKS } from './copy';
 
@@ -265,6 +286,7 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
       return store.takesFiles();
     },
     openLink: opening,
+    openPath: (path, line, session, options) => openTaskPath(session, path, line, client.localMachine, options),
     open: opening,
     file: (id, kind, signal) => readFile(client, id, kind, signal),
     admit,
@@ -282,4 +304,43 @@ let windowHost: TaskBoardHost | null = null;
 /** The window's one host, made at its first use. */
 export function windowTaskBoardHost(): TaskBoardHost {
   return (windowHost ??= appTaskBoardHost());
+}
+
+// A record of this machine's: its id addressed to `machine` (the window holds every session by its address), or bare
+const ofMachine = (id: AppSessionId, machine: MachineRef): boolean => !isAddress(id) || machineOf(id) === machine;
+
+/**
+ * The session of this machine (`machine`) an engine session id names, as the task board records a session: the record
+ * whose engine session it is, else one that had it before (`continuedFrom`); null where none does. Another machine's
+ * records are not this board's.
+ */
+export function sessionOfEngine(engineSession: string, records: ReadonlyMap<AppSessionId, SessionRecord>, machine: MachineRef): AppSessionId | null {
+  let wentOn: AppSessionId | null = null;
+  for (const [id, record] of records) {
+    if (!ofMachine(id, machine)) continue;
+    if (record.engineSessionId === engineSession) return id;
+    if (wentOn === null && record.continuedFrom?.includes(engineSession as SessionId) === true) wentOn = id;
+  }
+  return wentOn;
+}
+
+// This machine's latest session, by its record's last change, an archived one only where none is not
+function latestSession(records: ReadonlyMap<AppSessionId, SessionRecord>, machine: MachineRef): AppSessionId | null {
+  let latest: SessionRecord | null = null;
+  for (const [id, record] of records) {
+    if (!ofMachine(id, machine)) continue;
+    if (latest === null || (latest.archived && !record.archived) || (latest.archived === record.archived && record.updatedAt > latest.updatedAt)) latest = record;
+  }
+  return latest?.appId ?? null;
+}
+
+/**
+ * A card's path link opened as a transcript's path chip opens one, for the session of `machine` that wrote its words
+ * (`session`, its engine session), as above; a relative path whose writer is not here opens nothing.
+ */
+export function openTaskPath(session: string, path: string, line: number | undefined, machine: MachineRef, options?: { main?: boolean }): void {
+  const { records } = useSessions.getState();
+  const writer = sessionOfEngine(session, records, machine);
+  if (writer === null && !(path.startsWith('/') || path === '~' || path.startsWith('~/'))) return; // a relative path is its writer's alone
+  registeredActions().openFile(path, line, writer ?? shownSession() ?? latestSession(records, machine), options);
 }

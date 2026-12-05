@@ -4,6 +4,7 @@
 // (@shared/attached-files/host) and its words. The person's attaching (§37) is `Attaching`: what it is handed and what it
 // reports, and the staging is its caller's. For styles, a surface's Tailwind `@source` names this directory.
 export { AttachedFile, type AttachedFileProps } from './AttachedFile';
+export { AttachedFileLink, type AttachedFileLinkProps } from './AttachedFileLink';
 export { Attaching, type AttachingFile, type AttachingProps, type AttachingWords } from './Attaching';
 export { AttachedFiles, type AttachedFilesProps } from './AttachedFiles';
 export { FullSize, type FullSizeProps } from './FullSize';
