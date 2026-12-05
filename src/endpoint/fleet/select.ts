@@ -44,9 +44,11 @@ export type Selection = {
 };
 
 /**
- * The revision of what this module puts in a record (F3, F4, F5): both kinds' stamps carry it, so a change of what a
- * record holds (a field sent or withheld, a cut) makes a daemon that synced under the revision before read and send
- * again, though no member, owner or head moved. Raised with every such change. 2: the writer rule (doperpowers #765).
+ * The revision of what a record holds (F3, F4, F5: a field sent or withheld, a cut, here or in `cutChannel`). Both kinds'
+ * stamps carry it, and `fleet-kept.json` names the revision its channel copies were kept under, so a daemon that synced
+ * under another reads both kinds again at its first start, though no member, owner or head moved, and shows every kept
+ * channel again (a copy keeps what its revision's cut kept). Raised with every such change. 2: the writer rule
+ * (doperpowers #765).
  */
 export const FLEET_PROJECTION = 2;
 export const MACHINE = '@machine';

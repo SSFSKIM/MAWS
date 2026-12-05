@@ -301,8 +301,16 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
       expect(channelBody(before.channels.get(cid(1)))!.requests.find((r) => r.id === REQUEST)).toMatchObject({ thread: tid(1) });
       const from = m.proxy.bodies.length;
       m.put(held(1, { access: 'private', channels: [cid(1)] })); // with the listing service's kept listing still warm
-      const after = await until(async () => ((c) => (c.sessions.size === 1 && !JSON.stringify([...c.channels.values()]).includes(tid(1)) ? c : null))(await copyOf(owner, m)), 'the private session cut', 30_000);
+      // the turn is whole once session 1 has left, session 2's replacement body (its drawn fields cut) has arrived and the
+      // channel's cut copy is held: the hub keeps session 2's old body until its upload lands, which a channel pass can precede
+      const cut = (c: Copy) => {
+        const spawned = sessionBody(c.sessions.get(sid(2)))?.row;
+        const request = channelBody(c.channels.get(cid(1)))?.requests.find((r) => r.id === REQUEST);
+        return c.sessions.size === 1 && spawned?.summary === null && spawned.charge === null && spawned.status === null && request?.thread === null && !JSON.stringify([...c.channels.values()]).includes(tid(1));
+      };
+      await until(async () => cut(await copyOf(owner, m)), 'the private session cut', 30_000);
       await settled(m);
+      const after = await copyOf(owner, m); // read again once nothing more is uploaded
       expect(m.proxy.bodies.length).toBeGreaterThan(from);
       for (const word of [...SECRETS, ...DRAWN]) expect(m.proxy.uploaded(from)).not.toContain(word);
       // session 2's record and the channel's survive the turn, cut: the fields went, not the records

@@ -552,7 +552,7 @@ export class FleetReader implements ThreadSource {
   #paceNow(c?: string): FleetPace {
     this.#load();
     if (this.#pace === null) {
-      this.#pace = { v: 1, churn: { value: c ?? this.#digests(this.#machine ?? []).c, at: this.#deps.now(), trail: null }, owed: { session: 0, channel: 0 }, basis: '', sessions: {}, channels: {}, follow: { session: null, channel: null, arrivals: {}, shows: 0 } };
+      this.#pace = { v: 1, churn: { value: c ?? this.#digests(this.#machine ?? []).c, at: this.#deps.now(), trail: null }, owed: { session: 0, channel: 0 }, basis: '', projection: this.#projection, sessions: {}, channels: {}, follow: { session: null, channel: null, arrivals: {}, shows: 0 } };
       this.#save();
     }
     return this.#pace;
@@ -571,6 +571,13 @@ export class FleetReader implements ThreadSource {
     this.#loaded = true;
     this.#of = read?.of ?? null;
     this.#pace = read?.pace ?? null;
+    if (this.#pace !== null && this.#pace.projection !== this.#projection) {
+      // copies kept under another revision of what a record holds hold what that revision kept: each is shown again
+      // (the stamps, which carry the revision, have moved, so both kinds read)
+      for (const copy of Object.values(this.#pace.channels)) copy.shownAt = 0;
+      this.#pace.projection = this.#projection;
+      this.#save();
+    }
     this.#armFollows(); // what was owed when the daemon stopped (the enrollment may be known only after start)
   }
 

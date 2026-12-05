@@ -276,7 +276,7 @@ describe('what M2 proves beyond the acceptance', () => {
     expect(seen).toEqual(seen.map(() => first));
   });
 
-  it('the first engine after a change of what a record holds (the projection’s revision) reads both kinds again, with records and members unchanged', async () => {
+  it('the first engine after a change of what a record holds (the projection’s revision) reads both kinds again and shows every channel again, with records and members unchanged', async () => {
     const m = await machine();
     standard(m);
     const first = m.start(true, FLEET_PROJECTION - 1); // synced under the revision before
@@ -286,12 +286,14 @@ describe('what M2 proves beyond the acceptance', () => {
     await first.d.idle();
     await first.stop();
     const fresh = m.source.freshCalls;
+    const shows = m.source.channelCalls.length;
     const lists = m.hub.calls('list').length;
     const second = m.start(); // this revision
     m.records.link();
     second.d.connect();
-    // read again from a listing (a channel's kept copy is cut again at each read, so no show is owed)
+    // read again from a listing, and each kept channel copy, kept under the revision before, shown again
     await until(() => m.source.freshCalls > fresh, 'the kinds read again');
+    await until(() => [cid(1), cid(2)].every((id) => m.source.channelCalls.slice(shows).includes(id)), 'every channel shown again');
     await until(() => m.hub.calls('list').length >= lists + 2, 'both lists sent again');
     await second.d.idle();
     expect(sessionsHeld(m.hub)).toHaveLength(3);
