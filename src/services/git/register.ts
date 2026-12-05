@@ -26,12 +26,13 @@ export function registerGitHandlers(git: GitService, { register }: Pick<Services
   register('git.branchCommits', (input) => relay(() => git.branchCommits(input))); // UX wave U5b-2: the three reads
   register('git.commitDiff', (input) => relay(() => git.commitDiff(input)));
   register('git.changesSince', (input) => relay(() => git.changesSince(input)));
-  register('git.watch', ({ directory }, { client }) => relay(() => {
-    const watching = git.watch(directory, client.id); // takes the owner's release fence at once, so a release from here on drops it
+  // perf-under-load M19: `shown` absent is shown, today's behaviour
+  register('git.watch', ({ directory, shown }, { client }) => relay(() => {
+    const watching = git.watch(directory, client.id, shown ?? true); // takes the owner's release fence at once, so a release from here on drops it
     follow(client);
     return watching;
   }));
-  register('git.unwatch', ({ directory }, { client }) => git.unwatch(directory, client.id));
+  register('git.unwatch', ({ directory, shown }, { client }) => git.unwatch(directory, client.id, shown ?? true));
 }
 
 async function relay<T>(call: () => Promise<T>): Promise<T> {
