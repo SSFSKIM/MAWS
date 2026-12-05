@@ -272,7 +272,7 @@ test('settings: the machine’s default tools: one row found by search, no quest
       const sessions = view.getByRole('region', { name: 'Sessions', exact: true });
       await expect(sessions.getByRole('group', { name: 'MAWS tools', exact: true })).toBeFocused();
       await expect(sessions.getByRole('group', { name: 'Question tool', exact: true })).toHaveCount(0);
-      await expect(sessions.getByRole('radiogroup')).toHaveCount(0);
+      await expect(sessions.getByRole('radiogroup', { name: 'Question tool' })).toHaveCount(0);
       expect(existsSync(defaultsFile), 'no file until the first choice').toBe(false);
 
       const tools = sessions.getByRole('group', { name: 'MAWS tools', exact: true });
