@@ -41,7 +41,7 @@ import { startSampler } from './load-sampler';
 import { stubCounts, stubStarts } from './load-scratch';
 import { killScratchProcesses } from './processes';
 import { backToTabs, mainTabById, openSurface, sideColumn, surface } from './shell';
-import { sidebarRow } from './sidebar';
+import { sidebarOf, sidebarRow } from './sidebar';
 import { tmpSocketDirOf } from './supervisor-socket';
 import { wordsChannel } from './words-channel';
 
@@ -315,6 +315,18 @@ async function openTab(page: Page, s: SceneSession): Promise<void> {
   s.tab = true;
 }
 
+/** The first of `candidates` its project's group draws in the sidebar, that group expanded and its "Show more" opened. */
+async function drawnSession(page: Page, candidates: readonly SceneSession[]): Promise<SceneSession> {
+  let drawn: SceneSession | undefined;
+  await expect(async () => {
+    await sidebarRow(page, { appSessionId: candidates[0].id }); // expands the group and opens its "Show more"
+    const menus = new Set(await sidebarOf(page).locator('[role="treeitem"][data-menu^="session:"]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-menu'))));
+    drawn = candidates.find((s) => menus.has(`session:${s.address}`));
+    expect(drawn, 'a session the group draws').toBeDefined();
+  }).toPass({ timeout: 60 * SEC });
+  return drawn!;
+}
+
 /** The load built on a launched scene (see the header). */
 export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pages'>): Promise<void> {
   const { page, checkout } = scene;
@@ -355,7 +367,8 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   for (const s of resumed) await openTab(page, s);
   for (const s of resumed) await start(page, s.id, null);
 
-  // the new sessions: the untabbed ones first, then the tabbed ones (so they are the newest rows), the shown one last
+  // the new sessions: the untabbed streaming one first, then the rest, all started alike; which of them get tabs is settled
+  // below, from the rows the sidebar draws
   const roles: SceneSession['role'][] = [
     'untabbed',
     ...Array.from({ length: count - tabs - 1 }, () => 'idle' as const),
@@ -373,8 +386,19 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   }
   scene.sessions = [...resumed, ...fresh];
   for (const s of scene.sessions) await until(page, s.id);
-  const tabbed = fresh.slice(fresh.length - (tabs - 2));
-  for (const s of tabbed) await openTab(page, s); // the shown one last: the active tab
+  // A project's group draws at most eight sessions (src/renderer/src/sidebar/derive.ts, SESSIONS_CAP; past them is the
+  // Resume… picker's), ranked by its sort, not by when they were made, and a tab opened marks its session read, which
+  // moves it down. With more than eight new sessions the newest are not sure to be drawn (board 951: the 20-session
+  // scene's first run, 654ad3caca79-20261205T033031Z, met its first tabbed one ninth), so each tab goes to a session the
+  // group draws, as a person would open one, and the tabbed roles follow the order they were opened in.
+  const tabbedRoles = fresh.slice(fresh.length - (tabs - 2)).map((s) => s.role);
+  const pool = fresh.filter((s) => s.role !== 'untabbed');
+  for (const s of pool) s.role = 'idle';
+  for (const role of tabbedRoles) {
+    const s = await drawnSession(page, pool.filter((x) => !x.tab));
+    s.role = role;
+    await openTab(page, s); // the shown one last: the active tab
+  }
 
   // the panel: Files with three directories expanded and two file tabs, one the file the shown session keeps rewriting
   // (Markdown, drawn rendered) and one code file (drawn in the editor), so the scene carries both views' costs
