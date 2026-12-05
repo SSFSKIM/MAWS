@@ -14,6 +14,7 @@ import { TestOrg } from '../../desk-hub/test/support/rl1';
 import { StoreMachine, wholeRecord } from '../../desk-hub/test/support/store-machine';
 import { StoreMember } from '../../desk-hub/test/support/store-member';
 import { FleetController, type FleetView } from '../src/fleet';
+import type { StoreTransport } from '../src/store/client';
 import { memoryPushMarks, type PushEnv, type PushMarks } from '../src/push/push';
 import { memoryDeviceStore, type DeviceStore } from '../src/session/device';
 import { memorySessionStore, type SessionStore } from '../src/session/sign-in';
@@ -59,12 +60,20 @@ async function machine(owners?: string[]): Promise<StoreMachine> {
 
 /** A browser's push pieces: each subscription a fresh suite user agent's, let go by `unsubscribe` as `letGoWith` says
  * (by default at once), after which its push service refuses it (410), as a real one does; its worker drawing `drawn`. */
-type TestPushEnv = PushEnv & { held(): { endpoint: string } | null; made: string[]; letGoWith(answer: () => Promise<boolean>): void };
+type TestPushEnv = PushEnv & { held(): { endpoint: string } | null; made: string[]; letGoWith(answer: () => Promise<boolean>): void; shown: string[] };
 function pushEnv(name: string, drawn: readonly string[] = KINDS_DRAWN): TestPushEnv {
   let held: { endpoint: string; options: { applicationServerKey: ArrayBuffer | null }; toJSON(): PushSubscriptionJSON; unsubscribe(): Promise<boolean> } | null = null;
   let permission: NotificationPermission = 'default';
   let letGo: () => Promise<boolean> = async () => true;
-  let lock: Promise<unknown> = Promise.resolve();
+  const lockOf = () => {
+    let lock: Promise<unknown> = Promise.resolve();
+    return <T,>(work: () => Promise<T>): Promise<T> => {
+      const run = lock.then(work);
+      lock = run.catch(() => {});
+      return run;
+    };
+  };
+  const shown: string[] = [];
   const made: string[] = [];
   return {
     held: () => held,
@@ -96,12 +105,10 @@ function pushEnv(name: string, drawn: readonly string[] = KINDS_DRAWN): TestPush
     standalone: null,
     kindsDrawn: async () => [...drawn],
     onWorkerChange: () => () => {},
-    closeShown: async () => {},
-    exclusive: (work) => {
-      const run = lock.then(work);
-      lock = run.catch(() => {});
-      return run;
-    },
+    shown,
+    closeShown: async () => void shown.splice(0),
+    exclusive: lockOf(),
+    drawing: lockOf(),
   };
 }
 
@@ -118,9 +125,22 @@ function phone(member: StoreMember, name: string, drawn?: readonly string[]): Ph
 }
 
 /** The page loaded in `at`, the passkey `member`'s, started. */
-async function load(at: Phone, member: StoreMember): Promise<FleetController> {
+/** A tab's transport that holds what `hold` names until its promise settles: before it is asked (`request`), or once
+ * the hub answered it (`answer`). */
+type Hold = { request?: (path: string, init: RequestInit) => Promise<void> | undefined; answer?: (path: string, init: RequestInit) => Promise<void> | undefined };
+const held = (at: Phone, hold: Hold): StoreTransport => ({
+  connect: (path) => at.browser.transport.connect(path),
+  fetch: async (path, init) => {
+    await hold.request?.(path, init);
+    const response = await at.browser.transport.fetch(path, init);
+    await hold.answer?.(path, init);
+    return response;
+  },
+});
+
+async function load(at: Phone, member: StoreMember, transport: StoreTransport = at.browser.transport): Promise<FleetController> {
   const controller = new FleetController({
-    transport: at.browser.transport,
+    transport,
     sessions: at.sessions,
     devices: at.devices,
     createPasskey: () => Promise.reject(new Error('this suite pairs nothing')),
@@ -146,8 +166,8 @@ const signedInView = (controller: FleetController) => {
 };
 
 /** The page in `at` (a fresh browser of `member`'s, by default), signed in through the site's Worker. */
-async function signedIn(member: StoreMember, at: Phone = phone(member, 'phone')) {
-  const controller = await load(at, member);
+async function signedIn(member: StoreMember, at: Phone = phone(member, 'phone'), transport?: StoreTransport) {
+  const controller = await load(at, member, transport);
   if (controller.view().at === 'gate') await controller.signIn();
   return { ...at, controller, view: signedInView(controller) };
 }
@@ -178,9 +198,10 @@ async function drawnBy(endpoint: string, payload: unknown): Promise<Omit<Drawn, 
   let shown: Omit<Drawn, 'to'> | null = null;
   await onPush(
     {
-      registration: { showNotification: async (title, options) => void (shown = { title, options: options as Drawn['options'] }), getNotifications: async () => [] },
+      registration: { showNotification: async (title, options) => void (shown = { title, options: options as Drawn['options'] }) },
       clients: { matchAll: async () => [], openWindow: async () => {} },
       authorized: () => authorizedNow(async () => at.push.held(), at.grants),
+      drawing: (work) => at.push.drawing(work),
     },
     { json: () => payload },
   );
@@ -475,6 +496,68 @@ describe('on evidence of another identity, whatever the page shows', () => {
     expect(page.view()).toEqual({ at: 'failed', reason: 'not-a-member' });
     await retired(at);
     expect(await at.grants.read()).toBeNull();
+  });
+});
+
+describe('a registration in flight', () => {
+  const deferred = () => {
+    let release!: () => void;
+    return { promise: new Promise<void>((done) => (release = done)), release: () => release() };
+  };
+
+  it('authorises nothing when a tab started after a sign-out began enables before the session’s ending lands', async () => {
+    const member = await StoreMember.join(org, 'push-mid-signout@example.com');
+    const at = phone(member, 'mid-signout');
+    const ending = deferred();
+    let asked = false;
+    const tabA = await signedIn(member, at, held(at, { request: (path, init) => (path === '/api/store/session' && init.method === 'DELETE' ? ((asked = true), ending.promise) : undefined) }));
+    const signingOut = tabA.controller.signOut();
+    await until(() => asked, 'the session’s ending asked');
+    // A tab opened now: the session still stands at the hub.
+    const tabB = await signedIn(member, at);
+    await until(() => tabB.view.push.state().kind !== 'reading', 'the tab’s start read');
+    await tabB.view.push.enable();
+    ending.release();
+    await signingOut;
+    await until(async () => at.push.held() === null && (await at.grants.read()) === null, 'the tab’s registration retired');
+  });
+
+  it('fails its grant write when another account starts while the hub’s answer is on its way', async () => {
+    const a = await StoreMember.join(org, 'push-a9@example.com');
+    const b = await StoreMember.join(org, 'push-b9@example.com');
+    const at = phone(a, 'answer-delayed');
+    const answer = deferred();
+    let answered = false;
+    const tabA = await signedIn(a, at, held(at, { answer: (path, init) => (path === '/api/store/push' && init.method === 'PUT' ? ((answered = true), answer.promise) : undefined) }));
+    await until(() => tabA.view.push.state().kind !== 'reading', 'the tab’s start read');
+    const enabling = tabA.view.push.enable();
+    await until(() => answered, 'the hub took the registration');
+    at.browser.cookies.clear();
+    at.browser.as = b.email;
+    const tabB = await load(at, b);
+    expect(tabB.view().at).toBe('gate');
+    await until(async () => (await at.grants.epoch()) > 0, 'the epoch raised');
+    answer.release();
+    await enabling;
+    expect(await at.grants.read()).toBeNull();
+    await until(() => at.push.held() === null, 'A’s registration let go');
+  });
+});
+
+describe('a start that cannot attribute what is shown', () => {
+  it('closes it, even with no grant at all', async () => {
+    const a = await StoreMember.join(org, 'push-a10@example.com');
+    const b = await StoreMember.join(org, 'push-b10@example.com');
+    const at = phone(a, 'unattributed');
+    const first = await signedIn(a, at);
+    await first.view.push.enable();
+    first.controller.stop();
+    at.push.shown.push('a notice of A’s');
+    at.grants.clear();
+    at.browser.cookies.clear();
+    at.browser.as = b.email;
+    await load(at, b);
+    await until(() => at.push.shown.length === 0, 'what is shown closed');
   });
 });
 

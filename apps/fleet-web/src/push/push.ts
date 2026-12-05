@@ -22,7 +22,7 @@
 // when it is closed.
 import { base64urlDecode, base64urlEncode, type StorePushCall } from 'org-protocol';
 import { StoreRefused, StoreUnreachable, type StoreClient } from '../store/client';
-import { memoryGrants, type GrantStore } from '../sw/grant';
+import { DRAW_LOCK, memoryGrants, type GrantStore } from '../sw/grant';
 import { KINDS_MESSAGE, type KindsAnswer } from '../sw/handlers';
 
 export type PushState =
@@ -68,20 +68,24 @@ export type PushEnv = {
    * take it; where the browser has no Web Locks, at once.
    */
   exclusive<T>(work: () => Promise<T>, waitMs?: number): Promise<T>;
+  /** Runs `work` holding the draw lock the worker holds to read the grant and draw (`DRAW_LOCK`), waiting `waitMs` at most. */
+  drawing<T>(work: () => Promise<T>, waitMs?: number): Promise<T>;
 };
 
 export type PushStoreClient = Pick<StoreClient, 'pushKey' | 'keepPush' | 'dropPush'>;
 
-const NO_PUSH: PushEnv = { notifications: null, pushManager: null, standalone: null, kindsDrawn: async () => [], onWorkerChange: () => () => {}, closeShown: async () => {}, exclusive: (work) => work() };
+const NO_PUSH: PushEnv = { notifications: null, pushManager: null, standalone: null, kindsDrawn: async () => [], onWorkerChange: () => () => {}, closeShown: async () => {}, exclusive: (work) => work(), drawing: (work) => work() };
 
-/** The one lock of the subscription, as Web Locks names it. */
+/** The registration's lock, as Web Locks names it: a subscription's registration and retirement hold it. */
 const LOCK = 'fleet-push';
 
-/** `work` under `LOCK`, or at once where there are no Web Locks. */
-function webLock<T>(work: () => Promise<T>, waitMs?: number): Promise<T> {
-  const locks = (navigator as Navigator & { locks?: LockManager }).locks;
-  if (locks === undefined) return work();
-  return locks.request(LOCK, waitMs === undefined ? {} : { signal: AbortSignal.timeout(waitMs) }, work) as Promise<T>;
+/** `work` under the Web Lock `name`, or at once where there are no Web Locks. */
+function webLock(name: string) {
+  return <T,>(work: () => Promise<T>, waitMs?: number): Promise<T> => {
+    const locks = (navigator as Navigator & { locks?: LockManager }).locks;
+    if (locks === undefined) return work();
+    return locks.request(name, waitMs === undefined ? {} : { signal: AbortSignal.timeout(waitMs) }, work) as Promise<T>;
+  };
 }
 
 /** How long the active worker has to say which kinds it draws. */
@@ -91,7 +95,7 @@ const KINDS_WAIT_MS = 3000;
 export function browserPushEnv(registration: Promise<ServiceWorkerRegistration> | null): PushEnv {
   const nav = navigator as Navigator & { standalone?: boolean };
   const standalone = typeof nav.standalone === 'boolean' ? nav.standalone : null;
-  if (registration === null || typeof Notification === 'undefined' || typeof PushManager === 'undefined') return { ...NO_PUSH, standalone, exclusive: webLock };
+  if (registration === null || typeof Notification === 'undefined' || typeof PushManager === 'undefined') return { ...NO_PUSH, standalone, exclusive: webLock(LOCK), drawing: webLock(DRAW_LOCK) };
   // Through the worker that is active, never the registration as `register` resolved it: on a first install its worker
   // may still be installing, and subscribing then fails. The registration is awaited first, so one that failed rejects
   // rather than waiting on `ready` for good.
@@ -124,7 +128,8 @@ export function browserPushEnv(registration: Promise<ServiceWorkerRegistration> 
     closeShown: async () => {
       for (const shown of await (await ready()).getNotifications()) shown.close();
     },
-    exclusive: webLock,
+    exclusive: webLock(LOCK),
+    drawing: webLock(DRAW_LOCK),
   };
 }
 
@@ -179,7 +184,7 @@ export type RetireDeps = { env?: PushEnv; client: Pick<PushStoreClient, 'dropPus
 /**
  * Retires this browser's subscription, whatever account made it. The grant is revoked before anything else, so the
  * worker draws no content from this moment, whatever comes of the rest, and a registration under way in any tab
- * authorises nothing; then what the worker shows is closed. Under the subscription's lock, the browser's subscription is
+ * authorises nothing; then what the worker shows is closed, both under the draw lock. Under the subscription's lock, the browser's subscription is
  * let go (a push service refuses the next push to an endpoint let go, and the hub then drops its row), and only then is
  * the hub asked to drop it (quietly: across an identity's end the hub refuses the cookie of the account before, which is
  * no loss of the page's). Each step waits `RETIRE_STEP_MS` at most, the lock included, and is tried whatever came of the
@@ -196,10 +201,15 @@ export async function retireSubscription(deps: RetireDeps, options: { forgetAsk?
       return { ok: false };
     }
   };
-  const revoked = await step('revoking the grant', () => deps.grants.revoke());
-  if (options.forgetAsk) deps.marks?.setAskedBy(null);
   const env = deps.env ?? NO_PUSH;
-  await step('closing the notifications shown', () => env.closeShown());
+  // Under the draw lock: no draw is between the revocation and the closing. A lock not had in time is not waited on.
+  const revokeAndClose = async () => {
+    await deps.grants.revoke();
+    await env.closeShown().catch((error: unknown) => log('closing the notifications shown', error));
+  };
+  let revoked = await step('revoking the grant under the draw lock', () => env.drawing(revokeAndClose, ms));
+  if (!revoked.ok) revoked = await step('revoking the grant', revokeAndClose);
+  if (options.forgetAsk) deps.marks?.setAskedBy(null);
   if (!env.pushManager) return 'none';
   const locked = await step('waiting for the subscription', () =>
     env.exclusive(async (): Promise<Retired> => {
@@ -214,6 +224,16 @@ export async function retireSubscription(deps: RetireDeps, options: { forgetAsk?
     }, ms),
   );
   return locked.ok ? locked.value : 'may-arrive';
+}
+
+/** Closes what the worker shows, under the draw lock where it is had in time: a start that cannot attribute it to the
+ * account now here. */
+export async function closeShown(deps: { env?: PushEnv; log?: (line: string, error?: unknown) => void; stepMs?: number }): Promise<void> {
+  const env = deps.env ?? NO_PUSH;
+  const ms = deps.stepMs ?? RETIRE_STEP_MS;
+  await within(env.drawing(() => env.closeShown(), ms), ms)
+    .catch(() => within(env.closeShown(), ms))
+    .catch((error: unknown) => (deps.log ?? defaultLog)('closing the notifications shown', error));
 }
 
 function within<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -468,8 +488,8 @@ export class PushController {
   }
 
   /**
-   * `PUT /api/store/push` with the kinds the worker draws of the places', then the grant, under the epoch the session
-   * began in. A registration a retirement overtook (here, or in another tab, which raised the epoch) is let go in the
+   * `PUT /api/store/push` with the kinds the worker draws of the places', its account recorded as pending first, then
+   * the grant, under the epoch the session began in. A registration a retirement overtook (here, or in another tab, which raised the epoch) is let go in the
    * browser and at the hub, and authorises nothing.
    */
   async #register(subscription: SubscriptionLike, live: () => boolean, epoch: number): Promise<PushState> {
@@ -477,19 +497,27 @@ export class PushController {
     if (!live()) throw new Overtaken();
     const kinds = this.deps.wanted.filter((kind) => drawn.has(kind));
     if (kinds.length === 0) return { kind: 'unsynced', why: 'no-kinds' };
-    await this.deps.client.keepPush(callOf(subscription, kinds));
-    let granted: boolean;
-    try {
-      granted = live() && (await this.#grants.write({ endpoint: subscription.endpoint, owner: this.deps.owner }, epoch));
-    } catch (error) {
-      await this.#letGo(subscription);
+    // Recorded before the hub is asked: a start under another account, in any tab, meanwhile retires what this makes.
+    await this.#grants.setPending(this.deps.owner).catch((error: unknown) => {
       throw new BrowserRefused(`${STORAGE_UNWRITTEN} (${messageOf(error)})`);
+    });
+    try {
+      await this.deps.client.keepPush(callOf(subscription, kinds));
+      let granted: boolean;
+      try {
+        granted = live() && (await this.#grants.write({ endpoint: subscription.endpoint, owner: this.deps.owner }, epoch));
+      } catch (error) {
+        await this.#letGo(subscription);
+        throw new BrowserRefused(`${STORAGE_UNWRITTEN} (${messageOf(error)})`);
+      }
+      if (!granted) {
+        await this.#letGo(subscription);
+        throw new Overtaken();
+      }
+      return { kind: 'on', kinds };
+    } finally {
+      await this.#grants.setPending(null).catch((error: unknown) => this.#log('clearing the registration under way', error));
     }
-    if (!granted) {
-      await this.#letGo(subscription);
-      throw new Overtaken();
-    }
-    return { kind: 'on', kinds };
   }
 
   async #workerChanged(): Promise<void> {

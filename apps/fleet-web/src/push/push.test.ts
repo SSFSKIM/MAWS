@@ -31,7 +31,28 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
   let letGo: () => Promise<boolean> = async () => true;
   const shown: string[] = [];
   const changes = new Set<() => void>();
-  let lock: Promise<unknown> = Promise.resolve();
+  const lockOf = () => {
+    let lock: Promise<unknown> = Promise.resolve();
+    // Web Locks' one lock of a name: each holder after the last, a wait past `waitMs` refused.
+    return <T,>(work: () => Promise<T>, waitMs?: number) => {
+      const before = lock;
+      let release!: () => void;
+      lock = new Promise<void>((done) => (release = done));
+      const taken = before.then(() => true);
+      const waited = waitMs === undefined ? taken : Promise.race([taken, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), waitMs))]);
+      return waited.then(async (got) => {
+        if (!got) {
+          void before.then(release);
+          throw new Error('the lock was not taken in time');
+        }
+        try {
+          return await work();
+        } finally {
+          release();
+        }
+      });
+    };
+  };
   const make = (key: string): Sub => {
     const endpoint = `https://push.test/${options.sameEndpoint ? 1 : ++made}`;
     const sub: Sub = {
@@ -81,25 +102,8 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
     closeShown: async () => {
       log.push(`close shown ${shown.splice(0).join(', ')}`);
     },
-    // Web Locks' one lock: each holder after the last, a wait past `waitMs` refused.
-    exclusive: <T,>(work: () => Promise<T>, waitMs?: number) => {
-      const before = lock;
-      let release!: () => void;
-      lock = new Promise<void>((done) => (release = done));
-      const taken = before.then(() => true);
-      const waited = waitMs === undefined ? taken : Promise.race([taken, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), waitMs))]);
-      return waited.then(async (got) => {
-        if (!got) {
-          void before.then(release);
-          throw new Error('the lock was not taken in time');
-        }
-        try {
-          return await work();
-        } finally {
-          release();
-        }
-      });
-    },
+    exclusive: lockOf(),
+    drawing: lockOf(),
   };
   return {
     env,
@@ -162,12 +166,10 @@ const controller = (b: ReturnType<typeof browser>, s: ReturnType<typeof store>, 
 async function drawn(b: ReturnType<typeof browser>, grants: GrantStore) {
   const out: string[] = [];
   const scope: WorkerScope = {
-    registration: {
-      showNotification: async (title, options) => void out.push(`${title} | ${options?.body ?? ''}${options?.tag ? ` | ${options.tag}` : ''}`),
-      getNotifications: async () => [],
-    },
+    registration: { showNotification: async (title, options) => void out.push(`${title} | ${options?.body ?? ''}${options?.tag ? ` | ${options.tag}` : ''}`) },
     clients: { matchAll: async () => [], openWindow: async () => {} },
     authorized: () => authorizedNow(async () => b.held(), grants),
+    drawing: (work) => b.env.drawing(work),
   };
   const notice = { v: 1, store: 'notice', machine: 'b0Rj6m2xQ4uVv1n8T3kZfA', name: 'studio', kind: 'task', record: 't-1', notice: 'notice-0001', line: 'Review the migration', session: null };
   await onPush(scope, { json: () => notice });
@@ -312,6 +314,21 @@ describe('turning notifications on', () => {
     expect(s.kept.map((c) => c.endpoint)).toEqual(['https://push.test/2']);
   });
 
+  it('records its account as a registration under way before the hub is asked, and clears it once settled', async () => {
+    let seen: string | null = 'unread';
+    const grants = memoryGrants();
+    const s = store();
+    const keep = s.client.keepPush;
+    s.client.keepPush = async (call) => ((seen = await grants.pending()), keep(call));
+    const push = controller(browser(), s, { grants });
+    await push.enable();
+    expect(seen).toBe(OWNER);
+    expect(await grants.pending()).toBeNull();
+    const refused = store({ keep: () => new StoreRefused(409, 'too-many') });
+    await controller(browser(), refused, { grants }).enable();
+    expect(await grants.pending()).toBeNull();
+  });
+
   it('is refused, writing nothing, where the grant cannot be read', async () => {
     const b = browser();
     const s = store();
@@ -368,7 +385,7 @@ describe('turning notifications off', () => {
 });
 
 describe('retiring', () => {
-  it('revokes the grant first, closes what is shown, lets the browser’s subscription go, then asks the hub to drop it', async () => {
+  it('revokes the grant and closes what is shown under the draw lock, then lets the browser’s subscription go and asks the hub to drop it', async () => {
     const order: string[] = [];
     const b = browser({ permission: 'granted', subscribed: true });
     b.shown.push('Review the migration');
@@ -377,9 +394,21 @@ describe('retiring', () => {
     order.length = 0;
     b.letGoWith(async () => (order.push('unsubscribe'), true));
     const s = store({ log: order });
-    const env = { ...b.env, closeShown: async () => void order.push(...(await b.env.closeShown().then(() => b.log.slice(-1)))) };
+    const env: typeof b.env = {
+      ...b.env,
+      closeShown: async () => void order.push(...(await b.env.closeShown().then(() => b.log.slice(-1)))),
+      drawing: (work, waitMs) => b.env.drawing(async () => (order.push('draw lock'), await work().finally(() => order.push('draw unlock'))), waitMs),
+    };
     expect(await retireSubscription({ env, client: s.client, grants })).toBe('let-go');
-    expect(order).toEqual(['revoke', 'close shown Review the migration', 'unsubscribe', 'DELETE https://push.test/1']);
+    expect(order).toEqual(['draw lock', 'revoke', 'close shown Review the migration', 'draw unlock', 'unsubscribe', 'DELETE https://push.test/1']);
+  });
+
+  it('revokes all the same where the draw lock is not had in time', async () => {
+    const b = browser({ permission: 'granted', subscribed: true });
+    const grants = await grantedTo(b);
+    void b.env.drawing(() => new Promise(() => {}));
+    expect(await retireSubscription({ env: b.env, client: store().client, grants, log: () => {}, stepMs: 20 })).toBe('let-go');
+    expect(await grants.read()).toBeNull();
   });
 
   it('draws no content of a push while the retirement is still under way', async () => {

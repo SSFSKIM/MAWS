@@ -7,22 +7,31 @@ import { KINDS_MESSAGE, onMessage, onNotificationClick, onPush, OPEN_MESSAGE, ty
 const REF = 'b0Rj6m2xQ4uVv1n8T3kZfA';
 const taskNotice = { v: 1, store: 'notice', machine: REF, name: 'studio', kind: 'task', record: 't-1', notice: 'notice-0001', line: 'Review the migration', session: null };
 
-function scope(windows: WindowLike[] = [], authorized: () => Promise<boolean> = async () => true) {
+function scope(windows: WindowLike[] = [], authorized: () => Promise<boolean> = async () => true, drawing?: WorkerScope['drawing']) {
   const shown: Array<{ title: string; options: NotificationOptions & { data?: unknown } }> = [];
-  const closed: string[] = [];
+  const steps: string[] = [];
   const opened: string[] = [];
   const worker: WorkerScope = {
     registration: {
-      showNotification: async (title, options) => void shown.push({ title, options: options ?? {} }),
-      getNotifications: async () => shown.map((n) => ({ close: () => void closed.push(n.title) })),
+      showNotification: async (title, options) => void (steps.push(`show ${title}`), shown.push({ title, options: options ?? {} })),
     },
-    authorized,
+    authorized: () => (steps.push('read the grant'), authorized()),
+    drawing:
+      drawing ??
+      (async (work) => {
+        steps.push('lock');
+        try {
+          return await work();
+        } finally {
+          steps.push('unlock');
+        }
+      }),
     clients: {
       matchAll: async () => windows,
       openWindow: async (url) => void opened.push(url),
     },
   };
-  return { worker, shown, closed, opened };
+  return { worker, shown, steps, opened };
 }
 
 const windowAt = (visibility: DocumentVisibilityState = 'hidden', focused = false, refuses = false) => {
@@ -63,12 +72,16 @@ describe('onPush', () => {
     }
   });
 
-  it('takes back what it drew when the grant went while it was drawing, leaving the plain prompt', async () => {
-    const answers = [true, false];
-    const { worker, shown, closed } = scope([], async () => answers.shift() ?? false);
+  it('reads the grant and draws under the draw lock, so a revocation is wholly before or wholly after the draw', async () => {
+    const { worker, steps } = scope();
     await onPush(worker, { json: () => taskNotice });
-    expect(closed).toEqual(['Review the migration']);
-    expect(shown.at(-1)).toEqual({ title: 'Fleet', options: { body: 'Something is waiting for you. Open Fleet.', data: { url: '/' } } });
+    expect(steps).toEqual(['lock', 'read the grant', 'show Review the migration', 'unlock']);
+  });
+
+  it('draws the plain prompt, once, where the draw lock cannot be had', async () => {
+    const { worker, shown } = scope([], async () => true, () => Promise.reject(new Error('no Web Locks')));
+    await onPush(worker, { json: () => taskNotice });
+    expect(shown).toEqual([{ title: 'Fleet', options: { body: 'Something is waiting for you. Open Fleet.', data: { url: '/' } } }]);
   });
 });
 

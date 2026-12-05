@@ -16,12 +16,11 @@ export type WindowLike = {
 };
 
 export type WorkerScope = {
-  registration: {
-    showNotification(title: string, options?: NotificationOptions): Promise<void>;
-    getNotifications(): Promise<ReadonlyArray<{ close(): void }>>;
-  };
+  registration: { showNotification(title: string, options?: NotificationOptions): Promise<void> };
   /** Whether a push may be drawn with its content now (`authorizedNow`, read afresh at each ask). */
   authorized(): Promise<boolean>;
+  /** Runs `work` holding the draw lock (`DRAW_LOCK`); rejects where it cannot be had. */
+  drawing<T>(work: () => Promise<T>): Promise<T>;
   clients: {
     matchAll(options: { type: 'window'; includeUncontrolled: boolean }): Promise<readonly WindowLike[]>;
     openWindow(url: string): Promise<unknown>;
@@ -42,20 +41,24 @@ export type PushData = { json(): unknown } | null;
 
 /**
  * Every push shows a notification, one it cannot read included: a push left silent counts against the subscription
- * (iOS revokes it after a few). Its content only on the page's grant for the subscription held; else, or where that
- * cannot be told, the plain prompt. The grant is asked again once the notice is drawn: one revoked meanwhile takes back
- * what is shown, leaving the plain prompt, since the retirement that revoked it may have closed what was shown before
- * this was.
+ * (iOS revokes it after a few). Its content only on the page's grant for the subscription held, read and drawn under
+ * the draw lock, which a retirement holds to revoke the grant and close what is shown: a draw is wholly before a
+ * revocation (and closed by it) or wholly after (and reads no grant). Where the grant cannot be told, or the lock had,
+ * the plain prompt.
  */
 export async function onPush(scope: WorkerScope, data: PushData): Promise<void> {
-  const authorized = () => scope.authorized().catch(() => false);
   const plain = describeStorePush(null);
-  if (!(await authorized())) return scope.registration.showNotification(plain.title, plain.options);
-  const { title, options } = describeStorePush(parseStorePush(payloadOf(data)));
-  await scope.registration.showNotification(title, options);
-  if (await authorized()) return;
-  for (const shown of await scope.registration.getNotifications()) shown.close();
-  await scope.registration.showNotification(plain.title, plain.options);
+  let shown = false;
+  try {
+    await scope.drawing(async () => {
+      const granted = await scope.authorized().catch(() => false);
+      const { title, options } = granted ? describeStorePush(parseStorePush(payloadOf(data))) : plain;
+      shown = true;
+      await scope.registration.showNotification(title, options);
+    });
+  } catch {
+    if (!shown) await scope.registration.showNotification(plain.title, plain.options);
+  }
 }
 
 function payloadOf(data: PushData): unknown {

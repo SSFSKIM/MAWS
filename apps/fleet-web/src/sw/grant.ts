@@ -8,7 +8,17 @@
 // registration reads it when its session begins and writes its grant only if it is unchanged, in one transaction: a
 // registration a retirement overtook, in this tab or another, authorises nothing even if it finishes after.
 //
+// And the account of a registration under way (`pending`), written before its PUT and cleared once it settles: a start
+// under another account, in any tab, retires the browser's subscription even before any grant names that account.
+//
+// The worker's read of the grant and its drawing, and a retirement's revoking and closing of what is shown, hold one
+// short Web Lock of their own (`DRAW_LOCK`), apart from the registration's, so a draw is never between a revocation and
+// its closing: either the draw comes first and is closed, or it reads no grant.
+//
 // Holds no key and nothing of the store. Imported by the worker, so it imports nothing.
+
+/** The Web Lock a draw and a revocation hold. */
+export const DRAW_LOCK = 'fleet-push-draw';
 
 /** The subscription whose notices the worker may draw, and the account (`<org>/<member>`) it was registered for. */
 export type Grant = { endpoint: string; owner: string };
@@ -31,6 +41,10 @@ export type GrantStore = {
   revoke(): Promise<void>;
   /** Writes `grant` if the epoch is still `epoch`, in one step; false where a retirement came between. */
   write(grant: Grant, epoch: number): Promise<boolean>;
+  /** The account of a registration under way, if any; throws where it cannot be read. */
+  pending(): Promise<string | null>;
+  /** Records (or, with null, clears) the account of a registration under way. */
+  setPending(owner: string | null): Promise<void>;
 };
 
 /**
@@ -51,6 +65,7 @@ const DB = 'fleet-push';
 const STORE = 'marks';
 const GRANT = 'grant';
 const EPOCH = 'epoch';
+const PENDING = 'pending';
 
 /** The grant in this origin's IndexedDB, opened afresh for each step: a worker keeps nothing between pushes. */
 export function idbGrants(factory: IDBFactory): GrantStore {
@@ -107,6 +122,17 @@ export function idbGrants(factory: IDBFactory): GrantStore {
           done(current);
         };
       }),
+    pending: () =>
+      step<string | null>('readonly', (store, done) => {
+        const got = store.get(PENDING);
+        got.onsuccess = () => done(typeof got.result === 'string' && got.result !== '' ? got.result : null);
+      }),
+    setPending: (owner) =>
+      step<void>('readwrite', (store, done) => {
+        if (owner === null) store.delete(PENDING);
+        else store.put(owner, PENDING);
+        done(undefined);
+      }),
   };
 }
 
@@ -114,7 +140,10 @@ export function idbGrants(factory: IDBFactory): GrantStore {
 export function memoryGrants(): GrantStore & { clear(): void } {
   let grant: Grant | null = null;
   let epoch = 0;
+  let pending: string | null = null;
   return {
+    pending: async () => pending,
+    setPending: async (owner) => void (pending = owner),
     read: async () => grant,
     epoch: async () => epoch,
     revoke: async () => {
@@ -129,6 +158,7 @@ export function memoryGrants(): GrantStore & { clear(): void } {
     clear: () => {
       grant = null;
       epoch = 0;
+      pending = null;
     },
   };
 }

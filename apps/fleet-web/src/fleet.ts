@@ -16,7 +16,7 @@ import { readSiteInfo } from './site';
 import { AccessEnded, StoreClient, StoreRefused, StoreUnreachable, type Lost, type StoreTransport } from './store/client';
 import { LiveCopy } from './store/copy';
 import { pressing, type Pressing } from './store/press';
-import { memoryPushMarks, PushController, pushOwnerOf, retireSubscription, type PushEnv, type PushMarks } from './push/push';
+import { closeShown, memoryPushMarks, PushController, pushOwnerOf, retireSubscription, type PushEnv, type PushMarks } from './push/push';
 import { memoryGrants, type GrantStore } from './sw/grant';
 
 export type Failure = 'signed-out' | 'not-a-member' | 'unavailable' | 'refused' | 'site';
@@ -160,7 +160,11 @@ export class FleetController {
     const retired = view.push.retire({ forgetAsk: true });
     this.#pushRetired = retired;
     const pushNote = (await retired) === 'may-arrive';
-    await this.#enter(await endSession(this.#ready.session), pushNote);
+    const ended = await endSession(this.#ready.session);
+    // Once the session's ending has run, confirmed or not: whatever another tab registered while it still stood is
+    // retired too (its grant write fails on the raised epoch, or its grant is revoked), in the background.
+    void this.#retireHeld();
+    await this.#enter(ended, pushNote);
   };
 
   /** Tries again to end the session the hub could not be reached to end. */
@@ -260,11 +264,18 @@ export class FleetController {
     return (this.#pushRetired = retireSubscription({ env: this.deps.push, client, grants: this.#grants, marks: this.#marks, log: this.deps.log }));
   }
 
-  /** At a start, once Access's identity is known: a grant of another account's, or one that cannot be read, is retired. */
+  /**
+   * At a start, once Access's identity is known: a grant, or a registration under way, of another account's (or either
+   * unreadable) is retired; where no grant names this account, what the worker shows is closed, since it cannot be
+   * attributed to it. A start under the same account keeps everything.
+   */
   async #retireOthers(me: Me): Promise<unknown> {
+    const own = pushOwnerOf(me.org.id, me.member.id);
     try {
-      const grant = await this.#grants.read();
-      if (grant === null || grant.owner === pushOwnerOf(me.org.id, me.member.id)) return;
+      const [grant, pending] = await Promise.all([this.#grants.read(), this.#grants.pending()]);
+      if ((grant !== null && grant.owner !== own) || (pending !== null && pending !== own)) return this.#retireHeld();
+      if (grant === null) await closeShown({ env: this.deps.push, log: this.deps.log });
+      return;
     } catch (error) {
       (this.deps.log ?? defaultLog)('reading the grant', error);
     }
