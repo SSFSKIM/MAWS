@@ -1,0 +1,212 @@
+// The hosted store's `question` kind (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS2 to QS9 and M3):
+// one record for each of this machine's sheets that holds anything to act on, by its storage session, whose it is the
+// keeper's owners'. Made inside the endpoint (QS3) from mawsd's `QuestionSource`, because a record needs what only the
+// endpoint holds in the step that makes it: each session's record as sminos reported it (`rl10.members`), and the
+// machine's owners by the head.
+//
+// **The stamp** reads no record and loads no spine: the sheet's root as listed with each record's files' stamp, whether
+// the kind is on, and the membership part (every session the endpoint holds, its lane, access, resolved owners and
+// project, with the machine's owners). It is null while sminos's link is not whole (`linked()`): the records then are
+// what a link left behind and prove nothing of a session turned private.
+//
+// **A read** is bound to a stamp call of its own (QS4): before its first await it takes the binding of the latest stamp
+// call begun; it then awaits the owners, the source's read and each open question's digest, and makes its records in one
+// synchronous step, which answers null where the link is not whole, the head moved, or the membership part computed now
+// is not the one that stamp call took. The change that moved it has already told the watch, so the update is late, never
+// lost.
+//
+// Nothing here logs content: a storage session, a count, a kind's name.
+import { createHash } from 'node:crypto';
+import { isStoreId, isStoreName, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_PRIVATE_NOTICES_MAX, type StorePrivate, type StoreRecord } from 'org-protocol';
+import { questionDigest } from '@shared/sheet/bind';
+import { liveIds, waitingIds } from '@shared/sheet/cards';
+import { keeperOf } from '@shared/sheet/model';
+import { newestQuestion, privateNoticeId, QUESTION_KIND, QUESTION_PROJECTION, questionBody, questionBytes, questionLine, questionNotice, type QuestionBody } from '@shared/sheet/store';
+import type { QuestionSheetRead, QuestionSource } from '@shared/sheet/store-source';
+import { resolveOwners } from '../fleet/select';
+import type { Member, SeenWhat } from '../rl10/members';
+import type { SessionRecord } from '../sources';
+import type { KindRead, StoreKind } from '../store/kind';
+
+/** What the kind reads of the endpoint's records (`rl10.members`), all of it synchronous. */
+export type QuestionRecords = {
+  sessions(): string[];
+  get(session: string): Member | null;
+  recordOf(session: string): SessionRecord | null;
+  linked(): boolean;
+  onSeen(listener: (what: SeenWhat) => void): () => void;
+};
+
+export type QuestionKindDeps = {
+  source: QuestionSource;
+  /** QS2: `1` on; `0` built and off. */
+  on: boolean;
+  records: QuestionRecords;
+  /** The machine's owners as member ids under the head held now, and whether that head still stands (no spine). */
+  machineOwners(): { owners: Promise<readonly string[]>; stands(): boolean };
+  /** QS8's secret under the enrollment held now, made at first need (secret.ts); null: no enrollment is held. */
+  secret(): Uint8Array | null;
+  log(line: string): void;
+  /** What the stamp carries as the revision of what a record holds; `QUESTION_PROJECTION` unless a suite says another. */
+  projection?: number;
+};
+
+const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null, private: [] }, records: [] };
+
+const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+/** The membership part a stamp call took; null while that call has not made it (or could not). */
+type Binding = { membership: string | null };
+
+export class QuestionKind {
+  readonly kind: StoreKind;
+  readonly #deps: QuestionKindDeps;
+  readonly #projection: number;
+  /** The latest stamp call's binding: a read takes it before its first await. */
+  #bound: Binding | null = null;
+  #calls = 0;
+  readonly #heads = new Set<() => void>();
+
+  constructor(deps: QuestionKindDeps) {
+    this.#deps = deps;
+    this.#projection = deps.projection ?? QUESTION_PROJECTION;
+    this.kind = {
+      name: QUESTION_KIND,
+      form: 'whole',
+      stamp: () => this.stamp(),
+      watch: (changed) => this.watch(changed),
+      read: () => this.read(),
+      stub: (record) => stubOf(record),
+      open: async (sha256) => (deps.on ? deps.source.ref(sha256) : null),
+      // M4 makes a Send a press; until then the kind takes none (both land together, behind a switch that is off)
+      admit: async () => (deps.on ? { ok: false, refusal: 'malformed' } : { ok: false, refusal: 'switched-off' }),
+      door: async () => ({ is: 'refusal', refusal: 'malformed' }),
+    };
+  }
+
+  /** The org's head or its certificates moved: the machine's owners, which a session's `@machine` resolves to, may have. */
+  headMoved(): void {
+    for (const changed of [...this.#heads]) changed();
+  }
+
+  /** QS9's stamp; `off` for a kind that is off; null while not linked, with no sminos home, or a root that cannot be listed. */
+  async stamp(): Promise<string | null> {
+    if (!this.#deps.on) return 'off';
+    const call = ++this.#calls;
+    const bound: Binding = { membership: null };
+    this.#bound = bound; // a read begun now is bound to this call, whatever it finds
+    if (!this.#deps.records.linked()) return null;
+    const owners = await this.#deps.machineOwners().owners.catch(() => null);
+    const listed = owners === null ? null : await this.#deps.source.stamps();
+    // a call that a newer one began after binds nothing: its pass is gone (the engine does not wait for an old link's)
+    if (call !== this.#calls || owners === null || listed === null || !this.#deps.records.linked()) return null;
+    bound.membership = this.#membership(owners);
+    return digest([QUESTION_KIND, this.#projection, true, listed, bound.membership]);
+  }
+
+  /** The source's watch of the sheet's root, every change of what sminos reported, and a change of the org's head. */
+  watch(changed: () => void): () => void {
+    if (!this.#deps.on) return () => {};
+    const stopRoot = this.#deps.source.watch(changed);
+    const stopSeen = this.#deps.records.onSeen(() => changed());
+    this.#heads.add(changed);
+    return () => {
+      stopRoot();
+      stopSeen();
+      this.#heads.delete(changed);
+    };
+  }
+
+  /** M3's read: whole, from one moment, or null. */
+  async read(): Promise<KindRead | null> {
+    if (!this.#deps.on) return OFF_READ;
+    const bound = this.#bound;
+    if (bound === null || !this.#deps.records.linked()) return null;
+    const ownersRead = this.#deps.machineOwners();
+    const owners = await ownersRead.owners.catch(() => null);
+    if (owners === null) return null;
+    const sheets = await this.#deps.source.read();
+    if (sheets === null) return null;
+    const digests = new Map<string, Record<string, string>>();
+    for (const sheet of sheets) {
+      if (sheet.is !== 'model') continue;
+      const each: Record<string, string> = {};
+      for (const question of sheet.model.open) each[question.id] = await questionDigest(question);
+      digests.set(sheet.storage, each);
+    }
+    // the synchronous step
+    if (!this.#deps.records.linked() || !ownersRead.stands() || bound.membership === null || bound.membership !== this.#membership(owners)) return null;
+    return this.#records(sheets, digests, [...owners].sort());
+  }
+
+  /** The records of one read and the private counts, from the endpoint's records as they are in this step (QS4, QS5, QS8). */
+  #records(sheets: readonly QuestionSheetRead[], digests: ReadonlyMap<string, Record<string, string>>, machine: readonly string[]): KindRead | null {
+    const { records: held } = this.#deps;
+    const sent: StoreRecord[] = [];
+    const privates = new Map<string, { owners: string[]; count: number; ids: Set<string> }>();
+    let secret: Uint8Array | null | undefined;
+    for (const sheet of sheets) {
+      const keeper = sheet.is === 'model' ? keeperOf(sheet.model) : sheet.keeper;
+      if (keeper === null) continue; // an unreadable record that names no keeper: nothing of it is handed to any remote caller
+      const record = held.recordOf(keeper);
+      if (record === null) continue; // nothing says whose it is or whether it is private: the store's rule is that it is
+      const owners = resolveOwners(record.owners, machine);
+      if (owners.length < 1 || owners.length > STORE_OWNERS_MAX) continue;
+      if (record.access === 'private') {
+        if (sheet.is !== 'model') continue;
+        const key = owners.join(',');
+        const counted = privates.get(key) ?? { owners, count: 0, ids: new Set<string>() };
+        privates.set(key, counted);
+        counted.count += waitingIds(sheet.model).length;
+        if (liveIds(sheet.model).length === 0) continue;
+        secret ??= this.#deps.secret();
+        if (secret === null) return null; // no enrollment held: no id can be made that stays the same
+        counted.ids.add(privateNoticeId(secret, sheet.storage, newestQuestion(sheet.model)!));
+        continue;
+      }
+      if (!isStoreId(sheet.storage) || !isStoreName(keeper, 128)) continue;
+      const project = held.get(keeper)?.project;
+      const whose = { of: 'session' as const, session: keeper, project: isStoreName(project, 64) ? project : null, owners };
+      if (sheet.is === 'unreadable') {
+        const body: QuestionBody = { v: 1, session: sheet.storage, keeper, keeperGen: sheet.keeperGen, unreadable: true };
+        sent.push({ envelope: { v: 1, kind: QUESTION_KIND, id: sheet.storage, whose, lapses: null, bytes: [] }, body });
+        continue;
+      }
+      const notice = questionNotice(sheet.model);
+      const body = questionBody(sheet.model, keeper, digests.get(sheet.storage) ?? {});
+      sent.push({ envelope: { v: 1, kind: QUESTION_KIND, id: sheet.storage, whose, lapses: null, bytes: questionBytes(sheet.model), ...(notice === undefined ? {} : { notice }) }, body: body as Record<string, unknown> });
+    }
+    // M3: the sheets whose notice exists first, then the rest, each by storage session
+    const ordered = sent.sort((a, b) => Number(b.envelope.notice !== undefined) - Number(a.envelope.notice !== undefined) || (a.envelope.id < b.envelope.id ? -1 : a.envelope.id > b.envelope.id ? 1 : 0));
+    const counted: StorePrivate[] = [...privates.values()]
+      .filter((set) => set.count > 0)
+      .map((set) => ({ owners: set.owners, count: set.count, notices: [...set.ids].sort().slice(0, STORE_PRIVATE_NOTICES_MAX) }))
+      .sort((a, b) => b.count - a.count || (a.owners.join(',') < b.owners.join(',') ? -1 : 1))
+      .slice(0, STORE_PRIVATE_MAX);
+    return { form: 'whole', status: { on: true, set: null, private: counted }, records: ordered };
+  }
+
+  /** QS9's membership part: every session held, its lane, access, resolved owners and project, with the machine's owners. */
+  #membership(owners: readonly string[]): string {
+    const machine = [...owners].sort();
+    const { records } = this.#deps;
+    const sessions = records
+      .sessions()
+      .sort()
+      .map((session) => {
+        const record = records.recordOf(session);
+        return record === null ? [session, null] : [session, record.lane, record.access ?? null, resolveOwners(record.owners, machine), records.get(session)?.project ?? null];
+      });
+    return digest([sessions, machine]);
+  }
+}
+
+/** M3's stub: the notice's line, else the first open question's line, else `Question sheet`; `open` where a question is open. */
+function stubOf(record: StoreRecord): { title: string; state: string } {
+  const body = record.body as Partial<Extract<QuestionBody, { items: unknown }>>;
+  const items = Array.isArray(body.items) ? body.items : [];
+  const first = items.find((item) => item.part === 'open');
+  const title = record.envelope.notice?.line ?? (first?.part === 'open' ? questionLine(first.question) : 'Question sheet');
+  return { title, state: first === undefined ? 'pending' : 'open' };
+}
+
