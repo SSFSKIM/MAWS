@@ -9,13 +9,15 @@
 // its list whether or not the answer came back. (3) The list goes under the link's next number. (4) Records it wants
 // are sent from a read (the pass's own, or one made now). (5) In the kind's order, in batches within a call. (6) Each
 // file a taken record lacks, one at a time, yielding to a pass asked for meanwhile. Before each batch and each file the
-// stamp is asked again: nothing more goes from a read the source has moved on from (a record turned private, or its
-// owners narrowed, would reach the hub as it was read). A stamp moved asks for a pass, which reads again at once and is
-// no failure, up to `repass` times in a row with nothing sent between; past that, and for a stamp that cannot be told
-// (null), the pass fails, so the backoff paces a source that moves faster than a round trip and a kind that keeps
-// answering null. (7) A whole list has finished when everything wanted was taken and every file was sent or is a hole;
-// a stream list only once it was answered with nothing wanted, sent again for that after its records went, at most
-// `repass` times. (8) A finished list becomes the held list, in memory and on disk.
+// stamp is asked again, and once more for a file once it is open, immediately before its PUT (opening it awaits):
+// nothing more goes from a read the source has moved on from (a record turned private, or its owners narrowed, would
+// reach the hub as it was read). This holds only for a kind whose read is bound to its stamp (kind.ts, on `read`): a
+// stamp that is the same again proves nothing of a moment between. A stamp moved asks for a pass, which reads again at
+// once and is no failure, up to `repass` times in a row with nothing sent between; past that, and for a stamp that
+// cannot be told (null), the pass fails, so the backoff paces a source that moves faster than a round trip and a kind
+// that keeps answering null. (7) A whole list has finished when everything wanted was taken and every file was sent or
+// is a hole; a stream list only once it was answered with nothing wanted, sent again for that after its records went,
+// at most `repass` times. (8) A finished list becomes the held list, in memory and on disk.
 //
 // The spine is loaded only for a difference: `read` is called only where the stamp is not the held list's, or the hub
 // wants a record the machine has no reason of its own to lack. A unit daemon re-executes after every release of the
@@ -531,9 +533,10 @@ export class KindSync {
         if (moved !== null) return moved;
         // a list must not wait behind a video (one asked for during the stamp's check among them)
         if (this.#again?.pass) return 'yield';
-        const sent = await this.#sendFile(epoch, { id: record.envelope.id, digest, size: file.size }, file.sha256);
+        const sent = await this.#sendFile(epoch, { id: record.envelope.id, digest, size: file.size }, file.sha256, stamp);
         if (!this.#live(epoch)) return 'ended';
         if (sent === 'ended') return 'ended';
+        if (typeof sent === 'object') return this.#movedTo(sent.fenced, stamp, flags);
         if (sent === 'failed') {
           this.#fail(stamp, 'a file was not taken');
           return 'ended';
@@ -558,6 +561,11 @@ export class KindSync {
       this.#moves = 0;
       return null;
     }
+    return this.#movedTo(now, stamp, flags);
+  }
+
+  /** The kind's stamp found at `now`, not `stamp` (or not told): what `#moved` does then, for a file's fence as well. */
+  #movedTo(now: string | null, stamp: string | null, flags: PassFlags): Outcome {
     if (this.#cache?.stamp === stamp) this.#cache = null;
     if (now === null) this.#fail(stamp, 'its stamp could not be told before an upload', `unknown:${stamp}`);
     else if (++this.#moves > this.#ctx.timing.repass) this.#fail(stamp, 'its source moved during each upload');
@@ -568,8 +576,13 @@ export class KindSync {
     return 'ended';
   }
 
-  /** One file: sent, a hole, passed over (not wanted), failed (the hub, the network), or ended (the link). */
-  async #sendFile(epoch: number, of: { id: string; digest: Hex64; size: number }, sha256: Hex64): Promise<'sent' | 'hole' | 'passed' | 'failed' | 'ended'> {
+  /**
+   * One file: sent, a hole, passed over (not wanted), failed (the hub, the network), ended (the link), or fenced: once
+   * its file was open, the kind's stamp was asked again immediately before the PUT and was not `stamp` (`fenced`, the
+   * stamp it was; null, not told), so nothing was sent. Opening the file awaits, and a record of the read may have turned
+   * private meanwhile; the check before the file cannot see that.
+   */
+  async #sendFile(epoch: number, of: { id: string; digest: Hex64; size: number }, sha256: Hex64, stamp: string | null): Promise<'sent' | 'hole' | 'passed' | 'failed' | 'ended' | { fenced: string | null }> {
     let path: string | null;
     try {
       path = await this.#kind.open(sha256);
@@ -580,8 +593,16 @@ export class KindSync {
     if (path === null) return this.#hole(epoch, of, sha256, 'the kind does not hold it');
     const target = this.#ctx.target();
     if (target === null) return 'ended';
-    const put = await putFile(this.#ctx.http, target, { sha256, size: of.size, path }, this.#ctx.timing.stallMs);
+    const seen: { now: string | null } = { now: null };
+    // a pass whose link ended asks no stamp: a kind may bind its next read to the last stamp asked
+    const fence = async (): Promise<boolean> => {
+      if (!this.#live(epoch)) return false;
+      seen.now = await this.#stamp();
+      return this.#live(epoch) && seen.now !== null && seen.now === stamp;
+    };
+    const put = await putFile(this.#ctx.http, target, { sha256, size: of.size, path }, this.#ctx.timing.stallMs, fence);
     if (!this.#live(epoch)) return 'ended';
+    if ('fenced' in put) return { fenced: seen.now };
     if ('size' in put) return this.#hole(epoch, of, sha256, 'its size is not its record’s');
     if ('local' in put) return this.#hole(epoch, of, sha256, 'the kind does not hold it');
     if (!put.ok) {
@@ -698,8 +719,12 @@ export class KindSync {
         }
         const [id, digest] = [...hole.records][0];
         const lacked = hole.lacked;
-        const sent = await this.#sendFile(epoch, { id, digest, size: hole.size }, sha256);
+        const sent = await this.#sendFile(epoch, { id, digest, size: hole.size }, sha256, now);
         if (sent === 'ended' || !this.#live(epoch)) return;
+        if (typeof sent === 'object') {
+          this.request();
+          return;
+        }
         if (sent === 'passed' && lacked) {
           // not wanted: the hub does not hold its record as lacking it, which cannot be told from a hub that lost it
           this.#reread = true;

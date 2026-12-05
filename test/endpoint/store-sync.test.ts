@@ -1050,3 +1050,82 @@ describe('Fleet View FV2’s branch review: nothing goes from a read the source 
     await until(() => mirrors(hub, kind), 'the hub holding the read once the stamp can be told');
   });
 });
+
+describe('MAWS #1070: a file is fenced by the stamp once it is open, immediately before its PUT', () => {
+  const slow = { retry: { firstMs: 60_000, capMs: 60_000 } };
+
+  /** The kind's stamp, with `at` run once at the first stamp asked after the kind opened a file: the file's fence. */
+  function atFence(kind: TestKind, at: () => void): () => boolean {
+    const stamp = kind.stamp.bind(kind);
+    let fired = false;
+    kind.stamp = async () => {
+      if (!fired && kind.opened.length > 0) {
+        fired = true;
+        at();
+      }
+      return stamp();
+    };
+    return () => fired;
+  }
+
+  it('a record turned private between its file opening and the PUT sends nothing of the file, and a fresh pass lists the new read at once', async () => {
+    const { hub, kind, start } = await world();
+    kind.file('f1.png', 'a picture');
+    kind.write('t1', task({ files: ['f1.png'], owners: [OWNER] }));
+    kind.write('t2', task({ title: 'Ship it' }));
+    const fired = atFence(kind, () => {
+      kind.remove('t1');
+      kind.privates = [{ owners: [OWNER], count: 1, notices: [] }];
+    });
+    const d = start({ timing: slow });
+    d.connect();
+    await until(() => fired() && mirrors(hub, kind) && Object.keys(hubHolds(hub, kind)).length === 1, 'the hub holding the new read');
+    await d.idle();
+    expect(hub.calls('bytes-put')).toHaveLength(0);
+    expect(hub.list('test')?.status.private).toEqual(kind.privates);
+    expect(kind.reads).toBe(2);
+    expect(d.lines.some((l) => l.includes('tried again'))).toBe(false);
+  });
+
+  it('a stamp that cannot be told at the fence sends nothing of the file, and waits out the backoff', async () => {
+    const { hub, kind, start } = await world();
+    kind.file('f1.png', 'a picture');
+    kind.write('t1', task({ files: ['f1.png'] }));
+    const stamp = kind.stamp.bind(kind);
+    let unknown = false;
+    kind.stamp = async () => {
+      if (kind.opened.length > 0) unknown = true;
+      return unknown ? null : stamp();
+    };
+    const d = start({ timing: slow });
+    d.connect();
+    await until(() => d.lines.some((l) => l.includes('its stamp could not be told')), 'the file held back');
+    await sleep(300);
+    await d.idle();
+    expect(kind.opened).toHaveLength(1);
+    expect(hub.calls('records')).toHaveLength(1);
+    expect(hub.calls('bytes-put')).toHaveLength(0);
+  });
+
+  it('a hole’s retry whose stamp moves at the fence sends nothing of the file, and the pass it asks for lists the new read', async () => {
+    const { hub, kind, start } = await world();
+    kind.file('f1.png', 'a picture');
+    kind.write('t1', task({ files: ['f1.png'], owners: [OWNER] }));
+    kind.unopenable.add('f1.png');
+    const d = start({ timing: { retry: { firstMs: 100, capMs: 100 } } });
+    d.connect();
+    await until(() => kind.opened.length === 1 && d.lines.some((l) => l.includes('could not be sent')), 'the file a hole');
+    await d.idle();
+    kind.opened.length = 0;
+    kind.unopenable.delete('f1.png');
+    const fired = atFence(kind, () => {
+      kind.remove('t1');
+      kind.privates = [{ owners: [OWNER], count: 1, notices: [] }];
+    });
+    await until(() => fired() && Object.keys(hubHolds(hub, kind)).length === 0, 'the hub holding the new read');
+    await sleep(300); // the holes' retry, were one left
+    await d.idle();
+    expect(hub.calls('bytes-put')).toHaveLength(0);
+    expect(hub.list('test')?.status.private).toEqual(kind.privates);
+  });
+});

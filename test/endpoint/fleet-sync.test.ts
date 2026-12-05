@@ -831,3 +831,36 @@ describe('M2’s review', () => {
     expect(reader!.of(tid(1))).toEqual({ session: sid(5) });
   });
 });
+
+describe('MAWS #1070: a read is bound to its stamp (kind.ts, on `read`), across an enrollment change too', () => {
+  // A read answers from the moment its stamp marked, or null: the engine checks only that the stamp is the same again
+  // before it sends, so a session private at the stamp, public at the read and private again by that check would pass.
+  // An enrollment change drops what the reader holds; the first frame told after it must still move the read's N.
+  it('session: a session that turns public between the stamp and the read, the first telling since the change, makes the read null', async () => {
+    const m = await machine();
+    m.records.put(member(1));
+    m.records.put(member(2, { access: 'private' }));
+    m.source.rows = [row(1), row(2)];
+    const { reader } = m.start();
+    m.records.link();
+    await sleep(40);
+    reader!.enrollmentChanged();
+    expect(await reader!.sessionStamp()).not.toBeNull();
+    m.records.put(member(2));
+    expect(await reader!.readSessions()).toBeNull();
+  });
+
+  it('channel: a channel only a private session lists, the session turning public between the stamp and the read, makes the read null', async () => {
+    const m = await machine();
+    m.records.put(member(1, { access: 'private', channels: [cid(1)] }));
+    m.source.rows = [row(1, { channels: [cid(1)] })];
+    m.source.shows.set(cid(1), shown(cid(1), 'parser', [tid(1)]));
+    const { reader } = m.start();
+    m.records.link();
+    await sleep(40);
+    reader!.enrollmentChanged();
+    expect(await reader!.channelStamp()).not.toBeNull();
+    m.records.put(member(1, { channels: [cid(1)] }));
+    expect(await reader!.readChannels()).toBeNull();
+  });
+});
