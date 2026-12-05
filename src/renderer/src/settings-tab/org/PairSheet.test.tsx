@@ -166,6 +166,20 @@ describe('Settings › Org: the pairing sheet (M4a)', () => {
     }
   });
 
+  // Fleet View FV1 M3: an entry whose passkey another device lists is named before any fingerprint, with that device.
+  it('a passkey another device lists ends the pairing before any fingerprint, naming the device that holds it', async () => {
+    renderSection(signing(ROOT), { 'org.pair.start': () => started });
+    const sheet = await openPair('Owner');
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Make a code' }));
+    await vi.waitFor(() => expect(sent('org.pair.start')).toHaveLength(1));
+    emit(signing(ROOT, { pairing: pairing({ class: 'web-cards', problem: 'passkey-listed', holders: ['OldPhoneQ9xYc0dE01'] }) }));
+    const alert = await within(sheet).findByRole('alert');
+    expect(alert.textContent).toBe('The new device’s passkey is already listed, for device OldPhone. A passkey two devices list signs nothing: sign in with it on that device, or remove that device and pair again.');
+    expect(within(sheet).queryByRole('button', { name: 'Approve…' })).toBeNull();
+    expect(within(sheet).getByRole('button', { name: 'Start over' })).toBeTruthy();
+    expect(document.body.innerHTML).not.toContain(PAIR_CODE);
+  });
+
   it('a start main refuses is said in the sheet, and no code shows', async () => {
     renderSection(signing(ROOT), { 'org.pair.start': () => ({ ok: false, reason: 'hub', detail: 'the hub sign-in has ended: sign in again to pair' }) satisfies PairStartResult });
     const sheet = await openPair('Cat');
