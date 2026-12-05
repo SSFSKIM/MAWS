@@ -35,7 +35,7 @@ The owner opens Fleet View and sees every session of every machine, by channel, 
 - [x] (2026-12-04) M4 — the acceptance on the hub's local runtime (desk-hub's Worker in Miniflare with the store on, a built `mawsd`, the scripted member and sminos), with the stamp-stability test under #1041's re-check; clause 1's join stays proved on the double (accepted). `aaa668e9f`..`8f1b2cc50`; reviewed at medium as the second part (eight findings fixed in `ff263c3d5`, its one re-review's two in `8f1b2cc50`); hosted `static,unit,probes` green on `8f1b2cc50` (run 47470721346).
 - [x] (2026-12-04) The branch review of M1 to M3 (doperpowers:review-code, medium; `7044acf0c`..`8bba415eb`): two P1s and a P2. Fields sminos draws from the thread's other sessions are withheld until #765 names their writer (`a230de661`, `20948c0d8`, `4c676d19a`: an age-based rule was built and its one re-review broke it, so the fields are withheld outright). The upload after the list's answer is H2's engine, taken by its holder on `h2-fresh-upload` (the tracker). The stale door set is a Limit. Set 3 pinned as published (`8303898f6`). origin/master merged with H1 (`c97e264d0`).
 - [x] (2026-12-04) The first part (M1 to M3, behind `MAWS_FLEET_STORE`, off) landed as MAWS #1042 (master `f9af7970f`), gated on its exact head (runs 47457942000 and 47458272621).
-- [ ] The second part's pull request, gated with its touched groups on its exact head; the landing is the landing architect's.
+- [x] (2026-12-05) The second part's pull request, gated with its touched groups on its exact head (runs 47471593957 and 47481488076): #1051, landed as master `d5d24b2f4`, closing #1017.
 
 ## Acceptance
 
