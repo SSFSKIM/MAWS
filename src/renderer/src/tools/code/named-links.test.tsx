@@ -465,6 +465,7 @@ describe.each([false, true])('the file: form (live: %s)', (live) => {
     ['[n](<file:///work/out/my notes.md>)', '/work/out/my notes.md', '/work/out/my'],
     ['[r](FILE:///work/out/report.md)', P, 'FILE:///work/out/report.md'],
     ['[r](file:////work/out/report.md)', P, '//work/out/report.md'],
+    ['[r](file://localhost/work/out/report.md#L12)', P, 'file://localhost/work/out/report.md'],
   ])('%j', (markdown, path, counter) => {
     const chips = chipPaths(markdown, live);
     expect(chips).toEqual([path]);
@@ -477,7 +478,7 @@ describe.each([false, true])('the file: form (live: %s)', (live) => {
   // the same path beside it, is both
   it.each([
     '[r](file://host/work/x.md)',
-    '[r](file://localhost/work/x.md)',
+    '[r](file://localhost:80/work/x.md)',
     '[r](file:/work/x.md)',
     '[r](file:work/x.md)',
     '[r](file://)',

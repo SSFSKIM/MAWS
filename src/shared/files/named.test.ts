@@ -43,6 +43,7 @@ describe('the link form: linkPaths', () => {
     'two lines [of\nlink text](/work/out/report.md)',
     '[r](file:///work/out/report.md)', // UX wave U6b-4b (R1): a `file:` URL with an empty host
     '[r](FILE:///work/out/report.md#L12)',
+    '[r](file://localhost/work/out/report.md)', // `localhost` is this machine, as an empty host is
   ])('%j names the path', (text) => {
     expect(linkPaths(text)).toContain(P);
   });
@@ -81,7 +82,7 @@ describe('the link form: linkPaths', () => {
     '[r](</work/out/\nreport.md>)',
     '[r](/work/out/report.md\n\n)',
     '[r](host:/work/out/report.md)',
-    '[r](file://localhost/work/out/report.md)',
+    '[r](file://elsewhere/work/out/report.md)',
     '[r](/mnt/work/out/report.md)',
     '[r](/WORK/out/report.md)',
     '[r](/work/out/%72eport.md)',
@@ -560,6 +561,7 @@ describe('the file: form of a link (U6b-4b)', () => {
     for (const destination of destinations) {
       expect(clickPath(`file://${destination}`), destination).toBe(clickPath(destination));
       expect(clickPath(`FILE://${destination}`), destination).toBe(clickPath(destination));
+      expect(clickPath(`file://localhost${destination}`), destination).toBe(clickPath(destination));
     }
     expect(clickPath(`file://${P}`)).toBe(P);
     expect(clickPath('file:////work/out/report.md')).toBe(P);
@@ -574,7 +576,7 @@ describe('the file: form of a link (U6b-4b)', () => {
   // N1.1, N1.2, N1.5: a host, no `//`, an empty rest, and another scheme name nothing; the control beside them names
   it.each([
     '[r](file://host/work/x.md)',
-    '[r](file://localhost/work/x.md)',
+    '[r](file://localhost:80/work/x.md)',
     '[r](file:/work/x.md)',
     '[r](file:work/x.md)',
     '[r](file://)',

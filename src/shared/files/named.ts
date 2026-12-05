@@ -7,7 +7,7 @@
 // test (`src/renderer/src/tools/code/named-links.test.tsx`, which holds the window's readers to these copies) read the
 // same functions. A bare mention, a path inside a longer name and a path after a scheme name nothing, but for one form
 // (UX wave U6b-4b, docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, R1): an inline link's destination that is
-// a `file:` URL with an empty host (`file:///work/x.md`) names exactly what its rest names written scheme-less, read by
+// a `file:` URL with an empty host (`file:///work/x.md`) or `localhost` names exactly what its rest names written scheme-less, read by
 // the reader the window shares (`./file-url.ts`). A `file:` URL with a host, without `//`, as an autolink or as a
 // reference's destination names nothing.
 // UX wave U6b-4c (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4c-markdown-links.md, Interfaces §A) reads two more
@@ -92,7 +92,7 @@ const LINE = /(?:#L(\d+)|:(\d+))$/; // the click's line suffix (markdown/Link.ts
 const CHIP_SCHEME = 'maws-path:'; // the window's path chip (markdown/sanitize.ts, `remarkTranscriptSources`)
 
 // The path a link with this destination asks for (click source 1): Markdown's backslash escapes resolved, a `file:` URL
-// with an empty host read as its rest (`fileUrlRest`, U6b-4b), remark's href, `decodeURI`, the line suffix off once, `.`
+// naming this machine read as its rest (`fileUrlRest`, U6b-4b), remark's href, `decodeURI`, the line suffix off once, `.`
 // and `..` collapsed. Null for a destination that is no path chip (any other scheme in front, or empty) or that this
 // reading does not recognise: a character reference (tested on the whole destination), a letter or digit written as `%XX`
 // (which is what lets the search pass a line over by its bytes, `needlesOf`), or an href `decodeURI` cannot read.

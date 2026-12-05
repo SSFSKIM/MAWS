@@ -89,12 +89,13 @@ describe.each([false, true])('markdown links and images (live: %s)', (live) => {
   it('a file: link with no host is the path link of its path, with its line; ⌘-click asks for the main area', () => {
     turnFileLinks(true);
     try {
-      const { actions } = renderWith('Open [x.ts](file:///work/x.ts#L12), [y](FILE:///work/y.ts:7) and [h](file://host/work/h.ts).', live, 'app-local-session');
+      const { actions } = renderWith('Open [x.ts](file:///work/x.ts#L12), [y](FILE:///work/y.ts:7), [l](file://localhost/work/l.ts) and [h](file://host/work/h.ts).', live, 'app-local-session');
       const link = screen.getByRole('button', { name: 'x.ts' });
       expect([link.dataset.chip, accessibleDescription(link)]).toEqual(['path', '/work/x.ts']);
       fireEvent.click(link);
       fireEvent.click(screen.getByRole('button', { name: 'y' }), { metaKey: true });
-      expect(vi.mocked(actions.openFile).mock.calls).toEqual([['/work/x.ts', 12, 'app-local-session', { main: false }], ['/work/y.ts', 7, 'app-local-session', { main: true }]]);
+      fireEvent.click(screen.getByRole('button', { name: 'l' }));
+      expect(vi.mocked(actions.openFile).mock.calls).toEqual([['/work/x.ts', 12, 'app-local-session', { main: false }], ['/work/y.ts', 7, 'app-local-session', { main: true }], ['/work/l.ts', undefined, 'app-local-session', { main: false }]]);
       expect(screen.queryByRole('button', { name: 'h' })).toBeNull();
       expect(screen.getByText('h').closest('[data-chip], a')).toBeNull();
     } finally {

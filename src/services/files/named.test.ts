@@ -294,14 +294,16 @@ describe('names: what the transcript names', () => {
 
   // UX wave U6b-4b (R1, N1.7): an inline `file:` link with an empty host names its path as the scheme-less link does; a
   // transcript whose only mention of the path is another `file:` form names nothing
-  it('a `file:` link with an empty host names the path; one with a host, without `//`, as an autolink or a reference does not', async () => {
-    const others = [`[r](file://host${P})`, `[r](file://localhost${P})`, `[r](file:${P})`, `<file://${P}>`, `[r][l]\n\n[l]: file://${P}`];
+  it('a `file:` link with an empty host or `localhost` names the path; one with another host, without `//`, as an autolink or a reference does not', async () => {
+    const others = [`[r](file://host${P})`, `[r](file:${P})`, `<file://${P}>`, `[r][l]\n\n[l]: file://${P}`];
     await writeTranscript([...filler(4), ...others.map((form) => assistant(text(form))), ...filler(4)]);
     expect(await paths().names(S, P)).toBe(false);
     await writeTranscript([...filler(4), ...others.map((form) => assistant(text(form))), assistant(text(`Wrote [the report](file://${P}).`)), ...filler(4)]);
     expect(await paths().names(S, P)).toBe('counted');
     await writeTranscript([...filler(4), call('t1', 'mcp__docs__save', {}), result('t1', `Saved to [r](FILE://${P})`), ...filler(4)]);
     expect(await paths().names(S, P)).toBe('result');
+    await writeTranscript([...filler(4), ...others.map((form) => assistant(text(form))), assistant(text(`Wrote [the report](file://localhost${P}).`)), ...filler(4)]);
+    expect(await paths().names(S, P)).toBe('counted');
   });
 
   // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, L14): a subagent's own transcript adds no
