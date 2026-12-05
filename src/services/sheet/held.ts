@@ -12,12 +12,13 @@
 // The file is another program's, so it is read as a boundary (the L4 panel's scalpel-2#7 and #8): only this user's own
 // regular file of at most HELD_MAX_BYTES, opened without following a symlink and without blocking (a FIFO there would
 // otherwise hold a watch pass, and every pass after it, until a writer came), as the load probe reads its switch file
-// (src/shared/perf/load-probe.ts); and held to the producer's schema (doperpowers
+// (../fs/bounded-file.ts); and held to the producer's schema (doperpowers
 // `sminos/types/released/schema/held.schema.json`), each held event listed once.
-import { constants, existsSync, statSync, watch as fsWatch, type FSWatcher } from 'node:fs';
-import { open, readFile, type FileHandle } from 'node:fs/promises';
+import { existsSync, statSync, watch as fsWatch, type FSWatcher } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import { readBoundedFile } from '../fs/bounded-file';
 
 export const HELD_DIR = 'released';
 export const HELD_FILE = 'held.json';
@@ -56,28 +57,10 @@ export function parseHeld(text: string): HeldEntry[] | null {
 
 /** The listing under `home`: no file is nothing held; null where it cannot be read, or is not this user's own regular file within the bound. */
 export async function readHeld(home: string): Promise<HeldEntry[] | null> {
-  let handle: FileHandle;
   try {
-    handle = await open(heldPath(home), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    return parseHeld(await readBoundedFile(heldPath(home), { maxBytes: HELD_MAX_BYTES, noLink: true, ownOnly: true }));
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : null; // a symlink is ELOOP
-  }
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || (process.getuid !== undefined && stat.uid !== process.getuid()) || stat.size > HELD_MAX_BYTES) return null;
-    const buffer = Buffer.alloc(stat.size + 1);
-    let length = 0;
-    for (;;) {
-      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
-      if (bytesRead === 0) break;
-      length += bytesRead;
-      if (length === buffer.length) return null; // grown past what it said: no listing written whole
-    }
-    return parseHeld(buffer.subarray(0, length).toString('utf8'));
-  } catch {
-    return null;
-  } finally {
-    await handle.close().catch(() => {});
   }
 }
 

@@ -16,6 +16,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
 import { canonicalGitRoot, managedSettings, managedSettingsDir } from '../../engine-host/session-start-hooks';
+import { readBoundedFile } from '../fs/bounded-file';
 import { runSminos, type SminosCli, type SminosRun } from './door';
 import { locateCommand } from './locate';
 import { sminosHome } from '../lane-a/discovery';
@@ -140,12 +141,16 @@ async function enabledAt(deps: Pick<ReleaseLocateDeps, 'configHome' | 'systemRoo
   return enabled;
 }
 
-// a settings file: absent or not JSON is nothing (the engine sets nothing from it); anything else unreadable is the
-// lookup's failure
+// A settings file: absent or not JSON is nothing (the engine sets nothing from it); anything else unreadable is the
+// lookup's failure, a FIFO, a directory or a file past SETTINGS_MAX_BYTES included (the confirming review's D: a
+// project controls these files, and a read that waited on a writer would hold the lookup, and a budget pick's
+// `releasing`, for good). A link is followed to its target, which must be a regular file: the engine reads a settings
+// file through a link, as a dotfiles checkout leaves the user's.
+const SETTINGS_MAX_BYTES = 1024 * 1024;
 async function settingsFile(path: string): Promise<unknown> {
   let text: string;
   try {
-    text = await readFile(path, 'utf8');
+    text = await readBoundedFile(path, { maxBytes: SETTINGS_MAX_BYTES });
   } catch (error) {
     if (absent(error)) return null;
     throw error;

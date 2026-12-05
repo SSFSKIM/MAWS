@@ -1,6 +1,7 @@
 // MAWS #974: the idle release asks sminos first. The engine stops on `release`'s exit 0 or 4, or with no call where the
 // session loaded no sminos plugin; any other result keeps it running.
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -195,6 +196,25 @@ describe('the release call', () => {
     mkdirSync(join(dir, 'plugins'));
     writeFileSync(join(dir, 'plugins', 'installed_plugins.json'), '{');
     await expect(find({ roots: [], cwd: dir })).rejects.toThrow();
+  });
+
+  // the confirming review's D: the settings are project-controlled files, read bounded, as a regular file and without
+  // blocking; one that is not is sminos not looked for (the session kept running), never a lookup left pending
+  it('reads the settings only as regular files within a bound: a FIFO or an oversized file is a failed lookup, at once', async () => {
+    const project = installed('project');
+    const repo = join(dir, 'repo');
+    registry([{ scope: 'project', installPath: project, projectPath: repo }]);
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    execFileSync('mkfifo', [join(repo, '.claude', 'settings.json')]);
+    const fifo = await Promise.race([find({ roots: null, cwd: repo }).then(() => 'found', () => 'rejected'), new Promise((resolve) => setTimeout(() => resolve('waited'), 1_000))]);
+    expect(fifo, 'a FIFO').toBe('rejected');
+    rmSync(join(repo, '.claude', 'settings.json'));
+    writeFileSync(join(repo, '.claude', 'settings.json'), `{"enabledPlugins":{"sminos@market":true}}${' '.repeat(1024 * 1024)}`);
+    await expect(find({ roots: null, cwd: repo }), 'past the bound').rejects.toThrow();
+    rmSync(join(repo, '.claude', 'settings.json'));
+    writeFileSync(join(dir, 'dotfiles-settings.json'), JSON.stringify({ enabledPlugins: { 'sminos@market': true } }));
+    symlinkSync(join(dir, 'dotfiles-settings.json'), join(repo, '.claude', 'settings.json'));
+    expect((await find({ roots: null, cwd: repo }))?.path, 'a link to a regular file is read, as the engine reads it').toBe(join(project, 'bin', 'sminos'));
   });
 
   it('runs the command under the home the engine registered in, where the caller names one', async () => {
