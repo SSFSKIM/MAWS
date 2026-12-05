@@ -1,11 +1,12 @@
 // MAWS #974: sminos's listing of what it holds for the sessions MAWS released, `$SMINOS_HOME/released/held.json`
 // (doperpowers `sminos/types/released/`), read and watched. The watch costs nothing while the file is absent: no timer,
 // no read, only a directory watch on the nearest directory on the file's way that exists.
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { heldPath, parseHeld, readHeld, watchHeld, type HeldWatchIo } from './held';
+import { HELD_MAX_BYTES, heldPath, parseHeld, readHeld, watchHeld, type HeldWatchIo } from './held';
 
 const ENTRY = { session: '3f1c2a90-5b7e-4d21-9c3a-6e8f0a1b2c3d', project: 'local-work', key: 'testhost/7a0b1c2d-3e4f-4a5b-8c6d-7e8f9a0b1c2d:4', kind: 'say', owed: '2026-12-04T09:15:02.118Z' } as const;
 
@@ -43,6 +44,45 @@ describe('the listing', () => {
     expect(await readHeld(join(root, 'none'))).toEqual([]);
     publish(root, [ENTRY]);
     expect(await readHeld(root)).toEqual([ENTRY]);
+  });
+
+  // the L4 panel's scalpel-2#7: the producer's schema (doperpowers sminos/types/released/schema/held.schema.json), and one
+  // held event counted once however often it is listed
+  it('holds the listing to the producer’s schema: a UUID session, a sequenced key, no other root field', () => {
+    const listing = (held: unknown[], root: Record<string, unknown> = {}) => JSON.stringify({ v: 1, held, ...root });
+    expect(parseHeld(listing([{ ...ENTRY, session: 'not-a-session' }])), 'a session that is no UUID').toBeNull();
+    expect(parseHeld(listing([{ ...ENTRY, session: ENTRY.session.toUpperCase() }])), 'the schema’s UUID is lower-case').toBeNull();
+    expect(parseHeld(listing([{ ...ENTRY, key: 'testhost/w' }])), 'a key with no seq').toBeNull();
+    expect(parseHeld(listing([{ ...ENTRY, key: 'testhost/w:0' }])), 'a seq counts from 1').toBeNull();
+    expect(parseHeld(listing([{ ...ENTRY, key: ':4' }])), 'a key with no writer').toBeNull();
+    expect(parseHeld(listing([ENTRY], { extra: true })), 'another root field').toBeNull();
+  });
+
+  it('lists a held event once however often the file repeats it; the same key in another project is another event', () => {
+    const elsewhere = { ...ENTRY, project: 'other-work' };
+    expect(parseHeld(JSON.stringify({ v: 1, held: [ENTRY, { ...ENTRY, owed: '2026-12-04T09:15:03.000Z' }, elsewhere, ENTRY] }))).toEqual([ENTRY, elsewhere]);
+  });
+
+  // the L4 panel's scalpel-2#8: the listing is another program's file, read as the load probe reads its switch file
+  it('reads only this user’s own regular file, within its bound: never through a symlink, never waiting on a FIFO', async () => {
+    const home = (name: string) => {
+      const dir = join(root, name);
+      mkdirSync(join(dir, 'released'), { recursive: true });
+      return dir;
+    };
+    const linked = home('linked');
+    publish(join(root, 'target'), [ENTRY]);
+    symlinkSync(heldPath(join(root, 'target')), heldPath(linked));
+    expect(await readHeld(linked), 'a symlink').toBeNull();
+    const piped = home('piped');
+    execFileSync('mkfifo', [heldPath(piped)]);
+    expect(await Promise.race([readHeld(piped), sleep(1_000).then(() => 'waited' as const)]), 'a FIFO, at once').toBeNull();
+    const large = home('large');
+    writeFileSync(heldPath(large), `{"v":1,"held":[]}${' '.repeat(HELD_MAX_BYTES)}`);
+    expect(await readHeld(large), 'past the bound').toBeNull();
+    const directory = home('directory');
+    mkdirSync(heldPath(directory));
+    expect(await readHeld(directory), 'a directory').toBeNull();
   });
 });
 
