@@ -6,7 +6,7 @@
 // launch pins (`--session-id`, or the `--resume` id), which the stub reads at its spawn. The pacing seam stays
 // MAWS_E2E_REPLAY_ROW_MS's value, baked into the stub as `rowMs` (the launch's environment passes no `MAWS_*` key).
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import type { LaunchSpec } from '@shared/engine/launch-spec';
@@ -48,9 +48,21 @@ export function stubSpec(stub: StubEngine, appSessionId: string, fixture: string
 
 // A journal for a later launch MAWS makes itself of the engine session `engineSessionId` (MAWS #974: a resume, the first
 // keystroke's or the held reader's). The stub reports the journal's recorded session id, not the one a launch pinned,
-// so the record holds the recorded id and the resume names it (`--resume <id>`): its journal goes under that id.
+// so the record holds the recorded id and the resume names it (`--resume <id>`): its journal goes under that id. What
+// the engine sends gets fresh identities, as a real resume's new turn has: each frame's own `uuid` and an assistant
+// message's API id (`message.id`, which keys the transcript's text rows); ids that name a write (`command_uuid`,
+// `user_message_uuid`) stay recorded, for the replay maps them onto the host's.
 export function stubResumeJournal(stub: StubEngine, engineSessionId: string, fixture: string): void {
-  copyFileSync(resolve(REPO_ROOT, fixture), join(stub.fixtures, `${engineSessionId}.jsonl`));
+  const rows = readFileSync(resolve(REPO_ROOT, fixture), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { direction: string; frame: Record<string, unknown> });
+  const fresh = rows.map((row) => {
+    if (row.direction !== 'in') return row;
+    const frame = { ...row.frame };
+    if (typeof frame.uuid === 'string') frame.uuid = randomUUID();
+    const message = frame.message as Record<string, unknown> | undefined;
+    if (frame.type === 'assistant' && typeof message?.id === 'string') frame.message = { ...message, id: `msg_resume_${randomUUID().replaceAll('-', '')}` };
+    return { ...row, frame };
+  });
+  writeFileSync(join(stub.fixtures, `${engineSessionId}.jsonl`), `${fresh.map((row) => JSON.stringify(row)).join('\n')}\n`);
 }
 
 // `launchReady`'s counterpart: launched on the stub, and ready.
