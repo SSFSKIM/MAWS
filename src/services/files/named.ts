@@ -640,8 +640,8 @@ export function createNamedPaths({ transcript, chain, open = openFile, bounds = 
   }
 
   // B7c: whether a provider's text links the path, each provider asked in turn within what is left of the patience. One
-  // that throws, rejects, answers null or not in time admits nothing; the link pass gives the event loop back at its
-  // pauses.
+  // that throws, rejects, answers null or not in time admits nothing, and so does a match made once the patience ran out,
+  // its timer not yet run (a stretch of work that held the loop); the link pass gives the event loop back at its pauses.
   async function provided(appSessionId: AppSessionId, path: string, signal: AbortSignal | undefined, patienceMs: number): Promise<boolean> {
     const until = Date.now() + patienceMs;
     for (const provider of providers) {
@@ -658,7 +658,7 @@ export function createNamedPaths({ transcript, chain, open = openFile, bounds = 
           for (const step of fileLinkSteps(text, base ?? '')) {
             if (patience.signal.aborted) return false;
             if (step === PAUSE) await nextTurn();
-            else if (step.path === path) return true;
+            else if (step.path === path) return Date.now() < until; // a match found after the patience ran out admits nothing
           }
         }
       } catch {

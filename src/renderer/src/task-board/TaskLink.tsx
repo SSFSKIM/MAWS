@@ -6,8 +6,10 @@
 //   host: the transcript's URL stage) whose path is the name of one of the files, whole and percent-decoded, or after
 //   `./`, opens that file as its tile does, through the file host (../attached-files/AttachedFileLink.tsx).
 // - Any other path link, where the host opens paths (`openPath`, the app), is the transcript's own path link, which reads
-//   its line (`#L42`, `:42`) and opens it as a transcript's does, for the engine session that wrote the words
-//   (`session`: the body's asker, a comment's author); elsewhere it is refused, its title saying it opens in the app.
+//   its line (`#L42`, `:42`) and opens it as a transcript's does, a Command-click in the main area, for the engine session
+//   that wrote the words (`session`: the body's asker, a comment's author); elsewhere it is refused, its title saying it
+//   opens in the app. A relative path whose writer's session the host does not hold (`writerHere`) is refused too, its
+//   title saying so: it resolves against that session's folder alone, never another's.
 // - An image the words do not place reaches here as the transcript's image chip (`maws-image:`, its source): one whose
 //   source has no scheme is a path, which names one of the files, opens through `openPath`, or is refused, as a path
 //   link is. The transcript's own chip opens nothing today, so the card draws this one itself, as little as it can, for
@@ -30,13 +32,13 @@ import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 
 interface LinkScope {
-  host: Pick<TaskBoardHost, 'openLink' | 'openPath'>;
+  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'writerHere'>;
   session: string; // the engine session that wrote the words, as the task records it
   files: readonly BoardFile[];
   fileHost: AttachedFileHost | null;
 }
 
-const LinkContext = createContext<LinkScope | null>(null);
+const LinkContext = createContext<(LinkScope & { here: boolean }) | null>(null);
 const NO_FILES: readonly BoardFile[] = [];
 const PATH = 'maws-path:';
 const IMAGE = 'maws-image:';
@@ -48,9 +50,13 @@ export interface TaskLinksProps extends LinkScope {
 
 /** The scope of a task's words' links: the surface's host, the session that wrote the words, and the files a link may name (the words' own). */
 export function TaskLinks({ host, session, files, fileHost, children }: TaskLinksProps) {
-  const { openLink, openPath } = host;
-  const scope = useMemo(() => ({ host: { openLink, openPath }, session, files, fileHost }), [openLink, openPath, session, files, fileHost]);
-  const actions = useMemo(() => (openPath === undefined ? undefined : { openFile: (path: string, line?: number) => openPath(path, line, session) }), [openPath, session]);
+  const { openLink, openPath, writerHere } = host;
+  const here = writerHere?.(session) ?? true;
+  const scope = useMemo(() => ({ host: { openLink, openPath }, session, files, fileHost, here }), [openLink, openPath, session, files, fileHost, here]);
+  const actions = useMemo(
+    () => (openPath === undefined ? undefined : { openFile: (path: string, line?: number, _session?: unknown, options?: { main?: boolean }) => openPath(path, line, session, options) }),
+    [openPath, session],
+  );
   return (
     <LinkContext.Provider value={scope}>
       <OwnTranscriptActionsProvider actions={actions}>{children}</OwnTranscriptActionsProvider>
@@ -71,14 +77,18 @@ export function fileOfLink(path: string, files: readonly BoardFile[]): BoardFile
   return files.find((file) => file.name === name) ?? null;
 }
 
-// A path refused where the surface opens none, its title saying where it opens
-function OpensInApp({ children }: { children?: ReactNode }) {
+// A path refused, its title saying why: where the surface opens none, where it opens; where a relative path's session
+// is not on this machine, that
+function Refused({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <a aria-disabled="true" data-link-refused="" title={W.opensInApp}>
+    <a aria-disabled="true" data-link-refused="" title={title}>
       {children}
     </a>
   );
 }
+
+// Whether a path stands alone: a relative one resolves against its writer's session's folder
+const absolute = (path: string) => path.startsWith('/');
 
 // An image's source as a path, percent-decoded as the transcript's chip reads its path
 function pathOfSource(source: string): string {
@@ -101,18 +111,20 @@ export function TaskLink({ href, children }: ComponentProps<'a'> & ExtraProps): 
   if (href?.startsWith(PATH)) {
     const file = fileOfLink(href.slice(PATH.length), files);
     if (file !== null) return fileLink(file);
-    if (scope?.host.openPath !== undefined) return <TranscriptLink href={href}>{children}</TranscriptLink>;
-    return <OpensInApp>{children}</OpensInApp>;
+    if (scope?.host.openPath === undefined) return <Refused title={W.opensInApp}>{children}</Refused>;
+    if (!scope.here && !absolute(href.slice(PATH.length))) return <Refused title={W.sessionNotHere}>{children}</Refused>;
+    return <TranscriptLink href={href}>{children}</TranscriptLink>;
   }
   if (href?.startsWith(IMAGE) && !SCHEME.test(href.slice(IMAGE.length))) {
     const source = href.slice(IMAGE.length);
     const file = fileOfLink(source, files);
     if (file !== null) return fileLink(file);
     const openPath = scope?.host.openPath;
-    if (scope === null || openPath === undefined) return <OpensInApp>{children}</OpensInApp>;
+    if (scope === null || openPath === undefined) return <Refused title={W.opensInApp}>{children}</Refused>;
     const path = pathOfSource(source);
+    if (!scope.here && !absolute(path)) return <Refused title={W.sessionNotHere}>{children}</Refused>;
     return (
-      <button type="button" className="transcript-chip" data-chip="image" data-path={path} title={path} onClick={() => openPath(path, undefined, scope.session)}>
+      <button type="button" className="transcript-chip" data-chip="image" data-path={path} title={path} onClick={(event) => openPath(path, undefined, scope.session, { main: event.metaKey })}>
         {children}
         <span className="transcript-chip-detail"> · {path}</span>
       </button>

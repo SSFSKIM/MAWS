@@ -43,9 +43,12 @@
 // that went on from it (board 940's `continuedFrom`), among the window's records of this machine (held by their address,
 // as every session the window holds): a relative path resolves against its working folder there. A
 // session that ended keeps its record, so it is found as a live one is, and the file opens beside its chat as from its
-// transcript. A session this machine holds no record of falls back as the chip's own open does, to the session the
-// main area shows, and with none to this machine's latest session: a file opened for no session is a main tab whose
-// viewer reads nothing. Only a window that holds no session at all hands none.
+// transcript. A session this machine holds no record of opens an absolute path alone, falling back as the chip's own
+// open does, to the session the main area shows, and with none to this machine's latest session: a file opened for no
+// session is a main tab whose viewer reads nothing. Only a window that holds no session at all hands none. A relative
+// path then opens for none, never against an unrelated session's folder: the card draws it refused (`writerHere`, which
+// the page gives from the records it subscribes to: ./TaskBoardPage.tsx). A
+// Command-click's placement is handed on as the chip hands it.
 //
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
 import type { AttachedFileHost, AttachedFileLoad, AttachedStageHost } from '@shared/attached-files/host';
@@ -283,7 +286,7 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
       return store.takesFiles();
     },
     openLink: opening,
-    openPath: (path, line, session) => openTaskPath(session, path, line, client.localMachine),
+    openPath: (path, line, session, options) => openTaskPath(session, path, line, client.localMachine, options),
     open: opening,
     file: (id, kind, signal) => readFile(client, id, kind, signal),
     admit,
@@ -331,8 +334,13 @@ function latestSession(records: ReadonlyMap<AppSessionId, SessionRecord>, machin
   return latest?.appId ?? null;
 }
 
-/** A card's path link opened as a transcript's path chip opens one, for the session of `machine` that wrote its words (`session`, its engine session), as above. */
-export function openTaskPath(session: string, path: string, line: number | undefined, machine: MachineRef): void {
+/**
+ * A card's path link opened as a transcript's path chip opens one, for the session of `machine` that wrote its words
+ * (`session`, its engine session), as above; a relative path whose writer is not here opens nothing.
+ */
+export function openTaskPath(session: string, path: string, line: number | undefined, machine: MachineRef, options?: { main?: boolean }): void {
   const { records } = useSessions.getState();
-  registeredActions().openFile(path, line, sessionOfEngine(session, records, machine) ?? shownSession() ?? latestSession(records, machine));
+  const writer = sessionOfEngine(session, records, machine);
+  if (writer === null && !path.startsWith('/')) return;
+  registeredActions().openFile(path, line, writer ?? shownSession() ?? latestSession(records, machine), options);
 }

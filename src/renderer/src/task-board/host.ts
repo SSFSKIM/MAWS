@@ -36,6 +36,10 @@ export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<Sealed
   // path alone), and the engine session that wrote the words the link stands in, as the task records it (the body's
   // asker, a comment's author), for a relative path to resolve against its working folder; one that gives none draws a
   // path link refused, its title saying it opens in the app. A link naming one of the task's files needs neither: it
-  // opens through `file`.
-  openPath?(path: string, line: number | undefined, session: string): void;
+  // opens through `file`. `options.main`: a Command-click's, the main area rather than beside the chat, as the chip's.
+  openPath?(path: string, line: number | undefined, session: string, options?: { main?: boolean }): void;
+  // B7c: whether the engine session that wrote a card's words is one this machine holds, which a relative path resolves
+  // against; where it is not, a relative path link is drawn refused, its title saying so, and an absolute one still opens
+  // (`openPath`). Absent: every path link opens as `openPath` says.
+  writerHere?(session: string): boolean;
 }

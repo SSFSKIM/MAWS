@@ -452,10 +452,10 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     const watch = watchBoard({ service, home, on: boardIsOn, wakes: () => boardWaker?.running() ?? false, emit: (state) => void bus.emit('taskBoard.changed', state) });
     boardWatch = watch;
     // The Task Board's B7c (MAWS issue 1055): the texts a session wrote on the board, from the watch's snapshot and the
-    // closed reads a window made, so it runs nothing; the session's record as the index holds it, none while it is not read
-    const texts = createTaskTexts({ watch, session: (appId) => (index.unavailable === null ? index.sessions.get(appId) : null) });
+    // closed tasks a window read, so it runs nothing; the session's record as the index holds it, none while it is not read
+    const texts = createTaskTexts({ watch, session: (appId) => (index.unavailable === null ? (index.sessions.get(appId) ?? null) : null) });
     taskTexts = texts;
-    registerTaskBoard(service, watch, bus.register, (read) => texts.takeClosed(read));
+    registerTaskBoard(service, watch, bus.register, texts);
     // M3 (§19; Q9, Q10): each open blocking task whose target the index holds, and not archived, is a silent item of that
     // session's list, projected at each read of the watch and each change of the index; nothing while the board is off,
     // which the watch never reads
