@@ -308,6 +308,21 @@ describe('names: what the transcript names', () => {
 
   // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, L14): a subagent's own transcript adds no
   // evidence; the search reads the session's transcript alone
+  // `~` is the home of the machine whose daemon reads the file: the window expands it with that home, and the search takes
+  // a `~` link and the path it expands to as one, though the record holds none of the home's own letters
+  it('a `~` link names the path under the machine’s home; under another home it names nothing', async () => {
+    const home = '/home/someone';
+    await writeTranscript([...filler(4), assistant(text('Wrote [the notes](~/out/notes.md).')), ...filler(4)]);
+    expect(await paths({ home: () => home }).names(S, `${home}/out/notes.md`)).toBe('counted');
+    expect(await paths({ home: () => '/home/other' }).names(S, `${home}/out/notes.md`)).toBe(false);
+  });
+
+  // The owner's report (files agents link do not open): an image whose source is the path is pressed as its link is
+  it('an image whose source is the path names it as a link does', async () => {
+    await writeTranscript([...filler(4), assistant(text(`The shot: ![shot](${P})`)), ...filler(4)]);
+    expect(await paths().names(S, P)).toBe('counted');
+  });
+
   it('a path written only in a subagent’s transcript file is not named; written in the session’s own, it is', async () => {
     await writeTranscript([...filler(4), assistant(text('Started a subagent.')), ...filler(4)]);
     const subagent = join(dirname(file!), 'engine-session-1', 'subagents', 'agent-a1.jsonl');

@@ -108,7 +108,7 @@ import {
   type FilesAdmitOutput, // U6b-4a
 } from '@shared/ipc/schema/files';
 import { isMarkdownName, MARKDOWN_RENDER_CAP } from '@shared/files/markdown'; // U6b-4c
-import { fileLinkSteps, PAUSE, resolveRelative } from '@shared/files/named'; // U6b-4c
+import { expandTilde, fileLinkSteps, normalizeLexically, PAUSE, resolveRelative } from '@shared/files/named'; // U6b-4c
 import { HostCommandError } from '@shared/host/runtime';
 import { ipcError } from '@shared/ipc/errors';
 import { expandHome, type Home } from '@shared/machine/home-folders';
@@ -944,8 +944,9 @@ export function createFilesService({ records, hooks, emit = () => {}, port, env 
         if (over()) return null;
         continue;
       }
-      if (step.path !== path) continue;
-      const [mine, asked] = await Promise.all([realOrNull(resolveRelative(confirmed, step.written)), realOrNull(path)]);
+      // a `~/…` link is the file under this machine's home, as the window expands it
+      if (normalizeLexically(expandTilde(step.path, home())) !== path) continue;
+      const [mine, asked] = await Promise.all([realOrNull(resolveRelative(confirmed, expandTilde(step.written, home()))), realOrNull(path)]);
       if (over()) return null;
       if (mine !== null && mine === asked) return mine;
     }

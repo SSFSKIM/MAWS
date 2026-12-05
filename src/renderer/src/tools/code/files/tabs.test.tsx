@@ -16,6 +16,7 @@ import { SurfaceRow } from '../../../panel/SurfaceRow';
 import { surfaceTabs } from '../../../panel/surface-model';
 import { persistLayout, useLayout } from '../../../stores/layout';
 import { activeTab, allTabs, openTab } from '../../../stores/layout-model';
+import { useMachines } from '../../../stores/machines';
 import { useSessions } from '../../../stores/sessions';
 import { deferred, fail, installFakeMain, ok } from '../../../test-support/code';
 import { frameToken } from '../../../test-support/code-disk';
@@ -344,12 +345,36 @@ describe('a relative path opens against the session’s working folder (U6b-4b, 
   it('resolveRelative joins a relative path to an absolute base, lexically, and leaves every other path as it is', () => {
     expect(resolveRelative('/r', 'docs/./notes.md')).toBe('/r/docs/notes.md');
     expect(resolveRelative('/r/sub', '../../elsewhere/x.md')).toBe('/elsewhere/x.md');
-    expect(resolveRelative('/r', '~/x.md')).toBe('/r/~/x.md'); // decision 3: `~` is a folder's name
+    expect(resolveRelative('/r', '~/x.md')).toBe('~/x.md'); // `~` is the home of the file's machine, which openFile expands
     expect(resolveRelative('/', 'x.md')).toBe('/x.md');
     expect(resolveRelative('/r', '/abs/./x.md')).toBe('/abs/./x.md'); // absolute: the opener's own normalisation follows
     expect(resolveRelative(null, 'docs/x.md')).toBe('docs/x.md');
     expect(resolveRelative('', 'docs/x.md')).toBe('docs/x.md');
     expect(resolveRelative('work/r', 'docs/x.md')).toBe('docs/x.md');
+  });
+
+  // `~` is the home of the machine whose daemon reads the file, as the roster says it (main's, for this Mac): a session of
+  // another machine expands it with that machine's home, and a machine whose home is not known leaves it as written,
+  // never the working folder's `~`
+  it('a `~` path opens under the home of the session’s machine; where that home is not known it stays as written', () => {
+    const machine = (ref: typeof TEST_MACHINE, home?: string) => ({ ref, name: ref, local: ref === TEST_MACHINE, state: 'up' as const, since: '2026-12-04T00:00:00.000Z', generation: 0, ...(home !== undefined && { home }) });
+    withRecord(A, { directory: '/r' });
+    withRecord(R, { directory: '/there' });
+    const before = useMachines.getState().machines;
+    try {
+      useMachines.setState({ machines: new Map([[TEST_MACHINE, machine(TEST_MACHINE, '/home/here')], [OTHER_MACHINE, machine(OTHER_MACHINE, '/home/there')]]) });
+      act(() => codeTranscriptActions.openFile('~/notes/./a.md', 3, A));
+      expect(filesOf(A).map((tab) => paramsOf(tab.id))).toEqual([{ file: '/home/here/notes/a.md', line: 3 }]);
+      act(() => void openFile(R, '~'));
+      expect(paramsOf(filesOf(R)[0].id)).toEqual({ file: '/home/there', line: null, preview: true });
+      act(() => void openFile(A, '~/b.md', null, { base: '/r/docs' })); // a shown Markdown file's folder is no home
+      expect(paramsOf(filesOf(A).at(-1)!.id)).toMatchObject({ file: '/home/here/b.md' });
+      useMachines.setState({ machines: new Map([[TEST_MACHINE, machine(TEST_MACHINE, '/home/here')], [OTHER_MACHINE, machine(OTHER_MACHINE)]]) });
+      act(() => void openFile(R, '~/c.md'));
+      expect(paramsOf(filesOf(R)[0].id)).toEqual({ file: '~/c.md', line: null, preview: true });
+    } finally {
+      useMachines.setState({ machines: before });
+    }
   });
 
   it('a relative chip opens the file in the working folder, the same tab an absolute open made; ⌘ opens that main tab (L4)', async () => {

@@ -44,9 +44,11 @@ function clickedRaw(markdown: string): string[] {
     </TranscriptActionsProvider>,
   );
   expect(container.textContent).not.toBe('');
-  for (const chip of container.querySelectorAll('[data-chip="path"]')) fireEvent.click(chip);
+  for (const chip of container.querySelectorAll(CLICKED)) fireEvent.click(chip);
   return openFile.mock.calls.map(([path]) => path as string);
 }
+// The chips a click opens a file from: a path link, and an image whose source is a path
+const CLICKED = '[data-chip="path"], button[data-chip="image"]';
 // Each through `normalizeLexically`, as `openFile` reads a chip of the transcript.
 const clickedPaths = (markdown: string): string[] => clickedRaw(markdown).map(normalizeLexically);
 
@@ -98,6 +100,10 @@ describe('a path chip asks for a path the rule names', () => {
     ['[a](../a.md)', '../a.md', 'a.md'],
     ['[a](<sub/a b.md>)', 'sub/a b.md', 'sub/a'],
     ['[a](a.md#L3)', 'a.md', 'a.md#L3'],
+    // an image whose source is a path: its chip opens the file as a link does
+    ['![r](/work/out/report.md)', P, '/work/out/report'],
+    ['![s](shot.png)', 'shot.png', '/shot.png'],
+    ['[![s](/work/i.png)](/work/out/report.md)', '/work/i.png', '/work/out/report'],
   ])('%j', (markdown, path, counter) => {
     const raw = clickedRaw(markdown);
     const clicked = raw.map(normalizeLexically);
@@ -118,7 +124,7 @@ describe('what is not clickable today yields no path chip', () => {
     '`/work/out/report.md`',
     '</work/out/report.md>',
     '<https://example.com/work/out/report.md>',
-    '![r](/work/out/report.md)',
+    '![r](https://example.com/work/out/report.md)',
     '[r][ref]\n\n[ref]: /work/out/report.md',
     '[r](host:/work/out/report.md)',
     '[r](C:/work/out/report.md)',
@@ -143,10 +149,15 @@ describe('what is not clickable today yields no path chip', () => {
     '```\n[r](/work/out/report.md)\n```',
     '    [r](/work/out/report.md)',
     '$$[r](/work/out/report.md)$$',
-    '![a [b](/work/out/report.md) c](/work/i.png)',
   ])('%j: no chip, and the rule names nothing', (markdown) => {
     expect(chipPaths(markdown)).toEqual([]);
     expect(linkPaths(markdown)).toEqual([]);
+  });
+  it('a link in an image\'s text is no chip, and the rule names nothing of it; the image is both', () => {
+    for (const markdown of ['![a [b](/work/out/report.md) c](/work/i.png)', '![a ![b](/work/out/report.md) c](/work/i.png)']) {
+      expect(chipPaths(markdown), markdown).toEqual(['/work/i.png']);
+      expect(linkPaths(markdown), markdown).toEqual(['/work/i.png']);
+    }
   });
   it('a link inside another link\'s text is the chip; the outer one is none', () => {
     const markdown = '[a [b](/work/x.md) c](/work/out/report.md)';
@@ -569,7 +580,7 @@ function chipRaw(markdown: string, live = false): string[] {
       <Markdown markdown={markdown} live={live} />
     </TranscriptActionsProvider>,
   );
-  for (const chip of container.querySelectorAll('[data-chip="path"]')) fireEvent.click(chip);
+  for (const chip of container.querySelectorAll(CLICKED)) fireEvent.click(chip);
   cleanup();
   return openFile.mock.calls.map(([path]) => path as string);
 }

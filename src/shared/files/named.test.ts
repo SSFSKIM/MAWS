@@ -10,7 +10,7 @@ import { consentMessage, readArrivals } from '@shared/engine/arrival';
 import { askSteerText } from '@shared/maws/ask';
 import { loadUxwaveTranscript } from '../../../test/support/fixtures';
 import { queuedNotification, queuedPeerMessage, queuedPrompt } from '../../../test/support/queued-rows';
-import { agentRowClaimSteps, anchorPaths, callClass, chipPath, clickPath, EDIT_TOOLS, fileLinkSteps, fileLinkTargets, hrefOf, isMcpTool, linkPaths, linkWork, needlesOf, normalizeLexically, PAUSE, READ_TOOLS, resolveRelative, rowClaim, rowClaimSteps, STRETCH_MAX, WORK_FLOOR, WORK_PER_CHAR, type RowClaim } from './named';
+import { agentRowClaimSteps, anchorPaths, callClass, chipPath, clickPath, EDIT_TOOLS, expandTilde, fileLinkSteps, fileLinkTargets, hrefOf, isMcpTool, linkPaths, linkWork, needlesOf, normalizeLexically, PAUSE, READ_TOOLS, resolveRelative, rowClaim, rowClaimSteps, STRETCH_MAX, WORK_FLOOR, WORK_PER_CHAR, type RowClaim } from './named';
 
 const P = '/work/out/report.md';
 // The cases that read large inputs assert counts of the scan's work, never a time: the runner's default limit only measured
@@ -51,6 +51,9 @@ describe('the link form: linkPaths', () => {
     '[r](/work/out/report.md#L12C3-L20C1)',
     '[r](/work/out/report.md:12-20)',
     '[r](/work/out/report.md:12:3)',
+    '![r](/work/out/report.md)', // an image's chip opens its path as a link's does
+    '![a [b](/work/x.md) c](/work/out/report.md)',
+    '[![s](/work/out/report.md)](/work/x.md)',
   ])('%j names the path', (text) => {
     expect(linkPaths(text)).toContain(P);
   });
@@ -75,7 +78,7 @@ describe('the link form: linkPaths', () => {
     'see /work/out/report.md',
     '`/work/out/report.md`',
     '</work/out/report.md>',
-    '![r](/work/out/report.md)',
+    '![a ![b](/work/out/report.md) c](/work/i.png)', // an image in an image's text is alt text
     '[r][ref]\n\n[ref]: /work/out/report.md',
     'r](/work/out/report.md)',
     '[r] (/work/out/report.md)',
@@ -130,7 +133,7 @@ describe('the link form: linkPaths', () => {
   });
 
   it('finds every link of a text, in order', () => {
-    expect(linkPaths('[a](/a/one.md) then [b](/b/two.md "t") and ![c](/c.png) [d](https://example.com/d)')).toEqual(['/a/one.md', '/b/two.md']);
+    expect(linkPaths('[a](/a/one.md) then [b](/b/two.md "t") and ![c](/c.png) [d](https://example.com/d) ![e](https://example.com/e.png)')).toEqual(['/a/one.md', '/b/two.md', '/c.png']);
   });
 
   // The branch review's finding 1: a path is named only as the destination of a link, so the scan reads a link's or an
@@ -142,8 +145,8 @@ describe('the link form: linkPaths', () => {
     ['[r](/work/out/report.md "see [x](/secret)")', [P]],
     ["[r](/work/out/report.md 'see [x](/secret)')", [P]],
     ['[r](/work/out/report.md\n"see [x](/secret)")', [P]],
-    ['![i](</vault/[x](/secret).png>)', []],
-    ['![i](/work/out/i.png "see [x](/secret)")', []],
+    ['![i](</vault/[x](/secret).png>)', ['/vault/[x](/secret).png']], // the image's own path, nothing inside it
+    ['![i](/work/out/i.png "see [x](/secret)")', ['/work/out/i.png']],
     ['[r][ref]\n\n[ref]: </vault/[x](/secret).txt>', []],
     ['[ref]: /vault/[x](/secret).txt', []],
     ['[ref]: /vault/a.txt "see [x](/secret)"', []],
@@ -678,6 +681,10 @@ describe('the links of a Markdown file: fileLinkSteps and fileLinkTargets (U6b-4
     expect(resolveRelative('/r', '/abs/x.md')).toBe('/abs/x.md');
     expect(resolveRelative(null, 'docs/x.md')).toBe('docs/x.md');
     expect(resolveRelative('work/r', 'docs/x.md')).toBe('docs/x.md');
+    // `~` is the home of the machine that reads the file, which its holder expands (`expandTilde`), never a folder here
+    expect(resolveRelative('/r', '~/x.md')).toBe('~/x.md');
+    expect(resolveRelative('/r', '~')).toBe('~');
+    expect(resolveRelative('/r', '~x.md')).toBe('/r/~x.md');
   });
 
   it('yields each link as written (the click’s reading) and as resolved against the file’s folder, in order', () => {
@@ -720,10 +727,15 @@ describe('the links of a Markdown file: fileLinkSteps and fileLinkTargets (U6b-4
     ['as an autolink', `<${P}>`],
     ['as a reference', `[x][l]\n\n[l]: ${P}`],
     ['in the third cell of a row under a two-cell head', `| a | b |\n|---|---|\n| x | y | [r](${P}) |`],
-    ['as an image', `![x](${P})`],
+    ['as a web image', `![x](https://example.com${P})`],
   ])('the path %s names nothing; the inline link after it does', (_, markdown) => {
     expect(fileLinkTargets(markdown, BASE)).toEqual([]);
     expect(fileLinkTargets(`${markdown}\n\n[c](${P})`, BASE)).toEqual([P]);
+  });
+
+  // A shown file's image chip opens its source as its link does (Link.tsx), so the image names it too
+  it('an image whose source is a path names it, resolved as a link is', () => {
+    expect(fileLinkTargets(`![x](${P}) ![y](shots/y.png)`, BASE)).toEqual([P, '/base/dir/shots/y.png']);
   });
 
   // X3.7's rule half: the repairs of U6b-4b's first milestone hold for a file's text as for a transcript's
@@ -1176,6 +1188,44 @@ describe('rowClaim: decision 22’s table over the recorded transcripts', () => 
     expect(waiting).toBeGreaterThan(0);
     expect(other).toBe(0); // no recorded row links a path in text someone else wrote; the case above writes them
   }, WORK_CASE_LIMIT);
+});
+
+// `~` and `~/…` are the home of the machine that reads the file: the window expands them with that machine's home before
+// it opens the file, and the rule, with the daemon's, takes either spelling of a path under the home as the path
+describe('the home: expandTilde, and a `~` link', () => {
+  const HOME = '/home/u';
+  it('expands `~` and `~/…` with the home given, and leaves every other path, or every path with no home, as it is', () => {
+    expect(expandTilde('~', HOME)).toBe(HOME);
+    expect(expandTilde('~/', HOME)).toBe(`${HOME}/`);
+    expect(expandTilde('~/notes/a.md', HOME)).toBe(`${HOME}/notes/a.md`);
+    expect(expandTilde('~other/a.md', HOME)).toBe('~other/a.md');
+    expect(expandTilde('/abs/~/a.md', HOME)).toBe('/abs/~/a.md');
+    expect(expandTilde('a/~/b.md', HOME)).toBe('a/~/b.md');
+    expect(expandTilde('~/notes/a.md', null)).toBe('~/notes/a.md');
+  });
+
+  it('a `~` link names the path under the home given, as its absolute spelling does; with no home, or another path, nothing', () => {
+    const under = `${HOME}/notes/a.md`;
+    for (const written of ['~/notes/a.md', '~/notes/./a.md', '~/x/../notes/a.md', `${HOME}/notes/a.md`]) {
+      expect(rowClaim(assistant(text(`See [a](${written}).`)), under, HOME), written).toEqual({ names: true });
+    }
+    expect(rowClaim(assistant(text('See [h](~).')), HOME, HOME)).toEqual({ names: true });
+    expect(rowClaim(assistant(text('See [a](~/notes/a.md).')), under)).toEqual({ names: false, pending: [] });
+    expect(rowClaim(assistant(text('See [a](~/notes/a.md).')), '/elsewhere/notes/a.md', HOME)).toEqual({ names: false, pending: [] });
+    expect(rowClaim(assistant(text('See [a](~/../u/notes/a.md).')), under, HOME), 'a `~` link that leaves the home names nothing').toEqual({ names: false, pending: [] });
+    expect(rowClaim(user(`Open [a](~/notes/a.md)`), under, HOME)).toEqual({ names: true });
+  });
+
+  it('the needles of a path under the home are its `~` spelling’s, which a record of either spelling holds', () => {
+    const under = `${HOME}/work/out/report.md`;
+    expect(needlesOf(under, HOME)).toEqual(['report', 'work', 'out']);
+    expect(needlesOf(under)).toEqual(['report', 'home', 'work', 'out']);
+    expect(needlesOf('/elsewhere/report.md', HOME)).toEqual(['elsewhere', 'report']);
+    for (const written of ['~/work/out/report.md', under]) {
+      const row = assistant(text(`[r](${written})`));
+      for (const needle of needlesOf(under, HOME)) expect(JSON.stringify(row)).toContain(needle);
+    }
+  });
 });
 
 describe('needlesOf, and the fact it rests on', () => {

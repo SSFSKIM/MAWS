@@ -58,8 +58,10 @@ export const remarkTranscriptSources: Plugin = () => (tree) =>
       }
     }
     if (node.type === 'image' && !/^data:image\//i.test(node.url!)) {
-      // a markdown image that is not inline data becomes a chip naming its source
-      parent.children[index] = { type: 'link', url: `maws-image:${node.url}`, title: node.title, children: [{ type: 'text', value: node.alt ?? '' }] } as Node;
+      // a markdown image that is not inline data becomes a chip naming its source, which Link.tsx opens as the path link of
+      // the same source; a `file:` source naming this machine is its rest there, as a link's is (U6b-4b)
+      const rest = fileLinksTurned() ? fileUrlRest(node.url!) : null;
+      parent.children[index] = { type: 'link', url: `maws-image:${rest ?? node.url}`, title: node.title, children: [{ type: 'text', value: node.alt ?? '' }] } as Node;
     }
   });
 

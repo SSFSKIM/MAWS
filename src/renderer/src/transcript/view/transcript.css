@@ -44,6 +44,8 @@
   overflow-wrap: anywhere;
 }
 button.transcript-chip:hover { background: var(--bg-hover); }
+/* The transcript's own focus ring, for a chip drawn on a Markdown surface outside it (a shown file's image chip) */
+button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
 .transcript-chip-detail { color: var(--fg-muted); }
 /* UX wave U6d (O-44; its execution document, Interfaces §E): an artifact mention and a path link are link text in the
    prose, Claude Desktop's look (the owner's card C4): inline, so a long title wraps with the words around it; the accent

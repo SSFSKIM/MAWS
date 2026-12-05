@@ -105,7 +105,7 @@ function fakeRemote(initial: { ref: MachineRef; name: string; owner?: boolean }[
   };
 }
 
-function manager(configured: string[], known?: Parameters<typeof writeKnownMachines>[1], remote?: RemoteSource, localCapabilities?: { read(): readonly string[] | null; onChange(listener: () => void): () => void }) {
+function manager(configured: string[], known?: Parameters<typeof writeKnownMachines>[1], remote?: RemoteSource, localCapabilities?: { read(): readonly string[] | null; onChange(listener: () => void): () => void }, localHome?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'maws-manager-'));
   dirs.push(dir);
   const knownMachinesFile = join(dir, KNOWN_MACHINES_FILE);
@@ -128,6 +128,7 @@ function manager(configured: string[], known?: Parameters<typeof writeKnownMachi
     },
     remote,
     ...(localCapabilities !== undefined && { localCapabilities }),
+    ...(localHome !== undefined && { localHome }),
     log,
   });
   const changes: MachineState[][] = [];
@@ -162,6 +163,14 @@ describe('the connection manager', () => {
     expect(m.manager.list()[0]).toMatchObject({ local: true, capabilities: ['rl2.project-acts'] });
     m.manager.close();
     expect(listeners.size, 'no longer listened to once closed').toBe(0);
+  });
+
+  // `~` in a link is the home of the machine whose daemon reads the file: main says this machine's, which its daemon shares
+  it('lists this machine’s home when main is given it, and none for another machine', () => {
+    expect(manager([]).manager.list()[0]).not.toHaveProperty('home');
+    const m = manager([DIR_B], undefined, undefined, undefined, '/home/standin');
+    m.link(DIR_B).up(B, 'standin-b');
+    expect(m.manager.list().map(({ ref, home }) => ({ ref, home }))).toEqual([{ ref: LOCAL, home: '/home/standin' }, { ref: B, home: undefined }]);
   });
 
   it('dispatches by machine: an up machine through its link, an unknown or down one host_unavailable at once', async () => {

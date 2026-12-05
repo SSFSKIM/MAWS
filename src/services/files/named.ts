@@ -27,6 +27,7 @@ import { basename, dirname, join } from 'node:path';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { agentRowClaimSteps, callClass, needlesOf, PAUSE, rowClaimSteps, type PendingCall, type RowClaim } from '@shared/files/named';
 import type { AppSessionId } from '@shared/graph/ids';
+import { machineHome } from '@shared/machine/machine-home';
 import { confirmOpened, NO_LINK, OPENS_CONFIRMED, walk, WALKED } from '../fs/no-link';
 
 export const NAMED_SCAN_BYTES = 1024 ** 3; // read back from the transcript's end, at most: completeness, not cost
@@ -79,6 +80,7 @@ export interface NamedPathsOptions {
   // then its engine session); absent: its transcript's alone
   chain?: (appSessionId: AppSessionId) => Promise<readonly string[]>;
   open?: OpenTranscript; // tests: the suite counts the bytes read
+  home?: () => string; // this machine's home, under which a link's `~/…` names a path; tests: an invented one
   bounds?: { scan?: number; chunk?: number; row?: number; entries?: number; waiting?: number; waitMs?: number; pending?: number; dirs?: number }; // tests
   // tests: after a job has opened the file and read its size; after a search, before its answer is proven and remembered;
   // U6b-4c: after the walk found a subagent's file, before it is opened; where the open walks first (Linux), between its
@@ -174,8 +176,8 @@ async function parse(line: Buffer): Promise<unknown> {
 // The rule on one parsed row, given the event loop back at every pause of its scan (each 64 KiB of the scan's metered
 // work, Decision Log 24) and every NAMED_CLAIM_STEPS of its other steps (a value looked at, a link met): a row under the
 // row bound may hold a great many links. It stops at the first that names the path.
-async function claimOf(row: unknown, path: string, rule: Rule): Promise<RowClaim> {
-  const steps = rule(row, path);
+async function claimOf(row: unknown, path: string, rule: Rule, home: string): Promise<RowClaim> {
+  const steps = rule(row, path, home);
   for (let n = 1; ; n += 1) {
     const step = steps.next();
     if (step.done) return step.value;
@@ -191,7 +193,7 @@ async function fingerprint(read: Read, offset: number, span: number): Promise<st
   return hash.digest('hex');
 }
 
-export function createNamedPaths({ transcript, chain, open = openFile, bounds = {}, hooks }: NamedPathsOptions): NamedPaths {
+export function createNamedPaths({ transcript, chain, open = openFile, home = machineHome, bounds = {}, hooks }: NamedPathsOptions): NamedPaths {
   const dirsMax = bounds.dirs ?? NAMED_AGENT_DIRS_MAX;
   const scanBytes = bounds.scan ?? NAMED_SCAN_BYTES;
   const chunkBytes = bounds.chunk ?? NAMED_CHUNK_BYTES;
@@ -230,7 +232,7 @@ export function createNamedPaths({ transcript, chain, open = openFile, bounds = 
   // A remembered or just-found name, read again from its record (and its call's): does it still name the path, by the
   // same kind of form?
   async function proves(read: Read, found: Found, path: string, kind: 'counted' | 'result', reading: Reading): Promise<boolean> {
-    const claim = await claimOf(await lineAt(read, found.record, reading), path, reading.rule);
+    const claim = await claimOf(await lineAt(read, found.record, reading), path, reading.rule, home());
     if (claim.names) return kind === 'counted';
     if (kind === 'counted') return false;
     const { call } = found;
@@ -242,7 +244,8 @@ export function createNamedPaths({ transcript, chain, open = openFile, bounds = 
   // The newest record of a region that names the path by a counted form (`found`), the newest result form whose call
   // resolves (`result`), and the calls the results it met wait for, newest first.
   function scanner(read: Read, path: string, reading: Reading) {
-    const needles = needlesOf(path).map((needle) => Buffer.from(needle));
+    const atHome = home();
+    const needles = needlesOf(path, atHome).map((needle) => Buffer.from(needle));
     const pending = new Map<string, { when: PendingCall['when']; record: Span }[]>(); // per call id, the newest results waiting for it
     const state = { found: null as Found | null, result: null as Found | null, pending };
     const note = (result: Found) => {
@@ -273,7 +276,7 @@ export function createNamedPaths({ transcript, chain, open = openFile, bounds = 
       const row = reading.own(await parse(line));
       const span = { offset: base + start, length };
       if (candidate) {
-        const claim = await claimOf(row, path, reading.rule);
+        const claim = await claimOf(row, path, reading.rule, atHome);
         if (claim.names) {
           state.found = { record: span, call: null };
           return;
