@@ -74,7 +74,7 @@ import { createChannelsService, type ChannelsService } from './channels/service'
 import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
 import { startBoardWaker, wakeOn, type BoardWaker } from './task-board/waker'; // the Task Board's B3 M4
 import { feedBoardItems } from './task-board/attention'; // the Task Board's B3 M3
-import { createTaskTexts } from './task-board/texts'; // the Task Board's B7c
+import { createTaskTexts, type TaskTexts } from './task-board/texts'; // the Task Board's B7c
 import { startSheetTeller } from './sheet/owed'; // the question sheet's C5 M4
 import { startLibrary } from './library';
 import { registerLibraryReads } from './library/files';
@@ -432,6 +432,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // its own, and making it starts nothing: the command is found and run only when a board is asked for.
   let taskBoard: (TaskBoardService & TaskBoardFiles) | undefined;
   let boardWatch: BoardWatch | undefined; // B3 M4: the waker's triggers
+  let taskTexts: TaskTexts | null = null; // B7c: the board's named text, which files' admission by name asks (below)
   let boardIsOn: Promise<boolean> = Promise.resolve(false); // B2's switch, asked once (Q2)
   let boardWaker: BoardWaker | null = null; // B3 M4 (§20): started below, where the session service is, when the switches say so
   if (spineRuns) {
@@ -450,7 +451,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     boardIsOn = boardOn(deps.env, () => engineEnv);
     const watch = watchBoard({ service, home, on: boardIsOn, wakes: () => boardWaker?.running() ?? false, emit: (state) => void bus.emit('taskBoard.changed', state) });
     boardWatch = watch;
-    registerTaskBoard(service, watch, bus.register);
+    // The Task Board's B7c (MAWS issue 1055): the texts a session wrote on the board, from the watch's snapshot and the
+    // closed reads a window made, so it runs nothing; the session's record as the index holds it, none while it is not read
+    const texts = createTaskTexts({ watch, session: (appId) => (index.unavailable === null ? index.sessions.get(appId) : null) });
+    taskTexts = texts;
+    registerTaskBoard(service, watch, bus.register, (read) => texts.takeClosed(read));
     // M3 (§19; Q9, Q10): each open blocking task whose target the index holds, and not archived, is a silent item of that
     // session's list, projected at each read of the watch and each change of the index; nothing while the board is off,
     // which the watch never reads
@@ -463,6 +468,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       : () => {};
     parts.push(['task board', () => {
       offBoardItems();
+      texts.stop();
       watch.stop();
       service.stop();
     }]);
@@ -857,18 +863,9 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     const unfollow = followView(links, spineView.view);
     parts.push(['file links', unfollow]);
   }
-  // The Task Board's B7c (MAWS issue 1055): the texts a session wrote on the board, which files' admission by name asks where
-  // its transcript names a path by no counted form; from the watch's snapshot and one closed read a board change, never a
-  // run of sminos at a check, and the session's record as the index holds it (none while the index is not read)
-  const textsBoard = taskBoard;
-  const taskTexts =
-    textsBoard !== undefined && boardWatch !== undefined
-      ? createTaskTexts({ watch: boardWatch, closed: () => textsBoard.closed(), session: (appId) => (spineView.view.unavailable() !== null ? null : index.sessions.get(appId)) })
-      : null;
-  if (taskTexts !== null) parts.push(['task board texts', () => taskTexts.stop()]);
   const checkouts = startCheckouts({
     view: spineView.view, bus, clientPort: deps.clientPort, engineEnv, env: deps.env, uploadRoots,
-    ...(taskTexts !== null && { namedTexts: [taskTexts] }),
+    ...(taskTexts !== null && { namedTexts: [taskTexts] }), // the Task Board's B7c: where the transcript names a path by no counted form
     // UX wave U6c (docs/doperpowers/plans/2026-11-12-ux-wave-U6c-linked-file.md, decision 13): files' admission by name
     // reads the session's transcript: the path the index keeps when it is the record's engine session's file (not the
     // one before a /clear), else where the engine writes it; none while the index is not read (launch mode scenario, a

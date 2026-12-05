@@ -6,11 +6,10 @@
 // author, a person's comment never S's), matched here against S's engine sessions: its record's, and the ones its
 // conversation went on from (board 940's `continuedFrom`); nothing the window sends takes part.
 //
-// No check runs sminos. The open tasks are the watch's held snapshot (./watch.ts), taken at each of its reads; the closed
-// ones are one `sminos task list --closed --json` (the service's `closed`) for each change of the board's `seq`, read from
-// the watch's listener, never from a check, one at a time, a change during it owing one more; until it answers, the
-// closed tasks read before stand. A snapshot the watch could not read holds nothing; a closed read that failed holds no
-// closed task until the next change.
+// It runs nothing. The open tasks are the watch's held snapshot (./watch.ts), taken at each of its reads; the closed ones
+// are the last closed read a window made (`taskBoard.closed`, handed here by ./register.ts), taken as it is: a closed
+// card's link is pressed only on a card a window drew from such a read. A snapshot the watch could not read holds
+// nothing, and a closed read that failed holds no closed task.
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { workingFolder } from '@shared/sessions/working-folder';
@@ -20,12 +19,12 @@ import type { BoardWatch } from './watch';
 
 export interface TaskTextsDeps {
   watch: Pick<BoardWatch, 'snapshot' | 'onRead'>;
-  closed(): Promise<BoardRead>; // the service's `sminos task list --closed --json`
   // the daemon's record of an app session, null where it holds none
   session(appSessionId: AppSessionId): Pick<SessionRecord, 'engineSessionId' | 'continuedFrom' | 'directory' | 'worktree' | 'launchFolder' | 'agentFolder'> | null;
 }
 
 export interface TaskTexts extends NamedTextProvider {
+  takeClosed(read: BoardRead): void; // a closed read a window made
   stop(): void;
 }
 
@@ -50,30 +49,8 @@ function writtenOf(task: BoardTask): Written[] {
 export function createTaskTexts(deps: TaskTextsDeps): TaskTexts {
   let open: Written[] = [];
   let closed: Written[] = [];
-  let seq: number | null = null; // the board's `seq` the texts are of
-  let reading = false;
-  let owed = false;
+  let seq: number | null = null; // the board's `seq` the open texts are of
   let stopped = false;
-
-  // The closed tasks, read once for the change of `seq` that asked; a change during the read owes one more
-  async function readClosed(): Promise<void> {
-    if (reading) {
-      owed = true;
-      return;
-    }
-    reading = true;
-    try {
-      do {
-        owed = false;
-        const asked = seq;
-        const read = await deps.closed().catch((): null => null);
-        if (stopped) return;
-        if (asked === seq) closed = read?.ok === true ? read.board.tasks.flatMap(writtenOf) : [];
-      } while (owed && !stopped);
-    } finally {
-      reading = false;
-    }
-  }
 
   function take(snapshot: BoardSnapshot | null): void {
     if (stopped) return;
@@ -86,7 +63,6 @@ export function createTaskTexts(deps: TaskTextsDeps): TaskTexts {
     if (snapshot.seq === seq) return; // a read that found nothing written
     seq = snapshot.seq;
     open = snapshot.tasks.flatMap(writtenOf);
-    void readClosed(); // the closed tasks read before stand until this read replaces them
   }
 
   const off = deps.watch.onRead(take);
@@ -98,10 +74,13 @@ export function createTaskTexts(deps: TaskTextsDeps): TaskTexts {
       if (stopped) return Promise.resolve([]);
       const record = deps.session(appSessionId);
       if (record === null) return Promise.resolve(null);
-      const sessions = new Set([...(record.continuedFrom ?? []), ...(record.engineSessionId === null ? [] : [record.engineSessionId])]);
+      const sessions = new Set<string>([...(record.continuedFrom ?? []), ...(record.engineSessionId === null ? [] : [record.engineSessionId])]);
       const base = workingFolder(record).path;
       const texts: NamedText[] = [...open, ...closed].filter((written) => written.by.some((session) => sessions.has(session))).map((written) => ({ text: written.text, base: base.startsWith('/') ? base : null }));
       return Promise.resolve(texts);
+    },
+    takeClosed(read) {
+      if (!stopped) closed = read.ok ? read.board.tasks.flatMap(writtenOf) : [];
     },
     stop() {
       stopped = true;

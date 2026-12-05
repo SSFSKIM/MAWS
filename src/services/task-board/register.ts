@@ -6,21 +6,29 @@
 //
 // The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32): a page of a file's bytes,
 // and a staging's steps, each the service's; an upload's piece is handed on as the bytes its base64 says.
+//
+// B7c (MAWS issue 1055): a closed read a window made is handed to `onClosed` too (the board's named text, ./texts.ts),
+// so the closed tasks a window drew are known without a read of their own.
 import type { ServiceHandler } from '@shared/spine/bus';
+import type { BoardRead } from '@shared/task-board/model';
 import type { TaskBoardFiles, TaskBoardService } from './service';
 import type { BoardWatch } from './watch';
 
 type TaskBoardCommand = 'taskBoard.state' | 'taskBoard.board' | 'taskBoard.closed' | 'taskBoard.task' | 'taskBoard.act' | 'taskBoard.file' | 'taskBoard.stage';
 type Register = <N extends TaskBoardCommand>(name: N, handler: ServiceHandler<N>) => void;
 
-export function registerTaskBoard(service: TaskBoardService & TaskBoardFiles, watch: BoardWatch, register: Register): void {
+export function registerTaskBoard(service: TaskBoardService & TaskBoardFiles, watch: BoardWatch, register: Register, onClosed?: (read: BoardRead) => void): void {
   register('taskBoard.state', () => watch.state());
   register('taskBoard.board', async () => {
     const read = await service.board();
     watch.feed(read);
     return read;
   });
-  register('taskBoard.closed', () => service.closed());
+  register('taskBoard.closed', async () => {
+    const read = await service.closed();
+    onClosed?.(read);
+    return read;
+  });
   register('taskBoard.task', ({ task }) => service.task(task));
   register('taskBoard.act', ({ lines }) => service.act(lines));
   register('taskBoard.file', ({ id, offset, length }) => service.file(id, offset, length));
