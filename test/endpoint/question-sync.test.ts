@@ -48,7 +48,8 @@ async function machine(options: MachineOptions = {}) {
   const hub = options.hub ?? new StoreHub();
   const records = new QuestionRecordsFake();
   const source = new SheetSourceFake(home);
-  const owners = { value: [OWNER], stands: true };
+  /** `gate`: where set, the next owner lookup awaits it (a head read still pending), and takes it, so one lookup alone is held. */
+  const owners: { value: string[]; stands: boolean; gate: Promise<void> | null } = { value: [OWNER], stands: true, gate: null };
   const lines: string[] = [];
   const start = (on = true, projection?: number) => {
     let d: ReturnType<typeof daemon> | null = null;
@@ -58,7 +59,9 @@ async function machine(options: MachineOptions = {}) {
       records,
       machineOwners: () => {
         const at = owners.value;
-        return { owners: Promise.resolve(at), stands: () => owners.stands && owners.value === at };
+        const gate = owners.gate;
+        owners.gate = null;
+        return { owners: (gate ?? Promise.resolve()).then(() => at), stands: () => owners.stands && owners.value === at };
       },
       secret: secretIn(() => d?.state.current ?? null, (line) => void lines.push(line)),
       log: (line) => void lines.push(line),
@@ -172,6 +175,42 @@ describe('acceptance 5 on the double: the older frame’s cause follows the engi
     d.drop();
     notifier.sheet(S, S, ['q1', 'q2', 'q3'], ['q1', 'q2', 'q3'], 's3');
     expect(frames.map((f) => f.cause ?? null)).toEqual([null, 'question', null]);
+  });
+});
+
+describe('acceptance 5 on the double: a question asked while the link was down', () => {
+  it('goes in the older frame at the welcome with no cause, before the new link’s list is answered, after the hub’s baseline', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    m.records.put(keeper(S));
+    const { d } = await synced(m);
+    expect(d.engine.syncs(KIND)).toBe(true);
+    // the older road's notifier over the same link, its sheets past their baseline with the sheet's two questions counted
+    const frames: Array<{ kind: string; pending: number; cause?: string }> = [];
+    let up = true;
+    const notifier = new Notifier({ send: (frame) => (up ? (frames.push(frame), frames.length) : false), listed: () => ({ project: 'work' }), store: { read: () => ({}), write: () => {} }, sheets: { read: () => null, write: () => {} }, storeSyncs: (kind) => d.engine.syncs(kind), log: () => {} });
+    notifier.sheet(S, S, ['q1', 'q2'], ['q1', 'q2'], 's1');
+    notifier.sheetSet(new Set([S]));
+    notifier.confirmed(frames.length);
+    frames.length = 0;
+    // the link down: a third question asked, which no frame carries yet
+    d.drop();
+    notifier.ended();
+    up = false;
+    expect(d.engine.syncs(KIND)).toBe(false);
+    rewriteState(m.home, S, asked('A third?', AT, 'call-3'));
+    notifier.sheet(S, S, ['q1', 'q2', 'q3'], ['q1', 'q2', 'q3'], 's2');
+    expect(frames).toEqual([]);
+    // the link back: the new link's list held unanswered at the hub while the welcome tells what was owed
+    const list = m.hub.hold('list', KIND);
+    up = true;
+    d.connect();
+    await list.reached;
+    notifier.welcome();
+    expect(frames).toEqual([{ t: 'notify', session: S, project: 'work', kind: 'waiting', pending: 3 }]);
+    list.release();
+    await until(() => d.engine.syncs(KIND) && heldOf(m.hub, S)?.envelope.notice?.id === 'q3', 'the list answered, the question on the copy');
+    await d.idle();
   });
 });
 
@@ -339,7 +378,7 @@ describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
     expect(JSON.stringify(m.hub.calls('records').map((c) => c.body))).not.toContain(S);
   });
 
-  it('makes a read null where the session was private at its stamp and public in its step, so nothing of it goes when it is private again', async () => {
+  it('makes a read null where the session was private at its stamp and public in its step, so nothing of it goes when it is private again, the list’s first send failing', async () => {
     const m = await machine();
     seedRecord(m.home, 'references');
     m.records.put(keeper(S, { access: 'private' }));
@@ -352,15 +391,58 @@ describe('M3: a restart, a restatement, and a read bound to its stamp', () => {
     await until(() => m.source.reads > reads, 'the read begun');
     await sleep(20);
     m.records.members.set(S, keeper(S)); // public, with no telling: nothing asks for another pass
+    // the list's next send fails: a read that had made records would be kept for the stamp and sent again from it
+    m.hub.fault('list', 'fail');
     m.source.gate = null;
     const failed = d.lines.length;
+    const listed = lists(m.hub);
     open();
-    // the step finds the membership its stamp was not made from: the read gives nothing, and its retry waits its backoff
-    await until(() => d.lines.slice(failed).some((line) => line.includes('its read gave nothing')), 'the read null');
+    // the step finds the membership its stamp was not made from and gives nothing (where it did not, its list went and
+    // failed); either way the next try waits its backoff, and the session is private again before it
+    await until(() => d.lines.slice(failed).some((line) => line.includes('its read gave nothing')) || lists(m.hub) > listed, 'the pass ended');
+    const answered = m.hub.calls('list').filter((c) => c.status === 200).length;
     m.records.members.set(S, keeper(S, { access: 'private' })); // private again before anything could go
-    await until(() => m.hub.list(KIND)!.status.private[0]?.count === 3, 'the next pass, private');
+    await until(() => m.hub.calls('list').filter((c) => c.status === 200).length > answered, 'the next list taken');
     await d.idle();
     expect(JSON.stringify(m.hub.calls('records').map((c) => c.body))).not.toContain(S);
+    expect(held(m.hub)).toEqual([]);
+  });
+
+  it('binds a new link’s read to its own stamp call, whatever a stamp call of the link before does when it is released during that read', async () => {
+    const m = await machine();
+    seedRecord(m.home, 'references');
+    m.records.put(keeper(S, { access: 'private' }));
+    // the first link's first stamp call is held at its owner lookup
+    let releaseOld!: () => void;
+    m.owners.gate = new Promise<void>((resolve) => (releaseOld = resolve));
+    const { d } = m.start();
+    m.records.link();
+    d.connect();
+    await sleep(50);
+    expect(m.hub.calls('list')).toEqual([]); // the pass waits on its stamp
+    // the link ends and a new one comes; its pass stamps while the session is private, and its read is held
+    let openRead!: () => void;
+    m.source.gate = new Promise<void>((resolve) => (openRead = resolve));
+    d.drop();
+    d.connect();
+    await until(() => m.source.reads === 1, 'the new link’s read begun');
+    // public, with no telling; the old call is released now, and computes its membership from the session public
+    m.records.members.set(S, keeper(S));
+    releaseOld();
+    await sleep(20);
+    // the read's step: public, where its own stamp call took private
+    m.hub.fault('list', 'fail');
+    const failed = d.lines.length;
+    const listed = lists(m.hub);
+    m.source.gate = null;
+    openRead();
+    await until(() => d.lines.slice(failed).some((line) => line.includes('its read gave nothing')) || lists(m.hub) > listed, 'the pass ended');
+    expect(d.lines.slice(failed).some((line) => line.includes('its read gave nothing'))).toBe(true);
+    m.records.members.set(S, keeper(S, { access: 'private' })); // private again: the stamp the new link's pass was made under
+    await until(() => m.hub.list(KIND)?.status.private[0]?.count === 2, 'the next pass, private');
+    await d.idle();
+    expect(JSON.stringify(m.hub.calls('records').map((c) => c.body))).not.toContain(S);
+    expect(JSON.stringify(m.hub.calls('list').map((c) => c.body))).not.toContain(S);
     expect(held(m.hub)).toEqual([]);
   });
 
