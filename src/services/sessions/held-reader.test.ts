@@ -330,6 +330,16 @@ describe('the held reader', () => {
     expect(h.acquired()).toEqual([A, A, A]);
   });
 
+  // the L4 panel's scalpel-2#10: what it keeps is written through an fsync, so a load that finds nothing to change (an
+  // empty listing over an empty record, as on every empty spine load) writes nothing
+  it('writes nothing on a load whose listing and kept record are both empty', async () => {
+    const h = harness();
+    await h.settle();
+    await h.publish([]);
+    await h.publish([]);
+    expect(h.writes()).toBe(0);
+  });
+
   it('arms no retry for a failed start whose session became one it will not run during the call', async () => {
     const h = harness();
     h.fake.add(A, S1);

@@ -101,7 +101,7 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
   const watched = new Set<AppSessionId>(); // the sessions the last pass left listed: a change of their record asks a pass
   let listedKeys = new Set<string>(); // the events the last read listed: what is kept is pruned to them
   let writing: Promise<void> = Promise.resolve();
-  let kept: string | null = null; // what was last handed to the write, serialized: an unchanged record is not written again
+  let kept: string | null = null; // what the load read, or was last handed to the write, serialized: an unchanged record is not written again
   const quietWaiters = new Set<() => void>();
   let home: string | null = null;
   let watcher: { close(): void } | null = null;
@@ -346,6 +346,7 @@ export function startHeldReader(deps: HeldReaderDeps): HeldReader {
   let starting: Promise<void> | null = Promise.all([deps.home, (deps.taken?.read() ?? Promise.resolve({ started: {}, passed: [] })).catch(() => ({ started: {}, passed: [] }))])
     .then(([found, taken]) => {
       for (const [key, count] of Object.entries(taken.started)) started.set(key, count);
+      kept = JSON.stringify({ started: taken.started, passed: taken.passed }); // as read: a pass that changes nothing writes nothing (the L4 panel's scalpel-2#10)
       if (found === null || !active()) return;
       home = found;
       watcher = (deps.watch ?? watchHeld)(found, () => request());
