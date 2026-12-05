@@ -10,10 +10,10 @@ import { useTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
 import { ipcRewind } from '../../transcript/source/ipc';
 import { useAgentLookup } from '../../transcript/view/agent-lookup';
-import { useRegisteredActions, useRegisteredRequestRenderer } from '../../transcript/view/registry';
+import { useRegisteredActions } from '../../transcript/view/registry';
 import type { TranscriptActions } from '../../transcript/view/context'; // UX wave U3b
 import { Transcript, type TranscriptListHandle } from '../../transcript/view/Transcript';
-import { LIVE_LINE_ALONE, useViewLane, type TranscriptSlotProps } from '../../transcript/view/TranscriptSlot';
+import { actsOf, LIVE_LINE_ALONE, peerActions, useMountRequestRenderer, useViewLane, type TranscriptSlotProps } from '../../transcript/view/TranscriptSlot'; // Peers M3: actsOf, peerActions, useMountRequestRenderer
 import { useRemoteTranscript } from '../remote-source';
 import { useLaneAStreaming } from '../stream/use-overlay';
 import { drawnRows } from './drawn-rows';
@@ -26,7 +26,7 @@ import { useSheetKnown } from '../../tools/sheet/known'; // the question sheet's
 
 const NO_ROWS: readonly Row[] = [];
 
-export function RemoteTranscriptSlot({ appSessionId, className, startAt, presentation, actions: overrides }: TranscriptSlotProps) {
+export function RemoteTranscriptSlot({ appSessionId, className, startAt, presentation, actions: overrides, mount }: TranscriptSlotProps) {
   const registered = useRegisteredActions();
   // UX wave U3b ("Routes"): no "Fork from here": the link finds a session by a MAWS session id, which a terminal session
   // on another machine has none of (U9's rule for its session menu); and no running launch (landing 2, Interfaces §P):
@@ -35,9 +35,9 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
     const merged: Partial<TranscriptActions> = { ...registered, ...overrides };
     delete merged.forkFrom;
     delete merged.useRunningLaunch;
-    return merged;
-  }, [registered, overrides]);
-  const renderRequest = useRegisteredRequestRenderer();
+    return mount === undefined ? merged : peerActions(merged); // Peers M3
+  }, [registered, overrides, mount]);
+  const renderRequest = useMountRequestRenderer(appSessionId, mount); // Peers M3: a peer's scoped to it
   const transcript = useRemoteTranscript(appSessionId)!;
   const state = useStore(transcript.state);
   const storeKey = transcript.key;
@@ -46,7 +46,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
   const atRest = turnAtRest(controls?.turn());
   const filesGap = controls?.capability('rewind-files') ?? null;
   const filesReason = filesGap !== null && !filesGap.available ? filesGap.reason : null;
-  const rewind = useMemo(() => ({ ...ipcRewind(appSessionId), unavailable: filesReason }), [appSessionId, filesReason]);
+  const rewind = useMemo(() => (mount === undefined ? { ...ipcRewind(appSessionId), unavailable: filesReason } : undefined), [appSessionId, filesReason, mount]); // Peers M3: none in a peer's mount
   const streaming = useLaneAStreaming(appSessionId, storeKey);
   const promptAuthor = usePromptAuthor(appSessionId); // board 525: another member's session names its prompts' authors
   const ownerLane = useViewLane(appSessionId); // UX wave U2b: its channel is not read over the link, so this app's switch decides
@@ -95,6 +95,7 @@ export function RemoteTranscriptSlot({ appSessionId, className, startAt, present
         sheetSession={sheetSession}
         navigationKeys // UX wave U3b, landing 2 (M7): a session pane's keys
         findPages={transcript} // UX wave U3b, landing 2 (M10): find walks the plane's pager for earlier messages
+        acts={actsOf(mount)} // Peers M3
       />
     </>
   );

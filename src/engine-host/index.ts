@@ -216,7 +216,7 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
     userData, replayEnabled: process.env.MAWS_ENGINE_REPLAY === '1', appVersion: HOST_VERSION,
     replayRowMs: replayRowDelayMs(process.env), // E10: the e2e pacing seam
     replayTranscripts: replayTranscriptProjects(process.env), // P3-F L242: a replay's transcript, into the e2e scratch store only
-    diskEvents: (id, request, quiet) => fs.eventsSnapshot(id, null, request, quiet) /* C4 */, diskSeam: (id, journal) => fs.historySeam(id, journal) /* UX wave, ticket 777 */, heldElsewhere: (id, since) => fs.heldElsewhere(id, since) /* W7 */,
+    diskEvents: (id, request, quiet) => fs.eventsSnapshot(id, null, request, quiet) /* C4 */, diskSeam: (id, journal, page) => fs.historySeam(id, journal, page) /* UX wave, ticket 777; page: perf-under-load M12's probe */, diskTranscript: (id) => fs.transcriptOf(id) /* perf-under-load M12 */, heldElsewhere: (id, since) => fs.heldElsewhere(id, since) /* W7 */,
     onConnect: client.onConnect, hasClient: client.hasClient, // E10: the connect burst; a refused batch told from a client gone
     appAttached: client.presence.attached, // P5 O3-D M3: the bridges ask only an attached app
     rendersAnswered: attachment.answersRenders, // P5 O5 M4: the capture and export bridges ask a client that renders, app or no app
@@ -257,9 +257,10 @@ const register: HostRegister = (untimedOn, untrackedEmit, untrackedClient) => {
   gauge('sessions.live', () => probed.all().filter((s) => s.lifecycle !== 'exited').length);
   gauge('follows', () => fs.state().followed.length);
   lineField('engines', () => engineEntries(probed.all()));
-  // A follow lives while some client holds its session open, and FOLLOW_RELEASE_MS after (fs/service.ts)
+  // A follow lives while some client holds its session open, and FOLLOW_RELEASE_MS after (fs/service.ts); perf-under-load
+  // M12: a quiet one, while some client shows it
   const interested = table;
-  fs.watchInterest({ set: () => interested.interest(), onChange: (listener) => interested.onHoldChanged(listener) });
+  fs.watchInterest({ set: () => interested.interest(), shown: () => interested.shown(), onChange: (listener) => interested.onHoldChanged(listener) });
   // C3 end
   // P3-H H3b: route E's engine leg and the grant store's commands, main's alone; ended when the app goes (P5 O3-D M3), or,
   // for a client listing `host.connectors`, at its connection's end (P5 O4 M2, Interfaces §D)

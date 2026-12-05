@@ -202,6 +202,8 @@
     "test/support/load-failure.ts", // perf-under-load M1: a failed reading by step and code (DL-12)
     "test/support/load-diag-math.ts", // perf-under-load M1: the diagnostics' arithmetic
     "test/support/heap-summary.ts", // perf-under-load M1: the owners diagnostic's heap summary
+    "test/support/load-release.ts", // perf-under-load M12: the follow-release diagnostic's arithmetic
+    "test/support/profile-summary.ts", // perf-under-load M12: main's idle CPU profile by function
     "test/support/fixtures.ts", // perf-under-load M1: the scene's ClaudeUsage directory is the redacted fixture
     "scripts/load-compare.d.mts", // perf-under-load M1: the stop rule and the landing table
     "scripts/heap-owners.d.mts", // perf-under-load M1: through heap-summary.ts

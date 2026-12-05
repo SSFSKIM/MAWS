@@ -17,6 +17,8 @@ export const FleetPaceSchema = z.strictObject({
   owed: z.strictObject({ session: z.number().int().nonnegative(), channel: z.number().int().nonnegative() }),
   /** The digest the last channel read was made from. */
   basis: z.string(),
+  /** The revision of what a record holds (`FLEET_PROJECTION`) the channel copies were kept under; absent: before it was kept. */
+  projection: z.number().int().nonnegative().optional(),
   /**
    * Each session sent: `digest`, its row less the ages as last sent (what a new row is compared with, F3), the moment and
    * the ages it was sent with, and its `appSessionId` as last resolved.
@@ -50,7 +52,7 @@ export function keptIn(state: () => EndpointState | null): { read(): { of: Store
       if (held === null || of === null) return null;
       const file = held.fleetKept(of);
       if (file === null) return { of, pace: null };
-      return { of, pace: { v: file.v, churn: file.churn, owed: file.owed, basis: file.basis, sessions: file.sessions, channels: file.channels, follow: file.follow } };
+      return { of, pace: { v: file.v, churn: file.churn, owed: file.owed, basis: file.basis, ...(file.projection === undefined ? {} : { projection: file.projection }), sessions: file.sessions, channels: file.channels, follow: file.follow } };
     },
     write: (of, pace) => state()?.setFleetKept({ ...pace, of }),
   };

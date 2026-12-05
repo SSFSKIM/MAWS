@@ -8,6 +8,7 @@
 // same guard (`keys="row"`), so that in one pane at most one end takes a press from the composer or from no focus. The frame is the owner's card 1 of
 // "The look" ("Column width, bordered"): `END_FRAME`, the one place it is set. While a request stands there (not a
 // settling line alone) it carries `data-request-waiting`, as a row's waiting form does: the floating card's floor reads it.
+// Peers M3: `readOnly`, a peer's read-only mount (§7): no open card, and every waiting request a line of words, no control.
 import { useLayoutEffect, useRef } from 'react';
 import { headingOf } from '@shared/attention/headings';
 import type { AgentId, AppSessionId, AttentionId } from '@shared/graph/ids';
@@ -21,15 +22,15 @@ import { RequestCard } from './RequestCard';
 // The owner's card 1 (closed 2026-11-15: "Column width, bordered"): the docked frame's box, the transcript column's
 // width, bordered and raised.
 const END_FRAME = 'flex flex-col rounded-lg border border-border-strong bg-bg-raised p-3';
-const LINE = 'flex w-full min-w-0 items-center gap-1.5 rounded-sm border border-border px-2.5 py-1.5 text-left text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';
+const WORDS = 'flex w-full min-w-0 items-center gap-1.5 rounded-sm border border-border px-2.5 py-1.5 text-ui-sm text-fg';
 
-export function EndRegion({ appSessionId, agentId }: { appSessionId: AppSessionId; agentId: AgentId | null }) {
+export function EndRegion({ appSessionId, agentId, readOnly = false }: { appSessionId: AppSessionId; agentId: AgentId | null; readOnly?: boolean }) {
   const view = useWaitingView();
   const settling = useEndSettling();
   const deliveries = useAttention((s) => s.deliveries);
   const rows = useTranscriptStore((s) => s.entries[appSessionId]?.rows);
   const atEnd = view.placed.filter((p) => p.place === 'end' && deliveries.get(p.item.id)?.phase !== 'closed').map((p) => p.item);
-  const open = atEnd.find((item) => item.id === view.open) ?? null;
+  const open = readOnly ? null : (atEnd.find((item) => item.id === view.open) ?? null);
   const others = atEnd.filter((item) => item !== open);
 
   const frame = useRef<HTMLDivElement>(null);
@@ -49,18 +50,27 @@ export function EndRegion({ appSessionId, agentId }: { appSessionId: AppSessionI
     <div ref={frame} data-request-end={agentId === null ? appSessionId : `${appSessionId}:${agentId}`} data-request-waiting={atEnd.length > 0 ? '' : undefined} className={END_FRAME}>
       {open !== null && <RequestCard key={open.id} item={open} request={null} placement="inline" region="end" keys={agentId === null ? 'pane' : 'row'} askInPlace paneIndex={null} />}
       {others.length > 0 && (
-        <div className={`flex flex-col gap-1 border-t border-border pt-2 ${open !== null ? 'mt-3' : ''}`} data-also-waiting="">
-          <Muted className="pb-0.5">Also waiting</Muted>
+        <div className={`flex flex-col gap-1 ${readOnly ? '' : 'border-t border-border pt-2'} ${open !== null ? 'mt-3' : ''}`} data-also-waiting="">
+          <Muted className="pb-0.5">{readOnly ? 'Waiting' : 'Also waiting'}</Muted>
           {others.map((item) => {
             const heading = headingOf(item);
             const from = item.request.agentId === null ? null : requesterName(rows ?? [], item.request.agentId as AgentId);
-            return (
-              <button key={item.id} type="button" className={LINE} data-waiting-line={item.id} onClick={() => view.show(item.id)}>
+            const words = (
+              <>
                 <span aria-hidden className={TONE_CLASS[heading.tone]}>
                   {heading.char}
                 </span>
                 <span className="min-w-0 flex-1 truncate">{item.summary}</span>
                 {from !== null && <span className="shrink-0 text-fg-muted">from {from}</span>}
+              </>
+            );
+            return readOnly ? (
+              <p key={item.id} className={`m-0 ${WORDS}`} data-waiting-line={item.id}>
+                {words}
+              </p>
+            ) : (
+              <button key={item.id} type="button" className={`${WORDS} text-left outline-accent hover:bg-bg-hover focus-visible:outline-2`} data-waiting-line={item.id} onClick={() => view.show(item.id)}>
+                {words}
               </button>
             );
           })}

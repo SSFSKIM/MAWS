@@ -56,6 +56,15 @@ describe('launchEnvironment', () => {
     expect(env.DAEMON_HOME).toBeUndefined();
     expect(launchEnvironment({ ...RUNNER, SMINOS_HOME: '/Users/owner/.claude/sminos' }, '/tmp/maws-e2e-x').SMINOS_HOME).toBeUndefined();
   });
+
+  // perf-under-load, Landing 3's review (scalpel-5#2): a launch sets the load probe and the release grace itself or not at
+  // all, so a runner that exported them cannot switch the probe on in an arm recorded as probe-off, nor shorten the grace
+  it("drops the runner's load probe switches and its release-grace override", () => {
+    const env = launchEnvironment({ ...RUNNER, MAWS_LOAD_PROBE_DIR: '/tmp/probe', MAWS_LOAD_PROBE_MS: '1000', MAWS_E2E_FOLLOW_RELEASE_MS: '20000' }, '/tmp/maws-e2e-x');
+    expect(env.MAWS_LOAD_PROBE_DIR).toBeUndefined();
+    expect(env.MAWS_LOAD_PROBE_MS).toBeUndefined();
+    expect(env.MAWS_E2E_FOLLOW_RELEASE_MS).toBeUndefined();
+  });
 });
 
 describe('terminalEnvironment', () => {

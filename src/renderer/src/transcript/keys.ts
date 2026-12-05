@@ -11,19 +11,26 @@ import { registerAction } from '../keymap/actions-runtime';
 import { modalOwnsFocus } from '../keymap/shell-navigation';
 import { paneDomId } from '../main/pane-dom';
 import { useLayout } from '../stores/layout';
-import { PANE_KEYS, paneControlsIn, type PaneControls } from './view/pane-controls';
+import { PANE_KEYS, paneControlsHolding, paneControlsIn, type PaneControls } from './view/pane-controls';
 
-// The regions a key pressed from acts on no session pane: the side column, the card column and an open page.
+// The regions a key pressed from acts on no session pane: the side column, the card column and an open page. Peers M3
+// (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §7): one case in the side column, a transcript it mounts (a
+// peer's conversation in the Peers tool) answers while the focus is inside it; any other focus there answers none, so
+// the browser's own find keeps working there.
 const OUTSIDE_PANES = '#region-panel, [data-region="cards"], #region-page';
+const SIDE_COLUMN = '#region-panel';
 
 /** The session pane a transcript key acts on now, or null (decision 21): none while a modal dialog owns the focus or the
- *  focus is in a region outside the panes; else the layout's focused pane, when its tab on screen is a session's and it
+ *  focus is in a region outside the panes (but a transcript the side column mounts, while the focus is inside it:
+ *  Peers M3); else the layout's focused pane, when its tab on screen is a session's and it
  *  mounts a transcript. The focus on the page's body (a click on a transcript's bare area leaves it there) counts as the
  *  focused pane's. A row `picked` in the menu acts on that pane wherever the focus sat: the person asked for the
  *  session's act, and the focus may be stale where a browser page held the keyboard. */
 export function sessionPaneForKeys(picked = false): PaneControls | null {
   if (modalOwnsFocus()) return null;
-  if (!picked && document.activeElement?.closest(OUTSIDE_PANES)) return null;
+  const active = document.activeElement;
+  if (!picked && active?.closest(SIDE_COLUMN)) return paneControlsHolding(active); // Peers M3
+  if (!picked && active?.closest(OUTSIDE_PANES)) return null;
   if (focusedSession() === null) return null;
   const pane = document.getElementById(paneDomId(useLayout.getState().main.focusedPane));
   return pane === null ? null : paneControlsIn(pane);
