@@ -268,7 +268,11 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
     open: opening,
     file: (id, kind, signal) => readFile(client, id, kind, signal),
     admit,
-    stage: (file, admitted = admit()) => staging(file, admitted),
+    // a staging keeps to the admission it is handed, and always to this host's own grant besides
+    stage: (file, admitted) => {
+      const own = admit();
+      return staging(file, () => own() && (admitted?.() ?? true));
+    },
     frame: (document) => sealedFrame(client, document),
   };
 }

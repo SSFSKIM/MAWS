@@ -244,12 +244,19 @@ export function TaskBoard(props: TaskBoardProps) {
   // The task's line not sent, or held, claimed in the memory as it stands and sent again as it was; nothing where none
   // waits there, or another board's attempt already carries it
   function resend(task: string): void {
-    const line = claimAgain(task);
+    const line = transact((current) => {
+      const offered = again(current, task);
+      return offered === null ? { memory: current, found: null } : { memory: offered.memory, found: offered.line };
+    });
     if (line) void send(line);
   }
-  function claimAgain(task: string): BoardActLine | null | undefined {
+
+  // The held line under `key` claimed to go again by itself (Y35): only while that very line is still held, so a line
+  // made not-sent meanwhile waits for the person's Send again, and another key on the task is not taken for it
+  function claimHeld(task: string, key: string): BoardActLine | null | undefined {
     return transact((current) => {
-      const offered = again(current, task);
+      const { pending } = taskMemory(current, task);
+      const offered = pending?.key === key && pending.state === 'held' ? again(current, task) : null;
       return offered === null ? { memory: current, found: null } : { memory: offered.memory, found: offered.line };
     });
   }
@@ -304,7 +311,7 @@ export function TaskBoard(props: TaskBoardProps) {
       const pending = kept.pending;
       if (pending === null || !carriesFiles(pending.line)) continue;
       if (!takesFiles && pending.state === 'not-sent') onMemory((current) => (taskMemory(current, id).pending?.key === pending.key && taskMemory(current, id).pending?.state === 'not-sent' ? hold(current, pending.key) : current));
-      if (takesFiles && pending.state === 'held') later(claimAgain(id));
+      if (takesFiles && pending.state === 'held') later(claimHeld(id, pending.key));
     }
   });
 

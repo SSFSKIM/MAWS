@@ -396,9 +396,10 @@ function Card(props: TaskCardProps) {
   // a Reopen's refusal is said on the closed card it was pressed on, any other act's on an open one
   const refused = refusal !== null && (memory.verdict?.act === 'reopen') === (task.state !== 'open');
   // an unanswered act of the person's comes first (W19): while one waits, a Reopen's among them, its Send again stands
-  // alone, whatever the door is known to take; the field and Reopen are a new act's, where the door takes one
+  // alone, whatever the door is known to take; the field and Reopen are a new act's, where the door takes one and no
+  // press waits for its files (B7)
   const pending = memory.pending;
-  const reopenable = pending === null && canReopen;
+  const reopenable = pending === null && memory.queued === null && canReopen;
   // the same sentence for the three closings wherever the card offers a Reopen, or holds one pressed (K26)
   const reopens = reopenable || pending?.line.act === 'reopen';
   return (

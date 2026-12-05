@@ -74,7 +74,11 @@ export function pageBoardHost(deps: {
     const link = deps.link();
     return () => deps.takesFiles() && deps.pairing() === pairing && deps.link() === link;
   };
-  const stage = (file: Blob, admitted: () => boolean = admit()) => staging(file, admitted);
+  // a staging keeps to the admission it is handed, and always to this host's own grant besides
+  const stage = (file: Blob, admitted?: () => boolean) => {
+    const own = admit();
+    return staging(file, () => own() && (admitted?.() ?? true));
+  };
   return {
     newKey,
     async act(line): Promise<BoardActResult> {

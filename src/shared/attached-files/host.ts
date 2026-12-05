@@ -33,8 +33,8 @@ export type AttachedStageResult = { ok: true; file: { id: string; kind: Attached
  * them and their size. The bytes are sent as they were chosen, never scaled down; a surface stages one file at a time.
  * `admit`, asked at the choice, captures what a file chosen now may be staged under (the surface's pairing, its
  * connection while that takes files) and answers whether that still holds; `stage` sends nothing once it no longer
- * does, so a file is never staged under a pairing or a connection it was not chosen under. A staging handed no
- * admission is admitted when it is handed.
+ * does, so a file is never staged under a pairing or a connection it was not chosen under. A staging keeps to the
+ * surface's own grant as it stands when it is handed as well, whatever admission it is handed, or none.
  */
 export interface AttachedStageHost {
   admit(): () => boolean;
