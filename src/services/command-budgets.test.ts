@@ -13,6 +13,7 @@ import { GIT_TIMEOUT_MS } from './git/runner';
 import { GH_READ_TIMEOUT_MS } from './scm/pr-state';
 import { COMMIT_TIMEOUT_MS, LOCAL_TIMEOUT_MS, SCM_ADMIT_MS } from './scm/service';
 import { BRIDGE_SLACK_MS, LANE_A_TIMING } from './lane-a/driver';
+import { FILE_TIMING } from './task-board/files';
 import { BOARD_TIMING } from './task-board/timing';
 import { CONFIGURE_WAIT_MS } from './settings/engine-configure';
 import { EXIT_WAIT_MS, WATCHDOG_MS } from './sessions/context';
@@ -60,6 +61,14 @@ describe('the spine’s command budgets', () => {
     expect(COMMAND_BUDGETS_MS['taskBoard.act']).toBe(BOARD_TIMING.actMs + 5_000);
     for (const name of ['taskBoard.board', 'taskBoard.closed'] as const) expect(COMMAND_BUDGETS_MS[name], name).toBe(2 * BOARD_TIMING.readMs + 5_000);
     expect(COMMAND_BUDGETS_MS['taskBoard.task']).toBe(BOARD_TIMING.readMs + 5_000);
+  });
+
+  // B7 (§32): a file's page waits on one run of `sminos task file` at most (later pages are read from the held copy), and
+  // a staging's commit on one run of `sminos task stage`, bounded as the door is
+  it('a file’s page covers one reader’s bound, and a staging’s step one act’s', () => {
+    expect(COMMAND_BUDGETS_MS['taskBoard.file']).toBe(BOARD_TIMING.readMs + 5_000);
+    expect(COMMAND_BUDGETS_MS['taskBoard.stage']).toBe(BOARD_TIMING.actMs + 5_000);
+    expect(FILE_TIMING.fillWaitMs).toBe(COMMAND_BUDGETS_MS['taskBoard.file']); // a read waiting for room past its caller's bound starts nothing
   });
 
   it('names only machine-owned commands, each budgeted past the default it replaces', () => {

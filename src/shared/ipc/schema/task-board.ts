@@ -8,8 +8,13 @@
 // or `tell` are the service's refusals, answered `{ ok: false, why: 'refused' }`, so no bound is set here (a refusal is
 // an answer, not a malformed input). No remote caller reaches these in this child: each is graded by effect with a
 // `no-rule` row (src/endpoint/by-effect.ts) until B4 reads what each does for one.
+//
+// The Task Board's B7 (M2; docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §32, Y18 to Y22): a file's bytes
+// read in pages (`taskBoard.file`), and a staging as an upload in pieces (`taskBoard.stage`), both through the service,
+// which runs `sminos task file` and `sminos task stage`. Each piece and each page is at most ATTACHED_PAGE_BYTES, base64.
 import * as z from 'zod';
-import { BoardActResultSchema, BoardReadSchema, BoardUnreadableSchema, TaskReadSchema } from '../../task-board/model';
+import { ATTACHED_PAGE_BYTES } from '../../attached-files/kinds';
+import { BoardActResultSchema, BoardFileReadSchema, BoardReadSchema, BoardStageSchema, BoardUnreadableSchema, TaskReadSchema } from '../../task-board/model';
 import type { CommandSpec } from './common';
 
 /**
@@ -33,12 +38,43 @@ export type BoardState = z.infer<typeof BoardStateSchema>;
 
 const none = z.strictObject({});
 
+// A piece of an upload: base64 of 1 to ATTACHED_PAGE_BYTES bytes, in whole quads with at most two `=` at its end. Read by
+// a loop, not a pattern: a pattern's repeated group over 1.4 million characters is a backtracking stack the engine bounds
+const isBase64 = (text: string): boolean => {
+  if (text.length === 0 || text.length % 4 !== 0) return false;
+  const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0;
+  for (let i = 0; i < text.length - padding; i += 1) {
+    const c = text.charCodeAt(i);
+    if (!((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 43 || c === 47)) return false;
+  }
+  return true;
+};
+const decodedBytes = (text: string): number => (text.length / 4) * 3 - (text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0);
+const PIECE_MAX = Math.ceil(ATTACHED_PAGE_BYTES / 3) * 4; // the base64 of ATTACHED_PAGE_BYTES
+const Piece = z
+  .string()
+  .max(PIECE_MAX)
+  .refine((text) => isBase64(text) && decodedBytes(text) <= ATTACHED_PAGE_BYTES, `base64 of 1 to ${ATTACHED_PAGE_BYTES} bytes`);
+const Upload = z.string().max(64);
+
+/** `taskBoard.stage`'s steps (B7's §32): begin an upload, append a piece to it, commit it to `sminos task stage`, or drop it. */
+export const BoardStageStepSchema = z.discriminatedUnion('step', [
+  z.strictObject({ step: z.literal('begin') }),
+  z.strictObject({ step: z.literal('append'), upload: Upload, content: Piece }),
+  z.strictObject({ step: z.literal('commit'), upload: Upload }),
+  z.strictObject({ step: z.literal('drop'), upload: Upload }),
+]);
+export type BoardStageStep = z.infer<typeof BoardStageStepSchema>;
+
 export const commands = {
   'taskBoard.state': { input: none, output: BoardStateSchema, owner: 'machine' },
   'taskBoard.board': { input: none, output: BoardReadSchema, owner: 'machine' }, // sminos task list --json
   'taskBoard.closed': { input: none, output: BoardReadSchema, owner: 'machine' }, // sminos task list --closed --json
   'taskBoard.task': { input: z.strictObject({ task: z.string() }), output: TaskReadSchema, owner: 'machine' }, // sminos task show <id> --json; an id that is no task's form is no task
   'taskBoard.act': { input: z.strictObject({ lines: z.array(z.string()) }), output: BoardActResultSchema, owner: 'machine' }, // each string one line of the door, as the window wrote it
+  // B7: a page of a file's bytes, through `sminos task file`; an id that is no file's form is `gone`
+  'taskBoard.file': { input: z.strictObject({ id: z.string(), offset: z.number().int().min(0), length: z.number().int().min(1).max(ATTACHED_PAGE_BYTES) }), output: BoardFileReadSchema, owner: 'machine' },
+  'taskBoard.stage': { input: BoardStageStepSchema, output: BoardStageSchema, owner: 'machine' }, // B7: a staging, an upload in pieces, through `sminos task stage`
 } as const satisfies Record<`taskBoard.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {

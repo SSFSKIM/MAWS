@@ -12,7 +12,7 @@ const directives = (csp: string) =>
 describe('content security policy', () => {
   it('is exactly the production policy without a dev server', () => {
     expect(PRODUCTION_CSP).toBe(
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: maws-artifact:; font-src 'self' data: maws-artifact:; connect-src 'self'; frame-src 'self' maws-artifact:; media-src 'self' maws-artifact:",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: maws-artifact:; font-src 'self' data: maws-artifact:; connect-src 'self'; frame-src 'self' maws-artifact:; media-src 'self' maws-artifact: blob:",
     );
     expect(buildCsp(null)).toBe(PRODUCTION_CSP);
   });
@@ -20,7 +20,7 @@ describe('content security policy', () => {
   it('adds the nonce to script-src only, and the HMR socket to connect-src, in development', () => {
     const csp = buildCsp({ nonce: 'N', devServerUrl: 'http://localhost:5173' });
     expect(csp).toBe(
-      "default-src 'self'; script-src 'self' 'nonce-N'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: maws-artifact:; font-src 'self' data: maws-artifact:; connect-src 'self' ws://localhost:5173; frame-src 'self' maws-artifact:; media-src 'self' maws-artifact:",
+      "default-src 'self'; script-src 'self' 'nonce-N'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: maws-artifact:; font-src 'self' data: maws-artifact:; connect-src 'self' ws://localhost:5173; frame-src 'self' maws-artifact:; media-src 'self' maws-artifact: blob:",
     );
     const withNonce = Object.entries(directives(csp))
       .filter(([, sources]) => sources.some((s) => s.includes('nonce-')))
@@ -33,7 +33,7 @@ describe('content security policy', () => {
   it('admits the store scheme to frames and media, and E2’s maws-deliverable: nowhere', () => {
     const csp = directives(PRODUCTION_CSP);
     expect(csp['frame-src']).toEqual(["'self'", 'maws-artifact:']);
-    expect(csp['media-src']).toEqual(["'self'", 'maws-artifact:']);
+    expect(csp['media-src']).toEqual(["'self'", 'maws-artifact:', 'blob:']); // the Task Board's B7 (J7): a video played from memory
     expect(PRODUCTION_CSP).not.toContain('maws-deliverable:');
   });
   // E2 end

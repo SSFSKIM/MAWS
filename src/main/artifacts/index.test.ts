@@ -15,7 +15,18 @@ import { fileFrameResponder } from '../file-frames/responder';
 import { createFrameTokens } from '../file-frames/tokens';
 
 const sessions = vi.hoisted(() => {
-  const make = () => ({ protocol: { handle: vi.fn() } });
+  // the Task Board's B7: a session's request filter, as installStorePolicies installs it, kept for a test to ask
+  const make = () => {
+    const made = {
+      protocol: { handle: vi.fn() },
+      beforeRequest: null as null | ((details: unknown, callback: (answer: { cancel: boolean }) => void) => void),
+      webRequest: { onBeforeRequest: (_filter: unknown, listener: (details: unknown, callback: (answer: { cancel: boolean }) => void) => void) => void (made.beforeRequest = listener) },
+      on: vi.fn(),
+      setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn(),
+    };
+    return made;
+  };
   return { default: make(), capture: make(), partitions: [] as string[] };
 });
 vi.mock('electron', () => ({
@@ -30,7 +41,7 @@ vi.mock('electron', () => ({
   },
 }));
 
-import { startArtifacts, type ArtifactsDeps } from '.';
+import { installStorePolicies, startArtifacts, type ArtifactsDeps } from '.';
 
 describe('startArtifacts', () => {
   it('announces artifacts.resync at every start of the engine host’s stream, until stopped', () => {
@@ -189,5 +200,28 @@ describe('the scheme on the daemon shape (P5 O5 M2)', () => {
     expect(await (await handler(new Request(URL_))).text()).toContain('from main');
     expect(first).toHaveBeenCalledTimes(4);
     expect(asked).toEqual([URL_]);
+  });
+});
+
+// The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, J6): the tokens' `sealedOf`
+// reaches the request filter of both partitions, beside `ownerOf`
+describe('installStorePolicies', () => {
+  it('installs the sealed tokens’ passage on the window’s session and on the capture partition', () => {
+    const tokens = createFrameTokens();
+    const source = { read: async () => ({ bytes: new Uint8Array(), size: 0, identity: 'one' }), close: async () => {} };
+    const issued = tokens.issue(endableClientRef('page:7.1'), 7, { name: 'frame.html', framed: 'html', mime: 'text/html; charset=utf-8', csp: 'sandbox allow-scripts', source, sealed: true });
+    if (typeof issued === 'string') throw new Error(issued);
+    const sealed = frameUrl(issued.token, 'frame.html');
+    installStorePolicies({}, 'file:///Applications/MAWS.app/Contents/Resources/app/out/renderer/index.html', tokens.ownerOf, tokens.sealedOf);
+    const frame = { url: sealed, parent: { url: 'file:///Applications/MAWS.app/Contents/Resources/app/out/renderer/index.html', parent: null } };
+    for (const target of [sessions.default, sessions.capture]) {
+      const ask = (url: string) => {
+        let cancel: boolean | null = null;
+        target.beforeRequest!({ url, method: 'GET', webContentsId: 7, frame, initiatorOrigin: 'null' }, (answer) => (cancel = answer.cancel));
+        return cancel;
+      };
+      expect(ask('https://example.com/lib.js')).toBe(false);
+      expect(ask('https://127.0.0.1/')).toBe(true);
+    }
   });
 });
