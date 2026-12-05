@@ -15,6 +15,7 @@
 import { AccessError, certsKeySource, verifyAccessAssertion, type KeySource } from '../../desk-hub/src/identity/access';
 import { ORG_STATE_PATH, PENDING_DEVICES_PATH, PUSH_KEY_PATH } from 'desk-hub/protocol';
 import { siteHeaders } from './policy';
+import { SITE_INFO_PATH, type SiteInfo } from './site-info';
 
 /** A binding's fetch, typed with the Fetch API alone (the Workers' `Fetcher` is wider), so the page's and the suites'
  * programs read this module as the Workers' does. */
@@ -31,9 +32,7 @@ type SiteEnv = {
   ACCESS_CERTS_URL: string;
 };
 
-export const SITE_INFO_PATH = '/site.json';
-/** The two origins the site was deployed with: the hub it is backed by, and its frame host. */
-export type SiteInfo = { v: 1; hub: string; frames: string };
+export { SITE_INFO_PATH, type SiteInfo } from './site-info';
 
 /** Answered without a verified assertion: the paths the hub's Access plan bypasses on the site's host. */
 export const OPEN_PATHS: readonly string[] = ['/manifest.webmanifest', '/icons/*'];

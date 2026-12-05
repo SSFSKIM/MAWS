@@ -41,6 +41,11 @@ export type Rig = {
   as(email: string | null): void;
   /** Answers the requests `own` takes, before the hub is asked (a spec's own observation); null to stop. */
   answer(own: ((request: RigRequest) => OwnAnswer | null) | null): void;
+  /** Hands the WebSocket upgrades `to` names, at the URL it answers, to the hub's Miniflare in place of the site's URL
+   * (a test endpoint for the bridge itself, `testSockets`); null to stop. */
+  upgradeTo(to: ((request: RigRequest) => string | null) | null): void;
+  /** The bridge's test endpoint (e2e/hub.ts): echoes, and closes with the code it is sent. */
+  testSockets: string;
   hub: RigHub['hub'];
   close(): Promise<void>;
 };
@@ -102,6 +107,7 @@ export async function startRig(): Promise<Rig> {
   // The org's admin: the member the rig signs Access's assertion for unless told.
   let identity: string | null = module.ADMIN;
   let own: ((request: RigRequest) => OwnAnswer | null) | null = null;
+  let upgradeTo: ((request: RigRequest) => string | null) | null = null;
   const sockets = new Set<Duplex>();
 
   /** The headers the hub's Miniflare is handed for a request to `host`: the browser's, with Access's part played. */
@@ -154,11 +160,13 @@ export async function startRig(): Promise<Rig> {
     socket.on('error', () => {});
     void (async () => {
       const host = (req.headers.host ?? '').replace(/:\d+$/, '');
-      requests.push({ host, method: req.method ?? 'GET', path: req.url ?? '/', headers: headersOf(req), body: Buffer.alloc(0) });
+      const request: RigRequest = { host, method: req.method ?? 'GET', path: req.url ?? '/', headers: headersOf(req), body: Buffer.alloc(0) };
+      requests.push(request);
       if (host !== 'site.test') return socket.end('HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n');
       const headers = await forwarded(host, headersOf(req));
       headers.upgrade = 'websocket';
-      const response = (await hub.mf().dispatchFetch(`https://${host}${req.url ?? '/'}`, { headers })) as unknown as Response & {
+      const target = upgradeTo?.(request) ?? `https://${host}${request.path}`;
+      const response = (await hub.mf().dispatchFetch(target, { headers })) as unknown as Response & {
         webSocket: (WebSocket & { accept(): void }) | null;
       };
       const hubSide = response.webSocket;
@@ -168,16 +176,25 @@ export async function startRig(): Promise<Rig> {
         socket.end(Buffer.concat([Buffer.from(`${lines.join('\r\n')}\r\n\r\n`), body]));
         return;
       }
+      // Coupled as Miniflare couples its own (its dispatch's socket bridge): a close with no code (1005) is passed on as one
+      // with none, and an abnormal end (1006), which no close frame may carry, ends the other side at once; every other
+      // code and reason as it came. The hub's close codes (the feed's 4403) reach the page through here.
       upgrades.handleUpgrade(req, socket, head, (browserSide: NodeSocket) => {
         hubSide.accept();
         hubSide.addEventListener('message', (event) => browserSide.send(event.data as string | ArrayBuffer));
-        hubSide.addEventListener('close', (event) => browserSide.close(event.code === 1005 ? 1000 : event.code, event.reason));
+        hubSide.addEventListener('close', (event) => {
+          if (event.code === 1005) browserSide.close();
+          else if (event.code === 1006) browserSide.terminate();
+          else browserSide.close(event.code, event.reason);
+        });
         browserSide.on('message', (data, binary) => hubSide.send(binary ? (data as Buffer) : data.toString()));
+        browserSide.on('error', () => {}); // its close follows
         browserSide.on('close', (code, reason) => {
           try {
-            hubSide.close(code === 1005 ? 1000 : code, reason.toString());
+            if (code === 1005 || code === 1006) hubSide.close();
+            else hubSide.close(code, reason.toString());
           } catch {
-            // closed already
+            // the hub's side closed already
           }
         });
       });
@@ -196,6 +213,8 @@ export async function startRig(): Promise<Rig> {
     requests,
     as: (email) => void (identity = email),
     answer: (handler) => void (own = handler),
+    upgradeTo: (to) => void (upgradeTo = to),
+    testSockets: module.TEST_SOCKETS,
     hub,
     async close() {
       upgrades.close();

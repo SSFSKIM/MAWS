@@ -1,7 +1,8 @@
 // A block of HTML runs on the frame host (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M2; acceptance
 // 8): the frame's two messages driven by hand from a page of the site, as the page's own half (src/frames/tickets.ts,
-// its suite) will drive them; the card's own frame is M7's. What the document can reach there, what reaches the frame
-// host, and who can hand a frame a document.
+// its suite) will drive them; the card's own frame is M7's. What the document can reach of the site's, that the frame's
+// loading and its hand-off send the frame host nothing of it, and who can hand a frame a document. What a running
+// document's own script fetches is B7's policy's to allow (it lets it reach `https:`), and no claim of this spec.
 import type { Frame, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { FRAMES, OTHER, SITE } from './rig';
@@ -44,7 +45,7 @@ const hand = (page: Page, ticket: string, html: string) =>
 const written = (frame: Frame) => frame.evaluate((mark) => document.getElementById('block')?.textContent === mark, MARK);
 const settle = () => new Promise((resolve) => setTimeout(resolve, 500));
 
-test('a document the page hands its frame runs there, at an opaque origin, reaching nothing of the site’s; the frame host is sent nothing of it', async ({ page, rig }) => {
+test('a document the page hands its frame runs there, at an opaque origin, reaching nothing of the site’s; loading the frame and handing it the document send the frame host nothing of it', async ({ page, rig }) => {
   const from = rig.requests.length;
   await page.goto(`${SITE}/`);
   const { ready, frame } = await framed(page, 't-runs');
@@ -62,6 +63,7 @@ test('a document the page hands its frame runs there, at an opaque origin, reach
   await hand(page, 't-runs', '<p id="again">again</p>');
   await settle();
   expect(await frame.evaluate(() => document.getElementById('again'))).toBeNull();
+  // The block fetches nothing there itself, so every request the frame host saw is the frame's loading.
   const toFrames = rig.requests.slice(from).filter((request) => request.host === 'frames.test');
   expect(toFrames.length).toBeGreaterThan(0);
   for (const request of toFrames) {

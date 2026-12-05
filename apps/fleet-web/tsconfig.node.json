@@ -3,9 +3,7 @@
   // (which bundle the Workers and never import them), and the browser specs with their rig.
   "extends": "./tsconfig.json",
   "compilerOptions": {
-    "types": ["node", "vite/client"],
-    // desk-hub's test support and local/ import with `.ts` extensions.
-    "allowImportingTsExtensions": true
+    "types": ["node", "vite/client"]
   },
   "include": ["*.config.ts", "src/**/*.ts", "src/**/*.tsx", "test/**/*.ts", "e2e/**/*.ts"],
   "exclude": []

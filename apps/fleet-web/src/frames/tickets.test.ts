@@ -29,7 +29,7 @@ describe('the page’s half of the hand-off', () => {
     const { tickets } = page();
     const one = tickets.mint('<p>a</p>');
     const two = tickets.mint('<p>a</p>');
-    expect(one.ticket).toMatch(/^[0-9a-f]{32}$/);
+    expect(one.ticket).toMatch(/^[A-Za-z0-9_-]{22}$/); // sixteen bytes, base64url as the protocol writes bytes
     expect(one.src).toBe(`${FRAMES}/#${one.ticket}`);
     expect(two.ticket).not.toBe(one.ticket);
   });
@@ -77,7 +77,7 @@ describe('the page’s half of the hand-off', () => {
     expect(tickets.receive({ source: frame, origin: 'null', data: ready(ticket) })).toBe(false);
     const other = tickets.mint('<p>other</p>');
     const its = make(other.src);
-    for (const data of [ready('0'.repeat(32)), { fleetFrame: 2, ready: other.ticket }, { ready: other.ticket }, { fleetFrame: 1, ready: 7 }, null, other.ticket]) {
+    for (const data of [ready('A'.repeat(22)), { fleetFrame: 2, ready: other.ticket }, { ready: other.ticket }, { fleetFrame: 1, ready: 7 }, null, other.ticket]) {
       expect(tickets.receive({ source: its, origin: 'null', data }), JSON.stringify(data)).toBe(false);
     }
     expect([...frame.posted, ...its.posted]).toEqual([]);

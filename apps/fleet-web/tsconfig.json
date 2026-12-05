@@ -13,6 +13,8 @@
     "isolatedModules": true,
     "noEmit": true,
     "skipLibCheck": true,
+    // The protocol package (apps/org-protocol) imports with `.ts` extensions, as desk-web's tsconfig says too.
+    "allowImportingTsExtensions": true,
     "forceConsistentCasingInFileNames": true,
     "paths": { "@shared/*": ["../../src/shared/*"], "@artifacts/*": ["../../src/artifacts/*"] }
   },
