@@ -18,6 +18,9 @@
 //
 // The sessions' transcripts are written where the engine writes them, under the person's config home, in the one
 // project directory the scratch repository's path names; the teardown retires every seat and removes that directory.
+// `claude --bg` launches only in a trusted directory, so the scratch repository is trusted in the person's
+// `.claude.json` for the run (again before each spawn, since a running engine can rewrite the file), and its key is
+// removed whole at the teardown (support/owner-trust.ts); no other key is touched.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -27,6 +30,7 @@ import { slugOf } from '../../src/engine-host/fs/paths';
 import { createPeersSender, type PeersSender } from '../../src/services/peers/send';
 import { atLeast, PEERS_SEND_FLOOR } from '../../src/services/peers/version';
 import { boardEnvironment } from '../../src/services/task-board/cli';
+import { ownerClaudeJson, trustScratch, untrustScratch } from './support/owner-trust';
 
 const TURN_MS = 300_000; // one Haiku turn of eight calls under a loaded machine
 const CALLS = 8;
@@ -87,6 +91,7 @@ async function until<T>(read: () => T | null | undefined | false, ms: number, wh
 }
 
 function spawn(alias: string, task: string): void {
+  trustScratch(ownerClaudeJson(env), repo);
   const ran = sminos('spawn', alias, task, '--model', 'haiku');
   if (ran.code !== 0) throw new Error(`sminos spawn ${alias}: exit ${ran.code}: ${ran.err}`);
   spawned.push(alias);
@@ -125,6 +130,7 @@ beforeAll(() => {
 afterAll(() => {
   if (reason !== '') return;
   for (const alias of spawned) sminos('retire', alias);
+  if (repo !== '') untrustScratch(ownerClaudeJson(env), repo);
   if (projectDir.includes('maws-peers-live-')) rmSync(projectDir, { recursive: true, force: true });
   rmSync(scratch, { recursive: true, force: true });
 });
