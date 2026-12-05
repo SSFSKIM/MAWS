@@ -80,26 +80,46 @@ function sminos(...args: string[]): { code: number | null; out: string; err: str
 const rows = (): Row[] => JSON.parse(sminos('list', '--json').out || '[]') as Row[];
 const rowOf = (alias: string) => rows().find((row) => row.alias === alias) ?? null;
 
-async function until<T>(read: () => T | null | undefined | false, ms: number, what: string): Promise<T> {
+// `seen` says what was observed at the timeout, so a failed live run names its cause without another run.
+async function until<T>(read: () => T | null | undefined | false, ms: number, what: string, seen: () => string = () => ''): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
     const value = read();
     if (value !== null && value !== undefined && value !== false) return value;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}${seen() === '' ? '' : `; seen: ${seen()}`}`);
     await sleep(2_000);
   }
 }
 
 function spawn(alias: string, task: string): void {
   trustScratch(ownerClaudeJson(env), repo);
-  const ran = sminos('spawn', alias, task, '--model', 'haiku');
+  // bypassPermissions: the seat runs only `sleep` and `echo` in a scratch repository, and a permission prompt no one
+  // answers would hold its turn as `waiting`, which is not what these cases test.
+  const ran = sminos('spawn', alias, task, '--model', 'haiku', '--permission-mode', 'bypassPermissions');
   if (ran.code !== 0) throw new Error(`sminos spawn ${alias}: exit ${ran.code}: ${ran.err}`);
   spawned.push(alias);
 }
 
+// A session's transcript: in the project directory the scratch repository's real path names, or wherever else under
+// the config home's projects the engine wrote it (a launch's cwd is the engine's to resolve); every directory it is
+// found in is removed at the teardown when it is the run's own.
+const transcriptDirs = new Set<string>();
+function transcriptOf(session: string): string | null {
+  const named = join(projectDir, `${session}.jsonl`);
+  if (existsSync(named)) return named;
+  const projects = dirname(projectDir);
+  for (const dir of existsSync(projects) ? readdirSync(projects) : []) {
+    const path = join(projects, dir, `${session}.jsonl`);
+    if (existsSync(path)) {
+      transcriptDirs.add(join(projects, dir));
+      return path;
+    }
+  }
+  return null;
+}
 const transcriptRows = (session: string): Record<string, unknown>[] => {
-  const path = join(projectDir, `${session}.jsonl`);
-  if (!existsSync(path)) return [];
+  const path = transcriptOf(session);
+  if (path === null) return [];
   return readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
 };
 const content = (row: Record<string, unknown>): unknown[] => {
@@ -108,6 +128,14 @@ const content = (row: Record<string, unknown>): unknown[] => {
 };
 const toolCalls = (session: string) => transcriptRows(session).flatMap((row) => (row.type === 'assistant' ? content(row).filter((block) => (block as { type?: string }).type === 'tool_use') : []));
 const toolResults = (session: string) => transcriptRows(session).flatMap((row) => (row.type === 'user' ? content(row).filter((block) => (block as { type?: string }).type === 'tool_result') : []));
+// A turn has ended once its last assistant row carries no tool call: the reply that closes it.
+const turnClosed = (session: string): boolean => {
+  const assistant = transcriptRows(session).filter((row) => row.type === 'assistant');
+  const last = assistant.at(-1);
+  return last !== undefined && !content(last).some((block) => (block as { type?: string }).type === 'tool_use');
+};
+const observed = (alias: string, session: string) => () =>
+  `state ${rowOf(alias)?.state ?? 'no row'}, transcript ${transcriptOf(session) ?? 'not found'}, ${toolCalls(session).length} calls, ${toolResults(session).length} results`;
 
 let sender: PeersSender;
 
@@ -131,7 +159,7 @@ afterAll(() => {
   if (reason !== '') return;
   for (const alias of spawned) sminos('retire', alias);
   if (repo !== '') untrustScratch(ownerClaudeJson(env), repo);
-  if (projectDir.includes('maws-peers-live-')) rmSync(projectDir, { recursive: true, force: true });
+  for (const dir of [projectDir, ...transcriptDirs]) if (dir.includes('maws-peers-live-')) rmSync(dir, { recursive: true, force: true });
   rmSync(scratch, { recursive: true, force: true });
 });
 
@@ -142,10 +170,11 @@ describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${r
       const steps = Array.from({ length: CALLS }, (_, i) => `sleep 4; echo step ${i + 1}`);
       spawn('long', `Run exactly these ${CALLS} Bash commands, one Bash call each, in this order, waiting for each to finish: ${steps.map((step) => `\`${step}\``).join(', ')}. If a note arrives while you work, answer it in one short sentence and carry on with the remaining commands. When all ${CALLS} have run, reply with the single word: done.`);
       const session = await until(() => rowOf('long')?.session, TURN_MS, 'the seat’s session');
-      await until(() => toolCalls(session).length >= 1 && rowOf('long')?.state === 'busy', TURN_MS, 'its turn under way');
+      // Under way: a call made and not all of them answered, read from the transcript rather than sminos's state word.
+      await until(() => toolCalls(session).length >= 1 && toolResults(session).length < CALLS, TURN_MS, 'its turn under way', observed('long', session));
       const sent = await sender.send(session, 'a note from the person: are you still counting?');
       expect(sent).toMatchObject({ outcome: 'pending', id: expect.stringMatching(/^[0-9a-f]{8}$/) });
-      const turnEnded = await until(() => (rowOf('long')?.state === 'idle' ? true : null), TURN_MS, 'its turn’s end');
+      const turnEnded = await until(() => (toolResults(session).length >= CALLS && turnClosed(session) && rowOf('long')?.state === 'idle' ? true : null), TURN_MS, 'its turn’s end', observed('long', session));
       expect(turnEnded).toBe(true);
       expect(toolResults(session)).toHaveLength(CALLS); // not stopped: every call ran
       expect(JSON.stringify(transcriptRows(session))).not.toContain('[Request interrupted');
@@ -159,7 +188,7 @@ describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${r
     async () => {
       spawn('filled', 'Reply with the single word: ready.');
       const first = await until(() => rowOf('filled')?.session, TURN_MS, 'the seat’s first session');
-      await until(() => rowOf('filled')?.state === 'idle', TURN_MS, 'its first turn’s end');
+      await until(() => turnClosed(first) && rowOf('filled')?.state === 'idle', TURN_MS, 'its first turn’s end', observed('filled', first));
       expect(sminos('retire', 'filled').code).toBe(0);
       const filled = sminos('fill', 'filled', 'Reply with the single word: again.', '--model', 'haiku');
       expect(filled.code, filled.err).toBe(0);
@@ -170,10 +199,15 @@ describe.skipIf(reason !== '')(`the wake against a real sminos and real seats${r
       const canary = `canary-${Date.now()}`;
       const sent = await sender.send(first, `for the first session only: ${canary}`);
       expect(sent).toMatchObject({ outcome: 'refused', id: null, words: expect.stringMatching(/^no send: session \S+ does not fill seat .*; nothing was recorded$/) });
-      await until(() => rowOf('filled')?.state === 'idle', TURN_MS, 'the new session’s turn’s end');
+      await until(() => turnClosed(second) && rowOf('filled')?.state === 'idle', TURN_MS, 'the new session’s turn’s end', observed('filled', second));
       await sleep(10_000);
-      for (const file of readdirSync(projectDir)) {
-        if (file.endsWith('.jsonl')) expect(readFileSync(join(projectDir, file), 'utf8'), file).not.toContain(canary);
+      // Not vacuous: both sessions' transcripts are read, from the directories they are in.
+      const read = [transcriptOf(first), transcriptOf(second)];
+      expect(read).not.toContain(null);
+      for (const dir of new Set(read.map((path) => dirname(path!)))) {
+        for (const file of readdirSync(dir)) {
+          if (file.endsWith('.jsonl')) expect(readFileSync(join(dir, file), 'utf8'), file).not.toContain(canary);
+        }
       }
       expect(second).not.toBe(first);
     },
