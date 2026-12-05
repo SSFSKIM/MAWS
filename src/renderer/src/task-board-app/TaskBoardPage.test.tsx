@@ -8,7 +8,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardRead, BoardTask } from '@shared/task-board/model';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
 import { record } from '../../../../test/support/builders';
+import { TEST_MACHINE } from '../../../../test/support/machine';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { openTaskBoard } from '../main/task-board';
 import { useLayout } from '../stores/layout';
@@ -323,15 +325,16 @@ describe('a card’s path link (B7c)', () => {
   }
 
   it('hands the registered openFile the path, its line and the asker’s session; a comment’s link, its author’s', async () => {
-    sessions(record('other', { engineSessionId: 'eng-other' as SessionId }), record('asker', { engineSessionId: ASKED_BY as SessionId }), record('helper', { engineSessionId: HELPER as SessionId }));
+    const asker = addressOf(TEST_MACHINE, 'asker' as AppSessionId); // the window holds this machine's sessions by their address
+    sessions(record('other', { engineSessionId: 'eng-other' as SessionId }), record(asker, { engineSessionId: ASKED_BY as SessionId }), record('helper', { engineSessionId: HELPER as SessionId }));
     await openedAt(BODY, [COMMENT]);
     pressBody();
     press('[data-task-event="agent"] [data-chip="path"][data-path="notes/e.md"]');
     expect(openFile.mock.calls).toEqual([
-      ['/abs/x.md', undefined, 'asker'],
-      ['/abs/x.png', 3, 'asker'],
-      ['rel/x.md', undefined, 'asker'],
-      ['shots/d.png', undefined, 'asker'],
+      ['/abs/x.md', undefined, asker],
+      ['/abs/x.png', 3, asker],
+      ['rel/x.md', undefined, asker],
+      ['shots/d.png', undefined, asker],
       ['notes/e.md', undefined, 'helper'],
     ]);
   });

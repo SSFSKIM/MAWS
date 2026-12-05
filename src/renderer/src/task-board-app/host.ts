@@ -40,7 +40,8 @@
 // registered `openFile` (in the app, tools/code/open-file.ts's `codeTranscriptActions.openFile`), handed an app session
 // (`openTaskPath`). The card names the engine session that wrote the link's words, as the task records it (the body's
 // asker, a comment's author); the app session is the record of this machine whose engine session that is, or else one
-// that went on from it (board 940's `continuedFrom`): a relative path resolves against its working folder there. A
+// that went on from it (board 940's `continuedFrom`), among the window's records of this machine (held by their address,
+// as every session the window holds): a relative path resolves against its working folder there. A
 // session that ended keeps its record, so it is found as a live one is, and the file opens beside its chat as from its
 // transcript. A session this machine holds no record of falls back as the chip's own open does, to the session the
 // main area shows, and with none to this machine's latest session: a file opened for no session is a main tab whose
@@ -58,7 +59,8 @@ import type { BoardStageStep } from '@shared/ipc/schema/task-board';
 import { isUnsent } from '@shared/ipc/unsent';
 import { lineText } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardStage } from '@shared/task-board/model';
-import { isAddress } from '@shared/machine/address';
+import { isAddress, machineOf } from '@shared/machine/address';
+import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from '../ipc/client';
 import { shownSession } from '../panel/host';
 import { useSessions } from '../stores/sessions';
@@ -281,7 +283,7 @@ export function appTaskBoardHost(client: MawsBridge = ipc, store: AppTaskBoardSt
       return store.takesFiles();
     },
     openLink: opening,
-    openPath: (path, line, session) => openTaskPath(session, path, line),
+    openPath: (path, line, session) => openTaskPath(session, path, line, client.localMachine),
     open: opening,
     file: (id, kind, signal) => readFile(client, id, kind, signal),
     admit,
@@ -301,15 +303,18 @@ export function windowTaskBoardHost(): TaskBoardHost {
   return (windowHost ??= appTaskBoardHost());
 }
 
+// A record of this machine's: its id addressed to `machine` (the window holds every session by its address), or bare
+const ofMachine = (id: AppSessionId, machine: MachineRef): boolean => !isAddress(id) || machineOf(id) === machine;
+
 /**
- * The session of this machine an engine session id names, as the task board records a session: the record whose engine
- * session it is, else one that had it before (`continuedFrom`); null where none does. Another machine's records are not
- * this board's.
+ * The session of this machine (`machine`) an engine session id names, as the task board records a session: the record
+ * whose engine session it is, else one that had it before (`continuedFrom`); null where none does. Another machine's
+ * records are not this board's.
  */
-export function sessionOfEngine(engineSession: string, records: ReadonlyMap<AppSessionId, SessionRecord>): AppSessionId | null {
+export function sessionOfEngine(engineSession: string, records: ReadonlyMap<AppSessionId, SessionRecord>, machine: MachineRef): AppSessionId | null {
   let wentOn: AppSessionId | null = null;
   for (const [id, record] of records) {
-    if (isAddress(id)) continue;
+    if (!ofMachine(id, machine)) continue;
     if (record.engineSessionId === engineSession) return id;
     if (wentOn === null && record.continuedFrom?.includes(engineSession as SessionId) === true) wentOn = id;
   }
@@ -317,17 +322,17 @@ export function sessionOfEngine(engineSession: string, records: ReadonlyMap<AppS
 }
 
 // This machine's latest session, by its record's last change, an archived one only where none is not
-function latestSession(records: ReadonlyMap<AppSessionId, SessionRecord>): AppSessionId | null {
+function latestSession(records: ReadonlyMap<AppSessionId, SessionRecord>, machine: MachineRef): AppSessionId | null {
   let latest: SessionRecord | null = null;
   for (const [id, record] of records) {
-    if (isAddress(id)) continue;
+    if (!ofMachine(id, machine)) continue;
     if (latest === null || (latest.archived && !record.archived) || (latest.archived === record.archived && record.updatedAt > latest.updatedAt)) latest = record;
   }
   return latest?.appId ?? null;
 }
 
-/** A card's path link opened as a transcript's path chip opens one, for the session that wrote its words (`session`, its engine session), as above. */
-export function openTaskPath(session: string, path: string, line: number | undefined): void {
+/** A card's path link opened as a transcript's path chip opens one, for the session of `machine` that wrote its words (`session`, its engine session), as above. */
+export function openTaskPath(session: string, path: string, line: number | undefined, machine: MachineRef): void {
   const { records } = useSessions.getState();
-  registeredActions().openFile(path, line, sessionOfEngine(session, records) ?? shownSession() ?? latestSession(records));
+  registeredActions().openFile(path, line, sessionOfEngine(session, records, machine) ?? shownSession() ?? latestSession(records, machine));
 }

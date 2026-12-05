@@ -2707,7 +2707,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(link).toBeVisible();
     await test.info().attach('b7c-app-card-links', { body: await page.screenshot(), contentType: 'image/png' });
     await link.click();
-    const viewer = page.locator(`[data-file-viewer][data-path="${notes}"]`);
+    const viewer = page.locator('[data-file-viewer][data-path$="/notes.md"]'); // the folder as the session's record names it
     await expect(viewer, 'the asker’s notes in the transcript’s viewer').toBeVisible({ timeout: 20_000 });
     await expect(viewer).toContainText('The console asked for a login after step 2.', { timeout: 20_000 });
     await test.info().attach('b7c-app-path-link-opened', { body: await page.screenshot(), contentType: 'image/png' });
