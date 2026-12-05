@@ -3185,8 +3185,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await rootTheme(page, 'light');
     for (const width of ['wide', 'narrow'] as const) {
       await sizedTo(c, width);
-      await expect(card.locator('[data-attaching-file="shot.png"]')).toBeVisible();
-      await noteField(page, 't1').scrollIntoViewIfNeeded();
+      // the narrow window draws the card again in the list's place, its draft kept
+      await expect(card.locator('[data-attaching-file="shot.png"]')).toHaveAttribute('data-attaching-state', 'attached', { timeout: 10_000 });
+      await expect(card.locator('[data-attaching-file="notes.txt"]')).toHaveAttribute('data-attaching-state', 'refused');
+      await expect(noteField(page, 't1')).toHaveValue('this is what I see');
+      await expect(async () => noteField(page, 't1').scrollIntoViewIfNeeded({ timeout: 2_000 })).toPass({ timeout: 10_000 });
       await b7Picture(page, width, 'light', '8-note-field-staged-and-refused');
     }
     expect(c.maws.consoleErrors()).toEqual([]);
