@@ -29,6 +29,9 @@ const TAILNET = '100.101.102.105';
 export const SMINOS_VERSION = '1.89.0';
 export const PROJECT = 'work';
 
+/** `text` as one word of a POSIX shell: single-quoted, each `'` in it closed, escaped and reopened. */
+export const shellQuoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
+
 export const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /** `what` names the wait; a function is read at the timeout (a log's state then). */
@@ -178,7 +181,7 @@ export class FleetMachine {
     for (const dir of ['home', 'sminos', join('fleet', 'channels'), join('plugin', 'bin'), join('plugin', '.claude-plugin')]) mkdirSync(join(profile, dir), { recursive: true });
     // The launcher names its files itself: the command runs with the login shell's environment, not the daemon's.
     const command = join(plugin, 'bin', 'sminos');
-    writeFileSync(command, `#!/bin/sh\nFAKE_SMINOS_FLEET='${files}' exec '${process.execPath}' '${FAKE_SMINOS}' "$@"\n`);
+    writeFileSync(command, `#!/bin/sh\nFAKE_SMINOS_FLEET=${shellQuoted(files)} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_SMINOS)} "$@"\n`);
     chmodSync(command, 0o755);
     writeFileSync(join(plugin, '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'sminos', version: SMINOS_VERSION }));
     writeFileSync(join(files, 'door.json'), JSON.stringify({ set: 3 }));
@@ -369,6 +372,25 @@ export class FleetMachine {
   reads(): { lists: number; shows: string[] } {
     const runs = this.runs();
     return { lists: runs.filter((r) => r.argv[0] === 'list').length, shows: runs.filter((r) => r.argv[0] === 'channel' && r.argv[1] === 'show').map((r) => r.argv[2]!) };
+  }
+
+  /**
+   * Every run of the scripted sminos as it started, before it read anything; throws where the log cannot be read, so that
+   * no absence is concluded from a missing record.
+   */
+  starts(): string[][] {
+    return readFileSync(join(this.files, 'starts.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => (JSON.parse(line) as { argv: string[] }).argv);
+  }
+
+  /** The door's runs that started (not `--set`), proved on a start log that holds a known command: the listing's first read. */
+  actsStarted(): number {
+    const starts = this.starts();
+    if (!starts.some((argv) => argv.join(' ') === 'list --org --json')) throw new Error(`${this.name}'s start log holds no listing read: it proves nothing`);
+    return starts.filter((argv) => argv[0] === 'channel' && argv[1] === 'act' && !argv.includes('--set')).length;
   }
 
   /** The door's runs (not `--set`), each with the line it was given. */

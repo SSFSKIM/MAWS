@@ -43,6 +43,12 @@ export type Selection = {
   drifted: string[];
 };
 
+/**
+ * The revision of what this module puts in a record (F3, F4, F5): both kinds' stamps carry it, so a change of what a
+ * record holds (a field sent or withheld, a cut) makes a daemon that synced under the revision before read and send
+ * again, though no member, owner or head moved. Raised with every such change. 2: the writer rule (doperpowers #765).
+ */
+export const FLEET_PROJECTION = 2;
 export const MACHINE = '@machine';
 const ENDED: ReadonlySet<string> = new Set(['retired', 'gone']);
 

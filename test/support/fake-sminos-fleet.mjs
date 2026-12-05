@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // The stand-in for the verbs Fleet View's sync runs (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md,
 // Test support): a test's `sminos`, named in MAWS_SMINOS_CLI (or launched from a plugin's `bin/sminos`), over files the
-// suite writes in the directory FAKE_SMINOS_FLEET names. Every run appends `{ argv, home, parent, input }` to its
-// `runs.jsonl` (`parent`: the parent session's id the run kept, which must be none). M1's verbs answer from files and
-// knobs and decide nothing; M4's door keeps a ledger.
+// suite writes in the directory FAKE_SMINOS_FLEET names. Every run appends `{ argv }` to `starts.jsonl` as it starts,
+// before it reads anything (so a run that never got its input still counts), and `{ argv, home, parent, input }` to its
+// `runs.jsonl` once it has its input (`parent`: the parent session's id the run kept, which must be none). M1's verbs
+// answer from files and knobs and decide nothing; M4's door keeps a ledger.
 //
 // - `list --org --json`: `listing.json`, else `[]`.
 // - `channel show <id> --json`: `channels/<id>.json` as written, else exit 4 (sminos's word for no such channel).
@@ -37,6 +38,8 @@ const write = (name, text) => {
 };
 const knobs = JSON.parse(read('knobs.json', '{}'));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+appendFileSync(join(dir, 'starts.jsonl'), `${JSON.stringify({ argv: args })}\n`);
 
 const verb =
   args[0] === 'list' ? 'list'

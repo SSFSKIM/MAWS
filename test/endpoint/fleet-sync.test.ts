@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CHANNEL_KIND, SESSION_KIND, type ChannelBody, type SessionBody } from '@shared/fleet/records';
 import { mergeFleet } from '@shared/fleet/merge';
 import { keptIn } from '../../src/endpoint/fleet/kept';
+import { FLEET_PROJECTION } from '../../src/endpoint/fleet/select';
 import { fleetKinds } from '../../src/endpoint/fleet/kinds';
 import { FleetReader } from '../../src/endpoint/fleet/reader';
 import { Members } from '../../src/endpoint/rl10/members';
@@ -37,7 +38,7 @@ async function machine(options: MachineOptions = {}) {
   /** `gate`: where set, the owner lookup awaits it (a head read still pending); `calls`: the lookups begun. */
   const owners: { value: string[]; gate: Promise<void> | null; calls: number } = { value: options.owners ?? [OWNER], gate: null, calls: 0 };
   const lines: string[] = [];
-  const start = (on = options.on ?? true) => {
+  const start = (on = options.on ?? true, projection?: number) => {
     let d: ReturnType<typeof daemon> | null = null;
     const reader = on
       ? new FleetReader({
@@ -51,6 +52,7 @@ async function machine(options: MachineOptions = {}) {
           now: options.now ?? Date.now,
           log: (line) => void lines.push(line),
           timing: { ...TIMING, ...options.timing },
+          ...(projection === undefined ? {} : { projection }),
         })
       : null;
     reader?.start();
@@ -272,6 +274,28 @@ describe('what M2 proves beyond the acceptance', () => {
       seen.push(await stamps());
     }
     expect(seen).toEqual(seen.map(() => first));
+  });
+
+  it('the first engine after a change of what a record holds (the projection’s revision) reads both kinds again, with records and members unchanged', async () => {
+    const m = await machine();
+    standard(m);
+    const first = m.start(true, FLEET_PROJECTION - 1); // synced under the revision before
+    m.records.link();
+    first.d.connect();
+    await until(() => sessionsHeld(m.hub).length === 3 && channelsHeld(m.hub).length === 2, 'both kinds held');
+    await first.d.idle();
+    await first.stop();
+    const fresh = m.source.freshCalls;
+    const lists = m.hub.calls('list').length;
+    const second = m.start(); // this revision
+    m.records.link();
+    second.d.connect();
+    // read again from a listing (a channel's kept copy is cut again at each read, so no show is owed)
+    await until(() => m.source.freshCalls > fresh, 'the kinds read again');
+    await until(() => m.hub.calls('list').length >= lists + 2, 'both lists sent again');
+    await second.d.idle();
+    expect(sessionsHeld(m.hub)).toHaveLength(3);
+    expect(channelsHeld(m.hub)).toHaveLength(2);
   });
 
   it('a second engine over the same state directory and unchanged records sends both lists on the new link and asks the source for nothing', async () => {

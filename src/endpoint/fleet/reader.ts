@@ -32,7 +32,7 @@ import type { StoreOf } from '../state/store';
 import type { KindRead } from '../store/kind';
 import type { FleetPace } from './kept';
 import type { ChannelDoor } from './press';
-import { AGES, digest, EVERY_THREAD, MACHINE, recut, resolveOwners, rowDigest, select, steady, type Ages, type HeldSession, type Selection } from './select';
+import { AGES, digest, EVERY_THREAD, FLEET_PROJECTION, MACHINE, recut, resolveOwners, rowDigest, select, steady, type Ages, type HeldSession, type Selection } from './select';
 
 /** What the reader reads of the endpoint's records (`rl10.members`). */
 export type FleetRecords = {
@@ -53,6 +53,8 @@ export type FleetReaderDeps = {
   now(): number;
   log(line: string): void;
   timing?: Partial<FleetTiming>;
+  /** What both stamps carry as the revision of what a record holds; `FLEET_PROJECTION` unless a suite says another. */
+  projection?: number;
 };
 
 type Kind = 'session' | 'channel';
@@ -68,6 +70,8 @@ const ENDED: ReadonlySet<string> = new Set(['retired', 'gone']);
 export class FleetReader implements ThreadSource {
   readonly #deps: FleetReaderDeps;
   readonly #timing: FleetTiming;
+  /** The revision of what a record holds, in both stamps (`FLEET_PROJECTION`). */
+  readonly #projection: number;
   #link: 'none' | 'restating' | 'linked' = 'none';
   readonly #linkWaiters = new Set<() => void>();
   #n = 0;
@@ -98,6 +102,7 @@ export class FleetReader implements ThreadSource {
 
   constructor(deps: FleetReaderDeps) {
     this.#deps = deps;
+    this.#projection = deps.projection ?? FLEET_PROJECTION;
     this.#timing = { ...FLEET_TIMING, ...deps.timing };
   }
 
@@ -175,7 +180,7 @@ export class FleetReader implements ThreadSource {
   // ---- the stamps ---------------------------------------------------------------------------------------------------
 
   /**
-   * `session`'s stamp: U, the churn mark as last let through, and its counter; null while not linked. A call that
+   * `session`'s stamp: the projection's revision, U, the churn mark as last let through, and its counter; null while not linked. A call that
    * another began after while it awaited the owner lookup (a replacement link's pass starts without waiting for the old
    * one's) answers null and leaves the binding of the newer call's read alone: its pass is gone.
    */
@@ -205,16 +210,16 @@ export class FleetReader implements ThreadSource {
     }
     this.#armChurn(c);
     this.#stamped.session = { n: this.#n, epoch: this.#epoch };
-    return digest([SESSION_KIND, u, pace.churn.value, pace.owed.session]);
+    return digest([SESSION_KIND, this.#projection, u, pace.churn.value, pace.owed.session]);
   }
 
-  /** `channel`'s stamp: O and its counter; null while not linked. */
+  /** `channel`'s stamp: the projection's revision, O and its counter; null while not linked. */
   async channelStamp(): Promise<string | null> {
     this.#stamped.channel = { n: this.#n, epoch: this.#epoch };
     if (this.#link !== 'linked') return null;
     const { o, c } = this.#digests(this.#machine ?? []);
     const pace = this.#paceNow(c);
-    return digest([CHANNEL_KIND, o, pace.owed.channel]);
+    return digest([CHANNEL_KIND, this.#projection, o, pace.owed.channel]);
   }
 
   // ---- the reads ----------------------------------------------------------------------------------------------------

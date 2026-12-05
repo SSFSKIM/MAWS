@@ -103,6 +103,17 @@ const sessionBody = (r: StoreRead | undefined) => r?.body as SessionBody | undef
 const channelBody = (r: StoreRead | undefined) => r?.body as ChannelBody | undefined;
 const fleetCopy = (m: FleetMachine, copy: Copy): FleetCopy => ({ machine: m.ref as never, sessions: [...copy.sessions.values()].map((r) => r.body as SessionBody), channels: [...copy.channels.values()].map((r) => r.body as ChannelBody) });
 
+/** The `channel` records a daemon uploaded (each records call's), as text: what a search of channel bodies alone reads. */
+function channelsUploaded(m: FleetMachine): string {
+  const records = m.proxy.bodies
+    .filter((b) => b.path === '/machine/store/records')
+    .flatMap((b) => (JSON.parse(b.body) as { kind: string; records: unknown[] }).kind === CHANNEL_KIND ? (JSON.parse(b.body) as { records: unknown[] }).records : []);
+  return JSON.stringify(records);
+}
+
+/** The door started no act on `m`, proved on its start log (which must hold the listing's read, a known command). */
+const noActStarted = (m: FleetMachine) => expect(m.actsStarted()).toBe(0);
+
 /** Waits until nothing more is uploaded for `quietMs`: the sync's passes have settled. */
 async function settled(m: FleetMachine, quietMs = 4_000): Promise<void> {
   let count = -1;
@@ -197,8 +208,13 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
   });
 
   it('3 and 5: one channel on two machines is two records, one channel merged; a stale copy brings no one back', async () => {
-    const x = await machine('fleet-x', [owner.id], [held(1, { channels: [cid(1)] })], [row(1, { machine: 'mac-x.test', channels: [cid(1)], owners: [owner.id] })], { [cid(1)]: shown(cid(1), 'shared', [tid(1)]) });
-    const y = await machine('fleet-y', [owner.id], [held(2, { channels: [cid(1)] })], [row(2, { machine: 'mac-y.test', channels: [cid(1)], owners: [owner.id] })], { [cid(1)]: shown(cid(1), 'shared', [tid(2), tid(1)]) });
+    // each copy of the channel names its members by ids and aliases of their own, which no session body carries
+    const MEMBERS = [
+      { alias: 'x-member-alias', session: 'a1a1a1a1-0000-4000-8000-00000000a1a1', thread: tid(1), machine: 'mac-x.test' },
+      { alias: 'y-member-alias', session: 'b2b2b2b2-0000-4000-8000-00000000b2b2', thread: tid(2), machine: 'mac-y.test' },
+    ];
+    const x = await machine('fleet-x', [owner.id], [held(1, { channels: [cid(1)] })], [row(1, { machine: 'mac-x.test', channels: [cid(1)], owners: [owner.id] })], { [cid(1)]: shown(cid(1), 'shared', [tid(1)], { members: [MEMBERS[0]] }) });
+    const y = await machine('fleet-y', [owner.id], [held(2, { channels: [cid(1)] })], [row(2, { machine: 'mac-y.test', channels: [cid(1)], owners: [owner.id] })], { [cid(1)]: shown(cid(1), 'shared', [tid(2), tid(1)], { members: MEMBERS }) });
     const read = async (m: FleetMachine) => until(async () => ((c) => (c.channels.has(cid(1)) && c.sessions.size === 1 ? c : null))(await copyOf(owner, m)), `${m.name} read`);
     const merged = mergeFleet([fleetCopy(x, await read(x)), fleetCopy(y, await read(y))]);
     expect(merged.channels).toHaveLength(1);
@@ -211,7 +227,7 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
     // Y's copy still lists X's thread among the members and holds a pending request to add it; Y syncs last (the owner
     // pinned there, so its door's act shows the channel again)
     const pending = { id: `01${'e'.repeat(30)}`, op: 'add', thread: tid(1), session: sid(1), target: 'seat-1', by: 'x', ts: '2026-12-04T11:00:00Z', state: 'pending', reason: null, machine: HERE, mine: true };
-    y.show(cid(1), shown(cid(1), 'shared', [tid(2), tid(1)], { requests: [pending] }));
+    y.show(cid(1), shown(cid(1), 'shared', [tid(2), tid(1)], { members: MEMBERS, requests: [pending] }));
     await answered(owner, y, await press(owner, y, line('pin', 0)));
     const last = await until(async () => ((c) => (channelBody(c.channels.get(cid(1)))?.requests.some((r) => r.state === 'pending') ? c : null))(await copyOf(owner, y)), 'Y synced last', 30_000);
     const after = mergeFleet([fleetCopy(x, dropped), fleetCopy(y, last)]);
@@ -220,14 +236,28 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
     const printed = readFileSync(join(y.files, 'channels', `${cid(1)}.json`), 'utf8');
     expect(printed).toContain(tid(1));
     expect(printed).toContain('"members"');
+    const xPrinted = readFileSync(join(x.files, 'channels', `${cid(1)}.json`), 'utf8');
+    for (const member of MEMBERS) for (const word of [member.alias, member.session]) expect(printed).toContain(word);
+    for (const word of [MEMBERS[0]!.alias, MEMBERS[0]!.session]) expect(xPrinted).toContain(word);
     expect(y.proxy.uploaded()).not.toContain(tid(1));
-    expect(x.proxy.uploaded() + y.proxy.uploaded()).not.toContain('"members"');
+    // the channel records each machine uploaded, under every copy it sent: no member list, and no member by id or alias
+    const channelBodies = channelsUploaded(x) + channelsUploaded(y);
+    expect(channelsUploaded(x)).toContain(cid(1)); // the search reads channel records that were sent
+    expect(channelsUploaded(y)).toContain(cid(1));
+    expect(channelBodies).not.toContain('"members"');
+    for (const member of MEMBERS) for (const word of [member.alias, member.session]) expect(channelBodies).not.toContain(word);
   });
 
   describe('4: nothing of a private session leaves, nothing of a session with other owners reaches the machine’s readers', () => {
     const SUMMARY = 'secret summary';
     const SECRETS = [sid(1), tid(1), 'secret-alias', 'secret works-on', SUMMARY];
-    /** Session 1 is lead of channel 1, wrote a pin there, is the target of a request this machine wrote, owns a devcloud host of the pool, and spawned session 2. */
+    /** What session 2's row shows that session 1 wrote (sminos names session 1 as each one's writer). */
+    const DRAWN = ['drawn summary by one', 'drawn works-on by one', 'drawn status by one'];
+    const REQUEST = `01${'e'.repeat(30)}`;
+    /**
+     * Session 1 is lead of channel 1, wrote a pin there, is the target of a request this machine wrote (by its id and
+     * alias), owns a devcloud host of the pool, spawned session 2, and wrote session 2's summary, works-on line and status.
+     */
     const fiveRoles = (name: string, machineOwners: string[], owners: string[]) =>
       machine(
         name,
@@ -236,11 +266,23 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
         [
           // the works-on line and the summary its own session's (sminos 1.89.0 names their writer), so sent while public (F3)
           row(1, { alias: 'secret-alias', charge: 'secret works-on', charge_age: null, summary: { doing: SUMMARY }, channels: [cid(1)], owners }),
-          row(2, { channels: [cid(1)], origin: { kind: 'sminos-spawn', spawnerSession: sid(1) }, owners: machineOwners }),
+          row(2, {
+            channels: [cid(1)],
+            origin: { kind: 'sminos-spawn', spawnerSession: sid(1) },
+            owners: machineOwners,
+            summary: { doing: DRAWN[0] },
+            summary_session: sid(1),
+            charge: DRAWN[1],
+            charge_age: 5,
+            charge_session: sid(1),
+            status: DRAWN[2],
+            status_session: sid(1),
+          }),
         ],
         {
           [cid(1)]: shown(cid(1), 'work', [tid(1), tid(2)], {
             pins: [{ machine: HERE, op: 'add', writer: `${HERE}/${sid(1)}`, seq: 2, ts: '2026-12-04T10:00:01Z' }],
+            requests: [{ id: REQUEST, op: 'add', thread: tid(1), session: sid(1), target: 'secret-alias', by: 'x', ts: '2026-12-04T10:00:00Z', state: 'applied', reason: null, machine: HERE, mine: true }],
             pool: [{ machine: 'vm-b.test', live: 1, stopped: 0, by_hand: true, vm: { adopted: true, account: 'acct@example.test', provider: 'gcp', owner: { creator: '@x', thread: tid(1), session: sid(1), alias: 'secret-alias' }, created: 1, spent: 1, currency: 'USD' } }],
           }),
         },
@@ -251,15 +293,23 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
       const m = await fiveRoles('fleet-private', [owner.id], ['@machine']);
       await bothRead(owner, m, 2);
       await settled(m);
-      // The control: before the turn the search finds each, the summary among them while the session is public
-      for (const word of SECRETS) expect(m.proxy.uploaded()).toContain(word);
+      // The control: before the turn the search finds each, the summary among them while the session is public, and
+      // session 2's record carries what session 1 wrote, since session 1 is sent with owners covering it
+      for (const word of [...SECRETS, ...DRAWN]) expect(m.proxy.uploaded()).toContain(word);
+      const before = await copyOf(owner, m);
+      for (const word of DRAWN) expect(JSON.stringify(before.sessions.get(sid(2)))).toContain(word);
+      expect(channelBody(before.channels.get(cid(1)))!.requests.find((r) => r.id === REQUEST)).toMatchObject({ thread: tid(1) });
       const from = m.proxy.bodies.length;
       m.put(held(1, { access: 'private', channels: [cid(1)] })); // with the listing service's kept listing still warm
       const after = await until(async () => ((c) => (c.sessions.size === 1 && !JSON.stringify([...c.channels.values()]).includes(tid(1)) ? c : null))(await copyOf(owner, m)), 'the private session cut', 30_000);
       await settled(m);
       expect(m.proxy.bodies.length).toBeGreaterThan(from);
-      for (const word of SECRETS) expect(m.proxy.uploaded(from)).not.toContain(word);
-      expect(sessionBody(after.sessions.get(sid(2)))!.row.origin).toEqual({ kind: 'sminos-spawn', spawnerSession: null });
+      for (const word of [...SECRETS, ...DRAWN]) expect(m.proxy.uploaded(from)).not.toContain(word);
+      // session 2's record and the channel's survive the turn, cut: the fields went, not the records
+      const spawned = after.sessions.get(sid(2));
+      expect(sessionBody(spawned)!.row).toMatchObject({ origin: { kind: 'sminos-spawn', spawnerSession: null }, summary: null, charge: null, status: null });
+      for (const word of DRAWN) expect(JSON.stringify(spawned)).not.toContain(word);
+      expect(channelBody(after.channels.get(cid(1)))!.requests.find((r) => r.id === REQUEST)).toMatchObject({ thread: null, state: 'applied' });
     });
 
     it('a session one member owns, on a machine two own: its record is its owner’s, and neither the channels nor its spawned session name it', async () => {
@@ -276,7 +326,11 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
         const channels = JSON.stringify([...copy.channels.values()]);
         for (const word of SECRETS) expect(channels).not.toContain(word);
       }
-      expect(JSON.stringify(theirs.sessions.get(sid(2)))).not.toContain(sid(1));
+      // session 2's record, which the other owner reads, names nothing of session 1, nor carries what it wrote: session
+      // 1's owners do not cover session 2's
+      const spawned = JSON.stringify(theirs.sessions.get(sid(2)));
+      expect(spawned).not.toContain(sid(1));
+      for (const word of DRAWN) expect(spawned).not.toContain(word);
     });
 
     it('a session owned by name by exactly the machine’s present owners, not through @machine, is cut from the channels the same way', async () => {
@@ -392,7 +446,7 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
     expect(refusal(await answered(other, m, await press(other, m, line('create', 2))))).toEqual(notTheirs);
     // an owner presses a retire naming a session MAWS runs
     expect(refusal(await answered(owner, m, await press(owner, m, line('retire', 5))))).toEqual(notTheirs);
-    expect(m.acts()).toEqual([]);
+    noActStarted(m);
 
     // an owner's add judged while sminos's link is down, after sminos changed the session's owner and before it restated
     m.unlink();
@@ -401,7 +455,7 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
     const waiting = await press(owner, m, line('add', 1));
     await until(() => m.log().includes(`the store's press ${waiting} waits (channel-unavailable)`), () => `the press judged while the link is down:\n${m.log()}`);
     expect((await fate(owner, m, waiting)).state).toBe('handed');
-    expect(m.acts()).toEqual([]);
+    noActStarted(m);
     await m.link(); // the restatement: the new owner
     expect(refusal(await answered(owner, m, waiting))).toEqual(notTheirs);
 
@@ -412,7 +466,7 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
     m.members.set(sid(3), held(3, { owners: [other.id] }));
     await m.start();
     expect(refusal(await answered(owner, m, retire))).toEqual(notTheirs);
-    expect(m.acts()).toEqual([]);
+    noActStarted(m);
   });
 
   it('8: the sync’s cost, from the scripted sminos’s own record of its runs: nothing while nothing moves, no listing for a change of state alone', async () => {
@@ -428,9 +482,10 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
     const first = m.reads();
     // each channel shown once in all of it
     expect([...first.shows].sort()).toEqual([cid(1), cid(2)].sort());
-    // nothing moves: no command
+    // nothing moves: no command of any verb
+    const started = m.starts().length;
     await sleep(15_000);
-    expect(m.reads()).toEqual(first);
+    expect(m.starts().slice(started)).toEqual([]);
     // a session's state alone moves, every second: no listing inside `churnMs`, no channel shown
     for (let i = 0; i < 12; i++) {
       m.put(held(1, { state: i % 2 === 0 ? 'working' : 'idle', channels: [cid(1)] }));
@@ -449,19 +504,23 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
   it('9: only this machine’s rows leave it', async () => {
     const far = { alias: 'far-alias', charge: 'far works-on', summary: { doing: 'far summary' } };
     const another = { alias: 'other-alias', charge: 'other works-on', summary: { doing: 'other summary' } };
+    // a twin pair: two rows alike but for their session and text, both sessions held by the endpoint, one row local and
+    // one not, so that only the `local` mark can keep the second from leaving
+    const twin = (n: number, local: boolean) => row(n, { local, owners: [owner.id], alias: `twin-alias-${n}`, charge: `twin works-on ${n}`, charge_age: null, summary: { doing: `twin summary ${n}` } });
     const m = await machine(
       'fleet-rows',
       [owner.id],
-      [held(1)],
-      [row(1, { owners: [owner.id], charge: 'own works-on', charge_age: null }), row(7, { local: false, machine: 'mac-b.test', owners: [owner.id], ...far }), row(8, { local: false, machine: 'vm-c.test', owners: [other.id], ...another })],
+      [held(1), held(5), held(6)],
+      [row(1, { owners: [owner.id] }), twin(5, true), twin(6, false), row(7, { local: false, machine: 'mac-b.test', owners: [owner.id], ...far }), row(8, { local: false, machine: 'vm-c.test', owners: [other.id], ...another })],
     );
-    await until(async () => (await copyOf(owner, m)).sessions.size === 1, 'the session read');
+    await until(async () => (await copyOf(owner, m)).sessions.has(sid(5)), 'the local twin read');
     await settled(m);
-    // The control: the search finds this machine's own row's text in what was uploaded, and the others' in what sminos printed
-    expect(m.proxy.uploaded()).toContain('own works-on');
+    // The control: the search finds the local twin's text in what was uploaded, and every other's in what sminos printed
+    for (const word of [sid(5), 'twin-alias-5', 'twin works-on 5', 'twin summary 5']) expect(m.proxy.uploaded()).toContain(word);
     const printed = JSON.stringify(m.rows());
-    const absent = [sid(7), sid(8), far.alias, far.charge, far.summary.doing, another.alias, another.charge, another.summary.doing];
+    const absent = [sid(6), 'twin-alias-6', 'twin works-on 6', 'twin summary 6', sid(7), sid(8), far.alias, far.charge, far.summary.doing, another.alias, another.charge, another.summary.doing];
     for (const word of absent) expect(printed).toContain(word);
     for (const word of absent) expect(m.proxy.uploaded()).not.toContain(word);
+    expect([...(await copyOf(owner, m)).sessions.keys()].sort()).toEqual([sid(1), sid(5)].sort());
   });
 });
