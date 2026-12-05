@@ -801,6 +801,10 @@ test('(f) P5 O16 M3: an update with a session live: the engine host hands it ove
 // wait for it (an ask waits on a person and is carried across by its re-raise); the successor raises it again from its
 // journaled call, read as the predecessor admitted it, so it waits there too, and the person's answer settles the
 // engine's own call, once, and the turn ends.
+// The question sheet's C7, the flip: neither app runs the e2e seam (MAWS_E2E_SERVE_ASK), so the successor's spine serves
+// `ask` to no launch it builds. The launch that asks is the host's own (`session.launch`, no set), whose spawn row holds
+// the full set, as a launch the spine built before the flip does; an adoption reads its set there, so the adopted launch
+// keeps `ask` and the successor raises it again.
 test('(f) board ticket 420: an update with a blocking ask waiting: the successor raises it again, and its answer settles the engine’s call', async () => {
   await withScratch('updated-ask', async (s) => {
     s.useStub();
@@ -809,6 +813,7 @@ test('(f) board ticket 420: an update with a blocking ask waiting: the successor
     const asksOf = async (page: Page, at: AppSessionId) => value(await invoke(page, 'maws.asks.list', { appSessionId: at })).asks;
     const asked = async (page: Page, at: AppSessionId) => void (await expect.poll(async () => (await asksOf(page, at)).map((ask) => ask.blocking), { timeout: 30_000, message: 'the ask waits on the first host' }).toEqual([true]));
     const { pid, id, engine } = await keptMidTurn(s, { fixture, prompt: 'turn 1', midTurn: asked });
+    expect(s.journal(id).find((r) => r.direction === 'meta' && r.frame.event === 'spawn')?.frame.mawsTools, 'the launch that asks: MAWS’s ask in the spawn row an adoption reads').toEqual(FULL_MAWS_TOOL_SET);
     const run = await s.launch({ MAWS_E2E_BUILD_ID: 'stale' });
     await successorOfOwnBuild(s, run.page, pid);
     await expect.poll(() => isAlive(pid), { timeout: 10_000, message: 'the old engine host is gone' }).toBe(false);

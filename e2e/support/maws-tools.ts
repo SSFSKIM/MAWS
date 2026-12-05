@@ -222,11 +222,12 @@ async function appConsoleErrors(page: Page): Promise<() => string[]> {
 
 // The product app over the scratch profile (MAWS_HARNESS=0 per launch), once its sessions are indexed. A relaunch names
 // the app ids its first launch found (`known`): a session a replay ran in is bound to the recording's engine session
-// from then on, so its seeded transcript no longer finds it.
-export async function launchScene(scratch: Scratch, known?: AppSessionId[]): Promise<Scene> {
+// from then on, so its seeded transcript no longer finds it. `env` adds to the launch's environment (the replay seam's
+// fixtures for a launch the spine makes, MAWS_E2E_REPLAY_FIXTURES).
+export async function launchScene(scratch: Scratch, known?: AppSessionId[], env: Record<string, string> = {}): Promise<Scene> {
   const maws = await launchMaws({
     userData: scratch.userData,
-    env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: scratch.config, MAWS_E2E_OPEN_LOG: scratch.openLog },
+    env: { MAWS_HARNESS: '0', MAWS_ENGINE_REPLAY: '1', CLAUDE_CONFIG_DIR: scratch.config, MAWS_E2E_OPEN_LOG: scratch.openLog, ...env },
   });
   try {
     const { page } = maws;
