@@ -371,6 +371,21 @@ describe('a card, and whether it is current (Q5)', () => {
     expect(taskBoard.takesReopen()).toBe(true);
   });
 
+  it('takes files only on a snapshot read of the link’s present generation at the set’s version 7 with the service’s word: never a daemon of before B7 over a version 7 sminos (B7’s Y23)', async () => {
+    const seven = (seq: number, files: boolean): BoardRead => ({ ok: true, board: { v: 1, seq, tasks: [T1], set: 7 }, ...(files && { files: true as const }) });
+    await linked();
+    expect(taskBoard.takesFiles()).toBe(false);
+    taskBoard.show({ task: null });
+    await fake.reply('taskBoard.board', seven(3, false));
+    expect(taskBoard.takesFiles(), 'set 7 and no word of the service').toBe(false);
+    expect(chosenOf(s(), 't1'), 'nor are its task’s files drawn').not.toMatchObject({ files: true });
+    fake.event('taskBoard.changed', ON(4));
+    await fake.reply('taskBoard.board', seven(4, true));
+    expect(taskBoard.takesFiles()).toBe(true);
+    fake.event('machines.changed', daemonLink(false));
+    expect(taskBoard.takesFiles(), 'the link that read it is gone').toBe(false);
+  });
+
   it('reads nothing while the link is not ready', async () => {
     await linked();
     fake.event('machines.changed', daemonLink(false));

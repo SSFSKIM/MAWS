@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { getFile } from '../../src/endpoint/store/calls';
+import { getFile, putFile } from '../../src/endpoint/store/calls';
 import { scratch } from './store-rig';
 
 const cleanups: Array<() => void> = [];
@@ -68,5 +68,41 @@ describe('a press’s file fetched', () => {
     const dir = scratch(cleanups, 'maws-store-calls-');
     expect(await getFile(hubOf(['other bytes']).deps, target, sha('a picture'), join(dir, 'one'), limits)).toEqual({ ok: false, missing: 'hash-mismatch' });
     expect(await getFile(hubOf(['x'.repeat(2048)]).deps, target, sha('a picture'), join(dir, 'two'), limits)).toEqual({ ok: false, missing: 'too-large' });
+  });
+});
+
+describe('a file’s upload, fenced (MAWS #1070)', () => {
+  /** A hub that answers every PUT as taken, noting each call and when it came among the fence's asks. */
+  function putHub(order: string[]) {
+    return {
+      fetch: (async () => {
+        order.push('put');
+        return new Response(JSON.stringify({ v: 1, sha256: sha('a picture'), size: 9 }), { status: 200 });
+      }) as typeof fetch,
+      sleep: async () => {},
+      now: () => Date.now(),
+    };
+  }
+
+  it('asks its fence once the file is open and its size checked, and sends nothing where the fence says no', async () => {
+    const dir = scratch(cleanups, 'maws-store-calls-');
+    const path = join(dir, 'file');
+    fs.writeFileSync(path, 'a picture');
+    const order: string[] = [];
+    const file = { sha256: sha('a picture'), size: 9, path };
+    const fence = (answer: boolean) => async () => {
+      order.push('fence');
+      return answer;
+    };
+    expect(await putFile(putHub(order), target, file, 2_000, fence(false))).toEqual({ ok: false, fenced: true });
+    expect(order).toEqual(['fence']);
+    order.length = 0;
+    expect(await putFile(putHub(order), target, file, 2_000, fence(true))).toMatchObject({ ok: true });
+    expect(order).toEqual(['fence', 'put']);
+    // a file that cannot be opened, or is not its size, sends nothing and asks no fence
+    order.length = 0;
+    expect(await putFile(putHub(order), target, { ...file, path: join(dir, 'gone') }, 2_000, fence(true))).toMatchObject({ ok: false, local: expect.any(String) });
+    expect(await putFile(putHub(order), target, { ...file, size: 10 }, 2_000, fence(true))).toEqual({ ok: false, size: 9 });
+    expect(order).toEqual([]);
   });
 });
