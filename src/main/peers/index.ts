@@ -266,12 +266,13 @@ export function startPeers(deps: PeersDeps): Peers {
     const listing = answer.ok ? answer.value : null;
     if (listing === null || !listing.ok) return refusedWake(WAKE.unread);
     heard(listing);
-    const joins = joinsOf({ local: deps.local, records: deps.view.records(), held: deps.rows.rows().rows, remote: deps.remote.records(), refOf: await refOf() });
-    const address = addressOf(deps.local, bare);
-    const row = [record.engineSessionId, ...(record.continuedFrom ?? [])]
-      .map((id) => listing.rows.find((r) => r.local && r.session === id))
-      .find((r) => r !== undefined && r.thread !== null && targetOf(joins, r)?.target === address);
-    if (row === undefined) return refusedWake(WAKE.notThread);
+    const resolve = await refOf();
+    // after every read: the session the record holds now, never one it continued from, which can be reopened as a
+    // record of its own before main hears of it (§9)
+    const session = deps.view.records().find((r) => r.appId === bare)?.engineSessionId ?? null;
+    const joins = joinsOf({ local: deps.local, records: deps.view.records(), held: deps.rows.rows().rows, remote: deps.remote.records(), refOf: resolve });
+    const row = session === null ? undefined : listing.rows.find((r) => r.local && r.session === session);
+    if (row === undefined || row.thread === null || targetOf(joins, row)?.target !== addressOf(deps.local, bare)) return refusedWake(WAKE.notThread);
     const sent = await deps.invoke('peers.send', { session: row.session, text });
     if (!sent.ok) {
       deps.log(`peers: the wake's send was not answered: ${sent.error.code}`);
@@ -284,12 +285,19 @@ export function startPeers(deps: PeersDeps): Peers {
     return sent.value;
   }
 
+  // The record a session belongs to now: the one that holds it, else the one that continued from it.
+  const holderOf = (session: string): string | null => {
+    const records = deps.view.records();
+    return (records.find((r) => r.engineSessionId === session) ?? records.find((r) => r.continuedFrom?.includes(session)))?.appId ?? null;
+  };
+
+  // Only for a message main's wake sent to this peer, while its session still belongs to it: a window cannot ask of any
+  // other id, nor of a session that has since become another record's.
   async function receipt(machine: MachineRef, bare: string, id: string): Promise<boolean> {
     if (machine !== deps.local) return false;
     const sent = sentTo.get(id);
-    const session = sent?.appId === bare ? sent.session : (deps.view.records().find((r) => r.appId === bare)?.engineSessionId ?? null);
-    if (session === null) return false;
-    const answer = await deps.invoke('peers.seen', { session, id });
+    if (sent === undefined || sent.appId !== bare || holderOf(sent.session) !== bare) return false;
+    const answer = await deps.invoke('peers.seen', { session: sent.session, id });
     if (!answer.ok) deps.log(`peers: the receipt was not answered: ${answer.error.code}`);
     return answer.ok && answer.value.seen;
   }

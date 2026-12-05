@@ -121,6 +121,11 @@ function scene() {
       records.push(r);
       for (const l of [...recordListeners]) l(r.appId, r);
     },
+    /** The record of `r.appId` as it is now, in its place. */
+    moveRecord(r: SessionRecord) {
+      records[records.findIndex((had) => had.appId === r.appId)] = r;
+      for (const l of [...recordListeners]) l(r.appId, r);
+    },
     setHeld(rows: RemoteRow[]) {
       held = rows;
       each(rowsListeners)();
@@ -559,6 +564,28 @@ describe('the wake (M4)', () => {
     expect(sends(s)).toEqual([]);
   });
 
+  // A session the record continued from can be reopened as a record of its own, which main learns of only later: the
+  // wake sends only to the session the record holds now, as it holds it once every read is in (§9).
+  it('sends none to a session the record continued from, whatever the listing says of it', async () => {
+    const s = scene();
+    s.setLive([row({ session: LEAD, alias: 'lead', origin: { kind: 'human' } }), row({ session: HELPER, alias: 'helper', state: 'stopped', ...by(LEAD) })]);
+    s.addRecord(record('app-lead', LEAD));
+    s.addRecord(record('app-helper', SUB, [HELPER])); // it holds SUB now; sminos still lists the one before
+    expect(await s.wake(LOCAL, 'app-helper')).toMatchObject({ outcome: 'refused', id: null });
+    expect(sends(s)).toEqual([]);
+  });
+
+  it('sends none when the record moves to another session while the listing is read', async () => {
+    const s = stopped();
+    const release = s.gateListing();
+    const woke = s.wake(LOCAL, 'app-helper');
+    await Promise.resolve();
+    s.moveRecord(record('app-helper', SUB, [HELPER]));
+    release();
+    expect(await woke).toMatchObject({ outcome: 'refused', id: null });
+    expect(sends(s)).toEqual([]);
+  });
+
   it('answers unknown, never refused, when its way to `mawsd` fails under a send that may have run', async () => {
     const s = stopped();
     s.setSend('gone');
@@ -581,5 +608,28 @@ describe('the wake (M4)', () => {
     expect(s.calls.filter((call) => call.name === 'peers.seen').map((call) => call.input)).toEqual([{ session: HELPER, id: 'ebd5fd84' }, { session: HELPER, id: 'ebd5fd84' }]);
     expect(await s.receipt(VM, FAR, 'ebd5fd84')).toEqual({ seen: false }); // another machine's: nothing asked
     expect(s.calls.filter((call) => call.name === 'peers.seen')).toHaveLength(2);
+  });
+
+  // A window learns of a message only from a wake main made for that peer: it cannot test a record's transcript for an
+  // id, and an answer stands only while the session still belongs to the peer it was sent for.
+  it('asks nothing for an id main sent to no one, or to another peer, or a session that now belongs to another record', async () => {
+    const s = stopped();
+    s.setSeen(true);
+    expect(await s.receipt(LOCAL, 'app-helper', 'ebd5fd84')).toEqual({ seen: false }); // no wake made it
+    await s.wake(LOCAL, 'app-helper');
+    expect(await s.receipt(LOCAL, 'app-lead', 'ebd5fd84')).toEqual({ seen: false }); // made for another peer
+    s.moveRecord(record('app-helper', SUB));
+    s.addRecord(record('app-split', HELPER)); // the session reopened as a record of its own
+    expect(await s.receipt(LOCAL, 'app-helper', 'ebd5fd84')).toEqual({ seen: false });
+    expect(s.calls.filter((call) => call.name === 'peers.seen')).toEqual([]);
+  });
+
+  it('still asks for a message to a session the peer has since continued from', async () => {
+    const s = stopped();
+    s.setSeen(true);
+    await s.wake(LOCAL, 'app-helper');
+    s.moveRecord(record('app-helper', SUB, [HELPER]));
+    expect(await s.receipt(LOCAL, 'app-helper', 'ebd5fd84')).toEqual({ seen: true });
+    expect(s.calls.filter((call) => call.name === 'peers.seen').map((call) => call.input)).toEqual([{ session: HELPER, id: 'ebd5fd84' }]);
   });
 });
