@@ -6,12 +6,19 @@
 // it. A session's project is sminos's project id of its checkout, through the org-project join (OX3's `smnsId`). Lane B
 // also reads the question sheet's records (`sheet`, the sheet's service; the question sheet's C5, §Z) for the outcomes of
 // the sheet questions recorded.
+//
+// The question sheet's C7 (one wording): a sheet question's outcome reads the same in the channel whichever lane tells it
+// first, in MAWS's words, made here from its structure (`sheetOutcomeWords`): lane B hands the record's (`outcome`); lane
+// A hands a closing's kind as sminos's event names it, and an answer's structure is read from the record sminos projected
+// it from, the one lane B reads (`sheetOutcomeOf`). sminos's own line (`"<question>" → <labels>.`) is kept only for an
+// answer whose record shows it to no read here (removed before it was read, or no sheet service in this process), which
+// lane B cannot tell either.
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
-import { HISTORY_LIMIT_MAX, NewHostEntrySchema, sheetOfSrc, sheetSrc, type NewHostEntry } from '@shared/ipc/schema/channel';
+import { HISTORY_LIMIT_MAX, NewHostEntrySchema, sheetOfSrc, sheetSrc, type NewHostEntry, type SheetOutcomeFacts } from '@shared/ipc/schema/channel';
 import type { ServicesBus } from '@shared/spine/bus';
 import type { Index } from '../index/index';
 import type { HostEvents } from '../sessions/context';
-import { LaneBSource, type LaneBDeps, type LaneBPlace } from './lane-b';
+import { LaneBSource, sheetOutcomeOf, type LaneBDeps, type LaneBPlace } from './lane-b';
 
 export interface ChannelDeps {
   index: Pick<Index, 'channel' | 'sessions' | 'projects' | 'unavailable'>;
@@ -35,10 +42,19 @@ export interface ProjectChannel extends ChannelRecorder {
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+type SheetOf = NonNullable<ReturnType<typeof sheetOfSrc>>;
+
+/** A sheet question's outcome in the project's channel, from its structure, whichever lane told it (the question sheet's C7). */
+export function sheetOutcomeWords(outcome: SheetOutcomeFacts): string {
+  if (outcome.how === 'answered') return 'receipt' in outcome ? outcome.receipt : [outcome.picks.join(', '), outcome.text].filter((part) => part !== '').join('; ');
+  return outcome.how === 'dismissed' ? 'Dismissed' : outcome.how === 'withdrawn' ? 'Withdrawn' : 'Removed with its sheet';
+}
+
 export function startChannel(deps: ChannelDeps): ProjectChannel {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((line) => console.warn(`[channel] ${line}`));
   const journal = deps.index.channel;
+  let stopped = false;
 
   let laneB: LaneBSource | null = null;
   const record = (entry: NewHostEntry): void => {
@@ -47,9 +63,34 @@ export function startChannel(deps: ChannelDeps): ProjectChannel {
       log(`an entry from lane ${String((entry as { lane?: unknown } | null)?.lane)} is not one, and is dropped: ${parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`);
       return;
     }
+    const { outcome, ...said } = parsed.data;
+    const sheet = sheetOfSrc(said.src);
+    if (sheet === null || sheet.kind === 'question') return keep(said, sheet);
+    if (outcome !== undefined) return keep({ ...said, text: sheetOutcomeWords(outcome) }, sheet);
+    // lane A's answer: its structure from the record, unless the outcome is already kept (sminos's resend)
+    const source = deps.sheet;
     try {
-      const sheet = sheetOfSrc(parsed.data.src);
-      const stored = journal.record(sheet === null ? parsed.data : onQuestionsProject(parsed.data, sheet), now());
+      if (source === undefined || journal.has(onQuestionsProject(said, sheet).src)) return keep(said, sheet);
+    } catch (error) {
+      return log(`an entry of ${said.project} could not be recorded: ${messageOf(error)}`);
+    }
+    source.read(sheet.engineSessionId).then(
+      (model) => {
+        if (stopped) return;
+        // the record stored under the event's session, and no other the address resolves to (a keeper's own record)
+        const found = model === null || model.session !== sheet.engineSessionId ? null : sheetOutcomeOf(model, sheet.id);
+        keep(found === null ? said : { ...said, text: sheetOutcomeWords(found.outcome) }, sheet);
+      },
+      (error: unknown) => {
+        if (stopped) return;
+        log(`the sheet of ${sheet.engineSessionId} could not be read for an outcome lane A told: ${messageOf(error)}`);
+        keep(said, sheet);
+      },
+    );
+  };
+  const keep = (entry: NewHostEntry, sheet: SheetOf | null): void => {
+    try {
+      const stored = journal.record(sheet === null ? entry : onQuestionsProject(entry, sheet), now());
       if (stored === null) return;
       deps.emit('channel.changed', { project: stored.project, entry: stored });
       // a sheet question recorded, by either lane: its outcome may already be in the record (the question sheet's C5, §Z)
@@ -58,12 +99,12 @@ export function startChannel(deps: ChannelDeps): ProjectChannel {
         if (appSessionId !== null) laneB?.questionRecorded(appSessionId, sheet.engineSessionId);
       }
     } catch (error) {
-      log(`an entry of ${parsed.data.project} could not be recorded: ${messageOf(error)}`);
+      log(`an entry of ${entry.project} could not be recorded: ${messageOf(error)}`);
     }
   };
   // A sheet entry goes to the project its question was first recorded under, whichever lane tells it and whatever
   // project the session joins by then (the question sheet's composite, §11): the journal's unique src then keeps it once.
-  const onQuestionsProject = (entry: NewHostEntry, sheet: NonNullable<ReturnType<typeof sheetOfSrc>>): NewHostEntry => {
+  const onQuestionsProject = (entry: NewHostEntry, sheet: SheetOf): NewHostEntry => {
     const project = journal.sheetQuestionProject(sheet.engineSessionId, sheet.id);
     return project === null || project === entry.project ? entry : { ...entry, project, src: sheetSrc(project, sheet.engineSessionId, sheet.id, sheet.kind) };
   };
@@ -103,5 +144,11 @@ export function startChannel(deps: ChannelDeps): ProjectChannel {
     );
   } else log(`lane B's entries are not kept: index unavailable: ${deps.index.unavailable}`);
 
-  return { record, stop: () => offs.splice(0).forEach((off) => off()) };
+  return {
+    record,
+    stop: () => {
+      stopped = true;
+      offs.splice(0).forEach((off) => off());
+    },
+  };
 }

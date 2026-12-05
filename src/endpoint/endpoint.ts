@@ -771,6 +771,7 @@ export class Endpoint implements EndpointModule {
       recordSource.onChange((target) => {
         this.artifactRanks.dropSession(target);
         this.streams.accessMoved();
+        this.calls.accessChanged(); // the question sheet's C7: a history read's sheet verdicts taken before it are none
       }),
     );
     this.interest = new Interest({ interest: () => this.#services?.interest ?? null, log, resumeMs: seams.resumeMs });
