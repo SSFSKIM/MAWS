@@ -217,6 +217,16 @@ describe('the release call', () => {
     expect((await find({ roots: null, cwd: repo }))?.path, 'a link to a regular file is read, as the engine reads it').toBe(join(project, 'bin', 'sminos'));
   });
 
+  // the confirming review's E: a `__proto__` member of `enabledPlugins` (JSON.parse makes it an own key) enables nothing
+  it('reads only a plugin’s own entry in `enabledPlugins`: a `__proto__` member enables nothing', async () => {
+    const project = installed('project');
+    const repo = join(dir, 'repo');
+    registry([{ scope: 'project', installPath: project, projectPath: repo }]);
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    writeFileSync(join(repo, '.claude', 'settings.json'), '{"enabledPlugins":{"__proto__":{"sminos@market":true}}}');
+    expect(await find({ roots: null, cwd: repo })).toBeNull();
+  });
+
   it('runs the command under the home the engine registered in, where the caller names one', async () => {
     const own = installed('own');
     const cli = await find({ roots: [own], home: '/scratch/registered' } as never);
