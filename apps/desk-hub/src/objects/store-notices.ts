@@ -57,8 +57,10 @@ export class StoreNotices {
     return this.sql.exec('SELECT 1 FROM baselines WHERE kind = ?', kind).toArray().length > 0;
   }
 
-  private holds(kind: string, notice: string): boolean {
-    return this.sql.exec('SELECT 1 FROM notices WHERE kind = ? AND notice = ? LIMIT 1', kind, notice).toArray().length > 0;
+  /** Whether the ledger holds `notice` for `record`: its row's whole key, since a notice's id need only be its own within
+   * one record (a sheet's question id, `q1`, is every sheet's first). A private count's id is held under `PRIVATE`. */
+  private holds(kind: string, notice: string, record: string): boolean {
+    return this.sql.exec('SELECT 1 FROM notices WHERE kind = ? AND notice = ? AND record = ? LIMIT 1', kind, notice, record).toArray().length > 0;
   }
 
   /** A record of `kind` was taken before the kind has its baseline, shown, arriving or erased: its notice is backlog
@@ -72,7 +74,7 @@ export class StoreNotices {
    * its baseline. */
   shown(kind: string, record: string, notice: StoreNotice | undefined, whose: StoreAudience, session: string | null): void {
     if (notice === undefined) return;
-    const known = this.holds(kind, notice.id);
+    const known = this.holds(kind, notice.id, record);
     this.sql.exec('INSERT OR IGNORE INTO notices (kind, notice, record) VALUES (?, ?, ?)', kind, notice.id, record);
     if (!known && this.had(kind)) this.outgoing.notices.push({ kind, record, notice: notice.id, line: notice.line, whose, session });
   }
@@ -87,7 +89,7 @@ export class StoreNotices {
     for (const { notice } of this.sql.exec<{ notice: string }>('SELECT notice FROM notices WHERE kind = ? AND record = ?', kind, PRIVATE).toArray()) {
       if (!carried.has(notice)) this.sql.exec('DELETE FROM notices WHERE kind = ? AND notice = ? AND record = ?', kind, notice, PRIVATE);
     }
-    const fresh = new Set([...carried].filter((id) => !this.holds(kind, id)));
+    const fresh = new Set([...carried].filter((id) => !this.holds(kind, id, PRIVATE)));
     for (const id of carried) this.sql.exec('INSERT OR IGNORE INTO notices (kind, notice, record) VALUES (?, ?, ?)', kind, id, PRIVATE);
     const told = new Set<MemberId>(status.private.filter((p) => p.notices.some((id) => fresh.has(id))).flatMap((p) => p.owners));
     if (!status.on || !this.had(kind)) return;

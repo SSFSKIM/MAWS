@@ -111,6 +111,19 @@ export type Push = { endpoint: string; headers: Record<string, string>; body: Ui
 
 export type LocalHub = Awaited<ReturnType<typeof startLocalHub>>;
 
+/**
+ * Further workers of the hub's instance, in the shape `convertV4MiniflareOptions` takes. They are given the hub worker's
+ * name, for a service binding; the origin the hub is reached at from outside (the stand-in's proxy, allocated before
+ * the instance starts), which is what `deployment admin pair` writes into a code; the stand-in's issuer, audience and
+ * certificates address; and the outbound service that reaches the stand-in, as the hub's own does.
+ */
+export type Siblings = (at: {
+  hub: string;
+  origin: string;
+  access: { issuer: string; audience: string; certsUrl: string };
+  outbound: V4WorkerOptions['outboundService'];
+}) => V4WorkerOptions[];
+
 /** What a suite's `Store` holds and shows (STORE_VIEW_PATH), on its clock. */
 export type StoreView = {
   lists: Array<{ kind: string; link: number; list: number; form: string; listed: number }>;
@@ -135,9 +148,11 @@ export type StoreView = {
 /**
  * `script` is the bundled Worker (`bundleHub`); a suite of desk-hub's own leaves it to its global setup's. `store` turns
  * the hosted store's switch on with those sites; without it the switch is off, as every suite before the store met the
- * hub, and the bucket is bound either way. `restart` takes another `store` for the hub it starts again.
+ * hub, and the bucket is bound either way. `restart` takes another `store` for the hub it starts again. `siblings` adds
+ * further workers to the same instance (Fleet Web's site and frame host, docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md
+ * M2), asked again at each start; without it the instance is the hub's one worker.
  */
-export async function startLocalHub(options: { script?: string; store?: { sites: string[] } } = {}) {
+export async function startLocalHub(options: { script?: string; store?: { sites: string[] }; siblings?: Siblings } = {}) {
   const script = options.script ?? inject('hubScript');
   const standin = await AccessStandin.create({ issuer: `${STANDIN}/standin`, audience: 'aud-desk-local', account: 'acct-local' });
   const persist = mkdtempSync(join(tmpdir(), 'desk-hub-state-'));
@@ -193,6 +208,25 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
   let port = 0;
   let store = options.store;
   const storeVars = (): Record<string, string> => (store ? { STORE_ON: 'on', STORE_SITES: store.sites.join(',') } : {});
+  const outboundService: V4WorkerOptions['outboundService'] = async (request) => {
+    const response = await outbound(request as unknown as Request);
+    const headers: Record<string, string> = {};
+    response.headers.forEach((value, name) => (headers[name] = value));
+    return new MiniflareResponse(await response.arrayBuffer(), { status: response.status, headers });
+  };
+  // The proxy first: its origin is a sibling's input. It reads the hub's port at each request, so it may start before
+  // the hub does.
+  const proxy: Proxy = await startProxy({
+    standin,
+    upstream: () => `http://127.0.0.1:${port}`,
+  });
+  const siblings = () =>
+    options.siblings?.({
+      hub: 'desk-hub',
+      origin: proxy.url,
+      access: { issuer: vars.ACCESS_ISSUER, audience: vars.ACCESS_AUD, certsUrl: vars.ACCESS_CERTS_URL },
+      outbound: outboundService,
+    }) ?? [];
   const start = async () => {
     const mf = new Miniflare(
       convertV4MiniflareOptions({
@@ -212,13 +246,9 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
             scriptPath: script,
             modulesRoot: dirname(script),
             bindings: { ...picked.bindings, ...vars, ...storeVars() },
-            outboundService: async (request) => {
-              const response = await outbound(request as unknown as Request);
-              const headers: Record<string, string> = {};
-              response.headers.forEach((value, name) => (headers[name] = value));
-              return new MiniflareResponse(await response.arrayBuffer(), { status: response.status, headers });
-            },
+            outboundService,
           },
+          ...siblings(),
         ],
       }),
     );
@@ -226,11 +256,13 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     port = Number(url.port);
     return mf;
   };
-  let mf = await start();
-  const proxy: Proxy = await startProxy({
-    standin,
-    upstream: () => `http://127.0.0.1:${port}`,
-  });
+  let mf: Miniflare;
+  try {
+    mf = await start();
+  } catch (error) {
+    await proxy.close();
+    throw error;
+  }
 
   /** A request to an object's own fetch, which only Miniflare reaches: the suites' seams. */
   const seam = async (binding: 'MACHINE' | 'PROJECT' | 'REGISTRY' | 'STORE', name: string, path: string, body?: unknown): Promise<string> => {

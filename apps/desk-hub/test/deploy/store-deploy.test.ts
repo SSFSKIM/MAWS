@@ -46,9 +46,11 @@ const assets = (() => {
   return dir;
 })();
 
-/** An account with no Access objects yet, which makes each one it is asked for. */
+/** An account with no Access objects yet, which makes each one it is asked for, and reads back one it made by id (a
+ * deploy reads the hub's application back after writing it). */
 function fakeAccount() {
   const calls: string[] = [];
+  const made = new Map<string, unknown>();
   let next = 0;
   const fetcher = (async (url: string, init?: RequestInit) => {
     const path = new URL(url).pathname.replace(/^\/client\/v4\/accounts\/[^/]+/, '');
@@ -56,8 +58,14 @@ function fakeAccount() {
     calls.push(`${method} ${path}`);
     const ok = (result: unknown) => new Response(JSON.stringify({ success: true, result }));
     if (path === '/access/organizations') return ok({ auth_domain: 'team.example.test' });
+    const id = path.split('/')[3];
+    if (method === 'GET' && id && made.has(id)) return ok(made.get(id));
     if (method === 'GET') return ok([]);
-    if (method === 'POST') return ok({ ...(JSON.parse(String(init!.body)) as object), id: `id-${++next}`, aud: `aud-${next}` });
+    if (method === 'POST') {
+      const record = { ...(JSON.parse(String(init!.body)) as object), id: `id-${++next}`, aud: `aud-${next}` };
+      made.set(record.id, record);
+      return ok(record);
+    }
     return new Response(JSON.stringify({ success: false, errors: [{ code: 0, message: `unexpected ${method} ${path}` }] }), { status: 400 });
   }) as typeof fetch;
   return { fetcher, calls };
