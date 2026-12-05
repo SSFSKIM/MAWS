@@ -24,7 +24,7 @@
 // host within one scope, keyed by the task, so a card left for another releases what it read, and ended when the read
 // the card is drawn from no longer allows files (a connection gone, B7's Y23), so no read of a file outlives its grant.
 //
-// B7c (MAWS #1055, its ruler's ruling B): an agent's words, a comment's and a withdrawal's note, are drawn as Markdown with
+// B7c (MAWS issue 1055, its ruler's ruling B): an agent's words, a comment's and a withdrawal's note, are drawn as Markdown with
 // the body's links and the entry's own files (TaskMarkdown's `TaskWords`), its row of files as before; the person's own
 // words, typed in the card's plain field, stay plain text (B7's Y10). A path link opens for the session that wrote it:
 // the body's and a withdrawal's, the asker; a comment's, its author.

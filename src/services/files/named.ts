@@ -11,7 +11,7 @@
 // line, so a search of the whole bound does not hold the daemon's other work. It never throws, puts no path in a
 // message, and writes nothing.
 //
-// The Task Board's B7c (MAWS #1055, the seam agreed with ux-wave): where the transcript names the path by no counted form,
+// The Task Board's B7c (MAWS issue 1055, the seam agreed with ux-wave): where the transcript names the path by no counted form,
 // `names` asks each of its providers of named text in turn (`NamedTextProvider`); a link in one of their texts names
 // the path by the link pass an assistant text block is read by, resolved against the text's base, and counts as such a
 // block's does. A provider that fails admits nothing and leaves the transcript's answer.
@@ -89,13 +89,13 @@ export interface NamedPathsOptions {
   // U6b-4c: after the walk found a subagent's file, before it is opened; where the open walks first (Linux), between its
   // walk of the file's folders and the open
   hooks?: { at?(point: 'opened' | 'searched' | 'found' | 'walked', appSessionId: AppSessionId): Promise<void> };
-  // The Task Board's B7c (MAWS #1055): texts the session wrote outside its transcript, asked in turn where the transcript
+  // The Task Board's B7c (MAWS issue 1055): texts the session wrote outside its transcript, asked in turn where the transcript
   // names the path by no counted form (`NamedTextProvider`)
   providers?: readonly NamedTextProvider[];
 }
 
 /**
- * A second source of the session's own text (the Task Board's B7c, MAWS #1055; agreed with ux-wave): the texts it holds
+ * A second source of the session's own text (the Task Board's B7c, MAWS issue 1055; agreed with ux-wave): the texts it holds
  * of the session, each with the absolute folder a relative link in it resolves against (null: none), or null where it
  * holds none it can vouch for. It reads what its owner already holds and starts nothing; `signal` ends at the waiter's
  * patience. A link of a text names a path as a link of the agent's own text in the transcript does: by the same link

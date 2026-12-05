@@ -1,4 +1,4 @@
-// An agent's words on a card (the Task Board's B7c, MAWS #1055, its ruler's ruling B): an agent's comment, and the note
+// An agent's words on a card (the Task Board's B7c, MAWS issue 1055, its ruler's ruling B): an agent's comment, and the note
 // of a withdrawal, which is its session's, are drawn as the card's Markdown with that entry's own files: a path link
 // opens through the host's `openPath` for the session that wrote it (a comment's author; the body's and a withdrawal's,
 // the asker), a link naming one of the entry's files opens it at full size, and a web link shows its host; no picture is

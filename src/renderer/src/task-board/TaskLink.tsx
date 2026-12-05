@@ -1,5 +1,5 @@
 // A link in a task's words, the body's and an agent's comment's alike (the Task Board's B2, docs/doperpowers/plans/
-// 2026-11-28-task-board-b2-local-page.md P14, D8; B7c, MAWS #1055). The words are drawn inside `TaskLinks`, which names
+// 2026-11-28-task-board-b2-local-page.md P14, D8; B7c, MAWS issue 1055). The words are drawn inside `TaskLinks`, which names
 // the surface's host and the files those words may name, and is the transcript's actions for everything inside it: none
 // of the app's, but `openFile` where the host opens a path, so nothing else the transcript could reach leaks onto a card.
 // - A path link (`maws-path:`, made of a scheme-less destination or, in the window, an inline `file:` link with an empty

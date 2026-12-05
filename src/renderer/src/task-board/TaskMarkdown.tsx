@@ -4,7 +4,7 @@
 // other link refused). The actions provider there names every action the transcript's own parts could reach, so none
 // falls through to the app's.
 //
-// An agent's words on the card, a comment or a withdrawal's note (B7c, MAWS #1055, its ruler's ruling B), are the same
+// An agent's words on the card, a comment or a withdrawal's note (B7c, MAWS issue 1055, its ruler's ruling B), are the same
 // Markdown with the same links and the entry's own files (`TaskWords`), and nothing placed: no picture, no frame, no tag.
 //
 // The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §35, §36, Y8, Y28 to Y31): the body

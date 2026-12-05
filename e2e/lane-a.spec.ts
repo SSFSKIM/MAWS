@@ -2674,7 +2674,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.maws.consoleErrors()).toEqual([]);
   });
 
-  // The Task Board's B7c (MAWS #1055): a card's link to a file in the app. The case's session is the task's asker (its
+  // The Task Board's B7c (MAWS issue 1055): a card's link to a file in the app. The case's session is the task's asker (its
   // engine session the pin's), so a relative path link opens the file of that session's working folder, in the viewer a
   // transcript's path chip opens, through the same registered open; a link naming one of the task's files opens it at
   // full size, read over the wire as its tile is.

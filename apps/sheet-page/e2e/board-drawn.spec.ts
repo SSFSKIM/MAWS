@@ -1377,7 +1377,7 @@ test.describe('files on a card (B7 M5)', () => {
   });
 });
 
-// The Task Board's B7c (MAWS #1055): a link on a card to a file. A link whose path is the name of one of the task's files,
+// The Task Board's B7c (MAWS issue 1055): a link on a card to a file. A link whose path is the name of one of the task's files,
 // or of an agent's comment's, opens that file as its tile does, a picture at full size and a video playing, read through
 // the page's own file route; every other path link is refused, since a tab cannot open a file on the Mac and the page
 // serves none, its title naming the app.

@@ -857,7 +857,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     const unfollow = followView(links, spineView.view);
     parts.push(['file links', unfollow]);
   }
-  // The Task Board's B7c (MAWS #1055): the texts a session wrote on the board, which files' admission by name asks where
+  // The Task Board's B7c (MAWS issue 1055): the texts a session wrote on the board, which files' admission by name asks where
   // its transcript names a path by no counted form; from the watch's snapshot and one closed read a board change, never a
   // run of sminos at a check, and the session's record as the index holds it (none while the index is not read)
   const textsBoard = taskBoard;

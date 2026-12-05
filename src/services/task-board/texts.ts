@@ -1,4 +1,4 @@
-// The task board's named text (the Task Board's B7c, MAWS #1055; the seam agreed with ux-wave): a provider of files'
+// The task board's named text (the Task Board's B7c, MAWS issue 1055; the seam agreed with ux-wave): a provider of files'
 // named paths (../files/named.ts, `NamedTextProvider`), so a file outside a session's folders that the session linked
 // on the board opens read-only for it as one its transcript links does. For a session S it holds the bodies of the tasks
 // S asked, S's own comments on any task and the notes of S's withdrawals, open tasks and closed alike, each with S's

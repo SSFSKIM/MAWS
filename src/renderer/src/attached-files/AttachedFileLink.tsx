@@ -1,4 +1,4 @@
-// A link that names an attached file (the Task Board's B7c, MAWS #1055): its words, pressed, open the file as its tile
+// A link that names an attached file (the Task Board's B7c, MAWS issue 1055): its words, pressed, open the file as its tile
 // does, in the full size's dialog (./FullSize.tsx): a picture at its own size up to the window's, a video playing with
 // the engine's own controls. Its bytes are asked of the surface's host at the press and not before, within the scope it
 // stands in (./scope.tsx), so a link and the file's tile or placed picture share one read. A file whose bytes cannot be

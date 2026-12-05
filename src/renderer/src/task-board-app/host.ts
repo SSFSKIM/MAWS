@@ -36,7 +36,7 @@
 // link after it, which holds no such upload. A line with files, new or let go before, goes
 // out only while the link takes files: one held stays as it was.
 //
-// A card's path link (the Task Board's B7c, MAWS #1055) opens as a transcript's path chip does: through the window's
+// A card's path link (the Task Board's B7c, MAWS issue 1055) opens as a transcript's path chip does: through the window's
 // registered `openFile` (in the app, tools/code/open-file.ts's `codeTranscriptActions.openFile`), handed an app session
 // (`openTaskPath`). The card names the engine session that wrote the link's words, as the task records it (the body's
 // asker, a comment's author); the app session is the record of this machine whose engine session that is, or else one

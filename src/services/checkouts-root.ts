@@ -56,7 +56,7 @@ export interface CheckoutsDeps {
   // and platform as `machine.folders.list` reads them, which another machine's outside acts walk under; absent: the
   // service's own (`machineHome`, this process's platform)
   where?: Home;
-  // The Task Board's B7c (MAWS #1055): texts a session wrote outside its transcript (the task board's: ./task-board/texts.ts),
+  // The Task Board's B7c (MAWS issue 1055): texts a session wrote outside its transcript (the task board's: ./task-board/texts.ts),
   // which files' admission by name asks where the transcript names a path by no counted form; absent: none
   namedTexts?: readonly NamedTextProvider[];
 }

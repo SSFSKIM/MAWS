@@ -5,7 +5,7 @@
 // opens on focus is a dismissable layer above the dialog, and would take the Escape meant for the dialog. Opening puts the
 // keyboard on the dialog itself, which draws no ring.
 //
-// The Task Board's B7c (MAWS #1055): the same dialog opens from a link that names a file (./AttachedFileLink.tsx), whose
+// The Task Board's B7c (MAWS issue 1055): the same dialog opens from a link that names a file (./AttachedFileLink.tsx), whose
 // bytes are read at its press, so it holds what the read has come to: the picture, the video playing, or a sentence.
 import { Dialog } from 'radix-ui';
 import type { ReactElement, ReactNode } from 'react';

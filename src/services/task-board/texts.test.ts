@@ -1,4 +1,4 @@
-// The task board's named text (the Task Board's B7c, MAWS #1055, the seam agreed with ux-wave): for a session S, the
+// The task board's named text (the Task Board's B7c, MAWS issue 1055, the seam agreed with ux-wave): for a session S, the
 // bodies of the tasks S asked and S's own comments on any task, open or closed, each with S's working folder for a
 // relative link's base, as the board's own record says who wrote them, matched in the daemon against S's engine sessions
 // (its record's engine session and the ones it went on from). Read from the watch's held snapshot and one closed read a

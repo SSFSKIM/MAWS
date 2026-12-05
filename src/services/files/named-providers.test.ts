@@ -1,4 +1,4 @@
-// A second source of named text (the Task Board's B7c, MAWS #1055, the seam agreed with ux-wave): where the session's
+// A second source of named text (the Task Board's B7c, MAWS issue 1055, the seam agreed with ux-wave): where the session's
 // transcript does not name the path by a counted form, `names` asks each provider in turn for the texts it holds of the
 // session, and a link of one, read by the link pass an assistant text is read by and resolved against the text's base,
 // names the path as an assistant text does. A provider that throws, never answers within the patience, or answers null

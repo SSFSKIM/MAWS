@@ -295,7 +295,7 @@ describe('the board’s page and the person’s files', () => {
   });
 });
 
-// The Task Board's B7c (MAWS #1055): a card's path link opens as a transcript's path chip does, through the window's
+// The Task Board's B7c (MAWS issue 1055): a card's path link opens as a transcript's path chip does, through the window's
 // registered `openFile` (tools/code/open-file.ts's, in the app), for the session that wrote the link's words: the
 // record on this machine whose engine session the task records (the body's asker, a comment's author), or one that went
 // on from it (board 940's `continuedFrom`), whose working folder a relative path resolves against there. A session with

@@ -1,4 +1,4 @@
-// A task's body's links to files (the Task Board's B7c, MAWS #1055): where the surface's host opens a path (the app's
+// A task's body's links to files (the Task Board's B7c, MAWS issue 1055): where the surface's host opens a path (the app's
 // `openPath`), a path link is the transcript's own path link and its press hands the host the path and line the
 // transcript's chip reads from it, absolute, `file:///`, `#L42` and `:42` alike, and nothing else of the app's actions; a
 // link whose path is the name of one of the task's files opens that file as its tile does, on any surface, a picture
