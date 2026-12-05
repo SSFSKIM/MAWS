@@ -1,10 +1,16 @@
 // The one Streamdown wrapper for every markdown surface (assistant text, user text, plan body, question descriptions):
 // residue *Streamdown configuration*. `live` selects streaming mode for the block still arriving; a completed block is
 // parsed once in static mode, and loses its caret. A surface with a link policy of its own (the question sheet's) draws
-// its links itself through `link`; the transcript passes none and keeps TranscriptLink. perf-under-load M18 (board 951,
-// ./parse-cache.ts): a caller that knows its text is finished passes `cache`, and that text's parse is kept across
-// mounts. `live={false}` alone is not enough: some callers draw a streaming row's latest text in static mode (an
-// attached renderer's Markdown node), and every prefix of it would land in the cache.
+// its links itself through `link`; the transcript passes none and keeps TranscriptLink. A surface that draws images of
+// its own (the Task Board's attached files, B7's J8) draws every image through `image`; the transcript passes none and
+// keeps TranscriptImage. A surface that reads HTML of its own (the Task Board's blocks and tags in a sentence, B7's J8)
+// passes `html: 'constructs'`, with which the parser keeps CommonMark's two HTML constructs, and a `decorate` pair that
+// decides what each becomes; the transcript passes neither, and its parser is as it was (sanitize.ts, remarkLiteralHtml).
+// perf-under-load M18 (board 951, ./parse-cache.ts): a caller that knows its text is finished passes `cache`, and that
+// text's parse is kept across mounts. `live={false}` alone is not enough: some callers draw a streaming row's latest text
+// in static mode (an attached renderer's Markdown node), and every prefix of it would land in the cache. A parse with the
+// HTML constructs kept is never cached: `cache` applies only where `html` is absent, so no text's parse in one mode is
+// served for, or stored from, the other.
 import { useMemo, type ComponentProps, type ComponentType } from 'react';
 import { Streamdown, type ExtraProps } from 'streamdown';
 import type { Root } from 'hast';
@@ -12,6 +18,7 @@ import type { Plugin } from 'unified';
 import { useTranscriptContext } from '../context';
 import { MermaidFence } from './MermaidFence';
 import { STREAMDOWN_OPTIONS } from './options';
+import { remarkLiteralHtml } from './sanitize';
 import { code, math } from './plugins';
 import { remarkParseCache } from './parse-cache';
 import { holdBackTable } from './streaming';
@@ -24,12 +31,17 @@ const PLUGINS = { code, math, renderers: RENDERERS };
 // lines, as it does before highlighting arrives, with the same text
 const OFFSCREEN_PLUGINS = { math, renderers: RENDERERS };
 
+// The transcript's remark stages with CommonMark's HTML constructs left on (J8's `html: 'constructs'`)
+const KEEPING_HTML = STREAMDOWN_OPTIONS.remarkPlugins.filter((plugin) => plugin !== remarkLiteralHtml);
+
 export interface MarkdownProps {
   markdown: string;
   live: boolean;
   decorate?: { source: Plugin; decorate: Plugin<[], Root> }; // source recognition, then trusted decoration after the HTML/URL gates
   link?: ComponentType<ComponentProps<'a'> & ExtraProps>; // draws every link in place of TranscriptLink; the transcript passes none
-  cache?: boolean; // the text is finished and will not change: keep its parse (ignored while live)
+  image?: ComponentType<ComponentProps<'img'> & ExtraProps>; // draws every image in place of TranscriptImage; the transcript passes none
+  html?: 'constructs'; // the parser keeps CommonMark's HTML block and inline HTML for the caller's `decorate`; the transcript passes none
+  cache?: boolean; // the text is finished and will not change: keep its parse (ignored while live, and where `html` is passed)
 }
 
 const wholeDocument = (text: string) => [text];
@@ -39,16 +51,26 @@ const wholeDocument = (text: string) => [text];
 // different processors in Streamdown's processor cache, which is keyed by the plugins' names.
 const STATIC_REMARK = [remarkParseCache, ...STREAMDOWN_OPTIONS.remarkPlugins];
 
-export function Markdown({ markdown: text, live, decorate, link, cache = false }: MarkdownProps) {
+export function Markdown({ markdown: text, live, decorate, link, image, html, cache = false }: MarkdownProps) {
   const { offscreen } = useTranscriptContext();
   const markdown = useMemo(() => (live ? holdBackTable(text) : text), [text, live]);
-  const kept = cache && !live && !offscreen; // find's off-screen drawing keeps the words it reads itself: it leaves the shared cache alone
+  // find's off-screen drawing keeps the words it reads itself: it leaves the shared cache alone; and a parse that keeps the
+  // HTML constructs is never cached
+  const kept = cache && !live && !offscreen && html === undefined;
   const remarkPlugins = useMemo(() => {
-    const base = kept ? STATIC_REMARK : STREAMDOWN_OPTIONS.remarkPlugins;
+    const base = html === 'constructs' ? KEEPING_HTML : kept ? STATIC_REMARK : STREAMDOWN_OPTIONS.remarkPlugins;
     return decorate ? [decorate.source, ...base] : base;
-  }, [decorate, kept]);
+  }, [decorate, html, kept]);
   const rehypePlugins = useMemo(() => decorate ? [...STREAMDOWN_OPTIONS.rehypePlugins, decorate.decorate] : STREAMDOWN_OPTIONS.rehypePlugins, [decorate]);
-  const components = useMemo(() => (link ? { ...STREAMDOWN_OPTIONS.components, a: link } : STREAMDOWN_OPTIONS.components), [link]);
+  const components = useMemo(
+    () => (link || image ? { ...STREAMDOWN_OPTIONS.components, ...(link && { a: link }), ...(image && { img: image }) } : STREAMDOWN_OPTIONS.components),
+    [link, image],
+  );
+  // Streamdown's own memo compares `plugins` by identity and not the remark or rehype stages: a caller that reads HTML of
+  // its own hands each new `decorate` pair with a `plugins` of its own, so the pass runs again under the same text and
+  // nothing below it is remounted. The transcript (no `html`) keeps the shared objects, as it always has.
+  const shown = offscreen ? OFFSCREEN_PLUGINS : PLUGINS;
+  const plugins = useMemo(() => (html === 'constructs' && decorate ? { ...shown } : shown), [shown, html, decorate]);
   return (
     <Streamdown
       {...STREAMDOWN_OPTIONS}
@@ -60,7 +82,7 @@ export function Markdown({ markdown: text, live, decorate, link, cache = false }
       isAnimating={live}
       caret={live ? 'block' : undefined}
       parseIncompleteMarkdown={live}
-      plugins={offscreen ? OFFSCREEN_PLUGINS : PLUGINS}
+      plugins={plugins}
       dir="auto"
       className={live ? 'transcript-prose transcript-prose-live' : 'transcript-prose'}
     >

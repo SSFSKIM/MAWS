@@ -167,3 +167,126 @@ describe('the board’s page', () => {
     vi.useRealTimers();
   });
 });
+
+// The Task Board's B7 (§35, Y23; M5's Proves): files only from a read whose service said it reads them
+describe('the board’s page and a task’s files', () => {
+  const FILE = { id: 'ab'.repeat(32), name: 'console.png', kind: 'image/png' as const, bytes: 445 };
+  const withFiles = (files?: true): BoardRead => ({ ok: true, board: { v: 1, set: 7, seq: 3, tasks: [pinTask({ body: '![the console](console.png)', files: [FILE] })] }, ...(files && { files }) });
+  beforeEach(() => vi.stubGlobal('IntersectionObserver', undefined));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('draws no file, and never asks for one, from reads that carry the set’s version 7 and no `files` (a daemon of before B7)', async () => {
+    await opened('t1', ON(), withFiles());
+    await act(async () => {});
+    expect(card('t1')!.querySelector('[data-attached-file]')).toBeNull();
+    expect(card('t1')!.querySelector('[data-link-refused]')!.textContent).toBe('the console');
+    expect(fake.invoked('taskBoard.file')).toEqual([]);
+  });
+
+  it('draws the placed picture, asking the wire for its bytes, from a read whose service said it reads files', async () => {
+    await opened('t1', ON(), withFiles(true));
+    await act(async () => {});
+    expect(card('t1')!.querySelector(`[data-attached-as="placed"][data-attached-file="${FILE.id}"]`)).not.toBeNull();
+    expect(fake.invoked('taskBoard.file')).toEqual([{ id: FILE.id, offset: 0, length: 1024 * 1024 }]);
+  });
+
+  // A picture read and drawn, its URL recorded; and a video beside it, not yet pressed
+  const RUN = { id: 'cd'.repeat(32), name: 'run.webm', kind: 'video/webm' as const, bytes: 6786 };
+  const PAGE = { ok: true, kind: 'image/png', bytes: 8, content: btoa('\x89PNG\r\n\x1a\n') };
+  const both = (files?: true): BoardRead => ({ ok: true, board: { v: 1, set: 7, seq: 3, tasks: [pinTask({ body: '![the console](console.png) ![](run.webm)', files: [FILE, RUN] }), pinTask({ files: [] }, 't2')] }, ...(files && { files }) });
+  async function drawn() {
+    const urls = { made: [] as string[], revoked: [] as string[] };
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const url = `blob:test/${urls.made.length + 1}`;
+      urls.made.push(url);
+      return url;
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => void urls.revoked.push(url));
+    await opened('t1', ON(), both(true));
+    await answer('taskBoard.file', PAGE);
+    expect(card('t1')!.querySelector('img[src="blob:test/1"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Play run.webm' })).not.toBeNull();
+    return urls;
+  }
+
+  it('lets go of a card’s files when the link is lost, and asks the daemon found again for none until a read of it says it reads files (Y23)', async () => {
+    const urls = await drawn();
+    act(() => fake.event('machines.changed', daemonLink(false)));
+    act(() => fake.event('machines.changed', daemonLink(true)));
+    expect(urls.revoked, 'the picture’s URL, with the grant it was read under').toEqual(['blob:test/1']);
+    expect(card('t1')!.querySelector('[data-attached-file]'), 'the card held from before draws no file').toBeNull();
+    await answer('taskBoard.state', ON());
+    await answer('taskBoard.board', both()); // a daemon of before B7 in its place
+    expect(card('t1')!.querySelector('[data-attached-file]')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Play run.webm' })).toBeNull();
+    expect(fake.invoked('taskBoard.file')).toHaveLength(1);
+  });
+
+  it('revokes the URLs a card made when another task is chosen (Y31)', async () => {
+    const urls = await drawn();
+    act(() => openTaskBoard('t2'));
+    expect(card('t2')).not.toBeNull();
+    expect(urls.revoked).toEqual(['blob:test/1']);
+  });
+});
+
+// The Task Board's B7 (§37, Y23, Y35; M7's Proves, Z.l): the person attaches only where a read of the link's present
+// generation carried the set's version 7 and the service's word that it takes files. A daemon of before B7 over a
+// version 7 sminos hands on `set` 7 with no such word: `e2e:cross-build` has no Task Board scene, so its line is here.
+describe('the board’s page and the person’s files', () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+  const STAGED = { id: '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7', kind: 'image/png', bytes: 12 };
+  const seven = (files?: true): BoardRead => ({ ok: true, board: { v: 1, set: 7, seq: 3, tasks: [pinTask({ updated: false })] }, ...(files && { files }) });
+  const attach = () => screen.queryByRole('button', { name: 'Attach' });
+  const note = () => screen.getByLabelText(BOARD_WORDS.fieldName('t1'));
+
+  it('over reads that carry the set’s version 7 and no word of the service’s: no Attach, a paste attaches nothing, no staging and no line with files', async () => {
+    await opened('t1', ON(), seven());
+    expect(attach()).toBeNull();
+    expect(card('t1')!.querySelector('input[type="file"]')).toBeNull();
+    fireEvent.paste(note(), { clipboardData: { files: [new File([PNG], 'image.png', { type: 'image/png' })], items: [] } });
+    await act(async () => {});
+    expect(card('t1')!.querySelector('[data-attaching-file]')).toBeNull();
+    act(() => void fireEvent.change(note(), { target: { value: 'which account?' } }));
+    act(() => fireEvent.click(press('Comment')));
+    expect(fake.invoked('taskBoard.stage')).toEqual([]);
+    expect(sentLines(fake).map((lines) => JSON.parse(lines[0]!) as Record<string, unknown>).filter((line) => 'files' in line)).toEqual([]);
+  });
+
+  // The page's host is made again for each read it subscribes to, and must still be the window host's for B7 (the merge
+  // of master's per-read host dropped them once): a placed file read, a frame minted, Attach offered, and Attach gone
+  // again when the link's grant moves with no new board
+  it('hands the board the window host’s file, frame and staging, and draws again when the grant to take files moves', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const FILE = { id: 'ab'.repeat(32), name: 'console.png', kind: 'image/png' as const, bytes: 445 };
+    const shown: BoardRead = { ok: true, board: { v: 1, set: 7, seq: 3, tasks: [pinTask({ updated: false, body: '![the console](console.png)\n\n<div>a block</div>', files: [FILE] })] }, files: true };
+    await opened('t1', ON(), shown);
+    await act(async () => {});
+    expect(card('t1')!.querySelector(`[data-attached-as="placed"][data-attached-file="${FILE.id}"]`)).not.toBeNull();
+    expect(fake.invoked('taskBoard.file')).toHaveLength(1);
+    expect(card('t1')!.querySelector('[data-sealed-frame]')).not.toBeNull();
+    expect(card('t1')!.querySelector('[data-frame-not-run]')).toBeNull();
+    expect(fake.invoked('layout.sealedFrame')).toHaveLength(1);
+    expect(attach()).not.toBeNull();
+    act(() => fake.event('machines.changed', daemonLink(false)));
+    expect(card('t1')).not.toBeNull();
+    expect(attach()).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('over a read whose service said it takes files: a picture picked is staged over the wire, and a comment carries it', async () => {
+    // a client whose stagings are answered as they are asked
+    off();
+    resetTaskBoardStore();
+    fake = fakeClient({ 'taskBoard.stage': (step: { step: string }) => (step.step === 'begin' ? { ok: true, upload: 'u1' } : step.step === 'commit' ? { ok: true, file: STAGED } : { ok: true }) });
+    off = connectTaskBoard(fake.client, { visible: () => true, watchVisibility: () => () => {} });
+    hosted.host = appTaskBoardHost(fake.client);
+    await opened('t1', ON(), seven(true));
+    expect(attach()).not.toBeNull();
+    fireEvent.change(card('t1')!.querySelector('input[type="file"]')!, { target: { files: [new File([PNG], 'shot.png', { type: 'image/png' })] } });
+    await vi.waitFor(() => expect(card('t1')!.querySelector('[data-attaching-file="shot.png"]')!.getAttribute('data-attaching-state')).toBe('attached'));
+    expect((fake.invoked('taskBoard.stage') as { step: string }[]).map((step) => step.step)).toEqual(['begin', 'append', 'commit']);
+    act(() => fireEvent.click(press('Comment')));
+    expect(lineOf(fake, 0)).toEqual({ v: 1, key: expect.stringMatching(/^[0-9a-f-]{36}$/), act: 'comment', task: 't1', text: '', wake: null, files: [{ id: STAGED.id, name: 'shot.png' }] });
+  });
+});

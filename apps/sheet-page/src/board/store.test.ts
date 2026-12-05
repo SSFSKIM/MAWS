@@ -505,6 +505,28 @@ describe('what the page’s host reads of it', () => {
     expect(store.takesReopen()).toBe(false);
   });
 
+  it('takesFiles: a snapshot read of the present connection at the set’s version 7 with the service’s word says so; a read without the word, an end of the connection and a reset unsay it (B7’s Y23)', async () => {
+    const seven = (seq: number, files: boolean): BoardAnswer => ({ ok: true, read: { ok: true, board: { v: 1, seq, tasks: PIN_LIST.tasks, set: 7 }, ...(files && { files: true as const }) } });
+    expect(store.takesFiles()).toBe(false);
+    onBoard();
+    reads.board[0]!.done(seven(3, true));
+    await flush();
+    expect(store.takesFiles()).toBe(true);
+    store.ended();
+    expect(store.takesFiles(), 'the board kept, its service not vouched for').toBe(false);
+    store.opened();
+    store.board('-');
+    reads.board[1]!.done(seven(3, false)); // a daemon of before B7 over a version 7 sminos
+    await flush();
+    expect(store.takesFiles()).toBe(false);
+    store.board('a');
+    reads.board[2]!.done(seven(4, true));
+    await flush();
+    expect(store.takesFiles()).toBe(true);
+    store.reset();
+    expect(store.takesFiles()).toBe(false);
+  });
+
   it('remember keeps the memory the surface hands it, and tells its listeners', () => {
     const heard = vi.fn();
     store.subscribe(heard);

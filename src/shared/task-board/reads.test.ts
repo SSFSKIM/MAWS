@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BoardSnapshotSchema, type BoardRead, type BoardTask, type TaskRead } from './model';
-import { cardOf, chosenOf, createReader, takesReopenOf, type CardReads, type ReadMark, type ReadTrouble } from './reads';
+import { cardOf, chosenOf, createReader, takesFilesOf, takesReopenOf, type CardReads, type ReadMark, type ReadTrouble } from './reads';
 
 const LIST = BoardSnapshotSchema.parse(JSON.parse(readFileSync(join(__dirname, '../../../test/fixtures/task-board/set/examples/list.json'), 'utf8')));
 const T1 = LIST.tasks.find((task) => task.id === 't1')!;
@@ -62,6 +62,16 @@ describe('cardOf', () => {
     expect(chosenOf({ ...reads({ board: six(listed(3, [T1])), marks }), taskTrouble: {} }, 't1')).toEqual({ task: T1, seq: 3, set: 6 });
   });
 
+  it('allows files (B7’s Y23) only from a read that says set 7 and files, of the open connection’s generation, the closed list’s too', () => {
+    const at7 = (files?: true): BoardRead => ({ ok: true, board: { v: 1, seq: 3, set: 7, tasks: [T1] }, ...(files && { files }) });
+    const fresh = reads({ board: at7(true), marks: { board: mark(1), closed: null, tasks: {} } });
+    expect(cardOf(fresh, 't1')).toMatchObject({ files: true });
+    expect(cardOf(reads({ board: at7(), marks: { board: mark(1), closed: null, tasks: {} } }), 't1'), 'a daemon of before B7').not.toHaveProperty('files');
+    expect(cardOf({ ...fresh, live: 2 }, 't1'), 'a read of a connection gone').not.toHaveProperty('files');
+    expect(cardOf({ ...fresh, live: null }, 't1'), 'no connection open').not.toHaveProperty('files');
+    expect(cardOf(reads({ closed: at7(true), marks: { board: null, closed: mark(1), tasks: {} } }), 't1'), 'a closed task, not current').toMatchObject({ current: false, files: true });
+  });
+
   it('is null where no read carries the task; a read not had, and a task read that found none, carry nothing', () => {
     expect(cardOf(reads({ board: listed(3, [T1]), marks: { board: mark(1), closed: null, tasks: {} } }), 't404')).toBeNull();
     expect(cardOf(reads({ board: UNREAD, closed: UNREAD, tasks: { t1: { ok: true, task: null } } }), 't1')).toBeNull();
@@ -109,6 +119,33 @@ describe('takesReopenOf (B6’s W19)', () => {
   it('is decided by the snapshot alone: a task’s own read or the closed list at 6 does not vouch for the door', () => {
     const closed = at(6);
     expect(takesReopenOf(reads({ board: at(5), closed, tasks: { t1: { ok: true, seq: 4, task: T1, set: 6 } }, marks: { board: mark(1), closed: mark(2), tasks: { t1: mark(3) } } }))).toBe(false);
+  });
+});
+
+describe('takesFilesOf (B7’s Y23)', () => {
+  const at = (set: number | undefined, files?: true): BoardRead => ({ ok: true, board: { v: 1, seq: 3, tasks: [T1], ...(set !== undefined && { set }) }, ...(files && { files }) });
+  const fresh = { board: mark(1), closed: null, tasks: {} };
+
+  it('is true once a snapshot read carrying the set’s version 7 or more and the service’s word was started and applied in the present generation', () => {
+    expect(takesFilesOf(reads({ board: at(7, true), marks: fresh }))).toBe(true);
+    expect(takesFilesOf(reads({ board: at(8, true), marks: fresh }))).toBe(true);
+  });
+
+  it('is false where the door is older, or the service did not say it takes files (a daemon of before B7 over a version 7 sminos)', () => {
+    expect(takesFilesOf(reads({ board: at(6, true), marks: fresh }))).toBe(false);
+    expect(takesFilesOf(reads({ board: at(undefined, true), marks: fresh }))).toBe(false);
+    expect(takesFilesOf(reads({ board: at(7), marks: fresh }))).toBe(false);
+  });
+
+  it('is false for a read of an earlier generation, while no connection is open, and before any snapshot was had', () => {
+    expect(takesFilesOf(reads({ live: 2, board: at(7, true), marks: { ...fresh, board: mark(1, 1) } })), 'kept from before a reconnect').toBe(false);
+    expect(takesFilesOf(reads({ live: null, board: at(7, true), marks: { ...fresh, board: mark(1, null) } }))).toBe(false);
+    expect(takesFilesOf(reads())).toBe(false);
+    expect(takesFilesOf(reads({ board: UNREAD, marks: fresh }))).toBe(false);
+  });
+
+  it('is decided by the snapshot alone: a task’s own read that allows files does not vouch for the connection', () => {
+    expect(takesFilesOf(reads({ board: at(7), tasks: { t1: { ok: true, seq: 4, task: T1, set: 7, files: true } }, marks: { board: mark(1), closed: null, tasks: { t1: mark(2) } } }))).toBe(false);
   });
 });
 

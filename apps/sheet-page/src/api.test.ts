@@ -16,7 +16,7 @@ function harness(answer: () => Promise<Response> = async () => new Response(null
     calls.push({ url: String(url), init: init ?? {} });
     return answer();
   });
-  const api = createApi({ proven: () => proven, fetch });
+  const api = createApi({ proven: () => proven, fetch, port: '4123' });
   return { api, calls, prove: (value: typeof PAIRING | null) => void (proven = value) };
 }
 
@@ -334,5 +334,113 @@ describe('the board’s requests (docs/doperpowers/plans/2026-11-28-task-board-b
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// The Task Board's B7 (§33, §35, Y18): a task's file, fetched with the credential, its kind the service's
+describe('a task’s file', () => {
+  const ID = 'ab'.repeat(32);
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]);
+  const bytes = (status: number, type: string) => async () => new Response(PNG, { status, headers: { 'Content-Type': type } });
+
+  it('GETs /api/tasks/files/<id> with the credential and its signal, and answers the bytes under the kind the service gave', async () => {
+    const { api, calls, prove } = harness(bytes(200, 'image/png'));
+    prove(PAIRING);
+    const signal = new AbortController().signal;
+    const answer = await api.file(ID, signal);
+    expect(answer).toMatchObject({ ok: true, kind: 'image/png' });
+    expect(new Uint8Array(await (answer as { bytes: Blob }).bytes.arrayBuffer())).toEqual(PNG);
+    expect(calls.map((call) => [call.url, call.init.method, headersOf(call.init).get('authorization'), call.init.signal, call.init.credentials])).toEqual([[`/api/tasks/files/${ID}`, 'GET', `Bearer ${CREDENTIAL}`, signal, 'omit']]);
+  });
+
+  it('answers gone for a 404 and for an id that is no file’s id, which it asks nothing for', async () => {
+    const gone = harness(async () => new Response('{}', { status: 404 }));
+    gone.prove(PAIRING);
+    expect(await gone.api.file(ID, new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    const { api, calls, prove } = harness(bytes(200, 'image/png'));
+    prove(PAIRING);
+    expect(await api.file('../state.json', new AbortController().signal)).toEqual({ ok: false, why: 'gone' });
+    expect(calls).toEqual([]);
+  });
+
+  it('answers failed unproven (asking nothing), for a 503, an answer of no kind, and a request that failed or was ended', async () => {
+    const unproven = harness(bytes(200, 'image/png'));
+    expect(await unproven.api.file(ID, new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+    expect(unproven.calls).toEqual([]);
+    for (const answer of [json(503, { why: 'failed' }), bytes(200, 'text/html'), async () => Promise.reject(new DOMException('aborted', 'AbortError'))]) {
+      const { api, prove } = harness(answer);
+      prove(PAIRING);
+      expect(await api.file(ID, new AbortController().signal)).toEqual({ ok: false, why: 'failed' });
+    }
+  });
+});
+
+// The Task Board's B7 (§33, §36, Y25): a sealed frame's ticket, minted with the credential for the document the page hands
+describe('a sealed frame’s ticket', () => {
+  const URL_OF_FRAME = `http://sealed-frame.localhost:4123/${'A'.repeat(43)}`;
+  const DOCUMENT = '<!doctype html>\n<p>a frame’s document</p>';
+
+  it('POSTs the document to /api/frames with the credential, and answers the frame host’s address', async () => {
+    const { api, calls, prove } = harness(json(200, { url: URL_OF_FRAME }));
+    prove(PAIRING);
+    expect(await api.frame(DOCUMENT)).toEqual({ ok: true, url: URL_OF_FRAME });
+    expect(calls.map((call) => [call.url, call.init.method, headersOf(call.init).get('authorization'), call.init.body, call.init.credentials])).toEqual([['/api/frames', 'POST', `Bearer ${CREDENTIAL}`, DOCUMENT, 'omit']]);
+  });
+
+  it('answers failed unproven (asking nothing), for a refusal, and for an address not under the frame host’s origin at the page’s own port', async () => {
+    const unproven = harness(json(200, { url: URL_OF_FRAME }));
+    expect(await unproven.api.frame(DOCUMENT)).toEqual({ ok: false, why: 'failed' });
+    expect(unproven.calls).toEqual([]);
+    for (const answer of [json(413, { why: 'too-large' }), json(503, {}), json(200, { url: 'http://sheet.localhost:4123/x' }), json(200, { url: 'https://example.com/x' }), json(200, { url: `http://sealed-frame.localhost:4124/${'A'.repeat(43)}` }), json(200, { url: `http://sealed-frame.localhost/${'A'.repeat(43)}` }), json(200, { url: `https://sealed-frame.localhost:4123/${'A'.repeat(43)}` }), json(200, { url: `blob:http://sealed-frame.localhost:4123/${'A'.repeat(43)}` }), json(200, { url: `http://user@sealed-frame.localhost:4123/${'A'.repeat(43)}` }), json(200, { url: 'not an address' }), json(200, {}), async () => Promise.reject(new TypeError('failed'))]) {
+      const { api, prove } = harness(answer);
+      prove(PAIRING);
+      expect(await api.frame(DOCUMENT)).toEqual({ ok: false, why: 'failed' });
+    }
+  });
+});
+
+// The Task Board's B7 (§33, §37, J1 b): a file staged with the credential as the body of POST /api/tasks/files
+describe('a file staged', () => {
+  const STAGED = { id: '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7', kind: 'image/png', bytes: 28 };
+  const FILE = new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], { type: 'image/png' });
+
+  it('POSTs the bytes as they were chosen to /api/tasks/files with the credential, and answers what the service staged', async () => {
+    const { api, calls, prove } = harness(json(200, { ok: true, file: STAGED }));
+    prove(PAIRING);
+    expect(await api.stage(FILE)).toEqual({ ok: true, file: STAGED });
+    expect(calls.map((call) => [call.url, call.init.method, headersOf(call.init).get('authorization'), call.init.body, call.init.credentials])).toEqual([['/api/tasks/files', 'POST', `Bearer ${CREDENTIAL}`, FILE, 'omit']]);
+  });
+
+  it('answers busy for the route’s 429 and the service’s busy, too-large for a 413, and the service’s kind and full as they are', async () => {
+    const cases: [() => Promise<Response>, string][] = [
+      [json(429, { why: 'busy' }), 'busy'],
+      [json(200, { ok: false, why: 'busy', message: 'The board was busy; try again.' }), 'busy'],
+      [json(413, {}), 'too-large'],
+      [json(200, { ok: false, why: 'too-large', message: 'too large' }), 'too-large'],
+      [json(200, { ok: false, why: 'kind', message: 'not a kind' }), 'kind'],
+      [json(200, { ok: false, why: 'full', message: 'full' }), 'full'],
+      [json(200, { ok: false, why: 'old-sminos', message: 'old' }), 'failed'],
+      [json(200, { ok: false, why: 'gone', message: 'gone' }), 'failed'],
+      [json(503, { why: 'unavailable' }), 'failed'],
+      [json(200, { ok: true, upload: 'u1' }), 'failed'],
+      [json(200, { ok: true, file: { ...STAGED, kind: 'text/plain' } }), 'failed'],
+      [async () => Promise.reject(new TypeError('failed')), 'failed'],
+    ];
+    for (const [answer, why] of cases) {
+      const { api, prove } = harness(answer);
+      prove(PAIRING);
+      expect(await api.stage(FILE)).toMatchObject({ ok: false, why, message: expect.any(String) });
+    }
+  });
+
+  it('asks nothing unproven, nor for a file past the most a video may hold', async () => {
+    const unproven = harness(json(200, { ok: true, file: STAGED }));
+    expect(await unproven.api.stage(FILE)).toMatchObject({ ok: false, why: 'failed' });
+    expect(unproven.calls).toEqual([]);
+    const { api, calls, prove } = harness(json(200, { ok: true, file: STAGED }));
+    prove(PAIRING);
+    const large = { size: 64 * 1024 * 1024 + 1 } as unknown as Blob;
+    expect(await api.stage(large)).toMatchObject({ ok: false, why: 'too-large' });
+    expect(calls).toEqual([]);
   });
 });
