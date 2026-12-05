@@ -11,11 +11,11 @@ import { startLocalHub, type LocalHub } from '../../apps/desk-hub/test/support/l
 
 export { ADMIN, credentials, ORG, type LocalHub } from '../../apps/desk-hub/test/support/local';
 
-/** The hub, and its bundle's removal after it stops. */
-export async function startMiniflareHub(): Promise<{ hub: LocalHub; stop(): Promise<void> }> {
+/** The hub, and its bundle's removal after it stops; `store` turns the hosted store's switch on with those sites. */
+export async function startMiniflareHub(options: { store?: { sites: string[] } } = {}): Promise<{ hub: LocalHub; stop(): Promise<void> }> {
   const dir = mkdtempSync(join(tmpdir(), 'endpoint-mf-hub-'));
   try {
-    const hub = await startLocalHub({ script: await bundleHub(join(dir, 'worker.js')) });
+    const hub = await startLocalHub({ script: await bundleHub(join(dir, 'worker.js')), ...options });
     return {
       hub,
       async stop() {

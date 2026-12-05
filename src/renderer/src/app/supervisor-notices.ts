@@ -23,8 +23,8 @@ export const SUPERVISOR_NOTICE_IDS = { updated: 'supervisor.updated', incompatib
 
 // The renderer's commands that start or resume an engine process (a send resumes a released session, a fork launches
 // its new one, a take-over resumes the session here; `session.launch` is the dev-only Resume live launcher's): refused
-// while waiting, they bring the banner back.
-const LAUNCHES: ReadonlySet<CommandName> = new Set<CommandName>(['session.start', 'session.send', 'session.fork', 'session.takeOver', 'session.launch', 'session.acquire' /* P2-A */]);
+// while waiting, they bring the banner back. Peers M3: each is guarded or exempt in sessions/thread-standing.ts.
+export const LAUNCHES: ReadonlySet<CommandName> = new Set<CommandName>(['session.start', 'session.send', 'session.fork', 'session.takeOver', 'session.launch', 'session.acquire' /* P2-A */]);
 // Board 951: a keystroke's acquisition in a released session is speculative, invisible until Send, and no launch here
 const isLaunch = (name: CommandName, input: unknown): boolean =>
   LAUNCHES.has(name) && !(name === 'session.acquire' && (input as { options?: { speculative?: unknown } } | undefined)?.options?.speculative === true);

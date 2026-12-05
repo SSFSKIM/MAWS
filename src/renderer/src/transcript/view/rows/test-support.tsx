@@ -63,6 +63,7 @@ export function renderRow(
     editAbove?: EditAboveSource; // UX wave U3b, landing 2: the mount's Edit rule above a compaction
     keepInPlace?: (rowId: RowId, ms: number) => void; // board ticket 789: the mounted list's anchor
     sheetSession?: SheetSessionKnown; // the question sheet's C6.2: what the app's panes say of the session for its sheet
+    acts?: 'answers' | 'none'; // Peers M3: a peer's mount
   } = {},
 ) {
   const actions = options.actions ?? spyActions();
@@ -74,6 +75,7 @@ export function renderRow(
     ...(options.editAbove !== undefined && { editAbove: options.editAbove }),
     ...(options.keepInPlace !== undefined && { keepInPlace: options.keepInPlace }),
     ...(options.sheetSession !== undefined && { sheetSession: options.sheetSession }),
+    ...(options.acts !== undefined && { acts: options.acts }),
   };
   const view = render(
     <TranscriptProvider value={value}>

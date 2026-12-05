@@ -47,6 +47,11 @@ export interface HumanPromptOptions {
   // `session.send`, never a steer, and the host's queue holds it; with no turn running it changes nothing. Lane A, which
   // keeps no queue, refuses it during a turn (`TERMINAL_KEEPS_NO_QUEUE`).
   when?: 'after';
+  // Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §8): the send may not start an engine. Where the
+  // seam would acquire the session it refuses instead, with `NOT_RUNNING` (or, in a launch already running, its starting
+  // words), and nothing is started: a peer that is a sminos thread is never taken over from the panel, however stale
+  // what the panel last read. Absent, the seam acquires as before.
+  acquire?: 'never';
 }
 export interface HumanPromptResult {
   // P5 O9 M5: 'unconfirmed', lane A's alone: the bridge took the words and had not said whether they entered when it
@@ -67,6 +72,9 @@ export const dispatchHumanPrompt = (client: MawsBridge, appSessionId: AppSession
   how === 'steer'
     ? client.invoke('session.steer', { appSessionId, content, priority: 'next' })
     : client.invoke('session.send', { appSessionId, content, ...(uploads.length > 0 && { uploads: [...uploads] }) });
+
+/** Peers M3: why a send that may not acquire was refused where it would have (`HumanPromptOptions.acquire`). */
+export const NOT_RUNNING = 'The session is not running';
 
 const notReady = (process: string | undefined): HumanPromptResult => ({ disposition: 'refused', started: false, reason: process === 'starting' || process === 'initializing' ? STARTING : ENDED });
 const declined = (options: HumanPromptOptions): HumanPromptResult | null =>
@@ -118,6 +126,10 @@ export async function sendWithoutAcquiring(appSessionId: AppSessionId, content: 
 // P2-A start: acquire, then `session.send` (never a steer: the renderer's status may trail the acquisition's answer,
 // and the host's queue orders a send behind whatever the joined launch already submitted).
 async function sendAcquiring(appSessionId: AppSessionId, content: SendContent, options: HumanPromptOptions, client: MawsBridge): Promise<HumanPromptResult> {
+  if (options.acquire === 'never') {
+    const process = useSessions.getState().engine.get(appSessionId)?.process;
+    return { disposition: 'refused', started: false, reason: process === 'starting' || process === 'initializing' ? STARTING : NOT_RUNNING };
+  }
   const refusal = declined(options);
   if (refusal !== null) return refusal;
   const composer = options.origin === 'composer';

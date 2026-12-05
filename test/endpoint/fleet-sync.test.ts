@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CHANNEL_KIND, SESSION_KIND, type ChannelBody, type SessionBody } from '@shared/fleet/records';
 import { mergeFleet } from '@shared/fleet/merge';
 import { keptIn } from '../../src/endpoint/fleet/kept';
+import { FLEET_PROJECTION } from '../../src/endpoint/fleet/select';
 import { fleetKinds } from '../../src/endpoint/fleet/kinds';
 import { FleetReader } from '../../src/endpoint/fleet/reader';
 import { Members } from '../../src/endpoint/rl10/members';
@@ -37,7 +38,7 @@ async function machine(options: MachineOptions = {}) {
   /** `gate`: where set, the owner lookup awaits it (a head read still pending); `calls`: the lookups begun. */
   const owners: { value: string[]; gate: Promise<void> | null; calls: number } = { value: options.owners ?? [OWNER], gate: null, calls: 0 };
   const lines: string[] = [];
-  const start = (on = options.on ?? true) => {
+  const start = (on = options.on ?? true, projection?: number) => {
     let d: ReturnType<typeof daemon> | null = null;
     const reader = on
       ? new FleetReader({
@@ -51,6 +52,7 @@ async function machine(options: MachineOptions = {}) {
           now: options.now ?? Date.now,
           log: (line) => void lines.push(line),
           timing: { ...TIMING, ...options.timing },
+          ...(projection === undefined ? {} : { projection }),
         })
       : null;
     reader?.start();
@@ -167,7 +169,7 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
     m.records.put(member(1, { owners, channels: [cid(1)] }));
     m.records.put(member(2, { owners: ['@machine'], channels: [cid(1)] }));
     m.source.rows = [
-      // the works-on line its own name (no age), so sent (F3); a summary is never sent (F3, doperpowers #765)
+      // the works-on line and the summary its own session's (sminos 1.89.0 names their writer), so sent while public (F3)
       row(1, { alias: 'secret-alias', charge: 'secret works-on', charge_age: null, summary: { doing: 'secret summary' }, channels: [cid(1)], owners }),
       row(2, { channels: [cid(1)], origin: { kind: 'sminos-spawn', spawnerSession: sid(1) } }),
     ];
@@ -179,7 +181,7 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
       }),
     );
   }
-  const SECRETS = [sid(1), tid(1), 'secret-alias', 'secret works-on']; // and its summary, which is never sent (F3)
+  const SECRETS = [sid(1), tid(1), 'secret-alias', 'secret works-on', 'secret summary'];
 
   it('from the sync after it turns private, the bytes uploaded hold none of its ids, alias, works-on line or summary', async () => {
     const m = await machine();
@@ -190,7 +192,6 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
     await until(() => sessionsHeld(m.hub).length === 2 && channelsHeld(m.hub).length === 1, 'both held');
     await d.idle();
     for (const word of SECRETS) expect(uploaded(m.hub)).toContain(word); // the control: the search finds them before the turn
-    expect(uploaded(m.hub)).not.toContain('secret summary'); // withheld until sminos names its writer (doperpowers #765)
     const before = m.hub.seen.length;
     m.records.put(member(1, { access: 'private', channels: [cid(1)] }));
     await until(() => sessionsHeld(m.hub).length === 1 && !JSON.stringify(channelsHeld(m.hub)).includes(tid(1)), 'the private session cut');
@@ -248,6 +249,57 @@ describe('acceptance 9: only this machine’s rows leave it', () => {
 });
 
 describe('what M2 proves beyond the acceptance', () => {
+  it('each kind’s stamp is the same before, between and after two whole reads with nothing changed (MAWS #1041 asks it again before each upload)', async () => {
+    const at = Date.parse('2026-12-04T12:00:00.000Z');
+    const m = await machine({ now: () => at }); // one moment: no churn trail falls due, no kept copy ages
+    standard(m);
+    m.source.readAt = () => new Date(at).toISOString();
+    const { reader } = m.start();
+    m.records.link();
+    // the first reads take what the pace's table owes at a start (the channels' basis), then nothing moves
+    await reader!.sessionStamp();
+    expect(await reader!.readSessions()).not.toBeNull();
+    await reader!.channelStamp();
+    expect(await reader!.readChannels()).not.toBeNull();
+    const stamps = async () => [await reader!.sessionStamp(), await reader!.channelStamp()];
+    const first = await stamps();
+    expect(first.every((stamp) => typeof stamp === 'string')).toBe(true);
+    const seen = [first];
+    for (let i = 0; i < 2; i++) {
+      await reader!.sessionStamp();
+      expect(await reader!.readSessions()).not.toBeNull();
+      seen.push(await stamps());
+      await reader!.channelStamp();
+      expect(await reader!.readChannels()).not.toBeNull();
+      seen.push(await stamps());
+    }
+    expect(seen).toEqual(seen.map(() => first));
+  });
+
+  it('the first engine after a change of what a record holds (the projection’s revision) reads both kinds again and shows every channel again, with records and members unchanged', async () => {
+    const m = await machine();
+    standard(m);
+    const first = m.start(true, FLEET_PROJECTION - 1); // synced under the revision before
+    m.records.link();
+    first.d.connect();
+    await until(() => sessionsHeld(m.hub).length === 3 && channelsHeld(m.hub).length === 2, 'both kinds held');
+    await first.d.idle();
+    await first.stop();
+    const fresh = m.source.freshCalls;
+    const shows = m.source.channelCalls.length;
+    const lists = m.hub.calls('list').length;
+    const second = m.start(); // this revision
+    m.records.link();
+    second.d.connect();
+    // read again from a listing, and each kept channel copy, kept under the revision before, shown again
+    await until(() => m.source.freshCalls > fresh, 'the kinds read again');
+    await until(() => [cid(1), cid(2)].every((id) => m.source.channelCalls.slice(shows).includes(id)), 'every channel shown again');
+    await until(() => m.hub.calls('list').length >= lists + 2, 'both lists sent again');
+    await second.d.idle();
+    expect(sessionsHeld(m.hub)).toHaveLength(3);
+    expect(channelsHeld(m.hub)).toHaveLength(2);
+  });
+
   it('a second engine over the same state directory and unchanged records sends both lists on the new link and asks the source for nothing', async () => {
     const m = await machine();
     standard(m);

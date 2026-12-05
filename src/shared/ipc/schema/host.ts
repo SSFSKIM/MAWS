@@ -17,7 +17,7 @@ export const MAX_IDLE_EXIT_MS = MAX_IDLE_MINUTES * 60_000;
 // perf-under-load M12: the wire minor whose readers know `host.interest`'s `shown` (src/shared/ipc/wire.ts)
 export const INTEREST_SHOWN_MINOR = 77;
 // perf-under-load M14: the wire minor whose readers know `host.interest`'s `attended` (src/shared/ipc/wire.ts)
-export const INTEREST_ATTENDED_MINOR = 78;
+export const INTEREST_ATTENDED_MINOR = 79;
 const IdleExitMsSchema = z.number().int().positive().max(MAX_IDLE_EXIT_MS).nullable();
 
 export const SupervisorStatusSchema = z.strictObject({

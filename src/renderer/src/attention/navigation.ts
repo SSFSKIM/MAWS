@@ -112,6 +112,8 @@ function requestOnScreen(appSessionId: AppSessionId, item: AttentionItem | undef
   // thread), as the Side pane shows a thread's
   if (useCommentCard.getState().shownThread?.child === appSessionId) return true;
   // P2-E1 end
+  // Peers M3: a Peers drill-in draws it with every waiting request it holds: a card on a live mount, words on a read-only one
+  if (useCommentCard.getState().shownPeers.has(appSessionId)) return true;
   return item !== undefined && isMawsAsk(item) && toolOnScreen(ASK_SHEET_TOOL_ID) && context === appSessionId;
 }
 

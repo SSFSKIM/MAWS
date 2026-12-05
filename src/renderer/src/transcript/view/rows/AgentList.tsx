@@ -11,7 +11,7 @@ import { QuietSpinner } from '../../../ui/spinner';
 import { agentListCopy } from '../../model/copy';
 import type { ListingRow } from '../../model/agent-listing';
 import type { Row } from '../../model/rows';
-import { useDisclosure, useRowSession } from '../context';
+import { useDisclosure, useRowSession, useTranscriptContext } from '../context'; // Peers M3: useTranscriptContext
 import { MessageIcon } from './icons';
 import { PeerComposer } from './PeerComposer';
 
@@ -24,17 +24,18 @@ const entryKey = (section: string, entry: ListingRow, index: number) => `${secti
 function ListingLine({ rowId, entryId, entry }: { rowId: string; entryId: string; entry: ListingRow }) {
   const appSessionId = useRowSession();
   const [messaging, toggle] = useDisclosure(`listing-message:${rowId}:${entryId}`);
+  const messages = useTranscriptContext().acts === undefined; // Peers M3: a mount that withholds the session's acts draws no Message
   return (
     <li className="transcript-listing-entry" data-name={entry.name}>
       <div className="transcript-listing-line">
         <strong className="transcript-listing-name">{entry.name}</strong>
         {entry.ref !== null && <code className="transcript-listing-ref">{entry.ref}</code>}
         {entry.extras.length > 0 && <span className="transcript-listing-extras">{entry.extras.join(' · ')}</span>}
-        <button type="button" className="transcript-quiet-button transcript-peer-toggle" data-on-hover="" aria-expanded={messaging} aria-label={agentListCopy.messageLabel(entry.name)} onClick={toggle}>
+        {messages && <button type="button" className="transcript-quiet-button transcript-peer-toggle" data-on-hover="" aria-expanded={messaging} aria-label={agentListCopy.messageLabel(entry.name)} onClick={toggle}>
           {agentListCopy.message}
-        </button>
+        </button>}
       </div>
-      {messaging && <PeerComposer appSessionId={appSessionId} target={{ address: entry.name, name: entry.name, mode: 'message' }} label={entry.name} keptAs={`peer-composer:${rowId}:${entryId}`} />}
+      {messages && messaging && <PeerComposer appSessionId={appSessionId} target={{ address: entry.name, name: entry.name, mode: 'message' }} label={entry.name} keptAs={`peer-composer:${rowId}:${entryId}`} />}
     </li>
   );
 }

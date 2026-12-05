@@ -4,10 +4,10 @@
 // later registration of a key wins; a disposer removes its own registration, which restores an earlier registration of
 // the same key if one remains.
 import { useSyncExternalStore, type ReactNode } from 'react';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { Row } from '../model/rows';
 import type { TranscriptActions } from './context';
 import { DEFAULT_ACTIONS } from './default-actions';
-import type { TranscriptProps } from './Transcript';
 
 const registrations: Partial<TranscriptActions>[] = [];
 const listeners = new Set<() => void>();
@@ -46,13 +46,16 @@ const subscribe = (listener: () => void) => {
 export const useRegisteredActions = (): TranscriptActions => useSyncExternalStore(subscribe, registeredActions);
 
 // C7's request card (X4) for the shell transcript's pending request slots: the latest registration renders; its
-// disposer restores the previous one, and with none registered the slot shows its placeholder.
-type RequestRenderer = NonNullable<TranscriptProps['renderRequest']>;
-const renderers: RequestRenderer[] = [];
+// disposer restores the previous one, and with none registered the slot shows its placeholder. Peers M3: a peer's mount
+// hands its `scope`, so the card is looked up in that session alone and, read only, drawn as words with no control.
+type RequestSlot = Extract<Row, { kind: 'request_slot' }>;
+export type RequestScope = { appSessionId: AppSessionId; readOnly: boolean };
+export type RegisteredRequestRenderer = (slot: RequestSlot, scope?: RequestScope) => ReactNode;
+const renderers: RegisteredRequestRenderer[] = [];
 
-export function registerRequestRenderer(render: TranscriptProps['renderRequest']): () => void {
+export function registerRequestRenderer(render: RegisteredRequestRenderer | undefined): () => void {
   if (!render) return () => {};
-  const registration: RequestRenderer = (slot) => render(slot); // its own identity, so the same function can register twice
+  const registration: RegisteredRequestRenderer = (slot, scope) => render(slot, scope); // its own identity, so the same function can register twice
   renderers.push(registration);
   for (const listener of listeners) listener();
   return () => {
@@ -64,7 +67,7 @@ export function registerRequestRenderer(render: TranscriptProps['renderRequest']
 }
 
 const latestRenderer = () => renderers.at(-1);
-export const useRegisteredRequestRenderer = (): RequestRenderer | undefined => useSyncExternalStore(subscribe, latestRenderer);
+export const useRegisteredRequestRenderer = (): RegisteredRequestRenderer | undefined => useSyncExternalStore(subscribe, latestRenderer);
 
 // W3 (B6): C7's in-place editor for a user bubble, rendered around every bubble of a session transcript with the bubble
 // as its children; it shows the bubble unless that bubble is the one its session edits. The latest registration wins.

@@ -19,6 +19,7 @@
 // - An answer that says no watch is held (main lost it) watches again and asks once more; a second one is drawn as the
 //   failure it is. A route the client could not answer is drawn as a failed read, never as no peers.
 // - Try again marks the machine's listing dirty with `peers.touch` (the one window command that does), then asks.
+// - Marks (M3): every peer an answer shows that is a thread is marked for the tab's guard (sessions/thread-standing.ts).
 //
 // The subscription to `peers.changed` is made at the first use and held for the window's life, so a raise heard while
 // no tool shows anything still empties what it must. Its client is the window's unless a test connects another.
@@ -27,6 +28,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { PeersRead } from '@shared/peers/model';
 import { ipc } from '../../ipc/client';
+import { markThread } from '../../sessions/thread-standing'; // M3
 import { PEERS_COPY } from './copy';
 
 export interface PeersAnswers {
@@ -106,8 +108,17 @@ const watch = (key: AppSessionId, on: boolean) => {
   watching.set(key, landed);
 };
 
+// M3 (§9): each peer an answer shows that is a thread is marked for the tab's guard, with what the answer says of it
+function markThreads(read: PeersRead): void {
+  if (!read.ok) return;
+  for (const peer of [...(read.spawner?.kind === 'peer' ? [read.spawner.peer] : []), ...read.spawned]) {
+    if (peer.thread) markThread(peer.target, peer.state === 'ended' || peer.state === 'stopped' ? peer.state : 'live');
+  }
+}
+
 function place(key: AppSessionId, read: PeersRead): void {
   if (!sessions.has(key) && !kept.has(key)) return; // a level closed while it was asked
+  markThreads(read);
   usePeers.setState((state) => ({ answers: new Map(state.answers).set(key, read) }));
 }
 
@@ -158,13 +169,19 @@ export function showLevel(key: AppSessionId): () => void {
   return once(() => void down(shown, key));
 }
 
-/** The level of the peer `key` is open: its answer is kept until the release, then forgotten. */
+/**
+ * The level of the peer `key` is open: its answer is kept until the release, then forgotten. The forgetting waits for
+ * the current task's effects (M3): a drill-in opened from a level keeps it as the list that held it unmounts.
+ */
 export function keepLevel(key: AppSessionId): () => void {
   up(kept, key);
   return once(() => {
     if (down(kept, key) > 0 || sessions.has(key)) return;
-    const answers = new Map(usePeers.getState().answers);
-    if (answers.delete(key)) usePeers.setState({ answers });
+    queueMicrotask(() => {
+      if (kept.has(key) || sessions.has(key)) return;
+      const answers = new Map(usePeers.getState().answers);
+      if (answers.delete(key)) usePeers.setState({ answers });
+    });
   });
 }
 

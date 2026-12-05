@@ -60,6 +60,8 @@ export function visibleSessions(
   const card = useCommentCard.getState().shownThread;
   if (card !== null && records.has(card.child)) visible.add(card.child);
   // P2-E1 end
+  // Peers M3: the peers whose conversation a Peers drill-in draws on screen (it publishes one only then)
+  for (const peer of useCommentCard.getState().shownPeers.keys()) if (records.has(peer)) visible.add(peer);
   // P3-G start: the session the open floating card draws (either card, P4-B3)
   const floating = openCardSession(layout);
   if (floating !== null && records.has(floating)) visible.add(floating);
@@ -118,7 +120,7 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
   });
   const offSessions = stores.sessions.subscribe((state, before) => state.records !== before.records && update());
   const offSide = stores.side.subscribe((state, before) => state.panes !== before.panes && update()); // E3
-  const offCard = useCommentCard.subscribe((state, before) => state.shownThread !== before.shownThread && update()); // P2-E1
+  const offCard = useCommentCard.subscribe((state, before) => (state.shownThread !== before.shownThread || state.shownPeers !== before.shownPeers) && update()); // P2-E1; Peers M3: shownPeers
   const offFloating = useFloatingCard.subscribe((state, before) => state.closed !== before.closed && update()); // P3-G
   window.addEventListener('focus', update);
   window.addEventListener('blur', update);
