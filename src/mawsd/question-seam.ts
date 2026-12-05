@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import type { QuestionOptions } from '../endpoint/index';
 import { sheetCalm, type QuestionSheetRead, type QuestionSource } from '@shared/sheet/store-source';
 import { pruneSheetDirectory, recordStamp, recordsListed, sheetRoot } from '../services/sheet/reader';
-import type { SheetService } from '../services/sheet/service';
+import type { SheetStoreCalls } from '../services/sheet/service';
 import type { SpineRoot } from '../services/spine-root';
 import type { LazySpine } from './spine-seam';
 import { watchStore } from './store-watch';
@@ -67,7 +67,7 @@ export async function refIn(home: string, sha256: string): Promise<string | null
 }
 
 /** What `readSheets` asks of the spine's sheet service: a record read by its storage session exactly. */
-export type SheetReads = Pick<SheetService, 'readStored'>;
+export type SheetReads = Pick<SheetStoreCalls, 'readStored'>;
 
 /**
  * QS9's read: every record the root lists that is not calm, each by its storage session (`readStored`: the service's

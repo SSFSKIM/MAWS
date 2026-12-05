@@ -98,9 +98,6 @@ export interface SheetService {
   // C6.3: the model this call's own read verified; what admits a write or a body (what is drawn is `read`). `locate`, the
   // phone's page (the branch review: its cut says whether it is fresh): a verified model's door is located as `read`'s is
   readVerified(session: string, options?: { locate?: boolean }): Promise<VerifiedRead>;
-  // H4 (QS9): the record whose directory `storage` names, never resolved as an address: the entry the service holds where
-  // its files have not moved since that entry's read, else what a read of this call verifies
-  readStored(storage: string): Promise<StoredRead>;
   // C8 (M4's fix round): the provenance of the record `session` has a role on as the disk holds it now (its files' stamp
   // looked at, the record read again where it moved since the last read); null where it cannot be verified now (being
   // written) or names no keeper (a record it cannot read whose state names none; one whose state names its keeper
@@ -130,6 +127,17 @@ export interface SheetService {
   stop(): void;
 }
 
+/**
+ * The hosted store's calls on the sheet's service (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md): a
+ * second interface the same service object implements, not members of `SheetService`, whose typed stand-ins in the
+ * sheet's suites would each need an edit for a member added there (that plan's acceptance 16).
+ */
+export interface SheetStoreCalls {
+  // QS9: the record whose directory `storage` names, never resolved as an address: the entry the service holds where its
+  // files have not moved since that entry's read, else what a read of this call verifies
+  readStored(storage: string): Promise<StoredRead>;
+}
+
 // One record as the service last verified it: its model (null when unreadable), its summary, what an announcement is
 // decided by (`mark`), and the files' stamp the poll compares (null: read again at the next tick). `kept` (A-F1): for a
 // record it cannot read, the keeper its state still names, where it names one. The model and kept are replaced only
@@ -157,7 +165,7 @@ const NO_STORED: StoredRead = { fresh: true, is: 'none' };
 const storedOf = (entry: Pick<Entry, 'model' | 'kept'>): StoredRead => (entry.model !== null ? { fresh: true, is: 'model', model: entry.model } : { fresh: true, is: 'unreadable', kept: entry.kept ?? null });
 const verifiedOf = (read: StoredRead): VerifiedRead => (read.fresh ? { fresh: true, model: read.is === 'model' ? read.model : null } : read);
 
-export function createSheetService(deps: SheetServiceDeps): SheetService {
+export function createSheetService(deps: SheetServiceDeps): SheetService & SheetStoreCalls {
   const timing: SheetTiming = { ...SHEET_TIMING, ...deps.timing };
   const io = deps.io ?? recordIo;
   const entries = new HeldRecords<Entry>(); // C8 (§T7), C7: with the reverse map of the keepers they name (./keepers.ts)

@@ -63,7 +63,7 @@ import type { SessionStore } from './index/sessions'; // board 940
 import { laneAAttention } from './lane-a/attention';
 import { sminosHome } from './lane-a/discovery';
 import { createLaneADriver, registerLaneA, type LaneAView } from './lane-a/driver';
-import { createSheetService, registerSheet, type SheetService } from './sheet/service'; // the question sheet's C3 M2
+import { createSheetService, registerSheet, type SheetService, type SheetStoreCalls } from './sheet/service'; // the question sheet's C3 M2
 import { registerSheetRemote, type SheetBindings } from './sheet/remote'; // the question sheet's C6.1
 import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
 import { createTaskBoardService, type TaskBoardFiles, type TaskBoardService } from './task-board/service'; // the Task Board's B2 M1
@@ -243,8 +243,8 @@ export interface SpineRoot {
   projects?: () => ProjectsSource;
   // The question sheet's C3 M2 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §C): the sheet's service,
   // which C4's page server calls in process (the wire's `sheet.put` stamps `by: 'maws'`, and the page's lines are not the
-  // app's); absent in a run refused the spine.
-  sheet?: SheetService;
+  // app's); absent in a run refused the spine. With the hosted store's calls (H4), which the question kind's seam makes.
+  sheet?: SheetService & SheetStoreCalls;
   // The Task Board's B2 M1 (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §8): the board's service, the
   // `sminos task` readers and door, which B2's page server calls in process and B3 puts the wire over; absent in a run
   // refused the spine. B7: with its files, which the page's file routes read and stage through.
@@ -391,7 +391,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // index's session by its engine id, and appends through `sminos sheet put`, found only once there is a record to answer.
   // The question sheet's C5 (§R, F4, F5): the facts a launch reads of the sheet, from the same home promise the service
   // is given (a rejection, the test runner's refusal of the real home among them, names none) and from its reads.
-  let sheet: SheetService | undefined;
+  let sheet: (SheetService & SheetStoreCalls) | undefined;
   let sheetLaunches: SessionServiceDeps['sheet'];
   let sheetBindings: SheetBindings | undefined; // the question sheet's C6.1
   if (attention) {

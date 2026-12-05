@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SheetModelSchema, type SheetModel } from '@shared/sheet/model';
 import { fixtureSession, readerModel, rewriteState, seedRecord, asked, type StoredState } from '../../test/support/sheet-records';
-import { createSheetService, type SheetService, type StoredRead } from '../services/sheet/service';
+import { createSheetService, type SheetService, type SheetStoreCalls, type StoredRead } from '../services/sheet/service';
 import type { SpineRoot } from '../services/spine-root';
 import { listSheets, QUESTION_STORE_DEFAULT_ON, questionExtras, questionSource, readSheets, refIn, sheetStamps, type SheetReads } from './question-seam';
 
@@ -38,7 +38,7 @@ function service(stored: Record<string, StoredRead> = {}) {
 }
 
 /** The real sheet service over `home`, which reads again only when asked: no poll or watch moves it within a test. */
-function realService(home: string): SheetService {
+function realService(home: string): SheetService & SheetStoreCalls {
   const sheet = createSheetService({
     home: Promise.resolve(home),
     shell: Promise.resolve({}),
