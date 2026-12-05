@@ -414,11 +414,14 @@ export type TaskKindDeps = TaskStoreOptions & {
   now(): number;
   log(line: string): void;
 };
-export function taskKind(deps: TaskKindDeps): StoreKind & { headMoved(): void; enrollmentChanged(): void; stop(): void };
+export type TaskKind = StoreKind & { start(): void; headMoved(): void; enrollmentChanged(): void; stop(): void };   // start: M3, as built (below)
+export function taskKind(deps: TaskKindDeps): TaskKind;
 export function doorText(line: PressLine, recorded: string, set: number): string;   // M4; T7
 ```
 
 The kind's `name` is `TASK_KIND` and its `form` is `whole`. Until M7 it gives no `stage` and no `known`; it never gives `verdict`.
+
+*As built at M3.* `start()` subscribes to `rl10.members`' `onSeen` where Fleet View's reader starts, since the engine is built before `rl10` exists. Linked (`TaskLink`, `linked.ts`) is a generation number, not a flag: a restatement that opens and closes while a read or `open` awaits is a move, and the answer is null. A read asks the source's stamp and the owners before `whole()`, so a machine with no sminos home or no owners loads no spine at the engine's backoff. The watch wakes the engine only where the sessions' part of the stamp or linked moves. `open` empties `store-task-files/` before each copy, a killed daemon's copy with it. The notice key is `store-task-key.json` (`{ v: 1, of, key }`, mode 0600), moved aside at unenrolment and under another authority as `store-synced.json` is, and asked for only where a private open blocking task exists; where that key cannot be had, the read sends no list (logged once). The board's own switch off makes the kind off. The daemon reads `wakeOn` through a dynamic import of `waker.ts`, keeping the waker's dependencies out of mawsd's start; `boardOn` is a static import. The ids a read sent are held from M4 on, with the door's step that reads them (the store's file's `stat` taken before `whole()`).
 
 ### Test support
 
