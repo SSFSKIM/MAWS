@@ -2654,7 +2654,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const attached = card.getByRole('group', { name: 'Attached' });
     await expect(attached.locator('[data-attached-file]')).toHaveCount(1);
     await expect(attached.locator(`[data-attached-file="${run.id}"]`)).toContainText('run.mp4');
-    await expect(card.locator('[data-task-markdown] [data-chip="image"]')).toContainText('elsewhere'); // B7c: an image of no file, its source a path, opens it
+    // B7c: an image of no file, its source a relative path whose asker's session this window holds no record of: refused
+    await expect(card.locator('[data-task-markdown] [data-link-refused]', { hasText: 'elsewhere' })).toHaveAttribute('title', 'Its session isn’t on this Mac');
     await expect(card.locator(`[data-task-event="agent"] [data-attached-file="${picture.id}"] img`)).toHaveAttribute('src', /^blob:/);
     expect(read(picture.id)).toBe(1);
     // K30: at full size, closed by Escape with the keyboard back on the picture

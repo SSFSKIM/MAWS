@@ -185,7 +185,10 @@ describe('the board’s page and a task’s files', () => {
     await opened('t1', ON(), withFiles());
     await act(async () => {});
     expect(card('t1')!.querySelector('[data-attached-file]')).toBeNull();
-    expect(card('t1')!.querySelector('[data-chip="image"]')!.textContent).toContain('the console'); // B7c: an image of no file, its source a path, opens it
+    // B7c: an image of no file, its source a relative path whose asker's session this window holds no record of: refused
+    const image = card('t1')!.querySelector('[data-task-markdown] [data-link-refused]')!;
+    expect(image.textContent).toContain('the console');
+    expect(image.getAttribute('title')).toBe('Its session isn’t on this Mac');
     expect(fake.invoked('taskBoard.file')).toEqual([]);
   });
 
