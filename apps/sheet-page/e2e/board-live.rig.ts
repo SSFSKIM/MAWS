@@ -23,7 +23,7 @@
 // The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M8) adds steps 20 to 29, the dry
 // run's alone too: files the installed sminos copied, drawn and attached on the built page, a block run in a sealed frame,
 // the hourly sweep, and the sminos released before B7 over the store, after a refusal to run on any installed board but
-// the pinned set's.
+// the pinned set's or a later set's that keeps its acts (LATER_SETS).
 //
 // This file is no *.spec.ts, so the page's suite never collects it; its own config,
 // board-live.config.ts, is its whole selection. Every variable has a default (test/support/board-live.ts,
@@ -1236,7 +1236,7 @@ test('the board live: a terminal session assigns the human tasks and is answered
       return path!;
     };
 
-    // ---- 20 (B7's 1): the installed board at the pinned set, its versions; S a member; three assigns refused ---------
+    // ---- 20 (B7's 1): the installed board at the pinned set or a later one, S a member; three assigns refused ---------
     await step(20, 'b7-refusals', async () => {
       const released = await releasedSetOk(scratch); // a SetupFault: the run stops here, the versions not run
       put('20-versions.json', JSON.stringify(released, null, 2));

@@ -42,7 +42,7 @@
 // asker a session the plugin's own start hooks made a member. The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-
 // board-b7-files-html.md, M8) adds steps 15 to 22, the dry run's alone too: files the installed sminos copied, drawn and
 // attached in the built app, a block run in a sealed frame, and the sminos released before B7 over the store, after a
-// refusal to run on any installed board but the pinned set's. The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
+// refusal to run on any installed board but the pinned set's or a later set's that keeps its acts (LATER_SETS). The teardown (Concrete Steps' 9) closes the app, which ends its daemon and
 // hosts, sweeps every process that carries the scratch's marks, and removes the scratch only when a scan shows none left.
 // The engine daemon's directory outside the scratch (/tmp/cc-daemon-<uid>) is listed before and after: nothing of this
 // run should start one, so a new entry of the scratch's name is a fault, removed only once the run's last step settled,
@@ -1366,7 +1366,7 @@ test('the board in the MAWS app, and the sessions MAWS runs told of what the own
       watchReports();
     };
 
-    // ---- 15 (B7's 1 and 2): the installed board at the pinned set, its versions; S a member; the app launched with the
+    // ---- 15 (B7's 1 and 2): the installed board at the pinned set or a later one, S a member; the app launched with the
     // rig's name and its seam log; as S, a needed task with the PNG and the MP4 and a body that places one, runs a block
     // and colours a word, and a second with the same PNG and no body -------------------------------------------------
     await step(15, 'b7-assigned', async () => {

@@ -16,7 +16,7 @@ import {
   readerSetProblem, reopenMadeProblems, SET_B6, sendingsOf, standInRecord, startHookCommands, startPayload, tasksNotices,
   LIVE_LAST_STEP, latencyVerdict, logControlProblems, memberProblem, partialOf, recordedOf, showHistoryProblem, withdrawnThenReopenedProblem,
   reopenEvidence, softFailure, writerAliases, doneFromCard, namingProcesses,
-  OLDER_SMINOS, olderSminosProblem, pinnedSet, releasedSetProblem, shownFilePath,
+  LATER_SETS, OLDER_SMINOS, olderSminosProblem, pinnedSet, releasedSetProblem, shownFilePath,
 } from './board-live';
 import { SET_REOPENS } from '@shared/task-board/model';
 
@@ -837,16 +837,28 @@ describe('B7’s steps: the installed board held to the pin, the older sminos, a
   });
 
   it('takes an installed board whose reader gives the pinned set and whose manifest carries its version and digest, and names why it refuses any other', () => {
-    expect(releasedSetProblem(reader(7), manifest(7, pin.digest), pin)).toBeNull();
-    expect(releasedSetProblem(`${reader(7)}\n`, manifest(7, pin.digest), pin), 'a trailing line ending').toBeNull();
-    expect(releasedSetProblem(reader(6), manifest(7, pin.digest), pin)).toMatch(/gives set 6, not the pinned set’s 7/);
-    expect(releasedSetProblem(reader(8), manifest(7, pin.digest), pin)).toMatch(/gives set 8, not the pinned set’s 7/);
-    expect(releasedSetProblem(JSON.stringify({ v: 1, seq: 0, tasks: [] }), manifest(7, pin.digest), pin)).toMatch(/gives no set/);
-    expect(releasedSetProblem(reader('7'), manifest(7, pin.digest), pin)).toMatch(/gives no set/);
-    expect(releasedSetProblem('usage: sminos task', manifest(7, pin.digest), pin)).toMatch(/reader’s answer is not JSON/);
-    expect(releasedSetProblem(reader(7), manifest(7, 'b'.repeat(64)), pin)).toMatch(/digest b{64}, not the pin’s a{64}/);
-    expect(releasedSetProblem(reader(7), manifest(6, pin.digest), pin)).toMatch(/version 6, not the pinned set’s 7/);
-    expect(releasedSetProblem(reader(7), '{', pin)).toMatch(/MANIFEST\.json is not JSON/);
+    const held = [pin];
+    expect(releasedSetProblem(reader(7), manifest(7, pin.digest), held)).toBeNull();
+    expect(releasedSetProblem(`${reader(7)}\n`, manifest(7, pin.digest), held), 'a trailing line ending').toBeNull();
+    expect(releasedSetProblem(reader(6), manifest(7, pin.digest), held)).toMatch(/gives set 6, not 7/);
+    expect(releasedSetProblem(reader(8), manifest(7, pin.digest), held)).toMatch(/gives set 8, not 7/);
+    expect(releasedSetProblem(JSON.stringify({ v: 1, seq: 0, tasks: [] }), manifest(7, pin.digest), held)).toMatch(/gives no set/);
+    expect(releasedSetProblem(reader('7'), manifest(7, pin.digest), held)).toMatch(/gives no set/);
+    expect(releasedSetProblem('usage: sminos task', manifest(7, pin.digest), held)).toMatch(/reader’s answer is not JSON/);
+    expect(releasedSetProblem(reader(7), manifest(7, 'b'.repeat(64)), held)).toMatch(/digest b{64}, not set 7’s a{64}/);
+    expect(releasedSetProblem(reader(7), manifest(6, pin.digest), held)).toMatch(/version 6, not the reader’s 7/);
+    expect(releasedSetProblem(reader(7), '{', held)).toMatch(/MANIFEST\.json is not JSON/);
+  });
+
+  it('takes a later set that keeps the pin’s acts under its own digest alone, and set 8 is one', () => {
+    const later = { set: 8, digest: 'c'.repeat(64) };
+    const held = [pin, later];
+    expect(releasedSetProblem(reader(8), manifest(8, later.digest), held)).toBeNull();
+    expect(releasedSetProblem(reader(7), manifest(7, pin.digest), held), 'the pin still').toBeNull();
+    expect(releasedSetProblem(reader(8), manifest(8, pin.digest), held), 'a later set under the pin’s digest').toMatch(/digest a{64}, not set 8’s c{64}/);
+    expect(releasedSetProblem(reader(8), manifest(7, pin.digest), held), 'a reader and a manifest of two sets').toMatch(/version 7, not the reader’s 8/);
+    expect(releasedSetProblem(reader(9), manifest(9, 'd'.repeat(64)), held), 'a set not named is refused').toMatch(/gives set 9, not 7 or 8/);
+    expect(LATER_SETS).toEqual([{ set: 8, digest: 'e6aa0063ec784e88f82d027e030aac5a989d22744e1a63381dd8077fd161173c' }]);
   });
 
   it('names the last sminos release before B7’s M1 by its release commit, and refuses an archive that is not it', () => {
