@@ -20,13 +20,15 @@ export const tid = (n: number) => `7d000000-0000-4000-8000-${String(n).padStart(
 export const cid = (n: number) => `c0ffee00-0000-8000-8000-${String(n).padStart(12, '0')}`;
 export const app = (n: number) => `a99a0000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
-/** A row of `sminos list --org --json` for session `n` of this machine, as sminos prints one (fields beyond F3's among it). */
+/** A row of `sminos list --org --json` for session `n` of this machine, as sminos 1.89.0 prints one (fields beyond F3's among it). */
 export function row(n: number, fields: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     session: sid(n), alias: `seat-${n}`, short: sid(n).slice(0, 8), machine: HERE, local: true, project: 'work', project_id: 'p-1', project_kind: 'hub',
     kind: 'seat', opened: 'spawned', thread: tid(n), former: [], origin: { kind: 'terminal' }, by_machine: null, first_joined: '2026-12-04T10:00:00Z',
     seat: { created: '2026-12-04T10:00:00Z', brief: 'a brief' }, state: 'idle', state_age: 10, released: false, charge: `works on ${n}`, charge_age: 20,
     status: 'reading', summary: { doing: `summary of ${n}` }, summary_age: 30, channels: [], owners: [OWNER], cwd: '/scratch/work', engine: { kind: 'claude' },
+    // sminos 1.89.0 (doperpowers #765): the session that wrote each drawn field, here the row's own
+    summary_session: sid(n), charge_session: sid(n), status_session: sid(n),
     ...fields,
   };
 }

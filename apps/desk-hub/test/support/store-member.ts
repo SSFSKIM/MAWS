@@ -247,7 +247,7 @@ export class StoreMember {
    * name as the body's hash, which the bucket then holds the bytes to. `headers` are added (a seam's, BUCKET_FAULT_HEADER). */
   async upload(way: Way, machine: string, bytes: Uint8Array, name: Hex64 = createHash('sha256').update(bytes).digest('hex'), headers: Record<string, string> = {}): Promise<Answered> {
     const path = storeUploadPath(machine, name);
-    const body = bytes as unknown as BodyInit;
+    const body = bytes as unknown as NonNullable<RequestInit['body']>; // RequestInit, not the DOM's BodyInit: the root's Node project reads this file too
     if (way === 'browser') {
       const response = await this.hub.mf().dispatchFetch(`${SITE_ORIGIN}${path}`, {
         method: 'PUT',
