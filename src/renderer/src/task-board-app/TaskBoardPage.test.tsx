@@ -2,7 +2,7 @@
 // the window's store and the window's host, with a client the test answers. The page at the task the layout's page
 // carries, a choice that opens the page at another and keeps it mounted, an address that writes nothing, the wake's box
 // as the board's state says, and no new act on a card read before the link to this machine's daemon last came back.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
@@ -301,7 +301,9 @@ describe('the board’s page and the person’s files', () => {
 // registered `openFile` (tools/code/open-file.ts's, in the app), for the session that wrote the link's words: the
 // record on this machine whose engine session the task records (the body's asker, a comment's author), or one that went
 // on from it (board 940's `continuedFrom`), whose working folder a relative path resolves against there. A session with
-// no record here falls back to the one the main area shows, and with none to this machine's latest session.
+// no record here opens an absolute path alone, for the one the main area shows, and with none this machine's latest
+// session; a relative path is then refused, never resolved against an unrelated session's folder. A Command-click opens
+// in the main area, as the chip's does.
 describe('a card’s path link (B7c)', () => {
   const ASKED_BY = pinTask().askers[0]!.session;
   const HELPER = '5eed0000-0000-4000-8000-0000000000b2';
@@ -315,7 +317,8 @@ describe('a card’s path link (B7c)', () => {
   });
   afterEach(() => unregister());
   const sessions = (...records: ReturnType<typeof record>[]) => act(() => useSessions.setState({ records: new Map(records.map((entry) => [entry.appId, entry])) }));
-  const press = (selector: string) => act(() => fireEvent.click(card('t1')!.querySelector(selector)!));
+  const press = (selector: string, init: { metaKey?: boolean } = {}) => act(() => fireEvent.click(card('t1')!.querySelector(selector)!, init));
+  const BESIDE = { main: false }; // a plain click: beside the chat, as the transcript's chip opens
   const pressBody = () => {
     for (const path of ['/abs/x.md', '/abs/x.png', 'rel/x.md']) press(`[data-task-markdown] [data-chip="path"][data-path="${path}"]`);
     press('[data-task-markdown] [data-chip="image"][data-path="shots/d.png"]');
@@ -331,11 +334,25 @@ describe('a card’s path link (B7c)', () => {
     pressBody();
     press('[data-task-event="agent"] [data-chip="path"][data-path="notes/e.md"]');
     expect(openFile.mock.calls).toEqual([
-      ['/abs/x.md', undefined, asker],
-      ['/abs/x.png', 3, asker],
-      ['rel/x.md', undefined, asker],
-      ['shots/d.png', undefined, asker],
-      ['notes/e.md', undefined, 'helper'],
+      ['/abs/x.md', undefined, asker, BESIDE],
+      ['/abs/x.png', 3, asker, BESIDE],
+      ['rel/x.md', undefined, asker, BESIDE],
+      ['shots/d.png', undefined, asker, BESIDE],
+      ['notes/e.md', undefined, 'helper', BESIDE],
+    ]);
+  });
+
+  it('opens in the main area at a Command-click, a path link and an image alike, as the transcript’s chip does', async () => {
+    const asker = addressOf(TEST_MACHINE, 'asker' as AppSessionId);
+    sessions(record(asker, { engineSessionId: ASKED_BY as SessionId }));
+    await openedAt(BODY);
+    press('[data-task-markdown] [data-chip="path"][data-path="rel/x.md"]', { metaKey: true });
+    press('[data-task-markdown] [data-chip="image"][data-path="shots/d.png"]', { metaKey: true });
+    press('[data-task-markdown] [data-chip="path"][data-path="rel/x.md"]');
+    expect(openFile.mock.calls).toEqual([
+      ['rel/x.md', undefined, asker, { main: true }],
+      ['shots/d.png', undefined, asker, { main: true }],
+      ['rel/x.md', undefined, asker, BESIDE],
     ]);
   });
 
@@ -346,14 +363,29 @@ describe('a card’s path link (B7c)', () => {
     expect(openFile.mock.calls.map((call) => call[2])).toEqual(['later', 'later', 'later', 'later']);
   });
 
-  it('falls back, where no session of this machine is the writer’s, to the one the main area shows, and with none to the latest', async () => {
+  it('falls back, where no session of this machine is the writer’s, for an absolute path alone: to the one the main area shows, and with none to the latest', async () => {
     sessions(record('older', { engineSessionId: 'eng-older' as SessionId, updatedAt: '2026-11-01T10:00:00.000Z' }), record('latest', { engineSessionId: 'eng-latest' as SessionId, updatedAt: '2026-11-20T10:00:00.000Z' }), record('gone', { engineSessionId: 'eng-gone' as SessionId, archived: true, updatedAt: '2026-11-30T10:00:00.000Z' }));
     await openedAt(BODY);
     press('[data-task-markdown] [data-chip="path"][data-path="/abs/x.md"]');
-    expect(openFile.mock.calls).toEqual([['/abs/x.md', undefined, 'latest']]);
+    expect(openFile.mock.calls).toEqual([['/abs/x.md', undefined, 'latest', BESIDE]]);
     act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: 'older' as AppSessionId }));
     act(() => openTaskBoard('t1'));
     press('[data-task-markdown] [data-chip="path"][data-path="/abs/x.md"]');
-    expect(openFile.mock.calls.at(-1)).toEqual(['/abs/x.md', undefined, 'older']);
+    expect(openFile.mock.calls.at(-1)).toEqual(['/abs/x.md', undefined, 'older', BESIDE]);
+  });
+
+  it('refuses a relative path where no session of this machine is the writer’s, its title saying so, and draws it open once the writer’s session arrives', async () => {
+    sessions(record('latest', { engineSessionId: 'eng-latest' as SessionId }));
+    await openedAt(BODY);
+    for (const name of ['c', 'd']) {
+      const link = within(card('t1')!.querySelector('[data-task-markdown]')!).getByText(name).closest('[data-link-refused]')!;
+      expect(link.getAttribute('title')).toBe('Its session isn’t on this Mac');
+      act(() => fireEvent.click(link));
+    }
+    expect(card('t1')!.querySelector('[data-chip="path"][data-path="rel/x.md"]')).toBeNull();
+    expect(openFile).not.toHaveBeenCalled(); // never against an unrelated session's folder
+    sessions(record('latest', { engineSessionId: 'eng-latest' as SessionId }), record('asker', { engineSessionId: ASKED_BY as SessionId }));
+    press('[data-task-markdown] [data-chip="path"][data-path="rel/x.md"]');
+    expect(openFile.mock.calls).toEqual([['rel/x.md', undefined, 'asker', BESIDE]]);
   });
 });

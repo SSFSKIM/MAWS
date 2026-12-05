@@ -71,6 +71,18 @@ describe('names, with providers of named text', () => {
       await expect(answer).resolves.toBe(false);
       expect(ended).toBe(true);
     });
+
+    it('admits nothing from an answer that came after the patience ran out, its timer not yet run', async () => {
+      const late = provider(async () => {
+        vi.setSystemTime(Date.now() + 1_500); // a stretch past the deadline that let no timer run
+        return [{ text: `[x](${P})`, base: null }];
+      });
+      const named = createNamedPaths({ transcript: async () => null, providers: [late], bounds: { waitMs: 1_000 } });
+      const answer = named.names(S, P);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(answer).resolves.toBe(false);
+      expect(late.asked).toEqual([S]);
+    });
   });
 
   describe('beside a transcript', () => {

@@ -3,7 +3,7 @@
 // sent, and a board read a window made feeds the watch. The service and the watch are scripted here; the daemon's suite
 // (src/mawsd/process-task-board-wire.test.ts) holds the same over the real service and the board's stand-in. B7 (§32): a
 // file's page and a staging's four steps are the service's, a piece handed on as the bytes its base64 says. B7c: a closed
-// read a window made is handed to `onClosed` as well.
+// read and a task's read a window made are handed to the board's named text as well.
 import { describe, expect, it } from 'vitest';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { BoardActResult, BoardRead, TaskRead } from '@shared/task-board/model';
@@ -63,10 +63,10 @@ function wired() {
   };
   const watch: BoardWatch = { state: () => STATE, snapshot: () => null, onRead: () => () => {}, onStamp: () => () => {}, feed: (read) => void fed.push(read), stop: () => {} };
   const handlers = new Map<string, (input: never, context: never) => unknown>();
-  const closedTaken: BoardRead[] = [];
-  registerTaskBoard(service, watch, ((name: string, handler: (input: never, context: never) => unknown) => void handlers.set(name, handler)) as never, (read) => void closedTaken.push(read));
+  const taken: (BoardRead | TaskRead)[] = [];
+  registerTaskBoard(service, watch, ((name: string, handler: (input: never, context: never) => unknown) => void handlers.set(name, handler)) as never, { takeClosed: (read) => void taken.push(read), takeTask: (read) => void taken.push(read) });
   const call = (name: string, input: unknown) => handlers.get(name)!(input as never, { remote: false } as never);
-  return { calls, fed, closedTaken, handlers, call };
+  return { calls, fed, taken, handlers, call };
 }
 
 describe('the taskBoard handlers', () => {
@@ -83,7 +83,7 @@ describe('the taskBoard handlers', () => {
     expect(await at.call('taskBoard.task', { task: 't7' })).toEqual(TASK);
     expect(at.fed).toEqual([BOARD]); // only the open board is the watch's
     expect(at.calls).toEqual([['board'], ['closed'], ['task', 't7']]);
-    expect(at.closedTaken).toEqual([CLOSED]); // the Task Board's B7c: a closed read a window made is handed on, the board's named text's
+    expect(at.taken).toEqual([CLOSED, TASK]); // the Task Board's B7c: a closed read and a task's read a window made are handed on, the board's named text's
   });
 
   it('hands the service the lines as the strings the window sent, and answers its result', async () => {

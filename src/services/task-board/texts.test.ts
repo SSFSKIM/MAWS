@@ -2,7 +2,7 @@
 // bodies of the tasks S asked and S's own comments on any task, open or closed, each with S's working folder for a
 // relative link's base, as the board's own record says who wrote them, matched in the daemon against S's engine sessions
 // (its record's engine session and the ones it went on from). Read from the watch's held snapshot and the closed reads
-// a window made, so neither a check nor a board change runs sminos. Through files' named paths, the owner's case: a path
+// and detail reads a window made, so neither a check nor a board change runs sminos. Through files' named paths, the owner's case: a path
 // under a dot folder of home, linked in an agent's task body, is admitted for the asker's session.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
@@ -86,20 +86,47 @@ describe('the task board’s named text', () => {
     expect(await textsOf(texts, S)).toEqual([[`[shot](${SHOT})`, '/work/asker']]);
   });
 
-  it('holds the closed tasks a window read: a withdrawal’s note and a comment, each read replacing the last, a failed one holding none', async () => {
-    const closed = task('t9', { state: 'withdrawn', body: 'Old body [b](/x/b.md)', closed: { how: 'withdrawn', seq: 8, at: '2026-11-27T16:20:00.000Z', text: 'Not needed: [w](/x/w.md)' }, comments: [comment(7, ASKER, 'Before: [c](/x/c.md)')] });
+  it('holds the closed tasks a window read: a withdrawal’s note and a comment, kept as the transcript keeps what was said', async () => {
+    const closed = task('t9', { state: 'withdrawn', revision: 3, body: 'Old body [b](/x/b.md)', closed: { how: 'withdrawn', seq: 8, at: '2026-11-27T16:20:00.000Z', text: 'Not needed: [w](/x/w.md)' }, comments: [comment(7, ASKER, 'Before: [c](/x/c.md)')] });
     const { texts, read } = fixture(snapshotOf(8, []));
     made.push(texts);
     expect(await textsOf(texts, S)).toEqual([]); // no window has read the closed tasks
     texts.takeClosed({ ok: true, board: snapshotOf(8, [closed]) });
     expect((await textsOf(texts, S))?.map(([text]) => text)).toEqual(['Old body [b](/x/b.md)', 'Before: [c](/x/c.md)', 'Not needed: [w](/x/w.md)']);
-    read(snapshotOf(9, [])); // a write: the closed tasks read before stand
+    read(snapshotOf(9, [])); // a write that does not list it: the closed task stands
+    texts.takeClosed({ ok: true, board: snapshotOf(9, []) }); // pruned from the closed list: its words were said, and stand
+    texts.takeClosed({ ok: false, why: 'failed', detail: 'no sminos' } as BoardRead); // a failed read changes nothing
     expect(await textsOf(texts, S)).toHaveLength(3);
-    texts.takeClosed({ ok: true, board: snapshotOf(9, []) });
-    expect(await textsOf(texts, S)).toEqual([]);
-    texts.takeClosed({ ok: true, board: snapshotOf(9, [closed]) });
-    texts.takeClosed({ ok: false, why: 'failed', detail: 'no sminos' } as BoardRead);
-    expect(await textsOf(texts, S)).toEqual([]);
+  });
+
+  it('drops a closed copy once an open read lists the task at its revision or later: a reopened task’s revised body is the one that counts', async () => {
+    const was = task('t9', { revision: 3, state: 'done', body: `Was: [old](${SHOT})`, closed: { how: 'done', seq: 8, at: '2026-11-27T16:20:00.000Z', text: '' } });
+    const { texts, read } = fixture(snapshotOf(8, []));
+    made.push(texts);
+    texts.takeClosed({ ok: true, board: snapshotOf(8, [was]) });
+    const named = createNamedPaths({ transcript: async () => null, providers: [texts] });
+    expect(await named.names(S, SHOT)).toBe('counted');
+    read(snapshotOf(9, [task('t9', { revision: 2, body: 'An open read older than the close' })]));
+    expect(await named.names(S, SHOT)).toBe('counted'); // a read older than the closed copy supersedes nothing
+    read(snapshotOf(10, [task('t9', { revision: 4, body: 'Reopened, revised: nothing linked' })]));
+    expect(await named.names(S, SHOT)).toBe(false);
+    expect(await textsOf(texts, S)).toEqual([['Reopened, revised: nothing linked', '/work/asker']]);
+  });
+
+  it('takes a closed task from a detail read a window made, so a card that closed while open keeps its link; an older read replaces nothing', async () => {
+    const open = task('t1', { revision: 2, body: 'Open: nothing linked yet', comments: [] });
+    const { texts, read } = fixture(snapshotOf(4, [open]));
+    made.push(texts);
+    const named = createNamedPaths({ transcript: async () => null, providers: [texts] });
+    read(snapshotOf(5, [])); // it closed: the open list no longer holds it
+    const closed = task('t1', { revision: 4, state: 'done', body: 'Open: nothing linked yet', comments: [comment(5, ASKER, `Done: [shot](${SHOT})`)], closed: { how: 'done', seq: 5, at: '2026-11-27T16:30:00.000Z', text: '' } });
+    texts.takeTask({ ok: true, seq: 5, task: closed });
+    expect(await named.names(S, SHOT)).toBe('counted');
+    texts.takeTask({ ok: true, seq: 4, task: { ...closed, revision: 3, comments: [] } }); // an older read of it
+    expect(await named.names(S, SHOT)).toBe('counted');
+    texts.takeTask({ ok: true, seq: 5, task: open }); // a detail read of an open task holds nothing of its own
+    texts.takeTask({ ok: true, task: null });
+    expect(await textsOf(texts, S)).toHaveLength(2);
   });
 
   it('follows the board’s change, from the watch’s reads alone', async () => {
@@ -122,6 +149,7 @@ describe('the task board’s named text', () => {
     texts.stop();
     read(snapshotOf(4, [task('t1', { body: `[shot](${SHOT})` })]));
     texts.takeClosed({ ok: true, board: snapshotOf(4, [task('t9', { state: 'done', body: `[old](${SHOT})` })]) });
+    texts.takeTask({ ok: true, seq: 4, task: task('t8', { state: 'done', body: `[old](${SHOT})` }) });
     expect(await textsOf(texts, S)).toEqual([]);
   });
 });

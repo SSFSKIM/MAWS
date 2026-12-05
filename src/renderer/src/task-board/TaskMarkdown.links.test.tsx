@@ -33,13 +33,19 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function draw(markdown: string, opts: { openPath?: boolean; files?: readonly BoardFile[]; file?: AttachedFileHost['file'] } = {}) {
+function draw(markdown: string, opts: { openPath?: boolean; files?: readonly BoardFile[]; file?: AttachedFileHost['file']; writerHere?: boolean } = {}) {
   const opened: [string, number | undefined, string][] = [];
+  const mains: (boolean | undefined)[] = []; // each open's placement: the main area (a Command-click) or beside the chat
   const asked: string[] = [];
   const file: AttachedFileHost['file'] = opts.file ?? ((id) => (asked.push(id), Promise.resolve({ ok: true, url: `blob:test/${id.slice(0, 1)}`, release: () => {} })));
-  const host = { openLink: () => {}, file, ...(opts.openPath !== false && { openPath: (path: string, line: number | undefined, session: string) => void opened.push([path, line, session]) }) };
+  const host = {
+    openLink: () => {},
+    file,
+    ...(opts.openPath !== false && { openPath: (path: string, line: number | undefined, session: string, options?: { main?: boolean }) => void (opened.push([path, line, session]), mains.push(options?.main)) }),
+    ...(opts.writerHere !== undefined && { writerHere: (session: string) => (session === ASKER ? opts.writerHere! : true) }),
+  };
   const view = render(<TaskMarkdown markdown={markdown} host={host} session={ASKER} files={opts.files ?? FILES} />);
-  return { view, opened, asked };
+  return { view, opened, mains, asked };
 }
 
 const pathLink = (root: ParentNode, path: string) => root.querySelector(`[data-chip="path"][data-path="${path}"]`) as HTMLElement | null;
@@ -78,6 +84,35 @@ describe('a path link where the host opens paths (the app)', () => {
     ]);
     expect(screen.getByText('web').closest('[data-link-refused]')).not.toBeNull();
     expect(view.container.querySelectorAll('img')).toHaveLength(0); // nothing is loaded
+  });
+
+  it('places the open as the transcript’s chip does: beside the chat, and in the main area at a Command-click, a path link and an image alike', () => {
+    const { view, opened, mains } = draw('[a](/abs/x.md) ![b](/abs/b.png)');
+    fireEvent.click(pathLink(view.container, '/abs/x.md')!);
+    fireEvent.click(pathLink(view.container, '/abs/x.md')!, { metaKey: true });
+    const image = view.container.querySelector('[data-chip="image"][data-path="/abs/b.png"]')!;
+    fireEvent.click(image);
+    fireEvent.click(image, { metaKey: true });
+    expect(opened.map(([path]) => path)).toEqual(['/abs/x.md', '/abs/x.md', '/abs/b.png', '/abs/b.png']);
+    expect(mains).toEqual([false, true, false, true]);
+  });
+
+  it('where the writer’s session is not on this machine, opens an absolute path and refuses a relative one, its title saying so', () => {
+    const { view, opened } = draw('[abs](/abs/x.md) [rel](docs/notes.md) [line](src/y.ts:42) ![shot](shots/x.png) ![far](/abs/far.png) [console](console.png)', { writerHere: false });
+    fireEvent.click(pathLink(view.container, '/abs/x.md')!);
+    fireEvent.click(view.container.querySelector('[data-chip="image"][data-path="/abs/far.png"]')!);
+    expect(opened).toEqual([
+      ['/abs/x.md', undefined, ASKER],
+      ['/abs/far.png', undefined, ASKER],
+    ]);
+    for (const name of ['rel', 'line', 'shot']) {
+      const link = screen.getByText(name).closest('[data-link-refused]')!;
+      expect(link).not.toBeNull();
+      expect(link.getAttribute('title')).toBe('Its session isn’t on this Mac');
+      fireEvent.click(link);
+    }
+    expect(opened).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'console' })).not.toBeNull(); // a file of the task opens as ever
   });
 
   it('leaves a web link and a mailto: as they were', () => {
