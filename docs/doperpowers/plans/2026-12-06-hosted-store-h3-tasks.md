@@ -340,6 +340,8 @@ export function taskNoticeId(task: string, opening: number): string;            
 export function privateNoticeId(key: Uint8Array, task: string, opening: number): string;              // T5: a count's
 export function taskNotice(task: StoreTask): StoreNotice | undefined;                                 // T5: open and blocking; the line cut by T3
 export function taskRecord(printed: Record<string, unknown>, read: StoreTask, wakesMaws: boolean): StoreRecord;
+export function taskStub(read: StoreTask): StoreStub;                                                 // T3: the title cut, the state
+export function cutTitle(title: string): string;                                                      // T3: at most 240 UTF-16 units, never through a code point
 ```
 
 `taskRecord`'s result passes `isStoreRecord`. A file's `type` is the reader's `kind`, its `size` the reader's `bytes`.
@@ -372,24 +374,32 @@ export type TaskSource = {
   hand(text: string): Promise<TaskHanded>;
   file(id: string, offset: number, length: number): Promise<BoardFileRead>;
 };
-export type TaskStoreOptions = { source: TaskSource; on: boolean; timing?: Partial<typeof TASK_STORE_TIMING> };
 export const TASK_STORE_TIMING = { linkWaitMs: 10_000 } as const;
+export type TaskStoreTiming = { -readonly [K in keyof typeof TASK_STORE_TIMING]: number };   // numbers, as FV2's timings are
+export type TaskStoreOptions = { source: TaskSource; on: boolean; timing?: Partial<TaskStoreTiming> };
 
 // src/services/task-board/service.ts
 export interface TaskBoardStore {
   whole(): Promise<({ ok: true } & TaskWhole) | { ok: false; why: BoardUnreadable; detail: string }>;
   handLine(text: string): Promise<TaskHanded>;
 }
-export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles & TaskBoardStore;
+export function createTaskBoardServiceWithStore(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles & TaskBoardStore;   // what the spine builds and holds
+export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles;                       // B7's type, kept: a wrapper of the above
+
+// src/services/task-board/stamp.ts
+export function boardStampNow(home: string): string;     // boardStamp's wording by a synchronous stat; what statNow() answers
 
 // src/mawsd/task-store-seam.ts
 export const STORE_TASKS_DEFAULT_ON = false;
+export const STORE_TASKS_MARKER = 'store-tasks-was-on';
 export type TaskSeamOwn = { home(): Promise<string | null>; boardOn(): Promise<boolean>; wakeOn(): Promise<boolean>; profile: string; today?(): string };
 export function taskSource(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn): TaskSource;
 export function taskExtras(spine: Pick<LazySpine, 'ensure'>, own: TaskSeamOwn, env: Readonly<Record<string, string | undefined>>, log: (line: string) => void): { tasks?: TaskStoreOptions };
 ```
 
 `BoardFileRead` and `BoardUnreadable` are `src/shared/task-board/model.ts`'s, imported as types.
+
+*As built at M2.* The widened service is a second name, `createTaskBoardServiceWithStore`, and `createTaskBoardService` keeps B7's type as a wrapper of it: widening the first name's type broke an `as` cast in `watch.test.ts`, which clause 15 forbids editing. A merge of master that edits the service function's header lands on the `WithStore` function. `readStoreTask` also refuses a task RFC 8785 cannot write, a closed task with no `closed.at` and a file `isStoreBytes` refuses; T3's file order (own, then comments' and outcomes' newest first) holds always, not only past 64. `handLine` skips printed lines that are not JSON objects and answers `{ ran: false, why: 'not-one-line' }` for a text holding a line break. `whole()` takes `set` only as a positive integer (absent: null). The seam's stamp is `<boardStamp>|<local date>|wakes` or `…|no-wake`; its watch follows `<home>/tasks` alone; it asks the home and both switches once each. The marker is written whenever the kind is on; a failed write is logged by its code and the kind still turns on.
 
 ### The kind (`src/endpoint/tasks/kind.ts`)
 
