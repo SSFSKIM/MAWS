@@ -167,8 +167,8 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
     m.records.put(member(1, { owners, channels: [cid(1)] }));
     m.records.put(member(2, { owners: ['@machine'], channels: [cid(1)] }));
     m.source.rows = [
-      // written as the listing is read: the session's own, so sent at its first sight (F3)
-      row(1, { alias: 'secret-alias', charge: 'secret works-on', charge_age: 0, summary: { doing: 'secret summary' }, summary_age: 0, channels: [cid(1)], owners }),
+      // the works-on line its own name (no age), so sent (F3); a summary is never sent (F3, doperpowers #765)
+      row(1, { alias: 'secret-alias', charge: 'secret works-on', charge_age: null, summary: { doing: 'secret summary' }, channels: [cid(1)], owners }),
       row(2, { channels: [cid(1)], origin: { kind: 'sminos-spawn', spawnerSession: sid(1) } }),
     ];
     m.source.shows.set(
@@ -179,7 +179,7 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
       }),
     );
   }
-  const FIVE = [sid(1), tid(1), 'secret-alias', 'secret works-on', 'secret summary'];
+  const SECRETS = [sid(1), tid(1), 'secret-alias', 'secret works-on']; // and its summary, which is never sent (F3)
 
   it('from the sync after it turns private, the bytes uploaded hold none of its ids, alias, works-on line or summary', async () => {
     const m = await machine();
@@ -189,13 +189,14 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
     d.connect();
     await until(() => sessionsHeld(m.hub).length === 2 && channelsHeld(m.hub).length === 1, 'both held');
     await d.idle();
-    for (const word of FIVE) expect(uploaded(m.hub)).toContain(word); // the control: the search finds them before the turn
+    for (const word of SECRETS) expect(uploaded(m.hub)).toContain(word); // the control: the search finds them before the turn
+    expect(uploaded(m.hub)).not.toContain('secret summary'); // withheld until sminos names its writer (doperpowers #765)
     const before = m.hub.seen.length;
     m.records.put(member(1, { access: 'private', channels: [cid(1)] }));
     await until(() => sessionsHeld(m.hub).length === 1 && !JSON.stringify(channelsHeld(m.hub)).includes(tid(1)), 'the private session cut');
     await d.idle();
     const after = JSON.stringify(m.hub.seen.slice(before).map((s) => s.body));
-    for (const word of FIVE) expect(after).not.toContain(word);
+    for (const word of SECRETS) expect(after).not.toContain(word);
     expect(bodyOf<SessionBody>(sessionsHeld(m.hub)[0]!).row.origin).toEqual({ kind: 'sminos-spawn', spawnerSession: null });
   });
 
@@ -209,7 +210,7 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
     const own = sessionsHeld(m.hub).find((r) => r.envelope.id === sid(1))!;
     expect(own.envelope.whose).toMatchObject({ owners: [OWNER] }); // not served to OTHER
     const channels = JSON.stringify(channelsHeld(m.hub));
-    for (const word of FIVE) expect(channels).not.toContain(word);
+    for (const word of SECRETS) expect(channels).not.toContain(word);
     const spawned = sessionsHeld(m.hub).find((r) => r.envelope.id === sid(2))!;
     expect(spawned.envelope.whose).toMatchObject({ owners: [OWNER, OTHER].sort() });
     expect(JSON.stringify(spawned)).not.toContain(sid(1));
@@ -223,7 +224,7 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
     d.connect();
     await until(() => sessionsHeld(m.hub).length === 2 && channelsHeld(m.hub).length === 1, 'both held');
     const channels = JSON.stringify(channelsHeld(m.hub));
-    for (const word of FIVE) expect(channels).not.toContain(word);
+    for (const word of SECRETS) expect(channels).not.toContain(word);
     expect(bodyOf<ChannelBody>(channelsHeld(m.hub)[0]!).lead).toMatchObject({ thread: null, cut: true });
   });
 });
@@ -776,27 +777,5 @@ describe('M2’s review', () => {
     await reader!.ask();
     expect(reader!.mark()).not.toBeNull();
     expect(reader!.of(tid(1))).toEqual({ session: sid(5) });
-  });
-  it('a session’s first sight on its thread is kept across a restart, so what it wrote since is still its own', async () => {
-    const m = await machine();
-    m.records.put(member(1));
-    m.source.rows = [row(1, { summary: { doing: 'at first sight' }, summary_age: 0, charge_age: 0 })];
-    const first = m.start();
-    m.records.link();
-    first.d.connect();
-    await until(() => sessionsHeld(m.hub).length === 1, 'the first read');
-    expect(bodyOf<SessionBody>(sessionsHeld(m.hub)[0]!).row.summary).toEqual({ doing: 'at first sight' });
-    await first.d.idle();
-    await first.stop();
-    await sleep(300);
-    // written after the first sight and before this read: the session's own only if its first sight was kept
-    m.source.rows = [row(1, { state: 'working', summary: { doing: 'written since' }, summary_age: 0.1, charge: 'a line since', charge_age: 0.1 })];
-    const second = m.start();
-    m.records.link();
-    second.d.connect();
-    second.reader!.acted(); // a read owed, as after an act: nothing of the records moved
-    await until(() => bodyOf<SessionBody>(sessionsHeld(m.hub)[0]!).row.state === 'working', 'the read after the restart');
-    const sent = bodyOf<SessionBody>(sessionsHeld(m.hub)[0]!).row;
-    expect([sent.summary, sent.charge]).toEqual([{ doing: 'written since' }, 'a line since']);
   });
 });

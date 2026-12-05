@@ -32,7 +32,7 @@ import type { StoreOf } from '../state/store';
 import type { KindRead } from '../store/kind';
 import type { FleetPace } from './kept';
 import type { ChannelDoor } from './press';
-import { AGES, digest, EVERY_THREAD, fromThread, MACHINE, recut, resolveOwners, rowDigest, seenOnThreads, select, steady, type Ages, type HeldSession, type Selection } from './select';
+import { AGES, digest, EVERY_THREAD, MACHINE, recut, resolveOwners, rowDigest, select, steady, type Ages, type HeldSession, type Selection } from './select';
 
 /** What the reader reads of the endpoint's records (`rl10.members`). */
 export type FleetRecords = {
@@ -231,9 +231,6 @@ export class FleetReader implements ThreadSource {
     const pace = this.#paceNow();
     const now = this.#deps.now();
     const readAt = isoOf(rows.readAt, now);
-    // F3: what sminos may draw from the thread's other sessions, cleared or null, before the ages are steadied
-    pace.seen = seenOnThreads(rows.rows, pace.seen, readAt);
-    fromThread(sel.sent, pace.seen, readAt);
     const records: StoreRecord[] = [];
     const sessions: FleetPace['sessions'] = {};
     for (const s of sel.sent) {
@@ -550,7 +547,7 @@ export class FleetReader implements ThreadSource {
   #paceNow(c?: string): FleetPace {
     this.#load();
     if (this.#pace === null) {
-      this.#pace = { v: 1, churn: { value: c ?? this.#digests(this.#machine ?? []).c, at: this.#deps.now(), trail: null }, owed: { session: 0, channel: 0 }, basis: '', sessions: {}, seen: {}, channels: {}, follow: { session: null, channel: null, arrivals: {}, shows: 0 } };
+      this.#pace = { v: 1, churn: { value: c ?? this.#digests(this.#machine ?? []).c, at: this.#deps.now(), trail: null }, owed: { session: 0, channel: 0 }, basis: '', sessions: {}, channels: {}, follow: { session: null, channel: null, arrivals: {}, shows: 0 } };
       this.#save();
     }
     return this.#pace;
