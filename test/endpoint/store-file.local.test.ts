@@ -26,7 +26,9 @@ import {
   type Hex64,
   type PressFate,
   type PressLine,
+  type StoreAnswersCall,
   type StoreIndex,
+  type StorePressesAnswer,
   type StoreRead,
   type StoreRecord,
 } from 'org-protocol';
@@ -79,14 +81,26 @@ class Wire {
   loseAnswers = false;
   /** A press's file fetched from the hub arrives with its first byte changed, where set. */
   corrupt = false;
+  /** The press keys of each answers call, as it went out and was answered (`sent`) or was lost (`lost`). */
+  readonly sent: string[] = [];
+  readonly lost: string[] = [];
+  /** The press keys the hub handed the machine, each presses call's in order. */
+  readonly handed: string[] = [];
 
   readonly fetch: typeof fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
     if (url.pathname.startsWith('/machine/store/')) this.calls.push(`${method} ${url.pathname}`);
     if (method === 'PUT' && url.pathname.startsWith(STORE_PATHS.bytes) && this.hold !== null) await this.hold;
-    if (method === 'POST' && url.pathname === STORE_PATHS.answers && this.loseAnswers) throw new TypeError('fetch failed');
+    if (method === 'POST' && url.pathname === STORE_PATHS.answers) {
+      const keys = (JSON.parse(String(init?.body)) as StoreAnswersCall).answers.map((answer) => answer.key);
+      (this.loseAnswers ? this.lost : this.sent).push(...keys);
+      if (this.loseAnswers) throw new TypeError('fetch failed');
+    }
     const response = await fetch(input, init);
+    if (method === 'POST' && url.pathname === STORE_PATHS.presses && response.status === 200) {
+      this.handed.push(...((await response.clone().json()) as StorePressesAnswer).presses.map((handed) => handed.press.key));
+    }
     if (method !== 'GET' || !url.pathname.startsWith(STORE_PATHS.bytes) || !this.corrupt || response.status !== 200) return response;
     const body = await response.arrayBuffer();
     new Uint8Array(body)[0] ^= 0xff;
@@ -188,6 +202,15 @@ function heldR1(m: Machine): StoreRecord {
   return read.records.find((record) => record.envelope.id === 'r1')!;
 }
 
+/** What the kind had done from now, and held staged under `hash`, each time its door was reached: its calls but `admit`. */
+function atDoor(kind: TestKind, hash: Hex64): Array<{ calls: string[]; staged: Buffer | null }> {
+  const seen: Array<{ calls: string[]; staged: Buffer | null }> = [];
+  const path = join(kind.dir, 'staged', hash);
+  const from = kind.calls.length;
+  kind.onDoor = async () => void seen.push({ calls: kind.calls.slice(from).filter((call) => call !== 'admit'), staged: fs.existsSync(path) ? fs.readFileSync(path) : null });
+  return seen;
+}
+
 /** Every file left under the endpoint's scratch directory for presses (none where it was never made). */
 function scratchFiles(m: Machine): string[] {
   const dir = join(m.services.machine.stateDir, 'store-presses');
@@ -232,7 +255,6 @@ describe('the hosted store’s two halves, with a file and a door', () => {
     // The list and the record were taken, the file is still on its way: the member is served neither.
     expect(m.wire.count(`POST ${STORE_PATHS.list}`)).toBeGreaterThan(0);
     expect(m.wire.count(`POST ${STORE_PATHS.records}`)).toBeGreaterThan(0);
-    await sleep(500);
     for (const way of ['app', 'browser'] as const) {
       expect(named(await indexOf(m.ref, way)), way).toEqual([]);
       expect(await recordsOf(m.ref, ['r1'], way), way).toEqual({ v: 1, records: [], rest: [] });
@@ -259,14 +281,14 @@ describe('the hosted store’s two halves, with a file and a door', () => {
     expect((await owner.upload('app', m.ref, picture)).status).toBe(200);
     const line = done(1);
     const press = await owner.press('mac', m.ref, { kind: 'test', record: 'r1', bound: null, bytes: [sha(picture)], lines: [line] });
+    const doors = atDoor(m.kind, sha(picture));
     expect((await owner.send('app', press)).status).toBe(201);
 
     const fate = await answeredFate(m.ref, press.key);
     expect(fate).toEqual(receiptFate(press.key, { verdict: 'applied', revision: 2 }));
-    // The kind's door applied the line once, the file staged as the member uploaded it.
+    // The door was reached once, after the file was staged whole as the member uploaded it, and applied the line once.
+    expect(doors).toEqual([{ calls: ['known', 'stage', 'door'], staged: Buffer.from(picture) }]);
     expect(Object.keys(m.kind.applied)).toEqual([line.key]);
-    expect([m.kind.count('stage'), m.kind.count('door')]).toEqual([1, 1]);
-    expect(Buffer.from(fs.readFileSync(join(m.kindDir, 'staged', sha(picture)))).equals(Buffer.from(picture))).toBe(true);
     // The machine fetched the file once, and keeps nothing of it.
     expect(m.wire.count(`GET ${storeBytesPath(sha(picture))}`)).toBe(1);
     expect(scratchFiles(m)).toEqual([]);
@@ -280,18 +302,25 @@ describe('the hosted store’s two halves, with a file and a door', () => {
     expect((await owner.upload('browser', m.ref, picture)).status).toBe(200);
     const line = done(2);
     const press = await owner.press('browser', m.ref, { kind: 'test', record: 'r1', bound: null, bytes: [sha(picture)], lines: [line] });
+    const doors = atDoor(m.kind, sha(picture));
     m.wire.loseAnswers = true;
-    const posted = m.wire.count(`POST ${STORE_PATHS.answers}`);
     expect((await owner.send('browser', press)).status).toBe(201);
-    // The door applied the line, and the answer, written before it is sent, was sent and lost: the hub holds the press handed.
-    await until(() => m.kind.applied[line.key] !== undefined && m.wire.count(`POST ${STORE_PATHS.answers}`) > posted, 'the door applied and the answer lost');
+    // The door applied the line, and the press's answer, written before it is sent, was sent and lost: the hub holds the
+    // press handed. Its file was fetched once and staged whole before the door was reached.
+    await until(() => m.kind.applied[line.key] !== undefined && m.wire.lost.includes(press.key), 'the door applied and the answer lost');
     const first = m.kind.applied[line.key];
     expect(first).toEqual({ verdict: 'applied', revision: 3 });
+    expect(m.wire.count(`GET ${storeBytesPath(sha(picture))}`)).toBe(1);
+    expect(doors).toEqual([{ calls: ['known', 'stage', 'door'], staged: Buffer.from(picture) }]);
+    expect(m.wire.sent).not.toContain(press.key);
     expect((await fateOf(m.ref, press.key, 'browser')).state).toBe('handed');
 
     await restart(m);
     const fate = await answeredFate(m.ref, press.key, 'browser');
     expect(fate).toEqual(receiptFate(press.key, first));
+    // The hub handed the same press again, and the restarted machine's answer to it went out.
+    expect(m.wire.handed).toContain(press.key);
+    expect(m.wire.sent).toContain(press.key);
     // Answered from the machine's record of answers: no door, no staging, no file fetched; the record as the door left it.
     expect([m.kind.count('known'), m.kind.count('stage'), m.kind.count('door')]).toEqual([0, 0, 0]);
     expect(m.wire.calls.filter((call) => call.startsWith(`GET ${STORE_PATHS.bytes}`))).toEqual([]);
@@ -307,15 +336,16 @@ describe('the hosted store’s two halves, with a file and a door', () => {
     const line = done(3);
     const press = await owner.press('mac', m.ref, { kind: 'test', record: 'r1', bound: null, bytes: [sha(picture)], lines: [line] });
     m.wire.loseAnswers = true;
-    const posted = m.wire.count(`POST ${STORE_PATHS.answers}`);
     expect((await owner.send('app', press)).status).toBe(201);
-    await until(() => m.kind.applied[line.key] !== undefined && m.wire.count(`POST ${STORE_PATHS.answers}`) > posted, 'the door applied and the answer lost');
+    await until(() => m.kind.applied[line.key] !== undefined && m.wire.lost.includes(press.key), 'the door applied and the answer lost');
     const first = m.kind.applied[line.key];
     expect(first).toEqual({ verdict: 'applied', revision: 4 });
 
     await restart(m, () => fs.rmSync(join(m.services.machine.stateDir, 'store-answered.json')));
     const fate = await answeredFate(m.ref, press.key);
     expect(fate).toEqual(receiptFate(press.key, first));
+    expect(m.wire.handed).toContain(press.key);
+    expect(m.wire.sent).toContain(press.key);
     expect(m.kind.count('known')).toBeGreaterThan(0);
     expect([m.kind.count('stage'), m.kind.count('door')]).toEqual([0, 0]);
     expect(m.wire.calls.filter((call) => call.startsWith(`GET ${STORE_PATHS.bytes}`))).toEqual([]);
