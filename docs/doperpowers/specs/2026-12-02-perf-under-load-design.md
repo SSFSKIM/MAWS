@@ -1270,3 +1270,30 @@ Lessons:
 - **Void a window on outside CPU, not on the load average.** The load average voided 29 of 57 windows for work that was not the scene's (DL-44).
 - **A count can measure the scene's own setup.** The hidden-panel window first counted the listings of a release grace the scene itself started; the window now starts after it (DL-48).
 - **A commit is public once a gate runs on it.** One gate pushed a commit that held figures from the owner's machine that were meant to stay with them. It was folded out of the branch, but the pushed copy is GitHub's to purge. Every gate is now preceded by a scan of what it will push.
+
+**Landing 3 (2026-12-05).** What lands:
+- **The engine host gives back a quiet follow two minutes after its session stops being shown (M12).** The older pages of a session MAWS runs come back through its first page when it is shown again; a follow that delivers events is kept.
+- **`git status` follows what can be seen (M19).** A shown checkout is re-read once a minute on a Mac whose file events arrive, and one held only by an off-screen composer is not re-read on a timer; after a missed event, #908's 5 s timing returns for a day.
+- **The diagnostics read main's idle CPU with the probe off and the probe's own cost, and every arm of a comparison runs without the probe (DL-54, DL-55).**
+
+What the readings cut, each under the floor (the numbers are in Progress): M9, M11, M13, and M12's other four items. M14 is not in (DL-43); it lands as Landing 4 with MAWS #974 (DL-57).
+
+The numbers, all read on the mini:
+- **The landing's comparison** (Acceptance 8; `e2e:load-ab`, base `0b5b3db0c`, arms in run order base, head, base, all without the probe, every window valid). Nothing got worse: CPU idle, cooling and streaming, the renderer's heap, jank and the tab switch read the same in every process. Memory at the end of the run is the win: the engine host 448 and 451 against 198 MiB, the whole app 1073 and 1060 against 821 MiB. That is the release of the resumed sessions' quiet follows, read about twenty minutes after it, while the base keeps them.
+- **What the release frees, read alone** (`e2e:load-diag` at `516974032`): with a forced collection, quiet follows held 292.4 MiB of the engine host's heap, which fell from 338.1 to 44.8 MiB; without one, its physical footprint did not move within 30 s (394.6 against 395.4 MiB). The heap is freed at once and physical memory after a major collection returns the pages; the comparison above is where that shows.
+- **Switching back to a released session:** 1.6 to 1.8 s for the scene's 300 MiB transcript, almost all of it the seam's re-read, read while another job loaded the mini; a third less would still be over Design §9's 1 s line, so the follow that keeps page offsets is a residue ticket. On a very long session the loading state shows for about 1.5 to 2 s (V7).
+- **The counted scene** (at `654ad3cac`, a quiet mini): green, `status.out.unchanged` in `idle` 0, no missed file event, `git status` within one read a minute for the shown root.
+- **Main's idle CPU with the probe off:** 0.359 CPU s/min, under the floor, so not an item. The probe itself adds about 1.07 CPU s/min in main and 10,000 wakeups a minute in each daemon, which is why no comparison runs it.
+- **Landing 1, read again with its arms alike:** its main-CPU flags were the probe; its wins are M8's suspended tabs (the Landing 1 paragraph above). Its one flag, the engine host's memory 8.5 MiB over base, is overtaken here.
+- **The stress scene and the whole Mac set:** pending at the time of writing (M15's Progress).
+- **The real day:** the real-profile after is pending M17's second take, at Landing 3's master after the merge, with the owner's OK. It gates nothing.
+
+Against the purpose: Landing 3 gives back the engine host's largest holding, a quarter of a gigabyte in the scene, for every tab the person is not looking at, and stops paying a `git status` every few seconds for a checkout on screen.
+
+Lessons:
+- **Read a measurement's instrument before reading the measurement.** Landing 1's comparison flagged main's CPU as worse; only the tested arm had the probe running. Every arm of a comparison now runs without it (DL-54, DL-55).
+- **Cut by reading before building.** Of Landing 3's five planned milestones, three were cut whole and one narrowed to one item by their entry readings; the building went to the two items over the floor.
+- **A promise on a timer needs a deadline, not a share.** M19's sweep waited a share of its last pass's time, which could carry a shown root past its 60 s; the sweep now never waits past the earliest due root.
+- **A signal means different things by its source.** A digest's `lastTurnEndedAt` is a turn's end only for a session MAWS runs; for another process's session it moves with every transcript record.
+- **A validity check can fail on its own timing.** The counted scene read the stubs' counts at a fixed moment, and the unshown sessions' asks, open 4 s and in step, were all open at once about one run in eight. A check that reads a moving count reads it until it settles.
+- **A ceiling at zero needs a quiet machine.** Memory pressure from outside work moves an idle engine past the 2% rule, which then publishes by design; the counted idle bound is read on a quiet machine (DL-58).
