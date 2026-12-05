@@ -50,6 +50,7 @@ function client(id: string): ClientRef & { end(): void } {
 function scene() {
   let live: SminosRow[] = [];
   let listingGate: Promise<void> | null = null;
+  let seenGate: Promise<void> | null = null;
   let unreachable = false;
   let history: SminosRow[] = [];
   let listingAnswer: WireListingRead | null = null;
@@ -81,6 +82,7 @@ function scene() {
       if (name === 'peers.fresh') return { ok: true, value: freshAnswer ?? { ok: true, readAt: 'now', sminos: '1.83.0', rows: live } };
       if (name === 'peers.history') return { ok: true, value: { ok: true, readAt: 'now', sminos: '1.83.0', rows: history } };
       if (name === 'peers.send') return sendAnswer === 'gone' ? { ok: false, error: { code: 'timeout', message: 'no answer' } } : { ok: true, value: sendAnswer };
+      if (name === 'peers.seen' && seenGate !== null) await seenGate;
       if (name === 'peers.seen') return { ok: true, value: { seen: seenAnswer } };
       return { ok: true, value: undefined };
     }) as PeersDeps['invoke'],
@@ -151,6 +153,15 @@ function scene() {
       listingGate = new Promise<void>((resolve) => (open = resolve));
       return () => {
         listingGate = null;
+        open();
+      };
+    },
+    /** Holds the next receipts' answers until the returned release. */
+    gateSeen() {
+      let open!: () => void;
+      seenGate = new Promise<void>((resolve) => (open = resolve));
+      return () => {
+        seenGate = null;
         open();
       };
     },
@@ -586,6 +597,20 @@ describe('the wake (M4)', () => {
     expect(sends(s)).toEqual([]);
   });
 
+  // A `/clear` binds the same app id to another conversation: the wake sends only to the engine session the record held
+  // when the owner asked, even where the one it holds after the reads is also a thread the projection gives it.
+  it('sends none when the record is bound to another session during the reads, both of them threads it may wake', async () => {
+    const s = stopped();
+    s.setLive([row({ session: LEAD, alias: 'lead', origin: { kind: 'human' } }), row({ session: HELPER, alias: 'helper', state: 'stopped', ...by(LEAD) }), row({ session: SUB, alias: 'helper', state: 'stopped', ...by(LEAD) })]);
+    const release = s.gateListing();
+    const woke = s.wake(LOCAL, 'app-helper');
+    await Promise.resolve();
+    s.moveRecord(record('app-helper', SUB));
+    release();
+    expect(await woke).toMatchObject({ outcome: 'refused', id: null });
+    expect(sends(s)).toEqual([]);
+  });
+
   it('answers unknown, never refused, when its way to `mawsd` fails under a send that may have run', async () => {
     const s = stopped();
     s.setSend('gone');
@@ -622,6 +647,19 @@ describe('the wake (M4)', () => {
     s.addRecord(record('app-split', HELPER)); // the session reopened as a record of its own
     expect(await s.receipt(LOCAL, 'app-helper', 'ebd5fd84')).toEqual({ seen: false });
     expect(s.calls.filter((call) => call.name === 'peers.seen')).toEqual([]);
+  });
+
+  it('answers not seen when the session becomes another record’s while `mawsd` reads its transcript', async () => {
+    const s = stopped();
+    s.setSeen(true);
+    await s.wake(LOCAL, 'app-helper');
+    const release = s.gateSeen();
+    const asked = s.receipt(LOCAL, 'app-helper', 'ebd5fd84');
+    await Promise.resolve();
+    s.moveRecord(record('app-helper', SUB));
+    s.addRecord(record('app-split', HELPER));
+    release();
+    expect(await asked).toEqual({ seen: false });
   });
 
   it('still asks for a message to a session the peer has since continued from', async () => {

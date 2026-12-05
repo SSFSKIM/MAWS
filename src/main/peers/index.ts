@@ -267,11 +267,12 @@ export function startPeers(deps: PeersDeps): Peers {
     if (listing === null || !listing.ok) return refusedWake(WAKE.unread);
     heard(listing);
     const resolve = await refOf();
-    // after every read: the session the record holds now, never one it continued from, which can be reopened as a
-    // record of its own before main hears of it (§9)
-    const session = deps.view.records().find((r) => r.appId === bare)?.engineSessionId ?? null;
+    // after every read, the record still holds the session it held when the owner asked: never one it continued from,
+    // which can be reopened as a record of its own before main hears of it, nor another a `/clear` bound it to (§9)
+    const session = record.engineSessionId;
+    if (deps.view.records().find((r) => r.appId === bare)?.engineSessionId !== session) return refusedWake(WAKE.notThread);
     const joins = joinsOf({ local: deps.local, records: deps.view.records(), held: deps.rows.rows().rows, remote: deps.remote.records(), refOf: resolve });
-    const row = session === null ? undefined : listing.rows.find((r) => r.local && r.session === session);
+    const row = listing.rows.find((r) => r.local && r.session === session);
     if (row === undefined || row.thread === null || targetOf(joins, row)?.target !== addressOf(deps.local, bare)) return refusedWake(WAKE.notThread);
     const sent = await deps.invoke('peers.send', { session: row.session, text });
     if (!sent.ok) {
@@ -296,10 +297,11 @@ export function startPeers(deps: PeersDeps): Peers {
   async function receipt(machine: MachineRef, bare: string, id: string): Promise<boolean> {
     if (machine !== deps.local) return false;
     const sent = sentTo.get(id);
-    if (sent === undefined || sent.appId !== bare || holderOf(sent.session) !== bare) return false;
-    const answer = await deps.invoke('peers.seen', { session: sent.session, id });
+    const stands = () => sent !== undefined && sentTo.get(id) === sent && sent.appId === bare && holderOf(sent.session) === bare;
+    if (!stands()) return false;
+    const answer = await deps.invoke('peers.seen', { session: sent!.session, id });
     if (!answer.ok) deps.log(`peers: the receipt was not answered: ${answer.error.code}`);
-    return answer.ok && answer.value.seen;
+    return answer.ok && answer.value.seen && stands(); // and still so once the transcript was read
   }
 
   // ---- the window's commands ----
