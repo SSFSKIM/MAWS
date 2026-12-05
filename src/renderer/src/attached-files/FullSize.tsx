@@ -4,8 +4,11 @@
 // Radix hands the keyboard back to. Its close button is a plain button named by its words, with no tooltip: a tooltip that
 // opens on focus is a dismissable layer above the dialog, and would take the Escape meant for the dialog. Opening puts the
 // keyboard on the dialog itself, which draws no ring.
+//
+// The Task Board's B7c (MAWS issue 1055): the same dialog opens from a link that names a file (./AttachedFileLink.tsx), whose
+// bytes are read at its press, so it holds what the read has come to: the picture, the video playing, or a sentence.
 import { Dialog } from 'radix-ui';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import type { AttachedFile } from '@shared/attached-files/kinds';
 import type { AttachedFileWords } from './words';
 
@@ -21,8 +24,25 @@ const CLOSE = 'inline-flex size-6 shrink-0 items-center justify-center rounded-s
 
 export function FullSize({ file, url, alt, words, children }: FullSizeProps) {
   return (
-    <Dialog.Root>
-      <Dialog.Trigger asChild>{children}</Dialog.Trigger>
+    <FullSizeDialog file={file} words={words} trigger={children}>
+      <img src={url} alt={alt} className="block max-h-[calc(100vh-80px)] max-w-[calc(100vw-34px)] object-contain" />
+    </FullSizeDialog>
+  );
+}
+
+export interface FullSizeDialogProps {
+  file: AttachedFile;
+  words: AttachedFileWords;
+  trigger: ReactElement; // the press that opens it, a button
+  onOpenChange?(open: boolean): void;
+  children: ReactNode; // what it holds under its head
+}
+
+/** The full size's dialog: the file's name and size in its head, and what it is handed beneath. */
+export function FullSizeDialog({ file, words, trigger, onOpenChange, children }: FullSizeDialogProps) {
+  return (
+    <Dialog.Root onOpenChange={onOpenChange}>
+      <Dialog.Trigger asChild>{trigger}</Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay data-attached-full-size-scrim="" className="fixed inset-0 z-50 bg-bg-active" />
         <Dialog.Content
@@ -42,9 +62,7 @@ export function FullSize({ file, url, alt, words, children }: FullSizeProps) {
               </svg>
             </Dialog.Close>
           </div>
-          <div className="min-h-0 overflow-auto">
-            <img src={url} alt={alt} className="block max-h-[calc(100vh-80px)] max-w-[calc(100vw-34px)] object-contain" />
-          </div>
+          <div className="min-h-0 overflow-auto">{children}</div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

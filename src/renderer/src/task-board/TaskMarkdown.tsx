@@ -1,10 +1,11 @@
 // A task's body as Markdown (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md P14; D8): the transcript's
-// Markdown, static, which loads no remote image, under the sheet's link policy with no references
-// (`sheetLinkAction(url, [])`): an `http` or `https` link is an anchor followed through the surface's host, with its
-// host drawn beside it in plain sight, the parser's ASCII form (`linkHost`: a look-alike name in its punycode, a
-// `user@` prefix never taken for the host); a web link the parser refuses is its text; every other link is
-// `<a aria-disabled data-link-refused>` with no destination a middle click, a menu or a drag could follow. The actions
-// provider names every action the transcript's own parts could reach, so none falls through to the app's.
+// Markdown, static, which loads no remote image, its links drawn by ./TaskLink.tsx (a web link through the surface's
+// host with its host beside it; a path link opened where the host opens paths, or naming one of the task's files; every
+// other link refused). The actions provider there names every action the transcript's own parts could reach, so none
+// falls through to the app's.
+//
+// An agent's words on the card, a comment or a withdrawal's note (B7c, MAWS issue 1055, its ruler's ruling B), are the same
+// Markdown with the same links and the entry's own files (`TaskWords`), and nothing placed: no picture, no frame, no tag.
 //
 // The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §35, §36, Y8, Y28 to Y31): the body
 // is parsed with CommonMark's HTML constructs on and read once by the board's own stage of the pass (./body-ink.ts). An
@@ -14,24 +15,21 @@
 // further block, and every block where the surface has no way to frame, is its source under "Not run here." (K37). A
 // pair of the listed tags in a sentence is that element (K36). Every other image is drawn as the transcript draws it,
 // and every other tag is its text.
-import { createContext, useContext, useLayoutEffect, useMemo, type ComponentProps, type ReactNode } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, type ComponentProps } from 'react';
 import type { ExtraProps } from 'streamdown';
 import type { AttachedFileHost } from '@shared/attached-files/host';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import type { BodyReading, FrameMark } from '@shared/task-board/body';
-import { linkHost } from '@shared/task-board/link';
 import type { BoardFile } from '@shared/task-board/model';
 import { AttachedFile } from '../attached-files';
 import { SealedFrame, useFrameTheme } from '../sealed-frame';
-import { sheetLinkAction } from '../sheet';
-import { OwnTranscriptActionsProvider } from '../transcript/view/context';
 import { TranscriptImage } from '../transcript/view/markdown/Image';
 import { Markdown } from '../transcript/view/markdown/Markdown';
 import { ATTACHED_NAME_PROP, bodyInkFor, FRAME_PLACE_PROP } from './body-ink';
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
+import { TaskLink, TaskLinks } from './TaskLink';
 
-const HostContext = createContext<Pick<TaskBoardHost, 'openLink'> | null>(null);
 const FilesContext = createContext<{ files: ReadonlyMap<string, BoardFile>; host: AttachedFileHost | null } | null>(null);
 const FramesContext = createContext<{ host: SealedFrameHost | null; frameOf(n: number): FrameMark | undefined } | null>(null);
 
@@ -92,46 +90,17 @@ export function useFrameHost(host: Partial<SealedFrameHost>): SealedFrameHost | 
   return useMemo(() => (frame === undefined || open === undefined ? null : { frame, open }), [frame, open]);
 }
 
-function TaskLink({ href, children }: ComponentProps<'a'>): ReactNode {
-  const host = useContext(HostContext);
-  const action = href ? sheetLinkAction(href, []) : null;
-  const shown = action?.kind === 'open' ? linkHost(action.url) : null;
-  if (action?.kind === 'open' && shown !== null) {
-    return (
-      <>
-        <a
-          href={action.url}
-          onClick={(event) => {
-            event.preventDefault();
-            host?.openLink(action.url);
-          }}
-        >
-          {children}
-        </a>{' '}
-        <span data-link-host="" className="text-ui-sm whitespace-nowrap text-fg-muted">
-          ({shown})
-        </span>
-      </>
-    );
-  }
-  if (action?.kind === 'open') return <>{children}</>; // a web link the parser refuses: its text
-  return (
-    <a aria-disabled="true" data-link-refused="">
-      {children}
-    </a>
-  );
-}
-
 export interface TaskMarkdownProps {
   markdown: string;
-  host: Pick<TaskBoardHost, 'openLink' | 'file' | 'frame' | 'open'>;
+  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'file' | 'frame' | 'open'>;
+  session?: string; // the engine session that asked the task, which a path link opens for (B7c); none: ''
   files?: readonly BoardFile[]; // the task's files, where the read it is drawn from allows them (Y23); none otherwise
   onRead?(reading: BodyReading): void; // the reading of the body, once the pass has read it, where there are files
 }
 
 const NO_FILES: readonly BoardFile[] = [];
 
-export function TaskMarkdown({ markdown, host, files = NO_FILES, onRead }: TaskMarkdownProps) {
+export function TaskMarkdown({ markdown, host, session = '', files = NO_FILES, onRead }: TaskMarkdownProps) {
   const ink = useMemo(() => bodyInkFor(files), [files]);
   const fileHost = useFileHost(host);
   const frameHost = useFrameHost(host);
@@ -147,17 +116,38 @@ export function TaskMarkdown({ markdown, host, files = NO_FILES, onRead }: TaskM
   }, [files, ink, markdown, onRead]);
   return (
     <div className="min-w-0" data-task-markdown="">
-      <HostContext.Provider value={host}>
+      <TaskLinks host={host} session={session} files={files} fileHost={fileHost}>
         <FilesContext.Provider value={placed}>
           <FramesContext.Provider value={frames}>
-            <OwnTranscriptActionsProvider>
-              {/* not keyed: Markdown hands Streamdown a `plugins` of the pair's own, so a new list of files under the same
-                  body runs the pass again with nothing below it remounted (a placed video playing, a frame) */}
-              <Markdown markdown={markdown} live={false} link={TaskLink} image={TaskImage} decorate={ink.decorate} html="constructs" />
-            </OwnTranscriptActionsProvider>
+            {/* not keyed: Markdown hands Streamdown a `plugins` of the pair's own, so a new list of files under the same
+                body runs the pass again with nothing below it remounted (a placed video playing, a frame) */}
+            <Markdown markdown={markdown} live={false} link={TaskLink} image={TaskImage} decorate={ink.decorate} html="constructs" />
           </FramesContext.Provider>
         </FilesContext.Provider>
-      </HostContext.Provider>
+      </TaskLinks>
+    </div>
+  );
+}
+
+export interface TaskWordsProps {
+  markdown: string;
+  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'file'>;
+  session: string; // the engine session that wrote the words, which a path link opens for
+  files?: readonly BoardFile[]; // the entry's own files, where the read it is drawn from allows them; none otherwise
+}
+
+/**
+ * An agent's words on the card (a comment, a withdrawal's note: B7c's ruling B): the transcript's Markdown with the
+ * body's links, opened for the session that wrote them, and the entry's own files for a link to name, and nothing placed:
+ * an image is a chip, and HTML its text.
+ */
+export function TaskWords({ markdown, host, session, files = NO_FILES }: TaskWordsProps) {
+  const fileHost = useFileHost(host);
+  return (
+    <div className="min-w-0" data-task-words="">
+      <TaskLinks host={host} session={session} files={files} fileHost={fileHost}>
+        <Markdown markdown={markdown} live={false} link={TaskLink} />
+      </TaskLinks>
     </div>
   );
 }

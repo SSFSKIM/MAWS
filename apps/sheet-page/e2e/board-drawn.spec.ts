@@ -1377,6 +1377,81 @@ test.describe('files on a card (B7 M5)', () => {
   });
 });
 
+// The Task Board's B7c (MAWS issue 1055): a link on a card to a file. A link whose path is the name of one of the task's files,
+// or of an agent's comment's, opens that file as its tile does, a picture at full size and a video playing, read through
+// the page's own file route; every other path link is refused, since a tab cannot open a file on the Mac and the page
+// serves none, its title naming the app.
+test.describe('links to files on a card (B7c)', () => {
+  test.use({ boardSet: 7, boardOptions: { store: 'done-current', side: 'before', targets: { [ASKER]: RUNNING } } });
+  const CONSOLE = media('console.png');
+  const RUN = media('run.webm');
+  const AGENT = { agent: null, alias: 'importer', session: ASKER };
+  const seed = (mawsd: Mawsd) =>
+    storeWithFiles(mawsd.home, [CONSOLE, RUN], (tasks) => {
+      Object.assign(tasks.t1!, {
+        body: 'Compare [console](console.png) with [the run](run.webm), and read [the notes](/Users/someone/notes.md) or [the log](logs/run.log). ![the old shot](/Users/someone/old.png)',
+        files: [recordOf(CONSOLE), recordOf(RUN)],
+        comments: [{ at: '2026-11-27T16:05:00.000Z', by: AGENT, files: [recordOf(CONSOLE)], n: 1, outcome: null, seq: 2, text: 'As it looked: [its shot](console.png), **after** step 2' }],
+      });
+    });
+  const body = (page: Page) => card(page, 't1').locator('[data-task-markdown]');
+
+  test('a link naming a picture of the task opens it at full size, and Escape closes it with the keyboard back on the link', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const link = body(page).getByRole('button', { name: 'console', exact: true });
+    await link.click({ timeout: 15_000 });
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('console.png');
+    const image = dialog.locator('img');
+    await expect(image).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    expect(await image.evaluate((element: HTMLImageElement) => [element.naturalWidth, element.naturalHeight])).toEqual([160, 90]);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(link).toBeFocused();
+  });
+
+  test('a link naming a video of the task plays it', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    await body(page).getByRole('button', { name: 'the run', exact: true }).click({ timeout: 15_000 });
+    const video = page.getByRole('dialog').locator('video');
+    await expect(video).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+    await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime), { timeout: 10_000 }).toBeGreaterThan(0);
+  });
+
+  test('an agent’s comment is Markdown, and a link naming its own file opens it at full size', async ({ page, board }) => {
+    seed(board);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    const comment = card(page, 't1').locator('[data-task-event="agent"]');
+    await expect(comment.locator('[data-streamdown="strong"]')).toHaveText('after', { timeout: 15_000 });
+    await expect(comment.locator(`[data-attached-files] [data-attached-file="${CONSOLE.id}"]`)).toHaveCount(1);
+    await comment.getByRole('button', { name: 'its shot', exact: true }).click();
+    await expect(page.getByRole('dialog').locator('img')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+  });
+
+  test('an absolute path link, a relative one and an image’s path are refused, their title naming the app; a press opens nothing and asks for nothing', async ({ page, board }) => {
+    seed(board);
+    const asked: string[] = [];
+    page.on('request', (request) => void (/notes|old\.png|run\.log/.test(new URL(request.url()).pathname) && asked.push(request.url())));
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await open(page, board, '/tasks/t1');
+    for (const name of ['the notes', 'the log', 'the old shot']) {
+      const link = body(page).locator('[data-link-refused]', { hasText: name });
+      await expect(link).toHaveCount(1, { timeout: 15_000 });
+      await expect(link).toHaveAttribute('title', 'Opens in the MAWS app');
+      expect(await link.getAttribute('href')).toBeNull();
+      await link.click();
+    }
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    expect(page.context().pages()).toHaveLength(1);
+    expect(asked).toEqual([]);
+  });
+});
+
 // The Task Board's B7, M6 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md, M6's Proves; Z.h, Z.i, Z.j,
 // K35 to K37, Y27 to Y31): HTML in a task's body on the page, over the stand-in. A block runs in a sealed frame the page
 // mints a ticket for (`POST /api/frames`) and frames from `sealed-frame.localhost`; what a block could reach is its own
