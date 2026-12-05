@@ -45,6 +45,7 @@ export interface Pairing {
   prove(id: string, nonce: string, origin: string): string | null; // the MAC of §L for a browser it knows, under the page's origin it serves; null for one it does not
   check(credential: string): PairedBrowser | null; // constant time over the kept hashes; touches lastSeenAt by the grain
   seen(id: string): boolean; // whether the browser is still paired (known and not idle 90 days); a live connection's use, touched by the grain
+  valid(id: string): boolean; // whether the browser is still paired, read only: no use is counted and nothing is written (a frame's ticket, B7)
   list(): BrowserList;
   count(): number | null; // the browsers memory holds, reading no file; null while the file could not be read
   // refused in memory at once; saved: the file's replace succeeded (a replace still owed is tried again, so a repeat never
@@ -210,6 +211,12 @@ export function createPairing(deps: PairingDeps): Pairing {
     seen(id) {
       const browser = browsers.find((kept) => kept.id === id);
       return browser !== undefined && used(browser);
+    },
+
+    valid(id) {
+      if (!readable()) return false;
+      const browser = browsers.find((kept) => kept.id === id);
+      return browser !== undefined && alive(browser);
     },
 
     list: () => (readable() ? { browsers: browsers.filter(alive).map(shown) } : { browsers: [], why: unread! }),

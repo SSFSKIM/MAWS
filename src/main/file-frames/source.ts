@@ -7,6 +7,8 @@
 //   does not know `raw` (it dropped the key and answered the plain read): `unserved`, nothing of it is served.
 // - A copy of another machine's file (`copySource`): the descriptor main holds for the copy, which has no name (M4,
 //   decision 3), read at a position. A copy cannot change once written, so its identity is fixed.
+// - A sealed frame's document (`memorySource`; the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md
+//   §34, J5): the bytes the asking page handed, held in memory until the token goes. They cannot change either.
 import type { FileHandle } from 'node:fs/promises';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ClientRef } from '@shared/ipc/client';
@@ -79,5 +81,17 @@ export function copySource(handle: FileHandle, size: number): ByteSource {
       return { bytes: buffer, size, identity: `copy:${size}` };
     },
     close: () => (closed ??= handle.close()),
+  };
+}
+
+export function memorySource(bytes: Uint8Array): ByteSource {
+  let held: Uint8Array | null = bytes;
+  const size = bytes.length;
+  return {
+    async read(offset, length) {
+      if (held === null) throw new FrameReadError('refused', 'the frame was released');
+      return { bytes: held.subarray(Math.min(offset, size), Math.min(size, offset + Math.max(0, length))), size, identity: `memory:${size}` };
+    },
+    close: async () => void (held = null), // the bytes are let go with the token
   };
 }

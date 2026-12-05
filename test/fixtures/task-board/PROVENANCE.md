@@ -2,7 +2,8 @@
 
 `set/` is doperpowers' `sminos/types/tasks/`, the published set of the Task Board (contracts X1, X2, X3 and X6 of
 `docs/doperpowers/specs/2026-11-27-task-board-design.md`), copied whole and byte for byte from the merge commit of
-doperpowers pull request #698, the set's version 6 (the Task Board's B6, M1). The gate's runners have no sminos to read it from. Its own `README.md` says what each
+doperpowers pull request #707, the set's version 7 (the Task Board's B7, M1: files on a task, a comment and an act, staging,
+`file-missing`, and the notice's third form). The gate's runners have no sminos to read it from. Its own `README.md` says what each
 file is. MAWS's model of the board (`src/shared/task-board/model.ts`), the check of a door line
 (`src/shared/task-board/lines.ts`) and the test's stand-in for the board's verbs (`test/support/fake-sminos-board.mjs`)
 are held to it by tests that walk its directories (`src/shared/task-board/*.test.ts`,
@@ -10,9 +11,13 @@ are held to it by tests that walk its directories (`src/shared/task-board/*.test
 (`test/support/task-notice.ts`); `src/shared/task-board/pin.test.ts` recomputes its digest and fails if one byte of it
 moves.
 
-| Set | doperpowers merge commit | sminos | set version | digest |
+| Set | doperpowers merge commit | the release that published it | set version | digest |
 |---|---|---|---|---|
-| `set/` | `d1ec9a105b39457fea9ad06ceedfde7fe53da77d` (pull request #698) | 1.72.0 | 6 | `9cbf64870061c1c861455aba2790dfc24d40c2bd87fe6ce37d3ba0267c9326e7` |
+| `set/` | `d22acd5c40fedac4f797373357c37d983290c3ef` (pull request #707) | sminos 1.74.0, task 0.6.0 | 7 | `9e6a64367787a3c22b38dba14cb5843742329e0133e6bf9fae2bcac2686ad419` |
+
+A rig that runs the installed sminos holds it to the set's version (a reader's `set`) and to this digest (its plugin's
+`types/tasks/MANIFEST.json`), never to a plugin's version: a later release may change only help text and ship the same
+set under the same digest.
 
 The digest is `MANIFEST.json`'s: the SHA-256 of the lines `<sha256>  <path>\n` of every file of the set but
 `MANIFEST.json`, sorted by path.
@@ -24,4 +29,4 @@ never from a checkout's files on disk:
     rm -rf test/fixtures/task-board/set && mkdir -p test/fixtures/task-board/set
     git -C <doperpowers> archive <merge commit> sminos/types/tasks | tar -x --strip-components=3 -C test/fixtures/task-board/set
 
-then move the row above to that commit, the sminos version it published, and the manifest's `version` and `digest`.
+then move the row above to that commit, the release that published it, and the manifest's `version` and `digest`.

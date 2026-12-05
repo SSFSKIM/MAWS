@@ -116,7 +116,7 @@ describe('the wrangler runner, through the target guard', () => {
       calls.push(url);
       throw new Error('no account here');
     }) as unknown as typeof fetch;
-    const secrets = { CF_ACCESS_SETUP_TOKEN: 'setup', CF_DESK_HUB_SERVICE_TOKENS: 'service' };
+    const secrets = { CF_ACCESS_SETUP_TOKEN: 'setup', CF_DESK_HUB_SERVICE_TOKENS: 'service', DESK_STORE_SITES: 'none' }; // staging's store may be on
     await expect(deployHub(staging, secrets, { quiet: true }, { wrangler: async () => 'ok', fetch: account, print: () => {} })).rejects.toThrow(
       /wrangler\.deploy\.desk-hub-staging\.[0-9a-f]{16}\.json sets account_id another-account, not/,
     );

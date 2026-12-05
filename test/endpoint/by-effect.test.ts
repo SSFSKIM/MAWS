@@ -43,6 +43,8 @@ describe('the table', () => {
     for (const name of ['sheet.list', 'sheet.read', 'sheet.upload']) expect(BY_EFFECT[name], name).toBe(NO_RULE);
     // the Task Board's B3 M1 (HR1): the board's reads and its door, offered to nobody until B4
     for (const name of ['taskBoard.state', 'taskBoard.board', 'taskBoard.closed', 'taskBoard.task', 'taskBoard.act']) expect(BY_EFFECT[name], name).toBe(NO_RULE);
+    // the Task Board's B7 M2 (J4): a file's bytes and a staging, likewise
+    for (const name of ['taskBoard.file', 'taskBoard.stage']) expect(BY_EFFECT[name], name).toBe(NO_RULE);
   });
 
   // The question sheet's C6.1 (N6): the view, its lookups and a body read at `view`; a put is `converse` whatever its lines say.
