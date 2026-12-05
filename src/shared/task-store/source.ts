@@ -26,7 +26,11 @@ export type TaskSource = {
   statNow(): string | null;
   /** The store's directory; no spine. Answers its stop. */
   watch(changed: () => void): () => void;
-  /** Null: it could not be read, or the service reads another sminos home than the stamp's. */
+  /**
+   * Null: it could not be read, or the service reads another sminos home than the stamp's. The board's service gives
+   * each call a command begun after it: a call that arrives while a command runs is handed the next one, started once
+   * that one ends, and never the running one's answer.
+   */
   whole(): Promise<TaskWhole | null>;
   /** The service's `setVersion()`: the version of the published set the installed door ships beside itself. */
   doorSet(): Promise<number | null>;
@@ -40,7 +44,7 @@ export type TaskSource = {
 };
 
 export const TASK_STORE_TIMING = {
-  linkWaitMs: 10_000, // T4: how long a read waits for sminos's restatement that is open before it answers null
+  linkWaitMs: 10_000, // T4: how long a stamp waits for sminos's restatement that is open before it answers null
 } as const;
 /** The timing's numbers as a test may give them (`as const` alone would hold each to its literal). */
 export type TaskStoreTiming = { -readonly [K in keyof typeof TASK_STORE_TIMING]: number };

@@ -24,10 +24,12 @@
 // the bound at its entry, before any await. A caller that must not bind (M4's `admit`) makes its own capture and hands it
 // to the same projection (`capture`, `project`).
 //
-// **One `sminos task list` at a time** (the M3 re-review's Critical): the service coalesces a call with one in flight,
-// and a link's end leaves the old pass's read running, so a new read could be handed an answer whose command read the
-// board before the new read's checks. A read that finds the kind's own `whole()` in flight waits for it to settle, looks
-// at its bound again, and only then starts its own: every answer a read takes is of a command begun after its checks.
+// **One `sminos task list` at a time** (the M3 re-review's Critical): a link's end leaves the old pass's read running.
+// The board's service hands a call that arrives while a command runs one begun after it, never the running one's
+// answer, but the kind holds no source to that: a source that shared a running command's answer would hand a new read
+// one that read the board before the new read's checks. A read that finds the kind's own `whole()` in flight waits for
+// it to settle, looks at its bound again, and only then starts its own: every answer a read takes is of a command
+// begun after its checks, whatever the source.
 //
 // **The held read** (Important 1): each read that answered holds the ids it sent, the files those records name and what
 // it was made under; dropped at a change of enrollment and at the stop. `open` is bound to it, and the door's step (M4)
@@ -283,7 +285,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
         continue;
       }
       if (task.more > 0) once(`more:${task.id}`, `endpoint: the store's ${TASK_KIND} record ${task.id} names ${task.files.length + task.more} files; ${task.files.length} are sent`);
-      const record = taskRecord(printed, task, wakes);
+      const record = taskRecord(printed, task, wakes, whole.set);
       ids.add(task.id);
       for (const file of task.files) files.add(file.sha256);
       if (task.closedAt === null) open.push(record);

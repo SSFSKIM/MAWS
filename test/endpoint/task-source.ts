@@ -155,19 +155,43 @@ export class FakeTaskSource implements TaskSource {
     this.#watches.add(watch);
     return () => void this.#watches.delete(watch);
   }
-  /** Where true, a `whole()` called while one is in flight is handed that one's answer, as the board's service coalesces its readers. */
-  coalesce = false;
-  #inFlight: Promise<TaskWhole | null> | null = null;
+  /**
+   * Where true, a `whole()` called while one is in flight is handed that one's answer: a source weaker than the board's
+   * service, which hands such a call a command begun after it. The kind's own guard (one `whole()` at a time) is what
+   * keeps a read from taking an older command's answer from a source like this.
+   */
+  shares = false;
+  #running: Promise<TaskWhole | null> | null = null;
+  #queued: Promise<TaskWhole | null> | null = null;
 
+  /**
+   * As the board's service answers (`coalesced`, in src/services/task-board/service.ts): a call that arrives while a
+   * command runs is handed one begun after it, once the running one ends, and never the running one's answer; calls
+   * that wait share the one that starts.
+   */
   whole(): Promise<TaskWhole | null> {
     this.calls.whole += 1;
-    if (this.coalesce && this.#inFlight !== null) return this.#inFlight;
-    const asked = this.#whole();
-    this.#inFlight = asked;
-    void asked.finally(() => {
-      if (this.#inFlight === asked) this.#inFlight = null;
+    if (this.shares && this.#running !== null) return this.#running;
+    if (this.#queued !== null) return this.#queued;
+    if (this.#running === null) return this.#start();
+    const next = this.#running
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .then(() => {
+        this.#queued = null;
+        return this.#start();
+      });
+    this.#queued = next;
+    return next;
+  }
+  #start(): Promise<TaskWhole | null> {
+    const current = this.#whole().finally(() => {
+      if (this.#running === current) this.#running = null;
     });
-    return asked;
+    this.#running = current;
+    return current;
   }
   async #whole(): Promise<TaskWhole | null> {
     this.onWhole?.();

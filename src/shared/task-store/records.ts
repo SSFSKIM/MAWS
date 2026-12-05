@@ -154,11 +154,30 @@ export function taskNotice(task: StoreTask): StoreNotice | undefined {
   return task.open && task.blocking ? { id: taskNoticeId(task.id, task.opening), line: cutTitle(task.title) } : undefined;
 }
 
-/** The record of a task the reader printed, read as `read` (T3). It passes `isStoreRecord`. */
-export function taskRecord(printed: Record<string, unknown>, read: StoreTask, wakesMaws: boolean): StoreRecord {
+/** The reader's set from which a stored `deferred` is judged against the day (T3's "An unjudged deferral is not carried"); the Task Board's `SET_DEFERS` (B8) is the same number. */
+const TASK_DEFERS_SET = 8;
+
+/**
+ * The task as a page is handed it: the printed object, but without `deferred` on the task and on each outcome where
+ * the reader (`set`, null where it printed none) is below TASK_DEFERS_SET, whose `deferred` is not judged for a day that
+ * has come or a task since reopened. The printed object itself, not a copy, where there is nothing to drop.
+ */
+function carried(printed: Obj, set: number | null): Obj {
+  if (set !== null && set >= TASK_DEFERS_SET) return printed;
+  const holds = (value: unknown): value is Obj => isObj(value) && 'deferred' in value;
+  const outcomes = Array.isArray(printed.outcomes) ? printed.outcomes : null;
+  if (!holds(printed) && !outcomes?.some(holds)) return printed;
+  const dropped = (holder: Obj): Obj => Object.fromEntries(Object.entries(holder).filter(([key]) => key !== 'deferred'));
+  const task = dropped(printed);
+  if (outcomes !== null) task.outcomes = outcomes.map((outcome) => (holds(outcome) ? dropped(outcome) : outcome));
+  return task;
+}
+
+/** The record of a task the reader printed (at `set`, null where it printed none), read as `read` (T3). It passes `isStoreRecord`. */
+export function taskRecord(printed: Record<string, unknown>, read: StoreTask, wakesMaws: boolean, set: number | null): StoreRecord {
   const notice = taskNotice(read);
   const lapses = read.closedAt === null ? null : new Date(Date.parse(read.closedAt) + TASK_KEPT_MS).toISOString();
-  const body: TaskBody = { v: 1, task: printed, wakesMaws };
+  const body: TaskBody = { v: 1, task: carried(printed, set), wakesMaws };
   return {
     envelope: { v: 1, kind: TASK_KIND, id: read.id, whose: { of: 'machine' }, lapses, bytes: read.files, ...(notice !== undefined && { notice }) },
     body,

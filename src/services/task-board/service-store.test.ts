@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FAKE_SMINOS_BOARD, boardStep, heardCalls, seedStore, stageStep } from '../../../test/support/task-board-records';
 import { BOARD_OUTPUT_MAX } from './cli';
-import { createTaskBoardServiceWithStore, type TaskBoardServiceDeps } from './service';
+import { createTaskBoardService, type TaskBoardServiceDeps } from './service';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -28,7 +28,7 @@ const STANDS = () => true; // the kind's look, where nothing moved
 // The service over a scratch sminos home, with `cli` named in MAWS_SMINOS_CLI.
 function service(cli: string, { shell = {}, timing }: { shell?: Record<string, string>; timing?: TaskBoardServiceDeps['timing'] } = {}) {
   const home = tempDir();
-  const board = createTaskBoardServiceWithStore({
+  const board = createTaskBoardService({
     home: Promise.resolve(home),
     shell: Promise.resolve({ PATH: process.env.PATH ?? '', MAWS_SMINOS_CLI: cli, ...shell }),
     env: {},

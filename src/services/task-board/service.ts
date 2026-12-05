@@ -27,10 +27,9 @@
 // like any line, and a `file-missing` verdict is read under its own schema and answered by its key in `fileMissing`.
 //
 // The hosted store's H3 (M2; docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T3, T7, T9): what the board's
-// kind syncs and presses through, apart from the two interfaces above (`TaskBoardStore`, which
-// `createTaskBoardServiceWithStore` adds and the spine holds). `whole` is one run of `sminos task list --all --json`,
-// each task handed on as the parsed object the reader printed, never under the model, which drops what it does not
-// know and is pinned at an older version of the set than an installed sminos prints.
+// kind syncs and presses through, apart from the two interfaces above (`TaskBoardStore`). `whole` is one run of
+// `sminos task list --all --json`, each task handed on as the parsed object the reader printed, never under the
+// model, which drops what it does not know and is pinned at an older version of the set than an installed sminos prints.
 // `handLine` is one run of the door with one line, never sent again and unread: its exit and what it printed.
 import { readFile, realpath, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -229,17 +228,8 @@ const wholeOf = (printed: unknown): ({ ok: true } & TaskWhole) | null => {
 // Every line of the door's standard output that is a JSON object, in order; any other line is passed over
 const printedObjects = (stdout: string): Record<string, unknown>[] => stdout.split('\n').map(parsedJson).filter(isPlainObject);
 
-/**
- * The service as B7 left its type, for the parts that serve the board's surfaces. The same service as
- * `createTaskBoardServiceWithStore` makes: H3 widens a second name and not this one, since a suite of the board's casts
- * a scene holding this type, and widening it would make that cast fail to typecheck.
- */
-export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles {
-  return createTaskBoardServiceWithStore(deps);
-}
-
-/** H3 (M2): the board's service with what the hosted store's board kind reads and presses through; the spine holds this one. */
-export function createTaskBoardServiceWithStore(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles & TaskBoardStore {
+/** The board's service, with what the hosted store's board kind reads and presses through (H3); the spine holds it whole. */
+export function createTaskBoardService(deps: TaskBoardServiceDeps): TaskBoardService & TaskBoardFiles & TaskBoardStore {
   const timing: ServiceTiming = { ...BOARD_TIMING, doorAgainMs: WAKE.doorAgainMs, ...FILE_TIMING, ...deps.timing };
   const proofs: ProofCache = new Set();
   let stopped = false;

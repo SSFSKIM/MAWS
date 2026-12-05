@@ -457,7 +457,7 @@ describe('a read bound to its stamp', () => {
   // The M3 re-review's Critical: every answer a read takes is of a command it began after its own checks
   it('starts no `whole()` while one of its own is in flight, and takes only the answer of one it began', async () => {
     const w = world();
-    w.source.coalesce = true; // as the board's service hands a caller the answer of a command in flight
+    w.source.shares = true; // a source weaker than the board's service: a call in flight is handed the running command's answer
     w.source.tasks = [printed(1, { asker: sid(1), title: 'Before the write' })];
     await w.kind.stamp();
     const running = gate();

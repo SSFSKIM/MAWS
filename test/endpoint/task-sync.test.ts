@@ -248,12 +248,13 @@ describe('a read bound to its stamp, through the engine', () => {
     expect(sentAs(m.hub, 'list')).not.toContain('"t1"');
     expect(sentAs(m.hub, 'records')).not.toContain('Written over title');
   });
-  // The M3 re-review's Critical: a link's end leaves the old pass's `sminos task list` running, and the board's service
-  // hands a caller the answer of a command in flight
-  it('sends nothing, on a new link, of a board answer whose command began before the board was written', async () => {
+  // The M3 re-review's Critical: a link's end leaves the old pass's `sminos task list` running. The board's service
+  // hands a call that arrives meanwhile a command begun after it; this source is weaker (`shares`: it hands the running
+  // command's answer), which is what the kind's own guard, one `whole()` at a time, must hold against
+  it('sends nothing, on a new link, of a board answer whose command began before the board was written, from a source that shares a running command’s answer', async () => {
     const m = await machine();
     sessions(m);
-    m.source.coalesce = true;
+    m.source.shares = true;
     const { d } = m.start();
     m.records.link();
     d.connect();

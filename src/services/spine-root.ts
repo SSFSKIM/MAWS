@@ -66,7 +66,7 @@ import { createLaneADriver, registerLaneA, type LaneAView } from './lane-a/drive
 import { createSheetService, registerSheet, type SheetService } from './sheet/service'; // the question sheet's C3 M2
 import { registerSheetRemote, type SheetBindings } from './sheet/remote'; // the question sheet's C6.1
 import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
-import { createTaskBoardServiceWithStore, type TaskBoardFiles, type TaskBoardService, type TaskBoardStore } from './task-board/service'; // the Task Board's B2 M1; the hosted store's H3 M2: with its store's calls
+import { createTaskBoardService, type TaskBoardFiles, type TaskBoardService, type TaskBoardStore } from './task-board/service'; // the Task Board's B2 M1
 import { TASK_BOARD_COPIES } from './task-board/files'; // the Task Board's B7 M2
 import { boardOn } from './task-board/on'; // the Task Board's B3 M1
 import { registerTaskBoard } from './task-board/register'; // the Task Board's B3 M1
@@ -450,7 +450,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   let boardWaker: BoardWaker | null = null; // B3 M4 (§20): started below, where the session service is, when the switches say so
   if (spineRuns) {
     const home = engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv));
-    const service = createTaskBoardServiceWithStore({
+    const service = createTaskBoardService({
       home,
       shell: engineEnv,
       env: deps.env,
