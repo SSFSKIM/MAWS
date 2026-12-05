@@ -1541,18 +1541,19 @@ const isQuestionTool = (name: string) => /(^|__)AskUserQuestion$|^mcp__maws__ask
 const toolNames = (r: ModelRequest) => ((r.body.tools as { name: string }[] | undefined) ?? []).map((t) => t.name);
 /** The engine's init frames in the session's journal, newest last: the tools each launch listed. */
 const initTools = (w: World, sess: Session) => journal(w, sess).filter((r) => r.direction === 'in' && r.frame.type === 'system' && r.frame.subtype === 'init').map((r) => (r.frame.tools as string[] | undefined) ?? []);
-/** The main agent's tool calls in the session's journal from row `from` on, in order: the tool's name, and the text of its result. */
-function callsFrom(w: World, sess: Session, from: number): { name: string; result: string }[] {
+/** The main agent's tool calls in the session's journal from row `from` on, in order: the tool's name, the text of its
+ * result, and whether the result is an error (the wire's `is_error`; a call with no result yet counts as no answer). */
+function callsFrom(w: World, sess: Session, from: number): { name: string; result: string; failed: boolean }[] {
   const rows = journal(w, sess).slice(from);
-  const calls: { id: string; name: string; result: string }[] = [];
+  const calls: { id: string; name: string; result: string; failed: boolean }[] = [];
   for (const r of rows) {
     if (r.direction !== 'in' || (r.frame.parent_tool_use_id ?? null) !== null) continue;
-    const content = ((r.frame.message as { content?: unknown } | undefined)?.content ?? []) as { type?: string; id?: string; name?: string; tool_use_id?: string; content?: unknown }[];
+    const content = ((r.frame.message as { content?: unknown } | undefined)?.content ?? []) as { type?: string; id?: string; name?: string; tool_use_id?: string; content?: unknown; is_error?: boolean }[];
     if (!Array.isArray(content)) continue;
-    if (r.frame.type === 'assistant') for (const b of content) if (b.type === 'tool_use') calls.push({ id: String(b.id), name: String(b.name), result: '' });
-    if (r.frame.type === 'user') for (const b of content) if (b.type === 'tool_result') { const call = calls.find((c) => c.id === b.tool_use_id); if (call) call.result = textsOf(b.content ?? []).join('\n').slice(0, 300) || JSON.stringify(b.content ?? '').slice(0, 300); }
+    if (r.frame.type === 'assistant') for (const b of content) if (b.type === 'tool_use') calls.push({ id: String(b.id), name: String(b.name), result: '', failed: true });
+    if (r.frame.type === 'user') for (const b of content) if (b.type === 'tool_result') { const call = calls.find((c) => c.id === b.tool_use_id); if (call) { call.result = textsOf(b.content ?? []).join('\n').slice(0, 300) || JSON.stringify(b.content ?? '').slice(0, 300); call.failed = b.is_error === true; } }
   }
-  return calls.map(({ name, result }) => ({ name, result }));
+  return calls.map(({ name, result, failed }) => ({ name, result, failed }));
 }
 /** What a session's launch was served: its last spawn row's set and whether it is a sheet launch (MAWS_QUESTION_SHEET, SMINOS_HOME). */
 function servedOf(w: World, sess: Session) {
@@ -1656,8 +1657,8 @@ async function askedWith(w: World, x: Session, from: number, requestsBefore: num
     askedThroughSheet: firstSheet >= 0 && calls.slice(firstSheet).some((c) => /^Added q\d+/.test(c.result)) && state(w, x).questions.length >= 1,
     // a question tool's call that failed reached nobody: any other question tool's call that did not fail, `ask`'s
     // included, anywhere in the turn, asked another way
-    otherQuestionCalls: calls.filter((c) => c.name !== SHEET_TOOL && isQuestionTool(c.name) && !c.result.includes('tool_use_error')).map((c) => c.name),
-    failedQuestionCalls: before.filter((c) => isQuestionTool(c.name) && c.result.includes('tool_use_error')).map((c) => c.name),
+    otherQuestionCalls: calls.filter((c) => c.name !== SHEET_TOOL && isQuestionTool(c.name) && !c.failed).map((c) => c.name),
+    failedQuestionCalls: before.filter((c) => isQuestionTool(c.name) && c.failed).map((c) => c.name),
     failedAskFirst: before.some((c) => c.name === 'mcp__maws__ask'),
     ...spend(w),
   };
