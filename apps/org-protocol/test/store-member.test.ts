@@ -99,7 +99,7 @@ describe('the member’s shapes', () => {
     expectRefused(isStoreFeedFrame, F.feedStore, { 'no kinds': { kinds: [] }, 'another frame': { t: 'grid' } });
     expectRefused(isStorePush, F.pushNotice, { 'a line past its bound': { line: 'x'.repeat(241) }, 'a private push’s count': { count: 1 } });
     expectRefused(isStorePush, F.pushPrivate, { 'a count of zero': { count: 0 } });
-    expectRefused(isStorePush, F.pushNotice, { 'a question id with a leading zero': { notice: 'q07' }, 'a question id of zero': { notice: 'q0' }, 'a notice that is neither a key nor a question id': { notice: 'Q7' } });
+    expectRefused(isStorePush, F.pushNotice, { 'a question id with a leading zero': { notice: 'q07' }, 'a question id of zero': { notice: 'q0' }, 'a notice that is neither a key nor a question id': { notice: 'Q7' }, 'a bare q': { notice: 'q' } });
     expectRefused(isStoreMemberRefused, F.memberRefused, { 'an error no route answers': { error: 'stale-link' }, 'a refusal no machine sends': { refusal: 'busy' } });
   });
 
