@@ -14,13 +14,15 @@
 //     include K, each bound to a device the head still lists for its member (the `devices` table, as the older road
 //     reads it) with the passkey that registered it: a device whose passkey was replaced keeps its id and its channel
 //     keys, so the older road's rule would keep the subscription, and the browser it reaches is no longer the one that
-//     proved itself (each accepted state drops such a subscription, `dropEnded`; a sign-out does not); a private count
+//     proved itself (each accepted state drops such a subscription, `dropEnded`; a sign-out does not); and only while
+//     that passkey's relying party is one of the store's sites now, as a session holds (a site taken away by a deploy
+//     sends its subscriptions nothing, and quiets nothing on the older road, though they are kept); a private count
 //     goes to the members its owner set names, a task's only to those who own the machine;
 //   - a `notify` whose cause is a question or a message, from a connection that said `store-ready`, while the store is
 //     on, is left unsent by the older road to an owner who has such a subscription reading that kind (the machine sends
 //     that cause only for a kind it syncs to the store on that link); any other `notify` goes as before;
 //   - the older road never sends to a store subscription, whose worker cannot draw its payload.
-import { isStorePushCall, STORE_KINDS, type MemberId, type NotifyCause, type StorePush } from 'org-protocol';
+import { isStorePushCall, STORE_KINDS, type MemberId, type NotifyCause, type OrgState, type StorePush } from 'org-protocol';
 import type { PushSubscriptionRecord } from '../protocol/identity';
 import type { Result } from './registry';
 import { ownersOnly } from './store-copy';
@@ -45,6 +47,9 @@ export type PushWire = {
 /** A push a Store's report raises: its payload, and the subscriptions it goes to. */
 export type PlannedPush = { targets: PushSubscriptionRecord[]; payload: StorePush };
 
+/** The credential id of the passkey a lookup holds for a member's device; undefined for none. */
+type Passkeys = (member: MemberId, device: string) => string | undefined;
+
 /** How many members one query of their subscriptions names. */
 const READERS_CHUNK = 90;
 
@@ -65,14 +70,31 @@ export class StorePushes {
     private readonly wire: PushWire,
     /** Whether the store's switch is on now (env.ts's `storeConfig`). */
     private readonly on: () => boolean,
-    /** The credential id of the passkey the head lists for `member`'s `device`; undefined for none. */
-    private readonly passkey: (member: MemberId, device: string) => string | undefined,
+    /** The org state's head, which lists each device's passkey. */
+    private readonly head: () => OrgState | undefined,
+    /** The store's sites now (env.ts's `storeConfig`): a passkey of another relying party reaches no one. */
+    private readonly sites: () => readonly string[],
   ) {
     this.storage.sql.exec(SCHEMA);
   }
 
   private get sql() {
     return this.storage.sql;
+  }
+
+  /**
+   * The passkey the head lists for each member's device, read from the head once for one synchronous step (a plan, a
+   * delivery's last check, a sweep); `sited`, only one whose relying party is one of the store's sites now.
+   */
+  private passkeys(sited: boolean): Passkeys {
+    const sites = sited ? this.sites() : null;
+    const held = new Map<string, string>();
+    for (const member of this.head()?.members ?? []) {
+      for (const device of member.devices) {
+        if (device.passkey && (sites === null || sites.includes(device.passkey.rpId))) held.set(`${member.id}\n${device.id}`, device.passkey.credentialId);
+      }
+    }
+    return (member, device) => held.get(`${member}\n${device}`);
   }
 
   // ---- The route (PUT, DELETE /api/store/push) --------------------------------------------------------------------
@@ -114,12 +136,13 @@ export class StorePushes {
   }
 
   /** Each accepted state: every store subscription whose device the head no longer lists with the passkey that
-   * registered it is dropped. */
+   * registered it is dropped. A site taken away drops none: its subscriptions are sent nothing while it is away. */
   dropEnded(): void {
+    const passkey = this.passkeys(false);
     for (const row of this.sql.exec<{ endpoint: string; member: string; device: string; credential: string }>(
       'SELECT s.endpoint, s.member, s.device, p.credential FROM push_subscriptions s JOIN store_push p ON p.endpoint = s.endpoint',
     ).toArray()) {
-      if (this.passkey(row.member, row.device) === row.credential) continue;
+      if (passkey(row.member, row.device) === row.credential) continue;
       this.sql.exec('DELETE FROM push_subscriptions WHERE endpoint = ?', row.endpoint);
       this.forget(row.endpoint);
     }
@@ -128,8 +151,8 @@ export class StorePushes {
   // ---- The one decision ---------------------------------------------------------------------------------------------
 
   /** The store subscriptions of `members` that read `kind`, each bound to a device the head lists for its member with the
-   * passkey that registered it. */
-  private readers(members: readonly MemberId[], kind: string): PushSubscriptionRecord[] {
+   * passkey that registered it, at one of the store's sites (`passkey`, one lookup a step). */
+  private readers(members: readonly MemberId[], kind: string, passkey: Passkeys): PushSubscriptionRecord[] {
     const found: PushSubscriptionRecord[] = [];
     // A query takes at most 100 bound parameters (the platform's limit).
     for (let at = 0; at < members.length; at += READERS_CHUNK) {
@@ -140,7 +163,7 @@ export class StorePushes {
           ...chunk,
         )
         .toArray()) {
-        if (this.passkey(row.member, row.device) === row.credential && (JSON.parse(row.kinds) as string[]).includes(kind)) found.push({ member: row.member, endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth }, created: row.created, device: row.device });
+        if (passkey(row.member, row.device) === row.credential && (JSON.parse(row.kinds) as string[]).includes(kind)) found.push({ member: row.member, endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth }, created: row.created, device: row.device });
       }
     }
     return found;
@@ -151,7 +174,7 @@ export class StorePushes {
    * that reads that kind. A connection that outlived the switch's turning off says `store-ready` still. */
   quiets(member: MemberId, cause: NotifyCause | undefined, storeReady: boolean | undefined): boolean {
     const kind = storeKindOf(cause, storeReady);
-    return kind !== null && this.on() && this.readers([member], kind).length > 0;
+    return kind !== null && this.on() && this.readers([member], kind, this.passkeys(true)).length > 0;
   }
 
   /**
@@ -161,8 +184,9 @@ export class StorePushes {
    */
   plan(machine: { ref: string; name: string; owners: readonly MemberId[] }, members: ReadonlySet<MemberId>, report: Pick<StoreReport, 'notices' | 'privates'>): PlannedPush[] {
     const planned: PlannedPush[] = [];
+    const passkey = this.passkeys(true);
     const add = (to: readonly MemberId[], kind: string, payload: StorePush) => {
-      const targets = this.readers(to.filter((m) => members.has(m)), kind);
+      const targets = this.readers(to.filter((m) => members.has(m)), kind, passkey);
       if (targets.length > 0) planned.push({ targets, payload });
     };
     const head = { v: 1 as const, machine: machine.ref, name: machine.name };
@@ -189,20 +213,22 @@ export class StorePushes {
    * of it.
    */
   async deliver(prepared: readonly ReadyPush[], report: Pick<StoreReport, 'notices' | 'privates'>): Promise<void> {
-    const still = prepared.filter((p) => this.chosen(p));
+    const passkey = this.passkeys(true);
+    const still = prepared.filter((p) => this.chosen(p, passkey));
     const done = await this.wire.deliver(still);
     console.log(JSON.stringify({ desk: 'registry', event: 'store-push', notices: report.notices.length, privates: report.privates.length, ...done, moved: prepared.length - still.length }));
   }
 
   /** Whether `p`'s subscription is still a store subscription of the same member, device and keys, reading its kind, its
-   * device listed for its member with the passkey that registered it (as `readers` chose it). */
-  private chosen({ target, kind }: ReadyPush): boolean {
+   * device listed for its member with the passkey that registered it, at one of the store's sites (as `readers` chose
+   * it). */
+  private chosen({ target, kind }: ReadyPush, passkey: Passkeys): boolean {
     const row = this.sql
       .exec<{ kinds: string; credential: string }>(
         'SELECT p.kinds, p.credential FROM push_subscriptions s JOIN store_push p ON p.endpoint = s.endpoint WHERE s.endpoint = ? AND s.member = ? AND s.device = ? AND s.p256dh = ? AND s.auth = ? AND EXISTS (SELECT 1 FROM devices d WHERE d.id = s.device AND d.member = s.member)',
         target.endpoint, target.member, target.device ?? null, target.keys.p256dh, target.keys.auth,
       )
       .toArray()[0];
-    return row !== undefined && this.passkey(target.member, target.device!) === row.credential && (JSON.parse(row.kinds) as string[]).includes(kind);
+    return row !== undefined && passkey(target.member, target.device!) === row.credential && (JSON.parse(row.kinds) as string[]).includes(kind);
   }
 }

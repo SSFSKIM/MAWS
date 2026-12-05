@@ -255,7 +255,8 @@ export class Registry extends DurableObject<Env> {
       ctx.storage,
       { prepare: (targets, payload) => this.preparePushes(targets, payload), deliver: (prepared) => this.deliverPushes(prepared) },
       () => storeConfig(env) !== null,
-      (member, device) => this.chain.head()?.state.members.find((m) => m.id === member)?.devices.find((d) => d.id === device)?.passkey?.credentialId,
+      () => this.chain.head()?.state,
+      () => storeConfig(env)?.sites ?? [],
     );
     this.storeGate = new StoreGate(
       ctx,
