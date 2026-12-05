@@ -12,10 +12,13 @@
 # goes; DESK_HEAVY_WRAPPER, a command prefix for the page's build (a slot limiter, say).
 readonly SITE_WORKER=fleet-web-staging
 readonly FRAMES_WORKER=fleet-frames-staging
-S=${DESK_STAGING_SECRETS:-$HOME/.config/claude-secrets/projects/-Users-new-Developer-GitHub-doperpowers}
-OUT=${DESK_STAGING_DIR:-$HOME/.local/state/fleet-web-staging}
 D=${0:A:h:h:h:h}
 (( $# == 0 )) || { print -r -- "staging-deploy.sh takes no option (it deploys staging, from the checkout it is in): stop"; exit 2; }
+# Staging's secrets directory is the hub's staging script's: the same variable, its default read from that script's
+# own line, so one line holds it.
+eval "$(/usr/bin/grep -m1 '^S=\${DESK_STAGING_SECRETS:-' $D/apps/desk-hub/deploy/staging-deploy.sh)"
+[[ -n $S ]] || { print -r -- "no secrets directory: DESK_STAGING_SECRETS, or the default in apps/desk-hub/deploy/staging-deploy.sh: stop"; exit 2; }
+OUT=${DESK_STAGING_DIR:-$HOME/.local/state/fleet-web-staging}
 [[ $(git -C $D rev-parse --show-toplevel 2>/dev/null) == "${D:A}" ]] || { print -r -- "$D is not the top of a git worktree: stop"; exit 2; }
 [[ -z "$(git -C $D status --porcelain --untracked-files=no)" ]] || { print -r -- "$D has uncommitted changes: stop"; exit 3; }
 [[ -r $S/CF_ACCESS_SETUP_TOKEN && -r $S/STORE_SITES ]] || { print -r -- "CF_ACCESS_SETUP_TOKEN and STORE_SITES are not readable in $S (DESK_STAGING_SECRETS): stop"; exit 2; }

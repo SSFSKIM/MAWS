@@ -191,18 +191,17 @@ describe('staging-deploy.sh', () => {
   const script = join(app, 'deploy', 'staging-deploy.sh');
   const zsh = spawnSync('zsh', ['-c', 'true']).status === 0;
 
-  it('reads the secrets directory as the hub’s staging script does: one variable, the same default', () => {
-    const line = (file: string) => readFileSync(file, 'utf8').split('\n').find((l) => l.startsWith('S=${DESK_STAGING_SECRETS'));
-    expect(line(script)).toBeDefined();
-    expect(line(script)).toBe(line(join(app, '../desk-hub/deploy/staging-deploy.sh')));
-  });
+  const hubScript = join(app, '../desk-hub/deploy/staging-deploy.sh');
 
-  /** A throwaway checkout holding the script, a stub pnpm (recording the deploy's arguments and stdin, printing
-   * `targetLines`), and a synthetic secrets directory. */
-  function checkout(targetLines: string) {
+  /** A throwaway checkout holding the script and the hub's (whose line names the secrets directory's default), a stub
+   * pnpm (recording the deploy's arguments and stdin, printing `targetLines`), and a synthetic secrets directory, at
+   * `secretsAt` under the root when given (the variable then unset), else named by DESK_STAGING_SECRETS. */
+  function checkout(targetLines: string, secretsAt?: (root: string) => string) {
     const root = mkdtempSync(join(tmpdir(), 'fleet-staging-deploy-'));
-    const [bin, secrets, state, dir] = ['bin', 'secrets', 'state', 'maws'].map((name) => join(root, name));
-    for (const d of [bin, secrets, join(dir, 'apps/fleet-web/deploy')]) mkdirSync(d, { recursive: true });
+    const [bin, state, dir] = ['bin', 'state', 'maws'].map((name) => join(root, name));
+    const secrets = secretsAt ? secretsAt(root) : join(root, 'secrets');
+    for (const d of [bin, secrets, join(dir, 'apps/fleet-web/deploy'), join(dir, 'apps/desk-hub/deploy')]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(dir, 'apps/desk-hub/deploy/staging-deploy.sh'), readFileSync(hubScript));
     writeFileSync(join(secrets, 'CF_ACCESS_SETUP_TOKEN'), 'setup-SYNTHETIC\n');
     writeFileSync(join(secrets, 'STORE_SITES'), 'site.test\n');
     writeFileSync(
@@ -221,7 +220,10 @@ exit 0
     const git = (...args: string[]) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' });
     for (const args of [['init', '-q', '-b', 'fleet'], ['add', '-A'], ['commit', '-q', '-m', 'one']]) expect(git(...args).status).toBe(0);
     const run = (...args: string[]) =>
-      spawnSync('zsh', [join(dir, 'apps/fleet-web/deploy/staging-deploy.sh'), ...args], { encoding: 'utf8', env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, LANG: 'C', DESK_STAGING_SECRETS: secrets, DESK_STAGING_DIR: state } });
+      spawnSync('zsh', [join(dir, 'apps/fleet-web/deploy/staging-deploy.sh'), ...args], {
+        encoding: 'utf8',
+        env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, LANG: 'C', DESK_STAGING_DIR: state, ...(secretsAt ? {} : { DESK_STAGING_SECRETS: secrets }) },
+      });
     return { root, run };
   }
 
@@ -234,6 +236,18 @@ exit 0
     expect(readFileSync(join(root, 'deploy-args'), 'utf8').trim().split('\n')).toEqual(['--filter', 'fleet-web', 'deployment', 'staging']);
     expect(readFileSync(join(root, 'stdin'), 'utf8')).toBe('CF_ACCESS_SETUP_TOKEN=setup-SYNTHETIC\nDESK_STORE_SITES=site.test\n');
     expect(result.stdout).not.toContain('setup-SYNTHETIC');
+  });
+
+  it.skipIf(!zsh)('with DESK_STAGING_SECRETS unset, reads the directory the hub’s staging script defaults to', () => {
+    // The hub's own line, run under the checkout's HOME, names the default; the script holds no copy of it.
+    const line = readFileSync(hubScript, 'utf8').split('\n').find((l) => l.startsWith('S=${DESK_STAGING_SECRETS:-'))!;
+    expect(readFileSync(script, 'utf8')).not.toContain(line);
+    const defaultOf = (root: string) => spawnSync('zsh', ['-c', `${line}\nprint -r -- $S`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root } }).stdout.trim();
+    const { root, run } = checkout(both, defaultOf);
+    const result = run();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(defaultOf(root).startsWith(root)).toBe(true);
+    expect(readFileSync(join(root, 'stdin'), 'utf8')).toBe('CF_ACCESS_SETUP_TOKEN=setup-SYNTHETIC\nDESK_STORE_SITES=site.test\n');
   });
 
   it.skipIf(!zsh)('fails when a call named another Worker', () => {
