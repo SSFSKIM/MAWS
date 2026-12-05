@@ -24,7 +24,7 @@
 // engine that outlives the teardown's minute of waiting writes the key back when it exits (untrusted, for a directory
 // already removed): harmless, and the one trace a run can leave in that file.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -95,9 +95,7 @@ async function until<T>(read: () => T | null | undefined | false, ms: number, wh
 
 function spawn(alias: string, task: string): void {
   trustScratch(ownerClaudeJson(env), repo);
-  // bypassPermissions: the seat runs only `sleep` and `echo` in a scratch repository, and a permission prompt no one
-  // answers would hold its turn as `waiting`, which is not what these cases test.
-  const ran = sminos('spawn', alias, task, '--model', 'haiku', '--permission-mode', 'bypassPermissions');
+  const ran = sminos('spawn', alias, task, '--model', 'haiku');
   if (ran.code !== 0) throw new Error(`sminos spawn ${alias}: exit ${ran.code}: ${ran.err}`);
   spawned.push(alias);
 }
@@ -146,6 +144,11 @@ beforeAll(() => {
   scratch = realpathSync(mkdtempSync('/tmp/maws-peers-live-'));
   repo = join(scratch, 'work');
   spawnSync('git', ['init', '-q', repo]);
+  // The seats' own project settings allow exactly the commands they are asked to run (and the project chat their brief
+  // reads first), so no permission prompt that no one answers holds a turn as `waiting`; nothing else is allowed, and
+  // the file goes with the repository at the teardown.
+  mkdirSync(join(repo, '.claude'));
+  writeFileSync(join(repo, '.claude', 'settings.json'), `${JSON.stringify({ permissions: { allow: ['Bash(sleep:*)', 'Bash(echo:*)', 'Bash(sminos chat:*)'] } }, null, 2)}\n`);
   env = { ...boardEnvironment(process.env), SMINOS_HOME: join(scratch, 'sminos') };
   projectDir = join(homedir(), '.claude', 'projects', slugOf(repo));
   sender = createPeersSender({
