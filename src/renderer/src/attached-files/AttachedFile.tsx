@@ -49,13 +49,14 @@ function NameBeneath({ name }: { name: string }) {
 }
 
 // K34: the name, and that it cannot be shown
-function CannotShow({ file, as, words, sentence = words.cannotShow }: Pick<AttachedFileProps, 'file' | 'as' | 'words'> & { sentence?: string }) {
+// (the sentence's default read in the body: the React Compiler compiles no parameter default that reads a member)
+function CannotShow({ file, as, words, sentence }: Pick<AttachedFileProps, 'file' | 'as' | 'words'> & { sentence?: string }) {
   return (
     <span data-attached-cannot="" className={`${TILE} ${as === 'placed' ? 'min-h-24 w-full max-w-[360px] py-4' : 'h-24 w-[171px]'} flex-col gap-1 px-3 text-center text-ui-sm`}>
       <span title={file.name} className="block max-w-full truncate font-medium text-fg">
         {middleCut(file.name)}
       </span>
-      <span className="block">{sentence}</span>
+      <span className="block">{sentence ?? words.cannotShow}</span>
     </span>
   );
 }
