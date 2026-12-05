@@ -82,7 +82,7 @@ function wired() {
     ...pageLive({ store: createStore({ read: () => new Promise(() => {}) }), board, chunks: { opened: () => {} }, paired: () => {}, state: () => {} }),
     open: () => (sockets.push(new Socket()), sockets.at(-1)!),
   });
-  const host = pageBoardHost({ api, current: board.current, pairing: board.pairing, wakesMaws: () => wakesMawsOf(board.state()), takesReopen: board.takesReopen });
+  const host = pageBoardHost({ api, current: board.current, pairing: board.pairing, link: () => board.state().live, wakesMaws: () => wakesMawsOf(board.state()), takesReopen: board.takesReopen, takesFiles: board.takesFiles });
   board.show({ task: 't1' });
   return { board, host };
 }

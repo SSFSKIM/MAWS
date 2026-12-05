@@ -8,22 +8,30 @@
 import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useLayout } from '../stores/layout';
-import { cardOf, chosenOf, takesReopenOf, taskBoard, useTaskBoard, wakesMawsOf } from '../stores/task-board';
+import { cardOf, chosenOf, takesFilesOf, takesReopenOf, taskBoard, useTaskBoard, wakesMawsOf } from '../stores/task-board';
 import { TaskBoard, type TaskBoardHost } from '../task-board';
 import { TASKS } from './copy';
 import { windowTaskBoardHost } from './host';
 
 // The window's host, answering what the board draws from the store with what the page read and subscribed to: whether
-// the chosen card's read is current, whether MAWS wakes its sessions, and whether the door takes a reopen. A new host
-// when any of them moves, so the board draws again for it.
-function withRead(base: TaskBoardHost, task: string | null, current: boolean, wakes: boolean, takesReopen: boolean): TaskBoardHost {
+// the chosen card's read is current, whether MAWS wakes its sessions, and whether the door takes a reopen and files. A
+// new host when any of them moves, so the board draws again for it. The window host's B7 capabilities (a file's bytes,
+// a sealed frame and its links, a staging and its admission) are handed on as they are, the same functions each time,
+// so a host made again for a read moves no file and no frame.
+function withRead(base: TaskBoardHost, task: string | null, current: boolean, wakes: boolean, takesReopen: boolean, takesFiles: boolean): TaskBoardHost {
   return {
     newKey: () => base.newKey(),
     act: (line) => base.act(line),
     current: (id) => (id === task ? current : base.current(id)),
     wakesMawsSessions: wakes,
     takesReopen,
+    takesFiles,
     openLink: (url) => base.openLink(url),
+    file: base.file,
+    frame: base.frame,
+    open: base.open,
+    admit: base.admit,
+    stage: base.stage,
   };
 }
 
@@ -42,8 +50,9 @@ export function TaskBoardPage({ task }: { task: string | null }) {
   const chosenCurrent = useTaskBoard((s) => task !== null && (cardOf(s, task)?.current ?? false));
   const wakes = useTaskBoard(wakesMawsOf);
   const takesReopen = useTaskBoard(takesReopenOf);
+  const takesFiles = useTaskBoard(takesFilesOf);
   const view = useTaskBoard((s) => s.view);
-  const host = useMemo(() => withRead(windowTaskBoardHost(), task, chosenCurrent, wakes, takesReopen), [task, chosenCurrent, wakes, takesReopen]);
+  const host = useMemo(() => withRead(windowTaskBoardHost(), task, chosenCurrent, wakes, takesReopen, takesFiles), [task, chosenCurrent, wakes, takesReopen, takesFiles]);
   useEffect(() => taskBoard.show({ task }), [task]);
   useEffect(() => () => taskBoard.show(null), []);
 
