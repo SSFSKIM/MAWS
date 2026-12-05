@@ -100,7 +100,7 @@ Landing 2: the instrument's scene and the renderer.
     - **DL-44 had nothing to judge in this run:** `e2e:load-diag` labels no windows. Over the whole run, the rest of the machine used 1.95 cores on average and 2.25 at most in any 2-minute stretch, under the 3.4 limit. The first real test of the rule is the first `e2e:load` or `e2e:load-ab`.
 - [x] (2026-12-03) M14 reverted on the Landing 2 branch (`86d036c0a`, DL-45): the branch inherited it from `ux-wave/perf-under-load`, and DL-43 holds it out. M14 stays whole at `a39c74594` and lands on its own.
 - [x] (2026-12-03) Landing 2's xhigh panel (`04a71b061..7a984b41a`): 22 confirmed findings. 20 were fixed in four groups (load harness, transcript eviction, M7's holds, rendering), including the counted scene's Files leak; DL-47 counts git by pass. 2 went to the tracker as code that predates Landing 2. The fix wave's one confirming round (reviewer-high, `7a984b41a..bb1f1c20d`) found 13 more: 12 fixed (the counted window starts at the first probe line after setup; the git time-share check dropped; the phase tick applied to whole counts; one mode switch; long tasks selected by time; Review keeps its saved turn's key; the drill-in names agents; a queued watch is sent only if still held; viewer reads follow tab and generation; a hidden Files and Review defer their reads) and 1 logged. The git store's serialized watch needed a `reset()` between tests. Merged at `2b123b288`.
-- [x] (2026-12-04) Landing 2: its visible changes shown to the owner, the sampled comparison, the xhigh review panel, the whole Mac set, merge. The owner looks at V4 and V5 after the merge, in their own app (their answer, 2026-12-03). The comparison, the panel and the Mac set are done (Outcomes, Landing 2). Merged as MAWS #1023 (master `4bfd4c060`); the owner checks V4 and V5 in their own app after the merge.
+- [x] (2026-12-04) Landing 2: its visible changes shown to the owner, the sampled comparison, the xhigh review panel, the whole Mac set, merge. The owner looks at V4 and V5 after the merge, in their own app (their answer, 2026-12-03). The comparison, the panel and the Mac set are done (Outcomes, Landing 2). Merged as MAWS #1023 (master `4bfd4c060`); V4 and V5 confirmed by the owner on their MacBook, 2026-12-04.
 
 Landing 3: the services and the daemons.
 - [x] (2026-12-04) M9: cut by the entry readings below (DL-49).
@@ -1258,6 +1258,7 @@ The numbers, all read on the mini:
 - **The counted scene:** with the panel hidden, no panel holds a watch, no folder is listed, and git runs whole passes only; no idle session sends an unchanged status; every H4 count is 0.
 - **Latency, in its quiet slot:** a streamed delta reaches the screen in 25.5 ms at the median and 37.1 ms at p95, inside the figures recorded before this work (25.1 and 37.2).
 - **The Mac groups:** 15 of 16 green; the one red is a flake that predates this work (MAWS #1022), green on two reruns.
+- **The visible changes:** V4 and V5 confirmed by the owner on their MacBook, 2026-12-04.
 
 Against the purpose: Landing 2 gives every later decision a number to stand on, and takes the renderer's own waste out of the streams, tabs and panels the person is not looking at. Its largest effect is memory, a third of the renderer's heap.
 
