@@ -167,7 +167,7 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
     m.records.put(member(1, { owners, channels: [cid(1)] }));
     m.records.put(member(2, { owners: ['@machine'], channels: [cid(1)] }));
     m.source.rows = [
-      // the works-on line its own name (no age), so sent (F3); a summary is never sent (F3, doperpowers #765)
+      // the works-on line and the summary its own session's (sminos 1.89.0 names their writer), so sent while public (F3)
       row(1, { alias: 'secret-alias', charge: 'secret works-on', charge_age: null, summary: { doing: 'secret summary' }, channels: [cid(1)], owners }),
       row(2, { channels: [cid(1)], origin: { kind: 'sminos-spawn', spawnerSession: sid(1) } }),
     ];
@@ -179,7 +179,7 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
       }),
     );
   }
-  const SECRETS = [sid(1), tid(1), 'secret-alias', 'secret works-on']; // and its summary, which is never sent (F3)
+  const SECRETS = [sid(1), tid(1), 'secret-alias', 'secret works-on', 'secret summary'];
 
   it('from the sync after it turns private, the bytes uploaded hold none of its ids, alias, works-on line or summary', async () => {
     const m = await machine();
@@ -190,7 +190,6 @@ describe('acceptance 4: nothing of a private session leaves, nothing of a sessio
     await until(() => sessionsHeld(m.hub).length === 2 && channelsHeld(m.hub).length === 1, 'both held');
     await d.idle();
     for (const word of SECRETS) expect(uploaded(m.hub)).toContain(word); // the control: the search finds them before the turn
-    expect(uploaded(m.hub)).not.toContain('secret summary'); // withheld until sminos names its writer (doperpowers #765)
     const before = m.hub.seen.length;
     m.records.put(member(1, { access: 'private', channels: [cid(1)] }));
     await until(() => sessionsHeld(m.hub).length === 1 && !JSON.stringify(channelsHeld(m.hub)).includes(tid(1)), 'the private session cut');
