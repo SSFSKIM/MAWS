@@ -76,11 +76,21 @@ function TaskImage(props: ComponentProps<'img'> & ExtraProps & { [ATTACHED_NAME_
   return <AttachedFile file={file} host={placed.host} as="placed" alt={props.alt} words={W.files} />;
 }
 
+// A surface's board host is made again whenever what it reads moves (the app's page makes one for each read), while the
+// capabilities it hands on stay the same functions: the file and frame components are handed hosts of those functions
+// alone, the same object while they are the same, so a host made again reads no file again and mints no frame again.
+
 /** The surface's host as the file component takes it, or null where it reads no file (K34). */
-export const fileHostOf = (host: Partial<AttachedFileHost>): AttachedFileHost | null => (host.file === undefined ? null : (host as AttachedFileHost));
+export function useFileHost(host: Partial<AttachedFileHost>): AttachedFileHost | null {
+  const file = host.file;
+  return useMemo(() => (file === undefined ? null : { file }), [file]);
+}
 
 /** The surface's host as the frame component takes it, or null where it serves no frame (K37). */
-export const frameHostOf = (host: Partial<SealedFrameHost>): SealedFrameHost | null => (host.frame === undefined || host.open === undefined ? null : (host as SealedFrameHost));
+export function useFrameHost(host: Partial<SealedFrameHost>): SealedFrameHost | null {
+  const { frame, open } = host;
+  return useMemo(() => (frame === undefined || open === undefined ? null : { frame, open }), [frame, open]);
+}
 
 function TaskLink({ href, children }: ComponentProps<'a'>): ReactNode {
   const host = useContext(HostContext);
@@ -123,10 +133,12 @@ const NO_FILES: readonly BoardFile[] = [];
 
 export function TaskMarkdown({ markdown, host, files = NO_FILES, onRead }: TaskMarkdownProps) {
   const ink = useMemo(() => bodyInkFor(files), [files]);
-  const placed = useMemo(() => ({ files: new Map(files.map((file) => [file.name, file])), host: fileHostOf(host) }), [files, host]);
+  const fileHost = useFileHost(host);
+  const frameHost = useFrameHost(host);
+  const placed = useMemo(() => ({ files: new Map(files.map((file) => [file.name, file])), host: fileHost }), [files, fileHost]);
   const frames = useMemo(
-    () => ({ host: frameHostOf(host), frameOf: (n: number) => ink.readingOf(markdown)?.marks.find((mark): mark is FrameMark => mark.kind === 'frame' && mark.n === n) }),
-    [host, ink, markdown],
+    () => ({ host: frameHost, frameOf: (n: number) => ink.readingOf(markdown)?.marks.find((mark): mark is FrameMark => mark.kind === 'frame' && mark.n === n) }),
+    [frameHost, ink, markdown],
   );
   useLayoutEffect(() => {
     if (files.length === 0) return; // a body with no files has no row to draw

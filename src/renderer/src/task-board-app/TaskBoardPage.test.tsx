@@ -253,6 +253,27 @@ describe('the board’s page and the person’s files', () => {
     expect(sentLines(fake).map((lines) => JSON.parse(lines[0]!) as Record<string, unknown>).filter((line) => 'files' in line)).toEqual([]);
   });
 
+  // The page's host is made again for each read it subscribes to, and must still be the window host's for B7 (the merge
+  // of master's per-read host dropped them once): a placed file read, a frame minted, Attach offered, and Attach gone
+  // again when the link's grant moves with no new board
+  it('hands the board the window host’s file, frame and staging, and draws again when the grant to take files moves', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const FILE = { id: 'ab'.repeat(32), name: 'console.png', kind: 'image/png' as const, bytes: 445 };
+    const shown: BoardRead = { ok: true, board: { v: 1, set: 7, seq: 3, tasks: [pinTask({ updated: false, body: '![the console](console.png)\n\n<div>a block</div>', files: [FILE] })] }, files: true };
+    await opened('t1', ON(), shown);
+    await act(async () => {});
+    expect(card('t1')!.querySelector(`[data-attached-as="placed"][data-attached-file="${FILE.id}"]`)).not.toBeNull();
+    expect(fake.invoked('taskBoard.file')).toHaveLength(1);
+    expect(card('t1')!.querySelector('[data-sealed-frame]')).not.toBeNull();
+    expect(card('t1')!.querySelector('[data-frame-not-run]')).toBeNull();
+    expect(fake.invoked('layout.sealedFrame')).toHaveLength(1);
+    expect(attach()).not.toBeNull();
+    act(() => fake.event('machines.changed', daemonLink(false)));
+    expect(card('t1')).not.toBeNull();
+    expect(attach()).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
   it('over a read whose service said it takes files: a picture picked is staged over the wire, and a comment carries it', async () => {
     // a client whose stagings are answered as they are asked
     off();

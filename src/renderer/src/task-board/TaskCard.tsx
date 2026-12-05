@@ -38,7 +38,7 @@ import { Attaching, AttachedFiles, AttachedFileScope, type AttachingFile } from 
 import { BOARD_WORDS as W } from './copy';
 import type { TaskBoardHost } from './host';
 import { DRAFT_FILES_MAX, type DraftFile, type TaskMemory, wakeChoice } from './memory';
-import { fileHostOf, TaskMarkdown } from './TaskMarkdown';
+import { TaskMarkdown, useFileHost } from './TaskMarkdown';
 import { askerName, askerSentence, closingOf, dueOf, fullOf, historyOf, projectOf, sentLine, subagentOf, whenOf } from './words';
 
 export type TaskAct = 'done' | 'decline' | 'comment' | 'reopen';
@@ -142,6 +142,7 @@ function Times({ task, set }: { task: BoardTask; set: number | undefined }) {
 }
 
 function History({ task, since, now, set, files, host }: { task: BoardTask; since: number; now: number; set: number | undefined; files: boolean; host: TaskBoardHost }) {
+  const fileHost = useFileHost(host);
   const entries = historyOf(task, since, set, files);
   if (entries.length === 0) return null;
   return (
@@ -165,7 +166,7 @@ function History({ task, since, now, set, files, host }: { task: BoardTask; sinc
             <span className="ml-auto tabular-nums">{whenOf(entry.at, now)}</span>
           </div>
           {entry.text !== '' && <p className="m-0 whitespace-pre-wrap text-fg [overflow-wrap:anywhere]">{entry.text}</p>}
-          {entry.kind !== 'withdrawn' && entry.files !== undefined && <AttachedFiles files={entry.files} host={fileHostOf(host)} words={W.files} />}
+          {entry.kind !== 'withdrawn' && entry.files !== undefined && <AttachedFiles files={entry.files} host={fileHost} words={W.files} />}
           {entry.kind === 'person' && entry.outcome !== null && (
             <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
               {sentLine(task, entry.outcome)}
@@ -180,6 +181,7 @@ function History({ task, since, now, set, files, host }: { task: BoardTask; sinc
 // What became of a closed task, and how long it is kept: where the card offers Reopen, the same sentence for the three
 // closings (B6's K26), the asker's own reopen of a done task being no longer the only way back
 function Closing({ task, now, reopenable, files, host }: { task: BoardTask; now: number; reopenable: boolean; files: boolean; host: TaskBoardHost }) {
+  const fileHost = useFileHost(host);
   const closing = closingOf(task, files);
   if (closing === null) return null;
   return (
@@ -190,7 +192,7 @@ function Closing({ task, now, reopenable, files, host }: { task: BoardTask; now:
           <span className="ml-auto text-ui-sm text-fg-muted tabular-nums">{whenOf(closing.at, now)}</span>
         </div>
         {closing.text !== '' && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{closing.text}</p>}
-        <AttachedFiles files={closing.files} host={fileHostOf(host)} words={W.files} />
+        <AttachedFiles files={closing.files} host={fileHost} words={W.files} />
         {closing.outcome !== null && (
           <p data-task-sent="" className="m-0 text-ui-sm text-fg-faint">
             {sentLine(task, closing.outcome)}
@@ -371,13 +373,14 @@ const recordsOf = (files: readonly BoardFile[]) => [...new Set(files.map((file) 
 // The body, and the row of the files it does not place (K32). The row is drawn from the reading the body's own pass
 // handed up, once it covers the task's files as they are now; an empty body places none, and its reading is of no body.
 function Body({ task, host, files }: { task: BoardTask; host: TaskBoardHost; files: readonly BoardFile[] }) {
+  const fileHost = useFileHost(host);
   const [read, setRead] = useState<BodyReading | null>(null);
   const reading = files.length === 0 ? null : task.body === '' ? readBody(NO_BODY, files) : read;
   const covers = reading !== null && recordsOf([...reading.marks.flatMap((mark) => (mark.kind === 'file' ? [mark.file] : [])), ...reading.unplaced]) === recordsOf(files);
   return (
     <>
       {task.body !== '' && <TaskMarkdown markdown={task.body} host={host} files={files} onRead={setRead} />}
-      {covers && <AttachedFiles files={reading.unplaced} host={fileHostOf(host)} label={W.attached} words={W.files} />}
+      {covers && <AttachedFiles files={reading.unplaced} host={fileHost} label={W.attached} words={W.files} />}
     </>
   );
 }

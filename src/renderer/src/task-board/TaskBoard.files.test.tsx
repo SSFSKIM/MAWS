@@ -7,6 +7,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachedStageResult } from '@shared/attached-files/host';
 import { IMAGE_MAX } from '@shared/attached-files/kinds';
+import { inTurn, type StageAnswer } from '@shared/attached-files/stage';
 import { lineText } from '@shared/task-board/lines';
 import type { BoardActLine, BoardActResult, BoardRead, BoardTask } from '@shared/task-board/model';
 import { DEFAULT_BOARD_VIEW } from '@shared/task-board/view';
@@ -495,6 +496,50 @@ describe('what the board sends, as the memory it shares stands (round 2)', () =>
     slow.release();
     await vi.waitFor(() => expect(tiles()).toEqual([['shot.png', 'refused', 'Could not be attached; try again.']]));
     expect(host.stagings).toEqual([]);
+  });
+
+  // The person pressed and left the board (a sheet or a session opened) while a file was still staging: the press goes
+  // from the staging's end, claimed in the memory the surface keeps, under the key minted at the press, once
+  it('a press still waiting when the board is unmounted goes once its file is staged, once, under its key', async () => {
+    const host = filesHost();
+    const kept = keptMemory();
+    const view = render(<Surface host={host} kept={kept} />);
+    await pick(new File([PNG], 'shot.png'));
+    fireEvent.change(field(), { target: { value: 'this is what I see' } });
+    fireEvent.click(button('Done')!);
+    await settle();
+    expect(taskMemory(kept.get(), 't1').queued).not.toBeNull();
+    view.unmount();
+    await answerStaging(host, 0, { ok: true, file: SHOT });
+    await vi.waitFor(() => expect(host.lines).toHaveLength(1));
+    expect(host.lines).toMatchObject([{ act: 'done', key: '00000000-0000-4000-8000-000000000002', text: 'this is what I see', files: [{ id: SHOT.id, name: 'shot.png' }] }]);
+    await settle();
+    await settle();
+    expect(host.lines).toHaveLength(1);
+    expect(taskMemory(kept.get(), 't1').queued).toBeNull();
+    expect(taskMemory(kept.get(), 't1').pending).toBeNull(); // answered: applied
+  });
+
+  // Files stage one after another (the surfaces' `inTurn`): one taken out while it waits for its turn is never uploaded
+  it('a file removed while it waits its turn is not staged: two picked, the second removed while the first uploads, one upload', async () => {
+    const host = filesHost();
+    const turns = inTurn((file) => new Promise<StageAnswer>((resolve) => void host.stagings.push({ file, answer: resolve })));
+    let asked = 0;
+    host.stage = (file, admitted) => {
+      asked += 1;
+      return turns(file, admitted);
+    };
+    render(<Surface host={host} />);
+    await pick(new File([PNG], 'first.png'));
+    fireEvent.change(picker()!, { target: { files: [new File([PNG], 'second.png')] } });
+    await vi.waitFor(() => expect(asked).toBe(2)); // its check ended: it waits for its turn
+    expect(host.stagings).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove second.png' }));
+    await settle();
+    await answerStaging(host, 0, { ok: true, file: SHOT });
+    await settle();
+    expect(host.stagings).toHaveLength(1);
+    expect(tiles().map(([name, state]) => [name, state])).toEqual([['first.png', 'attached']]);
   });
 
   it('a waiting press ready to go sends nothing where a Remove reached the memory before it was claimed', async () => {

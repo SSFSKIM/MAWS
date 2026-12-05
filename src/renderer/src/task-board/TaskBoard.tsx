@@ -18,8 +18,9 @@
 // card takes its place in the task's draft at the choice, in the order chosen, and the draft's bound is held there, so
 // a file past it is never read; then it is checked (its first bytes' kind, its size against that kind's bound) before a
 // byte of it is sent, and staged through the host while it still stands in the draft; what the staging answered lands
-// in that task's draft, whichever card shows by then. A press while files are checked or attaching waits for them,
-// holding what was pressed under the key minted at the press, and goes as that. A line with files is sent only while
+// in that task's draft, whichever card shows by then; a file taken out of the draft before its turn is never staged. A
+// press while files are checked or attaching waits for them, holding what was pressed under the key minted at the press,
+// and goes as that from the end of their staging, the board left meanwhile or not. A line with files is sent only while
 // the host says the connection takes files: otherwise it is held unsent under its key, and goes as it was, by itself,
 // once the host says so again; a resend that finds files no longer taken is held again, and tried again at the next.
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
@@ -281,10 +282,28 @@ export function TaskBoard(props: TaskBoardProps) {
       const next = checked(current, id, ref, check);
       return { memory: next, found: next !== current && taskMemory(next, id).files.some((entry) => entry.ref === ref && entry.state === 'attaching') };
     });
-    if (!attaching) return;
-    const result = await host.stage(file, admitted);
+    if (!attaching) return settleQueued(id);
+    // staged only while it still stands in the draft, asked at its turn and at each try as its admission is: a file taken
+    // out while the one before it uploads is never sent
+    const inDraft = () => transact((current) => ({ memory: current, found: taskMemory(current, id).files.some((entry) => entry.ref === ref) })) === true;
+    const result = await host.stage(file, () => admitted() && inDraft());
     if (epoch() !== pairedAt) return;
     onMemory((current) => staged(current, id, ref, result));
+    settleQueued(id);
+  }
+
+  // The task's waiting press, settled where one of its files' staging ends: sent as it was pressed once its files are
+  // staged, let go once one was refused or taken out, each decided in the memory as it stands. It runs from the staging's
+  // own end, on the surface's memory, so a press goes though the person has left the board meanwhile; the effect below
+  // settles the same for what a render finds, and whichever claims it first sends it
+  function settleQueued(id: string): void {
+    const line = transact((current) => {
+      const ready = queuedState(taskMemory(current, id));
+      if (ready === 'drop') return { memory: unqueue(current, id), found: null };
+      const going = ready === 'go' ? pressQueued(current, id) : null;
+      return going === null ? { memory: current, found: null } : { memory: going.memory, found: going.line };
+    });
+    if (line) void send(line);
   }
 
   // What waits on the memory as the last render drew it, each claimed in the memory as it now stands before anything
