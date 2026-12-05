@@ -809,11 +809,25 @@ export class Members implements RecordSource, CheckoutSource {
     }
     this.#unreconciled.delete(engine);
     if (bound === null || !isId(bound.appSessionId) || this.#apps.has(engine)) return false;
-    if (bound.engineSessionId === engine && this.#members.get(engine)?.lane === 'B') {
+    if (bound.engineSessionId === engine && this.#members.get(engine)?.lane === 'B' && !this.#pairedElsewhere(engine, bound.appSessionId)) {
       this.#joinTo(engine, bound.appSessionId);
       return true;
     }
     this.#placed(engine, bound.appSessionId);
+    return false;
+  }
+
+  /**
+   * MAWS #974 (the confirming review's A): whether `app` is paired with another engine session on stronger evidence than
+   * the index's binding, which can lag a `/clear` (the host names the new engine session while the index still names the
+   * old): a member joined to it (by a live row, a spawn or a kept join; one a spawn found superseded is not), or a kept
+   * join naming another engine session, or kept joins that cannot be read. A binding recovers a missing pairing only.
+   */
+  #pairedElsewhere(engine: string, app: string): boolean {
+    for (const [other, to] of this.#apps) if (to === app && other !== engine && !this.#superseded.has(other)) return true;
+    const joins = this.#keptJoins();
+    if (joins === null) return true;
+    for (const [other, to] of joins) if (to === app && other !== engine) return true;
     return false;
   }
 

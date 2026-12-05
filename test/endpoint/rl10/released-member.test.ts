@@ -23,7 +23,7 @@ const memberFrame = (session: string, fields: Record<string, unknown> = {}): Rec
  * `away`, it does not answer), the listings at the hub (`listed`), and the joins kept on disk (`joins`, shared across
  * starts as the state directory is).
  */
-function start(disk: { joins: Record<string, string> | null; listed: Map<string, SessionReport> }, machine: { live?: Record<string, string>; away?: boolean; bindingsReady?: boolean; bound?: Record<string, { appSessionId: string; engineSessionId: string }> } = {}) {
+function start(disk: { joins: Record<string, string> | null; listed: Map<string, SessionReport> }, machine: { live?: Record<string, string>; away?: boolean; bindingsReady?: boolean; bound?: Record<string, { appSessionId: string; engineSessionId: string }>; get?: () => Promise<{ t: 'res'; id: string; ok: false; error: { code: string; message: string } }> } = {}) {
   const asked: string[] = [];
   const withdrawn: string[] = [];
   const members = new Members({
@@ -31,6 +31,7 @@ function start(disk: { joins: Record<string, string> | null; listed: Map<string,
       asked.push(`${owner} ${name}`);
       if (owner === 'engine-host' && machine.away === true) throw new Error('the engine host is away');
       if (name === 'engine.sessions') return { t: 'res', id: '0', ok: true, value: Object.entries(machine.live ?? {}).map(([engineSessionId, appSessionId]) => ({ engineSessionId, appSessionId })) };
+      if (name === 'session.get' && machine.get !== undefined) return machine.get(); // the record's read, which a test may hold open
       return { t: 'res', id: '0', ok: false, error: { code: 'unknown_command', message: name } };
     },
     listings: {
@@ -160,6 +161,28 @@ describe('a released member with no kept join and no spawn, after an engine-host
     await vi.waitFor(() => expect(disk.listed.get(APP)).toMatchObject({ session: APP, state: 'stopped' }));
     expect(after.members.appSessionId(ENG)).toBe(APP);
     after.members.stopMarks();
+  });
+
+  // the confirming review's A: after a /clear the host can name the new engine session while the index still names the old
+  const NEWER = 'f1be24ad-29cd-46ce-a59a-cf9764256091';
+  it('a lagging binding does not displace the live engine session joined to the app session first', async () => {
+    const disk = freshDisk();
+    const after = start(disk, { live: { [NEWER]: APP }, bindingsReady: true, bound: { [ENG]: { appSessionId: APP, engineSessionId: ENG } } });
+    await after.members.member(memberFrame(NEWER, { state: 'idle' }));
+    expect(after.members.appSessionId(NEWER)).toBe(APP);
+    await after.members.member(memberFrame(ENG)); // the old engine session's late frame
+    expect(after.members.appSessionId(ENG)).toBeNull();
+    expect(disk.joins).toEqual({ [NEWER]: APP });
+    expect(disk.listed.get(APP)).toMatchObject({ session: APP, state: 'idle' });
+  });
+
+  it('a lagging binding does not displace a kept join naming another engine session', async () => {
+    const disk = { ...freshDisk(), joins: { [NEWER]: APP } };
+    const after = start(disk, { live: {}, bindingsReady: true, bound: { [ENG]: { appSessionId: APP, engineSessionId: ENG } } });
+    await after.members.member(memberFrame(ENG));
+    expect(after.members.appSessionId(ENG)).toBeNull();
+    expect(disk.joins).toEqual({ [NEWER]: APP });
+    expect(disk.listed.size).toBe(0);
   });
 
   it('a running member whose binding cannot be read still closes the bridges: a /clear may have moved it', async () => {
