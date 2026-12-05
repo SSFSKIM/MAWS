@@ -14,8 +14,10 @@
 // given there is printed on the task and on its target; none is printed where none is given, as a sminos before the
 // set's version 3 prints none. Every outcome a reader prints carries `retold`, null where the store has none (the set's
 // version 4). `list --json` gives the open tasks by their ids' numbers, `list --closed --json` the closed ones (all of
-// them: the stand-in keeps no clock), `waiting --json` the outcomes no start has shown and, from the set's version 5,
-// the shown ones still owed a telling, by `seq`, each row with its `shown`, its `retold` and its task's target. No store
+// them: the stand-in keeps no clock), `list --all --json` both from one read of the store, by their ids' numbers (the
+// hosted store's H3, M2: docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md), `waiting --json` the outcomes no
+// start has shown and, from the set's version 5, the shown ones still owed a telling, by `seq`, each row with its
+// `shown`, its `retold` and its task's target. No store
 // is `{"v":1,"set":6,"seq":0,"tasks":[]}`; a store that cannot be read is exit 1; `show` of an id the store does not
 // hold is exit 3.
 //
@@ -172,7 +174,8 @@ if (verb === 'list' || verb === 'show' || verb === 'waiting') {
   const given = targets();
   const tasks = Object.values(store.tasks).sort(byNumber);
   if (verb === 'list') {
-    const listed = tasks.filter((task) => (rest.includes('--closed') ? task.state !== 'open' : task.state === 'open'));
+    // `--all` (the hosted store's H3, M2): the open tasks and every closed one, from the one read, by their ids' numbers
+    const listed = rest.includes('--all') ? tasks : tasks.filter((task) => (rest.includes('--closed') ? task.state !== 'open' : task.state === 'open'));
     process.stdout.write(`${answer({ seq: store.seq, tasks: listed.map((task) => readerTask(task, given)) })}\n`);
   } else if (verb === 'show') {
     const id = rest.find((word) => word !== '--json');

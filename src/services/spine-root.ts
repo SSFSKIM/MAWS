@@ -66,7 +66,7 @@ import { createLaneADriver, registerLaneA, type LaneAView } from './lane-a/drive
 import { createSheetService, registerSheet, type SheetService } from './sheet/service'; // the question sheet's C3 M2
 import { registerSheetRemote, type SheetBindings } from './sheet/remote'; // the question sheet's C6.1
 import { feedSheetItems } from './sheet/attention'; // the question sheet's C3 M4
-import { createTaskBoardService, type TaskBoardFiles, type TaskBoardService } from './task-board/service'; // the Task Board's B2 M1
+import { createTaskBoardService, type TaskBoardFiles, type TaskBoardService, type TaskBoardStore } from './task-board/service'; // the Task Board's B2 M1; the hosted store's H3 M2: TaskBoardStore
 import { TASK_BOARD_COPIES } from './task-board/files'; // the Task Board's B7 M2
 import { boardOn } from './task-board/on'; // the Task Board's B3 M1
 import { registerTaskBoard } from './task-board/register'; // the Task Board's B3 M1
@@ -246,8 +246,9 @@ export interface SpineRoot {
   sheet?: SheetService;
   // The Task Board's B2 M1 (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §8): the board's service, the
   // `sminos task` readers and door, which B2's page server calls in process and B3 puts the wire over; absent in a run
-  // refused the spine. B7: with its files, which the page's file routes read and stage through.
-  taskBoard?: TaskBoardService & TaskBoardFiles;
+  // refused the spine. B7: with its files, which the page's file routes read and stage through. The hosted store's H3
+  // (M2): with the whole read and the one-line door its board kind reaches through mawsd's seam (src/mawsd/task-store-seam.ts).
+  taskBoard?: TaskBoardService & TaskBoardFiles & TaskBoardStore;
   // The question sheet's C6.1 (docs/doperpowers/plans/2026-11-28-question-sheet-c6-1-endpoint.md §P3, N5): the index's
   // bindings of engine sessions, read synchronously, which `sheet.session` answers and mawsd's seam hands the endpoint for
   // every hand-over of a sheet; absent in a run refused the spine.
@@ -437,7 +438,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   // The Task Board's B2 M1 (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md §8, P4): the board's service,
   // from the sheet's inputs, in every run that holds the spine. It reads nothing of the index, so lane A's condition is not
   // its own, and making it starts nothing: the command is found and run only when a board is asked for.
-  let taskBoard: (TaskBoardService & TaskBoardFiles) | undefined;
+  let taskBoard: (TaskBoardService & TaskBoardFiles & TaskBoardStore) | undefined;
   let boardWatch: BoardWatch | undefined; // B3 M4: the waker's triggers
   let boardIsOn: Promise<boolean> = Promise.resolve(false); // B2's switch, asked once (Q2)
   let boardWaker: BoardWaker | null = null; // B3 M4 (§20): started below, where the session service is, when the switches say so

@@ -1,0 +1,166 @@
+// The board's records in the hosted store (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T3 to T5;
+// Interfaces, "The record"): a `task` record is one task as `sminos task list --all --json` printed it, its body that
+// object unread and its envelope made from the few fields the kind reads of it (`readStoreTask`). Which tasks are sent,
+// which are counted and when a read runs are the kind's (src/endpoint/tasks/), not these.
+//
+// The body is not read under MAWS's model of a task (`BoardTaskSchema`), which drops every field it does not know and is
+// pinned at an older version of the set than the installed sminos prints: a page reads a body under the version of the
+// set the kind's status carries (the Task Board's X3).
+import { createHash, createHmac } from 'node:crypto';
+import { isJsonObject, isStoreBytes, STORE_KINDS, STORE_RECORD_MAX_FILES, type StoreBytes, type StoreNotice, type StoreRecord, type StoreStub } from 'org-protocol';
+import { isFileId, isTaskId } from '@shared/task-board/model';
+
+export const TASK_KIND = STORE_KINDS.task;
+/** T6: the revision of what a record holds, raised with every change of T3 to T5, so a daemon that synced under the one before reads again. */
+export const TASK_PROJECTION = 1;
+/** A closed task's thirty days, as its Mac keeps it. */
+export const TASK_KEPT_MS = 30 * 86_400_000;
+/** The reader's set from which a record names its files (T3): an older reader has no `sminos task file` to read one by. */
+export const TASK_FILES_SET = 7;
+/** What a notice's line and a stub's title are cut to (`isStoreNotice`, `isStoreStub`): UTF-16 units. */
+const LINE_MAX = 240;
+
+/** A record's body: the task as the reader printed it, and whether this machine's MAWS is set to start a session it runs. */
+export type TaskBody = { v: 1; task: Record<string, unknown>; wakesMaws: boolean };
+
+/** What the kind itself reads of a printed task (T3 to T5). */
+export type StoreTask = {
+  id: string; // t<n>
+  open: boolean; // state === 'open'
+  state: string; // for the stub
+  blocking: boolean; // class === 'blocking'
+  title: string;
+  opening: number; // T5's e
+  closedAt: string | null; // closed.at
+  asker: string; // askers[0].session
+  target: string; // target.session
+  files: StoreBytes[]; // T3: none below TASK_FILES_SET; else once by id, in order, at most 64
+  more: number; // files named past 64
+};
+
+type Obj = Record<string, unknown>;
+const isObj = (value: unknown): value is Obj => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isText = (value: unknown, max: number): value is string => typeof value === 'string' && value !== '' && value.length <= max;
+/** The set's one form of a time, which `closed.at` is written in. */
+const TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
+const isTime = (value: unknown): value is string => typeof value === 'string' && TIME.test(value) && Number.isFinite(Date.parse(value));
+/** A list the reader may leave out (an older reader prints no `reopens`): absent is none, anything but a list of objects does not read. */
+const listOf = (value: unknown): Obj[] | null => (value === undefined ? [] : Array.isArray(value) && value.every(isObj) ? value : null);
+
+// One holder's files (the task's own, a comment's, an outcome's) as the store's bytes; null where one does not read
+function filesOf(holder: Obj): StoreBytes[] | null {
+  const files = listOf(holder.files);
+  if (files === null) return null;
+  const out: StoreBytes[] = [];
+  for (const file of files) {
+    const bytes = { sha256: file.id, size: file.bytes, type: file.kind };
+    if (typeof file.id !== 'string' || !isFileId(file.id) || !isStoreBytes(bytes)) return null;
+    out.push(bytes);
+  }
+  return out;
+}
+
+/**
+ * The files a task names, each once by its id, in T3's order: its own, then its comments' and outcomes' from the newest
+ * back (by `seq`; a human's comment and its outcome name the same files and are counted once). Null where one does not
+ * read.
+ */
+function namedFiles(task: Obj, comments: Obj[], outcomes: Obj[]): StoreBytes[] | null {
+  const seqOf = (holder: Obj) => (typeof holder.seq === 'number' ? holder.seq : 0);
+  const holders = [task, ...[...comments, ...outcomes].sort((a, b) => seqOf(b) - seqOf(a))];
+  const seen = new Set<string>();
+  const out: StoreBytes[] = [];
+  for (const holder of holders) {
+    const files = filesOf(holder);
+    if (files === null) return null;
+    for (const file of files) {
+      if (seen.has(file.sha256)) continue;
+      seen.add(file.sha256);
+      out.push(file);
+    }
+  }
+  return out;
+}
+
+/**
+ * What the kind reads of one task the reader printed (T3 to T5); null where it does not read, which fails the whole
+ * read. `set`: the reader's, null where it printed none. A task is read as a whole object RFC 8785 can write, since its
+ * body is the record's.
+ */
+export function readStoreTask(printed: unknown, set: number | null): StoreTask | null {
+  if (!isJsonObject(printed)) return null;
+  const { id, state, title, askers, target, closed } = printed;
+  if (typeof id !== 'string' || !isTaskId(id) || !isText(state, 64) || typeof title !== 'string' || title === '' || typeof printed.class !== 'string') return null;
+  if (!Array.isArray(askers) || !isObj(askers[0]) || !isText(askers[0].session, 128)) return null;
+  if (!isObj(target) || !isText(target.session, 128)) return null;
+  const open = state === 'open';
+  if (!open && !(isObj(closed) && isTime(closed.at))) return null; // a closed task's thirty days count from its closing
+  const outcomes = listOf(printed.outcomes);
+  const reopens = listOf(printed.reopens);
+  const comments = listOf(printed.comments);
+  if (outcomes === null || reopens === null || comments === null) return null;
+
+  // T5: every done of a task open now was undone by one reopen, the human's (in `reopens`) or an agent's (not there)
+  const dones = outcomes.filter((outcome) => outcome.kind === 'done').length;
+  const undone = reopens.filter((reopen) => isObj(reopen.was) && reopen.was.how === 'done').length;
+
+  let files: StoreBytes[] = [];
+  if (set !== null && set >= TASK_FILES_SET) {
+    const named = namedFiles(printed, comments, outcomes);
+    if (named === null) return null;
+    files = named;
+  }
+  return {
+    id,
+    open,
+    state,
+    blocking: printed.class === 'blocking',
+    title,
+    opening: Math.max(0, dones - undone) + 1,
+    closedAt: open ? null : ((closed as Obj).at as string),
+    asker: askers[0].session,
+    target: target.session,
+    files: files.slice(0, STORE_RECORD_MAX_FILES),
+    more: Math.max(0, files.length - STORE_RECORD_MAX_FILES),
+  };
+}
+
+/** A title cut to what a notice's line and a stub's title hold, never through a character outside the basic plane (T3). */
+export function cutTitle(title: string): string {
+  if (title.length <= LINE_MAX) return title;
+  const high = title.charCodeAt(LINE_MAX - 1);
+  return title.slice(0, high >= 0xd800 && high <= 0xdbff ? LINE_MAX - 1 : LINE_MAX);
+}
+
+const noticeText = (task: string, opening: number) => `maws-task-notice-v1:${task}:${opening}`;
+
+/** T5: a record's notice id, the first 32 hexadecimal characters of the SHA-256 of the task's id and opening. */
+export function taskNoticeId(task: string, opening: number): string {
+  return createHash('sha256').update(noticeText(task, opening)).digest('hex').slice(0, 32);
+}
+
+/** T5: a private count's notice id, the same text under HMAC-SHA-256 with the endpoint's notice key, so it names no task to whoever tries each number. */
+export function privateNoticeId(key: Uint8Array, task: string, opening: number): string {
+  return createHmac('sha256', key).update(noticeText(task, opening)).digest('hex').slice(0, 32);
+}
+
+/** T5: a task's notice while it is open and blocking, a deferral standing or not; its line is the title, cut. */
+export function taskNotice(task: StoreTask): StoreNotice | undefined {
+  return task.open && task.blocking ? { id: taskNoticeId(task.id, task.opening), line: cutTitle(task.title) } : undefined;
+}
+
+/** The record of a task the reader printed, read as `read` (T3). It passes `isStoreRecord`. */
+export function taskRecord(printed: Record<string, unknown>, read: StoreTask, wakesMaws: boolean): StoreRecord {
+  const notice = taskNotice(read);
+  const lapses = read.closedAt === null ? null : new Date(Date.parse(read.closedAt) + TASK_KEPT_MS).toISOString();
+  const body: TaskBody = { v: 1, task: printed, wakesMaws };
+  return {
+    envelope: { v: 1, kind: TASK_KIND, id: read.id, whose: { of: 'machine' }, lapses, bytes: read.files, ...(notice !== undefined && { notice }) },
+    body,
+  };
+}
+
+/** What a page can still say of a task whose record is too large to send (T3): its title, cut, and its state. */
+export function taskStub(read: StoreTask): StoreStub {
+  return { stub: 'too-large', title: cutTitle(read.title), state: read.state };
+}

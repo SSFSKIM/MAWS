@@ -1,0 +1,216 @@
+// A task's record in the hosted store (docs/doperpowers/plans/2026-12-06-hosted-store-h3-tasks.md, T3 to T5; M2's
+// "What it proves"): the body is the task the reader printed, unchanged; the envelope's lapses, bytes and notice are
+// read from a short list of its fields. Tasks are the pinned set's examples and steps (test/fixtures/task-board/set/),
+// a store's task printed with the one reader field the kind reads that a store does not hold (`target`), and invented
+// ones for what the pin cannot show (a deferral, at the set's version 8; seventy files).
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { isStoreKey, isStoreNotice, isStoreRecord, isStoreStub, STORE_RECORD_MAX_FILES } from 'org-protocol';
+import { TASK_BOARD_FIXTURES, TASK_BOARD_SET } from '../../../test/support/task-board-records';
+import { cutTitle, privateNoticeId, readStoreTask, TASK_FILES_SET, TASK_KEPT_MS, TASK_KIND, taskNotice, taskNoticeId, taskRecord, taskStub, type StoreTask } from './records';
+
+type Task = Record<string, unknown>;
+const example = (name: 'list' | 'show') => JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples', `${name}.json`), 'utf8')) as { set: number; tasks?: Task[]; task?: Task };
+/** A task of a pinned step's store, as a reader prints it: with its `target`, the asker's session, as the stand-in prints it. */
+function stepTask(step: string, side: 'before' | 'after', id: string): Task {
+  const store = JSON.parse(readFileSync(join(TASK_BOARD_FIXTURES, step, side, 'tasks', 'state.json'), 'utf8')) as { tasks: Record<string, Task> };
+  const task = store.tasks[id]!;
+  const asker = (task.askers as Array<{ session: string; thread: string | null }>)[0]!;
+  return { ...task, target: { session: asker.session, thread: asker.thread, project: task.project, project_name: null, state: 'gone', runner: 'terminal', wake: null, why: '', via: 'self' } };
+}
+const read = (printed: Task, set: number | null = 7): StoreTask => {
+  const task = readStoreTask(printed, set);
+  expect(task).not.toBeNull();
+  return task!;
+};
+const fileId = (n: number) => createHash('sha256').update(`file ${n}`).digest('hex');
+const file = (n: number) => ({ id: fileId(n), name: `shot-${n}.png`, kind: 'image/png', bytes: 100 + n });
+const bytesOf = (n: number) => ({ sha256: fileId(n), size: 100 + n, type: 'image/png' });
+
+const LIST = example('list');
+const SHOW = example('show');
+const OPEN_BLOCKING = LIST.tasks![0]!; // t1, open, blocking, no files
+const CLOSED_WITH_FILES = SHOW.task!; // t1, done, its own file, an agent's comment's, a human's comment's (its outcome's) and the done's
+
+describe('taskRecord (T3)', () => {
+  it('keeps each of the pin’s example tasks as its body, unchanged key for key, and makes a record the store takes', () => {
+    for (const printed of [...LIST.tasks!, SHOW.task!]) {
+      const record = taskRecord(printed, read(printed, LIST.set), true);
+      expect(isStoreRecord(record)).toBe(true);
+      expect(record.body).toEqual({ v: 1, task: printed, wakesMaws: true });
+      expect(JSON.stringify(record.body.task)).toBe(JSON.stringify(printed));
+      expect(record.envelope).toMatchObject({ v: 1, kind: TASK_KIND, id: printed.id, whose: { of: 'machine' } });
+    }
+  });
+
+  it('carries a task of the set’s version 8 whole, its deferral among it, and its notice while deferred', () => {
+    const deferred = { ...OPEN_BLOCKING, deferred: { until: '2027-01-05', at: '2026-11-27T16:20:00.000Z', seq: 6 } };
+    const record = taskRecord(deferred, read(deferred, 8), false);
+    expect(isStoreRecord(record)).toBe(true);
+    expect(record.body).toEqual({ v: 1, task: deferred, wakesMaws: false });
+    expect(record.envelope.notice).toEqual(taskNotice(read(OPEN_BLOCKING)));
+  });
+
+  it('says an open task does not lapse, and a closed one lapses thirty days after it closed', () => {
+    expect(taskRecord(OPEN_BLOCKING, read(OPEN_BLOCKING), true).envelope.lapses).toBeNull();
+    const closed = taskRecord(CLOSED_WITH_FILES, read(CLOSED_WITH_FILES), true);
+    expect(closed.envelope.lapses).toBe('2026-12-27T16:15:00.000Z'); // closed.at 2026-11-27T16:15:00.000Z
+    expect(Date.parse(closed.envelope.lapses!) - Date.parse('2026-11-27T16:15:00.000Z')).toBe(TASK_KEPT_MS);
+  });
+
+  it('names a closed task’s files, each once, its own first and then its comments’ and outcomes’ from the newest back; and carries no notice', () => {
+    const record = taskRecord(CLOSED_WITH_FILES, read(CLOSED_WITH_FILES), true);
+    expect(record.envelope.bytes).toEqual([
+      { sha256: '0acd6e353997af8d678635792e41241275974019883408ce69af39a29fc6ab22', size: 30, type: 'image/png' }, // its own
+      { sha256: 'e4e7ae067dd38a3ebdd3a3174713615992010da6f0a52c10e124048ec00fd858', size: 35, type: 'video/quicktime' }, // the done, seq 4
+      { sha256: '4dace030c5812a646f2bca6b76c57bbf65830c68e79629b9df1024d14c7e6ad7', size: 28, type: 'image/png' }, // the human's comment and its outcome, seq 3
+      { sha256: '68fb04cb554baa1c28d7cc16af22cdb00ebd622ac666a77644f9a9662319ec9c', size: 44, type: 'image/png' }, // the agent's comment, seq 2
+    ]);
+    expect(record.envelope).not.toHaveProperty('notice');
+  });
+
+  it('sends a file a task names three times once', () => {
+    const printed = {
+      ...OPEN_BLOCKING,
+      files: [file(1)],
+      comments: [{ at: '2026-11-27T16:05:00.000Z', by: 'human', files: [file(1)], n: 1, outcome: 't1.1', seq: 3, text: '(1 file)' }],
+      outcomes: [{ at: '2026-11-27T16:05:00.000Z', files: [file(1)], key: 't1.1', kind: 'comment', seq: 3, text: '' }],
+    };
+    expect(taskRecord(printed, read(printed), true).envelope.bytes).toEqual([bytesOf(1)]);
+  });
+
+  it('sends 64 of a task’s seventy files in T3’s order, and counts the rest', () => {
+    // its own 20; three agents’ comments of 8, seq 2 to 4; three acts of 8, seq 5 to 7; one more comment of 2, seq 8
+    const own = Array.from({ length: 20 }, (_, i) => file(i));
+    const holder = (seq: number, from: number, count: number) => ({ seq, files: Array.from({ length: count }, (_, i) => file(from + i)) });
+    const comments = [holder(2, 20, 8), holder(3, 28, 8), holder(4, 36, 8), holder(8, 68, 2)].map((c, n) => ({ ...c, at: '2026-11-27T16:05:00.000Z', by: { agent: null, alias: null, session: 'x' }, n: n + 1, outcome: null, text: 'c' }));
+    const outcomes = [holder(5, 44, 8), holder(6, 52, 8), holder(7, 60, 8)].map((o, n) => ({ ...o, at: '2026-11-27T16:05:00.000Z', key: `t1.${n + 1}`, kind: 'comment', text: '' }));
+    const printed = { ...OPEN_BLOCKING, files: own, comments, outcomes };
+    const task = read(printed);
+    const order = [...range(0, 20), ...range(68, 70), ...range(60, 68), ...range(52, 60), ...range(44, 52), ...range(36, 44), ...range(28, 36), ...range(20, 28)];
+    expect(task.files).toEqual(order.slice(0, STORE_RECORD_MAX_FILES).map(bytesOf));
+    expect(task.more).toBe(70 - STORE_RECORD_MAX_FILES);
+    expect(isStoreRecord(taskRecord(printed, task, true))).toBe(true);
+  });
+
+  it('names no file where the reader is older than the files, or printed no set, and still carries what it printed', () => {
+    for (const set of [TASK_FILES_SET - 1, 5, null]) {
+      const record = taskRecord(CLOSED_WITH_FILES, read(CLOSED_WITH_FILES, set), true);
+      expect(record.envelope.bytes).toEqual([]);
+      expect(record.body.task).toBe(CLOSED_WITH_FILES);
+    }
+  });
+
+  it('cuts a blocking task’s title of 200 characters outside the basic plane between characters, in its line and its stub', () => {
+    const title = '\u{1F600}'.repeat(200); // 400 UTF-16 units
+    const printed = { ...OPEN_BLOCKING, title };
+    const task = read(printed);
+    const record = taskRecord(printed, task, true);
+    expect(isStoreRecord(record)).toBe(true);
+    expect(record.envelope.notice!.line).toBe('\u{1F600}'.repeat(120));
+    const stub = taskStub(task);
+    expect(isStoreStub(stub)).toBe(true);
+    expect(stub).toEqual({ stub: 'too-large', title: '\u{1F600}'.repeat(120), state: 'open' });
+    expect(record.body.task).toMatchObject({ title }); // whole in the body
+    // A cut that falls inside a character steps back before it; one that does not keeps 240 units
+    expect(cutTitle(`a${'\u{1F600}'.repeat(200)}`)).toBe(`a${'\u{1F600}'.repeat(119)}`);
+    expect(cutTitle('x'.repeat(300))).toBe('x'.repeat(240));
+    expect(cutTitle('short')).toBe('short');
+  });
+});
+
+const range = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
+
+describe('the notice (T5)', () => {
+  const idOf = (printed: Task) => taskNotice(read(printed))?.id;
+
+  it('is carried by an open blocking task alone, under a store key, its line the title', () => {
+    const notice = taskNotice(read(OPEN_BLOCKING));
+    expect(isStoreNotice(notice)).toBe(true);
+    expect(notice).toEqual({ id: taskNoticeId('t1', 1), line: 'Log in to the cloud console' });
+    expect(taskNotice(read({ ...OPEN_BLOCKING, class: 'needed' }))).toBeUndefined();
+    expect(taskNotice(read(CLOSED_WITH_FILES))).toBeUndefined();
+    expect(taskNoticeId('t1', 1)).toBe(createHash('sha256').update('maws-task-notice-v1:t1:1').digest('hex').slice(0, 32));
+  });
+
+  it('keeps its id across a revise, a comment, a seen and a deferral', () => {
+    const id = idOf(OPEN_BLOCKING);
+    const comment = { at: '2026-11-27T16:12:00.000Z', by: { agent: null, alias: null, session: '5eed0000-0000-4000-8000-0000000000a1' }, files: [], n: 1, outcome: null, seq: 6, text: 'a note' };
+    const changes: Task[] = [
+      { ...OPEN_BLOCKING, revision: 3, title: 'Log in to the cloud console again', body: 'Revised.' }, // a revise that leaves it blocking
+      { ...OPEN_BLOCKING, comments: [comment], agentSeq: 6 }, // an agent's comment
+      { ...OPEN_BLOCKING, seenSeq: 3, updated: false }, // a seen
+      { ...OPEN_BLOCKING, deferred: { until: null, at: '2026-11-27T16:20:00.000Z', seq: 7 } }, // a deferral
+    ];
+    for (const changed of changes) expect(idOf(changed)).toBe(id);
+  });
+
+  it('keeps its id across the human’s reopen of a done, a declined and a withdrawn task, and moves at the asker’s reopen (the pin’s steps)', () => {
+    const before = idOf(stepTask('done-current', 'before', 't1')); // open, blocking, before any done
+    expect(before).toBe(taskNoticeId('t1', 1));
+    expect(idOf(stepTask('reopen-a-done', 'after', 't1'))).toBe(before); // the human's reopen of a done
+    // the human's reopen of a declined and a withdrawn task: needed, so no notice; the opening read is the one before
+    for (const step of ['reopen-a-declined', 'reopen-a-withdrawn']) {
+      const task = read(stepTask(step, 'after', 't2'));
+      expect([step, task.opening]).toEqual([step, 1]);
+      expect(taskNotice({ ...task, blocking: true })?.id).toBe(taskNoticeId('t2', 1));
+    }
+    expect(idOf(stepTask('reopen', 'after', 't1'))).toBe(taskNoticeId('t1', 2)); // the asker's reopen
+  });
+
+  it('reads a task with more reopens of a done than done outcomes as opening 1', () => {
+    const was = { at: '2026-11-27T16:05:00.000Z', how: 'done', seq: 4, text: '' };
+    const printed = { ...OPEN_BLOCKING, outcomes: [], reopens: [{ at: '2026-11-27T16:06:00.000Z', seq: 5, text: '', was }, { at: '2026-11-27T16:07:00.000Z', seq: 6, text: '', was }] };
+    expect(read(printed).opening).toBe(1);
+  });
+
+  it('keys a private count’s id: the same under the same key, another under another, and never the record’s', () => {
+    const key = new Uint8Array(32).fill(7);
+    const id = privateNoticeId(key, 't1', 1);
+    expect(isStoreKey(id)).toBe(true);
+    expect(id).toMatch(/^[0-9a-f]{32}$/);
+    expect(privateNoticeId(new Uint8Array(32).fill(7), 't1', 1)).toBe(id);
+    expect(privateNoticeId(new Uint8Array(32).fill(8), 't1', 1)).not.toBe(id);
+    expect(privateNoticeId(key, 't1', 2)).not.toBe(id);
+    expect(id).not.toBe(taskNoticeId('t1', 1));
+  });
+});
+
+describe('readStoreTask', () => {
+  it('reads what the kind needs of a task, and the sessions it names as its own', () => {
+    expect(read(LIST.tasks![1]!)).toEqual({ id: 't2', open: true, state: 'open', blocking: false, title: 'Rotate the signing key', opening: 1, closedAt: null, asker: '5eed0000-0000-4000-8000-0000000000a9', target: '5eed0000-0000-4000-8000-0000000000a2', files: [], more: 0 });
+    expect(read(CLOSED_WITH_FILES)).toMatchObject({ open: false, state: 'done', closedAt: '2026-11-27T16:15:00.000Z', opening: 2 });
+  });
+
+  it('reads a task of an older reader, which prints no reopens', () => {
+    const older = { ...OPEN_BLOCKING };
+    delete older.reopens;
+    expect(readStoreTask(older, null)).toMatchObject({ id: 't1', opening: 1 });
+  });
+
+  it('refuses a task with no target, no asker, an id out of shape, or a file of no media type', () => {
+    const noTarget = { ...OPEN_BLOCKING };
+    delete noTarget.target;
+    const refused: Array<[string, unknown]> = [
+      ['no target', noTarget],
+      ['a target with no session', { ...OPEN_BLOCKING, target: {} }],
+      ['no asker', { ...OPEN_BLOCKING, askers: [] }],
+      ['an asker with no session', { ...OPEN_BLOCKING, askers: [{ agent: null }] }],
+      ['an id out of shape', { ...OPEN_BLOCKING, id: 't01' }],
+      ['an id that is no task’s', { ...OPEN_BLOCKING, id: 'x1' }],
+      ['a file of no media type', { ...OPEN_BLOCKING, files: [{ ...file(1), kind: 'png' }] }],
+      ['a comment’s file of no media type', { ...CLOSED_WITH_FILES, comments: [{ ...(CLOSED_WITH_FILES.comments as Task[])[0]!, files: [{ ...file(1), kind: '' }] }] }],
+      ['a file whose id is no file’s', { ...OPEN_BLOCKING, files: [{ ...file(1), id: 'abc' }] }],
+      ['a closed task with no time of closing', { ...CLOSED_WITH_FILES, closed: null }],
+      ['no title', { ...OPEN_BLOCKING, title: '' }],
+      ['outcomes that are not a list', { ...OPEN_BLOCKING, outcomes: {} }],
+      ['not an object', [OPEN_BLOCKING]],
+      ['a text RFC 8785 cannot write', { ...OPEN_BLOCKING, body: '\ud800' }],
+    ];
+    for (const [what, printed] of refused) expect([what, readStoreTask(printed, 7)]).toEqual([what, null]);
+    // A file of no media type is no file only where files are read
+    expect(readStoreTask({ ...OPEN_BLOCKING, files: [{ ...file(1), kind: 'png' }] }, 6)).not.toBeNull();
+  });
+});
