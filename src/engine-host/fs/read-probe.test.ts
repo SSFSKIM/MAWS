@@ -1,0 +1,89 @@
+// perf-under-load M12's Mac diagnostic (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, M12): with the load
+// probe on, the fs service says which read served a session's history and how long it took (`historySeam`,
+// `eventsSnapshot`), when it let a follow go, and how long a follow took to read its transcript through. Each is a
+// counter and a line entry with its session's tag and start time, so the diagnostic can place it inside one tab switch.
+// Off, nothing is kept.
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
+import { holdProbe, probing, readProbe } from '@shared/perf/counters';
+import { longTranscript as transcript, LONG_SESSION as SESSION, LONG_DIR as DIR } from '../../../test/support/long-transcript';
+import { StoreFixture } from '../../../test/support/store-fixture';
+import { FsService, type InterestSource } from './service';
+import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
+
+const APP = 'app-long' as AppSessionId;
+
+describe("the fs service's reads, releases and read-throughs on the load probe", () => {
+  let fixture: StoreFixture;
+  let service: FsService | null;
+  let release: (() => void) | null;
+  beforeEach(async () => {
+    fixture = await StoreFixture.create();
+    service = null;
+    release = null;
+  });
+  afterEach(async () => {
+    service?.stop();
+    release?.();
+    await fixture.dispose();
+    expect(probing()).toBe(false);
+  });
+
+  const start = async () => {
+    service = new FsService({ paths: fixture.paths, emit: () => true, reconcileMs: 20, releaseMs: 150, log: () => {} });
+    await service.start();
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
+    service.bind([{ sessionId: SESSION, appSessionId: APP }]);
+    return service;
+  };
+  const shownSource = () => {
+    let shown = new Set([APP]);
+    const listeners = new Set<() => void>();
+    const value: InterestSource = { set: () => new Set([APP]), shown: () => shown, onChange: (listener) => (listeners.add(listener), () => listeners.delete(listener)) };
+    return { value, hide: () => ((shown = new Set()), listeners.forEach((listener) => listener())) };
+  };
+
+  it('records each read by name with its session, start and milliseconds; a release; and a follow read through', async () => {
+    await fixture.addTranscript(DIR, SESSION, transcript(6));
+    const fs = await start();
+    release = holdProbe();
+    const interest = shownSource();
+    fs.watchInterest(interest.value);
+    const before = Date.now();
+    await fs.historySeam(APP, async () => [] as MessageUuid[], 'first'); // a live session's switch: its first page's seam
+    const first = await fs.eventsSnapshot(APP, null, {}, true); // a first page through the quiet follow
+    await fs.eventsSnapshot(APP, null, { before: first.events.at(-1)!.id }, true); // and a page before a cursor (a scroll up)
+    interest.hide();
+    await expect.poll(() => fs.state().followed, { timeout: 2_000, interval: 20 }).toEqual([]);
+    const reading = readProbe()!;
+
+    expect(reading.counters['fs.historySeam']?.n).toBe(1);
+    expect(reading.counters['fs.eventsSnapshot']?.n).toBe(2);
+    expect(reading.counters['fs.historySeam.ms']?.n).toBeGreaterThanOrEqual(0);
+    expect(reading.counters['fs.release.quiet']?.n).toBe(1);
+    expect(reading.counters['fs.release.follow']).toBeUndefined();
+
+    const reads = reading.fields.reads as { read: string; page: string; session: string; at: number; ms: number; outcome?: string }[];
+    // each read names the page it served: a first page (a switch's) or an older one (a scroll's)
+    expect(reads.map((r) => [r.read, r.page, r.session])).toEqual([['historySeam', 'first', APP], ['eventsSnapshot', 'first', APP], ['eventsSnapshot', 'older', APP]]);
+    for (const r of reads) {
+      expect(r.at).toBeGreaterThanOrEqual(before);
+      expect(r.ms).toBeGreaterThanOrEqual(0);
+    }
+    expect(reads[0]!.outcome).toBe('cursor'); // read through within the wait: the whole transcript is before an empty journal's seam
+    expect(reads[1]!.outcome).toBe('complete');
+    expect(reading.fields.releases).toEqual([{ session: APP, quiet: true, at: expect.any(Number) }]);
+    await fs.historySeam(APP, async () => [] as MessageUuid[], 'older');
+    expect((readProbe()!.fields.reads as { page: string }[]).map((r) => r.page)).toEqual(['older']); // a still-reading cursor's page
+    expect(reading.fields.backfills).toEqual([{ session: APP, quiet: true, at: expect.any(Number), ms: expect.any(Number) }]);
+  });
+
+  it('keeps nothing while the probe is off', async () => {
+    await fixture.addTranscript(DIR, SESSION, transcript(2));
+    const fs = await start();
+    await fs.eventsSnapshot(APP, null, {}, true);
+    release = holdProbe();
+    expect(readProbe()).toEqual({ counters: {}, gauges: expect.any(Object), hist: {}, fields: expect.any(Object) });
+    expect(readProbe()!.fields.reads).toBeUndefined();
+  });
+});

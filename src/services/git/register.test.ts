@@ -66,6 +66,19 @@ describe('main answers git.* on the services bus', () => {
     expect(release).toHaveBeenCalledTimes(2);
   });
 
+  // perf-under-load M19: a request with no flag counts as shown (today's behaviour); the flag reaches the watcher as sent
+  it('passes the watch’s shown flag to the service, a request without one counting as shown', async () => {
+    const service = await install();
+    const watch = vi.spyOn(service, 'watch');
+    const unwatch = vi.spyOn(service, 'unwatch');
+    await invoke('git.watch', { directory: repo.root });
+    await invoke('git.watch', { directory: repo.root, shown: false });
+    await invoke('git.unwatch', { directory: repo.root, shown: false });
+    await invoke('git.unwatch', { directory: repo.root });
+    expect(watch.mock.calls.map((call) => call[2])).toEqual([true, false]);
+    expect(unwatch.mock.calls.map((call) => call[2])).toEqual([false, true]);
+  });
+
   it('fails internal "not a git repository" outside a repository, and invalid_input for a limit out of range', async () => {
     await install();
     expect(await invoke('git.status', { directory: '/tmp' })).toEqual({ ok: false, error: { code: 'internal', message: 'not a git repository' } });

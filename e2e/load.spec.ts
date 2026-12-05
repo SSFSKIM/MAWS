@@ -9,7 +9,8 @@
 //   e2e:load-stress   the same at 20 sessions and 10 tabs (Landing 3).
 //   e2e:load-ab       base, tested, base over the whole measured scene, the base the peer build (MAWS_E2E_PEER_ROOT,
 //                     built from the commit `--peer-exact` names), the tested arm this checkout, or the pinned product's
-//                     own build when MAWS_LOAD_HEAD_PRODUCT names one; -idle and -stream record `settle` and the idle or the stream windows,
+//                     own build when MAWS_LOAD_HEAD_PRODUCT names one, every arm without the probe, so the comparison
+//                     stands on outside readings (probeOffReason, DL-54); -idle and -stream record `settle` and the idle or the stream windows,
 //                     to repeat a flagged window, playing the windows before them unrecorded so the scene has aged as it
 //                     had in the whole scene.
 //   e2e:load-diag     the diagnostics, replays outside every compared window (e2e/support/load-diag.ts).
@@ -26,7 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { lines } from '../scripts/load-compare.mjs';
-import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, loadConfig, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
+import { LOAD_BASELINE, baselineSpreads, budgetCheck, gitPassCheck, gitStatusCheck, loadConfig, probeOffReason, productRefusal, type Arm, type LoadSummary } from '../test/support/load';
 import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
 import { gitIn, headCommit, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
@@ -71,7 +72,9 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
     const builds: { build: Arm['build']; root?: string; product: string }[] = config.ab ? [base(), head, base()] : [head];
     for (const [order, b] of builds.entries()) {
       if (order > 0) resetCheckout(checkout);
-      const result = await runArm({ config, order, build: b.build, product: b.product, driver, buildRoot: b.root, root, checkout, pages, out });
+      // an A/B/A runs no arm with the probe; a single run keeps it (DL-54)
+      const probeOff = probeOffReason(config);
+      const result = await runArm({ config, order, build: b.build, product: b.product, driver, buildRoot: b.root, ...(probeOff === null ? {} : { probeOff }), root, checkout, pages, out });
       arms.push(result.arm);
       host.push(...result.host);
       counts.push(result.readings);
@@ -97,9 +100,14 @@ test('the load scene: every arm proves its workload, then its numbers', async ()
   for (const arm of arms) expect(arm.validity.filter((v) => !v.ok), `arm ${arm.order} (${arm.build}) ran the workload`).toEqual([]);
   if (counted) {
     const check = budgetCheck(counts[0]!);
-    for (const line of [...check.pending, ...check.reached]) console.log(`load-counts: ${line}`);
+    for (const line of [...check.pending, ...check.reached, ...check.reported]) console.log(`load-counts: ${line}`);
     expect(check.misses, 'the counted bounds').toEqual([]);
     expect(gitPassCheck(counts[0]!), 'git runs only as whole status passes').toEqual([]);
+    // perf-under-load M19 (DL-53): git status at most once a minute per shown root, or #908's once per 5 s once mawsd
+    // logged a missed file event; each window says which bound it was held to and why
+    const status = gitStatusCheck(counts[0]!);
+    for (const line of status.report) console.log(`load-counts: ${line}`);
+    expect(status.misses, 'git status follows what is shown and whether a file event was missed').toEqual([]);
   }
 });
 

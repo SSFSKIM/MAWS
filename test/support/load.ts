@@ -131,9 +131,21 @@ export interface Arm {
   product: string; // the commit whose src/ this arm ran
   driver: string; // the commit whose scene drove it
   order: number;
-  probe: boolean; // false: outside readings only (a base build before the probe)
+  probe: boolean; // false: outside readings only (every arm of an A/B/A, launched without it, or a build before the probe)
+  probeOff?: string; // present: the arm launched with the probe switched off, and why (probeOffReason)
   validity: Validity[];
   windows: Record<string, WindowSummary>;
+}
+/**
+ * Why an arm launches with the probe switched off, or null when it launches with it on (DL-54). The probe costs each
+ * process it runs in (its loop-delay histogram wakes it about 100 times a second, and it adds work of its own), so a
+ * comparison that judges CPU runs with it in no arm: every arm of an A/B/A launches without it, whatever either build
+ * carries, and the comparison stands on outside readings, which every primary metric is (the sampler's CPU and memory,
+ * the page's heap, long tasks, frames and switches). A single run (counted, measured, stress) keeps it on: the readings
+ * and bounds that need it (the counted budget, `gitStatusCheck`'s `git.missed.run`) are judged there.
+ */
+export function probeOffReason(config: Pick<LoadConfig, 'ab'>): string | null {
+  return config.ab ? 'an A/B/A runs every arm without the probe, so the comparison stands on outside readings that no arm’s probe costs (DL-54)' : null;
 }
 export interface LoadSummary {
   variant: { sessions: number; tabs: number; profile: number; build: 'harness' };
@@ -427,6 +439,9 @@ export function countReadings(input: {
     'h2.unshown-share': share(...batches.h2),
     'h3.unshown-share': share(...batches.h3),
     'files.list': perMinute(byName.get('files.list') ?? 0),
+    // perf-under-load M19: the file events mawsd's git watcher missed in the window (a timed re-read that found a change
+    // no event told; `git.missed`), a count, not a rate
+    'git.missed': byName.get('git.missed') ?? 0,
     'spawn.git.status': perMinute(gitForms.filter(([name]) => name === 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
     'spawn.git.other': perMinute(gitForms.filter(([name]) => name !== 'spawn.git.status').reduce((sum, [, n]) => sum + n, 0)) / roots,
     // each git form apart, per minute per root (gitPassCheck): a status pass's own three always, 0 when none ran
@@ -495,44 +510,51 @@ export type CountBudgetEntry = { window: string; target: number } & ({ max: numb
 // M1's first e2e:load-counts run on a macOS lane, whose readings set the ceilings below. A per-minute reading is a whole
 // count over a window a few milliseconds past its minute (29.97 is 30 listings), so its ceiling is that whole count.
 const FIRST_READ = '037356305';
-// The first counted run on a macOS lane that read M3's H4 counts and M7's holds gauges: each at its target there.
-const M3_M7_READ = '8a2b626b1';
+// Landing 2's counted run on a macOS lane: the first to read M3's H4 counts and M7's holds gauges, each at its target,
+// and the one where `status.out.unchanged` reached its target.
+const LANDING2_READ = '8a2b626b1';
 
 // For each counted bound of Acceptance, read in the window it names: the target once the tree has reached it, until then
 // a ceiling at the count read at the first head that produces it (with that head), and pending, asserting nothing, while
 // no head has produced it. Shares and rates are per minute or per cent as countReadings states.
 export const LOAD_COUNT_BUDGET: Record<string, CountBudgetEntry> = {
   // Acceptance 3: no status for a session whose state did not change, in `idle` (M10)
-  'status.out.unchanged': { window: 'idle', target: 0, max: 34, since: FIRST_READ },
+  'status.out.unchanged': { window: 'idle', target: 0, max: 0, since: LANDING2_READ },
   // Acceptance 4, H0: each streaming session's frames reach the engine host as its stub emitted them
   'h0.unmatched': { window: 'stream', target: 0, max: 0, since: FIRST_READ }, // at its target from the first reading
-  // Acceptance 4, H1 to H3: an unshown session's batches at most a quarter of the shown session's (M11)
-  'h1.unshown-share': { window: 'stream', target: 25, max: 100, since: FIRST_READ },
-  'h2.unshown-share': { window: 'stream', target: 25, max: 100, since: FIRST_READ },
-  'h3.unshown-share': { window: 'stream', target: 25, max: 100, since: FIRST_READ },
+  // H1 to H3 are reported, not bounded (LOAD_COUNT_REPORTED)
   // Acceptance 4, H4: a batch of deltas alone with no mounted reader costs one pre-scan and no validation or listener run;
   // a prompt ask batch reaches its declared listener exactly once; every batch that arrives is pre-scanned (counts over
   // the window). M3 added the counters; the first counted run that read them (8a2b626b1) read each at its target.
-  'h4.unwanted.validations': { window: 'stream', target: 0, max: 0, since: M3_M7_READ },
-  'h4.unwanted.listeners': { window: 'stream', target: 0, max: 0, since: M3_M7_READ },
-  'h4.asks.not-once': { window: 'stream', target: 0, max: 0, since: M3_M7_READ },
-  'h4.unscanned': { window: 'stream', target: 0, max: 0, since: M3_M7_READ },
+  'h4.unwanted.validations': { window: 'stream', target: 0, max: 0, since: LANDING2_READ },
+  'h4.unwanted.listeners': { window: 'stream', target: 0, max: 0, since: LANDING2_READ },
+  'h4.asks.not-once': { window: 'stream', target: 0, max: 0, since: LANDING2_READ },
+  'h4.unscanned': { window: 'stream', target: 0, max: 0, since: LANDING2_READ },
   // Acceptance 5, with the panel hidden: no panel-owned hold (M7 adds the holds gauges), no directory listed, and at most
-  // one `git status` per 5 s per visible root. The commands besides status are held per pass until M9 (gitPassCheck):
-  // the watcher waits 30 times its own sweep's time between sweeps (src/services/git/watcher.ts), so a faster machine
-  // makes more passes a minute, and a per-minute ceiling would measure the machine. M9's status-only re-check (Landing 3)
-  // brings the per-minute bound, one full pass (three commands) a minute.
-  'holds.panel': { window: 'idle.panel-hidden', target: 0, max: 0, since: M3_M7_READ }, // read from the page's gauges (PANEL_OWNERS)
+  // one git pass per 5 s per visible root, each pass exactly four commands. The commands besides status are held per pass
+  // (gitPassCheck), never per minute: the watcher waits 30 times its own sweep's time between sweeps
+  // (src/services/git/watcher.ts), so a faster machine makes more passes a minute, and a per-minute ceiling would measure
+  // the machine (DL-47; final since M9 was cut, DL-49).
+  'holds.panel': { window: 'idle.panel-hidden', target: 0, max: 0, since: LANDING2_READ }, // read from the page's gauges (PANEL_OWNERS)
   'files.list': { window: 'idle.panel-hidden', target: 0, max: 30, since: FIRST_READ, allowance: 1 }, // the 2 s listing: a tick is one listing
-  'spawn.git.status': { window: 'idle.panel-hidden', target: 12, max: 12, since: FIRST_READ }, // read at 5: within its target (a ceiling read here would allow its tick, 1)
-  'spawn.git.other': { window: 'idle.panel-hidden', target: 3, pending: "M9's status-only re-check (Landing 3); until then gitPassCheck holds it per pass" },
+  // `git status` itself is held by gitStatusCheck (M19, DL-53): its bound depends on whether mawsd missed a file event
 };
 
-/** The budget held against a run's readings by window: misses fail the run; pending entries assert nothing. */
-export function budgetCheck(readings: Record<string, Record<string, number | null>>, budget: Record<string, CountBudgetEntry> = LOAD_COUNT_BUDGET): { misses: string[]; pending: string[]; reached: string[] } {
+// Counted readings reported and never bounded, by reading: the window each is read in and why it has no bound. H1 to H3,
+// an unshown session's batches as a share of the shown session's (Acceptance 4): M11, which would have bounded them, was
+// cut (DL-50), and equal frame totals do not make equal batch counts in a sampled window, so a share can pass 100%.
+export const LOAD_COUNT_REPORTED: Record<string, { window: string; why: string }> = {
+  'h1.unshown-share': { window: 'stream', why: 'DL-50' },
+  'h2.unshown-share': { window: 'stream', why: 'DL-50' },
+  'h3.unshown-share': { window: 'stream', why: 'DL-50' },
+};
+
+/** The budget held against a run's readings by window: misses fail the run; pending entries assert nothing; reported readings are said and fail nothing. */
+export function budgetCheck(readings: Record<string, Record<string, number | null>>, budget: Record<string, CountBudgetEntry> = LOAD_COUNT_BUDGET): { misses: string[]; pending: string[]; reached: string[]; reported: string[] } {
   const misses: string[] = [];
   const pending: string[] = [];
   const reached: string[] = [];
+  const reported = Object.entries(LOAD_COUNT_REPORTED).map(([key, { window, why }]) => `${key} in ${window}: ${readings[window]?.[key] ?? 'not read'} (reported, not bounded: ${why})`);
   for (const [key, entry] of Object.entries(budget)) {
     const at = `${key} in ${entry.window}`;
     if ('pending' in entry) {
@@ -544,7 +566,7 @@ export function budgetCheck(readings: Record<string, Record<string, number | nul
     else if (value > entry.max + (entry.allowance ?? 0)) misses.push(`${at}: ${value} over its ceiling ${entry.max}${entry.allowance === undefined ? '' : ` and its tick of window phase (${entry.allowance})`} (read at ${entry.since})`);
     else if (value <= entry.target && entry.max > entry.target) reached.push(`${at}: ${value} reaches its target ${entry.target}; record the target`);
   }
-  return { misses, pending, reached };
+  return { misses, pending, reached, reported };
 }
 
 // ---- the git status pass -------------------------------------------------------------------------------------------
@@ -558,7 +580,7 @@ const PASS_WINDOWS = ['idle', 'idle.panel-hidden'];
 const PASS_TICK = 1;
 
 /**
- * Each window's git commands are whole status passes (Acceptance 5 until M9): the commands besides status are three a
+ * Each window's git commands are whole status passes (Acceptance 5, DL-49): the commands besides status are three a
  * pass, each of rev-parse, stash and config one a pass, and no other form runs. One tick of window phase is allowed each
  * way: one pass for a form, three commands for their sum. The tick is a whole command, so it is held on counts: the
  * readings are per minute per root over the span the probe's lines cover (countReadings' `seconds`, never exactly a
@@ -598,6 +620,45 @@ export function gitPassCheck(readings: Record<string, Record<string, number | nu
     }
   }
   return misses;
+}
+
+// ---- the git status rate (M19) -------------------------------------------------------------------------------------
+
+// perf-under-load M19 (Design §7a, DL-53): a shown root is re-read once a minute on a Mac whose file events arrive; a root
+// only listed, never. After a missed file event, #908's bound: one read per 5 s.
+export const SHOWN_STATUS_PERIOD_S = 60;
+export const MISSED_STATUS_PERIOD_S = 5;
+
+/**
+ * `git status` in each of `windows` (Acceptance 5, DL-53), held in whole reads over the span the probe saw, as
+ * gitPassCheck holds its passes: reads a period apart number at most `floor(span / period) + 1` in a span, the one more
+ * being the window's phase. The period is SHOWN_STATUS_PERIOD_S per shown root, or MISSED_STATUS_PERIOD_S once mawsd
+ * missed a file event by the window's end (`git.missed.run`, counted from the arm's start), and the report says which.
+ * The scene's one checkout is shown (the composer and the cards hold it), so a read of a root only listed would be one
+ * too many. The readings are per minute per shown root (countReadings' `roots`). `report` is a line a window.
+ */
+export function gitStatusCheck(readings: Record<string, Record<string, number | null>>, windows: readonly string[] = PASS_WINDOWS): { misses: string[]; report: string[] } {
+  const misses: string[] = [];
+  const report: string[] = [];
+  for (const name of windows) {
+    const at = readings[name];
+    const rate = at?.['spawn.git.status'] ?? null;
+    const seconds = at?.seconds ?? null;
+    const missed = at?.['git.missed.run'] ?? null;
+    if (rate === null || seconds === null || missed === null) {
+      misses.push(`git status in ${name}: not read`);
+      continue;
+    }
+    const reads = Math.round(((rate * seconds) / 60) * 100) / 100;
+    const period = missed > 0 ? MISSED_STATUS_PERIOD_S : SHOWN_STATUS_PERIOD_S;
+    const bound = Math.floor(seconds / period) + 1;
+    const inWindow = at?.['git.missed'] ?? 0;
+    const why = missed > 0 ? `mawsd logged ${missed} missed file event${missed === 1 ? '' : 's'} by this window’s end (${inWindow} in it), so the bound is #908’s, one read per 5 s` : 'no missed file event logged, so the bound is one read a minute per shown root';
+    const line = `git status in ${name}: ${reads} read${reads === 1 ? '' : 's'} in ${seconds} s, at most ${bound} (one per ${period} s and one for the window’s phase): ${why}`;
+    report.push(line);
+    if (reads > bound) misses.push(line);
+  }
+  return { misses, report };
 }
 
 // ---- the long tasks ------------------------------------------------------------------------------------------------
@@ -659,6 +720,23 @@ export interface StubCounts {
  */
 export function unanswered(starts: readonly { launch: string }[], counts: readonly StubCounts[], token: string): string[] {
   return starts.map((x) => x.launch).filter((launch) => !counts.some((c) => c.launch === launch && (c.ack === token || c.exited)));
+}
+
+/**
+ * The stubs' counts the prompt asks check reads (board 951): read now, and again every `pauseMs` while some ask they hold
+ * is open, until none is or `byMs` has passed; the last read either way. An unshown session's ask is open the host's 4 s
+ * until refused, and the sessions' asks run in step from their attach, so a single read at a fixed moment can find every
+ * unshown session's latest ask open at once; one never answered stays open to the bound and the check says so.
+ */
+export async function drainedCounts<T>(read: () => Promise<T>, drained: (counts: T) => boolean, o: { byMs: number; pauseMs: number; sleep: (ms: number) => Promise<unknown>; now?: () => number }): Promise<T> {
+  const now = o.now ?? Date.now;
+  const by = now() + o.byMs;
+  let counts = await read();
+  while (!drained(counts) && now() < by) {
+    await o.sleep(o.pauseMs);
+    counts = await read();
+  }
+  return counts;
 }
 
 const check = (name: string, problems: string[]): Validity => ({ check: name, ok: problems.length === 0, detail: problems.join('; ') });
