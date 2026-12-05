@@ -37,6 +37,13 @@
 // the channels never end for the snapshot's sake, and an endpoint without the last page holds the snapshot incomplete.
 // Channel frames are forwarded at once, unread and unbuffered, with no flow control: credit is RL3's, end to end.
 //
+// `store` (the hosted store; docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, M1) is advertised the same way,
+// at the upgrade, when the store's switch is on (env.ts's `storeConfig`) and the Registry answers `keepsStore`. A
+// connection welcomed with it that says `store-ready` is sent `store-ask`, naming its connection number as the link
+// every list must give; the machine's `Store` asks this object for that link before it installs a list
+// (`relayStoreLink`), and asks for one more `store-ask` when a press arrives (`relayStoreAsk`). A `store-ready` on a
+// connection welcomed without `store` is refused as a frame RL1 does not have.
+//
 // Both kinds of socket hibernate. Nothing kept in memory is needed after an eviction:
 //   - the endpoint socket's attachment is `{kind: 'endpoint', conn}`; the current connection (its conn, generation,
 //     org, name, credential, whether it said hello) is in `kv` `endpoint`;
@@ -58,6 +65,7 @@ import {
   isEndpointHello,
   isNotify,
   isRl1Heartbeat,
+  isStoreReady,
   MAX_CHANNELS_PER_SOCKET,
   RL1_MESSAGE_LIMIT,
   RL1_CAPABILITIES,
@@ -71,13 +79,15 @@ import {
   type Rl1Refusal,
   type Rl1Welcome,
   type Signed,
+  type StoreAskFrame,
 } from 'org-protocol';
-import { CLIENT_HEADER, MACHINE_HEADER, MEMBER_HEADER, ORG_HEADER, REF_HEADER, type Env } from '../env';
+import { CLIENT_HEADER, MACHINE_HEADER, MEMBER_HEADER, ORG_HEADER, REF_HEADER, storeConfig, type Env } from '../env';
 import { NOT_ON_RL1, RL1_LOG_DOWN, type DownFrame, type UpFrame } from '../protocol/machine';
 import { PartAssembler, toWire, utf8Length, type Part } from '../protocol/parts';
 import type { Machine, Sent, Timing } from './machine';
 import { described, PROJECT_ID, type MachineContext } from './project';
 import { lacksMethod, RETRY_ATTEMPTS, retryDelay } from './retry';
+import { storeObjectName } from './store-copy';
 
 /** The name of the `Machine` object that holds a machine's RL1 sockets: its ref under the org. A machine name holds no
  * `:`, so this never names a DX2 object (`<org>:<name>`). */
@@ -86,8 +96,10 @@ export const relayObjectName = (org: string, ref: string) => `${org}:ref:${ref}`
 /** The current endpoint connection: `conn` is this object's number for it, `generation` its name's. */
 /** `capabilities`: what its hello advertised (P5 O18 D9), absent before its hello and from an endpoint of an older build.
  * `projects`: whether the Registry answered, at the upgrade, that it keeps projects records, so the welcome advertises
- * `projects` and the connection is sent them; absent from a connection installed by the build before. */
-type Current = { conn: number; generation: number; org: string; name: string; client: string; welcomed: boolean; capabilities?: string[]; projects?: boolean };
+ * `projects` and the connection is sent them; absent from a connection installed by the build before. `store`: whether
+ * the welcome advertises the hosted store (the switch on and the Registry's `keepsStore` answered), and `storeReady`
+ * once the endpoint's `store-ready` was answered by a `store-ask` on it; both absent from a connection installed by the build before. */
+type Current = { conn: number; generation: number; org: string; name: string; client: string; welcomed: boolean; capabilities?: string[]; projects?: boolean; store?: boolean; storeReady?: boolean };
 type EndpointAttachment = { kind: 'endpoint'; conn: number };
 type AppAttachment = { kind: 'app'; member: string; device?: string; channels: number[] };
 type Attachment = EndpointAttachment | AppAttachment;
@@ -202,8 +214,9 @@ export class Relay {
     // fences below order whatever installed while it was answered; with it, whether the Registry keeps projects records.
     let binds: boolean;
     let projects: boolean;
+    let store: boolean;
     try {
-      [binds, projects] = await Promise.all([this.registry(org).machineBinds(name, ref), this.keepsProjects(org)]);
+      [binds, projects, store] = await Promise.all([this.registry(org).machineBinds(name, ref), this.keepsProjects(org), this.keepsStore(org)]);
     } catch (error) {
       note({ event: 'binding-failed', machine: name, ref, error: described(error) });
       return json(503, { error: lacksMethod(error, 'machineBinds') ? 'hub-updating' : 'hub-unavailable', message: 'connect again' });
@@ -229,7 +242,7 @@ export class Relay {
     const [outside, inside] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(inside, ['endpoint']);
     inside.serializeAttachment({ kind: 'endpoint', conn } satisfies EndpointAttachment);
-    this.kv.put('endpoint', { conn, generation, org, name, client, welcomed: false, projects } satisfies Current);
+    this.kv.put('endpoint', { conn, generation, org, name, client, welcomed: false, projects, store } satisfies Current);
     this.kv.put(projectsKey(conn), { org, name, client, generation, projects: [] } satisfies Opened);
     this.raiseFence(name, generation, 'replaced');
     this.kv.put('installed', { name, arrival: Math.max(arrival, installed?.arrival ?? 0) } satisfies Installed);
@@ -313,6 +326,7 @@ export class Relay {
     if (frame.t === 'hello' || frame.t === 'events' || frame.t === 'rejected') return this.logPlane(ws, current, frame as UpFrame);
     if (frame.t === 'listing' || frame.t === 'endpoint' || frame.t === 'projects') return this.record(ws, current, frame.t, frame.record);
     if (frame.t === 'notify') return this.notify(ws, current, frame);
+    if (frame.t === 'store-ready' && current.store === true) return this.storeReady(ws, current, frame);
     if (NOT_ON_RL1.has(frame.t)) {
       return this.refuse(ws, { frame: frame.t, status: 422, error: 'not-on-rl1', message: 'RL1 carries no DX4/DX6 session-plane frame: send it in a channel' });
     }
@@ -326,7 +340,7 @@ export class Relay {
     if (frame.protocol.major !== RL1_PROTOCOL.major) return this.closeSocket(ws, CLOSE.protocol, 'unsupported-protocol');
     this.kv.put('endpoint', { ...current, welcomed: true, capabilities: frame.capabilities ?? [] } satisfies Current);
     note({ event: 'hello', machine: current.name, generation: current.generation, build: frame.build, leaseGeneration: frame.leaseGeneration ?? null, capabilities: frame.capabilities ?? [] });
-    const capabilities = [...HUB_CAPABILITIES, ...(current.projects === true ? [RL1_CAPABILITIES.projects] : [])];
+    const capabilities = [...HUB_CAPABILITIES, ...(current.projects === true ? [RL1_CAPABILITIES.projects] : []), ...(current.store === true ? [RL1_CAPABILITIES.store] : [])];
     this.sendTo(ws, JSON.stringify({ t: 'welcome', generation: current.generation, heartbeat_ms: this.timing().heartbeatMs, capabilities } satisfies Rl1Welcome));
     if (current.projects === true) {
       this.endSnapshot();
@@ -352,6 +366,22 @@ export class Relay {
         () => true,
         (error: unknown) => {
           if (lacksMethod(error, 'keepsProjects')) return false;
+          throw error;
+        },
+      );
+  }
+
+  /** Whether the welcome may say `store`: the switch is on and the Registry reads a machine's owners for the store
+   * (`keepsStore`); false from a Registry on the code before it, which lacks the method. Any other failure is the
+   * Registry's, as `machineBinds`' is. */
+  private keepsStore(org: string): Promise<boolean> {
+    if (storeConfig(this.env) === null) return Promise.resolve(false);
+    return this.registry(org)
+      .keepsStore()
+      .then(
+        () => true,
+        (error: unknown) => {
+          if (lacksMethod(error, 'keepsStore')) return false;
           throw error;
         },
       );
@@ -481,19 +511,48 @@ export class Relay {
   }
 
   /** A session's state: its pending count kept for badges and told to the app sockets, and a push to its listed owners'
-   * devices when it is waiting or wrote. */
+   * devices when it is waiting or wrote. The Registry is handed the frame's `cause` and whether this connection said
+   * `store-ready`, from which it decides whether the store notifies an owner of it instead (store-push.ts); a Registry of
+   * the build before passes over both. */
   private async notify(ws: WebSocket, current: Current, frame: Record<string, unknown>): Promise<void> {
     if (!isNotify(frame)) return this.refuse(ws, { frame: 'notify', status: 400, error: 'bad-shape', message: 'notify is {session, project, kind: waiting | wrote | settled, pending}' });
-    const { session, project, kind, pending } = frame as NotifyFrame;
+    const { session, project, kind, pending, cause } = frame as NotifyFrame;
     if (pending === 0) this.ctx.storage.sql.exec('DELETE FROM relay_pending WHERE session = ?', session);
     else this.ctx.storage.sql.exec('INSERT OR REPLACE INTO relay_pending (session, project, kind, pending) VALUES (?, ?, ?, ?)', session, project, kind, pending);
     this.broadcastPresence();
     if (kind === 'settled') return;
     await this.inOrder('registry', () =>
       this.registry(current.org)
-        .notify(this.ref, { project, session, kind })
+        .notify(this.ref, { project, session, kind, ...(cause === undefined ? {} : { cause }), storeReady: current.storeReady === true })
         .catch((error: unknown) => note({ event: 'notify-failed', machine: current.name, session, error: described(error) })),
     );
+  }
+
+  /** `store-ready`: once the Store says what it holds, the connection is the machine's present link for the store, and is
+   * told so by a `store-ask` that says what to send, in the same step, so no list names the link before its machine
+   * could know it. Where the connection changed meanwhile the answer is dropped: it was this connection's. A failure of
+   * the Store's call sends no frame: the machine's own slow pass and its next link cover it. */
+  private async storeReady(ws: WebSocket, current: Current, frame: Record<string, unknown>): Promise<void> {
+    if (!isStoreReady(frame)) return this.refuse(ws, { frame: 'store-ready', status: 400, error: 'bad-shape', message: 'store-ready is {t} alone' });
+    let holds: { lists: boolean; presses: boolean };
+    try {
+      holds = await this.env.STORE.get(this.env.STORE.idFromName(storeObjectName(current.org, this.ref))).holds();
+    } catch (error) {
+      note({ event: 'store-holds-failed', machine: current.name, conn: current.conn, error: described(error) });
+      return;
+    }
+    const still = this.live();
+    if (!still || still.conn !== current.conn) return;
+    if (!still.storeReady) this.kv.put('endpoint', { ...still, storeReady: true } satisfies Current);
+    this.storeAsk({ lists: !holds.lists, presses: holds.presses });
+  }
+
+  /** A `store-ask` to the current connection, when it is live, welcomed with `store` and said `store-ready`. */
+  private storeAsk(ask: { lists: boolean; presses: boolean }): void {
+    const current = this.live();
+    const config = storeConfig(this.env);
+    if (!current?.welcomed || current.store !== true || current.storeReady !== true || config === null) return;
+    this.toEndpoint(JSON.stringify({ t: 'store-ask', link: current.conn, lists: ask.lists, presses: ask.presses, sites: config.sites } satisfies StoreAskFrame));
   }
 
   /** Joins a part to its set. A socket keeps its messages' order, so a set's parts arrive from index 0 up: one past 0 for
@@ -708,6 +767,18 @@ export class Relay {
       return;
     }
     this.toEndpointFrame({ t: 'projects', record } satisfies ProjectsRecordFrame);
+  }
+
+  /** The link a list must name (the store's fence, its first half): the current connection's number when it is live,
+   * welcomed with `store`, and sent the `store-ask` that answered its `store-ready`; null otherwise. */
+  relayStoreLink(): number | null {
+    const current = this.live();
+    return current?.welcomed && current.store === true && current.storeReady === true ? current.conn : null;
+  }
+
+  /** One more `store-ask` to the current connection when it is ready (the Store's, when a press arrives); else nothing. */
+  relayStoreAsk(ask: { lists: boolean; presses: boolean }): void {
+    this.storeAsk(ask);
   }
 
   /** A project could not deliver to the connection of `name` at `generation`: it ends, when it is still the current one. */

@@ -6,6 +6,7 @@
 import { base64urlEncode } from '../src/base64url.ts';
 import { generateSigningKey, keyId, type SigningKey } from '../src/keys.ts';
 import { certificateDigest, signPress, type CertifiedKey, type Press, type PressCertificate, type UnsignedPress } from '../src/store-press.ts';
+import { signStoreRequest, signStoreSession, type StoreRequestProof, type StoreSessionCall, type StoreSessionClaim } from '../src/store-session.ts';
 import type { Device, OrgState } from '../src/types.ts';
 import { SoftwareAuthenticator, type AssertOptions } from './authenticator.ts';
 
@@ -108,6 +109,21 @@ export class StoreSigner {
     const authenticator = options.by === 'phone' ? this.phone : this.browser;
     const assertion = await authenticator.assert(await certificateDigest(certificate), `https://${authenticator.rpId}`, options);
     return { certificate, assertion };
+  }
+
+  /**
+   * A sign-in as the hosted site's page makes it: the claim (the owner's, for the site's origin, over `challenge`, with
+   * `fields` laid over it) signed by the session key `key`, carrying `certified` (the browser's certificate unless given).
+   */
+  async session(challenge: string, fields: Partial<StoreSessionClaim> = {}, certified?: CertifiedKey, key: SigningKey = this.keys.session): Promise<StoreSessionCall> {
+    const claim: StoreSessionClaim = { v: 1, org: SIGNER_ORG, member: SIGNER_OWNER, challenge, origin: `https://${SIGNER_SITE_HOST}`, ...fields };
+    return signStoreSession(claim, key, certified ?? (await this.certify()));
+  }
+
+  /** A request's proof as the MAWS app makes it: by the owner's Mac's channel key unless `key` is given, a GET of
+   * `path` with no body at `SIGNER_NOW` unless `fields` say otherwise. */
+  request(fields: Partial<Omit<StoreRequestProof, 'sig'>> & { path: string }, key: SigningKey = this.keys.macChannel): Promise<StoreRequestProof> {
+    return signStoreRequest({ v: 1, org: SIGNER_ORG, member: SIGNER_OWNER, device: 'dev-mac', at: SIGNER_NOW, method: 'GET', body: null, ...fields }, key);
   }
 
   /** A press as the hosted site's page signs it: by the session key, carrying the certificate that names it. */

@@ -1,0 +1,243 @@
+// Peers in main (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §3, §5; M1's Decisions): the reader's
+// projection of the machine's listing, its revision, the hold it keeps in `mawsd`, and the arrival signal.
+//
+// - `peers.list` answers a window's ask for one session by its `appSessionId` (bare, with the machine the command went to):
+//   the kept listing from `mawsd` (`peers.listing`), and this machine's history (`peers.history`) only where the shown
+//   session is this Mac's and has no live row, or its spawner ran here and is in no live row; then the projection
+//   (./projection.ts). It reads only while some window watches (the hold), answering `not-watching` otherwise, and looks
+//   again before the history read: a read nobody holds is `peers.fresh`'s, which a window does not send. `mawsd`'s own words for a failed route stay in
+//   main's log; a window is told a fixed sentence. Each
+//   answer is stamped with the revision as it stood when the ask began, so an answer whose inputs moved under it is
+//   stamped below the raise that said so, and the window drops it and asks again.
+// - The revision rises whenever an answer could differ: the listing changed (`peers.listingChanged`), a record entered or
+//   left the mirror or changed the ids it joins by, the reader's held listings changed (a share granted or withdrawn for
+//   the same member as much as another member's sign-in), the org state changed, main's remote records changed, or
+//   `mawsd` streams again. `peers.changed` says each rise with `reader` set where what the reader may see could have
+//   shrunk: a reader changed, a held listing or a remote record left, or the names changed.
+// - The hold: while some window watches some session (`peers.watch`), main holds the listing in `mawsd` under its own
+//   client (`peers.hold`), and asks again each time `mawsd` streams; at the last window's watch let go, or its page's end,
+//   main lets it go.
+// - The arrival signal: an engine id new to the mirror, or a listing new to the reader's held ones, whose session the
+//   kept listing has no row for, marks the listing dirty (`peers.dirty`), while main holds it. A turn's end a window says
+//   (`peers.touch`) marks it dirty too.
+import type { ClientRef } from '@shared/ipc/client';
+import type { CommandInput, CommandOutput, CommandResult } from '@shared/ipc/schema';
+import type { OrgRows } from '@shared/ipc/schema/org';
+import type { MachineRef } from '@shared/machine/ref';
+import type { PeersRead, SminosRow, WireListingRead } from '@shared/peers/model';
+import type { SpineView } from '@shared/spine/view';
+import type { OrgSession } from '../org/session';
+import { namesOf, NO_NAMES, type RefOf } from './names';
+import { joinsOf, project, shownOf, wantsHistory, withHistory, type RemoteRecord } from './projection';
+
+type MachineCommand = 'peers.listing' | 'peers.fresh' | 'peers.history' | 'peers.hold' | 'peers.dirty';
+type WindowCommand = 'peers.list' | 'peers.watch' | 'peers.touch';
+type Context = { client: ClientRef; target: MachineRef };
+
+export interface PeersDeps {
+  local: MachineRef;
+  /** main's own route to this machine's `mawsd`, as main's own client (`bus.invoke` with `mainClient`). */
+  invoke<N extends MachineCommand>(name: N, input: CommandInput<N>): Promise<CommandResult<N>>;
+  onListingChanged(listener: () => void): () => void;
+  /** Each time `mawsd` streams again (the `machine` host's `onStreaming`). */
+  onStreaming(listener: () => void): () => void;
+  view: Pick<SpineView, 'records' | 'on'>;
+  rows: { rows(): OrgRows; onRows(listener: () => void): () => void };
+  session: Pick<OrgSession, 'current' | 'onChanged'>;
+  remote: { records(): readonly RemoteRecord[]; onRecords(listener: () => void): () => void };
+  emit(payload: { revision: number; reader: boolean }): void;
+  register<N extends WindowCommand>(name: N, handler: (input: CommandInput<N>, context: Context) => CommandOutput<N> | Promise<CommandOutput<N>>): void;
+  now?(): Date;
+  log(line: string): void;
+}
+
+export interface Peers {
+  /** The answer `peers.list` gives, for the session `bare` names on `machine`. */
+  list(machine: MachineRef, bare: string): Promise<PeersRead>;
+  revision(): number;
+  holding(): boolean;
+  stop(): void;
+}
+
+const joinKey = (record: { appId: string; engineSessionId: string | null; continuedFrom?: readonly string[] }) => `${record.engineSessionId ?? ''}\0${(record.continuedFrom ?? []).join(',')}`;
+
+export function startPeers(deps: PeersDeps): Peers {
+  const now = deps.now ?? (() => new Date());
+  const offs: (() => void)[] = [];
+  let stopped = false;
+  let revision = 0;
+  const raise = (reader: boolean) => {
+    if (stopped) return;
+    revision += 1;
+    deps.emit({ revision, reader });
+  };
+
+  // ---- what the kept listing holds, for the arrival signal ----
+
+  let listed = new Set<string>(); // the sessions of the last listing main was handed
+  const heard = (read: WireListingRead) => {
+    if (read.ok) listed = new Set(read.rows.map((row) => row.session));
+  };
+
+  // ---- the hold ----
+
+  const watches = new Map<string, { sessions: Set<string>; unfollow(): void }>(); // by window client
+  let held = false;
+  const hold = (on: boolean) => {
+    void deps.invoke('peers.hold', { on }).then((answer) => {
+      if (!answer.ok) deps.log(`peers: the hold (${on ? 'on' : 'off'}) was not taken: ${answer.error.code}`);
+    });
+  };
+  const holdChanged = () => {
+    const want = !stopped && [...watches.values()].some((watch) => watch.sessions.size > 0);
+    if (want === held) return;
+    held = want;
+    hold(want);
+  };
+  const dirty = (why: 'turn-ended' | 'arrival', session?: string) => {
+    if (!held) return;
+    void deps.invoke('peers.dirty', session === undefined ? { why } : { why, session });
+  };
+
+  // ---- the revision's sources ----
+
+  offs.push(deps.onListingChanged(() => raise(false)));
+  offs.push(
+    deps.onStreaming(() => {
+      if (held) hold(true); // a `mawsd` that streams again holds nothing of main's until asked
+      raise(false);
+    }),
+  );
+
+  const joins = new Map<string, string>(deps.view.records().map((record) => [record.appId, joinKey(record)]));
+  const engines = new Set<string>(deps.view.records().flatMap((record) => (record.engineSessionId === null ? [] : [record.engineSessionId])));
+  offs.push(
+    deps.view.on('record', (appSessionId, record) => {
+      const was = joins.get(appSessionId);
+      const next = record === null ? undefined : joinKey(record);
+      if (was === next) return;
+      if (next === undefined) joins.delete(appSessionId);
+      else joins.set(appSessionId, next);
+      const engine = record?.engineSessionId ?? null;
+      if (engine !== null && !engines.has(engine)) {
+        engines.add(engine);
+        if (!listed.has(engine)) dirty('arrival', engine);
+      }
+      raise(false); // this Mac's own records: what the reader may see of them is no reader's choice
+    }),
+  );
+
+  const heldKeys = (rows: OrgRows) => new Map(rows.rows.map((row) => [`${row.machine}/${row.session}`, row] as const));
+  let lastRows = heldKeys(deps.rows.rows());
+  let lastMember = deps.rows.rows().member;
+  offs.push(
+    deps.rows.onRows(() => {
+      const rows = deps.rows.rows();
+      const next = heldKeys(rows);
+      const shrunk = rows.member !== lastMember || [...lastRows.entries()].some(([key, row]) => next.get(key)?.lane !== row.lane);
+      const grew = [...next.keys()].filter((key) => !lastRows.has(key));
+      if (!shrunk && grew.length === 0) return;
+      for (const key of grew) {
+        const row = next.get(key)!;
+        if (row.lane === 'A' && !listed.has(row.session)) dirty('arrival', row.session);
+        else if (row.lane === 'B') dirty('arrival');
+      }
+      lastRows = next;
+      lastMember = rows.member;
+      raise(shrunk);
+    }),
+  );
+
+  const remoteKey = (record: RemoteRecord) => `${record.machine}/${record.appSessionId}\0${record.engineSessionId ?? ''}\0${record.continuedFrom.join(',')}`;
+  let lastRemote = new Set(deps.remote.records().map(remoteKey));
+  offs.push(
+    deps.remote.onRecords(() => {
+      const next = new Set(deps.remote.records().map(remoteKey));
+      const shrunk = [...lastRemote].some((key) => !next.has(key));
+      const grew = [...next].some((key) => !lastRemote.has(key));
+      lastRemote = next;
+      if (shrunk || grew) raise(shrunk);
+    }),
+  );
+
+  // the org state's names, worked out again at each change of the session (a sign-in, a head adopted)
+  let names: { head: unknown; certificates: unknown; refOf: Promise<RefOf> } | null = null;
+  const refOf = (): Promise<RefOf> => {
+    const current = deps.session.current();
+    if (current === null) return Promise.resolve(NO_NAMES); // signed out: only this Mac's rows
+    const head = current.view.head();
+    const certificates = current.view.certificates();
+    if (names === null || names.head !== head || names.certificates !== certificates) names = { head, certificates, refOf: namesOf(head.state, certificates, now()).catch(() => NO_NAMES) };
+    return names.refOf;
+  };
+  offs.push(deps.session.onChanged(() => raise(true)));
+
+  // ---- the answer ----
+
+  const failure = (at: number, detail: string): PeersRead => ({ ok: false, revision: at, why: 'failed', detail });
+
+  async function list(machine: MachineRef, bare: string): Promise<PeersRead> {
+    const at = revision; // the inputs read below are the ones of this revision or a later one: a later raise drops this answer
+    if (!held) return { ok: false, revision: at, why: 'not-watching', detail: 'Peers are read only for a session a window watches.' };
+    const answer = await deps.invoke('peers.listing', undefined);
+    if (!answer.ok) {
+      deps.log(`peers: the listing was not answered: ${answer.error.code}`); // the code alone: the message may name a path
+      return failure(at, 'MAWS could not reach the listing.');
+    }
+    const listing = answer.value;
+    heard(listing);
+    if (!listing.ok) return { ok: false, revision: at, why: listing.why, detail: listing.detail };
+    const resolve = await refOf();
+    const read = () => joinsOf({ local: deps.local, records: deps.view.records(), held: deps.rows.rows().rows, remote: deps.remote.records(), refOf: resolve });
+    let rows: readonly SminosRow[] = listing.rows;
+    let made = read();
+    let shown = shownOf(made, machine, bare, rows);
+    if (shown !== null && held && wantsHistory(rows, shown)) {
+      const history = await deps.invoke('peers.history', undefined);
+      if (history.ok && history.value.ok) rows = withHistory(listing.rows, history.value.rows);
+      made = read();
+      shown = shownOf(made, machine, bare, rows);
+    }
+    if (shown === null) return { ok: true, revision: at, readAt: listing.readAt, spawner: null, spawned: [] };
+    return { ok: true, revision: at, readAt: listing.readAt, ...project(made, rows, shown) };
+  }
+
+  // ---- the window's commands ----
+
+  deps.register('peers.list', ({ appSessionId }, { target }) => list(target, appSessionId));
+  deps.register('peers.watch', ({ on, appSessionId }, { client, target }) => {
+    const key = `${target}/${appSessionId}`;
+    let watch = watches.get(client.id);
+    if (watch === undefined) {
+      if (!on) return;
+      const made = { sessions: new Set<string>(), unfollow: () => {} };
+      watches.set(client.id, made);
+      made.unfollow = client.onGone(() => {
+        if (watches.get(client.id) !== made) return;
+        watches.delete(client.id);
+        holdChanged();
+      });
+      if (!watches.has(client.id)) return; // a client already gone holds nothing
+      watch = made;
+    }
+    if (on) watch.sessions.add(key);
+    else watch.sessions.delete(key);
+    holdChanged();
+  });
+  deps.register('peers.touch', () => dirty('turn-ended'));
+
+  return {
+    list,
+    revision: () => revision,
+    holding: () => held,
+    stop() {
+      if (stopped) return;
+      for (const off of offs) off();
+      for (const watch of watches.values()) watch.unfollow();
+      watches.clear();
+      if (held) hold(false);
+      held = false;
+      stopped = true;
+    },
+  };
+}

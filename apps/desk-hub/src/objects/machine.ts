@@ -208,6 +208,16 @@ export class Machine extends DurableObject<Env> {
     this.relay.relayState(version, members);
   }
 
+  /** The hosted store's link for this ref's machine (`Relay.relayStoreLink`), asked by its `Store` before a list. */
+  relayStoreLink(): number | null {
+    return this.relay.relayStoreLink();
+  }
+
+  /** One more `store-ask` to this ref's machine (`Relay.relayStoreAsk`), from its `Store`. */
+  relayStoreAsk(ask: { lists: boolean; presses: boolean }): void {
+    this.relay.relayStoreAsk(ask);
+  }
+
   /** A projects record the Registry stored, for this ref's endpoint (the project registry, Interfaces §C). */
   relayProjects(record: Signed<ProjectsRecord>): void {
     this.relay.relayProjects(record);

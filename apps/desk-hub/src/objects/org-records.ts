@@ -272,6 +272,12 @@ export class OrgRecords {
     });
   }
 
+  /** A count that rises each time a certificate or a retirement is kept: a judgement made over the certificates is made
+   * again when it moved meanwhile. */
+  certsVersion(): number {
+    return this.storage.kv.get<number>(CERTS_VERSION) ?? 0;
+  }
+
   private raiseCertsVersion(): void {
     this.storage.kv.put(CERTS_VERSION, (this.storage.kv.get<number>(CERTS_VERSION) ?? 0) + 1);
   }

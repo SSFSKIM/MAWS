@@ -82,6 +82,12 @@ export class OrgChain {
     return row ? (JSON.parse(row.body) as SignedOrgState) : null;
   }
 
+  /** When the state of `version` was accepted here (epoch milliseconds); null for one that was not. */
+  accepted(version: number): number | null {
+    const row = this.sql.exec<{ accepted: string }>('SELECT accepted FROM org_states WHERE version = ?', version).toArray()[0];
+    return row ? Date.parse(row.accepted) : null;
+  }
+
   private headVersion(): number {
     return this.sql.exec<{ v: number | null }>('SELECT MAX(version) AS v FROM org_states').one().v ?? 0;
   }

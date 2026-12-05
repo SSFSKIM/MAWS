@@ -75,10 +75,22 @@ import {
   PROJECT_PAGE_FAULT_PATH,
   PROJECTS_PUSH_RESET_PATH,
   RELAY_SNAPSHOT_PATH,
+  RELAY_CONN_PATH,
   CLAIM_PATH,
   WRAPPED_KEY_SEED_PATH,
   PROJECT_RPCS_PATH,
   PHASE_ONE_SINK_PATH,
+  STORE_ALARM_PATH,
+  STORE_CLOCK_PATH,
+  STORE_FAULT_PATH,
+  STORE_HOLD_PATH,
+  type StoreHold,
+  STORE_JUDGE_PATH,
+  STORE_OWED_PATH,
+  STORE_PRESS_CLOCK_PATH,
+  STORE_PUSH_HOLD_PATH,
+  STORE_PURGE_PATH,
+  STORE_VIEW_PATH,
 } from './send-fault';
 
 const require = createRequire(import.meta.url);
@@ -99,8 +111,33 @@ export type Push = { endpoint: string; headers: Record<string, string>; body: Ui
 
 export type LocalHub = Awaited<ReturnType<typeof startLocalHub>>;
 
-/** `script` is the bundled Worker (`bundleHub`); a suite of desk-hub's own leaves it to its global setup's. */
-export async function startLocalHub(options: { script?: string } = {}) {
+/** What a suite's `Store` holds and shows (STORE_VIEW_PATH), on its clock. */
+export type StoreView = {
+  lists: Array<{ kind: string; link: number; list: number; form: string; listed: number }>;
+  records: Array<{ kind: string; id: string; state: 'shown' | 'erased' | 'arriving'; digest: string; seq: number | null }>;
+  files: Array<{ sha256: string; state: string; size: number | null; unnamed: number | null }>;
+  maxLink: number | null;
+  heard: number | null;
+  silent: number | null;
+  purging: number | null;
+  rows: number;
+  /** The inbox (store-inbox.ts): each press's row, its text while it is open, and each upload. */
+  presses: Array<{ key: string; member: string; state: string; press: string | null; lines: string[]; answer: string | null; goes: number | null }>;
+  uploads: Array<{ member: string; sha256: string; held: number }>;
+  /** The notices' ledger (store-notices.ts): each id with the record it was met on (null for a private count's), and
+   * the kinds that have their baseline. */
+  notices: Array<{ kind: string; notice: string; record: string | null }>;
+  baselines: string[];
+  now: number;
+  alarm: number | null;
+};
+
+/**
+ * `script` is the bundled Worker (`bundleHub`); a suite of desk-hub's own leaves it to its global setup's. `store` turns
+ * the hosted store's switch on with those sites; without it the switch is off, as every suite before the store met the
+ * hub, and the bucket is bound either way. `restart` takes another `store` for the hub it starts again.
+ */
+export async function startLocalHub(options: { script?: string; store?: { sites: string[] } } = {}) {
   const script = options.script ?? inject('hubScript');
   const standin = await AccessStandin.create({ issuer: `${STANDIN}/standin`, audience: 'aud-desk-local', account: 'acct-local' });
   const persist = mkdtempSync(join(tmpdir(), 'desk-hub-state-'));
@@ -143,7 +180,7 @@ export async function startLocalHub(options: { script?: string } = {}) {
   // other goes out as Miniflare's default handler would print it, so an unexpected error stays visible. The Registry's
   // record of a failed push (`{"desk":"registry",…}`) is kept the same way.
   const runtimeLogs: Array<{ level: string; message: string }> = [];
-  const expectedLogs: RegExp[] = [/^\{"desk":"(machine-stream|project|registry)"/];
+  const expectedLogs: RegExp[] = [/^\{"desk":"(machine-stream|project|registry|store)"/];
   const handleStructuredLogs = ({ level, message }: { level: string; message: string }) => {
     if (expectedLogs.some((pattern) => pattern.test(message))) return void runtimeLogs.push({ level, message });
     if (level === 'error' || level === 'warn') console.error(message);
@@ -151,8 +188,11 @@ export async function startLocalHub(options: { script?: string } = {}) {
   };
 
   const { workerOptions } = unstable_getMiniflareWorkerOptions(resolve(import.meta.dirname, '../../wrangler.jsonc'));
-  const picked = workerOptions as Pick<V4WorkerOptions, 'durableObjects' | 'compatibilityDate' | 'compatibilityFlags' | 'bindings' | 'assets'>;
+  // `r2Buckets` too: without it the bucket is not simulated, and STORE_BYTES is not bound.
+  const picked = workerOptions as Pick<V4WorkerOptions, 'durableObjects' | 'compatibilityDate' | 'compatibilityFlags' | 'bindings' | 'assets' | 'r2Buckets'>;
   let port = 0;
+  let store = options.store;
+  const storeVars = (): Record<string, string> => (store ? { STORE_ON: 'on', STORE_SITES: store.sites.join(',') } : {});
   const start = async () => {
     const mf = new Miniflare(
       convertV4MiniflareOptions({
@@ -167,10 +207,11 @@ export async function startLocalHub(options: { script?: string } = {}) {
             compatibilityDate: picked.compatibilityDate,
             compatibilityFlags: picked.compatibilityFlags,
             assets: picked.assets,
+            r2Buckets: picked.r2Buckets,
             modules: true,
             scriptPath: script,
             modulesRoot: dirname(script),
-            bindings: { ...picked.bindings, ...vars },
+            bindings: { ...picked.bindings, ...vars, ...storeVars() },
             outboundService: async (request) => {
               const response = await outbound(request as unknown as Request);
               const headers: Record<string, string> = {};
@@ -192,10 +233,10 @@ export async function startLocalHub(options: { script?: string } = {}) {
   });
 
   /** A request to an object's own fetch, which only Miniflare reaches: the suites' seams. */
-  const seam = async (binding: 'MACHINE' | 'PROJECT' | 'REGISTRY', name: string, path: string, body?: unknown): Promise<string> => {
+  const seam = async (binding: 'MACHINE' | 'PROJECT' | 'REGISTRY' | 'STORE', name: string, path: string, body?: unknown): Promise<string> => {
     const namespace = await mf.getDurableObjectNamespace(binding);
     const response = await namespace
-      .get(namespace.idFromName(binding === 'REGISTRY' ? ORG : `${ORG}:${name}`))
+      .get(namespace.idFromName(binding === 'REGISTRY' ? ORG : binding === 'STORE' ? `${ORG}:store:${name}` : `${ORG}:${name}`))
       .fetch(`http://seam${path}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
     const text = await response.text();
     if (response.status !== 200) throw new Error(`seam ${path}: ${response.status} ${text}`);
@@ -308,7 +349,7 @@ export async function startLocalHub(options: { script?: string } = {}) {
      * Evicts an object, as Cloudflare does to an idle one: its memory is gone and the next request constructs it again.
      * With `hibernate`, its WebSockets stay open and wake it (a real hibernation); the default closes them.
      */
-    async evict(className: 'Project' | 'Machine' | 'Registry', name: string, webSockets: 'close' | 'hibernate' = 'close') {
+    async evict(className: 'Project' | 'Machine' | 'Registry' | 'Store', name: string, webSockets: 'close' | 'hibernate' = 'close') {
       await mf.unsafeEvictDurableObject('desk-hub', className, { name, webSockets });
     },
     /** Terminates a machine's object (`ctx.abort()`): its memory and its stream end, and nothing tells its projects.
@@ -478,6 +519,10 @@ export async function startLocalHub(options: { script?: string } = {}) {
     async relaySnapshot(ref: string): Promise<{ conn: number; held: number; waiting: boolean } | null> {
       return JSON.parse(await seam('MACHINE', `ref:${ref}`, RELAY_SNAPSHOT_PATH)) as { conn: number; held: number; waiting: boolean } | null;
     },
+    /** The number of a machine's current RL1 connection, as its ref object's relay counts it; null when none is held. */
+    async relayConn(ref: string): Promise<number | null> {
+      return JSON.parse(await seam('MACHINE', `ref:${ref}`, RELAY_CONN_PATH)) as number | null;
+    },
     /** Whether a retry of the project's failed summary report waits for its time (the suites' Worker only). */
     async reportRetryWaits(project: string): Promise<boolean> {
       return (JSON.parse(await seam('PROJECT', project, REPORT_RETRY_PATH)) as { waiting: boolean }).waiting;
@@ -619,6 +664,105 @@ export async function startLocalHub(options: { script?: string } = {}) {
       } else await response.body?.cancel();
       return response.status;
     },
+    /** What a machine's `Store` holds and shows on its clock, what was due applied first as every entry applies it. */
+    async storeView(ref: string): Promise<StoreView> {
+      return JSON.parse(await seam('STORE', ref, STORE_VIEW_PATH)) as StoreView;
+    },
+    /** Moves a machine's store clock on by `ms`. From then the runtime's alarm does nothing: run it with `storeAlarm`. */
+    async storeClock(ref: string, ms: number): Promise<number> {
+      return (JSON.parse(await seam('STORE', ref, STORE_CLOCK_PATH, { ms })) as { now: number }).now;
+    },
+    /** Runs a machine's store alarm as the runtime would, and answers what the Store holds after. */
+    async storeAlarm(ref: string): Promise<StoreView> {
+      return JSON.parse(await seam('STORE', ref, STORE_ALARM_PATH, {})) as StoreView;
+    },
+    /** Holds a machine's Store at its next call at the gate `hold` (store-under-test.ts) until `storeRelease`. */
+    async storeHold(ref: string, hold: StoreHold) {
+      await seam('STORE', ref, STORE_HOLD_PATH, { hold });
+    },
+    /** Disarms a gate armed and not yet reached. */
+    async storeDisarm(ref: string, hold: StoreHold) {
+      await seam('STORE', ref, STORE_HOLD_PATH, { disarm: hold });
+    },
+    /** Whether the Store holds a call at `hold` now. */
+    async storeHolding(ref: string, hold: StoreHold): Promise<boolean> {
+      return (await seam('STORE', ref, STORE_HOLD_PATH, { held: hold })) === 'held';
+    },
+    /** Waits until the Store holds a call at `hold`. */
+    async storeHeld(ref: string, hold: StoreHold) {
+      const deadline = Date.now() + 10_000;
+      while ((await seam('STORE', ref, STORE_HOLD_PATH, { held: hold })) !== 'held') {
+        if (Date.now() > deadline) throw new Error(`no ${hold} of the store of ${ref} was held`);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    },
+    /** Releases the call the Store holds at `hold`. */
+    async storeRelease(ref: string, hold: StoreHold) {
+      if ((await seam('STORE', ref, STORE_HOLD_PATH, { release: hold })) !== 'released') throw new Error(`no ${hold} of the store of ${ref} was held`);
+    },
+    /** Fails a machine's Store's next `bytesHeld` (`held`) or next bucket deletion (`bucket`). */
+    async storeFault(ref: string, fault: 'held' | 'bucket') {
+      await seam('STORE', ref, STORE_FAULT_PATH, { fault });
+    },
+    /** Tells a machine's Store to purge, as the Registry does a day after its machine left; answers what it holds. */
+    async storePurge(ref: string): Promise<StoreView> {
+      return JSON.parse(await seam('STORE', ref, STORE_PURGE_PATH, {})) as StoreView;
+    },
+    /** Makes the Registry's next judgement of whether the machine `ref` left the org come out unsettled (the state
+     * moving under every attempt). */
+    async storeUnsettled(ref: string) {
+      await seam('REGISTRY', ORG, STORE_OWED_PATH, { unsettled: ref });
+    },
+    /** Holds the Registry's next store pushes once they are made ready, before they are judged for sending. */
+    async storePushHold() {
+      await seam('REGISTRY', ORG, STORE_PUSH_HOLD_PATH, { hold: true });
+    },
+    /** Waits until store pushes are held. */
+    async storePushHeld() {
+      const deadline = Date.now() + 10_000;
+      while (!(JSON.parse(await seam('REGISTRY', ORG, STORE_PUSH_HOLD_PATH, {})) as { held: boolean }).held) {
+        if (Date.now() > deadline) throw new Error('no store push was held');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    },
+    /** Lets the held store pushes go. */
+    async storePushRelease() {
+      await seam('REGISTRY', ORG, STORE_PUSH_HOLD_PATH, { release: true });
+    },
+    /** The Registry's judgements of a store request under the head since the count began, and whether one is held;
+     * `hold` begins the count again and holds the n-th judgement from now (0: none), `release` lets the held one go. */
+    async storeJudge(change: { hold?: number; release?: boolean } = {}): Promise<{ judged: number; held: boolean }> {
+      return JSON.parse(await seam('REGISTRY', ORG, STORE_JUDGE_PATH, change));
+    },
+    /** Waits until the Registry holds a judgement `storeJudge` armed. */
+    async storeJudged() {
+      const deadline = Date.now() + 10_000;
+      while (!(JSON.parse(await seam('REGISTRY', ORG, STORE_JUDGE_PATH, {})) as { held: boolean }).held) {
+        if (Date.now() > deadline) throw new Error('no store judgement was held');
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    },
+    /** Moves on the clock the Registry holds an arriving press to the present by. */
+    async storePressClock(ms: number) {
+      await seam('REGISTRY', ORG, STORE_PRESS_CLOCK_PATH, { ms });
+    },
+    /** The machines the store served, and the purges the Registry owes; with `backdate`, each owed purge's times moved
+     * that many ms back first. */
+    async storeOwed(backdate?: number): Promise<{ machines: string[]; owed: Array<{ ref: string; since: number; due: number }> }> {
+      return JSON.parse(await seam('REGISTRY', ORG, STORE_OWED_PATH, backdate === undefined ? undefined : { backdate }));
+    },
+    /** A key's bytes in the bucket, or a range of them; null when the bucket holds no such key. */
+    async bucketBytes(key: string, range?: { offset: number; length: number }): Promise<Uint8Array | null> {
+      const bucket = await mf.getR2Bucket('STORE_BYTES');
+      const object = await bucket.get(key, range ? { range } : undefined);
+      return object ? new Uint8Array(await object.arrayBuffer()) : null;
+    },
+    /** The keys the bucket holds under a prefix (every key without one). */
+    async bucketKeys(prefix = ''): Promise<string[]> {
+      const bucket = await mf.getR2Bucket('STORE_BYTES');
+      const listed = await bucket.list({ prefix });
+      return listed.objects.map((o) => o.key);
+    },
     /** Takes workerd's log lines matching `pattern` out of the output, kept in `runtimeLogs` for the suite to assert. */
     expectRuntimeLog(pattern: RegExp) {
       expectedLogs.push(pattern);
@@ -628,8 +772,9 @@ export async function startLocalHub(options: { script?: string } = {}) {
      * stored from it. */
     persist,
     /** Stops the runtime and starts it again on its stored state, as a redeploy does: every object restarts and every
-     * connection drops. */
-    async restart() {
+     * connection drops. With `options.store`, the store's switch as given (null: off); otherwise as it was. */
+    async restart(options: { store?: { sites: string[] } | null } = {}) {
+      if (options.store !== undefined) store = options.store ?? undefined;
       await mf.dispose();
       mf = await start();
     },
