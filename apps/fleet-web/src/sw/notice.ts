@@ -40,6 +40,10 @@ export function parseStorePush(value: unknown): StorePush | null {
   return null;
 }
 
+/** A sheet's question id, sminos's grammar (the protocol's `isStoreNoticeId` takes it beside a key): the question a
+ * question's notice names, which its sheet opens at. A notice that is no question id opens the sheet as a whole. */
+const QUESTION_ID = /^q[1-9][0-9]{0,8}$/;
+
 const NOUNS: Record<string, [string, string]> = { task: ['task', 'tasks'], question: ['question', 'questions'], message: ['message', 'messages'] };
 
 /** A private count's address: that machine's place of its kind. */
@@ -68,8 +72,11 @@ export function describeStorePush(push: StorePush | null): StorePushDisplay {
   }
   const tagged = (tag: string, url: string): StorePushDisplay => ({ title: push.line, options: { body: name, tag, renotify: true, data: { url } } });
   if (kind === 'task') return tagged(`task/${machine}/${push.record}`, addressOf({ at: 'task', machine, task: push.record }));
-  // The record of a question is its storage session (the store's section 1; H4 fixes the id, M7 follows it).
-  if (kind === 'question') return tagged(`question/${machine}/${push.record}`, addressOf({ at: 'sheet', machine, id: push.record, question: null }));
+  // The record of a question is its storage session and its notice the question's own id (the store's section 8, Z8).
+  if (kind === 'question') {
+    const question = QUESTION_ID.test(push.notice) ? push.notice : null;
+    return tagged(`question/${machine}/${push.record}`, addressOf({ at: 'sheet', machine, id: push.record, question }));
+  }
   if (kind === 'message') {
     const session = push.session ?? push.record;
     return tagged(`message/${machine}/${session}`, threadAddress(machine, session));

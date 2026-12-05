@@ -24,7 +24,7 @@ const count = (kind: string, n = 3): StorePush => ({ v: 1, store: 'private', mac
 
 describe('parseStorePush', () => {
   it('takes each push the hub sends, as Z4’s own guard does', () => {
-    for (const push of [notice('task'), notice('question', { record: 'sess-1', session: 'sess-1' }), notice('message', { session: 's-1' }), count('task'), count('question', 1)]) {
+    for (const push of [notice('task'), notice('question', { record: 'sess-1', session: 'sess-1' }), notice('question', { record: 'sess-1', session: 'keeper-1', notice: 'q7' }), notice('message', { session: 's-1' }), count('task'), count('question', 1)]) {
       expect(isStorePush(push), JSON.stringify(push)).toBe(true);
       expect(parseStorePush(push)).toEqual(push);
     }
@@ -67,6 +67,15 @@ describe('describeStorePush', () => {
       title: 'Which way?',
       options: { body: 'studio', tag: `question/${REF}/sess-1`, renotify: true, data: { url: `/machines/${REF}/s/sess-1` } },
     });
+  });
+
+  it('opens a question’s sheet at the question its notice names, and with no `q` for a notice that is no question id (H4, M1)', () => {
+    const url = (id: string) => describeStorePush(notice('question', { record: 'sess-1', session: 'keeper-1', notice: id })).options.data.url;
+    expect(url('q1')).toBe(`/machines/${REF}/s/sess-1?q=q1`);
+    expect(url('q999999999')).toBe(`/machines/${REF}/s/sess-1?q=q999999999`);
+    // A key, `q1234567890` among them by its length, is no question id: the sheet opens with no question named.
+    for (const id of ['q1234567890', 'notice-0001', 'q0000001']) expect(url(id), id).toBe(`/machines/${REF}/s/sess-1`);
+    expect(describeStorePush(notice('question', { record: 'sess-1', session: 'keeper-1', notice: 'q1' })).options.tag).toBe(`question/${REF}/sess-1`);
   });
 
   it('draws a message’s by its session, so a thread’s newer message replaces its older one', () => {
