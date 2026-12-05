@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { isStoreKey, isStoreNotice, isStoreRecord, isStoreStub, STORE_RECORD_MAX_FILES } from 'org-protocol';
 import { TASK_BOARD_FIXTURES, TASK_BOARD_SET } from '../../../test/support/task-board-records';
-import { cutTitle, privateNoticeId, readStoreTask, TASK_FILES_SET, TASK_KEPT_MS, TASK_KIND, taskNotice, taskNoticeId, taskRecord, taskStub, type StoreTask } from './records';
+import { cutTitle, privateNoticeId, readStoreTask, TASK_FILES_SET, TASK_KEPT_MS, TASK_KIND, taskNotice, taskNoticeId, taskRecord, taskStub, type StoreTask, type TaskBody } from './records';
 
 type Task = Record<string, unknown>;
 const example = (name: 'list' | 'show') => JSON.parse(readFileSync(join(TASK_BOARD_SET, 'examples', `${name}.json`), 'utf8')) as { set: number; tasks?: Task[]; task?: Task };
@@ -73,7 +73,7 @@ describe('taskRecord (T3)', () => {
       expect(isStoreRecord(record)).toBe(true);
       const expected = { ...without(printed, 'deferred'), outcomes: [outcome, outcome, { ...outcome, key: 't1.2', seq: 8 }] };
       expect(record.body).toEqual({ v: 1, task: expected, wakesMaws: true });
-      expect(Object.keys(record.body.task)).toEqual(Object.keys(printed).filter((key) => key !== 'deferred')); // the order of the rest is the printed one
+      expect(Object.keys((record.body as TaskBody).task)).toEqual(Object.keys(printed).filter((key) => key !== 'deferred')); // the order of the rest is the printed one
       expect(printed.deferred).toBe(deferral); // the printed object is not touched
       expect(printed.outcomes[0]).toHaveProperty('deferred');
     });
