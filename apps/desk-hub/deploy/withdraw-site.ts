@@ -5,6 +5,7 @@
 // then runs this, which reconciles the applications without the host (its destination and its bypass) and reads the
 // result back. Nothing else is changed: every other site stays.
 //
+// Usage: `deployment withdraw-site <host> --deployment staging|production`; production asks at the terminal first.
 // Credentials as NAME=value lines on stdin or in the environment (deploy.ts, readSecrets): CF_ACCESS_SETUP_TOKEN.
 import { lookup } from 'node:dns/promises';
 import { join } from 'node:path';
@@ -13,6 +14,7 @@ import { isSiteHost } from 'org-protocol';
 import { accessPlan, cfApi, confirmSites, listedSites, reconcileAccess, type CfApi } from './access';
 import { checkTarget, readDeployConfig, type DeployConfig } from './config';
 import { readSecrets } from './deploy';
+import { openTerminal, type Terminal } from './terminal';
 
 /** Whether a host's name resolves; throws where the answer is neither (a resolver that fails says nothing). */
 export async function resolves(host: string): Promise<boolean> {
@@ -46,22 +48,53 @@ export async function withdrawSite(io: WithdrawIo, config: DeployConfig, host: s
   return { withdrawn: true, guarded };
 }
 
-export async function main(argv: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { config: { type: 'string', multiple: true, default: [join(process.env.DESK_HUB_APP!, 'deploy', 'config.json')] } } });
-  const configs = values.config!;
-  if (configs.length > 1 || positionals.length !== 1) {
-    console.error('usage: deployment withdraw-site <host> [--config deploy/<file>.json], one deployment and one host');
+/** The deployments a withdrawal names, each its committed configuration. */
+const DEPLOYMENTS: Record<string, string> = { staging: 'staging.json', production: 'config.json' };
+
+/** What the command reaches; the suites pass fakes. */
+export type WithdrawMainIo = {
+  secrets: () => Promise<Record<string, string | undefined>>;
+  terminal: () => Terminal;
+  api: (token: string, account: string) => CfApi;
+  resolves: (host: string) => Promise<boolean>;
+  print?: (line: string) => void;
+};
+
+const DEFAULT_IO: WithdrawMainIo = { secrets: readSecrets, terminal: () => openTerminal(true), api: (token, account) => cfApi(token, account), resolves };
+
+/** `withdraw-site <host> --deployment staging|production`: the deployment named, never defaulted, and its committed
+ * configuration read by name (no path is taken). A production withdrawal waits for the host typed back at the terminal
+ * (/dev/tty: a shell with none cannot give it), as Fleet Web's production deploy does. */
+export async function main(argv: string[], io: WithdrawMainIo = DEFAULT_IO): Promise<number> {
+  let deployment: string;
+  let host: string;
+  try {
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { deployment: { type: 'string', multiple: true } } });
+    const named = values.deployment ?? [];
+    if (named.length !== 1 || !(named[0] in DEPLOYMENTS) || positionals.length !== 1) throw new Error('one deployment and one host');
+    [deployment, host] = [named[0], positionals[0]];
+  } catch {
+    console.error('usage: deployment withdraw-site <host> --deployment <staging|production>: one host, its deployment named');
     return 2;
   }
-  const config = readDeployConfig(configs[0]);
-  const secrets = await readSecrets();
+  const config = readDeployConfig(join(process.env.DESK_HUB_APP!, 'deploy', DEPLOYMENTS[deployment]));
+  if (deployment === 'production') {
+    const terminal = io.terminal();
+    terminal.write(`Withdrawing ${host} from production's Access (${config.worker} and ${config.worker} public paths).\nType the host to go on: `);
+    if ((await terminal.readLine()).trim() !== host) {
+      console.error('not confirmed: nothing was changed');
+      return 3;
+    }
+  }
+  const secrets = await io.secrets();
   if (!secrets.CF_ACCESS_SETUP_TOKEN) {
     console.error('CF_ACCESS_SETUP_TOKEN, in the environment or on stdin (deploy/README.md)');
     return 2;
   }
+  const print = io.print ?? console.log;
   try {
-    const { withdrawn, guarded } = await withdrawSite({ api: cfApi(secrets.CF_ACCESS_SETUP_TOKEN, config.account), resolves }, config, positionals[0]);
-    console.log(`${withdrawn ? `withdrew ${positionals[0]}` : `${positionals[0]} is not listed; nothing changed`}; ${config.worker} guards ${guarded.length > 0 ? guarded.join(', ') : 'no site'}`);
+    const { withdrawn, guarded } = await withdrawSite({ api: io.api(secrets.CF_ACCESS_SETUP_TOKEN, config.account), resolves: io.resolves }, config, host);
+    print(`${withdrawn ? `withdrew ${host}` : `${host} is not listed; nothing changed`}; ${config.worker} guards ${guarded.length > 0 ? guarded.join(', ') : 'no site'}`);
     return 0;
   } catch (error) {
     console.error(`withdraw-site: ${error instanceof Error ? error.message : String(error)}`);

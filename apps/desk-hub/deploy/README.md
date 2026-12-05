@@ -49,7 +49,8 @@ there each call is given the configuration's environment (`--env`) and never
 `--name`, since wrangler's secret commands name their script `<name>-<env>`
 when given both, and the environment must carry its Worker's name itself. A
 wrangler configuration is read as JSONC (comments anywhere, trailing commas);
-one that cannot be read is refused.
+one that cannot be read, or that holds a carriage return (wrangler ends a `//`
+comment there, this reader at LF alone), is refused.
 
 Staging is its own Worker, so its own Durable Objects, Access applications,
 policies and secrets (its own `VAPID_KEY`; `CF_API_TOKEN` is the same
@@ -201,9 +202,11 @@ host there, so the hub's deploy naming the site comes first.
 
 A destination leaves only after its domain has, through
 
-    pnpm --filter desk-hub deployment withdraw-site <host> [--config deploy/<file>.json]
+    pnpm --filter desk-hub deployment withdraw-site <host> --deployment <staging|production>
 
-with `CF_ACCESS_SETUP_TOKEN` as `deploy` takes it. It refuses while `<host>`
+with `CF_ACCESS_SETUP_TOKEN` as `deploy` takes it. The deployment is named,
+never defaulted, and its committed configuration read by name; a production
+withdrawal first asks at the terminal for the host typed back. It refuses while `<host>`
 still resolves, before reading Access, and otherwise reconciles the two
 applications without it (its destination and its bypass), keeps every other
 site, and reads the result back. A host the application does not list is left
@@ -212,9 +215,10 @@ owner's, in Cloudflare), then run this. In the other order the name would
 answer with no Access in front.
 
 Accepted limits (`docs/tech-debt-tracker.md`): two hub deploys at once can
-write an older list back and drop a site the other added (the read-back fails
-the one that ran last), and a deploy from a checkout older than this lists no
-site. Either way the site, which verifies Access's assertion itself, serves
+write an older list back and drop a site the other added, which neither
+deploy's read-back sees (the deploy that ran last judges the list it wrote;
+the read-back catches a write that did not take), and a deploy from a
+checkout older than this lists no site. Either way the site, which verifies Access's assertion itself, serves
 only its manifest and icons until a deploy naming it runs again: availability,
 never exposure.
 
@@ -1014,8 +1018,8 @@ runs and two scripts beside them:
 What they read, at run time, never printed or passed as an argument:
 - `DESK_STAGING_SECRETS` (default `~/.config/claude-secrets/projects/-Users-new-Developer-GitHub-doperpowers`): the
   directory holding `CF_ACCESS_SETUP_TOKEN` and `CF_DESK_HUB_SERVICE_TOKENS`, each read with `cat` inside the pipe
-  that hands it to the command. Fleet Web's `apps/fleet-web/deploy/staging-deploy.sh` reads the same variable, with
-  the same default, for `CF_ACCESS_SETUP_TOKEN` and `STORE_SITES`: set it to give staging a directory of its own and
+  that hands it to the command. The default is kept once, as data: `deploy/staging-secrets-dir`, a path under `$HOME`.
+  Fleet Web's `apps/fleet-web/deploy/staging-deploy.sh` reads the same variable, with the same default, for `CF_ACCESS_SETUP_TOKEN` and `STORE_SITES`: set it to give staging a directory of its own and
   both staging scripts follow;
 - the owner's staging Access token, from `cloudflared access token -app=https://desk-hub-staging.opencognita-platform.workers.dev`
   (the owner's `cloudflared access login` once; a step without it stops with nothing changed). It reaches a command on

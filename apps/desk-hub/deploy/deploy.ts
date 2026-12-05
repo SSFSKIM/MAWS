@@ -93,9 +93,12 @@ const DEPLOY_REDIRECT = join('.wrangler', 'deploy', 'config.json');
 
 /**
  * JSONC as wrangler reads it: JSON with `//` and `/* *\/` comments anywhere outside a string, and a trailing comma
- * before a closing bracket. A string is kept whole, so a `//` in a URL is text. Throws where the rest is not JSON.
+ * before a closing bracket. A string is kept whole, so a `//` in a URL is text. Throws where the rest is not JSON, and for
+ * any carriage return: wrangler ends a `//` comment at CR or LF and this reader at LF alone, so with a CR a field could
+ * be live to wrangler and commented out here.
  */
 export function parseJsonc(text: string): unknown {
+  if (text.includes('\r')) throw new SyntaxError('it holds a carriage return (wrangler ends a // comment there, this reader does not): save it with LF line endings');
   let out = '';
   for (let i = 0; i < text.length; i++) {
     const c = text[i];

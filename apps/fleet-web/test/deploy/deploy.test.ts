@@ -20,6 +20,7 @@ import { fleetTargets, type FleetTargets } from '../../deploy/targets';
 
 const app = join(import.meta.dirname, '../..');
 const staging = readDeployConfig(join(app, '../desk-hub/deploy/staging.json'));
+const production = readDeployConfig(join(app, '../desk-hub/deploy/config.json'));
 const ISSUER = 'https://team.example.test';
 const targets = fleetTargets('staging', ['site.test']);
 
@@ -34,10 +35,12 @@ function standInApp(build = true) {
   return dir;
 }
 
-/** An account whose staging hub's deploy guards `sites`. */
-async function account(sites: string[] = ['site.test']) {
+/** An account whose staging hub's deploy guards `sites` and production's `productionSites`. */
+async function account(sites: string[] = ['site.test'], productionSites: string[] = []) {
   const access = fakeAccessAccount('team.example.test');
-  await reconcileAccess(access.api, accessPlan({ name: staging.worker, host: staging.host, ownerEmail: staging.ownerEmail, sessionDuration: staging.sessionDuration, guarded: sites }));
+  for (const [config, guarded] of [[staging, sites], [production, productionSites]] as const) {
+    await reconcileAccess(access.api, accessPlan({ name: config.worker, host: config.host, ownerEmail: config.ownerEmail, sessionDuration: config.sessionDuration, guarded }));
+  }
   access.calls.length = 0;
   return { ...access, cf: cfApi('setup-token', staging.account, access.fetcher), writes: () => access.calls.filter((call) => !call.startsWith('GET')) };
 }
@@ -112,16 +115,26 @@ describe('a staging deploy', () => {
   });
 
   it('writes nothing when the guard refuses: no wrangler call, no API write, the site never asked', async () => {
-    const cases: Array<[string, FleetTargets, string[]]> = [
-      ['a site the hub does not guard', targets, []],
-      ['another account', { ...targets, account: 'another-account' }, ['site.test']],
-      ['a frame host of production', { ...targets, frames: { worker: 'fleet-frames', host: targets.frames.host.replace(/^[^.]+/, 'fleet-frames') } }, ['site.test']],
+    /** A bypass on the site's host widened by `extra`. */
+    const widened = (extra: string) => (access: Awaited<ReturnType<typeof account>>) => {
+      const bypass = [...access.apps.values()].find((a) => a.name === `${staging.worker} public paths`)!;
+      bypass.destinations = [...(bypass.destinations as Array<{ uri: string }>), { type: 'public', uri: extra }];
+    };
+    const cases: Array<[string, FleetTargets, RegExp, string[], string[], ((access: Awaited<ReturnType<typeof account>>) => void)?]> = [
+      ['a site the hub does not guard', targets, /does not list site\.test/, [], []],
+      ['a bypass of more than the manifest and the icons', targets, /not exactly its manifest and icons/, ['site.test'], [], widened('site.test/api/*')],
+      ['a bypass of the whole host', targets, /not exactly its manifest and icons/, ['site.test'], [], widened('site.test')],
+      ['a wildcard bypass over the host', targets, /not exactly its manifest and icons/, ['site.test'], [], widened('*.test/*')],
+      ['a host the other deployment lists', targets, /desk-hub Access application names site\.test/, ['site.test'], ['site.test']],
+      ['another account', { ...targets, account: 'another-account' }, /account is another-account/, ['site.test'], []],
+      ['a frame host of production', { ...targets, frames: { worker: 'fleet-frames', host: targets.frames.host.replace(/^[^.]+/, 'fleet-frames') } }, /environment staging names the Worker fleet-frames-staging, not fleet-frames/, ['site.test'], []],
     ];
-    for (const [what, target, sites] of cases) {
-      const access = await account(sites);
+    for (const [what, target, refused, sites, productionSites, change] of cases) {
+      const access = await account(sites, productionSites);
+      change?.(access);
       const wrangler = fakeWrangler();
       const fronted = site();
-      await expect(deployFleet(target, { api: access.cf, wrangler: wrangler.run, fetch: fronted.fetcher, print: () => {}, dir: standInApp() }), what).rejects.toThrow();
+      await expect(deployFleet(target, { api: access.cf, wrangler: wrangler.run, fetch: fronted.fetcher, print: () => {}, dir: standInApp() }), what).rejects.toThrow(refused);
       expect(wrangler.calls, what).toEqual([]);
       expect(access.writes(), what).toEqual([]);
       expect(fronted.asked, what).toEqual([]);
@@ -191,9 +204,10 @@ describe('staging-deploy.sh', () => {
   const script = join(app, 'deploy', 'staging-deploy.sh');
   const zsh = spawnSync('zsh', ['-c', 'true']).status === 0;
 
-  const hubScript = join(app, '../desk-hub/deploy/staging-deploy.sh');
+  /** The secrets directory's default under $HOME, the data both staging scripts read. */
+  const defaultDir = join(app, '../desk-hub/deploy/staging-secrets-dir');
 
-  /** A throwaway checkout holding the script and the hub's (whose line names the secrets directory's default), a stub
+  /** A throwaway checkout holding the script and the hub's data file naming the secrets directory's default, a stub
    * pnpm (recording the deploy's arguments and stdin, printing `targetLines`), and a synthetic secrets directory, at
    * `secretsAt` under the root when given (the variable then unset), else named by DESK_STAGING_SECRETS. */
   function checkout(targetLines: string, secretsAt?: (root: string) => string) {
@@ -201,7 +215,7 @@ describe('staging-deploy.sh', () => {
     const [bin, state, dir] = ['bin', 'state', 'maws'].map((name) => join(root, name));
     const secrets = secretsAt ? secretsAt(root) : join(root, 'secrets');
     for (const d of [bin, secrets, join(dir, 'apps/fleet-web/deploy'), join(dir, 'apps/desk-hub/deploy')]) mkdirSync(d, { recursive: true });
-    writeFileSync(join(dir, 'apps/desk-hub/deploy/staging-deploy.sh'), readFileSync(hubScript));
+    writeFileSync(join(dir, 'apps/desk-hub/deploy/staging-secrets-dir'), readFileSync(defaultDir));
     writeFileSync(join(secrets, 'CF_ACCESS_SETUP_TOKEN'), 'setup-SYNTHETIC\n');
     writeFileSync(join(secrets, 'STORE_SITES'), 'site.test\n');
     writeFileSync(
@@ -224,7 +238,7 @@ exit 0
         encoding: 'utf8',
         env: { PATH: `${bin}:${process.env.PATH}`, HOME: root, LANG: 'C', DESK_STAGING_DIR: state, ...(secretsAt ? {} : { DESK_STAGING_SECRETS: secrets }) },
       });
-    return { root, run };
+    return { root, dir, run };
   }
 
   const both = ['fleet-frames-staging', 'fleet-web-staging'].map((w) => `wrangler target ${w} (config worker ${w}, account a): deploy`).join('\n');
@@ -238,21 +252,34 @@ exit 0
     expect(result.stdout).not.toContain('setup-SYNTHETIC');
   });
 
-  it.skipIf(!zsh)('with DESK_STAGING_SECRETS unset, reads the directory the hub’s staging script defaults to', () => {
-    // The hub's own line, run under the checkout's HOME, names the default; the script holds no copy of it.
-    const line = readFileSync(hubScript, 'utf8').split('\n').find((l) => l.startsWith('S=${DESK_STAGING_SECRETS:-'))!;
-    expect(readFileSync(script, 'utf8')).not.toContain(line);
-    const defaultOf = (root: string) => spawnSync('zsh', ['-c', `${line}\nprint -r -- $S`], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: root } }).stdout.trim();
-    const { root, run } = checkout(both, defaultOf);
+  it.skipIf(!zsh)('with DESK_STAGING_SECRETS unset, reads the directory the hub’s data file names under $HOME, as the hub’s script does', () => {
+    const relative = readFileSync(defaultDir, 'utf8').trim();
+    expect(readFileSync(script, 'utf8')).not.toContain(relative);
+    expect(readFileSync(join(app, '../desk-hub/deploy/staging-deploy.sh'), 'utf8')).toContain('S=${DESK_STAGING_SECRETS:-$HOME/$(<${0:A:h}/staging-secrets-dir)}');
+    const { root, run } = checkout(both, (home) => join(home, relative));
     const result = run();
     expect(result.status, result.stdout + result.stderr).toBe(0);
-    expect(defaultOf(root).startsWith(root)).toBe(true);
     expect(readFileSync(join(root, 'stdin'), 'utf8')).toBe('CF_ACCESS_SETUP_TOKEN=setup-SYNTHETIC\nDESK_STORE_SITES=site.test\n');
   });
 
-  it.skipIf(!zsh)('fails when a call named another Worker', () => {
-    const { run } = checkout(`${both}\nwrangler target fleet-web (config worker fleet-web, account a): deploy`);
-    expect(run().status).toBe(1);
+  it.skipIf(!zsh)('checks its checkout before it reads anything of the secrets directory', () => {
+    const { root, dir, run } = checkout(both, (home) => join(home, 'unused'));
+    // No default to read, and a tracked file changed: the checkout's refusal comes first.
+    rmSync(join(dir, 'apps/desk-hub/deploy/staging-secrets-dir'));
+    expect(run().status).toBe(3);
+    expect(existsSync(join(root, 'deploy-args'))).toBe(false);
+  });
+
+  it.skipIf(!zsh)('fails unless the calls were exactly the frame host’s and then the site’s', () => {
+    const line = (w: string) => `wrangler target ${w} (config worker ${w}, account a): deploy`;
+    for (const lines of [
+      [...both.split('\n'), line('fleet-web')],
+      [line('fleet-web-staging'), line('fleet-frames-staging')],
+      [line('fleet-frames-staging')],
+      [line('fleet-frames-staging'), line('fleet-web')],
+    ]) {
+      expect(checkout(lines.join('\n')).run().status, lines.join(' | ')).toBe(1);
+    }
   });
 
   it.skipIf(!zsh)('takes no option, and runs nothing when given one', () => {

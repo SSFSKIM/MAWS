@@ -221,11 +221,13 @@ describe("a hub deploy and its sites' destinations", () => {
     expect(account.calls.filter((c) => c.startsWith('POST'))).toEqual([]);
   });
 
-  it('fails, before the Worker is deployed, when its read-back misses a guarded host (another deploy wrote the older list)', async () => {
+  // A write that did not take (here, overwritten between this deploy's write and its read): caught. The race of two
+  // deploys, where the one that ran last wrote the older list itself, is not, and is a limit accepted.
+  it('fails, before the Worker is deployed, when its read-back misses a guarded host', async () => {
     const account = fakeAccessAccount();
     await deploy(account, hub('on'), 'site.test');
     const id = String(appNamed(account, 'hub-sites').id);
-    // A deploy that read the destinations before this one added `other.test` writes its older list over it.
+    // Another writer puts the older list back after this deploy's write and before its read.
     const api = account.api.request.bind(account.api);
     account.api.request = async <T,>(method: string, path: string, body?: unknown): Promise<T> => {
       const result = await api<T>(method, path, body);

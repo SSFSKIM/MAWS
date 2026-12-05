@@ -4,7 +4,7 @@
 # configuration and the site's host, and writes nothing until Access guards that host. It names staging and takes no
 # option: nothing passed here can name a Worker, a host or a configuration. The setup token and the site's host are read
 # from staging's secrets directory at run time and never printed. Every wrangler call prints the target it checked
-# ("wrangler target …"); the run fails unless there were exactly two, each naming one of staging's two Workers.
+# ("wrangler target …"); the run fails unless there were exactly two: the frame host's, then the site's, each staging's.
 #
 # Usage: zsh apps/fleet-web/deploy/staging-deploy.sh
 # Environment (deploy/README.md, "Staging"): DESK_STAGING_SECRETS, the directory holding CF_ACCESS_SETUP_TOKEN and
@@ -14,13 +14,14 @@ readonly SITE_WORKER=fleet-web-staging
 readonly FRAMES_WORKER=fleet-frames-staging
 D=${0:A:h:h:h:h}
 (( $# == 0 )) || { print -r -- "staging-deploy.sh takes no option (it deploys staging, from the checkout it is in): stop"; exit 2; }
-# Staging's secrets directory is the hub's staging script's: the same variable, its default read from that script's
-# own line, so one line holds it.
-eval "$(/usr/bin/grep -m1 '^S=\${DESK_STAGING_SECRETS:-' $D/apps/desk-hub/deploy/staging-deploy.sh)"
-[[ -n $S ]] || { print -r -- "no secrets directory: DESK_STAGING_SECRETS, or the default in apps/desk-hub/deploy/staging-deploy.sh: stop"; exit 2; }
 OUT=${DESK_STAGING_DIR:-$HOME/.local/state/fleet-web-staging}
 [[ $(git -C $D rev-parse --show-toplevel 2>/dev/null) == "${D:A}" ]] || { print -r -- "$D is not the top of a git worktree: stop"; exit 2; }
 [[ -z "$(git -C $D status --porcelain --untracked-files=no)" ]] || { print -r -- "$D has uncommitted changes: stop"; exit 3; }
+# Staging's secrets directory: DESK_STAGING_SECRETS, or the default the hub's staging-deploy.sh reads too, under $HOME
+# as its data file says (read as text, never run), so both scripts follow one default.
+DEFAULT=$D/apps/desk-hub/deploy/staging-secrets-dir
+[[ -n $DESK_STAGING_SECRETS || -r $DEFAULT ]] || { print -r -- "no DESK_STAGING_SECRETS, and no $DEFAULT: stop"; exit 2; }
+S=${DESK_STAGING_SECRETS:-$HOME/$(<$DEFAULT)}
 [[ -r $S/CF_ACCESS_SETUP_TOKEN && -r $S/STORE_SITES ]] || { print -r -- "CF_ACCESS_SETUP_TOKEN and STORE_SITES are not readable in $S (DESK_STAGING_SECRETS): stop"; exit 2; }
 umask 077
 mkdir -p $OUT || exit 2
@@ -36,8 +37,9 @@ printf '%s\n' "CF_ACCESS_SETUP_TOKEN=$(cat $S/CF_ACCESS_SETUP_TOKEN)" "DESK_STOR
   | perl -ne 'print if /^wrangler target / || !/token|secret|bearer|eyJ/i' | tee -a $LOG | tail -30
 rc=${pipestatus[2]}
 print -r -- "deploy exit $rc" | tee -a $LOG
-targets=$(/usr/bin/grep -c '^wrangler target ' $LOG)
-others=$(/usr/bin/grep '^wrangler target ' $LOG | /usr/bin/grep -v -c -E "^wrangler target ($SITE_WORKER \(config worker $SITE_WORKER|$FRAMES_WORKER \(config worker $FRAMES_WORKER), ")
-print -r -- "wrangler calls: $targets, naming another Worker: $others" | tee -a $LOG
+# Exactly two wrangler calls: the frame host's, then the site's, each naming staging's Worker.
+calls=("${(@f)$(/usr/bin/grep '^wrangler target ' $LOG)}")
+print -r -- "wrangler calls: ${(j:; :)calls}" | tee -a $LOG
 print -r -- "log: $LOG"
-(( rc == 0 && targets == 2 && others == 0 )) || exit 1
+(( rc == 0 && ${#calls} == 2 )) || exit 1
+[[ $calls[1] == "wrangler target $FRAMES_WORKER (config worker $FRAMES_WORKER, "* && $calls[2] == "wrangler target $SITE_WORKER (config worker $SITE_WORKER, "* ]] || exit 1

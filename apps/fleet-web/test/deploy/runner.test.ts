@@ -72,7 +72,7 @@ describe("a call that passes, for each of Fleet Web's two Workers", () => {
     const text = `{
   "name": "fleet-web", // the production name
   /* every deployment */ "env": {
-    "staging": { "name": "fleet-web-staging", "workers_dev": false, "services": [{ "binding": "HUB", "service": "desk-hub-staging" },], "vars": { "NOTE": "https://not-a-comment.test//x" } },
+    "staging": { "name": "fleet-web-staging", "workers_dev": false, "preview_urls": false, "services": [{ "binding": "HUB", "service": "desk-hub-staging" },], "vars": { "NOTE": "https://not-a-comment.test//x" } },
   },
 }
 `;
@@ -94,6 +94,17 @@ describe('refused before wrangler starts', () => {
     ['a site on a workers.dev name', 'site', (c) => (c.env.staging.workers_dev = true), /the site takes no workers\.dev name/],
     ['another account at the top', 'site', (c) => (c.account_id = 'another-account'), /sets account_id another-account, not/],
     ['another account in the environment', 'frames', (c) => (c.env.staging.account_id = 'another-account'), /sets account_id another-account in its environment staging, not/],
+    // The routes wrangler would add to the custom domain (it appends `--domain` to configured routes, never replaces them).
+    ['a route in the environment', 'site', (c) => (c.env.staging.route = 'other.test/*'), /routes nothing of its own, and it sets route/],
+    ['routes in the environment', 'site', (c) => (c.env.staging.routes = [{ pattern: 'other.test', custom_domain: true }]), /routes nothing of its own, and it sets routes/],
+    ['a route at the top', 'site', (c) => ((c as Record<string, unknown>).route = 'other.test/*'), /routes nothing of its own, and it sets route/],
+    ['routes at the top', 'frames', (c) => ((c as Record<string, unknown>).routes = ['other.test/*']), /routes nothing of its own, and it sets routes/],
+    ['routes in the frame host’s environment', 'frames', (c) => (c.env.staging.routes = ['other.test/*']), /routes nothing of its own, and it sets routes/],
+    ['preview URLs on the site', 'site', (c) => (c.env.staging.preview_urls = true), /takes no preview URLs/],
+    ['preview URLs on the frame host', 'frames', (c) => (c.env.staging.preview_urls = true), /takes no preview URLs/],
+    ['preview URLs left to the default', 'site', (c) => (delete c.env.staging.preview_urls, delete (c as Record<string, unknown>).preview_urls), /takes no preview URLs/],
+    ['preview URLs inherited from the top', 'frames', (c) => (delete c.env.staging.preview_urls, ((c as Record<string, unknown>).preview_urls = true)), /takes no preview URLs/],
+    ['a site whose workers.dev name is left to the top', 'site', (c) => (delete c.env.staging.workers_dev, ((c as Record<string, unknown>).workers_dev = true)), /the site takes no workers\.dev name/],
   ];
   for (const [what, role, change, refused] of refusals) {
     it(what, () => {
@@ -116,15 +127,29 @@ describe('refused before wrangler starts', () => {
     expect(() => fleetWrangler(targets, 'site', never().run, () => {}, dir)).toThrow(/\.wrangler\/deploy\/config\.json would redirect wrangler/);
   });
 
+  it('a configuration holding a carriage return: wrangler ends a // comment at CR or LF, this reader at LF alone', () => {
+    // With a CR, a field after a comment is live to wrangler; read at LF alone, it would be part of the comment.
+    const lf = JSON.stringify(committed('site'), null, 2);
+    const crlf = lf.replaceAll('\n', '\r\n');
+    const mixed = lf.replace('"name": "fleet-web",', '"name": "fleet-web", // a note\r"account_id": "another-account",');
+    for (const [what, text] of [['CRLF', crlf], ['mixed', mixed], ['CR alone', lf.replaceAll('\n', '\r')]]) {
+      const wrangler = never();
+      expect(() => fleetWrangler(targets, 'site', wrangler.run, () => {}, standInApp('site', () => {}, text)), what).toThrow(/carriage return/);
+      expect(wrangler.calls).toEqual([]);
+    }
+    expect(() => parseJsonc('{ "a": 1 // x\r, "b": 2 }')).toThrow(/carriage return/);
+  });
+
   it('a configuration that cannot be read', () => {
     expect(() => fleetWrangler(targets, 'site', never().run, () => {}, standInApp('site', () => {}, '{ "name": '))).toThrow(/cannot be read as a wrangler configuration/);
   });
 
-  it('a call that brings a target flag of its own', async () => {
+  it('a call that brings a target flag of its own, a deploy as well as a secret put', async () => {
     const wrangler = never();
     const run = fleetWrangler(targets, 'site', wrangler.run, () => {}, standInApp('site'));
     for (const flag of [['--name', 'fleet-web'], ['--name=fleet-web'], ['--env', 'production'], ['-e', 'production'], ['--config', 'x.jsonc'], ['-c', 'x'], ['--cwd', '/'], ['--env-file', '.env'], ['--profile', 'other']]) {
       await expect(run(['secret', 'put', 'X', ...flag], 'v')).rejects.toThrow(/would choose the Worker/);
+      await expect(run(['deploy', '--domain', 'site.test', ...flag])).rejects.toThrow(/would choose the Worker/);
     }
     expect(wrangler.calls).toEqual([]);
   });

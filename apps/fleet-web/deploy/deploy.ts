@@ -31,14 +31,21 @@ export const CONFIGURATIONS: Record<Role, string> = { site: 'wrangler.site.jsonc
 
 const HUB_WORKERS = [PRODUCTION_WORKER, STAGING_WORKER];
 
+type Section = { name?: string; services?: Array<{ binding?: string; service?: string }>; workers_dev?: unknown; preview_urls?: unknown; route?: unknown; routes?: unknown };
+
 /** What a role's configuration must say in the deployment's environment, beyond the runner's own checks (its name, its
- * account): no hub's Worker; the site bound to the deployment's hub as HUB and on no workers.dev name; the frame host
- * bound to nothing. A reason to refuse, or null. */
+ * account): no hub's Worker; no route of its own, there or at the top (wrangler adds `--domain` to configured routes,
+ * never replaces them); no preview URLs; the site bound to the deployment's hub as HUB and on no workers.dev name; the
+ * frame host bound to nothing. A reason to refuse, or null. */
 function roleProblem(targets: FleetTargets, role: Role) {
   return (configuration: Record<string, unknown>): string | null => {
-    const top = configuration as { workers_dev?: unknown };
-    const env = (configuration.env as Record<string, { name?: string; services?: Array<{ binding?: string; service?: string }>; workers_dev?: unknown }>)[targets.env];
+    const top = configuration as Section;
+    const env = (configuration.env as Record<string, Section>)[targets.env];
     if (HUB_WORKERS.includes(env.name ?? '')) return `${env.name} is a hub's Worker, not Fleet Web's`;
+    for (const [where, section] of [[`its environment ${targets.env}`, env], ['its top level', top]] as const) {
+      for (const key of ['route', 'routes'] as const) if (section[key] !== undefined) return `the ${role} routes nothing of its own, and it sets ${key} at ${where}`;
+    }
+    if ((env.preview_urls ?? top.preview_urls) !== false) return `the ${role} takes no preview URLs, and its environment ${targets.env} does not set preview_urls false`;
     const services = env.services ?? [];
     if (role === 'frames') return services.length > 0 ? `the frame host binds no service, and its environment ${targets.env} binds ${services.map((s) => s.service).join(', ')}` : null;
     const hub = services.filter((s) => s.binding === 'HUB');

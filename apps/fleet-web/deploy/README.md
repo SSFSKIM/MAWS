@@ -36,8 +36,10 @@ the zone's DNS and Workers routes.
 
 1. **Checks, writing nothing.** The build of the page is there (`pnpm --filter fleet-web build`, `dist/`). Each
    Worker's configuration, read through the hub's own wrangler runner (`targetedWrangler`), names the target Worker in
-   the deployment's environment, sets no other account, binds the site to the deployment's hub alone and gives it no
-   `workers.dev` name, and binds the frame host to nothing. Then the guard reads Access and refuses unless:
+   the deployment's environment, sets no other account, routes nothing of its own there or at its top (wrangler adds
+   `--domain` to configured routes, never replaces them), takes no preview URLs, binds the site to the deployment's hub
+   alone and gives it no `workers.dev` name, and binds the frame host to nothing. A configuration holding a carriage
+   return is refused: wrangler ends a `//` comment there, and the runner's reader does not. Then the guard reads Access and refuses unless:
    - every target is the deployment's own, and on staging the hub's configuration is staging's (`checkTestTarget`);
    - the hub's `<worker>` application lists the site's exact host, after the hub's own;
    - its `<worker> public paths` application bypasses, on that host, `/manifest.webmanifest` and `/icons/*` and nothing
@@ -65,7 +67,9 @@ directory; it prints the target it checked, `wrangler target <worker> (config wo
 From a clean checkout, it builds the page and runs `deployment staging`, handing over `CF_ACCESS_SETUP_TOKEN` and the
 site's host from the `STORE_SITES` file of staging's secrets directory: the directory `DESK_STAGING_SECRETS` names,
 which the hub's `deploy/staging-deploy.sh` reads too, with the same default. It takes no option, and fails unless the
-run made exactly two wrangler calls, one for each of staging's Workers. `DESK_STAGING_DIR` is where its log goes.
+run made exactly two wrangler calls, the frame host's and then the site's, each naming staging's Worker. It checks
+its checkout before it reads anything of the secrets directory, whose default it reads as data from the hub's
+`deploy/staging-secrets-dir`. `DESK_STAGING_DIR` is where its log goes.
 
 Before the first run, the hub's own staging deploy must have listed the site: put the site's host in that same
 `STORE_SITES` file and deploy the staging hub (desk-hub's `deploy/README.md`, "Fleet Web's sites"). The first run makes
@@ -78,6 +82,6 @@ the site's DNS record and certificate and the frame host's name.
 
 ## Taking a site down
 
-Withdraw the site Worker's custom domain first, then run the hub tool's `withdraw-site` for its host (desk-hub's
-`deploy/README.md`). In the other order the name would answer with no Access in front, and `withdraw-site` refuses
+Withdraw the site Worker's custom domain first, then run the hub tool's
+`withdraw-site <host> --deployment <staging|production>` (desk-hub's `deploy/README.md`; production asks at the terminal). In the other order the name would answer with no Access in front, and `withdraw-site` refuses
 while it still resolves.
