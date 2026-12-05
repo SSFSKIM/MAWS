@@ -355,7 +355,8 @@ test.describe('the sheet on the cards screen', () => {
     await foot(page).getByRole('button', { name: 'Send 1 answer' }).click();
     await until(async () => (await gestures(phone)) === before + 1, 'the gesture');
     const stored = await until(
-      () => page.evaluate(() => Object.keys(localStorage).find((key) => key.startsWith('desk.sheet.') && key.endsWith('.send'))),
+      // this session's hold only: earlier tests on the shared page may leave another session's, in an order localStorage does not fix
+      () => page.evaluate((session) => Object.keys(localStorage).find((key) => key.startsWith('desk.sheet.') && key.includes(`.${session}.`) && key.endsWith('.send')), NEVER),
       'the stored Send',
     );
     const key = await page.evaluate((name) => (JSON.parse(localStorage.getItem(name)!) as { lines: Array<{ key: string }> }).lines[0]!.key, stored);
