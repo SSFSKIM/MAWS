@@ -36,7 +36,7 @@ An agent on a Mac asks the owner a question on its sheet. Today the owner answer
 - [ ] M3 — the question kind syncs.
 - [ ] M4 — a Send is a press.
 - [ ] M5 — the acceptance on the hub's local runtime.
-- [ ] The branch review (doperpowers:review-code, medium: the dispatching session's brief of 2026-12-06 names the rung, over Verification's high).
+- [ ] The branch review (doperpowers:review-code, high).
 - [ ] The second part's pull request (M2 to M5), behind `MAWS_QUESTION_STORE`, off.
 
 ## Acceptance
