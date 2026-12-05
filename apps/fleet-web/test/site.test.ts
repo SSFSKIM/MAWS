@@ -155,12 +155,16 @@ describe('in front of the hub', () => {
         expect(answer.status, path).toBe(200);
         expect(answer.headers.get('Content-Security-Policy'), path).toBe(POLICY);
       }
-      for (const path of ['/', '/index.html', '/assets/page.js', '/sw.js', '/site.json', '/api/me', '/api/store/machines', '/machine/enroll', '/tasks']) {
+      for (const path of ['/', '/index.html', '/assets/page.js', '/sw.js', '/site.json', '/api/me', '/api/store/machines', '/machine/enroll', '/tasks', '/manifest.webmanifest/x', '/iconsx']) {
         const answer = await askSite(hub, path, { as: null, headers: { 'Sec-Fetch-Mode': 'navigate' } });
         expect(answer.status, path).toBe(403);
         expect(await answer.json(), path).toEqual({ error: 'access', reason: 'missing' });
         expect(answer.headers.get('Content-Security-Policy'), path).toBe(POLICY);
       }
+      // An open path is its file or nothing, never the page a navigation would fall back to.
+      const missing = await askSite(hub, '/icons/missing', { as: null, headers: { 'Sec-Fetch-Mode': 'navigate', Accept: 'text/html' } });
+      expect(missing.status).toBe(404);
+      expect(await missing.text()).not.toContain('data-fixture');
     });
 
     it('refuses an assertion that does not verify: another signer’s, another audience’s, one that has expired', async () => {

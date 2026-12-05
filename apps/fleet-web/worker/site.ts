@@ -96,10 +96,11 @@ function handedBack(response: Response, host: string, env: SiteEnv): Response {
   return answer;
 }
 
-/** A built file, a navigation's index.html, or a 404; a redirect the assets would answer is a 404 too. */
-async function asset(request: Request, url: URL, env: SiteEnv): Promise<Response> {
+/** A built file, a navigation's index.html where `navigable`, or a 404; a redirect the assets would answer is a 404 too. */
+async function asset(request: Request, url: URL, env: SiteEnv, navigable: boolean): Promise<Response> {
   let response = await env.ASSETS.fetch(request);
   const navigation =
+    navigable &&
     response.status === 404 &&
     (request.method === 'GET' || request.method === 'HEAD') &&
     !isScriptPath(url.pathname) &&
@@ -122,7 +123,8 @@ export default {
     if (!env.HUB_ORIGIN || !env.FRAME_ORIGIN || !env.ACCESS_ISSUER || !env.ACCESS_AUD || !env.ACCESS_CERTS_URL) {
       return own(json(503, { error: 'not-configured' }), host, env);
     }
-    if (isOpen(pathname)) return own(await asset(request, url, env), host, env);
+    // An open path is its file or nothing: never the page, which no one sees without Access.
+    if (isOpen(pathname)) return own(await asset(request, url, env, false), host, env);
     try {
       await verifyAccessAssertion(request.headers.get('Cf-Access-Jwt-Assertion'), { issuer: env.ACCESS_ISSUER, audience: env.ACCESS_AUD, keys: keysAt(env.ACCESS_CERTS_URL) });
     } catch (error) {
@@ -135,6 +137,6 @@ export default {
       if (!forwards(request.method, pathname)) return own(json(404, { error: 'not-found' }), host, env);
       return handedBack(await env.HUB.fetch(request), host, env);
     }
-    return own(await asset(request, url, env), host, env);
+    return own(await asset(request, url, env, true), host, env);
   },
 };
