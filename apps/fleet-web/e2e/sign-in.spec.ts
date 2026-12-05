@@ -187,7 +187,8 @@ test('removed at a Mac, is signed out by its feed’s 4403 through the site’s 
   const device = (await sessionRecord(await orgOf(rig)))!.device!;
   await expect.poll(() => rig.requests.some((r) => r.path === '/api/store/socket')).toBe(true);
   const closesBefore = await page.evaluate(() => (window as unknown as { __closes: number[] }).__closes.length);
-  const removed = admin.run(['remove-device', device, '--yes']);
+  // After `--`: a device id is random base64url, and one starting with '-' would otherwise read as an option.
+  const removed = admin.run(['remove-device', '--yes', '--', device]);
   await removed.line(/revoked: version \d+/);
   expect(await removed.exit, removed.out()).toBe(0);
   const from = rig.requests.length;

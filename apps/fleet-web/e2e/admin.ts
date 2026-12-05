@@ -41,8 +41,9 @@ export async function rootOrg(hub: string): Promise<Admin> {
   const jwk = (key: CryptoKey) => crypto.subtle.exportKey('jwk', key);
   writeFileSync(keysFile, JSON.stringify({ device: 'a1', keys: { 'a1.channel': await jwk(channel.privateKey), 'a1.stepUp': await jwk(stepUp.privateKey) } }), { mode: 0o600 });
 
+  // The fixed options first, so a caller's args may end in `--` and an id that starts with '-'.
   const run = (args: string[]): AdminRun => {
-    const child = spawn(process.execPath, ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', join(DESK_HUB, 'deploy/bin.ts'), 'admin', ...args, '--hub', hub, '--user', ADMIN, '--keys', keysFile], {
+    const child = spawn(process.execPath, ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', join(DESK_HUB, 'deploy/bin.ts'), 'admin', '--hub', hub, '--user', ADMIN, '--keys', keysFile, ...args], {
       cwd: DESK_HUB,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, DESK_ADMIN_KEYS: '' },
