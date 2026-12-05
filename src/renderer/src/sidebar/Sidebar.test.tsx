@@ -44,6 +44,7 @@ import { Search } from './Search';
 import { formatClock } from '@shared/app/date-format'; // L129
 import { togglePalette, usePalette } from '../palette/CommandPalette';
 import { keyboardFocus } from '../test-support/keyboard-focus';
+import { setDocumentHidden } from '../test-support/document-hidden'; // perf-under-load M7
 
 // P5 O6 M2: a scenario file is main's (bare ids), which `fillStores` and the fake `window.maws` take; the page holds it
 // lifted (`page`), so a test finds a store's, the layout's or the DOM's id through `idOf` or `at`, and main's through
@@ -152,6 +153,26 @@ describe('sidebar action stability', () => {
     else act(() => screen.getByRole('button', { name: 'Outside' }).focus());
     expect(projectRows()).toEqual(['beta', 'alpha']);
     expect(sessionRows(row('alpha'))).toEqual(['second', 'first']);
+  });
+
+  // perf-under-load M7, review round 1 (board 951): while the window is hidden a row draws nothing new, a record's
+  // append and a digest's phase included; shown again, it draws what holds now, once
+  it('a row holds still while the window is hidden, and draws the session as it is when shown again', () => {
+    start();
+    const glyph = () => within(row('second')).getAllByRole('img').map((mark) => mark.getAttribute('aria-label'));
+    const age = () => row('second').querySelector('[data-session-age]')!.textContent;
+    const [glyphBefore, ageBefore] = [glyph(), age()];
+    act(() => setDocumentHidden(true));
+    try {
+      act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(at(second.appId), { ...s.records.get(at(second.appId))!, updatedAt: new Date().toISOString() }), recordsVersion: s.recordsVersion + 1 })));
+      working(second.appId);
+      expect(glyph(), 'the digest’s new phase waits').toEqual(glyphBefore);
+      expect(age(), 'the append’s new time waits').toBe(ageBefore);
+    } finally {
+      act(() => setDocumentHidden(false));
+    }
+    expect(glyph()).toContain('Working');
+    expect(age()).toBe(formatAge(0));
   });
 
   // UX wave U7, O-16 (M3, decision 5; the review's finding): a Hide settles the order at once, and only then

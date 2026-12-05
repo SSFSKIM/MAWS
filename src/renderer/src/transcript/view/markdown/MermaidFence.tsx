@@ -9,21 +9,47 @@
 // mermaid lays it out (about a third of a second, longer for the first diagram of a page load), so the diagram renders
 // hidden beside the code and replaces it once its SVG is in place. A diagram mermaid cannot draw stays as its code, with
 // a muted line saying so.
+//
+// Find's off-screen drawing of a row (the context's `offscreen`, view/find/words.ts) draws every fence as a fence whose
+// diagram has not loaded, its code unhighlighted, and never loads mermaid: the container is skipped chrome for find
+// (view/find/scope.ts), so no fence gives searched words, drawn or not.
 import { useEffect, useMemo, useState } from 'react';
 import { Streamdown, type CustomRendererProps } from 'streamdown';
 import { DIAGRAM } from '../../model/copy';
+import { useTranscriptContext } from '../context';
 import { STREAMDOWN_OPTIONS } from './options';
 import { code, openFenceOf, useMermaidLoader, useMermaidPlugin } from './plugins';
 
 const CODE_ONLY = { code };
+const NO_PLUGINS = {};
 
-export function MermaidFence({ code: source, isIncomplete, meta: marked }: CustomRendererProps) {
-  const mermaid = useMermaidPlugin();
+// The fence's source as its own markdown, closed when the fence closed.
+function fencedOf(source: string, isIncomplete: boolean, marked: string | undefined) {
   const { open, meta } = openFenceOf(marked);
   const complete = !isIncomplete && !open;
-  useMermaidLoader(complete);
   const opening = `\`\`\`mermaid${meta ? ` ${meta}` : ''}`;
-  const fenced = complete ? `${opening}\n${source}\n\`\`\`` : `${opening}\n${source}`;
+  return { complete, fenced: complete ? `${opening}\n${source}\n\`\`\`` : `${opening}\n${source}` };
+}
+
+export function MermaidFence(props: CustomRendererProps) {
+  return useTranscriptContext().offscreen ? <UnloadedFence {...props} /> : <DrawnFence {...props} />;
+}
+
+function UnloadedFence({ code: source, isIncomplete, meta: marked }: CustomRendererProps) {
+  const { fenced } = fencedOf(source, isIncomplete, marked);
+  return (
+    <div className="transcript-mermaid">
+      <Streamdown {...STREAMDOWN_OPTIONS} mode="static" plugins={NO_PLUGINS}>
+        {fenced}
+      </Streamdown>
+    </div>
+  );
+}
+
+function DrawnFence({ code: source, isIncomplete, meta: marked }: CustomRendererProps) {
+  const mermaid = useMermaidPlugin();
+  const { complete, fenced } = fencedOf(source, isIncomplete, marked);
+  useMermaidLoader(complete);
   const diagram = complete && mermaid !== null;
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const outcome = useOutcome(root, diagram ? source : null);

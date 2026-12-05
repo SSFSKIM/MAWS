@@ -35,6 +35,14 @@ export const SHEET_WORDS = {
   edit: 'Edit',
   dismissed: 'Dismissed', // the composite's §8.1
   accepted: 'Accepted. Not delivered yet.', // frame 2
+  // The question sheet's C8 (its N23: proposed, the owner's to change): a moved conversation's four
+  moved: {
+    withdrawn: 'Withdrawn: the conversation moved to another session.', // a question the fallback withdrew
+    notDelivered: 'Not delivered: the conversation moved on before this answer reached it.', // an accepted answer the conversation does not hold
+    held: 'Accepted before the session moved. It is delivered once it is known not to have arrived already.', // held at the seam, under its receipt
+    notDeliveredSent: 'Not delivered to the conversation. The subagent that asked may have received it before the session moved.', // a subagent's
+    others: 'Other sheets of this conversation', // C8: the side sheet's entries for the session's other records (the dispatcher's ruling)
+  },
   // The notes at the sheet's head (S15; frame 6), each standing until the person closes it
   notes: {
     answered: (id: string) => `${id} was already answered`,
@@ -69,6 +77,8 @@ export const SHEET_WORDS = {
     queued: (n: number) => `${n} queued`,
     accepted: (n: number) => `${n} accepted`,
     hidden: (n: number) => `${n} dismissed`,
+    notDelivered: (n: number) => `${n} not delivered`, // C8 (N23)
+    conversationMoved: 'conversation moved', // C8: a record that fell back (the dispatcher's ruling, as the withdrawn card says it)
     unreadable: 'Unreadable',
     age: (ms: number) => {
       const minutes = Math.floor(ms / 60_000);

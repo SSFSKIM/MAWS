@@ -42,6 +42,12 @@ export const ACTIONS = {
   // screen shows, into its session's chat as one pasted block (`tools/terminal/attach.ts`); registered while a terminal
   // holds the keyboard. No rebinding while build F may run (`isRebindable`)
   'terminal.attachSelection': { title: 'Attach selection to chat', chord: 'Cmd+Shift+L', sink: 'menu', menu: 'edit', scope: 'app' },
+  // UX wave U3b, landing 2 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decision 20; Interfaces
+  // §I): find in the focused session pane's transcript, Edit ▸ Find, after Attach selection to chat. Menu rows, so a
+  // focused region's own ⌘F, ⌘G and ⇧⌘G must keep the key from them (Probes, 1). No rebinding while build F may run
+  'transcript.find':           { title: 'Find in session…',        chord: 'Cmd+F',        sink: 'menu', menu: 'edit', submenu: 'Find', scope: 'app' },
+  'transcript.findNext':       { title: 'Find next',               chord: 'Cmd+G',        sink: 'menu', menu: 'edit', submenu: 'Find', scope: 'app' },
+  'transcript.findPrevious':   { title: 'Find previous',           chord: 'Cmd+Shift+G',  sink: 'menu', menu: 'edit', submenu: 'Find', scope: 'app' },
   // View, in its order (U6a; l7-shell-07): Overview, Artifacts, Tabs ▸, Project channel (U11a), the panes, the regions,
   // the side surfaces and More surfaces ▸, the moves between them, then Comments ▸, Appearance ▸ and Usage (accounts.open,
   // in C11's block below)
@@ -75,6 +81,8 @@ export const ACTIONS = {
   'surface.source-control': { title: 'Source control', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },
   // the word cut (T152, T153): the surfaces' names, as their tabs read them
   'surface.subagents': { title: 'Agents', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },
+  // Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6): reached as Agents is
+  'surface.peers': { title: 'Peers', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },
   'surface.background': { title: 'Background', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },
   'surface.session-info': { title: 'Session info', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },
   'surface.ask-sheet': { title: 'Questions', chord: null, sink: 'menu', menu: 'view', submenu: 'More surfaces', scope: 'app' },
@@ -115,6 +123,10 @@ export const ACTIONS = {
   'session.next':        { title: 'Next session', chord: 'Cmd+Shift+]', sink: 'menu', menu: 'go', scope: 'app' },
   'session.markUnread':  { title: 'Mark session unread', chord: 'Cmd+Alt+U', sink: 'menu', menu: 'go', scope: 'app' },
   'attention.next':       { title: 'Next Needs-you',              chord: 'Cmd+Shift+J',  sink: 'menu', menu: 'go',   scope: 'app' },
+  // UX wave U3b, landing 2 (decision 20; Interfaces §I): the focused session pane's previous and next prompt, a group of
+  // their own after Next Needs-you. No rebinding while build F may run
+  'transcript.previousPrompt': { title: 'Jump to previous prompt', chord: 'Cmd+Alt+Up',   sink: 'menu', menu: 'go',   scope: 'app' },
+  'transcript.nextPrompt':     { title: 'Jump to next prompt',     chord: 'Cmd+Alt+Down', sink: 'menu', menu: 'go',   scope: 'app' },
   'tab.stripNext':        { title: 'Next tab in strip',           chord: 'Cmd+Alt+]',    sink: 'menu', menu: 'go', scope: 'app' },
   'tab.stripPrevious':    { title: 'Previous tab in strip',       chord: 'Cmd+Alt+[',    sink: 'menu', menu: 'go', scope: 'app' },
   'region.focusNext':     { title: 'Focus next region',           chord: 'F6',           sink: 'menu', menu: 'go', scope: 'app' },
@@ -201,6 +213,10 @@ export const ACTION_IDS = Object.keys(ACTIONS) as [ActionId, ...ActionId[]];
 // A table of rows: `ACTIONS`, or (in a test) `ACTIONS` with rows shaped as a later child will add them.
 export type ActionTable = Readonly<Record<ActionId, ActionSpec>>;
 export const idsOf = (table: ActionTable): ActionId[] => Object.keys(table) as ActionId[];
+
+// UX wave U3b, landing 2 (M7; the architect's ruling on a menu click): `layout.action`'s arg for a transcript row a
+// person clicked in the menu, which acts on the focused session pane wherever the page's focus sat (`src/main/menu.ts`)
+export const PICKED_FROM_MENU = 1;
 
 // Ids an earlier version had, which a settings file may still carry as overrides: the keymap's schema names only the
 // ids it knows (U6a: build F's, `./build-f.ts`), so a read drops these first rather than refusing the whole file (W10:

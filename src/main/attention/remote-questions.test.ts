@@ -5,7 +5,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sheetItemsOf } from '@shared/attention/sheet-item';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineRef } from '@shared/machine/ref';
+import type { SheetModel, SheetQuestion } from '@shared/sheet/model';
 import { createRemoteQuestions, openRemoteQuestions, questionOf } from './remote-questions';
 
 const MINI = 'MiniMachineRef00000000' as MachineRef;
@@ -72,5 +75,19 @@ describe('the questions of other machines accounted for', () => {
     store.commit();
     store.commit();
     expect(saved).toEqual([{ version: 1, machines: { [MINI]: ['a:q1'] } }]);
+  });
+});
+
+// The question sheet's C8 (docs/doperpowers/plans/2026-12-02-question-sheet-c8-moved-conversation.md, M4, N21): a moved
+// conversation's question keeps the key it was accounted under, whichever session keeps its record.
+describe('a question of a record another session keeps (the question sheet’s C8, M4)', () => {
+  it('is keyed by the record’s storage session, as before the move', () => {
+    const KEEPER = '5eed0000-0000-4000-8000-0000000000c8';
+    const question = { id: 'q1', revision: 1, asker: 'main', question: 'Which one?', options: [{ label: 'This' }, { label: 'That' }], multiSelect: false, askedAt: '2026-12-02T10:00:00.000Z', callId: 'toolu_call_1', references: [], handle: 'q1' } as unknown as SheetQuestion;
+    const kept = { v: 1, session: SESSION, keeper: KEEPER, keeperGen: 1, seq: 2, open: [question], hidden: [], sent: [], pending: [], closed: {} } as unknown as SheetModel;
+    const [item] = sheetItemsOf('app-keeper' as AppSessionId, kept);
+    expect(item!.sessionId).toBe(KEEPER);
+    expect(questionOf(item!.id)).toBe(`${SESSION}:q1`);
+    expect(questionOf(`${MINI}/${item!.id}`)).toBe(`${SESSION}:q1`);
   });
 });

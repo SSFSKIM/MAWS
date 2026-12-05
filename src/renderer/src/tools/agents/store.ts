@@ -20,6 +20,7 @@ import { create } from 'zustand';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, TaskId } from '@shared/graph/ids';
+import { liveEventIdOf } from '@shared/graph/event-id'; // UX wave U3b, landing 2: the one reading of a live event's id
 import type { SubagentEntry, WorkflowRun } from '@shared/ipc/schema/fs';
 import type { LaneAAgent } from '@shared/lane-a/agents';
 import { isAddress, machineOf } from '@shared/machine/address';
@@ -72,12 +73,9 @@ export function registerRemoteTaskFeed(feed: RemoteTaskFeed): () => void {
 export const STOP_SETTLE_MS = 2000;
 const WORKFLOW_REREAD_MS = 250; // fs.workflowChanged fires per write of a run's snapshot; one trailing re-read
 
-// The launch segment and the place in its journal row of a live event id, `<app>:<launch>:<seq>:<n>` (read from the
-// right: the app id is opaque).
-export function launchOf(eventId: string): string | null {
-  const parts = eventId.split(':');
-  return parts.length >= 4 ? parts[parts.length - 3] : null;
-}
+// The launch segment of a live event id, `<app>:<launch>:<seq>:<n>`, by the one reading of that form; and the place in its
+// journal row (read from the right: the app id is opaque).
+const launchOf = (eventId: string): string | null => liveEventIdOf(eventId)?.launchId ?? null;
 export function placeInRow(eventId: string): number {
   const n = Number(eventId.slice(eventId.lastIndexOf(':') + 1));
   return Number.isInteger(n) ? n : 0;
@@ -386,7 +384,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
       const w = watchOf(id);
       w.remote = false;
       const client = agentWorkClient();
-      w.offs.push(client.onEventBatch(({ appSessionId, events }) => appSessionId === id && onBatch(id, events)));
+      w.offs.push(client.onEventBatch(id, ({ events }) => onBatch(id, events)));
       // The current status first, the launch check among it, so a relaunch while nobody watched resets the cursor
       // before any snapshot is read.
       w.initializing = true;

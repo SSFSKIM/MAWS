@@ -1,0 +1,43 @@
+{
+  "state": "working",
+  "detail": "ok",
+  "tempo": "idle",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": [],
+    "drainableMonitors": 0
+  },
+  "tokens": 7,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 299730,
+  "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/38386fcd-399b-44da-bd61-39ba44cf3fe2.jsonl",
+  "template": "bg",
+  "respawnFlags": [
+    "--plugin-dir",
+    "/scratch/run/probe-m",
+    "--plugin-dir",
+    "/scratch/sminos-plugin",
+    "--permission-mode",
+    "default",
+    "--model",
+    "claude-haiku-4-5"
+  ],
+  "intent": "The sminos plugin sent a message:\n[sheet v1] The human answered questions on your sheet.\nq3 \"Which closing probe option should the session take?\" → Kappa.\n<sheet-delivery>{\"v\":1,\"keys\":[\"cli-8cb7fb3e7",
+  "sessionId": "38386fcd-399b-44da-bd61-39ba44cf3fe2",
+  "resumeSessionId": "38386fcd-399b-44da-bd61-39ba44cf3fe2",
+  "daemonShort": "38386fcd",
+  "cliVersion": "x.y.z",
+  "cwd": "/scratch/work",
+  "bgIsolation": "none",
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+  },
+  "interactiveLineage": true,
+  "backend": "daemon",
+  "createdAt": "2026-12-03T02:52:50.144Z",
+  "updatedAt": "2026-12-03T02:53:00.841Z",
+  "firstTerminalAt": null
+}

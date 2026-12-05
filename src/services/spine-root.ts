@@ -68,6 +68,9 @@ import { createTaskBoardService, type TaskBoardFiles, type TaskBoardService } fr
 import { TASK_BOARD_COPIES } from './task-board/files'; // the Task Board's B7 M2
 import { boardOn } from './task-board/on'; // the Task Board's B3 M1
 import { registerTaskBoard } from './task-board/register'; // the Task Board's B3 M1
+import { createPeersListingService, type PeersListingService } from './peers/service'; // the Peers spec's M1
+import { registerPeers } from './peers/register'; // the Peers spec's M1
+import { createChannelsService, type ChannelsService } from './channels/service'; // Fleet View's FV2 M1
 import { watchBoard, type BoardWatch } from './task-board/watch'; // the Task Board's B3 M1
 import { startBoardWaker, wakeOn, type BoardWaker } from './task-board/waker'; // the Task Board's B3 M4
 import { feedBoardItems } from './task-board/attention'; // the Task Board's B3 M3
@@ -245,6 +248,13 @@ export interface SpineRoot {
   // bindings of engine sessions, read synchronously, which `sheet.session` answers and mawsd's seam hands the endpoint for
   // every hand-over of a sheet; absent in a run refused the spine.
   sheetBindings?: SheetBindings;
+  // The Peers spec's M1 (§5, §11): the machine's listing, which main reaches by `peers.*` and FV2's sync will hold in
+  // process; absent in a run refused the spine.
+  peers?: PeersListingService;
+  // Fleet View's FV2 M1 (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md): `sminos channel show` and
+  // the channel door, which the endpoint's Fleet View kinds reach in process through mawsd's seam; absent in a run refused
+  // the spine.
+  channels?: ChannelsService;
 }
 
 export function startSpine(deps: SpineDeps): SpineRoot {
@@ -456,6 +466,41 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       service.stop();
     }]);
     taskBoard = service;
+  }
+
+  // The Peers spec's M1 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §5): the machine's listing, the one
+  // reader of `sminos list` for rows, from the board's inputs, in every run that holds the spine. Making it starts
+  // nothing: it reads when main asks or holds it, and offers the same listing in process (`SpineRoot.peers`).
+  let peers: PeersListingService | undefined;
+  if (spineRuns) {
+    const service = createPeersListingService({
+      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      shell: engineEnv,
+      env: deps.env,
+      configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      log: (line) => console.warn(line),
+    });
+    const offChanged = registerPeers(service, bus.register, () => void bus.emit('peers.listingChanged', {}));
+    parts.push(['peers', () => {
+      offChanged();
+      service.stop();
+    }]);
+    peers = service;
+  }
+
+  // Fleet View's FV2 M1: the channels service, from the listing's inputs. Making it starts nothing: it runs a command
+  // only when the endpoint's kinds ask (`SpineRoot.channels`), and registers none on the bus.
+  let channels: ChannelsService | undefined;
+  if (spineRuns) {
+    const service = createChannelsService({
+      home: engineEnv.then((shellEnv) => sminosHome(deps.env, shellEnv)),
+      shell: engineEnv,
+      env: deps.env,
+      configHome: engineEnv.then((env) => claudeConfigDir(env, env.HOME || deps.home)),
+      log: (line) => console.warn(line),
+    });
+    parts.push(['channels', () => service.stop()]);
+    channels = service;
   }
 
   // C5: the read side (launch mode, read model, the stub source in launch mode scenario). A relative scenario path is
@@ -904,6 +949,8 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     ...(sheet === undefined ? {} : { sheet }), // the question sheet's C3 M2
     ...(taskBoard === undefined ? {} : { taskBoard }), // the Task Board's B2 M1
     ...(sheetBindings === undefined ? {} : { sheetBindings }), // the question sheet's C6.1
+    ...(peers === undefined ? {} : { peers }), // the Peers spec's M1
+    ...(channels === undefined ? {} : { channels }), // Fleet View's FV2 M1
   };
 }
 

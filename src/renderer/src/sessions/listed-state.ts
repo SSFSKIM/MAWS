@@ -5,7 +5,7 @@
 // listed row the record took the place of. Every reader of a record's state asks here: the glyph (`attention/glyph.ts`),
 // the sidebar's working tier, rollups and age, and the Overview card's activity line. The UX wave, U9 (S-05): while the
 // window holds the session's live status, its listing carries the turn (../lane-b/live-word.ts), read here first.
-import type { SessionDigest } from '@shared/ipc/schema';
+import type { ListDigest } from '../overview/derive'; // perf-under-load M7: what of a digest a ranking reads
 import type { ListedSession } from '../stores/sessions';
 
 /**
@@ -14,7 +14,7 @@ import type { ListedSession } from '../stores/sessions';
  * trails the session by seconds: `running` is busy; `resting` turns busy and waiting into idle and leaves every other
  * word. A request that waits is read before this by each reader of attention, as before.
  */
-export function listedStateOf(digest: SessionDigest | null | undefined, listed: ListedSession | undefined): string | null {
+export function listedStateOf(digest: ListDigest | null | undefined, listed: ListedSession | undefined): string | null {
   if (digest != null || listed?.lane !== 'B') return null;
   if (listed.live === 'running') return 'busy';
   if (listed.live === 'resting' && (listed.state === 'busy' || listed.state === 'waiting')) return 'idle';
@@ -22,5 +22,5 @@ export function listedStateOf(digest: SessionDigest | null | undefined, listed: 
 }
 
 /** Mid-turn: its digest working or starting, or, with none, its lane B listing `busy`. */
-export const isWorking = (digest: SessionDigest | null | undefined, listed?: ListedSession): boolean =>
+export const isWorking = (digest: ListDigest | null | undefined, listed?: ListedSession): boolean =>
   digest?.phase === 'working' || digest?.phase === 'starting' || listedStateOf(digest, listed) === 'busy';

@@ -48,6 +48,7 @@
     // P5 O10 M11: test/endpoint/acceptance-local.test.ts runs the endpoint acceptance run itself against a local mawsd
     "apps/desk-hub/deploy/endpoint-*.ts",
     "apps/org-protocol/test-support/*.ts",
+    "apps/org-protocol/vectors/store.ts", // the hosted store's H2: its transcripts, which test/endpoint/store-hub.test.ts holds the hub's double to
     "apps/desk-hub/fake-machine/json-file.ts",
     "apps/desk-hub/fake-machine/link.ts",
     "apps/desk-hub/fake-machine/org.ts",
@@ -107,6 +108,7 @@
     "src/renderer/src/stores/org-projects.ts",
     "src/renderer/src/stores/registry.ts", // the project registry's M11: org-projects.ts and sessions.ts import it
     "src/renderer/src/stores/sessions.ts",
+    "src/renderer/src/stores/same.ts", // perf-under-load M7: sessions.ts keeps a write that says nothing new as held
     "src/renderer/src/attention/derive.ts",
     "src/renderer/src/attention/glyph.ts",
     "src/renderer/src/overview/derive.ts",
@@ -198,6 +200,7 @@
     // P5 O13 M7: the staging phone run drives desk-web's cards client and device code (DOM-typed), so it is typechecked
     // by apps/desk-web/tsconfig.node.json, as desk-web's own harness over the endpoint (test/local/endpoint.ts) is
     "test/endpoint/staging/**/*",
+    "test/support/render-count.tsx", // perf-under-load M2: JSX (the commit counter's Profiler), typechecked by tsconfig.web.json
     "test/endpoint/staging-phone.live.test.ts",
     "src/main/artifacts/*.dom.test.tsx",
     "src/artifacts/ui/**/*", // portable React/DOM helpers are typechecked by tsconfig.web.json

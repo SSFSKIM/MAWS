@@ -13,6 +13,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
 import { useSessions } from '../stores/sessions';
+import { readable, useWhileShown } from '../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 interface Known {
   basis: string;
@@ -57,8 +59,8 @@ export function useEffectiveEffort(appSessionId: AppSessionId, status: EngineSes
 // What a reader shows without asking (the model selector): the effort the engine runs at when known, else the one
 // requested (status, then record).
 export function useShownEffort(appSessionId: AppSessionId): Effort | null {
-  const status = useSessions((s) => s.engine.get(appSessionId) ?? null);
-  const record = useSessions((s) => s.records.get(appSessionId) ?? null);
+  const status = useWhileShown(sessionsStore, (s) => s.engine.get(appSessionId) ?? null);
+  const record = useWhileShown(sessionsStore, (s) => s.records.get(appSessionId) ?? null);
   const basis = effortBasis(status);
   const known = useEffectiveEfforts((s) => s.known.get(appSessionId));
   const effective = known !== undefined && known.basis === basis ? known.effort : undefined;

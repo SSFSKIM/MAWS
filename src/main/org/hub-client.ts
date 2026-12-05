@@ -163,13 +163,17 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
  */
 export const ERROR_CODES: ReadonlySet<string> = new Set([
   'bad-link', 'bad-name', 'bad-shape', 'bad-signature', 'busy', 'confirmed', 'conflict', 'contested', 'credential-taken', 'different-key',
-  'expired', 'fence-failed', 'genesis-member', 'hub-unavailable', 'hub-updating', 'key-exhausted', 'key-expired', 'key-held', 'key-posted',
+  'expired', 'fence-failed', 'foreign-site', 'genesis-member', 'hub-unavailable', 'hub-updating', 'key-exhausted', 'key-expired', 'key-held', 'key-posted',
   'key-purged', 'key-revoked', 'last-key', 'malformed', 'method-not-allowed', 'mint-failed', 'name-taken', 'no-endpoint', 'no-key',
   'no-member', 'no-ref', 'no-state', 'not-a-member', 'not-active', 'not-admin', 'not-bound', 'not-configured', 'not-enrolled', 'not-found',
   'not-head', 'not-key-holder', 'not-listed', 'not-on-rl1', 'not-org-admin', 'not-renewed', 'not-retired', 'not-yours', 'prefix-mismatch', 'ref-taken', 'removed',
   'retired', 'rollback', 'stale-attestation', 'stale-endpoint', 'stale-generation', 'stale-listing', 'stale-projects', 'state-unavailable', 'token-used',
   'too-long', 'too-many', 'unknown-device', 'unknown-enrollment', 'unknown-key', 'unknown-machine', 'unknown-project', 'unknown-token',
   'upgrade-required', 'wrong-use',
+  // The hosted store's refusals of a machine's calls (STORE_REFUSALS, apps/org-protocol/src/store-sync.ts).
+  'hash-mismatch', 'list-reused', 'not-wanted', 'stale-link', 'stale-list', 'too-large',
+  // A member's routes (STORE_MEMBER_REFUSALS, apps/org-protocol/src/store-member.ts).
+  'answered', 'handed', 'key-used', 'no-session', 'press-refused', 'range', 'unknown-bytes',
 ]);
 /** An ISO 8601 instant in UTC, as the Worker writes one. */
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;

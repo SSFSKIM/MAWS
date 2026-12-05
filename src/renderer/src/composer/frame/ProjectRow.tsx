@@ -44,6 +44,8 @@ import { formatCwd } from './LocationChip';
 import { MachineMenu } from './MachineMenu'; // P5 O7 M4
 import { QuietSpinner } from '../../ui/spinner';
 import { Tip, unavailableClickProps } from '../../ui/tip';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export const CHOOSE_PROJECT = 'Choose a project';
 export const NEW_PROJECT = 'New project';
@@ -122,8 +124,8 @@ function RemoteMenu({ appSessionId, target, projectId, projectKey, disabled, onD
   // the UX wave, U9 (O-39, A1): the projects known there at once, the machine's list as it answers, the folders apart
   const places = useRemotePlaces(machine, name);
   const folders = places.folders;
-  const records = useSessions((s) => s.records);
-  const digests = useSessions((s) => s.digests);
+  const records = useWhileShown(sessionsStore, (s) => s.records);
+  const digests = useWhileShown(sessionsStore, (s) => s.digests);
   const ordered = useMemo(() => recentProjects({ records, digests, projects: places.projects ?? [] }), [records, digests, places.projects]);
   const shown = ordered.filter((p) => matchesProject(p, query));
   const details = useMemo(() => rowDetails(ordered), [ordered]);
@@ -182,10 +184,10 @@ function RemoteMenu({ appSessionId, target, projectId, projectKey, disabled, onD
 
 function ProjectMenu({ binding, disabled, onWrite }: { binding: ProjectRowBinding; disabled: boolean; onWrite(write: () => Promise<HookResult>): void }) {
   const [query, setQuery] = useState('');
-  const records = useSessions((s) => s.records);
-  const digests = useSessions((s) => s.digests);
+  const records = useWhileShown(sessionsStore, (s) => s.records);
+  const digests = useWhileShown(sessionsStore, (s) => s.digests);
   // P5 O6 M5: this machine's projects; a session starts on another machine from O7's picker
-  const all = useSessions(selectProjectOrder);
+  const all = useWhileShown(sessionsStore, selectProjectOrder);
   const projects = useMemo(() => all.filter((p) => machineOf(p.id) === ipc.localMachine), [all]);
   const ordered = useMemo(() => recentProjects({ records, digests, projects, rows: [] }), [records, digests, projects]);
   const shown = ordered.filter((p) => matchesProject(p, query));
@@ -261,7 +263,7 @@ function DirectoriesNote({ directories }: { directories: readonly string[] }) {
 export function ProjectRow({ binding, directories = [], appSessionId }: { binding: ProjectRowBinding; directories?: readonly string[]; appSessionId?: AppSessionId }) {
   const [open, setOpen] = useState(false);
   // P5 O7 M4: the org project the chosen project is, which another machine's checkout must be of
-  const projectKey = useSessions((s) => (binding.projectId === null ? null : (s.projects.get(binding.projectId)?.org?.key ?? null)));
+  const projectKey = useWhileShown(sessionsStore, (s) => (binding.projectId === null ? null : (s.projects.get(binding.projectId)?.org?.key ?? null)));
   // 2026-11-06: another machine chosen, the menu is its places; a place of its own there (not the local project's checkout
   // there, which keeps the local project's words, branch and Worktree box as before) names the chip
   const remote = useSpawnTarget(appSessionId, projectKey);

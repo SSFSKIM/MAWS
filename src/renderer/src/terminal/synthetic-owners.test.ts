@@ -4,10 +4,11 @@
 // bare one, so each owner is followed from where it is made to the `pty.spawn` main receives: the real producer, the
 // real Terminal tool and page registry where the owner goes through them, and the page's client over a fake main that
 // speaks bare ids. Only the emulator is a fake.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
-import { TEST_MACHINE } from '../../../../test/support/machine';
+import { at, TEST_MACHINE } from '../../../../test/support/machine';
+import type { AppSessionId } from '@shared/graph/ids';
 import { GWS_INSTALL } from '../delivery/copy';
 import { openGwsTerminal } from '../delivery/SendToSheet';
 import { createClient } from '../ipc/client';
@@ -16,9 +17,9 @@ import type { PanelToolInit } from '../panel/tool';
 import { openEngineUpdate } from '../settings-tab/engine-update';
 import { createEchoStore, ECHO_MARKER } from '../stores/echo';
 import { terminalTool, type TerminalParams } from '../tools/terminal';
-import { terminals } from './registry';
+import { terminals, TerminalRegistry } from './registry';
 import { FakeRenderer } from './renderer.fake';
-import { TERMINAL_TOKEN_NAMES } from './theme';
+import { readDocumentFont, readDocumentTheme, TERMINAL_TOKEN_NAMES } from './theme';
 
 vi.mock('./renderer', async (actual) => ({ ...(await actual<typeof import('./renderer')>()), createRenderer: async (_kind: string, opts: never) => new FakeRenderer(opts) }));
 
@@ -26,7 +27,11 @@ vi.mock('./renderer', async (actual) => ({ ...(await actual<typeof import('./ren
 // answers a spawn, and a write with the echo test's marker line.
 function fakeMain() {
   const listeners = new Map<string, Set<(payload: unknown, machine?: MachineRef) => void>>();
-  const send = (name: string, payload: unknown) => listeners.get(name)?.forEach((listener) => listener(payload, TEST_MACHINE));
+  const sent: { name: string; payload: unknown }[] = [];
+  const send = (name: string, payload: unknown) => {
+    sent.push({ name, payload });
+    listeners.get(name)?.forEach((listener) => listener(payload, TEST_MACHINE));
+  };
   const invoke = vi.fn<(name: string, input: unknown, machine?: MachineRef) => Promise<unknown>>(async (name) => {
     switch (name) {
       case 'pty.spawn':
@@ -47,7 +52,7 @@ function fakeMain() {
     return () => set.delete(listener);
   });
   const bridge = { localMachine: TEST_MACHINE, invoke, on } as unknown as PreloadBridge;
-  return { bridge, spawns: () => invoke.mock.calls.filter(([name]) => name === 'pty.spawn').map(([, input, machine]) => ({ input, machine })) };
+  return { bridge, sent, spawns: () => invoke.mock.calls.filter(([name]) => name === 'pty.spawn').map(([, input, machine]) => ({ input, machine })) };
 }
 
 let main: ReturnType<typeof fakeMain>;
@@ -58,7 +63,11 @@ beforeEach(() => {
   window.maws = main.bridge;
 });
 
+// A case's terminals are released at its end, which stops their timers: an ack (16 ms after output) or a resize left
+// pending fired after the teardown on a slow runner, against a bridge with no invoke or, past the file's last case, no
+// window at all, and failed the shard as an unhandled error (runs 47295296601 and 47413007910).
 afterEach(() => {
+  for (const { id } of terminals.list()) terminals.release(id);
   vi.restoreAllMocks();
   window.maws = { localMachine: TEST_MACHINE } as unknown as PreloadBridge;
 });
@@ -92,5 +101,39 @@ describe('a synthetic pty owner reaches main as a bare id on the local machine',
     await echo.getState().run();
     expect(echo.getState().echo).toMatchObject({ status: 'ok', pid: 4242 });
     expect(main.spawns()).toEqual([{ input: expect.objectContaining({ appSessionId: 'diagnostics', shell: '/bin/sh' }), machine: TEST_MACHINE }]);
+  });
+});
+
+// perf-under-load M3 (round 1): the page's client hands one `pty.data` value to every listener, and its bytes are shared,
+// not frozen (a typed array with elements cannot be frozen, and terminal output is too hot to copy per listener). The two
+// real listeners, a page registry's and the echo test's, on one client, run on one buffer and leave its bytes as main sent
+// them. A registry of its own: the page's subscribes once, to the bridge of the first case that opened a terminal.
+describe("pty.data's bytes, shared by its listeners", () => {
+  it("reach a terminal's emulator and the echo test from one buffer, unchanged", async () => {
+    const client = createClient(() => window.maws);
+    const drawn: FakeRenderer[] = [];
+    const registry = new TerminalRegistry({
+      ipc: client,
+      createRenderer: async (opts) => {
+        const renderer = new FakeRenderer(opts);
+        drawn.push(renderer);
+        return renderer;
+      },
+      readTheme: readDocumentTheme,
+      readFont: readDocumentFont,
+      runAction: () => {},
+    });
+    const id = registry.open({ appSessionId: at('maws-engine-update') as AppSessionId, label: 'terminal:shared', cwd: '/' });
+    onTestFinished(() => registry.release(id)); // its ack timer is pending when the case ends (see afterEach)
+    registry.mount(id, document.body.appendChild(document.createElement('div')));
+    await vi.waitFor(() => expect(main.spawns()).toHaveLength(1)); // pty-1, the terminal's
+    const echo = createEchoStore(client); // the same client: both listeners share one delivery
+    await echo.getState().run();
+    expect(echo.getState().echo).toMatchObject({ status: 'ok', pid: 4242 });
+    const data = main.sent.filter((s) => s.name === 'pty.data').map((s) => (s.payload as { data: Uint8Array }).data);
+    expect(data).toHaveLength(1);
+    expect(Object.isFrozen(data[0])).toBe(false);
+    expect(new TextDecoder().decode(data[0])).toBe(`${ECHO_MARKER}\r\n`);
+    await vi.waitFor(() => expect(drawn[0]?.writes.join('')).toContain(ECHO_MARKER));
   });
 });

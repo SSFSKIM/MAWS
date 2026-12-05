@@ -1,0 +1,43 @@
+{
+  "state": "working",
+  "detail": "ok",
+  "tempo": "idle",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": [],
+    "drainableMonitors": 0
+  },
+  "tokens": 10,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 322829,
+  "linkScanPath": "/scratch/run/home/.claude/projects/-scratch-work/d3f6f044-e68f-401f-b5a6-b1394b796a45.jsonl",
+  "template": "bg",
+  "respawnFlags": [
+    "--plugin-dir",
+    "/scratch/run/probe-m",
+    "--plugin-dir",
+    "/scratch/sminos-plugin",
+    "--permission-mode",
+    "default",
+    "--model",
+    "claude-haiku-4-5"
+  ],
+  "intent": "MKSECOND hello in the second terminal",
+  "sessionId": "d3f6f044-e68f-401f-b5a6-b1394b796a45",
+  "resumeSessionId": "d3f6f044-e68f-401f-b5a6-b1394b796a45",
+  "daemonShort": "d3f6f044",
+  "cliVersion": "x.y.z",
+  "cwd": "/scratch/work",
+  "bgIsolation": "none",
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/scratch/run/home/.claude",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-token"
+  },
+  "interactiveLineage": true,
+  "backend": "daemon",
+  "createdAt": "2026-12-03T03:03:39.155Z",
+  "updatedAt": "2026-12-03T03:03:46.513Z",
+  "firstTerminalAt": null
+}

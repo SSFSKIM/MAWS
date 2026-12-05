@@ -39,13 +39,14 @@ import { useViewer } from '../viewer/viewer-store';
 import '../code.css';
 import { reviewLayout, SPLIT_MIN_WIDTH } from './measure';
 import { defaultScope, latestTurnWithFiles, totals, uncountedFiles, type ReviewFile, type ReviewScope } from './review-model';
-import { diffOf, useReview, useReviewData, type ReviewData } from './review-store';
+import { diffOf, reviewRead, useReview, useReviewData, type ReviewData } from './review-store';
 import { CardSlot, LineCommentsContext, rowsIn, useCardSlot, useLineComments, type LineCommentsValue } from './LineComments';
 import { UnplacedComments } from './UnplacedComments';
 import { Stack, useStack, type HeldFile, type StackSection } from './Stack';
 import { everyFolded } from './stack-model';
 import { Toolbar, totalsWords } from './Toolbar';
 import { commitSubject, decide, foldAll, placeKey, selectLastTurn, selectScope, type ReviewMode, type ReviewUi } from './view-state';
+import { useShown, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 
 const retryButton = 'inline-flex h-6 min-w-6 shrink-0 items-center whitespace-nowrap rounded-sm border border-border px-2 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 const chip = `rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2 aria-pressed:bg-bg-active aria-pressed:text-fg disabled:cursor-default disabled:opacity-50 disabled:hover:bg-transparent ${UNAVAILABLE_LOOK}`;
@@ -97,7 +98,10 @@ const NO_SECTIONS: readonly StackSection[] = [];
 const CARD_FRAME: CardFrame = { scale: 1, offset: { x: 0, y: 0 }, key: 'review' };
 const acceptsNone = () => false; // a Review card is opened on its host by id, never claimed (`targetOf` is null for a line)
 
-export function ReviewShell({ appSessionId, directory, ui, hostId, hostMode, chips, focusRequest = 0, visible = true }: ReviewShellProps) {
+export function ReviewShell({ appSessionId, directory, ui, hostId, hostMode, chips, focusRequest = 0, visible: selected = true }: ReviewShellProps) {
+  // perf-under-load M7 (board 951): visible only while on screen too (no page over it, the window not hidden)
+  const shown = useShown();
+  const visible = selected && shown;
   const scope = useStore(ui, (s) => s.scope);
   const turnId = useStore(ui, (s) => s.turnId);
   const redecide = useStore(ui, (s) => s.redecide);
@@ -275,7 +279,7 @@ interface StackViewProps {
 function StackView({ appSessionId, hostId, cardSlot, setRow, keyboardToCard, claimFocus, ui, data, files, placeKey: key, commit, scopeWords, width, reveal, onRevealed, refused }: StackViewProps) {
   const [held, setHeld] = useState<HeldFile | null>(null);
   const { sections, order } = useStack({ files, target: data.target, placeKey: key, pastCap: data.pastCap, ui, held });
-  const scopeDiff = useReview((s) => (data.target ? diffOf(s, data.target) : undefined));
+  const scopeDiff = useWhileShown(reviewRead, (s) => (data.target ? diffOf(s, data.target) : undefined)); // perf-under-load M7: heard while shown
   const mode = useStore(ui, (s) => s.mode);
   const hunk = useStore(ui, (s) => s.hunk);
   const wrap = useViewer((s) => s.wrap);

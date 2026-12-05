@@ -94,7 +94,7 @@ export function ProjectRow({ entry, open, sessions, more, hidden = NO_HIDDEN, ma
     <div
       data-project-line
       onClick={() => onToggle(key)}
-      className="group/line flex h-9 cursor-default items-center gap-[7px] rounded-sm pr-1 pl-[9px] select-none hover:bg-bg-hover group-focus-visible/project:outline-2 group-focus-visible/project:-outline-offset-2 group-focus-visible/project:outline-accent"
+      className="group/line flex h-9 [content-visibility:auto] [contain-intrinsic-size:auto_36px] cursor-default items-center gap-[7px] rounded-sm pr-1 pl-[9px] select-none hover:bg-bg-hover group-focus-visible/project:outline-2 group-focus-visible/project:-outline-offset-2 group-focus-visible/project:outline-accent"
     >
       {open ? <FolderOpenIcon className={`size-[13px] ${project ? 'text-fg-muted' : 'text-fg-faint'}`} /> : <FolderIcon className={`size-[13px] ${project ? 'text-fg-muted' : 'text-fg-faint'}`} />}
       <span className={`min-w-0 flex-1 truncate text-ui ${offline ? 'text-fg-faint' : project ? 'text-fg' : 'text-fg-muted'}`}>{name}</span>

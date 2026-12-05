@@ -5,8 +5,9 @@
 // refuse the same set. Neutral: it imports nothing.
 //
 // The address is judged as written: its host, as the URL parser reads it (which writes an IPv4 address in any of its
-// forms as four decimal parts, and an IPv6 one in hex groups), and never a resolution of the name. So a name that
-// resolves to a local address passes (DNS rebinding), which is a limit the design states (the composite's D9).
+// forms as four decimal parts, and an IPv6 one in hex groups), and never a resolution of the name. So a page can reach a
+// local https or wss service through a public name that points at this machine, a limit the design states (the
+// composite's D9).
 //
 // Local: loopback (127.0.0.0/8, ::1, `localhost` and any name under it); private (10.0.0.0/8, 172.16.0.0/12,
 // 192.168.0.0/16, fc00::/7); link-local (169.254.0.0/16, fe80::/10); the shared space, where the tailnet's addresses lie

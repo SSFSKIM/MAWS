@@ -85,7 +85,7 @@ export function fakeAgentWorkClient(): FakeAgentWorkClient {
     unfollowAgent: async (appSessionId, agentId) => void calls.push(`unfollow ${appSessionId} ${agentId}`),
     steer: (appSessionId, content, priority) => call('steer', `steer ${appSessionId}`, [appSessionId, content, priority]),
     stopTask: (appSessionId, taskId) => call('stopTask', `stopTask ${taskId}`, [appSessionId, taskId]),
-    onEventBatch: (listener) => listen(batches, 'eventBatch', listener),
+    onEventBatch: (appSessionId, listener) => listen(batches, 'eventBatch', (batch) => void ((appSessionId === null || batch.appSessionId === appSessionId) && listener(batch))),
     onSubagentsChanged: (listener) => listen(subagents, 'subagentsChanged', listener),
     onWorkflowChanged: (listener) => listen(workflowsChanged, 'workflowChanged', listener),
     onTasksChanged: () => () => {},

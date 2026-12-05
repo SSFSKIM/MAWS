@@ -133,6 +133,16 @@ const ONE_SCHEMA = [
 ];
 const mawsSchemaPlugin = { rules: { 'one-schema': builtinRules.get('no-restricted-syntax') } };
 // P3-B end
+// perf-under-load M3 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §6): every renderer listener of
+// `session.eventBatch` declares what it wants through the client's `onSessionEvents`, so a batch nobody wants is dropped
+// before validation. `MawsBridge.on` refuses the name by its type; this refuses it on any bridge, the preload's included.
+const ONE_DELIVERY = [
+  {
+    selector: "CallExpression[callee.property.name='on'][arguments.0.value='session.eventBatch']",
+    message: "Hear session.eventBatch through the client's onSessionEvents, declaring the session or event kinds the listener wants (perf-under-load M3, board 951).",
+  },
+];
+const mawsIpcPlugin = { rules: { 'one-delivery': builtinRules.get('no-restricted-syntax') } };
 // P4-W2L start: English throughout (P4 Decision Log 4). Every age, date and time MAWS shows is written by one module in
 // one display locale, src/shared/app/date-format.ts; a date formatter built elsewhere, or a date's toLocaleDateString or
 // toLocaleTimeString, writes the system's locale into English copy. The same core rule under its own name, as the
@@ -385,7 +395,7 @@ module.exports = defineConfig(
   // fixtures and fake sminos), which reach inside the module, so it leaves out ENDPOINT_PATTERNS as the module's own
   // suites do; the rest of mawsd's block stands. Only the suite: mawsd's code reaches the module through its entry.
   {
-    files: ['src/mawsd/process-endpoint.test.ts', 'src/mawsd/sheet-quiet.test.ts'], // the question sheet's C6.3: the count's real notifier and source over mawsd's seam
+    files: ['src/mawsd/process-endpoint.test.ts', 'src/mawsd/sheet-quiet.test.ts', 'src/mawsd/store-quiet.test.ts'], // the question sheet's C6.3: the count's real notifier and source over mawsd's seam; the hosted store's H2: its engine over mawsd's seam
     rules: { 'no-restricted-imports': ['error', { paths: [{ name: 'electron', message: CLIENT_PORT }], patterns: [{ group: ['**/open-external'], message: CLIENT_PORT }, ...YJS_PATTERNS] }] },
   },
   // Outside src/: the suites (but the module's own) and the e2e specs reach the module through its entry too.
@@ -396,9 +406,10 @@ module.exports = defineConfig(
   },
   // Question sheet C6.1 M4: the live rig proves the built mawsd's endpoint with the endpoint's own harness (its hub,
   // carriers, org fixtures and fake sminos), as process-endpoint.test.ts does, so it leaves out ENDPOINT_PATTERNS too.
-  // C6.3 M7's live rig (the phone) is built on it the same way, and C6.4 M3's (reach) on both, with what they share.
+  // C6.3 M7's live rig (the phone) is built on it the same way, and C6.4 M3's (reach) and C8 M5's (a moved conversation)
+  // on both, with what they share.
   {
-    files: ['test/live/sheet-remote.live.test.ts', 'test/live/sheet-phone.live.test.ts', 'test/live/sheet-reach.live.test.ts', 'test/live/support/cards-phone.ts'],
+    files: ['test/live/sheet-remote.live.test.ts', 'test/live/sheet-phone.live.test.ts', 'test/live/sheet-reach.live.test.ts', 'test/live/sheet-moved.live.test.ts', 'test/live/support/cards-phone.ts'],
     rules: { 'no-restricted-imports': 'off' },
   },
   // P5 O7 M1 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Proves"): the app's RL2 link is proved against
@@ -425,6 +436,13 @@ module.exports = defineConfig(
     rules: { 'maws-schema/one-schema': ['error', ...ONE_SCHEMA] },
   },
   // P3-B end
+  // perf-under-load M3: the one-delivery rule (above); the client holds the one subscription, and tests fake the bridge.
+  {
+    files: ['src/renderer/**/*.{ts,tsx}'],
+    ignores: ['src/renderer/src/ipc/client.ts', 'src/**/*.test.{ts,tsx}', 'src/renderer/src/test-support/**'],
+    plugins: { 'maws-ipc': mawsIpcPlugin },
+    rules: { 'maws-ipc/one-delivery': ['error', ...ONE_DELIVERY] },
+  },
   // P4-W2L start: the one-locale rule (above); tests build their own English oracles.
   {
     files: ['src/**/*.{ts,tsx}'],

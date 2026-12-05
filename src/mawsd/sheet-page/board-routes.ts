@@ -168,7 +168,9 @@ export function createBoardRoutes(deps: BoardRoutesDeps): (route: BoardRoute, re
       await answer(route, req, res, paired, browser);
     } catch (error) {
       if (!(error instanceof SheetsUnavailable)) throw error; // not the spine's: the handler's 500
+      // a file's answer whose head and length went out can no longer say 503: its connection ends, as a changed copy's does
       if (!res.headersSent) json(res, 503, { why: error.why });
+      else res.destroy();
     } finally {
       release();
     }

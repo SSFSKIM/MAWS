@@ -35,16 +35,23 @@ import { AnswerActions } from '../view/rows/AnswerActions'; // UX wave U3b; U2b
 import { ThinkingRow } from '../view/rows/Thinking'; // UX wave U2b
 import { setCarrierConcealed, useCarrierConcealed } from './carrier-drawing'; // UX wave U3
 import { SurfaceCellLine } from './Tools';
+import { SearchedDrawing, useSearched } from '../view/searched'; // UX wave U3b, landing 2 (decisions 27 and 31)
 
 import { useDisclosure, useTranscriptContext } from '../view/context';
-import { useOwnerChannelSurface, useTranscriptSurface } from './context';
+import { useDeliveredSource, useOwnerChannelSurface, useShapeTurn, useTranscriptSurface } from './context';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: the store as `useWhileShown` reads it
 
 export function SurfaceUserRow({ row }: { row: Extract<Row, { kind: 'user' }> }) {
   const { appSessionId, state, turn } = useTranscriptSurface(row);
   const input = userInput(row, turn, state?.ui.revealed);
   if (!input) return <UserRow row={row} />;
-  return <SurfaceRow appSessionId={appSessionId} component="UserMessage" {...input} placeholder={<UserRow row={{ ...row, text: '…', attachments: [], placeholders: [] }} />}>
-    {(props) => <UserRow row={props.text === row.text ? row : { ...row, text: props.text, placeholders: [], attachments: row.attachments.filter((a) => a.kind !== 'text') }} />}
+  return <SurfaceRow appSessionId={appSessionId} component="UserMessage" {...input} placeholder={<SearchedDrawing when={false}><UserRow row={{ ...row, text: '…', attachments: [], placeholders: [] }} /></SearchedDrawing>}>
+    {(props, { concealed }) => (
+      <SearchedDrawing when={!concealed && props.text === row.text}>
+        <UserRow row={props.text === row.text ? row : { ...row, text: props.text, placeholders: [], attachments: row.attachments.filter((a) => a.kind !== 'text') }} />
+      </SearchedDrawing>
+    )}
   </SurfaceRow>;
 }
 
@@ -58,10 +65,10 @@ export function SurfaceAgentMessageRow({ row }: { row: Extract<Row, { kind: 'age
   const [expanded] = useDisclosure(`line:${row.id}`);
   const revealed = state?.ui.revealed;
   const sent = sentInput(row, turn, revealed);
-  if (sent) return <SurfaceRow appSessionId={appSessionId} component="ToolUse" {...sent} placeholder={<span className="text-fg-faint">…</span>}>{() => <AgentMessageRow row={row} />}</SurfaceRow>;
+  if (sent) return <SurfaceRow appSessionId={appSessionId} component="ToolUse" {...sent} placeholder={<span className="text-fg-faint">…</span>}>{(_, { concealed }) => <SearchedDrawing when={!concealed}><AgentMessageRow row={row} /></SearchedDrawing>}</SurfaceRow>;
   const input = arrivalInput(row, turn, { revealed, expanded });
   if (!input) return <AgentMessageRow row={row} />;
-  return <SurfaceRow appSessionId={appSessionId} component="UserMessage" {...input} placeholder={<span className="text-fg-faint">…</span>}>{() => <AgentMessageRow row={row} />}</SurfaceRow>;
+  return <SurfaceRow appSessionId={appSessionId} component="UserMessage" {...input} placeholder={<span className="text-fg-faint">…</span>}>{(_, { concealed }) => <SearchedDrawing when={!concealed}><AgentMessageRow row={row} /></SearchedDrawing>}</SurfaceRow>;
 }
 
 export function SurfaceNoticeRow({ row }: { row: Extract<Row, { kind: 'notice' }> }) {
@@ -81,7 +88,7 @@ export function SurfaceNoticeRow({ row }: { row: Extract<Row, { kind: 'notice' }
   }, [appSessionId, instanceId]);
   if (follows !== null) return <FollowingNotice row={row} appSessionId={appSessionId} instanceId={follows} />;
   if (!input) return <NoticeRow row={row} />;
-  return <SurfaceRow appSessionId={appSessionId} component="UserMessage" {...input} onInk={report} placeholder={<span className="text-fg-faint">…</span>}>{() => <NoticeRow row={row} />}</SurfaceRow>;
+  return <SurfaceRow appSessionId={appSessionId} component="UserMessage" {...input} onInk={report} placeholder={<span className="text-fg-faint">…</span>}>{(_, { concealed }) => <SearchedDrawing when={!concealed}><NoticeRow row={row} /></SearchedDrawing>}</SurfaceRow>;
 }
 
 // A notice its carrier's other notice asks for: hidden where that notice's applied drawing conceals MAWS's own (a mod
@@ -93,10 +100,13 @@ function FollowingNotice({ row, appSessionId, instanceId }: { row: Extract<Row, 
 function useAssistantInput(row: Extract<Row, { kind: 'assistant_text' }>) {
   const { storeKey } = useTranscriptContext();
   const appSessionId = useOwnerChannelSurface(); // local comment threads never ask the attached session's surface
-  const turn = useTranscriptStore((s) => row.turnId === null ? undefined : s.entries[storeKey]?.state.turns.get(row.turnId));
-  const live = useTranscriptStore((s) => liveBuffer(s.entries[storeKey], row));
-  const revealed = useTranscriptStore((s) => s.entries[storeKey]?.state.ui.revealed); // UX wave U3
-  const input = assistantInput({ ...row, markdown: live ?? row.markdown }, turn, revealed);
+  // perf-under-load M7, review round 1 (board 951): read while shown; hidden or covered it holds still, and reads once on return
+  // perf-under-load M5a (board 951): the turn's shape, and the ask's delivered source apart, so a sibling's delta draws nothing here
+  const turn = useShapeTurn(row);
+  const source = useDeliveredSource(row);
+  const live = useWhileShown(transcriptStore, (s) => liveBuffer(s.entries[storeKey], row));
+  const revealed = useWhileShown(transcriptStore, (s) => s.entries[storeKey]?.state.ui.revealed); // UX wave U3
+  const input = assistantInput({ ...row, markdown: live ?? row.markdown }, turn, revealed, source);
   const attached = useSurfaceAttached(appSessionId);
   const text = live ?? row.markdown;
   const reportInk = useCallback((ink: boolean) => {
@@ -110,7 +120,7 @@ function useAssistantInput(row: Extract<Row, { kind: 'assistant_text' }>) {
 // the fold; tool/group sites still wait for expansion. Shared registry addresses mean one ask per text block.
 export function FoldedAssistantProbes({ row }: { row: Extract<Row, { kind: 'divider' }> }) {
   const { storeKey } = useTranscriptContext();
-  const ownRows = useTranscriptStore((s) => {
+  const ownRows = useWhileShown(transcriptStore, (s) => {
     const state = s.entries[storeKey]?.state;
     return !row.expanded && state && row.turnId !== null ? turnRows(state, row.turnId) : undefined;
   });
@@ -136,6 +146,14 @@ function AssistantProbe({ row }: { row: Extract<Row, { kind: 'assistant_text' }>
   return null;
 }
 
+// MAWS's own drawing of an answer's words: the to-human presenter's where it draws them, else the plain row. UX wave
+// U3b, landing 2 (decision 27): the presenter's ink carries find's scope, wrapped here; the plain row carries it on its
+// root. Exported for find's detached drawing (`view/find/words.ts`).
+export function AssistantDrawing({ row, text, presentation, forHuman }: { row: Extract<Row, { kind: 'assistant_text' }>; text?: string; presentation: ReturnType<typeof assistantPresentation>; forHuman: boolean }) {
+  const searched = useSearched();
+  return presentation ? <div data-find-part={searched && !row.live ? 'text' : undefined}>{presentation.render({ live: row.live })}</div> : <AssistantTextRow row={{ ...row, forHuman }} text={text} />;
+}
+
 export function SurfaceAssistantRow({ row }: { row: Extract<Row, { kind: 'assistant_text' }> }) {
   const { appSessionId, input, reportInk, key, attached, presentation } = useAssistantInput(row);
   const surfaceInk = useCallback((ink: boolean, native: { visible: boolean; props: TranscriptProps['AssistantMessage'] }) => {
@@ -146,9 +164,12 @@ export function SurfaceAssistantRow({ row }: { row: Extract<Row, { kind: 'assist
   useEffect(() => {
     if (!attached) reportInk(presentation !== null);
   }, [attached, presentation, reportInk]);
-  if (!attached || !input) return presentation ? presentation.render({ live: row.live }) : <AssistantTextRow row={{ ...row, forHuman: false }} />;
-  return <SurfaceRow appSessionId={appSessionId} component="AssistantMessage" {...input} onInk={surfaceInk} placeholder={<AssistantTextRow row={row} text="…" />}>
-    {(props, { ink }) => assistantPresentation(stripAnsi(props.text))?.render({ live: row.live }) ?? <AssistantTextRow row={{ ...row, forHuman: ink }} text={stripAnsi(props.text)} />}
+  if (!attached || !input) return <AssistantDrawing row={row} presentation={presentation} forHuman={false} />;
+  return <SurfaceRow appSessionId={appSessionId} component="AssistantMessage" {...input} onInk={surfaceInk} placeholder={<SearchedDrawing when={false}><AssistantTextRow row={row} text="…" /></SearchedDrawing>}>
+    {(props, { ink, concealed }) => {
+      const text = stripAnsi(props.text);
+      return <SearchedDrawing when={!concealed && props.text === input.props.text}><AssistantDrawing row={row} text={text} presentation={assistantPresentation(text)} forHuman={ink} /></SearchedDrawing>;
+    }}
   </SurfaceRow>;
 }
 
@@ -156,8 +177,8 @@ export function SurfaceCommandRow({ row }: { row: Extract<Row, { kind: 'local_co
   const { appSessionId, state } = useTranscriptSurface(row);
   const input = commandInput(row, state, state?.ui.revealed);
   if (!input) return <LocalCommandRow row={row} />;
-  return <SurfaceRow appSessionId={appSessionId} component="CommandOutput" {...input} placeholder={<LocalCommandRow row={{ ...row, text: '…' }} />}>
-    {(props) => <LocalCommandRow row={props.text === row.text ? row : { ...row, text: props.text }} />}
+  return <SurfaceRow appSessionId={appSessionId} component="CommandOutput" {...input} placeholder={<SearchedDrawing when={false}><LocalCommandRow row={{ ...row, text: '…' }} /></SearchedDrawing>}>
+    {(props, { concealed }) => <SearchedDrawing when={!concealed && props.text === row.text}><LocalCommandRow row={props.text === row.text ? row : { ...row, text: props.text }} /></SearchedDrawing>}
   </SurfaceRow>;
 }
 
@@ -183,7 +204,7 @@ export function SurfaceGroupRow({ row }: { row: Extract<Row, { kind: 'group' }> 
   // The site stays mounted while the row asks nothing (a request waits on its call, the reader's jump reveals it), so
   // the run MAWS draws keeps its element and its open state through it.
   const group = <GroupRow row={row} renderCell={(cell) => <SurfaceCellLine cell={cell} turnId={row.turnId} />} followCell={(cell, drawn) => <SurfaceCallFollower cell={cell} turnId={row.turnId}>{drawn}</SurfaceCallFollower>} />;
-  return <SurfaceRow appSessionId={appSessionId} component="ToolGroup" {...idle(row, input)} onRewrite={expand} placeholder={<span className="text-fg-faint">…</span>}>{() => group}</SurfaceRow>;
+  return <SurfaceRow appSessionId={appSessionId} component="ToolGroup" {...idle(row, input)} onRewrite={expand} placeholder={<span className="text-fg-faint">…</span>}>{(_, { concealed }) => <SearchedDrawing when={!concealed}>{group}</SearchedDrawing>}</SurfaceRow>;
 }
 
 // A site that asks nothing for now: mounted, disabled, so the row's own drawing keeps its element when an ask starts or
@@ -206,7 +227,7 @@ export function SurfaceCallRow({ row, children }: { row: Extract<Row, { kind: 't
   const { state, turn } = useTranscriptSurface(row);
   const appSessionId = useOwnerChannelSurface(); // panel finding 1: the card's thread draws these through MAWS too
   const input = callInput(row, turn, state?.ui.revealed);
-  return <SurfaceRow appSessionId={appSessionId} component="ToolUse" {...idle(row, input)} placeholder={<span className="text-fg-faint">…</span>}>{() => children}</SurfaceRow>;
+  return <SurfaceRow appSessionId={appSessionId} component="ToolUse" {...idle(row, input)} placeholder={<span className="text-fg-faint">…</span>}>{(_, { concealed }) => <SearchedDrawing when={!concealed}>{children}</SearchedDrawing>}</SurfaceRow>;
 }
 
 // UX wave U2b (§E): a closed turn's line, where no turn folds, asks `TurnDuration` (through `session.ui.renderSite`) and

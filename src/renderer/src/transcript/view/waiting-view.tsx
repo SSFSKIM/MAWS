@@ -22,6 +22,9 @@ import { useTranscriptStore } from '../../stores/transcript';
 import { END_ROW, endRequestId } from '../model/keys';
 import type { Row, RowId } from '../model/rows';
 import { rowElementId } from './context';
+import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
+const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 export interface WaitingView {
   placed: readonly Placed[]; // this transcript's list with places (§A)
@@ -115,14 +118,14 @@ export function useTranscriptWaiting({ storeKey, agent, rows, list, idPrefix }: 
   outOfView: AttentionId | null; // the oldest request of `placed` out of view (§D, the jump button); null: none is
 } {
   const session = sessionOf(storeKey);
-  const requests = useAttention((s) => (session === null ? NO_ITEMS : selectWaitingRequests(s, session)));
-  const forms = useAttention((s) => (session === null ? NO_CALLS : selectWaitingForms(s, session)));
-  const deliveries = useAttention((s) => s.deliveries);
-  const held = useAttention((s) => (session === null ? undefined : s.settling.get(session)));
+  const requests = useWhileShown(attentionStore, (s) => (session === null ? NO_ITEMS : selectWaitingRequests(s, session)));
+  const forms = useWhileShown(attentionStore, (s) => (session === null ? NO_CALLS : selectWaitingForms(s, session)));
+  const deliveries = useWhileShown(attentionStore, (s) => s.deliveries);
+  const held = useWhileShown(attentionStore, (s) => (session === null ? undefined : s.settling.get(session)));
 
   // §B: the calls that hold a waiting form, told to the store before paint, and again whenever the key's state starts
   // over (its ui is then a new object); an equal set changes nothing there.
-  const ui = useTranscriptStore((s) => s.entries[storeKey]?.state.ui);
+  const ui = useWhileShown(transcriptStore, (s) => s.entries[storeKey]?.state.ui);
   useLayoutEffect(() => {
     if (session !== null && ui !== undefined) useTranscriptStore.getState().setWaitingForms(storeKey, forms);
   }, [storeKey, session, forms, ui]);
@@ -243,7 +246,7 @@ export function useTranscriptWaiting({ storeKey, agent, rows, list, idPrefix }: 
   // session's waiting forms (else a form whose row is about to be drawn would still read as placed at the end). Until
   // its history is read the transcript is not offered to a caller outside either (`waitingViewsOf`), so such a caller
   // waits for it in the same way.
-  const phase = useTranscriptStore((s) => s.entries[storeKey]?.phase);
+  const phase = useWhileShown(transcriptStore, (s) => s.entries[storeKey]?.phase);
   const read = session !== null && phase !== undefined && phase !== 'hydrating';
   const ready = read && sameCalls(ui?.waitingForms ?? NO_CALLS, forms);
   useEffect(() => {

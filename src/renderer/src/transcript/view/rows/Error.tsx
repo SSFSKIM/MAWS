@@ -9,12 +9,14 @@ import { SETTINGS_SECTIONS } from '../../../gateway/actions';
 import { ENGINE_NOTICE, HOOK } from '../../model/copy';
 import type { Row } from '../../model/rows';
 import { useTranscriptContext } from '../context';
+import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
+const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
 
 const MARK = { transient: '↻', error: '✕', notice: 'ⓘ' } as const;
 
 function EditPrompt({ row }: { row: Extract<Row, { kind: 'error' }> }) {
   const { storeKey, actions } = useTranscriptContext();
-  const prompt = useTranscriptStore((state) => state.entries[storeKey]?.rows.find((r): r is Extract<Row, { kind: 'user' }> => r.kind === 'user' && r.turnId === row.turnId) ?? null);
+  const prompt = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.rows.find((r): r is Extract<Row, { kind: 'user' }> => r.kind === 'user' && r.turnId === row.turnId) ?? null);
   if (prompt === null) return null;
   return (
     <button type="button" className="transcript-error-action" onClick={() => actions.editPrompt(prompt)}>

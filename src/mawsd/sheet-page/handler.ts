@@ -350,6 +350,7 @@ export async function createSheetPageHandler(deps: HandlerDeps): Promise<SheetPa
       const failed = (error: unknown) => {
         log(`a request failed: ${error instanceof Error ? error.message : String(error)}`);
         if (!res.headersSent) refuse(res, refusal(500));
+        else res.destroy(); // an answer already begun (a file's, Task Board B7) cannot be refused: its connection ends
       };
       switch (route.kind) {
         case 'shell':

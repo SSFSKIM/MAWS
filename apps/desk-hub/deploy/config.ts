@@ -25,7 +25,19 @@ export type DeployConfig = {
    * chain whose genesis is another (deploy/access-sync.ts).
    */
   orgGenesis?: string;
+  /**
+   * The hosted store (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, M5). `on` binds the deployment's bucket
+   * (`storeBucket`) and turns the store on, with the hosted site's hosts given at the deploy (`DESK_STORE_SITES`, never
+   * written here); `off` binds the bucket and leaves the store off, so what it holds is still deleted on time; absent,
+   * no bucket is bound. A deployment that has had `on` keeps the field from then on: taking the binding away would
+   * leave its files in the bucket with nothing able to delete them.
+   */
+  store?: 'on' | 'off';
 };
+
+/** The deployment's bucket for the store's files: the Worker's name is what tells two deployments apart, and a bucket is
+ * the account's, so the name follows it. The owner makes it (README, "The hosted store"). */
+export const storeBucket = (config: DeployConfig): string => `${config.worker}-store`;
 
 export const CF_API_URL = 'https://api.cloudflare.com/client/v4';
 

@@ -13,6 +13,7 @@ import { readRecording } from '../test-support/session-stream';
 import { freshSource, subagentLookupOf } from '../plane-transcript';
 import { drawnRows } from './drawn-rows';
 import { useKeepPlaceThroughOlderRows } from './keep-place';
+import { LIST_COMMANDED } from './reader-intent';
 
 afterEach(cleanup);
 
@@ -108,6 +109,20 @@ describe('the reader’s place through an older page', () => {
     s.scroller.dispatchEvent(new Event('scroll'));
     await frames(12);
     expect(s.at()).toBe(140);
+  });
+
+  it('a jump the list’s handle was asked for (find’s, a prompt’s) stops the correction: the reader is where it took them (the panel’s scalpel-3#2)', async () => {
+    const s = scene();
+    s.view.rerender({ rows: s.initial, loading: true });
+    s.row.remove();
+    s.view.rerender({ rows: rowsOf(...Array.from({ length: 100 }, (_, i) => `user:older-${i}`), KEPT), loading: false });
+    await frames(5);
+    expect(s.at()).toBe(100);
+    s.scroller.dispatchEvent(new Event(LIST_COMMANDED));
+    s.moveTo(260); // the jump scrolled the list to a match near the kept row, which now sits lower
+    s.scroller.dispatchEvent(new Event('scroll'));
+    await frames(12);
+    expect(s.at()).toBe(260);
   });
 
   it('the list’s own scroll events, which no reader raised, do not stop the correction', async () => {

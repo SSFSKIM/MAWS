@@ -48,6 +48,46 @@ describe('keepInPlace', () => {
     expect(s.row.getBoundingClientRect().top).toBe(300);
   });
 
+  // UX wave U3b, landing 2 (Mac shake-out 1): a jump's row is kept where the jump put it, not where a frame later finds it
+  it('keeps a row at the place it is given, where the row stands off it, within what the list can scroll', () => {
+    const s = scene();
+    Object.defineProperty(s.scroller, 'scrollHeight', { configurable: true, value: 5000 });
+    Object.defineProperty(s.scroller, 'clientHeight', { configurable: true, value: 200 });
+    keepInPlace(s.scroller, 500, { element: () => s.row, place: 20, frame: s.frame, scrollTo: s.scrollTo });
+    s.frames.shift()!(); // the row stands at 300, 280 under its place
+    expect(s.scrolls).toEqual([1180]);
+    expect(s.row.getBoundingClientRect().top).toBe(20);
+    s.frames.shift()!(); // held: nothing to do
+    expect(s.scrolls).toEqual([1180]);
+    s.grow(5000); // pushed further than the list can scroll: as far as it goes, once
+    s.frames.shift()!();
+    s.frames.shift()!();
+    expect(s.scrolls).toEqual([1180, 4800]);
+  });
+
+  it('a frame that runs past its time reads and writes nothing (a frame delayed in a hidden window never snaps back)', () => {
+    const s = scene();
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    keepInPlace(s.scroller, 500, { element: () => s.row, frame: s.frame, scrollTo: s.scrollTo });
+    s.grow(240);
+    now += 2000;
+    s.frames.shift()!();
+    expect(s.scrolls).toEqual([]);
+    expect(s.frames).toEqual([]);
+  });
+
+  it('a frame once `yielded` says another owner has the scroll reads and writes nothing, and ends it', () => {
+    const s = scene();
+    let dragging = false;
+    keepInPlace(s.scroller, 500, { element: () => s.row, frame: s.frame, scrollTo: s.scrollTo, yielded: () => dragging });
+    dragging = true;
+    s.grow(240);
+    s.frames.shift()!();
+    expect(s.scrolls).toEqual([]);
+    expect(s.frames).toEqual([]);
+  });
+
   it('its stop ends it: the list stops it at the reader’s own scroll input and before its own jumps', () => {
     const s = scene();
     const stop = keepInPlace(s.scroller, 500, { element: () => s.row, frame: s.frame, scrollTo: s.scrollTo });

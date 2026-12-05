@@ -20,8 +20,9 @@
 // The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, J6's first condition; the owner's
 // ruling of 2026-12-02, "the public internet only"): a sealed token's frame is a store frame to every decision here, and
 // gets one passage the others do not. A request from it, from beneath no other store frame, passes where its address is
-// `http:`, `https:`, `ws:` or `wss:` and `isLocalAddress` does not call it local (`sealedOf`, the file frames' tokens,
-// asked of each store frame above the request's frame). Navigations, downloads, permissions and WebRTC stay refused for it.
+// `https:` or `wss:` and `isLocalAddress` does not call it local (`sealedOf`, the file frames' tokens,
+// asked of each store frame above the request's frame). Navigations, downloads and permissions stay refused for it; WebRTC
+// keeps the store frames' policy, which stops UDP but not a TURN relay over TCP (a known limit, `SEALED_FRAME_POLICY`'s comment).
 //
 // Console attribution (Design §8, Decision Log 9) lives here too: a message an app window's artifact frame logged, read
 // by the frame's URL, becomes the main-owned event `artifacts.console`, cut and rate-bounded.
@@ -126,16 +127,20 @@ export function beneathSealedFrame(frame: FrameLike | null | undefined, sealedOf
   }
 }
 
-// J6's one passage: the web, and the public part of it alone, judged on the address as written.
+// J6's one passage: the web, and the public part of it alone, judged on the address as written. A sealed frame passes
+// over `https:` and `wss:` alone, as its policy allows and the owner's https-only ruling says; the cancel for an
+// unreadable frame judges every web scheme, so plain `http:` and `ws:` to a local address stay cancelled there.
 const WEB_SCHEMES = new Set(['http:', 'https:', 'ws:', 'wss:']);
-function webScheme(url: string): boolean {
+const SECURE_WEB_SCHEMES = new Set(['https:', 'wss:']);
+function schemeIn(schemes: ReadonlySet<string>, url: string): boolean {
   try {
-    return WEB_SCHEMES.has(new URL(url).protocol);
+    return schemes.has(new URL(url).protocol);
   } catch {
     return false;
   }
 }
-const publicWeb = (url: string): boolean => webScheme(url) && !isLocalAddress(url);
+const webScheme = (url: string): boolean => schemeIn(WEB_SCHEMES, url);
+const publicWeb = (url: string): boolean => schemeIn(SECURE_WEB_SCHEMES, url) && !isLocalAddress(url);
 
 // The cancel for a frame that can no longer be read (see `shouldCancelRequest`): its own rule, so the listener can log
 // each request it refuses and a wrong block shows in main's log instead of failing silently.

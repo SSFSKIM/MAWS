@@ -1,0 +1,35 @@
+// X2 `peers.*` (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md, Interfaces; §3, §5): a session's spawner and
+// the sessions it spawned, as one reader may see them. Two halves, and nothing of the machine's listing reaches a window
+// but through main's projection:
+//
+// - Only main may send, answered by this machine's `mawsd` (owner `machine`): the machine's listing as its spine's one
+//   reader keeps it (src/services/peers/), its rows cut to `SminosRow`; a hold, kept against the asking client and let go
+//   at its end; and the signals that mark the listing dirty. Only main hears `peers.listingChanged`.
+// - A window may send, answered by main (owner `main`): each names a session by its `appSessionId` and nothing else, and
+//   main works out the machine and the conversation's ids itself (§3, §4). Graded `client`: answered by this app for a
+//   session of any machine, and offered to no other machine's app.
+//
+// `peers.changed` tells every window main's projection revision moved, and whether what the reader may see could have
+// shrunk. Owned by `machine` in part, which the wire manifest carries, so a change here moves WIRE_MINOR.
+import * as z from 'zod';
+import { AppSessionIdSchema } from '../../graph/ids';
+import { ListingReadSchema, PeersReadSchema } from '../../peers/model';
+import type { CommandSpec } from './common';
+
+export const commands = {
+  // only main may send; `mawsd` answers
+  'peers.listing': { input: z.void(), output: ListingReadSchema, owner: 'machine' }, // the kept listing, read first when stale or dirty
+  'peers.fresh': { input: z.void(), output: ListingReadSchema, owner: 'machine' }, // a read started after the request; needs no hold
+  'peers.history': { input: z.void(), output: ListingReadSchema, owner: 'machine' }, // this machine's ended sessions, at most one read in ten minutes
+  'peers.hold': { input: z.strictObject({ on: z.boolean() }), output: z.void(), owner: 'machine' }, // the asking client's, released at its end
+  'peers.dirty': { input: z.strictObject({ why: z.enum(['turn-ended', 'arrival']), session: z.string().min(1).max(200).optional() }), output: z.void(), owner: 'machine' },
+  // a window may send; main answers
+  'peers.list': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: PeersReadSchema, owner: 'main' }, // the shown session's, or a peer's target for its own level
+  'peers.watch': { input: z.strictObject({ on: z.boolean(), appSessionId: AppSessionIdSchema }), output: z.void(), owner: 'main' }, // a Peers tool in view for that session, or no longer
+  'peers.touch': { input: z.strictObject({ appSessionId: AppSessionIdSchema }), output: z.void(), owner: 'main' }, // that session's turn ended
+} as const satisfies Record<`peers.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
+
+export const events = {
+  'peers.listingChanged': z.strictObject({}), // only main hears: a read ended whose rows or outcome differ from the kept one's
+  'peers.changed': z.strictObject({ revision: z.number().int().min(0), reader: z.boolean() }), // to every window: `reader`, what the reader may see could have shrunk
+} as const satisfies Record<`peers.${string}`, z.ZodType>;

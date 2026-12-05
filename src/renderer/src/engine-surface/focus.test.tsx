@@ -96,7 +96,7 @@ it.each(['Link', 'Native', 'Markdown link'])('keeps an accepted unkeyed %s stop 
   await mount();
   focus('First');
   await reply('first');
-  const target = screen.getByRole(name === 'Native' ? 'button' : 'link', { name });
+  const target = await screen.findByRole(name === 'Native' ? 'button' : 'link', { name });
   act(() => target.focus());
   await reply(null);
   expect(document.activeElement).toBe(target);
@@ -110,7 +110,7 @@ it.each(['Link', 'Native', 'Markdown link'])('keeps an accepted unkeyed %s stop 
 it.each(['Link', 'Native', 'Markdown link'])('does not substitute autofocus for deliberate entry on an unkeyed %s stop', async (name) => {
   await mount();
   focus('Outside');
-  const target = screen.getByRole(name === 'Native' ? 'button' : 'link', { name });
+  const target = await screen.findByRole(name === 'Native' ? 'button' : 'link', { name });
   act(() => target.focus());
   expect(fake.invoked('session.ui.focus')).toEqual([{ appSessionId: ID, component: 'Pane', instanceId: 'pane', isHeld: true, element: null, by: 'person' }]);
   await reply(null);

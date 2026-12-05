@@ -512,6 +512,29 @@ export const REACH = {
   dismiss: 'Dismiss',
 } as const;
 
+// UX wave U3b, landing 2 (decisions 32 and 33, Interfaces §L): the session's find bar. A sibling of the in-app browser's
+// bar's words (`BROWSER_COPY.find`), which the transcript does not import: the count is its numbers, with its words for a
+// screen reader (the word cut, T454 and T455). The tooltips name the keys as the menu draws them; the five find and jump
+// rows take no rebinding, so the chords are fixed. `widest` is what the count's slot is sized for, so the field keeps one
+// width while a person types and while results arrive.
+export const FIND = {
+  label: 'Find in session…',
+  results: (current: number, total: number) => `${current} / ${total}`,
+  noResults: '0',
+  resultsSpoken: (current: number, total: number) => `${current} of ${total} results`,
+  noResultsSpoken: 'No results',
+  searching: 'Searching…',
+  widest: '999 / 999',
+  previous: 'Previous match',
+  previousTip: 'Previous match (⇧⌘G)',
+  next: 'Next match',
+  nextTip: 'Next match (⌘G)',
+  close: 'Close',
+  closeTip: 'Close (Esc)',
+  earlier: 'Search earlier messages',
+  searchingEarlier: 'Searching earlier messages…',
+} as const;
+
 export const RECEIPT = {
   heading: (files: number) => `${plural(files, 'file')} changed`,
   review: 'Review changes ↗',

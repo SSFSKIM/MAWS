@@ -1,0 +1,111 @@
+Question sheet, child C7 ("the flip"), phase 1: the floor and the prestart on the wire. Where sminos, under MAWS's
+proof, chooses `none` for a session (its record could not be read, or the session is a predecessor of its record), is
+the engine's built-in AskUserQuestion listed, called, raised to the host as `can_use_tool` and answered as MAWS's request
+card answers it, with no sheet record made or changed? And does an engine MAWS starts ahead of use (MAWS_PRESTART=1)
+make no record until it is used?
+(docs/doperpowers/ledgers/2026-12-04-question-sheet-c7.md, Decision 4's floor and Decision 9; child C7 of
+docs/doperpowers/specs/2026-11-23-question-sheet-design.md; 2026-12-04 UTC, on a Mac other than the laptop)
+
+Engine 2.1.336 (the Mac's ~/.local/bin/claude). sminos 1.80.0, doperpowers 41bfcffcb9e0114e82c0483bd8a6155b7d0cac2e
+(branch question-sheet-c7, after its review's fixes), as it is, no patch. MAWS question-sheet-c7-floor, cut from
+question-sheet-c7 at fd1dfdb3f. The stand-in model (stub-api.mjs): nothing spent.
+
+================================================================================================================
+Verdict (observed).
+  Floor: yes, in all three cells. sminos chose `none`, registered no tool, and the built-in did the asking: the init
+  frame lists AskUserQuestion and not mcp__sminos__AskUserQuestion; the first request names the built-in a deferred
+  tool; the stand-in's ToolSearch (select:AskUserQuestion) loads the engine's own schema (questions, answers,
+  annotations, metadata; the engine's description, not the sheet's "Withdrawn in this session") into the next request;
+  the stand-in's call raised `can_use_tool {tool_name: AskUserQuestion, tool_use_id, requires_user_interaction: true}`;
+  the host's answer, `{behavior: 'allow', updatedInput: {…input, answers: {"Which colour should the chart use?":
+  "Blue"}}}` (broker.ts toWire), became the tool's result on the wire and in the model's next request: "Your questions
+  have been answered: "Which colour should the chart use?"="Blue". You can now continue with these answers in mind."
+  Every entry under the sminos home's sheet/ was the same, byte for byte, before and after the launch.
+  Prestart: yes. Held after initialize with nothing under sheet/ at all; its first user frame started the sheet and
+  the record was made; ended with no frame, the engine exited 0 and nothing under sheet/ named it.
+
+Table. The resumed cells (each a --resume of a session whose first run, a sheet launch with one prompt, wrote its
+transcript and had sminos make its record; the record then changed with sminos's own code).
+
+ cell               launch                  record at the resume            sminos's choice (debug line)                 start settled
+ floor-unread       the proof               state.json torn (its first      none: this conversation's place on its       3106.8 ms
+                                            half: the reader refuses it)    sheet could not be read (the probe gave no
+                                                                            answer); 6 lines "asked again"
+ floor-predecessor  no proof, no home       kept by another session         none: not interactive                        83.9 ms
+                    named (as MAWS          (keeper the successor,
+                    launches a predecessor) keeperGen 1)
+ predecessor-proof  the proof               the same                        none: this conversation's sheet is kept      337.5 ms
+                                                                            by <successor's id8>; no ask again
+ "start settled": the engine's "hooks module maws-tell@inline, sminos@inline session.start settled in"; initialize's
+ reply waited as long ("ended by: settled"). The first runs (the sheet chosen, the record made) settled in 317.7 to
+ 452.8 ms.
+
+floor-unread, the retries. The probe the mod runs (`sminos sheet probe`), run once from outside before the launch,
+answered role `unknown`: "the record's state.json could not be read: Unterminated string starting at: line 1 column
+124 (char 123)". Under the proof the mod asked again six times, each line naming that reason, and chose `none`. The
+choice's reason names the last ask's outcome, "the probe gave no answer": the seventh ask, given what was left of the
+3 s bound, was stopped before it answered. The mod writes the choice's lines together once the choice is made (all at
+18:00:03.229Z), so the time is read from the start's settling: 3106.8 ms, against 337.5 ms for the predecessor-proof
+start (one probe read at once) and 83.9 ms for a start with no probe. That is consistent (inferred, not timed ask by
+ask) with seven asks of about 250 ms each, as the predecessor-proof start's one ask took, and six pauses of 250 ms,
+within the 3 s bound, the last ask cut. The engine held initialize's reply for 3105 ms ("ended by:
+settled"); the host's initialize round trip was 3750 ms.
+
+floor-predecessor. Launched as served-set.ts `sheetOverride` launches a predecessor (`proof: false`): no
+MAWS_QUESTION_SHEET, no SMINOS_HOME in --settings' env. sminos resolves its default home, $HOME/.claude/sminos, the same
+place a sheet launch names here, so the record was there to read; the choice never reached it: with no proof and a
+session that is not interactive, the choice is `none` ("not interactive") before any record is read.
+
+predecessor-proof. Under the proof the predecessor's row stands above it: one probe, role `predecessor`, `none` at once.
+
+Prestart (a new session, --session-id pinned, the proof and MAWS_PRESTART=1, as the engine host marks a hidden launch).
+  - After initialize (start settled in 97.4 ms) and 5 s more, with no user frame: the mod's lines "sheet: sheet (maws):
+    MAWS_QUESTION_SHEET names this session in form 2" and "sheet: an engine MAWS started ahead of use (<id8>): its
+    sheet starts when it is used"; the sminos home had no sheet/ folder; no transcript; no model request.
+  - The first stream-json user frame: "sheet: the session is used (<id8>): its sheet starts", and the record
+    (<id>/state.json, inbox.jsonl, .incarnation, the start receipt under .staging/, the two locks) appeared; the turn
+    answered. The init frame, emitted at that first frame, lists both AskUserQuestion and mcp__sminos__AskUserQuestion.
+  - prestart-unused: the same held state, then end_session with no user frame: exit 0, no "is used" line, nothing
+    under sheet/ (no sheet/ folder at all), and no system/init frame (none is emitted before a first prompt).
+
+Observed beside the question.
+  - In every resumed cell the requests also carry the sheet's tool, mcp__sminos__AskUserQuestion (ask, withdraw, the
+    sheet's description), in the tools array: its definition was loaded in the first run's process, and the engine
+    keeps it, adding a system-role reminder: "Definitions of the following tools were loaded earlier in this
+    conversation and their source has since been removed. Disregard those definitions … and do not call these tools:
+    - MCP server removed from the configuration: mcp__sminos__AskUserQuestion" (the transcript's deferred_tools_delta
+    names it in `retractedTools`, cause `not_configured`). So a session that had the sheet and is resumed without it
+    offers the model both schemas and tells it not to call the sheet's. What the engine does with a call to the
+    retracted tool was not tried.
+  - On 2.1.336 the built-in is a deferred tool in these launches (named in "The following deferred tools are now
+    available via ToolSearch"), not in the tools array whole as board 421's P3 saw on 2.1.330. In the resumed cells the
+    deferred list naming it is the first run's (the sheet makes the built-in deferred with its withdrawn description);
+    the resumed launch added no delta for it. The stand-in loads it with ToolSearch before calling it, as a model is
+    told to; a direct call without the load was also run by the engine (the trial below).
+  - The engine's system/init carries `messaging_socket_path` (its messaging socket); the recordings name it <socket>.
+
+Method. scenarios/pass3/qsheet-c7.mjs, `node run-pass3.mjs qsheet-c7` with QC7_ENGINE, QC7_SMINOS (a `git archive` of
+the sminos folder at the commit above, under /tmp), QC7_SMINOS_REV, QC7_TELL (this checkout's mods/maws-tell, copied
+under /tmp) and QC7_FEATURES (the Mac's own feature-gate cache, cachedGrowthBookFeatures(At) of its ~/.claude.json,
+kept outside the repository). C5's wire sitting's launch line (qsheet-c5-m1.mjs): MAWS's fixed flags,
+--await-initialize, the direct tell's mod by --plugin-dir before sminos's, buildEnvironment's constants (SMNS_MEMBER the
+scenario's pid, MAWS_LANE=B, the sdk-ts entrypoint), CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1; initialize is the app's.
+Each cell's work folder, HOME, configuration directory, sminos home (the default place under the scratch HOME) and
+debug files are in one scratch root under /tmp, kept short so sminos's bridge socket fits in 103 bytes. The torn
+record is the first half of the state's bytes; the predecessor's record is made with sminos's own code (the step's
+`adopt` to a new successor id, the successor's pointer, the record's one replace), not by a live move. MAWS's request
+card is the probe's `can_use_tool` handler (the request's input with `answers`, the second option picked).
+Fixtures fixtures/qsheet/qsheet-c7-<cell>.jsonl and, for the resumed cells, qsheet-c7-<cell>-first.jsonl (the first
+run). Each holds the wire both ways, the stand-in's requests (the question tools offered, the deferred names, the
+retractions, each request's tool results), the record's files before and after, what the probe read, the mod's sheet
+and ask lines with the start's settling and initialize's wait, the transcript in brief, and the cell's verdict; the
+machine's name and the messaging socket are scrubbed, and the containment note lists no instruction file. Every engine
+exited 0 and no process of a cell outlived it. Tests: fixtures.test.mjs, "question sheet C7".
+
+Trial not kept. A first run of floor-unread on doperpowers 902f56e95 (before the review's fixes): the choice was
+`none` with the reason "(the record's state.json could not be read: …)" after 5 asks again, start settled in 2914.8 ms;
+its root was too long for the bridge's socket (105 bytes), and the stand-in called the deferred built-in without
+loading it (the engine ran it and raised the same can_use_tool). Re-run as recorded above.
+
+Not run. A live move making the predecessor (C8's sheet-* rigs cover the move); a call of the retracted sheet tool in a
+`none` session; a real model.

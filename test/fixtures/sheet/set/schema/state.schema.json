@@ -142,6 +142,9 @@
       "question": {
        "type": "string"
       },
+      "reason": {
+       "type": "string"
+      },
       "revision": {
        "minimum": 1,
        "type": "integer"
@@ -230,11 +233,44 @@
        "const": "answer",
        "type": "string"
       },
+      "notDelivered": {
+       "additionalProperties": false,
+       "properties": {
+        "at": {
+         "$ref": "#/$defs/time"
+        },
+        "sent": {
+         "const": true,
+         "type": "boolean"
+        },
+        "successor": {
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "at",
+        "successor"
+       ],
+       "type": "object"
+      },
       "picks": {
        "items": {
         "type": "string"
        },
        "type": "array"
+      },
+      "press": {
+       "additionalProperties": false,
+       "properties": {
+        "at": {
+         "$ref": "#/$defs/time"
+        }
+       },
+       "required": [
+        "at"
+       ],
+       "type": "object"
       },
       "question": {
        "$ref": "#/$defs/snapshot"
@@ -243,6 +279,10 @@
        "$ref": "#/$defs/recipient"
       },
       "revision": {
+       "minimum": 1,
+       "type": "integer"
+      },
+      "seam": {
        "minimum": 1,
        "type": "integer"
       },
@@ -309,6 +349,39 @@
        "const": "dismiss",
        "type": "string"
       },
+      "notDelivered": {
+       "additionalProperties": false,
+       "properties": {
+        "at": {
+         "$ref": "#/$defs/time"
+        },
+        "sent": {
+         "const": true,
+         "type": "boolean"
+        },
+        "successor": {
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "at",
+        "successor"
+       ],
+       "type": "object"
+      },
+      "press": {
+       "additionalProperties": false,
+       "properties": {
+        "at": {
+         "$ref": "#/$defs/time"
+        }
+       },
+       "required": [
+        "at"
+       ],
+       "type": "object"
+      },
       "question": {
        "$ref": "#/$defs/snapshot"
       },
@@ -316,6 +389,10 @@
        "$ref": "#/$defs/recipient"
       },
       "revision": {
+       "minimum": 1,
+       "type": "integer"
+      },
+      "seam": {
        "minimum": 1,
        "type": "integer"
       },
@@ -854,6 +931,39 @@
    },
    "type": "object"
   },
+  "fallback": {
+   "additionalProperties": false,
+   "properties": {
+    "at": {
+     "$ref": "#/$defs/time"
+    },
+    "successor": {
+     "minLength": 1,
+     "type": "string"
+    },
+    "why": {
+     "enum": [
+      "asked",
+      "today"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "successor",
+    "at",
+    "why"
+   ],
+   "type": "object"
+  },
+  "formerKeepers": {
+   "items": {
+    "minLength": 1,
+    "type": "string"
+   },
+   "minItems": 1,
+   "type": "array"
+  },
   "import": {
    "additionalProperties": false,
    "properties": {
@@ -892,6 +1002,48 @@
     "offset",
     "skipped"
    ],
+   "type": "object"
+  },
+  "keeper": {
+   "minLength": 1,
+   "type": "string"
+  },
+  "keeperGen": {
+   "minimum": 1,
+   "type": "integer"
+  },
+  "laterVerdicts": {
+   "additionalProperties": {
+    "additionalProperties": false,
+    "properties": {
+     "at": {
+      "$ref": "#/$defs/time"
+     },
+     "current": {
+      "minimum": 1,
+      "type": "integer"
+     },
+     "id": {
+      "$ref": "#/$defs/id"
+     },
+     "kind": {
+      "const": "dismiss",
+      "type": "string"
+     },
+     "verdict": {
+      "const": "stale",
+      "type": "string"
+     }
+    },
+    "required": [
+     "verdict",
+     "kind",
+     "at",
+     "id",
+     "current"
+    ],
+    "type": "object"
+   },
    "type": "object"
   },
   "log": {
@@ -977,6 +1129,24 @@
     "$ref": "#/$defs/outcome"
    },
    "type": "array"
+  },
+  "press": {
+   "additionalProperties": false,
+   "properties": {
+    "offset": {
+     "minimum": 0,
+     "type": "integer"
+    },
+    "skipped": {
+     "minimum": 0,
+     "type": "integer"
+    }
+   },
+   "required": [
+    "offset",
+    "skipped"
+   ],
+   "type": "object"
   },
   "questions": {
    "items": {

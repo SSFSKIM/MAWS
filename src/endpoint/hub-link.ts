@@ -43,6 +43,7 @@ import {
   decodeChannelFrame,
   encodeChannelFrame,
   isCapabilities,
+  isStoreAsk,
   RL1_CAPABILITIES,
   RL1_MESSAGE_LIMIT,
   RL1_PROTOCOL,
@@ -55,6 +56,8 @@ import {
   type ProjectsRecord,
   type Rl1Refusal,
   type Signed,
+  type StoreAskFrame,
+  type StoreReadyFrame,
 } from 'org-protocol';
 import { MACHINE_SOCKET_PATH, PartAssembler, toWire, type Part } from 'desk-hub/protocol';
 import WebSocket, { type RawData } from 'ws';
@@ -85,6 +88,8 @@ export type HubLinkHooks = {
   confirmed?(upTo: number): void;
   /** A projects record (`projects`) or a page of the snapshot (`projects-all`), unverified, in the order they came. */
   projects?(frame: ProjectsRecordFrame | ProjectsPageFrame): void;
+  /** The hosted store's `store-ask`, held to its guard (`isStoreAsk`); unset, the frame is one this endpoint doesn't know. */
+  storeAsk?(frame: StoreAskFrame): void;
 };
 
 /** A project the connection opens on the log plane: its `hello` (sent on each connection) and its down frames. */
@@ -104,7 +109,7 @@ export type ChannelHandler = {
 };
 
 /** The text frames the endpoint sends up, beside the log plane's. */
-export type HubUpFrame = { t: 'listing'; record: Signed<Listing> } | { t: 'endpoint'; record: Signed<EndpointRecord> } | { t: 'projects'; record: Signed<ProjectsRecord> } | NotifyFrame;
+export type HubUpFrame = { t: 'listing'; record: Signed<Listing> } | { t: 'endpoint'; record: Signed<EndpointRecord> } | { t: 'projects'; record: Signed<ProjectsRecord> } | NotifyFrame | StoreReadyFrame;
 
 export const RECONNECT_MIN_MS = 1000;
 export const RECONNECT_MAX_MS = 30_000;
@@ -176,6 +181,8 @@ export type HubLinkOptions = {
   random?(): number;
   /** The socket's send buffer; HUB_SEND_LIMITS unless a suite bounds it smaller. */
   sendLimits?: SendLimits;
+  /** What the hello says this endpoint can do (RL1 `capabilities`); `audience` alone unless given. */
+  capabilities?: readonly string[];
 };
 
 export class HubLink {
@@ -394,8 +401,10 @@ export class HubLink {
     attempt.timers.push(setTimeout(() => this.#end(attempt, { kind: 'dead', why: `no welcome within ${OPEN_MS} ms` }), OPEN_MS));
     socket.on('unexpected-response', (request, response) => void this.#refused(attempt, request, response));
     socket.on('open', () => {
-      // `audience` (P5 O18 D9): this endpoint passes no audience stream down to an sminos that doesn't advertise it.
-      this.#sendText(attempt, { t: 'hello', protocol: RL1_PROTOCOL, build: this.#options.build, machine: target.ref, ...(this.#lastGeneration > 0 ? { leaseGeneration: this.#lastGeneration } : {}), capabilities: [RL1_CAPABILITIES.audience] });
+      // `audience` (P5 O18 D9): this endpoint passes no audience stream down to an sminos that doesn't advertise it. `store`
+      // (the hosted store, H2), where the endpoint was given a kind: it syncs and takes presses.
+      const capabilities = [...(this.#options.capabilities ?? [RL1_CAPABILITIES.audience])];
+      this.#sendText(attempt, { t: 'hello', protocol: RL1_PROTOCOL, build: this.#options.build, machine: target.ref, ...(this.#lastGeneration > 0 ? { leaseGeneration: this.#lastGeneration } : {}), capabilities });
     });
     socket.on('message', (data, isBinary) => this.#message(attempt, data, isBinary));
     socket.on('ping', (data: Buffer) => attempt.buffer.pong(data));
@@ -470,6 +479,10 @@ export class HubLink {
       case 'resend':
       case 'refused':
         return this.#down(frame);
+      case 'store-ask':
+        if (this.#hooks.storeAsk === undefined) return this.#once(frame.t, `endpoint: the hub sent a \`${frame.t}\` frame, which this endpoint doesn't know; ignored`);
+        if (!isStoreAsk(frame)) return this.#once('store-ask:shape', 'endpoint: the hub sent a `store-ask` frame out of shape; ignored');
+        return this.#hooks.storeAsk(frame);
       default:
         return this.#once(frame.t, `endpoint: the hub sent a \`${frame.t}\` frame, which this endpoint doesn't know; ignored`);
     }

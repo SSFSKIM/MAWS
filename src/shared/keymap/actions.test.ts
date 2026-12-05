@@ -60,6 +60,8 @@ const LANDED = [
   'terminal.attachSelection',
   // U6b-5b: zoom (M2)
   'zoom.in', 'zoom.out', 'zoom.reset',
+  // U3b, landing 2: the five keys (M7)
+  'transcript.find', 'transcript.findNext', 'transcript.findPrevious', 'transcript.previousPrompt', 'transcript.nextPrompt',
 ];
 
 // Decision 8 (A13 as amended): two dispatched rows share a default chord only if both are `renderer` rows and at most one
@@ -139,7 +141,7 @@ describe('keymap: the table', () => {
 
   it('titles the surface rows by the surface’s name alone (l7-shell-07)', () => {
     const surfaces = ACTION_IDS.filter((id) => id.startsWith('surface.')).map((id) => ACTIONS[id].title);
-    expect(surfaces).toEqual(['Terminal', 'Review', 'Files', 'Browser', 'Source control', 'Agents', 'Background', 'Session info', 'Questions'] /* the word cut (N-rows for T152, T153) */);
+    expect(surfaces).toEqual(['Terminal', 'Review', 'Files', 'Browser', 'Source control', 'Agents', 'Peers', 'Background', 'Session info', 'Questions'] /* the word cut (N-rows for T152, T153) */);
   });
 
   // C7 start: the composer's actions (C7 execution document, Keymap additions; W10: no ⌥Enter)
@@ -242,6 +244,30 @@ describe('keymap: the table', () => {
     expect(effectiveChord('files.goToFile', { 'attention.next': 'Cmd+P' })).toBeNull(); // a stored rebinding wins
     expect(effectiveChord('files.goToFile', { 'attention.next': 'Cmd+Shift+P' })).toBe('Cmd+P'); // the control
     expect(effectiveChord('files.goToFile', over('files.goToFile', 'Cmd+Alt+P'))).toBe('Cmd+P'); // a stored value is never read
+  });
+  // UX wave U3b, landing 2 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decision 20; Interfaces
+  // §I; acceptance 25): find's three rows in Edit ▸ Find in that order, after Attach selection to chat; the two prompt
+  // jumps directly after Next Needs-you in Go; all menu rows reached from anywhere; build F knows none, so none takes a
+  // rebinding; and none stands between Toggle report and transcript and the row U2b pins after it
+  it('carries find in Edit ▸ Find and the prompt jumps after Next Needs-you, none taking a rebinding', () => {
+    const FIVE = {
+      'transcript.find': { title: 'Find in session…', chord: 'Cmd+F', sink: 'menu', menu: 'edit', submenu: 'Find', scope: 'app' },
+      'transcript.findNext': { title: 'Find next', chord: 'Cmd+G', sink: 'menu', menu: 'edit', submenu: 'Find', scope: 'app' },
+      'transcript.findPrevious': { title: 'Find previous', chord: 'Cmd+Shift+G', sink: 'menu', menu: 'edit', submenu: 'Find', scope: 'app' },
+      'transcript.previousPrompt': { title: 'Jump to previous prompt', chord: 'Cmd+Alt+Up', sink: 'menu', menu: 'go', scope: 'app' },
+      'transcript.nextPrompt': { title: 'Jump to next prompt', chord: 'Cmd+Alt+Down', sink: 'menu', menu: 'go', scope: 'app' },
+    } as const;
+    for (const [id, spec] of Object.entries(FIVE)) {
+      expect(ACTIONS[id as ActionId], id).toEqual(spec);
+      expect(BUILD_F_ACTION_IDS as readonly string[], id).not.toContain(id);
+      expect(isRebindable(id as ActionId), id).toBe(false);
+      expect(effectiveChord(id as ActionId, over(id as ActionId, 'Cmd+Alt+Y')), id).toBe(spec.chord); // a stored value is never read
+    }
+    const at = (id: ActionId) => ACTION_IDS.indexOf(id);
+    expect(ACTION_IDS.filter((id) => (ACTIONS[id] as ActionSpec).submenu === 'Find')).toEqual(['transcript.find', 'transcript.findNext', 'transcript.findPrevious']);
+    expect(ACTION_IDS.filter((id) => ACTIONS[id].menu === 'edit')).toEqual(['terminal.attachSelection', 'transcript.find', 'transcript.findNext', 'transcript.findPrevious']);
+    expect(ACTION_IDS.slice(at('attention.next'), at('attention.next') + 3)).toEqual(['attention.next', 'transcript.previousPrompt', 'transcript.nextPrompt']);
+    expect(at('transcript.markAllRead')).toBe(at('transcript.toggleReport') + 1);
   });
   // UX wave U6b-5a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, M3; Interfaces §A; B13, B14):
   // Back and Forward lead Go, before the palette, at ⌘[ and ⌘]; build F knows neither, so neither takes a rebinding

@@ -12,8 +12,8 @@
 #   --org-name   its name
 # Only these options are forwarded, and only checked values: nothing passed here can name another config or Worker.
 # Environment (README "Staging runs"): DESK_STAGING_SECRETS, the directory holding CF_ACCESS_SETUP_TOKEN and
-# CF_DESK_HUB_SERVICE_TOKENS; DESK_STAGING_DIR, where the log goes; DESK_HEAVY_WRAPPER, a command prefix for the web
-# build (a slot limiter, say).
+# CF_DESK_HUB_SERVICE_TOKENS, and STORE_SITES where the hosted store is on (README "The hosted store"); DESK_STAGING_DIR,
+# where the log goes; DESK_HEAVY_WRAPPER, a command prefix for the web build (a slot limiter, say).
 readonly STAGING_WORKER=desk-hub-staging
 readonly STAGING_HOST=desk-hub-staging.opencognita-platform.workers.dev
 readonly STAGING_ORG=staging-ssfskim
@@ -64,7 +64,11 @@ VITE_DESK_WEB_BUILD=$L ${=DESK_HEAVY_WRAPPER} pnpm --filter desk-web build 2>&1 
 build() { curl -q -sI --max-time 30 -X POST https://$1/machine/enroll | /usr/bin/grep -i '^x-desk-build:' | tr -d '\r'; }
 print -r -- "deploying staging hub@$(git rev-parse --short=8 HEAD) web@$L" | tee $LOG
 print -r -- "production before: $(build $PRODUCTION_HOST)" | tee -a $LOG
-printf '%s\n' "CF_ACCESS_SETUP_TOKEN=$(cat $S/CF_ACCESS_SETUP_TOKEN)" "CF_DESK_HUB_SERVICE_TOKENS=$(cat $S/CF_DESK_HUB_SERVICE_TOKENS)" \
+# The hosted site's hosts, a deploy input kept beside the tokens, handed over with them when the file is there (one line,
+# comma-separated; a line break is taken as a comma).
+sites=()
+[[ -r $S/STORE_SITES ]] && sites=("DESK_STORE_SITES=${$(cat $S/STORE_SITES)//$'\n'/,}")
+printf '%s\n' "CF_ACCESS_SETUP_TOKEN=$(cat $S/CF_ACCESS_SETUP_TOKEN)" "CF_DESK_HUB_SERVICE_TOKENS=$(cat $S/CF_DESK_HUB_SERVICE_TOKENS)" "${sites[@]}" \
   | pnpm --filter desk-hub deployment deploy --config deploy/staging.json --assets "$D/apps/desk-web/dist" --web $L "${extra[@]}" 2>&1 \
   | perl -ne 'print if /^wrangler target / || !/token|secret|bearer|eyJ/i' | tee -a $LOG | tail -30
 rc=${pipestatus[2]}

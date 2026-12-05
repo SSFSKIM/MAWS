@@ -251,9 +251,14 @@ export interface RigServer {
   paths: string[];
   close(): Promise<void>;
 }
-/** The rig's https server, with the certificate it serves (PEM), so a harness can trust that certificate alone. */
+/**
+ * The rig's https server, with the certificate it serves (PEM), so a harness can trust that certificate alone; the TCP
+ * connections it has accepted, and the paths of the WebSocket upgrades asked of it (each refused by ending its socket).
+ */
 export interface RigHttpsServer extends RigServer {
   cert: string;
+  connections(): number;
+  upgrades: string[];
 }
 
 // Answers `ok` to anything, readable from any origin (a sealed frame's is opaque: its requests say `null`)
@@ -282,8 +287,15 @@ export async function httpsServer(name: string): Promise<RigHttpsServer> {
     const paths: string[] = [];
     const cert = readFileSync(join(dir, 'cert.pem'), 'utf8');
     const server = createHttpsServer({ key: readFileSync(join(dir, 'key.pem')), cert }, answerOk(paths));
+    let connections = 0;
+    const upgrades: string[] = [];
+    server.on('connection', () => void (connections += 1));
+    server.on('upgrade', (req: IncomingMessage, socket: { destroy(): void }) => {
+      upgrades.push(new URL(req.url ?? '/', 'http://rig').pathname);
+      socket.destroy();
+    });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-    return { port: (server.address() as AddressInfo).port, paths, cert, close: () => new Promise<void>((done) => (server.closeAllConnections(), server.close(() => done()))) };
+    return { port: (server.address() as AddressInfo).port, paths, cert, connections: () => connections, upgrades, close: () => new Promise<void>((done) => (server.closeAllConnections(), server.close(() => done()))) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

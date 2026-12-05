@@ -120,6 +120,9 @@
        "const": "withdrawn",
        "type": "string"
       },
+      "reason": {
+       "type": "string"
+      },
       "revision": {
        "minimum": 1,
        "type": "integer"
@@ -234,6 +237,27 @@
        "const": "answer",
        "type": "string"
       },
+      "notDelivered": {
+       "additionalProperties": false,
+       "properties": {
+        "at": {
+         "$ref": "#/$defs/time"
+        },
+        "sent": {
+         "const": true,
+         "type": "boolean"
+        },
+        "successor": {
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "at",
+        "successor"
+       ],
+       "type": "object"
+      },
       "picks": {
        "items": {
         "maxLength": 200,
@@ -248,6 +272,18 @@
        },
        "type": "array"
       },
+      "press": {
+       "additionalProperties": false,
+       "properties": {
+        "at": {
+         "$ref": "#/$defs/time"
+        }
+       },
+       "required": [
+        "at"
+       ],
+       "type": "object"
+      },
       "question": {
        "$ref": "#/$defs/snapshot"
       },
@@ -255,6 +291,10 @@
        "$ref": "#/$defs/recipient"
       },
       "revision": {
+       "minimum": 1,
+       "type": "integer"
+      },
+      "seam": {
        "minimum": 1,
        "type": "integer"
       },
@@ -327,6 +367,39 @@
        "const": "dismiss",
        "type": "string"
       },
+      "notDelivered": {
+       "additionalProperties": false,
+       "properties": {
+        "at": {
+         "$ref": "#/$defs/time"
+        },
+        "sent": {
+         "const": true,
+         "type": "boolean"
+        },
+        "successor": {
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "at",
+        "successor"
+       ],
+       "type": "object"
+      },
+      "press": {
+       "additionalProperties": false,
+       "properties": {
+        "at": {
+         "$ref": "#/$defs/time"
+        }
+       },
+       "required": [
+        "at"
+       ],
+       "type": "object"
+      },
       "question": {
        "$ref": "#/$defs/snapshot"
       },
@@ -334,6 +407,10 @@
        "$ref": "#/$defs/recipient"
       },
       "revision": {
+       "minimum": 1,
+       "type": "integer"
+      },
+      "seam": {
        "minimum": 1,
        "type": "integer"
       },
@@ -392,6 +469,18 @@
       "type": "string"
      },
      "type": "array"
+    },
+    "press": {
+     "additionalProperties": false,
+     "properties": {
+      "at": {
+       "$ref": "#/$defs/time"
+      }
+     },
+     "required": [
+      "at"
+     ],
+     "type": "object"
     },
     "revision": {
      "minimum": 1,
@@ -920,6 +1009,46 @@
       "at"
      ],
      "type": "object"
+    },
+    {
+     "additionalProperties": false,
+     "properties": {
+      "at": {
+       "$ref": "#/$defs/time"
+      },
+      "current": {
+       "minimum": 1,
+       "type": "integer"
+      },
+      "id": {
+       "$ref": "#/$defs/id"
+      },
+      "key": {
+       "$ref": "#/$defs/key"
+      },
+      "kind": {
+       "const": "dismiss",
+       "type": "string"
+      },
+      "state": {
+       "const": "stale",
+       "type": "string"
+      },
+      "verdict": {
+       "const": "stale",
+       "type": "string"
+      }
+     },
+     "required": [
+      "key",
+      "kind",
+      "state",
+      "id",
+      "current",
+      "verdict",
+      "at"
+     ],
+     "type": "object"
     }
    ]
   },
@@ -974,6 +1103,39 @@
    },
    "type": "object"
   },
+  "fallback": {
+   "additionalProperties": false,
+   "properties": {
+    "at": {
+     "$ref": "#/$defs/time"
+    },
+    "successor": {
+     "minLength": 1,
+     "type": "string"
+    },
+    "why": {
+     "enum": [
+      "asked",
+      "today"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "successor",
+    "at",
+    "why"
+   ],
+   "type": "object"
+  },
+  "formerKeepers": {
+   "items": {
+    "minLength": 1,
+    "type": "string"
+   },
+   "minItems": 1,
+   "type": "array"
+  },
   "hidden": {
    "items": {
     "additionalProperties": false,
@@ -992,6 +1154,14 @@
     "type": "object"
    },
    "type": "array"
+  },
+  "keeper": {
+   "minLength": 1,
+   "type": "string"
+  },
+  "keeperGen": {
+   "minimum": 1,
+   "type": "integer"
   },
   "open": {
    "items": {

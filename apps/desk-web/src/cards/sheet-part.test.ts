@@ -123,6 +123,14 @@ describe('the part as the page holds it', () => {
     expect(part.view([])).toMatchObject({ model: null, unreadable: true });
   });
 
+  // The branch review: a sheet that fell back, opened with nothing remembered on the device, says what it withdrew
+  it('holds the questions a fallback withdrew, from page 0, as withdrawn closings of its model', () => {
+    const part = new SheetPart();
+    const withdrawn = [{ id: 'q1', revision: 1, at: '2026-11-30T09:00:00.000Z', header: 'Auth method' }];
+    expect(part.take(body({ ...page('e', 0, 1, []), withdrawn }))).toBe(true);
+    expect(part.view([]).model?.closed).toEqual({ q1: { how: 'withdrawn', reason: 'moved', at: '2026-11-30T09:00:00.000Z', revision: 1, asker: 'main', header: 'Auth method' } });
+  });
+
   it('leaves a body that is not the part’s', () => {
     const part = new SheetPart();
     expect(part.take({ sheet: { state: 'page' } })).toBe(false);

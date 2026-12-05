@@ -1,12 +1,22 @@
 import type { Machine } from './objects/machine';
 import type { Project } from './objects/project';
+import { isSiteHost, STORE_SITES_MAX } from 'org-protocol';
 import type { Registry } from './objects/registry';
+import type { Store } from './objects/store';
 import { HEARTBEAT_MS } from './protocol/machine';
 
 export interface Env {
   PROJECT: DurableObjectNamespace<Project>;
   MACHINE: DurableObjectNamespace<Machine>;
   REGISTRY: DurableObjectNamespace<Registry>;
+  /** The hosted store's copy of each machine (objects/store.ts), bound in every deploy whether the store is on or not. */
+  STORE: DurableObjectNamespace<Store>;
+  /** The store's files: the deployment's own bucket, bound by the deploy tool (absent where it binds none). */
+  STORE_BYTES?: R2Bucket;
+  /** The store's switch: `on` turns it on, anything else leaves it off (`storeConfig`). */
+  STORE_ON?: string;
+  /** The hosted site's hosts, a comma list (a deploy input, never written into the repository); empty for none. */
+  STORE_SITES?: string;
   /** The org, created from this configuration on first use with ORG_ADMIN_EMAIL as its admin (never by a first sign-in). */
   ORG_ID: string;
   ORG_NAME: string;
@@ -64,6 +74,20 @@ export function hubConfig(env: Env): HubConfig | null {
 export function heartbeatMs(env: Env): number {
   const configured = /^\d+$/.test(env.HEARTBEAT_MS ?? '') ? Number(env.HEARTBEAT_MS) : NaN;
   return configured >= 100 && configured <= 60_000 ? configured : HEARTBEAT_MS;
+}
+
+/**
+ * The hosted store's configuration: its sites, when the switch is on, the bucket is bound and `STORE_SITES` is a comma
+ * list of at most `STORE_SITES_MAX` distinct hosts that pass `isSiteHost` (none: then only a native device presses);
+ * null otherwise, and the store is off: no welcome says it and no store route answers. Off is not idle: a `Store` that
+ * holds something still lapses and deletes wherever the bucket is bound (objects/store.ts).
+ */
+export function storeConfig(env: Env): { sites: string[] } | null {
+  if (env.STORE_ON !== 'on' || env.STORE_BYTES === undefined) return null;
+  const text = (env.STORE_SITES ?? '').trim();
+  const sites = text === '' ? [] : text.split(',').map((site) => site.trim());
+  if (sites.length > STORE_SITES_MAX || new Set(sites).size !== sites.length || !sites.every(isSiteHost)) return null;
+  return { sites };
 }
 
 /** Headers the Worker sets on the requests it makes to its objects, after verifying who is asking; objects are

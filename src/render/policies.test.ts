@@ -649,10 +649,12 @@ describe('a sealed token’s frame', () => {
     expect(beneathSealedFrame(chain(APP, t.sealed), t.table.sealedOf)).toBe(false); // released: no longer sealed
   });
 
-  it('passes an https: and a ws: request to a public address, and cancels file:, chrome:, another token and a plain local one', () => {
+  it('passes an https: and a wss: request to a public address, and cancels plain http: and ws: to one, file:, chrome:, another token and a local one', () => {
     const t = tokens();
     const frame = chain(APP, t.sealed);
-    for (const url of ['https://cdn.example.com/lib.js', 'http://example.com/', 'ws://example.com/socket', 'wss://example.org/socket', 'https://8.8.8.8/']) expect(from(url, frame, t.table.sealedOf), url).toBe(false);
+    for (const url of ['https://cdn.example.com/lib.js', 'wss://example.org/socket', 'https://8.8.8.8/']) expect(from(url, frame, t.table.sealedOf), url).toBe(false);
+    // the owner's https-only ruling, which the frame's policy holds too: main's filter agrees with it
+    for (const url of ['http://example.com/', 'ws://example.com/socket', 'http://8.8.8.8/']) expect(from(url, frame, t.table.sealedOf), url).toBe(true);
     for (const url of ['file:///etc/hosts', 'chrome://settings/', 'ftp://example.com/', t.file, PAGE, 'https://127.0.0.1/', 'http://localhost:5173/']) expect(from(url, frame, t.table.sealedOf), url).toBe(true);
     expect(from(t.sealed, frame, t.table.sealedOf)).toBe(false); // its own token: the owner's check judges it, as any token's
   });
@@ -683,7 +685,7 @@ describe('a sealed token’s frame', () => {
     for (const [address, local] of LOCAL_ADDRESS_CASES) {
       if (!/^(?:https?|wss?):/.test(address)) continue; // the filter passes the web alone: an address of another scheme is cancelled either way
       expect(isLocalAddress(address), address).toBe(local);
-      expect(from(address, frame, t.table.sealedOf), address).toBe(local);
+      expect(from(address, frame, t.table.sealedOf), address).toBe(local || /^(?:http|ws):/.test(address)); // plain http: and ws: never pass
     }
     // the condition's edges, by name
     expect(from('https://172.15.255.255/', frame, t.table.sealedOf)).toBe(false);
@@ -704,6 +706,7 @@ describe('a sealed token’s frame', () => {
   it('cancels a request from a frame that can no longer be read, with an opaque initiator, to a local web address; and leaves the rest as before', () => {
     expect(shouldCancelRequest({ url: 'https://127.0.0.1/', beneath: null, initiatorOrigin: 'null', sealed: null })).toBe(true);
     expect(shouldCancelRequest({ url: 'http://router.lan/', beneath: null, initiatorOrigin: 'null', sealed: null })).toBe(true);
+    expect(shouldCancelRequest({ url: 'ws://127.0.0.1:9000/', beneath: null, initiatorOrigin: 'null', sealed: null })).toBe(true); // plain ws: too: the sealed pass's narrowing leaves this rule every web scheme
     expect(shouldCancelRequest({ url: 'https://example.com/', beneath: null, initiatorOrigin: 'null', sealed: null })).toBe(false);
     expect(shouldCancelRequest({ url: 'https://127.0.0.1/', beneath: null, initiatorOrigin: 'file://', sealed: null })).toBe(false); // the app's own
     expect(shouldCancelRequest({ url: 'https://127.0.0.1/', beneath: null, initiatorOrigin: 'null' })).toBe(false); // no sealed tokens here: as before

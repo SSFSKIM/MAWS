@@ -148,6 +148,8 @@ import { createArtifactsEndpoint, loadEndpointChunk } from './artifacts-endpoint
 import { ENDPOINT_CHANNEL_BASE, ENDPOINT_STOP_MS, loadEndpointModule, NO_ENDPOINT_MODULE, spineChannel, type CheckoutSource, type DaemonServices, type EndpointExtras, type EndpointModule } from './endpoint-seam';
 import { spineProjects } from './projects-seam'; // the project registry
 import { sheetSeam, sheetWaitingSeam } from './sheet-seam'; // the question sheet's C6.1; C6.3: what waits, and the watch outside the spine
+import { storeExtras } from './store-seam'; // the hosted store's H2: the kinds the machine keeps on the hub (none yet)
+import { fleetExtras } from './fleet-seam'; // Fleet View's FV2: its two kinds, behind MAWS_FLEET_STORE
 import { remoteRegistrationName, sheetReachSink } from './sheet-reach'; // the question sheet's C6.4: the cards registration's file
 import { createServicesFront, ENDPOINT_EVENTS, spineTakes } from './front';
 import { tellEngineHandover } from './engine-handover-event'; // P5 O16 M3c fix wave 2
@@ -410,7 +412,12 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
   const sameDirectory = (a: string, b: string) => realpathOr(a) === realpathOr(b);
   const defaultProfile = sameDirectory(profileDir, defaultProfileDir(platform, env, homedir()));
   const sheetReach = sheetReachSink({ home: sheetHome, name: remoteRegistrationName(defaultProfile, profileDir), pid: process.pid, now: () => Date.now(), log: (line) => log(`[sheet reach] ${line}`) });
-  const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach };
+  // The hosted store (store-seam.ts): the kinds the machine keeps on the hub, each reading through the spine loaded as
+  // an event. None yet, so the endpoint builds no store engine and its hello is what it was.
+  const store = storeExtras({ ensure: (reason) => spine.ensure(reason), root: () => spine.root() }, [], log);
+  // Fleet View (fleet-seam.ts, F2): its two kinds, only where `MAWS_FLEET_STORE` asks for them (off at landing)
+  const fleet = fleetExtras({ ensure: (reason) => spine.ensure(reason) }, env, log);
+  const extras: EndpointExtras = { projects, projectsSource, sheetBindings: sheetSeam(() => spine.root()), sheets: sheetWaiting, sheetReach, ...store, ...fleet };
   const endpoint = options.endpoint === undefined ? loadEndpointModule(buildId, extras, deferredLoadRefused) : typeof options.endpoint === 'function' ? options.endpoint(extras) : options.endpoint;
   // The machine's enrollment, the endpoint's in process (D16, D38): machine.identity's project and the spine's org projects
   const enrollment = () => machineEnrollment(() => endpoint?.enrollment() ?? null);

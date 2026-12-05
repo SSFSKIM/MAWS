@@ -170,6 +170,14 @@ export type SessionRanks = {
    */
   holds(placement: Placement | LaneASession | SheetPlacement, grade: SessionRank): boolean;
   /**
+   * The question sheet's C7 (a sheet pair's visibility, channel-view.ts): whether a lane's rule applies to the placed
+   * session at all, a fact of the session and never of the member: a record ranks it (`holds`'s), or, on lane B, sminos
+   * holds a lane B member of its engine session whose record is withheld under the app session for want of a durable
+   * hand-off mark (it applies, and `holds` fails). False for a null placement or once not `current`. A ranks object
+   * without it places nothing.
+   */
+  placed?(placement: Placement | LaneASession): boolean;
+  /**
    * The question sheet's C6.3 (V2): whether the member owns the placed session (one of its owners, or of the machine's
    * where its record names `@machine`; a share at `manage` is not ownership), read as `holds` reads; false for a null
    * placement or once not `current`. A ranks object without it owns nothing.
@@ -245,13 +253,14 @@ const decided = (decision: Decision): Standing => ({ decision });
 /** UX wave U9 (M2): the rows that fork their target session, which the caller must also view (step 4). */
 const FORKS: ReadonlySet<string> = new Set(['session.fork']);
 const standingOf = (record: SessionRecord | null) => (record === null ? null : JSON.stringify([record.owners, record.access ?? 'listed', record.shares ?? []]));
+// C6.3 (the branch review): a decision's reads write nothing (`peek`), so no caller, below the floor or not, causes a write
+const peekRecord = (records: RecordSource, target: SessionTarget): SessionRecord | null => (records.peek !== undefined ? records.peek(target) : records.record(target));
 /**
  * P5 O12 M11: the record a decision reads of `target`: the source's, else, for a lane B session spawned by `launchedBy`'s
  * member whose app session the source has never seen a record for, the bridge, its spawner its only owner.
  */
 function recordOf(records: RecordSource, target: SessionTarget, launchedBy: Spawner | undefined): SessionRecord | null {
-  // C6.3 (the branch review): a decision's reads write nothing (`peek`), so no caller, below the floor or not, causes a write
-  const record = records.peek !== undefined ? records.peek(target) : records.record(target);
+  const record = peekRecord(records, target);
   if (record !== null || target.lane !== 'B' || launchedBy === undefined) return record;
   if ((records.peekHandedOff !== undefined ? records.peekHandedOff(target) : records.handedOff?.(target)) !== false) return record;
   return { session: target.session, lane: 'B', owners: [launchedBy.member], access: 'private' };
@@ -452,13 +461,16 @@ export class Authorizer {
       return {
         current,
         holds: (placement, grade) => placement !== null && current() && rankAtLeast(sessionRank(recordOf(records, placement.target, 'launchedBy' in placement ? placement.launchedBy : undefined), member, owners), grade),
+        // the question sheet's C7: a lane B member read under no app session skips the hand-off condition (members.ts' `peek`)
+        placed: (placement) =>
+          placement !== null && current() && (recordOf(records, placement.target, 'launchedBy' in placement ? placement.launchedBy : undefined) !== null || (placement.target.lane === 'B' && peekRecord(records, { ...placement.target, appSessionId: '' }) !== null)),
         // the question sheet's C6.3 (V2): ownership, read where `holds` reads
         owns: (placement) => placement !== null && current() && owns(recordOf(records, placement.target, 'launchedBy' in placement ? placement.launchedBy : undefined), member, owners),
         ownsMachine: () => current() && owners.includes(member),
         holdsRight: (grade) => current() && rights.includes(grade),
       };
     }
-    return { current: () => false, holds: () => false, owns: () => false, ownsMachine: () => false, holdsRight: () => false };
+    return { current: () => false, holds: () => false, placed: () => false, owns: () => false, ownsMachine: () => false, holdsRight: () => false };
   }
 
   /** What a decision rests on beyond the records it reads: the head, the certificates, the policy and the grant ledger. */

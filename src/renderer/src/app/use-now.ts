@@ -27,6 +27,9 @@ function subscribe(listener: () => void): () => void {
 
 export const useNow = (): number => useSyncExternalStore(subscribe, () => now);
 
+/** The same clock as a store, for a reader that holds still while it is not shown (`useWhileShown`). */
+export const nowClock = { getState: (): number => now, subscribe };
+
 /**
  * The same clock rounded down to a multiple of `ms` (a multiple of the 30 s tick): a reader renders again only when the
  * rounded time changes, so an order that depends on the time (the sidebar's fresh-unread window, P5 O7 M10's follow-up)

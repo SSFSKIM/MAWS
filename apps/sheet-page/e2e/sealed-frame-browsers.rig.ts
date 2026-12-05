@@ -48,7 +48,7 @@ interface Result {
   frameOrigin: string | null; // `self.origin` in the frame, by its own report
   press: { isActive: boolean | null; activeIsFrame: boolean } | null; // what the parent saw when the press's post arrived
   control: { isActive: boolean | null } | null; // what it saw for the post with no press
-  k42: boolean | null; // the press left no live activation: this browser needs K42's bar
+  k42: boolean | null; // the press would not open (no live activation, or the frame not focused): this browser needs K42's bar
 }
 
 // The setup, run in the page as one script: the listener (recording only), the pairing with the code `mawsd sheet pair`
@@ -81,7 +81,9 @@ function resultOf(browser: string, version: string, frameUrl: string, records: F
     frameOrigin: typeof report?.origin === 'string' ? report.origin : null,
     press: press ? { isActive: press.isActive, activeIsFrame: press.activeIsFrame } : null,
     control: control ? { isActive: control.isActive } : null,
-    k42: press ? press.isActive !== true : null,
+    // the parent opens only when the press's activation is live and the frame is the focused element (Y27), so a press
+    // missing either leaves this browser to K42's fallback
+    k42: press ? !(press.isActive === true && press.activeIsFrame === true) : null,
   };
 }
 
@@ -177,17 +179,21 @@ class WebDriver {
     const port = await freePort();
     const driver = spawn('/usr/bin/safaridriver', ['-p', String(port)], { stdio: 'ignore' });
     const base = `http://127.0.0.1:${port}`;
-    for (const end = Date.now() + 15_000; ; await pause(200)) {
-      if (ended(driver)) throw new Error(`safaridriver exited ${driver.exitCode ?? driver.signalCode}: is it enabled (safaridriver --enable)?`);
-      if (Date.now() > end) throw new Error('safaridriver did not answer in 15 s');
-      if ((await fetch(`${base}/status`, { signal: AbortSignal.timeout(2_000) }).catch(() => null))?.ok) break;
-    }
-    const opened = (await (await fetch(`${base}/session`, { method: 'POST', signal: AbortSignal.timeout(60_000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ capabilities: { alwaysMatch: { browserName: 'safari' } } }) })).json()) as { value: { sessionId?: string; capabilities?: { browserVersion?: string }; message?: string } };
-    if (!opened.value.sessionId) {
+    // whatever fails between the spawn and a session (a /status that never answers, a /session that times out, an answer
+    // that is not JSON) stops the driver before it is thrown, so no safaridriver outlives the rig
+    try {
+      for (const end = Date.now() + 15_000; ; await pause(200)) {
+        if (ended(driver)) throw new Error(`safaridriver exited ${driver.exitCode ?? driver.signalCode}: is it enabled (safaridriver --enable)?`);
+        if (Date.now() > end) throw new Error('safaridriver did not answer in 15 s');
+        if ((await fetch(`${base}/status`, { signal: AbortSignal.timeout(2_000) }).catch(() => null))?.ok) break;
+      }
+      const opened = (await (await fetch(`${base}/session`, { method: 'POST', signal: AbortSignal.timeout(60_000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ capabilities: { alwaysMatch: { browserName: 'safari' } } }) })).json()) as { value: { sessionId?: string; capabilities?: { browserVersion?: string }; message?: string } };
+      if (!opened.value.sessionId) throw new Error(`no Safari session: ${opened.value.message ?? JSON.stringify(opened.value)}`);
+      return new WebDriver(base, driver, opened.value.sessionId, opened.value.capabilities?.browserVersion ?? 'unknown');
+    } catch (error) {
       await stopChild(driver);
-      throw new Error(`no Safari session: ${opened.value.message ?? JSON.stringify(opened.value)}`);
+      throw error;
     }
-    return new WebDriver(base, driver, opened.value.sessionId, opened.value.capabilities?.browserVersion ?? 'unknown');
   }
 
   async send(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown, ms = 60_000): Promise<unknown> {

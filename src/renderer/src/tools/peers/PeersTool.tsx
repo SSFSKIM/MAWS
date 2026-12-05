@@ -1,0 +1,139 @@
+// The Peers tool (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6; R2): one single-instance, pinnable tool
+// beside Agents, whose body is the shown session's peers (and, from M3, one peer's conversation; Back is a state change,
+// the host sees one tab). Its state is a small handle holding an immutable snapshot the body reads through
+// useSyncExternalStore, modelled on the Agents tool's (`SubagentsHandle`): its view state belongs to one session and
+// resets when a pinned tab's session changes under it.
+//
+// While the tab is in view (selected, the panel not collapsed or covered, and the window's document not hidden) the body
+// shows its session through the store (`showPeers`): main holds the machine's listing for it and the list is asked for,
+// and again at each raise. A turn of the shown session that ends while in view is said to main (`peers.touch`), since a
+// spawn is made inside a turn. The turn's end is the session's digest leaving a busy phase (working, starting, waiting)
+// for a settled one (idle, exited, failed): the one turn signal the window holds for every session of this Mac whatever
+// runs it, MAWS's engine or a bridge. `lastTurnEndedAt` is not one: for a terminal's session the index takes it from the
+// transcript's last record, which a prompt or a tool's result inside the turn moves. A session with no digest (another
+// machine's) says none; its spawns reach the listing by their arrival.
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import type { SessionDigest } from '@shared/ipc/schema';
+import { useShown } from '../../app/shown';
+import type { AppSessionId } from '@shared/graph/ids';
+import type { PanelTool, PanelToolContext } from '../../panel/tool';
+import { useSessions } from '../../stores/sessions';
+import { PEERS_COPY } from './copy';
+import { ENDED_AT_FIRST, PeerList } from './PeerList';
+import { PeersIcon } from './PeersIcon';
+import { showPeers, touchPeers } from './store';
+
+export const PEERS_TOOL_ID = 'peers';
+
+// `peer`, a peer's target to open, is the drill-in's (M3); `appSessionId`, the session the selection belongs to, so a
+// pinned tab holding another session's view follows it first.
+export interface PeersParams {
+  peer?: AppSessionId;
+  appSessionId?: AppSessionId;
+}
+
+export interface PeersState {
+  appSessionId: AppSessionId | null; // the session the view state belongs to
+  endedOpen: boolean;
+  endedShown: number;
+  scrollTop: number;
+}
+
+const AT_FIRST = { endedOpen: false, endedShown: ENDED_AT_FIRST, scrollTop: 0 } as const;
+
+export class PeersHandle {
+  private state: PeersState;
+  private readonly listeners = new Set<() => void>();
+
+  constructor(appSessionId: AppSessionId | null, params: PeersParams | undefined) {
+    this.state = { appSessionId, ...AT_FIRST };
+    this.open(params);
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+  snapshot = () => this.state;
+
+  private update(patch: Partial<PeersState>): void {
+    this.state = { ...this.state, ...patch };
+    this.listeners.forEach((listener) => listener());
+  }
+
+  // X5's `open`: the session the params name is followed; the list is what it shows until M3 opens a peer.
+  open = (params: PeersParams | undefined) => {
+    if (params?.appSessionId !== undefined) this.follow(params.appSessionId);
+  };
+
+  toggleEnded = () => this.update({ endedOpen: !this.state.endedOpen });
+
+  showMoreEnded = (count: number) => this.update({ endedShown: count });
+
+  setScrollTop = (scrollTop: number) => {
+    if (scrollTop !== this.state.scrollTop) this.update({ scrollTop });
+  };
+
+  // A pinned tab's session changed under it: that session's list, with the fold and scroll reset (the rows opened under
+  // a peer are that session's own, `useOpenPeers`). No session shown (the Overview) changes nothing.
+  follow = (appSessionId: AppSessionId | null) => {
+    if (appSessionId === null || appSessionId === this.state.appSessionId) return;
+    this.update({ appSessionId, ...AT_FIRST });
+  };
+
+  dispose = () => {}; // what the tab holds of main (the watch) is the body's, released as it stops showing
+}
+
+const BUSY: ReadonlySet<SessionDigest['phase']> = new Set(['working', 'starting', 'waiting']);
+const SETTLED: ReadonlySet<SessionDigest['phase']> = new Set(['idle', 'exited', 'failed']);
+
+// The shown session's turn ends are said while the tool shows it: its digest going from busy to settled.
+function useTurnEnds(appSessionId: AppSessionId | null, inView: boolean): void {
+  const phase = useSessions((s) => (appSessionId === null ? null : (s.digests.get(appSessionId)?.phase ?? null)));
+  const seen = useRef<{ appSessionId: AppSessionId | null; phase: SessionDigest['phase'] | null } | null>(null);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = { appSessionId, phase };
+    if (!inView || appSessionId === null || before === null || before.appSessionId !== appSessionId) return;
+    if (before.phase !== null && BUSY.has(before.phase) && phase !== null && SETTLED.has(phase)) touchPeers(appSessionId);
+  }, [appSessionId, phase, inView]);
+}
+
+function PeersBody({ state, ctx }: { state: PeersHandle; ctx: PanelToolContext }) {
+  const snapshot = useSyncExternalStore(state.subscribe, state.snapshot);
+  const { appSessionId } = ctx;
+  const shown = useShown(); // a hidden window holds nothing of main's either
+  const visible = ctx.visible && shown;
+  useEffect(() => state.follow(appSessionId), [state, appSessionId]);
+  useEffect(() => (appSessionId !== null && visible ? showPeers(appSessionId) : undefined), [appSessionId, visible]);
+  useTurnEnds(appSessionId, visible);
+  if (appSessionId === null) {
+    return <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{PEERS_COPY.noSession}</p>;
+  }
+  const own = snapshot.appSessionId === appSessionId; // until the follow lands, another session's view state is not shown
+  const view = own ? snapshot : { ...AT_FIRST };
+  return (
+    <PeerList
+      key={appSessionId} // another session's list mounts afresh, its scroll restored from this session's state
+      appSessionId={appSessionId}
+      handle={state}
+      endedOpen={view.endedOpen}
+      endedShown={view.endedShown}
+      scrollTop={view.scrollTop}
+      inView={visible}
+    />
+  );
+}
+
+export const peersTool: PanelTool<PeersHandle, PeersParams> = {
+  id: PEERS_TOOL_ID,
+  title: PEERS_COPY.title,
+  icon: PeersIcon,
+  pinnable: true,
+  multiInstance: false,
+  createState: (init) => new PeersHandle(init.appSessionId, init.params),
+  open: (state, params) => state.open(params),
+  beforeClose: () => Promise.resolve(true),
+  dispose: (state) => state.dispose(),
+  render: PeersBody,
+};

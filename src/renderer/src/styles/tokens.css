@@ -12,6 +12,10 @@
   /* W2 (B2): the user bubble's ground, Codex's: the text colour at 5 percent, so it follows the theme's --fg */
   --bg-user-message: color-mix(in oklab, var(--fg) 5%, transparent);
   --accent: #c9663f; --accent-soft: rgba(201,102,63,0.14);
+  /* UX wave U3b, landing 2 (decision 31): find's marks, read on every ground a match lands on (prose, inline code, a code
+     block, the owner's bubble, a call's line): every match the accent at 26 % under --fg text; the current one the accent
+     taken 15 % toward --fg under --bg-raised text, 4.84:1 */
+  --find-mark: rgba(201,102,63,0.26); --find-current: #ad5b3a;
   --success: #1f8f55; --warning: #b86a1a; --danger: #c93b3b; --info: #3b6fd1;
   --diff-add-bg: rgba(31,143,85,0.14); --diff-del-bg: rgba(201,59,59,0.12);
   /* W8 (T1): the light sweep over a live thinking label, Codex's `#ffffffbf` in either theme (its cadenced shimmer,
@@ -81,6 +85,7 @@
   --border: rgba(255,255,255,0.09); --border-strong: rgba(255,255,255,0.16);
   --fg: #e8e6e3; --fg-muted: rgba(232,230,227,0.62); --fg-faint: rgba(232,230,227,0.40);
   --accent: #d97757; --accent-soft: rgba(217,119,87,0.16);
+  --find-mark: rgba(217,119,87,0.30); --find-current: #dd886c; /* UX wave U3b, landing 2 (decision 31) */
   --success: #4cc38a; --warning: #f0a35e; --danger: #f26d6d; --info: #7aa2f7;
   --diff-add-bg: rgba(76,195,138,0.16); --diff-del-bg: rgba(242,109,109,0.16);
   /* W2 (C1): Codex's dark composer edge, a faint inner light instead of a shadow */

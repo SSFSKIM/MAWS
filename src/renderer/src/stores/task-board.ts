@@ -41,6 +41,7 @@ import type { BoardRead, TaskRead } from '@shared/task-board/model';
 import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, takesFilesOf as takesFilesOfReads, takesReopenOf as takesReopenOfReads, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
 import { DEFAULT_BOARD_VIEW, readBoardView, type BoardView } from '@shared/task-board/view';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../task-board';
+import { sameValue } from './same'; // perf-under-load M7
 
 export type { ReadMark, ReadTrouble } from '@shared/task-board/reads';
 
@@ -208,7 +209,9 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
         set({ trouble: answer.trouble });
         return readPlaced();
       }
-      set({ board: answer.value, trouble: null, marks: { ...get().marks, board: mark } });
+      // perf-under-load M7 (board 951): the same board again keeps the snapshot held, so nothing that reads it re-derives
+      const board = sameValue(get().board, answer.value) ? get().board : answer.value;
+      set({ board, trouble: null, marks: { ...get().marks, board: mark } });
       readPlaced();
     });
   }
@@ -216,7 +219,8 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   function readClosed(): void {
     reader.run(reads.closed, () => closedShown && onScreen(), () => asked(() => client.invoke('taskBoard.closed', {})), (answer, mark) => {
       if (!answer.ok) return set({ closedTrouble: answer.trouble });
-      set({ closed: answer.value, closedTrouble: null, marks: { ...get().marks, closed: mark } });
+      const closed = sameValue(get().closed, answer.value) ? get().closed : answer.value; // M7: as the board's
+      set({ closed, closedTrouble: null, marks: { ...get().marks, closed: mark } });
     });
   }
 

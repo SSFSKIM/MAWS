@@ -7,7 +7,7 @@ import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createHeldCopies, createUploads, namelessFile, UPLOADS_MAX, writeAll, type Fetched, type OpenCopy } from './files';
+import { createHeldCopies, createUploads, HELD_MAX_HANDLES, namelessFile, UPLOADS_MAX, writeAll, type Fetched, type OpenCopy } from './files';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -140,6 +140,68 @@ describe('the held copies', () => {
     await inTimeFirst;
     expect(inTime.asked).toEqual(['first', 'second']);
     inTime.copies.stop();
+  });
+
+  // The B7a review: many small files must not exhaust the daemon's descriptors while the bytes sit far under their bound
+  it('holds at most its count of open copies, retained and filling, however few bytes they hold: the least lately read idle one closed for a new fill', async () => {
+    expect(HELD_MAX_HANDLES).toBe(64);
+    let open = 0;
+    let most = 0;
+    const counted: OpenCopy = async (dir) => {
+      const handle = await namelessFile(dir);
+      open += 1;
+      most = Math.max(most, open);
+      const close = handle.close.bind(handle);
+      handle.close = async () => {
+        open -= 1;
+        return close();
+      };
+      return handle;
+    };
+    const asked: string[] = [];
+    const copies = createHeldCopies({
+      dir: tempDir(),
+      idleMs: 60_000,
+      maxBytes: 1_000_000, // the bytes are never the bound here
+      reserve: 250,
+      maxHandles: 3,
+      open: counted,
+      fetch: async (id, into) => {
+        asked.push(id);
+        await writeAll(into, pngOf(200), 0);
+        return { ok: true, bytes: 200 };
+      },
+    });
+    for (const id of ['a', 'b', 'c', 'd', 'e']) expect(await copies.page(id, 0, 8)).toMatchObject({ ok: true });
+    await sleep(20); // the closes settle
+    expect(most).toBeLessThanOrEqual(3);
+    expect(open).toBeLessThanOrEqual(3);
+    await copies.page('a', 0, 8);
+    expect(asked).toEqual(['a', 'b', 'c', 'd', 'e', 'a']); // a was closed for room, and fetched again
+    copies.stop();
+  });
+
+  it('answers a miss `failed` past its wait when every open copy is being filled, the count reached, as the byte bound does', async () => {
+    const asked: string[] = [];
+    const copies = createHeldCopies({
+      dir: tempDir(),
+      idleMs: 60_000,
+      maxBytes: 1_000_000,
+      reserve: 250,
+      maxHandles: 1,
+      waitMs: 50,
+      fetch: async (id, into) => {
+        asked.push(id);
+        if (id === 'first') await sleep(300);
+        await writeAll(into, pngOf(100), 0);
+        return { ok: true, bytes: 100 };
+      },
+    });
+    const first = copies.page('first', 0, 8);
+    expect(await copies.page('second', 0, 8)).toEqual({ ok: false, why: 'failed' });
+    await first;
+    expect(asked).toEqual(['first']);
+    copies.stop();
   });
 
   it('answers the misses still waiting `failed` when stopped, and fills nothing after', async () => {

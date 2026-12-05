@@ -14,8 +14,8 @@
 #   --allow-head   deploy a HEAD that is not origin/master's (a hotfix), still named by --confirm
 #   --dry-run      check everything, print what would run, run none of it
 # Environment (README "Production runs"): DESK_PRODUCTION_SECRETS, the directory holding CF_ACCESS_SETUP_TOKEN and
-# CF_DESK_HUB_SERVICE_TOKENS; DESK_PRODUCTION_DIR, where the log goes; DESK_HEAVY_WRAPPER, a command prefix for the web
-# build (a slot limiter, say).
+# CF_DESK_HUB_SERVICE_TOKENS, and STORE_SITES where the hosted store is on (README "The hosted store"); DESK_PRODUCTION_DIR,
+# where the log goes; DESK_HEAVY_WRAPPER, a command prefix for the web build (a slot limiter, say).
 readonly PRODUCTION_WORKER=desk-hub
 readonly PRODUCTION_HOST=desk-hub.opencognita-platform.workers.dev
 readonly PRODUCTION_ORG=ssfskim
@@ -77,10 +77,14 @@ fi
 [[ -r $S/CF_ACCESS_SETUP_TOKEN && -r $S/CF_DESK_HUB_SERVICE_TOKENS ]] || { print -r -- "the two tokens are not readable in $S (DESK_PRODUCTION_SECRETS): stop. Nothing was deployed."; exit 2; }
 ASSETS=$D/apps/desk-web/dist
 DEPLOY=(deployment deploy --config deploy/config.json --assets $ASSETS --web $label)
+# The hosted site's hosts, a deploy input kept beside the tokens, handed over with them when the file is there (one line,
+# comma-separated; a line break is taken as a comma).
+sites=()
+[[ -r $S/STORE_SITES ]] && sites=("DESK_STORE_SITES=${$(cat $S/STORE_SITES)//$'\n'/,}")
 print -r -- "config: $PRODUCTION_WORKER (production); checkout $D clean $at"
 if (( dry )); then
   print -r -- "would run: VITE_DESK_WEB_BUILD=$label ${DESK_HEAVY_WRAPPER:+$DESK_HEAVY_WRAPPER }pnpm --filter desk-web build"
-  print -r -- "would run: $DEPLOY (CF_ACCESS_SETUP_TOKEN and CF_DESK_HUB_SERVICE_TOKENS on its stdin, from DESK_PRODUCTION_SECRETS)"
+  print -r -- "would run: $DEPLOY (CF_ACCESS_SETUP_TOKEN and CF_DESK_HUB_SERVICE_TOKENS${sites:+, and DESK_STORE_SITES from STORE_SITES,} on its stdin, from DESK_PRODUCTION_SECRETS)"
   print -r -- "would wait: up to 2 minutes for https://$PRODUCTION_HOST to carry hub@$head"
   print -r -- "dry run: nothing was run"
   exit 0
@@ -102,7 +106,7 @@ VITE_DESK_WEB_BUILD=$label ${=DESK_HEAVY_WRAPPER} pnpm --filter desk-web build 2
 # config.json is, so the config checked above is still the one deployed.
 [[ $(git -C $D rev-parse HEAD) == $full && -z "$(git -C $D status --porcelain --untracked-files=no)" ]] \
   || { print -r -- "$D moved during the build (HEAD $(git -C $D rev-parse --short=8 HEAD), confirmed $head, or uncommitted changes): stop. Nothing was deployed." | tee -a $LOG; exit 3; }
-printf '%s\n' "CF_ACCESS_SETUP_TOKEN=$(cat $S/CF_ACCESS_SETUP_TOKEN)" "CF_DESK_HUB_SERVICE_TOKENS=$(cat $S/CF_DESK_HUB_SERVICE_TOKENS)" \
+printf '%s\n' "CF_ACCESS_SETUP_TOKEN=$(cat $S/CF_ACCESS_SETUP_TOKEN)" "CF_DESK_HUB_SERVICE_TOKENS=$(cat $S/CF_DESK_HUB_SERVICE_TOKENS)" "${sites[@]}" \
   | pnpm --filter desk-hub $DEPLOY 2>&1 \
   | perl -ne 'print if /^wrangler target / || !/token|secret|bearer|eyJ/i' | tee -a $LOG | tail -30
 rc=${pipestatus[2]}
