@@ -46,6 +46,13 @@ export function stubSpec(stub: StubEngine, appSessionId: string, fixture: string
   return { ...launchDefaults(appSessionId as AppSessionId, '/tmp/maws-e2e-stub'), gateway: 'direct', ...over, appSessionId: appSessionId as AppSessionId, resume, sessionId: sessionId as LaunchSpec['sessionId'], replay: null };
 }
 
+// A journal for a later launch MAWS makes itself of the engine session `engineSessionId` (MAWS #974: a resume, the first
+// keystroke's or the held reader's). The stub reports the journal's recorded session id, not the one a launch pinned,
+// so the record holds the recorded id and the resume names it (`--resume <id>`): its journal goes under that id.
+export function stubResumeJournal(stub: StubEngine, engineSessionId: string, fixture: string): void {
+  copyFileSync(resolve(REPO_ROOT, fixture), join(stub.fixtures, `${engineSessionId}.jsonl`));
+}
+
 // `launchReady`'s counterpart: launched on the stub, and ready.
 export async function stubLaunchReady(page: Page, stub: StubEngine, appSessionId: string, fixture: string, over: Partial<LaunchSpec> = {}): Promise<void> {
   expect(value(await invoke(page, 'session.launch', { spec: stubSpec(stub, appSessionId, fixture, over) }))).toMatchObject({ status: 'launching' });

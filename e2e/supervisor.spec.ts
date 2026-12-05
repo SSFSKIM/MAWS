@@ -1573,7 +1573,8 @@ test('(n) perf-under-load M14: the session on screen stays live; idle in a backg
     const row = await rowOf(page, id);
     await expect(row.locator('[data-released-mark]')).toHaveAttribute('title', /while idle/);
     await expect.poll(() => isAlive(pid!), { timeout: 10_000, message: 'the released engine is gone' }).toBe(false);
-    const { launchId } = await statusOf(page, id);
+    const { launchId, engineSessionId } = await statusOf(page, id);
+    s.stubResume(engineSessionId!, fixture); // the resume's journal, under the engine session the record holds
 
     // its tab in front again: the first keystroke starts it, before anything is sent
     await showSession(page, id);
@@ -1615,10 +1616,12 @@ async function heldResumes(name: string, kind: 'say' | 'send'): Promise<void> {
       await s.ready(page);
       const id = await s.record(page);
       await showSession(page, id);
-      await s.launchSession(page, id, withReply(turnsJournal(s.root, name, 1)), { cwd: s.repo });
+      const fixture = withReply(turnsJournal(s.root, name, 1));
+      await s.launchSession(page, id, fixture, { cwd: s.repo });
       value(await invoke(page, 'session.send', { appSessionId: id, content: 'turn 1' }));
       await expect.poll(async () => (await eventsOf(page, id)).some((e) => e.kind === 'turn.ended'), { timeout: 30_000, message: 'its turn ends' }).toBe(true);
       const engineSessionId = (await statusOf(page, id)).engineSessionId!;
+      s.stubResume(engineSessionId, fixture); // the held reader's resume plays it, under the engine session the record holds
 
       // released in a background tab, as M14's case (n), sminos told first
       await newChatTab(page, s.repo);

@@ -30,7 +30,7 @@ import { invoke, launchReady, value } from './c7-replay';
 import { launchMaws, onLaunched, REPO_ROOT, type MawsLaunch } from './launch';
 import { killScratchProcesses } from './processes';
 import { tmpSocketDirOf } from './supervisor-socket';
-import { stubLaunchReady, writeStubEngine, type StubEngine, type StubSceneOptions } from './stub-engine'; // P5 O16 M2b
+import { stubLaunchReady, stubResumeJournal, writeStubEngine, type StubEngine, type StubSceneOptions } from './stub-engine'; // P5 O16 M2b
 import { createRedactor } from '../../test/live/support/public-evidence.mjs'; // P5 O16 M3c
 
 // C3's permission round trip: a prompt, ~44 `in` rows, a Bash `can_use_tool` (seq 49) the replay holds at until it is
@@ -140,6 +140,12 @@ export class Scratch {
     mkdirSync(project, { recursive: true });
     const row = { parentUuid: null, isSidechain: false, type: 'user', message: { role: 'user', content: 'supervisor e2e session' }, uuid: randomUUID(), timestamp: '2026-10-06T10:00:00.000Z', cwd: this.repo, sessionId: this.engineId, version: '2.1.283' };
     writeFileSync(join(project, `${this.engineId}.jsonl`), `${JSON.stringify(row)}\n`);
+  }
+
+  // MAWS #974: the journal a later resume of `engineSessionId` plays on the stub (stub-engine.ts `stubResumeJournal`)
+  stubResume(engineSessionId: string, fixture: string): void {
+    if (this.stub === null) throw new Error('stubResume: the case runs no stub engine');
+    stubResumeJournal(this.stub, engineSessionId, fixture);
   }
 
   // The repository trusted in the engine's store, as a person's first start there leaves it: a resume runs only in a
