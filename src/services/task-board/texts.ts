@@ -10,8 +10,11 @@
 // It runs nothing. The open tasks are the watch's held snapshot (./watch.ts), taken at each of its reads. The closed ones
 // are those the reads a window made said were closed, handed here by ./register.ts: a closed list (`taskBoard.closed`)
 // and a task's own read (`taskBoard.task`), as a closed card's link is pressed only on a card a window drew from one of
-// them. They are kept by task, each at the latest revision read of it. A task an open read lists at that revision or
-// later is no longer a closed one, and its closed copy goes: a reopened task's body, revised, is the one that counts.
+// them. They are kept by task, ordered by the board's `seq` each read carries (a revision does not order them: a close
+// moves the `seq` alone): a closed copy is taken only from a read at or after the latest open read that listed the task,
+// and after the copy held, so one taken before a reopen and answered after it puts nothing back; an open read drops it
+// only from a later `seq`, so a reopened task's body, revised, is the one that counts, and one taken before a close and
+// answered after it drops nothing.
 // One that leaves the closed list (pruned after its days) keeps what it said, as a transcript keeps what was written. A
 // read that failed changes nothing; a snapshot the watch could not read holds nothing, closed tasks included.
 import type { AppSessionId } from '@shared/graph/ids';
@@ -53,7 +56,8 @@ function writtenOf(task: BoardTask): Written[] {
 
 export function createTaskTexts(deps: TaskTextsDeps): TaskTexts {
   let open: Written[] = [];
-  const closed = new Map<string, { revision: number; written: Written[] }>(); // by task
+  const closed = new Map<string, { seq: number; written: Written[] }>(); // by task, with the `seq` of the read it came from
+  const listedOpen = new Map<string, number>(); // by task, the latest `seq` of an open read that listed it
   let seq: number | null = null; // the board's `seq` the open texts are of
   let stopped = false;
 
@@ -65,16 +69,20 @@ export function createTaskTexts(deps: TaskTextsDeps): TaskTexts {
       seq = null;
       return;
     }
-    for (const task of snapshot.tasks) if ((closed.get(task.id)?.revision ?? Infinity) <= task.revision) closed.delete(task.id);
+    for (const task of snapshot.tasks) {
+      listedOpen.set(task.id, Math.max(listedOpen.get(task.id) ?? -1, snapshot.seq));
+      if ((closed.get(task.id)?.seq ?? Infinity) < snapshot.seq) closed.delete(task.id);
+    }
     if (snapshot.seq === seq) return; // a read that found nothing written
     seq = snapshot.seq;
     open = snapshot.tasks.flatMap(writtenOf);
   }
 
-  // A closed task as a window read it, kept unless a later revision of it is held
-  function takeClosedTask(task: BoardTask): void {
-    if ((closed.get(task.id)?.revision ?? -1) > task.revision) return;
-    closed.set(task.id, { revision: task.revision, written: writtenOf(task) });
+  // A closed task as a window's read at the board's `seq` `at` had it, unless an open read that listed it or the closed
+  // copy held is of a later `seq` (one `seq` never lists a task both open and closed, so equal ones do not conflict)
+  function takeClosedTask(task: BoardTask, at: number): void {
+    if ((listedOpen.get(task.id) ?? -1) > at || (closed.get(task.id)?.seq ?? -1) > at) return;
+    closed.set(task.id, { seq: at, written: writtenOf(task) });
   }
 
   const off = deps.watch.onRead(take);
@@ -92,15 +100,16 @@ export function createTaskTexts(deps: TaskTextsDeps): TaskTexts {
       return Promise.resolve(texts);
     },
     takeClosed(read) {
-      if (!stopped && read.ok) read.board.tasks.forEach(takeClosedTask);
+      if (!stopped && read.ok) for (const task of read.board.tasks) takeClosedTask(task, read.board.seq);
     },
     takeTask(read) {
-      if (!stopped && read.ok && read.task !== null && read.task.closed !== null) takeClosedTask(read.task); // an open one is the watch's
+      if (!stopped && read.ok && read.task !== null && read.task.closed !== null) takeClosedTask(read.task, read.seq); // an open one is the watch's
     },
     stop() {
       stopped = true;
       open = [];
       closed.clear();
+      listedOpen.clear();
       off();
     },
   };
