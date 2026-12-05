@@ -7,11 +7,12 @@ import { KINDS_MESSAGE, onMessage, onNotificationClick, onPush, OPEN_MESSAGE, ty
 const REF = 'b0Rj6m2xQ4uVv1n8T3kZfA';
 const taskNotice = { v: 1, store: 'notice', machine: REF, name: 'studio', kind: 'task', record: 't-1', notice: 'notice-0001', line: 'Review the migration', session: null };
 
-function scope(windows: WindowLike[] = []) {
+function scope(windows: WindowLike[] = [], silenced: () => Promise<boolean> = async () => false) {
   const shown: Array<{ title: string; options: NotificationOptions & { data?: unknown } }> = [];
   const opened: string[] = [];
   const worker: WorkerScope = {
     registration: { showNotification: async (title, options) => void shown.push({ title, options: options ?? {} }) },
+    silenced,
     clients: {
       matchAll: async () => windows,
       openWindow: async (url) => void opened.push(url),
@@ -46,6 +47,14 @@ describe('onPush', () => {
     for (const data of [null, { json: () => { throw new SyntaxError('not JSON'); } }, { json: () => ({ ...taskNotice, more: true }) }]) {
       const { worker, shown } = scope();
       await onPush(worker, data);
+      expect(shown).toEqual([{ title: 'Fleet', options: { body: 'Something is waiting for you. Open Fleet.', data: { url: '/' } } }]);
+    }
+  });
+
+  it('shows only the plain prompt while this browser is silenced, and when it cannot tell whether it is', async () => {
+    for (const silenced of [async () => true, () => Promise.reject(new Error('IndexedDB refused'))]) {
+      const { worker, shown } = scope([], silenced);
+      await onPush(worker, { json: () => taskNotice });
       expect(shown).toEqual([{ title: 'Fleet', options: { body: 'Something is waiting for you. Open Fleet.', data: { url: '/' } } }]);
     }
   });

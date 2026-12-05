@@ -1,7 +1,8 @@
 // The service worker's three jobs (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5), written against
 // the few parts of its global scope they touch so the suites can stand in for it: a push becomes one notification drawn
-// from its payload alone; a tap brings an open window to the notification's address, or opens one there; and a page
-// asking which kinds this worker draws is told, over the message channel it sends. Lifted from
+// from its payload alone, or the plain prompt while this browser is silenced (./silence.ts); a tap brings an open window
+// to the notification's address, or opens one there; and a page asking which kinds this worker draws is told, over the
+// message channel it sends. Lifted from
 // apps/desk-web/src/sw/handlers.ts and cut to Fleet's: no badge (FV1 shows no count).
 import { describeStorePush, KINDS_DRAWN, parseStorePush } from './notice';
 
@@ -16,6 +17,8 @@ export type WindowLike = {
 
 export type WorkerScope = {
   registration: { showNotification(title: string, options?: NotificationOptions): Promise<void> };
+  /** Whether a push may show only the plain prompt now (`isSilenced`, read afresh for each push). */
+  silenced(): Promise<boolean>;
   clients: {
     matchAll(options: { type: 'window'; includeUncontrolled: boolean }): Promise<readonly WindowLike[]>;
     openWindow(url: string): Promise<unknown>;
@@ -35,9 +38,11 @@ export type KindsAnswer = { type: typeof KINDS_MESSAGE; kinds: string[] };
 export type PushData = { json(): unknown } | null;
 
 /** Every push shows a notification, one it cannot read included: a push left silent counts against the subscription
- * (iOS revokes it after a few). */
+ * (iOS revokes it after a few). While this browser is silenced, or where the mark cannot be read, it is the plain
+ * prompt: an account that left this browser has none of its notices drawn here. */
 export async function onPush(scope: WorkerScope, data: PushData): Promise<void> {
-  const { title, options } = describeStorePush(parseStorePush(payloadOf(data)));
+  const silenced = await scope.silenced().catch(() => true);
+  const { title, options } = describeStorePush(silenced ? null : parseStorePush(payloadOf(data)));
   await scope.registration.showNotification(title, options);
 }
 

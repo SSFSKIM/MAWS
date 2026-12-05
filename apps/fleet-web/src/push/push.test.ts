@@ -6,7 +6,9 @@
 import { base64urlEncode, type StorePushCall } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 import { StoreRefused, StoreUnreachable } from '../store/client';
-import { memoryPushMarks, PushController, retireSubscription, type PushEnv, type PushMarks, type PushStoreClient } from './push';
+import { onPush, type WorkerScope } from '../sw/handlers';
+import { isSilenced, type SilenceStore } from '../sw/silence';
+import { memoryPushMarks, memorySilence, PushController, retireSubscription, type PushEnv, type PushMarks, type PushStoreClient } from './push';
 
 const KEY = base64urlEncode(Uint8Array.from({ length: 65 }, (_, i) => i + 1));
 const P256DH = base64urlEncode(Uint8Array.from({ length: 65 }, () => 4));
@@ -14,15 +16,17 @@ const AUTH = base64urlEncode(Uint8Array.from({ length: 16 }, () => 9));
 
 type Sub = { endpoint: string; options: { applicationServerKey: ArrayBuffer | null }; toJSON(): PushSubscriptionJSON; unsubscribe(): Promise<boolean> };
 
-function browser(options: { permission?: NotificationPermission; answer?: NotificationPermission; drawn?: string[]; subscribed?: boolean; heldKey?: string; standalone?: boolean | null; push?: boolean } = {}) {
+function browser(options: { permission?: NotificationPermission; answer?: NotificationPermission; drawn?: string[]; subscribed?: boolean; heldKey?: string; standalone?: boolean | null; push?: boolean; sameEndpoint?: boolean } = {}) {
   const log: string[] = [];
+  /** How the browser answers a subscription's `unsubscribe`, once it has logged it: let go, by default. */
+  let letGo: () => Promise<boolean> = async () => true;
   let permission = options.permission ?? 'default';
   let drawn = options.drawn ?? ['task', 'question', 'message'];
   let held: Sub | null = null;
   let made = 0;
   const changes = new Set<() => void>();
   const make = (key: string): Sub => {
-    const endpoint = `https://push.test/${++made}`;
+    const endpoint = `https://push.test/${options.sameEndpoint ? 1 : ++made}`;
     const sub: Sub = {
       endpoint,
       options: { applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (key.length % 4)) % 4)), (c) => c.charCodeAt(0)).buffer },
@@ -30,8 +34,9 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
       toJSON: () => ({ endpoint, keys: { p256dh: btoa(String.fromCharCode(...Array(65).fill(4))), auth: btoa(String.fromCharCode(...Array(16).fill(9))) } }),
       unsubscribe: async () => {
         log.push(`unsubscribe ${endpoint}`);
-        if (held === sub) held = null;
-        return true;
+        const gone = await letGo();
+        if (gone && held === sub) held = null;
+        return gone;
       },
     };
     return sub;
@@ -71,6 +76,9 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
     env,
     log,
     held: () => held,
+    letGoWith(answer: () => Promise<boolean>) {
+      letGo = answer;
+    },
     drawNow(kinds: string[]) {
       drawn = kinds;
       for (const listener of [...changes]) listener();
@@ -78,7 +86,7 @@ function browser(options: { permission?: NotificationPermission; answer?: Notifi
   };
 }
 
-function store(options: { keep?: (call: StorePushCall) => Error | null; drop?: () => Error | null; keepWaits?: Promise<void> } = {}) {
+function store(options: { keep?: (call: StorePushCall) => Error | null; drop?: () => Error | null; keepWaits?: Promise<void>; dropWaits?: Promise<void>; log?: string[] } = {}) {
   const calls: string[] = [];
   const kept: StorePushCall[] = [];
   const client: PushStoreClient = {
@@ -95,6 +103,8 @@ function store(options: { keep?: (call: StorePushCall) => Error | null; drop?: (
     },
     dropPush: async (endpoint, how) => {
       calls.push(`DELETE ${endpoint}${how?.quiet ? ' (quiet)' : ''}`);
+      options.log?.push(`DELETE ${endpoint}`);
+      await options.dropWaits;
       const error = options.drop?.() ?? null;
       if (error) throw error;
     },
@@ -279,16 +289,114 @@ describe('a subscription of another account', () => {
   });
 });
 
+/** The worker's own drawing of a push (src/sw/handlers.ts), its silence read from `silence` against what `b` holds now. */
+async function drawn(b: ReturnType<typeof browser>, silence: SilenceStore) {
+  const shown: string[] = [];
+  const scope: WorkerScope = {
+    registration: { showNotification: async (title, options) => void shown.push(`${title} | ${options?.body ?? ''}${options?.tag ? ` | ${options.tag}` : ''}`) },
+    clients: { matchAll: async () => [], openWindow: async () => {} },
+    silenced: async () => isSilenced(await silence.read(), b.held()?.endpoint ?? null),
+  };
+  const notice = { v: 1, store: 'notice', machine: 'b0Rj6m2xQ4uVv1n8T3kZfA', name: 'studio', kind: 'task', record: 't-1', notice: 'notice-0001', line: 'Review the migration', session: null };
+  await onPush(scope, { json: () => notice });
+  return shown;
+}
+const PLAIN = 'Fleet | Something is waiting for you. Open Fleet.';
+
 describe('retiring', () => {
-  it('lets the browser’s subscription go whether or not the hub takes the drop, and says which', async () => {
-    const taken = browser({ permission: 'granted', subscribed: true });
-    expect(await retireSubscription({ env: taken.env, client: store().client, marks: marked() })).toBe('dropped');
-    expect(taken.held()).toBeNull();
+  it('silences the worker first, lets the browser’s subscription go, then asks the hub to drop it', async () => {
+    const order: string[] = [];
+    const b = browser({ permission: 'granted', subscribed: true });
+    const inner = memorySilence();
+    const silence: SilenceStore = { read: inner.read, write: async (next) => (order.push(`silence ${next.all ? 'all' : ''} [${next.retired.join()}]`), inner.write(next)) };
+    b.letGoWith(async () => (order.push('unsubscribe'), true));
+    const s = store({ log: order });
+    expect(await drawn(b, silence)).toEqual(['Review the migration | studio | task/b0Rj6m2xQ4uVv1n8T3kZfA/t-1']);
+    expect(await retireSubscription({ env: b.env, client: s.client, marks: marked(), silence })).toBe('let-go');
+    expect(order).toEqual(['silence all []', 'silence all [https://push.test/1]', 'unsubscribe', 'DELETE https://push.test/1']);
+  });
+
+  it('draws no notice of the account while the retirement is still under way', async () => {
+    const b = browser({ permission: 'granted', subscribed: true });
+    const silence = memorySilence();
+    let release!: () => void;
+    b.letGoWith(() => new Promise<boolean>((done) => (release = () => done(true))));
+    const retiring = retireSubscription({ env: b.env, client: store().client, marks: marked(), silence });
+    await settled();
+    expect(b.held()).not.toBeNull();
+    expect(await drawn(b, silence)).toEqual([PLAIN]);
+    release();
+    expect(await retiring).toBe('let-go');
+  });
+
+  it('draws none either where the browser will not let the subscription go, and asks the hub to drop it all the same', async () => {
+    for (const answer of [async () => false, () => Promise.reject(new Error('the push service is away'))]) {
+      const b = browser({ permission: 'granted', subscribed: true });
+      b.letGoWith(answer);
+      const silence = memorySilence();
+      const s = store();
+      expect(await retireSubscription({ env: b.env, client: s.client, marks: marked(), silence, log: () => {} })).toBe('let-go');
+      expect(b.held()?.endpoint).toBe('https://push.test/1');
+      expect(s.calls).toEqual(['DELETE https://push.test/1 (quiet)']);
+      expect(await drawn(b, silence)).toEqual([PLAIN]);
+    }
+  });
+
+  it('waits on neither the browser nor the hub past its bound, and says notifications may still arrive when neither let go', async () => {
+    const b = browser({ permission: 'granted', subscribed: true });
+    b.letGoWith(() => new Promise<boolean>(() => {}));
+    const s = store({ dropWaits: new Promise<void>(() => {}) });
+    const silence = memorySilence();
+    const at = Date.now();
+    expect(await retireSubscription({ env: b.env, client: s.client, marks: marked(), silence, log: () => {}, stepMs: 20 })).toBe('may-arrive');
+    expect(Date.now() - at).toBeLessThan(1000);
+    expect(await drawn(b, silence)).toEqual([PLAIN]);
     const refused = browser({ permission: 'granted', subscribed: true });
-    const s = store({ drop: () => new StoreRefused(401, 'no-session', 'not-yours') });
-    expect(await retireSubscription({ env: refused.env, client: s.client, marks: marked(), log: () => {} })).toBe('not-dropped');
-    expect(refused.held()).toBeNull();
-    expect(await retireSubscription({ env: browser({ permission: 'granted' }).env, client: store().client, marks: marked() })).toBe('none');
+    refused.letGoWith(async () => false);
+    expect(await retireSubscription({ env: refused.env, client: store({ drop: () => new StoreRefused(401, 'no-session', 'not-yours') }).client, marks: marked(), silence: memorySilence(), log: () => {} })).toBe('may-arrive');
+    expect(await retireSubscription({ env: browser({ permission: 'granted' }).env, client: store().client, marks: marked(), silence: memorySilence() })).toBe('none');
+  });
+
+  it('never registers a retired endpoint again: the account now here gets a fresh one, and is told so when the browser will not give one', async () => {
+    const b = browser({ permission: 'granted', subscribed: true });
+    b.letGoWith(async () => false);
+    const silence = memorySilence();
+    await retireSubscription({ env: b.env, client: store().client, marks: marked(), silence, log: () => {} });
+    const s = store();
+    const next = new PushController({ owner: 'org-1/member-b', marks: marked('org-1/member-b'), env: b.env, client: s.client, wanted: ['task'], silence, log: () => {} });
+    await next.enable();
+    expect(next.state()).toMatchObject({ kind: 'unsynced', why: 'browser' });
+    expect(s.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
+    b.letGoWith(async () => true);
+    await next.retry();
+    expect(next.state()).toEqual({ kind: 'on', kinds: ['task'] });
+    expect(s.kept.map((c) => c.endpoint)).toEqual(['https://push.test/2']);
+    expect(await drawn(b, silence)).toEqual(['Review the migration | studio | task/b0Rj6m2xQ4uVv1n8T3kZfA/t-1']);
+
+    const same = browser({ permission: 'granted', subscribed: true, sameEndpoint: true });
+    const sameSilence = memorySilence();
+    await retireSubscription({ env: same.env, client: store().client, marks: marked(), silence: sameSilence });
+    const handedBack = store();
+    const again = new PushController({ owner: 'org-1/member-b', marks: marked(null), env: same.env, client: handedBack.client, wanted: ['task'], silence: sameSilence, log: () => {} });
+    await again.enable();
+    expect(again.state()).toMatchObject({ kind: 'unsynced', why: 'browser' });
+    expect(handedBack.calls.filter((c) => c.startsWith('PUT'))).toEqual([]);
+  });
+
+  it('is final: a turning on pressed after it began asks and makes nothing', async () => {
+    const b = browser({ permission: 'granted' });
+    const s = store({ dropWaits: new Promise<void>(() => {}) });
+    const push = new PushController({ owner: OWNER, marks: marked(), env: b.env, client: s.client, wanted: ['task'], silence: memorySilence(), stepMs: 20, log: () => {} });
+    await push.start();
+    const retiring = push.retire();
+    await push.enable();
+    await push.retry();
+    await retiring;
+    await push.enable();
+    expect(b.log).toEqual([]);
+    expect(s.calls.filter((c) => !c.startsWith('DELETE'))).toEqual([]);
+    expect(b.held()).toBeNull();
+    expect(push.state()).toEqual({ kind: 'off' });
   });
 
   it('makes nothing after it of a turning on under way, and the controller acts no more', async () => {

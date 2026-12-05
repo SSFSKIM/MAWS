@@ -5,7 +5,8 @@
 // asks (headless Chromium may show none, and the Linux lane's reads the permission as denied whatever the context
 // grants), as desk-web's push specs record them. The tap's two ends: the worker itself tells the open window where to go,
 // which moves there in place; and a window opened at the address lands there. The worker's choice between them is
-// src/sw/handlers.test.ts's.
+// src/sw/handlers.test.ts's. And the silence mark the page writes when an account leaves the browser (src/sw/silence.ts),
+// read from IndexedDB by the worker at each push, also by a worker started afresh.
 import type { BrowserContext, Page } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { SITE } from './rig';
@@ -19,8 +20,9 @@ type Shown = { title: string; options: { body?: string; tag?: string; renotify?:
 let context: BrowserContext;
 let page: Page;
 
-/** The running service worker, each notification it asks for recorded, and a push delivered through the DevTools protocol. */
-async function serviceWorker() {
+/** The running service worker, each notification it asks for recorded, and a push delivered through the DevTools protocol;
+ * `restart` stops every worker first and wakes the site's again, so what it does is what a fresh worker does. */
+async function serviceWorker(options: { restart?: boolean } = {}) {
   const cdp = await context.newCDPSession(page);
   const registrations = new Map<string, string>();
   cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations: updated }) => {
@@ -31,9 +33,28 @@ async function serviceWorker() {
   await expect.poll(() => registrations.size).toBeGreaterThan(0);
   const [scope, registrationId] = [...registrations][0];
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+  if (options.restart) {
+    const statuses: string[] = [];
+    cdp.on('ServiceWorker.workerVersionUpdated', ({ versions }) => {
+      for (const v of versions as Array<{ runningStatus: string }>) statuses.push(v.runningStatus);
+    });
+    await cdp.send('ServiceWorker.stopAllWorkers');
+    await expect.poll(() => statuses.at(-1)).toBe('stopped');
+    // Woken by a page's message, as a push would wake it; nothing of the page's is handed it.
+    await page.evaluate(async () => {
+      const active = (await navigator.serviceWorker.ready).active!;
+      await new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = resolve;
+        active.postMessage({ type: 'fleet-kinds' }, [channel.port2]);
+      });
+    });
+    await expect.poll(() => statuses.at(-1)).toBe('running');
+  }
   await worker.evaluate(() => {
-    const scope = self as unknown as { registration: { showNotification(title: string, options?: object): Promise<void> }; __shown: unknown[] };
-    const show = scope.registration.showNotification.bind(scope.registration);
+    const scope = self as unknown as { registration: { showNotification(title: string, options?: object): Promise<void> }; __shown: unknown[]; __show?: (title: string, options?: object) => Promise<void> };
+    // The worker's own, wrapped once however often a spec asks: a worker started afresh has it again.
+    const show = (scope.__show ??= scope.registration.showNotification.bind(scope.registration));
     scope.__shown = [];
     scope.registration.showNotification = (title, options) => {
       scope.__shown.push({ title, options });
@@ -85,6 +106,41 @@ test('a pushed notice is one notification with its tag and its address, and a pu
     ['Fleet', null, '/'],
     ['Fleet', null, '/'],
   ]);
+});
+
+test('while the page’s silence mark stands, a worker started afresh draws a notice as the plain prompt alone', async () => {
+  // The mark as src/sw/silence.ts's `idbSilence` keeps it, written here as the page writes it.
+  const mark = (value: unknown) =>
+    page.evaluate(
+      (value) =>
+        new Promise<void>((resolve, reject) => {
+          const open = indexedDB.open('fleet-push', 1);
+          open.onupgradeneeded = () => open.result.createObjectStore('marks');
+          open.onerror = () => reject(open.error);
+          open.onsuccess = () => {
+            const tx = open.result.transaction('marks', 'readwrite');
+            if (value === null) tx.objectStore('marks').delete('silence');
+            else tx.objectStore('marks').put(value, 'silence');
+            tx.oncomplete = () => (open.result.close(), resolve());
+            tx.onerror = () => reject(tx.error);
+          };
+        }),
+      value,
+    );
+  const notice = { v: 1, store: 'notice', machine: REF, name: 'studio', kind: 'task', record: 't-9', notice: 'notice-0009', line: 'Review the migration', session: null };
+  await mark({ all: true, retired: [] });
+  try {
+    const sw = await serviceWorker({ restart: true });
+    await sw.deliver(JSON.stringify(notice));
+    await expect.poll(sw.shown).toHaveLength(1);
+    expect((await sw.shown())[0]).toEqual({ title: 'Fleet', options: { body: 'Something is waiting for you. Open Fleet.', data: { url: '/' } } });
+  } finally {
+    await mark(null);
+  }
+  const sw = await serviceWorker();
+  await sw.deliver(JSON.stringify(notice));
+  await expect.poll(sw.shown).toHaveLength(1);
+  expect((await sw.shown())[0]).toMatchObject({ title: 'Review the migration', options: { tag: `task/${REF}/t-9` } });
 });
 
 test('a tap moves the open page to the address in place, as the worker tells it, and opens a window there', async () => {

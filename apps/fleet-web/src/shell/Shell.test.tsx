@@ -95,13 +95,13 @@ function workerSide() {
 }
 
 let router: Router;
-function draw(options: { at?: string; machines?: MachineCopy[]; push?: PushState; outcome?: PushState; onSignOut?: () => void } = {}) {
+function draw(options: { at?: string; machines?: MachineCopy[]; push?: PushState; outcome?: PushState; onSignOut?: () => void; signingOut?: boolean } = {}) {
   history.replaceState(null, '', options.at ?? '/');
   const worker = workerSide();
   router = new Router(window, worker);
   const copy = fakeCopy(options.machines ?? [AWAKE, ASLEEP, OFF_STORE]);
   const push = fakePush(options.push ?? { kind: 'on', kinds: ['task', 'question'] }, options.outcome);
-  render(<Shell router={router} copy={copy.copy} push={push.push} email="owner@example.com" signingOut={false} onSignOut={options.onSignOut ?? (() => {})} />);
+  render(<Shell router={router} copy={copy.copy} push={push.push} email="owner@example.com" signingOut={options.signingOut ?? false} onSignOut={options.onSignOut ?? (() => {})} />);
   return { worker, copy, push };
 }
 
@@ -296,6 +296,14 @@ describe('signing out', () => {
     expect(signedOut).toEqual([]);
     fireEvent.click(within(confirm).getByRole('button', { name: 'Sign out' }));
     expect(signedOut).toEqual(['signed out']);
+  });
+
+  it('takes no notification press once it has begun: the menu’s entry is disabled and the ask is gone', async () => {
+    draw({ at: '/', push: { kind: 'off' }, signingOut: true });
+    expect(screen.queryByTestId('notifications-ask')).toBeNull();
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Menu' }), { button: 0, pointerType: 'mouse' });
+    const entry = await screen.findByRole('menuitem', { name: 'Turn on notifications' });
+    expect(entry.getAttribute('data-disabled')).not.toBeNull();
   });
 });
 

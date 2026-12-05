@@ -85,7 +85,7 @@ function Menu({ email, push, signingOut, onSignOut }: Pick<ShellProps, 'email' |
       <DropdownMenu.Portal>
         <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
           <DropdownMenu.Label className="truncate px-2.5 py-1.5 text-ui-sm text-fg-muted">{SHELL.who(email)}</DropdownMenu.Label>
-          <DropdownMenu.Item data-notifications={state.kind} className={MENU_ITEM} disabled={!entry.acts} onSelect={() => actOn(push, state)}>
+          <DropdownMenu.Item data-notifications={state.kind} className={MENU_ITEM} disabled={!entry.acts || signingOut} onSelect={() => actOn(push, state)}>
             {entry.label}
           </DropdownMenu.Item>
           <DropdownMenu.Separator className="my-1 h-px bg-border" />
@@ -230,7 +230,8 @@ export function Shell({ router, copy, push, ...menu }: ShellProps) {
   const place = placeOf(route);
   const record = place?.record(route) ?? null;
   const reads: ShellReads = { copy, go: router.go };
-  const asking = askOpen && place === PLACES[0] && record === null && (askPressed || pushState.kind === 'off');
+  // Gone once a sign-out begins: the notifications it retires are not to be turned on again under it.
+  const asking = !menu.signingOut && askOpen && place === PLACES[0] && record === null && (askPressed || pushState.kind === 'off');
   return (
     <ShellContext.Provider value={reads}>
       <div data-fleet-page="" data-fleet-shell={wide ? 'wide' : 'narrow'} data-place={place?.id ?? 'elsewhere'} className="flex h-full flex-col bg-bg text-ui text-fg">

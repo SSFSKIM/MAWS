@@ -16,7 +16,8 @@ import { readSiteInfo } from './site';
 import { AccessEnded, StoreClient, StoreRefused, StoreUnreachable, type Lost, type StoreTransport } from './store/client';
 import { LiveCopy } from './store/copy';
 import { pressing, type Pressing } from './store/press';
-import { memoryPushMarks, PushController, pushOwnerOf, retireSubscription, type PushEnv, type PushMarks } from './push/push';
+import { memoryPushMarks, memorySilence, PushController, pushOwnerOf, retireSubscription, type PushEnv, type PushMarks } from './push/push';
+import type { SilenceStore } from './sw/silence';
 
 export type Failure = 'signed-out' | 'not-a-member' | 'unavailable' | 'refused' | 'site';
 
@@ -46,6 +47,8 @@ export type FleetDeps = {
   pushKinds?: readonly string[];
   /** Whose account this browser's subscription was made under, and who answered the ask (none kept: memory). */
   pushMarks?: PushMarks;
+  /** The worker's silence mark (src/sw/silence.ts); in memory where not given. */
+  pushSilence?: SilenceStore;
   log?: (line: string, error?: unknown) => void;
 };
 
@@ -64,9 +67,11 @@ export class FleetController {
   /** The retirement of a subscription a start or a loss began: a session's push controller waits for it. */
   #pushRetired: Promise<unknown> = Promise.resolve();
   readonly #marks: PushMarks;
+  readonly #silence: SilenceStore;
 
   constructor(private readonly deps: FleetDeps) {
     this.#marks = deps.pushMarks ?? memoryPushMarks();
+    this.#silence = deps.pushSilence ?? memorySilence();
   }
 
   view = (): FleetView => this.#view;
@@ -148,7 +153,7 @@ export class FleetController {
     view.copy.stop();
     const retired = view.push.retire({ forgetAsk: true });
     this.#pushRetired = retired;
-    const pushNote = (await retired) === 'not-dropped';
+    const pushNote = (await retired) === 'may-arrive';
     await this.#enter(await endSession(this.#ready.session), pushNote);
   };
 
@@ -185,6 +190,7 @@ export class FleetController {
           wanted: this.deps.pushKinds ?? [],
           owner: pushOwnerOf(me.org.id, me.member.id),
           marks: this.#marks,
+          silence: this.#silence,
           before: this.#pushRetired,
           log: this.deps.log,
         });
@@ -238,7 +244,7 @@ export class FleetController {
 
   /** Retires the subscription this browser holds, whoever made it (`retireSubscription`), in the background. */
   #retireHeld(client: StoreClient): void {
-    this.#pushRetired = retireSubscription({ env: this.deps.push, client, marks: this.#marks, log: this.deps.log });
+    this.#pushRetired = retireSubscription({ env: this.deps.push, client, marks: this.#marks, silence: this.#silence, log: this.deps.log });
   }
 
   #accessEnded(): void {
